@@ -14,3 +14,15 @@ HERMES.md
 .env
 .env.*
 .lox/
+
+# --- Python build, test and tool artifacts ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+coverage.json
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

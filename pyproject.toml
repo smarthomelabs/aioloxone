@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: Apache-2.0
+# aioloxone: async, typed client library for the Loxone Miniserver.
+# Runtime dependencies are aiohttp + cryptography only (decision D6,
+# docs/decisions/A.1-dependency-set.md); floors, not pins: this is a library.
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aioloxone"
+version = "0.0.1"
+description = "Async, typed client library for the Loxone Miniserver (pre-alpha: 0.0.1 is a placeholder that reserves the name)"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "The aioloxone authors" }]
+keywords = ["asyncio", "home-automation", "loxone", "miniserver"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Home Automation",
+    "Typing :: Typed",
+]
+dependencies = [
+    "aiohttp>=3.11",
+    "cryptography>=44",
+]
+
+[project.urls]
+Homepage = "https://github.com/<org>/aioloxone"
+Repository = "https://github.com/<org>/aioloxone"
+Changelog = "https://github.com/<org>/aioloxone/blob/main/CHANGELOG.md"
+Issues = "https://github.com/<org>/aioloxone/issues"
+
+[dependency-groups]
+dev = [
+    "freezegun>=1.5",
+    "mypy>=1.15",
+    "prek>=0.3",
+    "pytest>=8.3",
+    "pytest-asyncio>=1.0",
+    "pytest-cov>=6.0",
+    "ruff==0.15.20", # keep equal to the ruff hook in .pre-commit-config.yaml
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aioloxone"]
+
+[tool.hatch.build.targets.sdist]
+# legacy/ is imported porting history, not ours to ship (legacy/README.md).
+exclude = ["/legacy"]
+
+[tool.ruff]
+# py313, not py314, on purpose: with a py314 target ruff-format rewrites
+# `except (A, B):` into the PEP 758 form `except A, B:`, a SyntaxError below
+# 3.14. Targeting 3.13 keeps the parenthesised form portable to the Python
+# floor and makes the 3.14-only form a lint error (fork ruff.toml, R9 §6.2).
+target-version = "py313"
+line-length = 120
+src = ["src", "tests", "scripts"]
+extend-exclude = ["legacy"] # imported fork history: not our code to format
+
+[tool.ruff.lint]
+# The base is HA core's pyproject (as the fork's ruff.toml was), ALL minus a
+# short list; every ignore carries its reason. Anything else is blocking.
+select = ["ALL"]
+ignore = [
+    "ANN401", # typing.Any is sometimes the honest type for raw wire payloads
+    "COM812", # missing trailing comma: conflicts with ruff-format
+    "ISC001", # single-line implicit string concat: conflicts with ruff-format
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257" # summary on the first line; resolves the D2xx conflicts
+
+[tool.ruff.lint.per-file-ignores]
+# Test suites may be less strict about style, docs and magic numbers
+# (convention carried over from the fork's ruff.toml). PTH/INP001/S603: tests
+# use os path helpers, live without __init__.py and launch local helper
+# scripts. TC003/PLC0415: tests annotate with imported stdlib types and
+# import aioloxone inside a test on purpose (see tests/test_package.py).
+"tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC003", "PLC0415"]
+# One-off command-line helpers print on purpose.
+"scripts/**" = ["T201"]
+# Seeded agent files are copied verbatim from the agent-files tree (prompts
+# README §4.7); drift them would break the meta test's byte-for-byte sync.
+"scripts/sync-agent-files.py" = ["PTH115"]
+
+[tool.ruff.lint.flake8-pytest-style]
+fixture-parentheses = false
+
+[tool.ruff.lint.pyupgrade]
+keep-runtime-typing = true
+
+[tool.mypy]
+# strict from day one for src and tests (R7 §5.2); scripts are operator-
+# facing tooling but still fully annotated. legacy/ is imported history.
+python_version = "3.13"
+strict = true
+files = ["src", "tests", "scripts"]
+exclude = ["^legacy/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered"
+markers = [
+    "slow: long-running tests, deselected by the fast prek subset (pytest-fast)",
+]
+
+[tool.coverage.run]
+branch = true
+omit = ["legacy/*"]
