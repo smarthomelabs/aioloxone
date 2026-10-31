@@ -180,10 +180,8 @@ Finish and rollback flows (C.4), scanner content (C.5), shims (C.6), the
 - Only public registry APIs; no writes to `.storage` files directly except
   through `Store`.
 - Commits `feat(takeover): …`, `test(takeover): …`, bodies cite R8 and core
-  paths; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  paths; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

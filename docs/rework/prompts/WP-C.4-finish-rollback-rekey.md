@@ -165,10 +165,8 @@ rebuilding from `deleted_entities` (stretch for 1.1, R8 §7.2 R2).
 ## Rules
 
 - Do not push, tag, open PRs or post. No live Miniserver or owner HA.
-- Commits `feat(takeover): …`, `feat(config_flow): …`, `test(…)`; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits `feat(takeover): …`, `feat(config_flow): …`, `test(…)`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

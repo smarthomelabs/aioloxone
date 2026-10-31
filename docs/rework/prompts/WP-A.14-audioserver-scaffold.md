@@ -140,10 +140,8 @@ Music Assistant, the HA media_player (B.21 uses Miniserver states only for
   live Miniserver, an Audioserver or Home Assistant; never call
   `mcp__loxone__*`.
 - No HA imports; ruff py313; `mypy --strict`; no new dependency.
-- Conventional commits (`feat(audioserver): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(audioserver): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

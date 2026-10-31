@@ -190,11 +190,8 @@ effects, `addMood` / `removeMood`, child-device modelling (D13).
 - No raw structure dicts in the entity; no hard-coded English names; no
   `_attr_icon`; never set `entity_id`.
 - Small commits (`feat(light): …`, `test(light): …`), bodies citing fork
-  paths and lines, live-check numbers and the non-vacuity evidence,
-  ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  paths and lines, live-check numbers and the non-vacuity evidence; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 - Ruff targets py314 in this repo; leave it.
 

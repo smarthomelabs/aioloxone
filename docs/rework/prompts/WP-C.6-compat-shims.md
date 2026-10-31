@@ -159,10 +159,8 @@ Device-trigger aliases (none exist upstream or in the fork, R8 §0),
 ## Rules
 
 - No push, tag, PR or posting. No live Miniserver or owner HA.
-- Commits `feat(takeover): …`; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits `feat(takeover): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

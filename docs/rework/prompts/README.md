@@ -243,10 +243,9 @@ depends on must be **merged** there first.
   upstream hashes and issue numbers, and the research section (`R4 §2.8`).
 - Bodies carry the non-vacuity evidence: the command run with the defect
   reintroduced and the names of the tests that failed.
-- Every commit ends with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits carry no AI attribution trailers (no `Co-Authored-By`, no
+  `Assisted-by`); AI help is disclosed in the PR description (`AGENTS.md`
+  rule 11).
 - Agents never add `Signed-off-by` (the human signs off under the DCO;
   R9 §6.1).
 

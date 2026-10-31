@@ -126,10 +126,8 @@ release notes and announcements (C.10), the fork README banner (C.8).
 - No push, tag, PR, Pages deploy or posting. No live Miniserver or owner HA.
 - No Loxone logo or green, no HA logo; never "official" or "certified"
   (proposal §8).
-- Commits `docs: …`, `ci(docs): …`; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits `docs: …`, `ci(docs): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

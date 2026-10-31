@@ -149,10 +149,8 @@ Rewriting any automation (never), shims (C.6), dashboards/Lovelace scan
 ## Rules
 
 - Read-only towards user configuration. No live Miniserver or owner HA.
-- Commits `feat(takeover): …`; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits `feat(takeover): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

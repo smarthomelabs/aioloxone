@@ -150,10 +150,8 @@ tests (C.7), the release (C.10).
 - Machine translation is allowed; mark strings you are unsure of in the
   report, never leave English in a non-English file.
 - Small commits (`test(parity): …`, `i18n: …`, `chore(quality-scale):
-  …`), no `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  …`), no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

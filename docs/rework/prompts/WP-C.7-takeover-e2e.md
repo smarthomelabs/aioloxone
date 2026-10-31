@@ -125,10 +125,8 @@ running the dry run on the owner's real storage (C.10, owner).
 
 - No push, tag, PR or posting. No live Miniserver or owner HA.
 - Commits `test(takeover): …`; a bug fix found here is its own `fix(takeover): …`
-  commit with the failing test named; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  commit with the failing test named; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

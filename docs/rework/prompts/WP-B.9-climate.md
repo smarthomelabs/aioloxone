@@ -135,11 +135,8 @@ for comfort/eco temperatures (B.18 decides), daytimer calendar
 ## Rules
 
 No push/PR/tag/posting; no device contact; no `mcp__loxone__*`. Commits
-`feat(climate): …` ending with
-
-```
-Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-```
+`feat(climate): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 No `Signed-off-by`.
 

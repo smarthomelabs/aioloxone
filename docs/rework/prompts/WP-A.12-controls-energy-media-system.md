@@ -203,10 +203,8 @@ blocks (`setMinSoc`, Wallbox2 control: post-1.0), price/forecast entities.
 - No HA imports, no I/O; ruff py313; `mypy --strict`; no new dependency
   (`xml.etree` is stdlib).
 - Conventional commits (`feat(controls): …`), bodies citing fork paths and
-  F-numbers, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  F-numbers; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

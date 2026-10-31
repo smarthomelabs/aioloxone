@@ -37,12 +37,12 @@ own for working with real hardware.
 
 ### Disclose the help
 
-Add a trailer to each commit that an assistant helped write:
-
-```
-Assisted-by: <tool>:<model>          tool and model name as the tool reports them
-Co-Authored-By: <name> <address>     the form some tools write themselves
-```
+Say in the pull-request description which assistant helped and with what
+(for example "tests drafted with OpenCode/Qwen, reviewed and rewritten by me").
+Commit messages carry **no** AI attribution trailers: no `Co-Authored-By:`,
+no `Assisted-by:`. The only trailer is your own `Signed-off-by:`. The
+`protected-files` hook and the agents' guards refuse commits that add such
+trailers.
 
 If you quote AI output in an issue or review comment, put it in a quote block,
 say where it came from, and add your own comment on why it matters.

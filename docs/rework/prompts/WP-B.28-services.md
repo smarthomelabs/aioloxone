@@ -143,11 +143,8 @@ beyond the table, integration triggers (`triggers.yaml`).
 
 - Do not push, tag, publish or open anything on GitHub; never contact the
   Miniserver or the owner's Home Assistant; never use `mcp__loxone__*`.
-- Small commits (`feat(services): …`), no `Signed-off-by`, each ending
-  with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Small commits (`feat(services): …`), no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

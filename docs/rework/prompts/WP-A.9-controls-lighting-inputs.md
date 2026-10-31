@@ -223,10 +223,8 @@ daylight/sequence effects, sending anything to a Miniserver.
 - Never copy from the owner's private structure file; shapes only.
 - Ruff targets py313 on purpose. `mypy --strict` clean.
 - Small commits, conventional subjects (`feat(controls): …`), bodies
-  citing fork paths and live-check numbers, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  citing fork paths and live-check numbers; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

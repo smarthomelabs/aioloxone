@@ -145,10 +145,8 @@ integration), upstream changes, a new feature.
   Miniserver or Home Assistant.
 - Small commits, conventional subjects as in `git log` (`feat(bridge): …`,
   `docs: …`, `release: 1.2.0` prepared but **not tagged**), bodies citing R8
-  §2.6 and the core paths, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  §2.6 and the core paths; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 - `ruff.toml` targets py313 on purpose; leave it. Keep `scripts/lint --check`
   clean.
 

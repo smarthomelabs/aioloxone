@@ -147,10 +147,8 @@ excluding single entities of a control (users disable entities in HA).
   Miniserver or the owner's Home Assistant; never use `mcp__loxone__*`.
 - No content from the owner's private structure file in tests or docs.
 - Small commits (`feat(unsupported): …`, `feat(options): …`, `docs: …`),
-  no `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

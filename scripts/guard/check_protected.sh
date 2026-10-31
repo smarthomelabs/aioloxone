@@ -25,7 +25,10 @@ while IFS=$'\t' read -r change path rest; do
             esac
             ;;
         LICENSE | NOTICE | AI_POLICY.md)
-            fail "$path: licence and policy files change only by the owner."
+            case "$change" in
+                A) ;;  # first creation (repository bootstrap) is allowed
+                *) fail "$path: licence and policy files change only by the owner." ;;
+            esac
             ;;
         CLAUDE.md | */CLAUDE.md)
             if [ "$(git show ":$path" 2>/dev/null)" != "@AGENTS.md" ]; then

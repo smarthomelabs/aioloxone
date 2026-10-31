@@ -165,10 +165,8 @@ Moving entities or devices (C.3), the scanner (C.5, stub only), rollback
 - Do not push, tag, open PRs or post. No contact with the live Miniserver or
   the owner's HA; the fake Miniserver only.
 - Commits `feat(takeover): …`, `test(takeover): …`; cite R8 sections and
-  core paths; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  core paths; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

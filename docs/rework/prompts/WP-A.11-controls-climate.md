@@ -186,10 +186,8 @@ and sauna types.
   live Miniserver or Home Assistant; never call `mcp__loxone__*`.
 - No HA imports; no I/O. Synthetic fixtures only. Ruff py313; `mypy --strict`.
 - Conventional commits (`feat(controls): …`), bodies citing fork paths and
-  F-numbers, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  F-numbers; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

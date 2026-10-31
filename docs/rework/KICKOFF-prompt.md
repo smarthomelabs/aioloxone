@@ -46,9 +46,9 @@ Work in `~/github/<REPO>`.
 - Secrets (tokens, hashes, visualisation passwords, NFC codes) never appear
   in code, fixtures, logs or your report. The owner's real structure file
   is private and is never copied into a repository.
-- Small, logical commits in the repository's conventional-commit style,
-  each signed off (DCO) and carrying the assistance trailer `AGENTS.md`
-  specifies. Update `CHANGELOG.md` under *Unreleased* in the file's prose
+- Small, logical commits in the repository's conventional-commit style.
+  No AI attribution trailers (no `Co-Authored-By`, no `Assisted-by`) and no
+  `Signed-off-by` added by you; the human signs. Update `CHANGELOG.md` under *Unreleased* in the file's prose
   voice.
 
 **Before you report, run the verification the package lists.** At minimum:

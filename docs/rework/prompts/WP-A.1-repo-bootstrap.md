@@ -21,8 +21,6 @@ git -C $R worktree add ~/github/wt/aioloxone-A.1 -b wp/A.1-repo-bootstrap main
 cd ~/github/wt/aioloxone-A.1
 ```
 
-(If you had to create the empty root commit, add the Co-Authored-By trailer to it too.)
-
 Read first:
 
 - `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/00-rework-proposal.md` §3, §4, §8
@@ -144,7 +142,7 @@ None.
 - `CHANGELOG.md` (Keep a Changelog, `## Unreleased`, `## 0.0.1`),
   `SECURITY.md` (private vulnerability reporting, scope from R6 §5.2),
   `CONTRIBUTING.md` (uv, `prek install`, `uv run pytest`, DCO sign-off by
-  humans, `Co-Authored-By`/`Assisted-by` disclosure, Windows
+  humans, no AI attribution trailers (disclosure in the PR text), Windows
   `core.symlinks` note for `.claude/skills`, live-check process),
   `LIVE-CHECKS.md` (format from README §4.5, the ported `F#` entries above,
   an "Open" and a "Settled" section), `docs/decisions/A.1-dependency-set.md`
@@ -218,10 +216,8 @@ setup files beyond what the agent-files tree contains.
 - Never copy the owner's private structure file or live captures.
 - No dependency beyond `aiohttp` and `cryptography` at runtime (D6).
 - Small commits, conventional subjects (`chore: …`, `ci: …`, `build: …`,
-  `docs: …`), bodies citing the research section, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `docs: …`), bodies citing the research section; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

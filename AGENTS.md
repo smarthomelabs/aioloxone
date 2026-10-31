@@ -12,7 +12,7 @@
 8. Tag protocol statements [D] documented, [O] observed, [R] reverse-engineered, [X] other implementation, [I] inferred. Inferred behaviour goes behind a named helper with a `LIVE-CHECKS.md` entry.
 9. `tests/fixtures/recorded/**` is evidence: add new capture folders, never edit existing ones.
 10. Never push, tag, publish, or open, comment on or close issues and PRs. Prepare the branch and the text; a human sends it.
-11. Never add `Signed-off-by:`; the human signs the DCO. Disclose AI help with an `Assisted-by:` or `Co-Authored-By:` trailer.
+11. Commit messages carry no AI attribution trailers (no `Co-Authored-By:`, no `Assisted-by:`) and no `Signed-off-by:` added by an agent; the human signs the DCO. AI help is disclosed once, in the PR description.
 12. Done means `uv run prek run --all-files` and `uv run pytest` pass, `CHANGELOG.md` `## Unreleased` is updated, and the PR text states the non-vacuity proof.
 
 ## What this is
@@ -35,12 +35,13 @@ Push API: `subscribe(uuid, cb) -> unsubscribe`, `subscribe_connection(cb)`,
 ```
 src/aioloxone/protocol/     sans-I/O core
 src/aioloxone/transport/    asyncio + aiohttp session, supervisor, watchdog
-src/aioloxone/model/        typed structure file, Control types, semantics helpers
-src/aioloxone/extras/       statistics, audioserver, intercom
+src/aioloxone/structure/    typed structure file (LoxAPP3) model
+src/aioloxone/controls/     typed Control types and the semantics helpers
+src/aioloxone/statistics.py statistics API; src/aioloxone/audioserver/ optional listener
 src/aioloxone/testing/      FakeMiniserver + recorded-frame replayer (shipped, used by the integration)
 src/aioloxone/redaction.py  the single redaction rule set (logs, CLI, fixtures)
-src/aioloxone/cli.py        read-only `aioloxone` CLI (`aioloxone watch --uuid <uuid>`)
-tests/{protocol,model,transport}/  unit tests per layer
+src/aioloxone/cli/          read-only `aioloxone` CLI (`aioloxone watch --uuid <uuid>`)
+tests/{protocol,structure,controls,transport}/  unit tests per layer
 tests/conformance/          fake-Miniserver suite: keepalive, framing, tables, token refresh, reconnect
 tests/meta/                 agent-file sync test
 tests/fixtures/recorded/    redacted captures: meta.json, LoxAPP3.json, frames.jsonl (immutable)
@@ -84,8 +85,8 @@ target and do not write the unparenthesised form here.
 - Small, single-topic PRs. Generated churn (mass reformatting, speculative
   refactors, rewording) is closed without review.
 - Commit subject `area: imperative summary` (`protocol: parse weather table`),
-  body says why. Trailers: the human's `Signed-off-by:` (DCO app enforces it),
-  plus `Assisted-by: <tool>:<model>` or `Co-Authored-By:` for AI help.
+  body says why. Trailers: only the human's `Signed-off-by:` (the DCO app
+  enforces it). No AI attribution trailers; AI help is disclosed in the PR description.
 - The PR text names the evidence (capture id, LC entry or [D] reference) and
   the non-vacuity proof, and is written or reviewed by the human sending it.
 - `CHANGELOG.md`: Keep a Changelog, user impact first, plain sentences; skill

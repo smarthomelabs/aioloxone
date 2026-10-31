@@ -170,11 +170,8 @@ repair issues (B.29), weather sensors (B.23).
 ## Rules
 
 No push/PR/tag/posting; no device contact; no `mcp__loxone__*`; never
-copy the private structure file. Commits `feat(sensor): …` ending with
-
-```
-Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-```
+copy the private structure file. Commits `feat(sensor): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 No `Signed-off-by`.
 

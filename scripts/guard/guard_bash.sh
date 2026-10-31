@@ -28,7 +28,9 @@ fi
 deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG' \
     "Hook bypasses are not allowed for agents. Fix the failure instead."
 deny_if 'git[[:space:]]+commit[^;&|]*([[:space:]]-s([[:space:]]|$)|--signoff|signed-off-by)' \
-    "Agents never add Signed-off-by; the human signs the DCO. Use an Assisted-by or Co-Authored-By trailer."
+    "Agents never add Signed-off-by; the human signs the DCO."
+deny_if 'git[[:space:]]+commit[^;&|]*(Co-Authored-By|Assisted-by|Co-authored-by|co-authored-by)' \
+    "No AI attribution trailers in commits (project rule). Disclose AI help in the PR description instead."
 deny_if '(^|[;&|[:space:]])gh[[:space:]]+(pr[[:space:]]+(create|merge|comment|review|close|reopen|edit|ready)|issue[[:space:]]+(create|comment|close|reopen|edit|transfer)|release|repo[[:space:]]+(create|delete|edit|rename|fork)|gist[[:space:]]+create)' \
     "Opening, commenting on or closing issues and PRs, and releases, are human-only (AI policy)."
 deny_if '(^|[;&|[:space:]])gh[[:space:]]+api([[:space:]]|$).*(-X|--method)[[:space:]]*(POST|PATCH|PUT|DELETE)' \

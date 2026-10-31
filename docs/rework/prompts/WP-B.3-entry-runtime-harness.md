@@ -246,10 +246,8 @@ diagnostics/system health/repairs (B.29), structure diff (B.25), takeover
   `aioloxone` lacks something, stop and report the exact gap.
 - Secrets never in logs, events or test output.
 - Small commits (`feat(entry): …`, `test(harness): …`), no
-  `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

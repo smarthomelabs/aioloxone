@@ -115,10 +115,8 @@ subscription itself.
 - Do not push, tag, publish, open PRs or issues, or comment on GitHub.
   Never contact the Miniserver or the owner's Home Assistant; never call
   `mcp__loxone__*` tools. Never copy the owner's `weatherServer` content.
-- Conventional commits (`feat(weather): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(weather): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

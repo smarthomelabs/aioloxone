@@ -237,10 +237,8 @@ content (C.9); the actual coverage of later modules.
   not add runtime dependencies (PyYAML is available through HA in tests).
 - Do not touch `tests/conftest.py` (B.3 owns it from now on).
 - Small commits (`test(quality-scale): …`, `build: …`), no
-  `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

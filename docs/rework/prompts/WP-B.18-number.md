@@ -115,10 +115,8 @@ presence min/max; post-1.0 or their own platform WPs), EnergyManager2
   Never contact the Miniserver or the owner's Home Assistant; never call
   `mcp__loxone__*` tools.
 - Parity unique ids byte-for-byte; no `_attr_icon`; no hard-coded English.
-- Conventional commits (`feat(number): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(number): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

@@ -155,11 +155,8 @@ any FTP or program change (proposal §5.3), bulk import of links.
 - Do not push, tag, publish or open anything on GitHub; never contact the
   Miniserver or the owner's Home Assistant; never use `mcp__loxone__*`.
 - All writes go through `commands.async_send`; no direct library calls.
-- Small commits (`feat(value_links): …`), no `Signed-off-by`, each ending
-  with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Small commits (`feat(value_links): …`), no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

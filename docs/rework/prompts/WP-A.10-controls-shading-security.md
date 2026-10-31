@@ -198,10 +198,8 @@ builders), sending anything to hardware.
   copy from the owner's structure file or captures.
 - No HA imports, no I/O in `controls/`; ruff py313; `mypy --strict`.
 - Conventional commits (`feat(controls): …`), bodies citing fork paths and
-  finding ids, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  finding ids; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

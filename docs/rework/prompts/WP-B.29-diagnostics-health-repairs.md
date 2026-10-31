@@ -165,10 +165,8 @@ Center sensor itself (B.11), statistics (A.13), an `update` entity.
   Miniserver or the owner's Home Assistant; never use `mcp__loxone__*`.
 - No private library attributes; report missing public counters.
 - Small commits (`feat(diagnostics): …`, `feat(repairs): …`,
-  `feat(health): …`), no `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `feat(health): …`), no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

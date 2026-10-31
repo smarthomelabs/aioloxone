@@ -132,10 +132,8 @@ Miniserver: all owner actions.
 - The agent writes files only. Do not push, tag, publish, open PRs or
   issues, post or send anything. Never contact the live Miniserver or the
   owner's Home Assistant.
-- Commits `docs(release): …`; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Commits `docs(release): …`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

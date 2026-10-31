@@ -145,10 +145,8 @@ Home Assistant LTS import (post-1.0 integration WP), `getReadings`,
 - Read-only API: no builder for any statistics write.
 - No HA imports; ruff py313; `mypy --strict`; no new dependency (use
   `zoneinfo`).
-- Conventional commits (`feat(statistics): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(statistics): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

@@ -185,10 +185,8 @@ best-effort smartmacherei support (1.1), recording from the owner's real HA
 - No real credentials, serials or names in fixtures; the fake Miniserver's
   serial and the fork's synthetic `LoxAPP3.json` only.
 - Commits: `test(takeover): …`, `feat(takeover): …`; bodies cite R8 sections
-  and core paths; end with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  and core paths; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

@@ -269,10 +269,8 @@ Any production schema or platform behaviour (B.6–B.24), dynamic add/remove
 - Platforms never parse raw structure dicts; they use `aioloxone` control
   classes.
 - Small commits (`feat(entity): …`, `feat(registry): …`, `test(parity):
-  …`), no `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  …`), no `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

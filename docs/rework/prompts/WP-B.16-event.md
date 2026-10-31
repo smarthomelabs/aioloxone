@@ -146,10 +146,8 @@ gives.
   `mcp__loxone__*` tools.
 - Never log, fire or expose NFC codes, tags or ids; the test above must
   pin it.
-- Conventional commits (`feat(event): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(event): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

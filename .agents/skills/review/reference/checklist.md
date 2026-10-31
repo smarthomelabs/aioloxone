@@ -90,8 +90,9 @@ Tick each item that the diff touches. Each failing item is a finding in the outp
 
 - [ ] `## Unreleased` in `CHANGELOG.md` has a line for each user-visible change, in the
       project voice.
-- [ ] AI-assisted commits carry `Assisted-by: <tool>:<model>` or `Co-Authored-By:`; no
-      `Signed-off-by` added by an agent (the human signs off for the DCO).
+- [ ] No AI attribution trailers in any commit (`Co-Authored-By:`, `Assisted-by:`); no
+      `Signed-off-by` added by an agent (the human signs off for the DCO); AI help is
+      disclosed in the PR description.
 - [ ] The PR is one topic; no mass reformatting or speculative refactors mixed in.
 - [ ] `AGENTS.md` edits are followed by `uv run python scripts/sync-agent-files.py` (the
       generated `.github/copilot-instructions.md` matches).

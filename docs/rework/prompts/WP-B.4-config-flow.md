@@ -194,10 +194,8 @@ selective import (B.26), value links (B.27), legacy-event option (C.6).
   Miniserver or the owner's Home Assistant; never use `mcp__loxone__*`.
 - `step_id` on every result; selectors for every field; no advanced mode.
 - Small commits (`feat(config_flow): …`, `test(config_flow): …`), no
-  `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

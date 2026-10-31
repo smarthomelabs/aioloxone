@@ -176,10 +176,8 @@ CLI for Home Assistant (it never ships inside the integration).
   not even to test the anonymiser; build synthetic inputs.
 - No HA imports; ruff py313; `mypy --strict`; no new dependency (argparse,
   aiohttp web).
-- Conventional commits (`feat(cli): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+- Conventional commits (`feat(cli): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

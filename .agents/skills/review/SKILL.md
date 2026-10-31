@@ -47,8 +47,8 @@ decide the verdict:
    `_attr_icon`; `entity_id` set by code; a deprecated HA API from the calendar in skill
    `ha-integration-dev`; protocol code in the integration.
 7. **Process:** no `## Unreleased` CHANGELOG line for a user-visible change; a commit by an
-   agent carrying `Signed-off-by`; missing `Assisted-by:`/`Co-Authored-By:` disclosure on
-   AI-assisted commits; an edited file under `tests/fixtures/recorded/`.
+   agent carrying `Signed-off-by`; any `Co-Authored-By:`/`Assisted-by:` trailer (the project
+   forbids AI attribution trailers; disclosure belongs in the PR description); an edited file under `tests/fixtures/recorded/`.
 
 If the diff touches `quality_scale.yaml` (integration), verify each added or changed rule with
 skill `ha-quality-scale` and include the result.

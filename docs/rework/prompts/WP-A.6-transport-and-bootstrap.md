@@ -214,10 +214,8 @@ Reconnect, backoff and the close-code policy (A.7), structure parsing
   Miniserver, Loxone's cloud services or Home Assistant; no
   `mcp__loxone__*` tools.
 - Conventional commits (`feat(transport): …`), bodies citing fork lines
-  and R7 §6 rows, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  and R7 §6 rows; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

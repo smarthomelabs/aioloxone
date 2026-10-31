@@ -246,10 +246,8 @@ release to PyPI (A.1/C.10).
   requirement.
 - ruff targets py314 in this repository on purpose (README §4.3.9).
 - Small commits (`chore: …`, `build: …`, `ci: …`, `docs: …`), no
-  `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 

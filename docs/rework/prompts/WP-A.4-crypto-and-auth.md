@@ -227,10 +227,8 @@ policy (A.7), secured details parsing for intercom video (A.6/B.22),
 - Do not push, tag, publish, open PRs or issues. Do not contact the live
   Miniserver or Home Assistant; no `mcp__loxone__*` tools.
 - Conventional commits (`feat(auth): …`, `feat(crypto): …`), bodies citing
-  fork lines and R4 sections, ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  fork lines and R4 sections; no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

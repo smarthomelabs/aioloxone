@@ -175,10 +175,8 @@ reason).
   `main`; never copy from the private structure file.
 - Ruff py313; `mypy --strict`; no new dependency.
 - Conventional commits (`test(conformance): …`, `chore: remove legacy
-  import`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  import`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

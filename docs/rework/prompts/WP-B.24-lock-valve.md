@@ -117,10 +117,8 @@ durations from HA (`setDuration`, follow-up as a `number`).
   `mcp__loxone__*` tools.
 - Library ruff targets py313, the integration py314.
 - Conventional commits (`feat(controls): irrigation model`,
-  `feat(valve): …`, `docs(adr): …`), ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `feat(valve): …`, `docs(adr): …`); no AI attribution trailers
+  (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 
 ## Verification

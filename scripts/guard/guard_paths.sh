@@ -51,7 +51,8 @@ if name in {"CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.md"}:
 OWNER_ONLY = ("LICENSE", "NOTICE", "AI_POLICY.md", ".pre-commit-config.yaml", ".gitleaks.toml", "uv.lock",
               ".claude/settings.json", "opencode.json", ".github/CODEOWNERS")
 OWNER_ONLY_DIRS = (".github/workflows/", ".github/hooks/", "scripts/guard/", ".opencode/plugins/")
-if rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS):
+if (rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS)) and target.exists():
+    # Creating one of these for the first time (repository bootstrap) is allowed; changing it is not.
     deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply instead.")
 
 if rel.startswith("tests/fixtures/recorded/") and target.exists():

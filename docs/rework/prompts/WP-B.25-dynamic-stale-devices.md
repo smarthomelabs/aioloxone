@@ -162,10 +162,8 @@ guard (C.4), child devices (D13).
 - Only non-deprecated device-registry APIs (`async_get_device_by_identifier`,
   `new_*` arguments; R8 §2.1).
 - Small commits (`feat(dynamic): …`, `feat(stale): …`), no
-  `Signed-off-by`, each ending with
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  ```
+  `Signed-off-by`; no AI attribution trailers
+  (`AGENTS.md` rule 11).
 
 ## Verification
 
