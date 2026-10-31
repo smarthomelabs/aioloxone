@@ -285,7 +285,7 @@ def test_corpus_is_frozen() -> None:
 
 def corpus_validator() -> Draft202012Validator:
     schema = json.loads(Path("schema/corpus-v1.json").read_text(encoding="utf-8"))
-    Draft202012Validator.check_schema(schema, format_checker=None)
+    Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
 
 
@@ -293,7 +293,7 @@ def corpus_validator() -> Draft202012Validator:
 def test_shipped_corpora_validate_against_schema(entry_dir: Path) -> None:
     """Every file of every shipped entry must pass schema v1 (CI conformance)."""
     schema = json.loads(Path("schema/corpus-v1.json").read_text(encoding="utf-8"))
-    Draft202012Validator.check_schema(schema, format_checker=None)
+    Draft202012Validator.check_schema(schema)
     defs = schema["$defs"]
 
     def validate(def_name: str, doc: Any, where: str) -> None:

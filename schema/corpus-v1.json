@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/<org>/aioloxone/schema/corpus-v1.json",
+  "$id": "https://example.invalid/aioloxone/schema/corpus-v1.json",
   "title": "aioloxone conformance corpus entry v1",
   "description": "Language-neutral conformance corpus (docs/corpus.md). One directory per scenario under tests/corpus/<name>/: meta.json (required), structure.json (optional, anonymised LoxAPP3 subset), frames.jsonl (wire frames, one JSON object per line, schema $defs/Frame), expected.jsonl (decoded events in contract shape, $defs/Expected), commands.jsonl (command calls and their unencrypted wire form, $defs/CommandRecord). The Python loader src/aioloxone/testing/corpus.py applies the same rules; tests/test_corpus_schema.py validates every directory against this file.",
   "oneOf": [
