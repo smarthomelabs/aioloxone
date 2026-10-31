@@ -30,6 +30,8 @@ the shared checkout is never on `main`; the reviewer merges inside `.wt/main`
 |---|---|---|---|
 | 23:15 | A.2 | day-WIP snapshot `b3796a2` preserved on `wp/A.2-day-wip`; checkout clean | ok |
 | 23:20 | A.2 | RUN-A.2 dispatched: fixer agent, worktree `.wt/A.2`, branch `wp/A.2-session-contract` from `main`; env notes + day-WIP pointer appended to the pasted prompt | running |
+| ~00:20 | A.2 | RUN-A.2 reported: 4 commits `259e8fe..0e49e18`, all gates green (167 tests, coverage ≥95 %, prek clean), 3 non-vacuity proofs, LC-A.2-1; report on branch at `docs/rework/reports/WP-A.2.md`. Orchestrator spot-check: branch present, no AI/DCO trailers, report committed | done, ready for review |
+| ~00:25 | A.2 | run worktree `.wt/A.2` removed (clean); REVIEW-A.2 dispatched to a fixer agent in `.wt/review-A.2`, merge fallback = existing `.wt/main` | running |
 
-Current wave: 1. Queue stands at: A.2 run in progress → reviewer (REVIEW-A.2)
-→ **owner contract-review gate** (hard stop for waves 2+ tonight).
+Current wave: 1. Queue stands at: A.2 review in progress → then the
+**owner contract-review gate** (hard stop for waves 2+ tonight).
