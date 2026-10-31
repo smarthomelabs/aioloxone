@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-10-31",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Synthetic minimal entry: one value-table, one text-table and one keepalive frame; layouts from Communicating with the Miniserver v17.0."
+}
