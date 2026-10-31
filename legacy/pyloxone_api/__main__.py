@@ -25,10 +25,12 @@ there; it then shows up in ``--format`` automatically. ``web`` is not a
 formatter: it needs a server process, not a printing class.
 
 Fork rule (PS-27): every format redacts the credential states of an NFC
-Code Touch (see :func:`_redacted_uuids`). Upstream prints every state
-value; this fork never lets ``lastcode`` / ``lasttag`` leave the
-connection, so redaction applies to raw, pretty and web alike, and no
-flag turns it off.
+Code Touch (see :func:`redaction.redacted_state_uuids`). Upstream prints
+every state value; this fork never lets ``lastcode`` / ``lasttag`` leave
+the connection, so redaction applies to raw, pretty and web alike, and no
+flag turns it off. The rule itself - which control types and state names
+carry credentials - lives in :mod:`.redaction`, the one place it is
+written down; the Home Assistant coordinator shares it from there.
 """
 
 import argparse
@@ -45,26 +47,20 @@ import urllib.parse
 from aiohttp import web
 
 from .connection import LoxoneConnection
+from .redaction import (  # noqa: F401 - REDACTION and the rule constants stay reachable from this module
+    REDACTION,
+    REDACTED_CONTROL_TYPES,
+    REDACTED_STATE_KEYS,
+    _controls,
+    _strings,
+    redact_states as _redact_states,
+    redacted_state_uuids as _redacted_uuids,
+)
 
 _LOGGER = logging.getLogger(__package__ or "pyloxone_api")
 
 
 _LABEL_WIDTH = 60
-
-#: What a redacted credential value is replaced with. The state *name*
-#: still shows, so the line proves the state exists without revealing it.
-REDACTION = "[redacted]"
-
-#: Control types whose listed states below carry credentials.
-REDACTED_CONTROL_TYPES = frozenset({"NfcCodeTouch"})
-
-#: State names (the keys of a control's ``states`` dict) whose *values*
-#: are credentials. ``lastcode`` / ``lasttag`` are the PS-27 pair. The
-#: Structure File (v16 and v17) documents only the config states of the
-#: reader, not these runtime ones, so it cannot say whether the ``events``
-#: text echoes the entered code - and Loxone lets an installer name an
-#: action after a code, so it can. Redact it too.
-REDACTED_STATE_KEYS = frozenset({"lastcode", "lasttag", "events"})
 
 
 def _write(text: str) -> None:
@@ -77,19 +73,6 @@ def _error(text: str) -> None:
 
 def _text(value) -> str:
     return value if isinstance(value, str) else repr(value)
-
-
-def _redact_states(data, redact: frozenset[str]):
-    """A copy of a state message with credential values replaced (PS-27).
-
-    ``redact`` holds the state uuids collected by :func:`_redacted_uuids`.
-    Command replies pass through: their path carries command names, not
-    state values, and auth replies never reach this tool at all (the
-    connection filters them).
-    """
-    if not isinstance(data, dict) or not redact:
-        return data
-    return {uuid: (REDACTION if uuid in redact else value) for uuid, value in data.items()}
 
 
 class Formatter:
@@ -156,23 +139,6 @@ FORMATTERS: dict[str, type[Formatter]] = {
 }
 
 
-def _strings(value) -> list[str]:
-    if isinstance(value, str):
-        values = [value]
-    elif isinstance(value, list):
-        values = [item for item in value if isinstance(item, str)]
-    else:
-        values = []
-    return [item for item in values if item]
-
-
-def _controls(structure: dict) -> dict:
-    """All controls, including the autopilot section, which is outside ``controls``."""
-    controls = dict(structure.get("autopilot") or {})
-    controls.update(structure.get("controls") or {})
-    return controls
-
-
 def _control_uuids(structure: dict, roots: list[str]) -> frozenset[str]:
     """Every uuid of the given controls: their own, their states and their sub-controls."""
     controls = _controls(structure)
@@ -191,31 +157,6 @@ def _control_uuids(structure: dict, roots: list[str]) -> frozenset[str]:
         for value in (control.get("states") or {}).values():
             found.update(_strings(value))
         pending.extend((sub_uuid, sub) for sub_uuid, sub in (control.get("subControls") or {}).items())
-    return frozenset(found)
-
-
-def _redacted_uuids(structure: dict) -> frozenset[str]:
-    """State uuids whose *value* is a credential and must never be printed.
-
-    Resolved by control type and state name from the structure file
-    (:data:`REDACTED_CONTROL_TYPES`, :data:`REDACTED_STATE_KEYS`). The
-    names themselves are never sensitive - only the values are replaced,
-    by every format (PS-27).
-    """
-    found: set[str] = set()
-
-    def walk(control: object) -> None:
-        if not isinstance(control, dict):
-            return
-        if control.get("type") in REDACTED_CONTROL_TYPES:
-            for key, value in (control.get("states") or {}).items():
-                if str(key).lower() in REDACTED_STATE_KEYS:
-                    found.update(_strings(value))
-        for sub in (control.get("subControls") or {}).values():
-            walk(sub)
-
-    for control in _controls(structure).values():
-        walk(control)
     return frozenset(found)
 
 
