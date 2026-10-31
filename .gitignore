@@ -22,6 +22,8 @@ __pycache__/
 .venv/
 build/
 dist/
+.coverage
+.coverage.*
 coverage.json
 .mypy_cache/
 .ruff_cache/
