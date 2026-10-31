@@ -59,7 +59,10 @@ jobs:
           names = zipfile.ZipFile(wheel).namelist()
           if "aioloxone/py.typed" not in names:
               sys.exit(f"{wheel.name} does not contain aioloxone/py.typed")
-          print(f"{wheel.name}: py.typed present")
+          legacy = [n for n in names if n.startswith("legacy/")]
+          if legacy:
+              sys.exit(f"{wheel.name} ships legacy/ ({legacy[:3]}...): it must not")
+          print(f"{wheel.name}: py.typed present, no legacy/ inside")
           PY
 
   # ---------------------------------------------------------------------------
