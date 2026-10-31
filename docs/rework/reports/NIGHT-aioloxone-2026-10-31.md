@@ -1,0 +1,35 @@
+# Night log: aioloxone — 2026-10-31/11-01
+
+Orchestrator: night agent, library queue (A.1–A.16) only; B packages belong
+to the integration orchestrator. Shared checkout left on `wp/A.2-day-wip`
+(clean).
+
+## Environment adaptation (recorded for the owner)
+
+`opencode.json` sets `permission.external_directory: deny`, so no agent in
+this repository can `cd` to `~/github/wt/…`. Worktrees therefore live inside
+the checkout under `.wt/` (ignored via `.git/info/exclude`, not `.gitignore`,
+so no tracked file changes): run `.wt/<WP>`, review `.wt/review-<WP>`, the
+orchestrator's main worktree is `.wt/main`. `main` is checked out there, so
+the shared checkout is never on `main`; the reviewer merges inside `.wt/main`
+(as the REVIEW template's fallback branch prescribes) instead of via a new
+`wt/<repo>-main` worktree, which git would refuse.
+
+## State at start (2026-10-31 ~23:10)
+
+- `main` = `efbddbf` (A.1 merged, queue prompts added). Wave 1.
+- Runnable here: **A.2** only. A.3/A.8 need A.2 merged *and* the owner's
+  contract review — the hard gate after wave 1.
+- A daytime session had left unverified partial A.2 work in the shared
+  checkout: committed as `b3796a2`, branch renamed to `wp/A.2-day-wip`
+  (reference only, not for merge), freeing `wp/A.2-session-contract`.
+
+## Log
+
+| Time | Pkg | Action | Result |
+|---|---|---|---|
+| 23:15 | A.2 | day-WIP snapshot `b3796a2` preserved on `wp/A.2-day-wip`; checkout clean | ok |
+| 23:20 | A.2 | RUN-A.2 dispatched: fixer agent, worktree `.wt/A.2`, branch `wp/A.2-session-contract` from `main`; env notes + day-WIP pointer appended to the pasted prompt | running |
+
+Current wave: 1. Queue stands at: A.2 run in progress → reviewer (REVIEW-A.2)
+→ **owner contract-review gate** (hard stop for waves 2+ tonight).
