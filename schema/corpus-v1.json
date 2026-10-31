@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/<org>/aioloxone/schema/corpus-v1.json",
+  "title": "aioloxone conformance corpus entry v1",
+  "description": "Language-neutral conformance corpus (docs/corpus.md). One directory per scenario under tests/corpus/<name>/: meta.json (required), structure.json (optional, anonymised LoxAPP3 subset), frames.jsonl (wire frames, one JSON object per line, schema $defs/Frame), expected.jsonl (decoded events in contract shape, $defs/Expected), commands.jsonl (command calls and their unencrypted wire form, $defs/CommandRecord). The Python loader src/aioloxone/testing/corpus.py applies the same rules; tests/test_corpus_schema.py validates every directory against this file.",
+  "oneOf": [
+    { "$ref": "#/$defs/Meta" },
+    { "$ref": "#/$defs/Frame" },
+    { "$ref": "#/$defs/Expected" },
+    { "$ref": "#/$defs/CommandRecord" }
+  ],
+  "$defs": {
+    "Base64": { "type": "string", "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$" },
+    "Meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "source", "date", "evidence", "redaction"],
+      "properties": {
+        "schema": { "const": 1 },
+        "source": { "enum": ["synthetic", "recorded"] },
+        "firmware": { "type": ["string", "null"], "description": "Firmware of the device the entry was recorded from, null for synthetic." },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "generation": { "enum": ["gen1", "gen2", "go", "compact", null] },
+        "redaction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tool", "version"],
+          "properties": { "tool": { "type": "string", "minLength": 1 }, "version": { "type": "string" } },
+          "description": "For source=recorded: the A.15 anonymiser and version; no un-redacted capture may be committed."
+        },
+        "evidence": { "enum": ["D", "O"], "description": "D = layouts from the v17 documents; O = observed on hardware." },
+        "notes": { "type": "string" }
+      }
+    },
+    "Frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["t", "dir", "kind"],
+      "properties": {
+        "t": { "type": "number", "minimum": 0, "description": "Seconds since the session start of the entry." },
+        "dir": { "enum": ["in", "out"], "description": "From the Miniserver, or sent by the client." },
+        "kind": { "enum": ["text", "binary"] },
+        "text": { "type": "string", "description": "Payload of a websocket text message (kind=text)." },
+        "header_b64": {
+          "$ref": "#/$defs/Base64",
+          "description": "The 8-byte binary header (identifier byte table, docs/corpus.md). Frames are recorded logically: header and payload of one message on one line; a replayer sends them as two websocket messages [D]."
+        },
+        "payload_b64": { "$ref": "#/$defs/Base64", "description": "Binary payload; absent means empty (e.g. the keepalive reply or out-of-service header)." }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "text" } }, "required": ["kind"] }, "then": { "required": ["text"], "not": { "anyOf": [{ "required": ["header_b64"] }, { "required": ["payload_b64"] }] } } },
+        { "if": { "properties": { "kind": { "const": "binary" } }, "required": ["kind"] }, "then": { "required": ["header_b64"], "not": { "required": ["text"] } } }
+      ]
+    },
+    "Expected": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "enum": ["state", "connection", "structure_changed", "auth_required", "token_changed", "text_state", "daytimer", "weather", "slots_exhausted", "out_of_service"],
+          "description": "'state' is corpus-only (per-uuid contract callbacks); every other value is the type tag of a contract event, payload as in contract-v1.json without the uuid for state (uuid/value inline)."
+        },
+        "uuid": { "type": "string" },
+        "value": { "type": ["number", "string"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "state" } } }, "then": { "required": ["uuid", "value"] } }
+      ]
+    },
+    "CommandRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "wire"],
+      "properties": {
+        "call": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["uuid", "action"],
+          "properties": {
+            "uuid": { "type": "string", "minLength": 1 },
+            "action": { "type": "string", "minLength": 1 },
+            "verify": { "oneOf": [{ "type": "object" }, { "type": "null" }] }
+          }
+        },
+        "wire": {
+          "type": "string",
+          "description": "Unencrypted command path, e.g. 'jdev/sps/io/<uuid>/on'. Secured commands record 'jdev/sps/ios/{hash}/<uuid>/<action>' with the literal {hash} placeholder - a hash is a secret."
+        },
+        "secured": { "type": "boolean", "default": false }
+      }
+    }
+  }
+}

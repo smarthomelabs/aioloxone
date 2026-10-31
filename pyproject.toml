@@ -41,12 +41,14 @@ Issues = "https://github.com/<org>/aioloxone/issues"
 [dependency-groups]
 dev = [
     "freezegun>=1.5",
+    "jsonschema[format]>=4.23", # schema validation in tests only; the library itself carries no validation dependency (WP-A.2)
     "mypy>=1.15",
     "prek>=0.3",
     "pytest>=8.3",
     "pytest-asyncio>=1.0",
     "pytest-cov>=6.0",
     "ruff==0.15.20", # keep equal to the ruff hook in .pre-commit-config.yaml
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -85,9 +87,14 @@ convention = "pep257" # summary on the first line; resolves the D2xx conflicts
 # use os path helpers, live without __init__.py and launch local helper
 # scripts. TC001-TC003/PLC0415: tests annotate with imported types (pytest
 # fixtures) and import aioloxone inside a test on purpose (test_package.py).
-"tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC001", "TC002", "TC003", "PLC0415"]
+# DTZ001/S106: tests build naive datetimes and fake token values on purpose
+# (WP-A.2 guards exactly these); gitleaks still screens for real secrets.
+"tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC001", "TC002", "TC003", "PLC0415", "DTZ001", "S106"]
 # One-off command-line helpers print on purpose.
 "scripts/**" = ["T201"]
+# Exception names are the contract from WP-A.2 (docs/contract.md); the name
+# LoxoneCommandRejected without an Error suffix is deliberate.
+"src/aioloxone/errors.py" = ["N818"]
 # Seeded agent files are copied verbatim from the agent-files tree (prompts
 # README §4.7); drift them would break the meta test's byte-for-byte sync.
 "scripts/sync-agent-files.py" = ["PTH115"]

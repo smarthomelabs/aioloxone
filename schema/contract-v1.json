@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/aioloxone/schema/contract-v1.json",
+  "title": "aioloxone session contract v1",
+  "description": "Language-neutral mirror of src/aioloxone/contract.py (CONTRACT_VERSION 1). Every object produced by aioloxone.contract.to_jsonable validates against oneOf at the root. Field names are the snake_case Python names. Protocol facts carry their evidence tags in the Python docstrings.",
+  "oneOf": [
+    { "$ref": "#/$defs/StateValue" },
+    { "$ref": "#/$defs/Snapshot" },
+    { "$ref": "#/$defs/Command" },
+    { "$ref": "#/$defs/CommandResult" },
+    { "$ref": "#/$defs/TokenData" },
+    { "$ref": "#/$defs/SessionStats" },
+    { "$ref": "#/$defs/Events" }
+  ],
+  "$defs": {
+    "Datetime": { "type": "string", "format": "date-time" },
+    "StateValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "ts", "confirmed"],
+      "properties": {
+        "value": { "type": ["number", "string"] },
+        "ts": { "$ref": "#/$defs/Datetime" },
+        "confirmed": { "type": "boolean" }
+      }
+    },
+    "Snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["structure", "states"],
+      "properties": {
+        "structure": { "type": "object", "description": "aioloxone.structure.Structure (A.8); opaque here." },
+        "states": { "type": "object", "additionalProperties": { "$ref": "#/$defs/StateValue" } }
+      }
+    },
+    "VerifySpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state_uuid", "predicate", "timeout"],
+      "properties": {
+        "state_uuid": { "type": "string", "minLength": 1 },
+        "predicate": {
+          "type": "string",
+          "pattern": "^(==|!=|<=|>=|<|>) \\S.*$",
+          "description": "OP LITERAL; LITERAL is a number or a double-quoted string, e.g. '== 1' or '\"auto\"'."
+        },
+        "timeout": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "Command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uuid", "action", "verify"],
+      "properties": {
+        "uuid": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Loxone command word with slash-joined arguments, e.g. 'changeTo/0' [D]."
+        },
+        "verify": { "oneOf": [{ "$ref": "#/$defs/VerifySpec" }, { "type": "null" }] }
+      }
+    },
+    "CommandResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "value", "verified"],
+      "properties": {
+        "code": { "type": "integer", "description": "LL Code. Code 200 never proves a write [O]." },
+        "value": { "type": ["string", "null"] },
+        "verified": { "type": ["boolean", "null"], "description": "null = not requested or nothing to read back." }
+      }
+    },
+    "TokenData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "valid_until", "hash_alg", "unsecure_password"],
+      "description": "No password field: unsecure_password is the unsecurePass flag [D], not a credential. valid_until: seconds since 2009-01-01 UTC [D].",
+      "properties": {
+        "token": { "type": "string", "minLength": 1 },
+        "valid_until": { "type": "integer" },
+        "hash_alg": { "type": "string" },
+        "unsecure_password": { "type": "boolean" }
+      }
+    },
+    "SessionStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "messages_in",
+        "messages_out",
+        "bytes_in",
+        "bytes_out",
+        "reconnects",
+        "refresh_failures",
+        "seconds_since_keepalive"
+      ],
+      "properties": {
+        "messages_in": { "type": "integer", "minimum": 0 },
+        "messages_out": { "type": "integer", "minimum": 0 },
+        "bytes_in": { "type": "integer", "minimum": 0 },
+        "bytes_out": { "type": "integer", "minimum": 0 },
+        "reconnects": { "type": "integer", "minimum": 0 },
+        "refresh_failures": { "type": "integer", "minimum": 0 },
+        "seconds_since_keepalive": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "ConnectionChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "state", "reason", "close_code"],
+      "properties": {
+        "type": { "const": "connection" },
+        "state": { "enum": ["connecting", "connected", "reconnecting", "auth_required", "closed"] },
+        "reason": { "type": ["string", "null"] },
+        "close_code": { "type": ["integer", "null"], "description": "Websocket close code 4003-4008 [D]." }
+      }
+    },
+    "StructureChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "last_modified"],
+      "properties": {
+        "type": { "const": "structure_changed" },
+        "last_modified": { "type": "string" }
+      }
+    },
+    "AuthRequired": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "reason"],
+      "properties": {
+        "type": { "const": "auth_required" },
+        "reason": { "type": "string", "description": "Machine-readable: invalid-credentials, token-invalid, user-blocked, user-disabled." }
+      }
+    },
+    "TokenChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "token"],
+      "properties": {
+        "type": { "const": "token_changed" },
+        "token": { "$ref": "#/$defs/TokenData" }
+      }
+    },
+    "TextStateEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "uuid", "icon_uuid", "text"],
+      "description": "Text state table entry, binary identifier 3 [D].",
+      "properties": {
+        "type": { "const": "text_state" },
+        "uuid": { "type": "string" },
+        "icon_uuid": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "DaytimerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "from_minutes", "to_minutes", "need_activate", "value"],
+      "properties": {
+        "mode": { "type": "integer" },
+        "from_minutes": { "type": "integer", "description": "Minutes since local midnight [D]." },
+        "to_minutes": { "type": "integer" },
+        "need_activate": { "type": "integer" },
+        "value": { "type": "number" }
+      }
+    },
+    "DaytimerEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "uuid", "default_value", "entries"],
+      "description": "Daytimer table entry, binary identifier 4 [D].",
+      "properties": {
+        "type": { "const": "daytimer" },
+        "uuid": { "type": "string" },
+        "default_value": { "type": "number" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/DaytimerEntry" } }
+      }
+    },
+    "WeatherEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timestamp_raw",
+        "weather_type",
+        "wind_direction",
+        "solar_radiation",
+        "relative_humidity",
+        "temperature",
+        "perceived_temperature",
+        "dew_point",
+        "precipitation",
+        "wind_speed",
+        "barometric_pressure"
+      ],
+      "description": "timestamp_raw keeps the raw int32: its epoch is unverified (verification debt 4).",
+      "properties": {
+        "timestamp_raw": { "type": "integer" },
+        "weather_type": { "type": "integer" },
+        "wind_direction": { "type": "integer" },
+        "solar_radiation": { "type": "integer" },
+        "relative_humidity": { "type": "integer" },
+        "temperature": { "type": "number" },
+        "perceived_temperature": { "type": "number" },
+        "dew_point": { "type": "number" },
+        "precipitation": { "type": "number" },
+        "wind_speed": { "type": "number" },
+        "barometric_pressure": { "type": "number" }
+      }
+    },
+    "WeatherEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "uuid", "last_update", "entries"],
+      "description": "Weather table entry, binary identifier 7 [D]; last_update = uint32 seconds since 2009 UTC converted to ISO 8601 UTC.",
+      "properties": {
+        "type": { "const": "weather" },
+        "uuid": { "type": "string" },
+        "last_update": { "$ref": "#/$defs/Datetime" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/WeatherEntry" } }
+      }
+    },
+    "SlotsExhausted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "code"],
+      "properties": {
+        "type": { "const": "slots_exhausted" },
+        "code": { "type": "integer", "description": "901 (max connections [D]) or close 4008 (no event slot [D])." }
+      }
+    },
+    "OutOfService": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "description": "Header identifier 5: Miniserver restart [D].",
+      "properties": { "type": { "const": "out_of_service" } }
+    },
+    "Events": {
+      "oneOf": [
+        { "$ref": "#/$defs/ConnectionChanged" },
+        { "$ref": "#/$defs/StructureChanged" },
+        { "$ref": "#/$defs/AuthRequired" },
+        { "$ref": "#/$defs/TokenChanged" },
+        { "$ref": "#/$defs/TextStateEvent" },
+        { "$ref": "#/$defs/DaytimerEvent" },
+        { "$ref": "#/$defs/WeatherEvent" },
+        { "$ref": "#/$defs/SlotsExhausted" },
+        { "$ref": "#/$defs/OutOfService" }
+      ]
+    }
+  }
+}
