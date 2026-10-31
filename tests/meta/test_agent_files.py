@@ -247,12 +247,7 @@ def test_claude_settings_deny_production_writes_and_wire_existing_guards() -> No
     deny = set(settings["permissions"]["deny"])
     for tool in LOXONE_WRITE_TOOLS:
         assert tool in deny, f".claude/settings.json must deny {tool}"
-    commands = [
-        hook["command"]
-        for groups in settings["hooks"].values()
-        for group in groups
-        for hook in group["hooks"]
-    ]
+    commands = [hook["command"] for groups in settings["hooks"].values() for group in groups for hook in group["hooks"]]
     assert commands
     for command in commands:
         match = re.search(r"scripts/guard/[A-Za-z0-9_]+\.sh", command)
