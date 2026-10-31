@@ -32,6 +32,21 @@ the shared checkout is never on `main`; the reviewer merges inside `.wt/main`
 | 23:20 | A.2 | RUN-A.2 dispatched: fixer agent, worktree `.wt/A.2`, branch `wp/A.2-session-contract` from `main`; env notes + day-WIP pointer appended to the pasted prompt | running |
 | ~00:20 | A.2 | RUN-A.2 reported: 4 commits `259e8fe..0e49e18`, all gates green (167 tests, coverage ≥95 %, prek clean), 3 non-vacuity proofs, LC-A.2-1; report on branch at `docs/rework/reports/WP-A.2.md`. Orchestrator spot-check: branch present, no AI/DCO trailers, report committed | done, ready for review |
 | ~00:25 | A.2 | run worktree `.wt/A.2` removed (clean); REVIEW-A.2 dispatched to a fixer agent in `.wt/review-A.2`, merge fallback = existing `.wt/main` | running |
+| ~01:10 | A.2 | REVIEW-A.2: **MERGED** — merge commit `607714c` on `main`, review file `d5151a8`. Reviewer re-ran all gates (167 tests, coverage 100 %, prek 16/16), reproduced non-vacuity proofs 1 and 2, trailer/secret scan clean, evidence tags verified. 6 non-blocking findings recorded (A.3 to add a decode test over `sample-minimal`; enum-pinning test; pyc/AGENTS.md pre-existing chores) | merged |
 
-Current wave: 1. Queue stands at: A.2 review in progress → then the
-**owner contract-review gate** (hard stop for waves 2+ tonight).
+## End of night state
+
+Wave 1 (library side) complete: A.1 + A.2 merged on `main` (tip `d5151a8`).
+Everything else in the library queue — wave 2 (A.3, A.8) onward — sits behind
+the **owner contract-review gate** (README §3 / QUEUE "after wave 1: contract
+reviewed by the owner"), a hard stop for unattended runs. Nothing was pushed;
+shared checkout left clean on `wp/A.2-day-wip` (reference branch, deletable).
+
+Open items handed to the owner (from `docs/rework/reports/WP-A.2.md` §7 and
+REVIEW-A.2): contract questions 1–3 (`secured_details` ownership, D7 token
+permission, no `send_raw` in v1), D19 (loxstudio fixtures → corpus
+conversion), and the two A.1-seed chores (untrack `__pycache__`, agent-file
+map sync). A.3 must add a decoder test over `tests/corpus/sample-minimal`
+(REVIEW-A.2 finding 1).
+
+Current wave: 1 done. Queue stands at the **owner contract-review gate**.
