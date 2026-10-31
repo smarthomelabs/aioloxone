@@ -16,16 +16,18 @@ repos:
         args: [--maxkb=1024]
       - id: detect-private-key
       - id: end-of-file-fixer
-        exclude: ^tests/fixtures/recorded/
+        exclude: ^(tests/fixtures/recorded|legacy)/
       - id: trailing-whitespace
-        exclude: ^tests/fixtures/recorded/
+        exclude: ^(tests/fixtures/recorded|legacy)/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.20                   # keep equal to the ruff pin in pyproject.toml
     hooks:
       - id: ruff-check
-        args: [--fix]
+        args: [--fix, --force-exclude]   # --force-exclude makes the pyproject exclude apply to explicit paths
+        exclude: ^legacy/
       - id: ruff-format
+        exclude: ^legacy/
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.28.0                    # verify the latest tag when bumping
