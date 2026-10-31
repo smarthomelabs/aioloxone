@@ -66,7 +66,7 @@ from Loxone, so not translated).
 
 ### Code from earlier WPs
 
-`aioloxone.controls.inputs` (Pushbutton, UpDownDigital), 
+`aioloxone.controls.inputs` (Pushbutton, UpDownDigital),
 `aioloxone.controls.intercom` (outputs, answer),
 `aioloxone.controls.security` (Alarm `quit`, SmokeAlarm `mute`/`confirm`),
 `aioloxone.controls.climate` (Ventilation `ackFilterChange`); B.5's

@@ -24,7 +24,7 @@ repos:
     rev: v0.15.20                   # keep equal to the ruff pin in pyproject.toml
     hooks:
       - id: ruff-check
-        args: [--fix, --force-exclude]   # --force-exclude makes the pyproject exclude apply to explicit paths
+        args: [--fix]                # the hook adds --force-exclude, so the pyproject exclude of legacy/ holds
         exclude: ^legacy/
       - id: ruff-format
         exclude: ^legacy/

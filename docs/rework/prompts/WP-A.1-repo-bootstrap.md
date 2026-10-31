@@ -16,7 +16,7 @@ R=~/github/aioloxone
 git -C $R fetch --all --prune
 # an empty repo has no main yet: create the root commit first if needed
 git -C $R rev-parse --verify main >/dev/null 2>&1 || \
-  git -C $R commit --allow-empty -m "chore: initial commit" 
+  git -C $R commit --allow-empty -m "chore: initial commit"
 git -C $R worktree add ~/github/wt/aioloxone-A.1 -b wp/A.1-repo-bootstrap main
 cd ~/github/wt/aioloxone-A.1
 ```
@@ -235,7 +235,7 @@ uv run mypy
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
 uv build && uvx twine check dist/*
-python3 -m zipfile -l dist/aioloxone-0.0.1-py3-none-any.whl | grep -E 'py.typed|legacy' 
+python3 -m zipfile -l dist/aioloxone-0.0.1-py3-none-any.whl | grep -E 'py.typed|legacy'
 git log --oneline --follow -- legacy/pyloxone_api/connection.py | tail -3   # history arrived
 ```
 

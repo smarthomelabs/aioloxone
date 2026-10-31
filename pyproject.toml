@@ -83,9 +83,9 @@ convention = "pep257" # summary on the first line; resolves the D2xx conflicts
 # Test suites may be less strict about style, docs and magic numbers
 # (convention carried over from the fork's ruff.toml). PTH/INP001/S603: tests
 # use os path helpers, live without __init__.py and launch local helper
-# scripts. TC003/PLC0415: tests annotate with imported stdlib types and
-# import aioloxone inside a test on purpose (see tests/test_package.py).
-"tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC003", "PLC0415"]
+# scripts. TC001-TC003/PLC0415: tests annotate with imported types (pytest
+# fixtures) and import aioloxone inside a test on purpose (test_package.py).
+"tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC001", "TC002", "TC003", "PLC0415"]
 # One-off command-line helpers print on purpose.
 "scripts/**" = ["T201"]
 # Seeded agent files are copied verbatim from the agent-files tree (prompts
