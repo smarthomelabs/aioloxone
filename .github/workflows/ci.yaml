@@ -67,49 +67,26 @@ jobs:
   # The rule is "above 95 % for every module", not an average.
   # ---------------------------------------------------------------------------
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14"]
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --group dev
-      - name: pytest
-        run: >-
-          uv run --no-sync pytest
-          --cov=aioloxone
-          --cov-branch
-          --cov-report=term-missing:skip-covered
-          --cov-report=json:coverage.json
-          -p no:cacheprovider
+      - name: pytest (coverage.json comes from the pyproject addopts)
+        run: uv run --no-sync pytest
       - name: Coverage gate (every module above 95 %)
-        run: |
-          python - <<'PY'
-          import json, sys
-          files = json.load(open("coverage.json"))["files"]
-          low = []
-          for path, data in sorted(files.items()):
-              summary = data["summary"]
-              statements = summary["num_statements"] + summary.get("num_branches", 0)
-              if statements == 0:
-                  continue
-              pct = summary["percent_covered"]
-              if pct <= 95.0:
-                  low.append(f"{pct:6.2f} %  {path}  (missing lines {summary['missing_lines']})")
-          if low:
-              print("Modules at or below 95 % coverage:")
-              print("\n".join(low))
-              sys.exit(1)
-          print(f"All {len(files)} modules are above 95 % coverage.")
-          PY
+        run: uv run --no-sync python scripts/check_coverage.py
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: coverage-${{ matrix.python }}
+          name: coverage-${{ matrix.os }}-${{ matrix.python }}
           path: coverage.json
           if-no-files-found: ignore
 
@@ -164,6 +141,8 @@ jobs:
         with:
           python-version: ${{ env.DEFAULT_PYTHON }}
       - run: uv build
+      - name: twine check
+        run: uvx twine check dist/*
       - name: Version matches tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

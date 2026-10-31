@@ -1,0 +1,59 @@
+name: Release
+
+# Publish to PyPI happens from a *published GitHub release* only: the owner
+# reviews the branch, merges, and creates the full release v<version>
+# (skill release). Authentication is PyPI trusted publishing (OIDC):
+# no API tokens anywhere. The owner must create the `pypi` environment with
+# required reviewers, and add the trusted publisher on PyPI pointing at
+# this workflow (workflow: release.yaml, environment: pypi).
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"   # build on the supported floor interpreter
+      - name: Release tag equals the package version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          echo "tag=${TAG} pyproject=${VERSION}"
+          test "${TAG}" = "${VERSION}"
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Check metadata
+        run: uvx twine check dist/*
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/aioloxone/
+    permissions:
+      id-token: write   # trusted publishing and attestations; nothing else
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist
+      - name: Publish to PyPI (trusted publishing, no tokens)
+        uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          attestations: true
