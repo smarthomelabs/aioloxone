@@ -3,6 +3,20 @@
 <!-- Staged section only. Setup, tests, DCO and the live-check process for humans
      are added around it when the repository is created. -->
 
+## Day one
+
+```bash
+git clone https://github.com/<org>/aioloxone   # <org>: decision D3, see README
+cd aioloxone
+uv sync                       # installs the project and the dev tools from uv.lock
+uv run prek install           # once per clone: the gates run on every commit
+uv run pytest                 # full suite, per-module coverage floor
+uv run prek run --all-files   # everything CI's lint job runs
+```
+
+Python 3.13 or newer (the floor is 3.13; see
+`docs/decisions/A.1-dependency-set.md`).
+
 ## Working with AI assistants
 
 AI coding assistants are welcome here. Most of this project was written with
