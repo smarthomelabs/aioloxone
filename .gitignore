@@ -1,0 +1,16 @@
+# --- Agent instruction overrides: never commit (they shadow AGENTS.md) ---
+# CLAUDE.local.md switches off Claude Code's AGENTS.md reading;
+# AGENTS.override.md outranks AGENTS.md in Codex and Hermes;
+# .hermes.md / HERMES.md outrank AGENTS.md in Hermes.
+CLAUDE.local.md
+**/CLAUDE.local.md
+AGENTS.override.md
+**/AGENTS.override.md
+.hermes.md
+HERMES.md
+.claude/settings.local.json
+
+# --- Credentials and local state ---
+.env
+.env.*
+.lox/

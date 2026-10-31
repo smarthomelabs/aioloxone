@@ -1,0 +1,70 @@
+# Run with prek (drop-in for pre-commit): `uv run prek install` once, then
+# `uv run prek run --all-files`. CI runs the same file. Binding for humans and
+# agents; the agent hooks in .claude/, .github/hooks/ and .opencode/ are only a
+# convenience on top of this.
+default_install_hook_types: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-symlinks          # catches a broken .claude/skills link
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: ^tests/fixtures/recorded/
+      - id: trailing-whitespace
+        exclude: ^tests/fixtures/recorded/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.20                   # keep equal to the ruff pin in pyproject.toml
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.28.0                    # verify the latest tag when bumping
+    hooks:
+      - id: gitleaks                # default rules + Loxone rules in .gitleaks.toml
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy --strict
+        entry: uv run --no-sync mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false       # mypy reads its file set from pyproject.toml
+
+      - id: protected-files
+        name: protected files (recorded captures, licence, policy, released CHANGELOG)
+        entry: scripts/guard/check_protected.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+
+      - id: agent-files
+        name: agent files in sync with AGENTS.md
+        entry: uv run --no-sync python scripts/sync-agent-files.py --check
+        language: system
+        pass_filenames: false
+        files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|.*/CLAUDE\.md|\.github/copilot-instructions\.md|scripts/sync-agent-files\.py|\.claude/|\.agents/)
+
+      - id: agent-files-test
+        name: agent files meta test
+        entry: uv run --no-sync pytest tests/meta -q --no-cov -p no:cacheprovider
+        language: system
+        pass_filenames: false
+        files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|\.github/|\.agents/|\.claude/|opencode\.json|\.gemini/|\.gitignore|tests/meta/)
+
+      - id: pytest-fast
+        name: pytest (fast subset, no network)
+        entry: uv run --no-sync pytest -x -q -m "not slow" --no-cov -p no:cacheprovider
+        language: system
+        pass_filenames: false
+        types_or: [python, json]

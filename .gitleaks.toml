@@ -1,0 +1,39 @@
+# gitleaks configuration: the default rule set plus Loxone-specific secrets.
+# Used by the `gitleaks` prek hook and the CI secret-scan job.
+
+title = "aioloxone / ha-loxone-miniserver secrets"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "loxone-auth-hash"
+description = "Loxone auth, token or visualisation hash in a command path"
+regex = '''(?i)(?:authwithtoken|getjwt|gettoken|refreshjwt|checktoken|killtoken|sps/ios|checkuservisupwd)/([0-9a-f]{40,})'''
+secretGroup = 1
+keywords = ["authwithtoken", "getjwt", "gettoken", "refreshjwt", "checktoken", "killtoken", "ios/", "checkuservisupwd"]
+
+[[rules]]
+id = "loxone-autht-query"
+description = "Loxone token hash in an HTTP query string"
+regex = '''(?i)[?&]autht=([0-9a-f]{40,})'''
+secretGroup = 1
+keywords = ["autht="]
+
+[[rules]]
+id = "loxone-nfc-credential"
+description = "NFC Code Touch lastcode or lasttag value"
+regex = '''(?i)["'](?:lastcode|lasttag)["']\s*:\s*["']([^"'<>*]{3,})["']'''
+secretGroup = 1
+keywords = ["lastcode", "lasttag"]
+
+[[rules]]
+id = "loxone-jwt-token-field"
+description = "Loxone JWT returned by getjwt or refreshjwt"
+regex = '''(?i)["']token["']\s*:\s*["'](eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})["']'''
+secretGroup = 1
+keywords = ["eyj"]
+
+[allowlist]
+description = "Redaction placeholders used in fixtures and docs"
+regexes = ['''(?i)<redacted[^>]*>''', '''(?i)\*\*redacted\*\*''', '''(?i)REDACTED''']

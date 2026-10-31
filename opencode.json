@@ -1,0 +1,92 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["AGENTS.md"],
+  "permission": {
+    "edit": "allow",
+    "webfetch": "ask",
+    "external_directory": "deny",
+    "bash": {
+      "*": "allow",
+      "git push*": "deny",
+      "git tag*": "deny",
+      "git tag -l*": "allow",
+      "git tag --list*": "allow",
+      "git commit*--no-verify*": "deny",
+      "git commit*--signoff*": "deny",
+      "git commit -s*": "deny",
+      "SKIP=*": "deny",
+      "ALLOW_PROTECTED_EDIT=*": "deny",
+      "gh pr create*": "deny",
+      "gh pr merge*": "deny",
+      "gh pr comment*": "deny",
+      "gh pr review*": "deny",
+      "gh pr close*": "deny",
+      "gh issue create*": "deny",
+      "gh issue comment*": "deny",
+      "gh issue close*": "deny",
+      "gh release*": "deny",
+      "gh api*": "ask",
+      "twine upload*": "deny",
+      "uv publish*": "deny",
+      "curl*": "ask",
+      "wget*": "ask",
+      "ssh*": "deny",
+      "scp*": "deny",
+      "nc *": "deny",
+      "websocat*": "deny",
+      "cat .env*": "deny"
+    }
+  },
+  "tools": {
+    "loxone_*": false,
+    "homeassistant_*": false
+  },
+  "agent": {
+    "reviewer": {
+      "description": "Read-only review of the current branch or a diff in aioloxone; reports findings with file and line, never edits or posts.",
+      "mode": "subagent",
+      "prompt": "You are the project's reviewer. Load the skill `review` (.agents/skills/review/SKILL.md) and follow its scope, checklist and output format. Judge library code with the skill `aioloxone-lib` and protocol claims with the skill `loxone-protocol`. Do not edit files, contact devices or post anything. Return the review as text.",
+      "permission": {
+        "edit": "deny",
+        "webfetch": "deny",
+        "bash": {
+          "*": "deny",
+          "git diff*": "allow",
+          "git log*": "allow",
+          "git show*": "allow",
+          "uv run pytest*": "allow",
+          "uv run ruff check*": "allow",
+          "uv run mypy*": "allow"
+        }
+      }
+    },
+    "test-writer": {
+      "description": "Writes regression and conformance tests against the fake Miniserver and proves each one non-vacuous.",
+      "mode": "subagent",
+      "prompt": "You write tests, not production code. Load the skills `aioloxone-lib` (testing rules in reference/testing.md) and `loxone-protocol` (evidence). Edit only under tests/; never hand-edit tests/fixtures/recorded/. For every new test, reintroduce the defect, see the test fail, restore, see it pass, and report `Non-vacuous: reverting <change> fails <test id>`. Never contact real hardware.",
+      "permission": {
+        "webfetch": "deny",
+        "bash": {
+          "*": "deny",
+          "git diff*": "allow",
+          "git status*": "allow",
+          "git stash*": "allow",
+          "git apply*": "allow",
+          "uv run pytest*": "allow",
+          "uv run ruff*": "allow",
+          "uv run mypy*": "allow"
+        }
+      }
+    },
+    "protocol-verifier": {
+      "description": "Checks Loxone protocol claims in a change against documented, observed and recorded evidence, tags them D/O/R/X/I and drafts LIVE-CHECKS.md entries. Read-only, no network.",
+      "mode": "subagent",
+      "prompt": "You verify protocol claims; you do not implement. Load the skills `loxone-protocol` and `live-check`. For each claim report file:line, the claim, its evidence tag and source, and whether the code matches. Draft a live-check entry as text where only hardware can answer. Never contact a device.",
+      "permission": {
+        "edit": "deny",
+        "webfetch": "deny",
+        "bash": "deny"
+      }
+    }
+  }
+}
