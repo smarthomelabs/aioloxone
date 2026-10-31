@@ -142,6 +142,31 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   a noisy probe is the first impression of the project.
 - **Result:** open
 
+### LC-A.2-1. Does a firmware 17 Miniserver ever send 477 "invalid token"? — owned by A.4
+
+- **Helper:** `LoxoneTokenError` in `src/aioloxone/errors.py`; the decision
+  to treat 477 like 401 lands in the token state machine (port target
+  `src/aioloxone/protocol/`, A.4).
+- **The doubt:** [X] lxcommunicator handles code 477 as "invalid token"
+  and reauthenticates with the password. Whether a fw 17 Miniserver ever
+  actually sends 477 is unobserved; if it does not, that branch is dead
+  and token expiry announces itself differently (401? `Code 403`? a close
+  code?).
+- **Observe first (read-only):** enable debug logging on a tokenised
+  session and let the token age out (permission 2 tokens last hours);
+  watch the log across the failed use of the stale token. No command is
+  sent that the library would not send anyway.
+- **Test (owner runs it):** let a stored-token session run until the token
+  has expired, then reconnect; record the numeric reply or close code the
+  Miniserver returns for the stale token (redacted log excerpt).
+- **Pass:** 477 appears, or the session refreshes cleanly before expiry
+  and the stale-token path never fires.
+- **Fail:** a different code appears — A.4 maps *that* code to
+  `LoxoneTokenError` in the one place the token state machine branches.
+- **Why it matters:** the reauth flow branches on this signal; the wrong
+  one means either a reauth loop or a dead token that is never replaced.
+- **Result:** open
+
 ### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
 
 Listed here only because it was ported from the same fork document. It is a

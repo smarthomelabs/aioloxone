@@ -275,7 +275,8 @@ class StructureChanged:
     """The structure file changed on the Miniserver.
 
     Always precedes state events for controls that only exist in the new
-    structure (docs/contract.md ordering guarantees) [I, library policy].
+    structure (docs/contract.md ordering guarantees) [policy: the library
+    applies the reload before dispatching states].
     """
 
     last_modified: str
