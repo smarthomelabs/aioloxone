@@ -123,7 +123,10 @@ exclude = ["^legacy/"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered"
+# ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
+# conftest instead of the pytest11 entry point, because an entry-point plugin
+# is imported before pytest-cov starts measuring (see conftest.py).
+addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered -p no:aioloxone"
 markers = [
     "slow: long-running tests, deselected by the fast prek subset (pytest-fast)",
 ]
