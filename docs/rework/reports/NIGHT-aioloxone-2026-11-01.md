@@ -56,7 +56,70 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~13:05 | A.5 | REVIEW-A.5 dispatched (`.wt/review-A.5`) with GATE-EVIDENCE mandate: reviewer must personally run key-exchange and replay self-tests and write a labelled Gate-evidence section into REVIEW-A.5.md | running |
 | ~13:10 | – | worktree housekeeping: removed all nine finished-lane worktrees (clean, merged); `.wt/A.5` and `.wt/main` remain | done |
 
-Current wave: 4. Merged so far: A.3, A.4, A.8, A.9, A.10, A.11, A.12.
-In flight: A.5 review. After A.5 merges the queue
-stops at the **owner gate: fake Miniserver passes key exchange and replay**
-(hard stop for wave 5 / A.6 tonight).
+| ~14:20 | A.5 | REVIEW-A.5: **MERGED** — `a3e69b6`, review `ce47288`; reviewer personally ran key-exchange (23 targeted tests) and corpus-replay (58 tests) over a real loopback socket with A.4 crypto, no mocks; non-vacuity #1 re-run; post-merge main **1682 passed**, 43/43 modules > 95 %, mypy clean | merged |
+| ~14:30 | – | Nothing else runnable: wave-4 gate blocks A.6/A.7; A.13/A.14 (wave 6) depend on A.6/A.7. Runner worktrees removed; only the shared checkout and `.wt/main` remain. **Queue stops at the owner gate.** | end of run |
+
+## End-of-run summary for the owner (2026-11-01, second night)
+
+### Merged this night (all reviewed, post-merge `main` green at 1682 tests)
+
+| WP | Merge | Review file commit | Notes |
+|---|---|---|---|
+| A.3 framing/tables/LL | `6cd5679` | `5ac6160` | contract-review follow-ups 1+2 delivered |
+| A.8 structure model | `695cb56` | `afad568` | run-report hash defects fixed before review |
+| A.9 lighting/inputs | `9aa7eb6` | `9d89ead` | lazy-registry seam, later shared by all controls WPs |
+| A.10 shading/security/intercom | `70c329c` | `f1938b2` | NOT MERGED once (evidence errors), fixed, merged 2nd pass |
+| A.11 climate/vent/daytimer | `11cc06d` | `b8eb104` | tree byte-identical to reviewer's `aa93efe` after merge race |
+| A.12 energy/media/weather/system | `8d64732` (+`3045442`) | `a779e3f` | test-plumbing unified on `fixtures.py` layout |
+| A.4 crypto/auth | `f0969ed` | `c0e9d09` | NOT MERGED once (claimed PKCS7 fallback missing), implemented + fork KAT, merged 2nd pass |
+| A.5 fake Miniserver kit | `a3e69b6` | `ce47288` | **gate evidence** in REVIEW-A.5.md §"Gate evidence" |
+
+Nothing failed review twice. A.4 and A.10 each needed one fix-and-re-review round.
+
+### Gate position
+
+The queue stands at the owner gate **"fake Miniserver passes key exchange and
+replay"** (wave 4 → 5). Evidence is in `docs/rework/reports/REVIEW-A.5.md`:
+key exchange, token issue/reuse/refresh, refusals (400/420/zero-trap) and
+corpus replay of `sample-minimal` + A.3 entries through the live fake, all
+executed by the reviewer on real sockets with real crypto. Waiting behind it:
+A.6, A.7 (wave 5), then A.13, A.14; further gates after that: owner records
+the house corpus (A.15) and the A.16 acceptance run.
+
+### Decisions the owner should weigh (raised during reviews)
+
+1. **Kit plugin pairing** (A.5): kit self-tests load the shipped plugin via
+   root `conftest.py` + `-p no:aioloxone` so coverage sees the kit; accepted
+   as sound by the reviewer, but it is an infra choice — accept or split the
+   kit's self-tests to a separate `-p aioloxone` run.
+2. **B.3 harness** (A.5): copy `tests/testing/harness.py` into the
+   integration repo, or ship a harness in the kit? B.3's first run depends
+   on this.
+3. **Corpus command matching** (A.5): recorded commands now match with
+   `{hash}` as wildcard, user/permission strict — confirm as corpus contract
+   (agrees with `docs/corpus.md`).
+4. **Diagnostic serialisation** (A.8 finding 3): neither `to_jsonable` path
+   strips typed `serial`/`project_name`/location fields — A.15/A.16 must add
+   the redaction hook before the diagnostic endpoint ships.
+5. **AGENTS.md rule 4 wording** (A.3): `protocol/` uses
+   `logging.getLogger` as the WP mandates; a clarifying clause would settle
+   the letter vs intent of "no logging".
+6. **B.10 naming** (A.11): shipped builders are `command_timer` /
+   `command_automatic`; the B.10 prompt names `set_timer()` / `automatic()`.
+7. **B.7 brightness** (A.9 finding 5): the `or`-chain fallback swallows an
+   explicit `0.0` (fork-faithful); decide at B.7 / LC-A.9-2.
+
+### Hardware queue for the owner (all drafted, none run)
+
+41 `LC-A.*` entries + 9 `F#` open items in `LIVE-CHECKS.md`:
+A.2×1, A.3×3, A.4×2, A.5×2, A.8×2, A.9×7, A.10×6, A.11×9, A.12×9. LC-A.10-1
+is the first check B.8 needs; LC-A.5-1/-2 would firm the fake kit's knobs.
+
+### Process notes
+
+- Shared checkout kept on `wp/A.2-day-wip` (one agent detached its HEAD;
+  restored); all package work in `.wt/*` worktrees; stale ones pruned.
+- Recurring known artifact: tracked `scripts/__pycache__/*.pyc` — restore,
+  never commit; untrack chore rides in A.16 as agreed.
+- Two reviewers hit merge races in `.wt/main`; both resolved with recorded
+  conflict rules, main's tree verified byte-identical, no work lost.
