@@ -42,6 +42,8 @@ clean-room rewrite (WP-R) is through R.2. Previous log:
 | Time | Pkg | Action | Result |
 |---|---|---|---|
 | 21:30 | R.1 | RUN-R.1 dispatched (fixer agent, `.wt/R.1`, branch `wp/R.1-provenance-gate` off `6e41f54`): similarity + citation scripts with §2.1 calibration, AUDIT.md, prompt amendments for A.6/A.7/A.13–A.16, contract-gate list, owner patches (guards incl. §7.2 push fix, deny profile, AGENTS.md rule-4/N5 wording), report-only wrapper | running |
+| ~23:30 | R.1 | RUN-R.1 reported: 12 commits `a516dd2..bf1b6ad` off `2f337b5`; calibration within ~1 pt on every §2.1 row; AUDIT 44 Ported / 39 Exposed / 39 Clean / 11 Gate; 92 gate tests, 9 mutation proofs; 5 owner patches (`git apply --check` clean) incl. §7.2 push fix; contract gate CG-1…CG-6 (CG-5 = sentence-level restatements in merged A.2 files — new owner question); 1774 tests green. Runner disclosed a `git stash`/stray commit in the shared checkout — verified fully undone (`b3796a2`, clean). Orchestrator spot-check: no `src/`, guard, settings or protected-file diff; trailer grep empty | ready for review |
+| ~23:35 | R.1 | REVIEW-R.1 dispatched (`.wt/review-R.1`; merge via `.wt/main`): template + extra checks — zero diff under `src/aioloxone/`, protected files untouched (patches are the only carrier), calibration reproduced independently on ≥2 rows, golden-pair mutation re-run, patches `git apply --check` clean but NOT applied, amended prompts free of fork paths | running |
 
 Current phase: R.1 run in flight. Next: REVIEW-R.1 (extra checks: no `src/`
 change, no protected-file edits, calibration within a few points, golden-pair
