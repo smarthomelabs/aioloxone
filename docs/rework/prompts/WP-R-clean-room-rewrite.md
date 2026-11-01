@@ -1,0 +1,308 @@
+# WP-R: Clean-room rewrite — no PyLoxone-derived code in either repository
+
+| | |
+|---|---|
+| Repository | `aioloxone` (R.1–R.4, R.6), `ha-loxone-miniserver` (R.5) |
+| Branch | one per phase: `wp/R.<n>-<slug>` off `main` |
+| Depends on | owner decisions R-D1…R-D5 below (phase R.0) |
+| Runs in parallel with | **nothing that ports from the fork.** While WP-R is open, every A/B/C package runs under the clean-room rules in §4 |
+| Size | L (≈ 6–8 agent runs of size M, plus one owner step for the history rewrite) |
+| Status | **Owner-held.** Not in `queue/QUEUE.md`; no orchestrator starts it. The owner starts R.0 by hand |
+
+## 1. Goal
+
+Today the README says: *"This library is the successor of PyLoxone … Its
+protocol code is imported with full git history under `legacy/` as the
+porting reference, and large parts of `src/aioloxone/` are derived from it.
+See NOTICE."* The goal of WP-R is that this sentence becomes **false and can
+be deleted honestly**:
+
+1. No file in `src/`, `tests/`, `schema/` or `scripts/` of either repository is
+   derived from PyLoxone source code (upstream `JoDehli/PyLoxone` or the fork
+   `alxzndr/PyLoxone`, any commit).
+2. `legacy/` and its 88 imported commits are gone from the library's history,
+   not only from the working tree.
+3. `NOTICE` and the README no longer claim derivation. A courtesy
+   acknowledgement may stay (owner decision R-D4); it is no longer a licence
+   obligation.
+4. A repeatable gate (similarity scan + citation lint) proves 1 in CI and keeps
+   it true for every later package.
+
+What WP-R does **not** remove: knowledge. Protocol facts, wire formats, bug
+histories, live-check results and the Loxone documentation are not
+copyrightable expression; they are the *specification* the clean
+implementation is written from (§3).
+
+## 2. Why the work is needed (measured 2026-11-01)
+
+### 2.1 What is derived today
+
+`legacy/README.md` and the A-package prompts made porting the method: every
+A.3–A.16 prompt has a "Port from (fork at `d266d8e`)" section, and the
+merged code says so in its docstrings (`Ported from the fork at d266d8e
+(helpers.py:392-500)` in `structure/firmware.py`, likewise `index.py`,
+`units.py`, `locks.py`, `controls/lighting.py`, `controls/inputs.py`,
+`protocol/ll.py:198`, `protocol/framing.py:188`).
+
+A winnowing similarity scan (MOSS-style fingerprints, docstrings and
+comments stripped; reference corpus = fork `custom_components/loxone/**/*.py`
+at `d266d8e` + `legacy/`) over library `main` at `9d89ead`:
+
+| File | Exact copy (k = 20 tokens) | Renamed copy (k = 30, identifiers normalised) |
+|---|---|---|
+| `structure/firmware.py` | 19.7 % (32 lines) | 12.0 % |
+| `structure/index.py` | 14.7 % (38 lines) | 14.8 % |
+| `structure/units.py` | 7.3 % | 9.8 % |
+| `controls/lighting.py` | 4.6 % (61 lines) | 4.6 % (100 lines) |
+| `controls/inputs.py` | 3.4 % (68 lines) | 7.3 % (130 lines) |
+| `structure/locks.py` | 0.9 % | 1.0 % |
+| `errors.py`, `protocol/framing.py`, `structure/model.py`, `structure/parse.py`, `contract.py` | 0 % | 0.3–3.7 % (shape noise level) |
+| `tests/structure/test_index.py` | 3.9 % | 9.9 % |
+
+Textual overlap is modest because the agents "ported behaviour, not
+structure". It is still the wrong yardstick: a port written while reading the
+original is a derivative work even after renaming, and the docstrings
+document the derivation. **Everything written by an agent that had the fork
+open is in scope**, not only the files above.
+
+Still to come if nothing changes: A.4 (crypto/auth, 30 porting references in
+its prompt, in flight), A.10/A.11/A.12 (in flight), A.5–A.7, A.13–A.16, and
+the integration packages B.5–B.29 and C.1–C.6, whose prompts also say "port
+from the fork". The integration repo has no derived code yet (only B.1/B.2
+bootstrap); its `NOTICE` names ported live-check entries (facts).
+
+### 2.2 Why history matters
+
+`main` has 144 commits; the root `8f896ae` and 87 more are PyLoxone history
+(52 by JoDehli, 32 by the owner in the fork, 4 by other contributors),
+filtered into `legacy/`. Deleting the folder in a commit still ships every
+original file in every clone. Only a history rewrite removes it. The
+repositories are private and two days old: this is the cheapest moment it
+will ever be.
+
+### 2.3 Legal frame (not legal advice; the owner may want a short check)
+
+- Apache-2.0 §4 obliges attribution only for derivative works. Code written
+  independently from a specification owes nothing.
+- EU Software Directive 2009/24/EC art. 1(2) and art. 6, and CJEU C-406/10
+  *SAS Institute v World Programming*: functionality, programming language,
+  data-file formats and interfaces are not protected; reading behaviour to
+  interoperate is allowed. That covers protocol behaviour, the `loxone`
+  config-entry layout C.1 reads, and the service/event names C.6 shims.
+- The risk is expression: code, comments and test code carried over, and
+  code an AI model reproduces from memory (PyLoxone is public and likely in
+  training data). The similarity gate (R.1) is the defence for that.
+- The owner's own 32 fork commits are the owner's copyright, but they are
+  modifications of upstream files; WP-R treats the whole fork as one tainted
+  source rather than untangling authorship.
+
+## 3. Method: two-team clean room with agents
+
+| Role | May read | Writes | Must not |
+|---|---|---|---|
+| **Spec team** (one agent per phase R.2) | everything: fork, `legacy/`, Loxone PDFs, RE notes, live checks, research | prose behaviour specs + language-neutral test vectors (JSON) under `docs/spec/` | write Python, quote code, copy identifiers, docstrings or structure from the fork |
+| **Implementation team** (agents in R.3) | `docs/spec/`, `docs/contract.md`, `docs/protocol/`, `docs/controls/`, `docs/rework/research/` (in-repo copies), Loxone PDFs, the RE notes allow-list, live-check documents, `schema/`, `tests/corpus/` | `src/`, `tests/` | open, grep, `git show` or `git log -p` anything under `legacy/`, `~/github/PyLoxone/` (except `docs/rework/research/`), `~/github/wt/*PyLoxone*`, upstream on GitHub, or any installed `pyloxone*` package |
+| **Gate** (reviewer, R.1 tooling) | both sides | `docs/provenance/` | merge an implementation that fails the scan |
+
+Clean inputs (allow-list for implementers):
+
+- Loxone documents in `~/Library/Caches/pyloxone/`:
+  `CommunicatingWithMiniserver-v16.pdf`, `StructureFile-v16.pdf/.txt`,
+  `StructureFile-v17.pdf/.txt` (cite page numbers, as the corpus already
+  does).
+- `~/github/loxone-mac/docs/pyloxone/` RE notes, **except**
+  `pyloxone-gaps.md`, `upstream-proposal.md` and `HANDOFF.md`, which quote
+  PyLoxone code locations; the spec team restates anything needed from them.
+- `LIVE-MINISERVER-CHECKS` / `LIVE-CHECKS` entries (results are facts; the
+  spec team rewrites any entry that quotes code).
+- The in-repo research copies `docs/rework/research/01..09`; R.2 strips their
+  fork file:line citations into neutral references ("fork behaviour, see
+  spec X") so they can be allow-listed whole.
+- The A.2 contract (`docs/contract.md`, `schema/`, `src/aioloxone/contract.py`
+  after R.1 clears it) and the corpus (`tests/corpus/`, all entries are
+  `source: synthetic` from the Loxone PDFs or observations — R.1 verifies).
+
+Enforcement for implementers (not trust): run R.3 on a branch where
+`legacy/` is already absent (R.4 first, or a filtered branch), and add deny
+rules for the paths above to `.claude/settings.json`, `opencode.json`
+(`permission.read`), `scripts/guard/guard_paths.sh` and `guard_bash.sh`
+(deny `PyLoxone/custom_components`, `legacy/`, `pyloxone_api`,
+`git (show|log -p|blame)` on those paths). These edits touch protected
+files: the owner applies them (R.0).
+
+## 4. Phases
+
+### R.0 Owner decisions and freeze (owner, ≈ 1 h)
+
+Decide R-D1…R-D5 (§6), then:
+
+1. Tell both orchestrators to stop dispatching packages with a "Port from"
+   section; let in-flight runs finish or stop them (R-D2).
+2. Apply the clean-room deny rules (§3) to both repos' protected agent files.
+3. Merge R.1's amended prompts before any further A/B/C run.
+
+### R.1 Provenance audit, gate tooling, prompt amendments (aioloxone, M)
+
+- `scripts/provenance/similarity.py`: winnowing scan as in §2.1 (two passes:
+  exact k = 20, shape k = 30; window 8; docstrings/comments stripped). The
+  reference corpus is built at run time from a git ref the script takes as
+  argument (fork `d266d8e`, upstream `master`), cached under the user cache
+  dir, **never committed**. Threshold: 0 % exact and ≤ 1 % shape per file
+  after allow-listing generic shapes (`__all__` lists, import blocks,
+  dataclass boilerplate) by explicit fingerprint list with a reason each.
+- `scripts/provenance/citations.py`: fails on `fork`, `d266d8e`,
+  `pyloxone`, `PyLoxone`, `JoDehli`, `helpers.py:`, `connection.py:`, and
+  fork file:line patterns in `src/` and `tests/` (docs may keep history).
+- `docs/provenance/AUDIT.md`: every file in `src/`, `tests/`, `schema/`,
+  `scripts/` classified **Ported** (prompt said port, or docstring says so,
+  or scan hit), **Exposed** (written by an agent whose prompt listed fork
+  inputs, no scan hit) or **Clean** (written from the allow-list only, e.g.
+  bootstrap, corpus loader). Exposed counts as Ported unless R-D1 = "light".
+- Amend the "Port from" section of every not-yet-merged A prompt
+  (A.4–A.7, A.10–A.16) into "Specification sources" pointing at `docs/spec/`
+  and the allow-list; move "differences from the fork" tables into the spec
+  (as behaviour, not as code references). Same for `queue/RUN-*.md`.
+- Tests: none for the scripts beyond a golden fixture pair (one copied
+  snippet must be flagged, one independent snippet must pass — prove both).
+- Wire both scripts into prek and CI as a required job, initially
+  **report-only** (it fails until R.3 finishes); R.4 flips it to blocking.
+
+### R.2 Behaviour specification (aioloxone, spec team, 2 × M)
+
+One spec per layer, under `docs/spec/`, in the house prose voice with
+evidence tags [D]/[O]/[R]/[X]/[I] and a source for every rule (Loxone PDF
+page, live-check id, RE note, observed frame):
+
+1. `protocol.md` — framing, header flags, tables, LL dialects, keepalive,
+   timebase (largely exists in `docs/protocol/`; merge and complete).
+2. `auth.md` — key exchange, hashing, token/JWT lifecycle, salts, secured
+   commands, encryption, close codes, percent-encoding open question (F#8).
+3. `structure.md` — parsing, firmware normalisation (`softwareVersion`
+   string/list forms, non-numeric parts), index/uuid rules, units/`cfmt`
+   formats, `jLocked`, diff.
+4. `controls/*.md` — per control family: states, commands, value ranges,
+   clamping rules (e.g. colour temperature clamped to the picker's
+   `TWMin/TWMax`), the fork bugs **as behaviour to avoid** ("a non-`off`
+   string such as `"0"` is not on").
+5. `vectors/*.json` — language-neutral test vectors (input → expected) for
+   every rule that has a crisp answer: crypto known-answer tests computed
+   from the Loxone PDF examples or with a non-PyLoxone tool (`openssl`,
+   Python `hashlib`/`hmac`), framing bytes, `cfmt` renderings, firmware
+   strings.
+
+Review gate for R.2: the reviewer checks no code, no fork identifiers or
+structure, and that every rule has a non-code source. A spec rule whose only
+source is "the fork did this" is labelled [I] and gets a live-check entry.
+
+### R.3 Clean implementation (aioloxone, implementation team, 3–4 × M)
+
+Fresh agents, clean-room rules enforced, one run per layer in dependency
+order: `protocol/` (+ `errors.py`), auth/crypto, `structure/`, `controls/`.
+Each run:
+
+- implements from `docs/spec/` + allow-list only; docstrings cite spec
+  sections and Loxone PDF pages, never the fork;
+- **re-uses the public API and the contract unchanged** (names, signatures,
+  dataclasses, error classes in `docs/contract.md` are interface, cleared by
+  R.1); the integration and the in-flight packages keep compiling;
+- rewrites the tests of its layer from the spec vectors (tests classified
+  Ported/Exposed in AUDIT.md are replaced, Clean tests stay);
+- passes the full verification (ruff, format, mypy --strict, pytest at
+  100 % coverage, corpus replay) **and** both provenance scripts;
+- records in its report, per module: inputs read, scan result, and the
+  non-vacuity proof for new tests as usual.
+
+Packages that start after R.1 (A.5 onwards) are written clean from the
+start and need no R.3 pass, only the gate.
+
+### R.4 History cut-over (aioloxone, owner + one agent, S)
+
+Only when AUDIT.md shows every file Clean and the gate is blocking-green:
+
+1. Quiesce: no runs in flight; every open `wp/*` branch merged or listed.
+2. In a fresh clone: `git filter-repo --invert-paths --path legacy/`
+   (prunes the 88 legacy-only commits; all later hashes change). Also drop
+   `docs/provenance/` scan caches if any slipped in.
+3. Rebase or re-create open branches onto the new `main`; rewrite commit
+   hashes cited in `docs/rework/reports/*.md` with the filter-repo commit map
+   (`.git/filter-repo/commit-map`), committed as one docs commit.
+4. Remove: `legacy/README.md` references, the `exclude`/`omit` entries for
+   `legacy` in `pyproject.toml`, the "porting reference" text in AGENTS.md,
+   skills and prompts README, and the README derivation sentence.
+5. `NOTICE`: drop the "derived from PyLoxone" paragraph; per R-D4 keep or
+   drop a courtesy line in README ("Thanks to the PyLoxone project by
+   Joachim Dehli and contributors, whose years of protocol work informed the
+   specification").
+6. Owner force-pushes the rewritten `main` to the private
+   `smarthomelabs/aioloxone` (the agent guards deny `git push`); every other
+   clone and worktree is re-cloned, not pulled.
+
+### R.5 Integration repository (ha-loxone-miniserver, S)
+
+- Amend B.3–B.30 and C.1–C.9 prompts like R.1 did for the library: "Port
+  from the fork" → "Specification sources". Entity behaviour the fork had
+  (naming, attributes, unique-id shapes) becomes `docs/spec/entities/*.md`
+  written by a spec agent, so implementers never open
+  `custom_components/loxone`.
+- C.1/C.3/C.6 (takeover, adoption, shims) read the legacy `loxone` domain's
+  *data* (config entries, entity registry, service/event names): allowed as
+  interoperability; implementers work from a spec of the storage layout and
+  recorded fixtures, not from the fork's code.
+- `LIVE-CHECKS.md` F# entries: restated as facts in the repo's own words
+  with their evidence tag; NOTICE "Ported material" paragraph removed or,
+  per R-D4, turned into a credit line.
+- Add the R.1 scripts (same reference corpus) to this repo's CI.
+- No history rewrite needed: the integration history contains no PyLoxone
+  source (verified 2026-11-01, 36 commits, all by the owner).
+
+### R.6 Close-out (aioloxone, S)
+
+Final scan of both repos against fork `d266d8e` **and** current upstream
+`master`, AUDIT.md marked complete, README/NOTICE final, the "derived"
+sentence gone, a CHANGELOG entry under *Unreleased*, and a memo in
+`docs/decisions/` recording the method and evidence (useful if anyone ever
+asks).
+
+## 5. Out of scope
+
+- Changing the contract, public API or behaviour. WP-R changes provenance,
+  not features; behaviour differences found while specifying go to the
+  normal backlog.
+- The fork `alxzndr/PyLoxone` itself; it stays as it is and keeps its
+  Apache-2.0 history.
+- Contacting upstream. The owner decides whether and how to tell Joachim
+  Dehli (R-D5).
+
+## 6. Owner decisions
+
+| ID | Question | Options | Recommendation |
+|---|---|---|---|
+| R-D1 | How strict? | **strict**: everything Ported or Exposed is re-implemented by fresh agents; **light**: only Ported files (scan hit or "ported" docstring) are rewritten, Exposed files are cleaned of fork citations and kept | **strict** — the light option leaves "written while looking at it" code, which is exactly what the README sentence describes |
+| R-D2 | In-flight library runs (A.4, A.10, A.11, A.12) | stop now and re-run under R.1 rules; or let them finish and include them in R.3 | **stop A.4 now** (crypto/auth is the most copy-prone layer, 30 fork references in its prompt); let the control packages finish and rewrite them in R.3 |
+| R-D3 | History | `filter-repo` on the existing repo (keeps the project's own ~56 commits); or a fresh root commit at cut-over (simplest, loses project history) | **filter-repo** — keeps blame for the project's own work, repos are private so the force-push costs nothing yet |
+| R-D4 | Credit | keep a courtesy acknowledgement in README; or none | **keep a one-line thanks** — it is free, true, and the community will know the lineage anyway |
+| R-D5 | Telling upstream | before cut-over; after 1.0; not at all | **before going public**, in the same message as the "new project" note to Joachim and Dave; avoids it looking like quiet relabelling |
+
+## 7. Verification (whole WP)
+
+```
+uv run python scripts/provenance/similarity.py --ref fork=d266d8e --ref upstream=master src tests
+uv run python scripts/provenance/citations.py src tests
+git log --all --oneline -- legacy | wc -l           # 0 after R.4
+git log --all --format=%an | sort -u                 # no PyLoxone contributors after R.4
+grep -rn -i 'derived from' README.md NOTICE          # nothing after R.4
+```
+
+plus every repository's normal gates (ruff, format, mypy --strict, pytest
+100 %, integration HA matrix).
+
+## 8. Report (per phase)
+
+What changed and why; per module: classification before, inputs read,
+scan result after; commits; non-vacuity evidence for new tests; open [I]
+items with live-check ids; anything the spec team could not source except
+from fork code (each such item is a decision for the owner: verify live, or
+drop the behaviour).
+
+Commit messages carry no AI attribution trailers and no agent-added
+`Signed-off-by`, as AGENTS.md rule 11 says.
