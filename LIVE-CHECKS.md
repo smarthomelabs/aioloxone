@@ -522,6 +522,311 @@ after a password change, duplicate-entry abort) and will live in
   parser; it already degrades to an empty mapping.
 - **Why it matters:** B.13 may surface the icon; today a wrong guess
   costs nothing, but the shape should be settled before then.
+
+### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
+
+- **Helper:** `override_command` and `active_state_from_raw` in
+  `src/aioloxone/controls/climate.py`; `OVERRIDE_UNTIL_OPEN`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_override_command_argument_order`,
+  `::test_override_command_never_puts_a_temperature_in_the_until_slot`,
+  `::test_active_state_at_and_above_112_is_a_custom_temperature` (unverified, LC-A.11-1).
+- **The doubt:** two things. [D] documents
+  `override/{modeId}/[{until}]/[{temp}]`, and the fork sent
+  `override/{temp*2560+112}/{temp}` instead — a temperature in the `{until}`
+  slot, interpolated as a float [O fork `climate.py:262`]. We build the
+  documented form; when a caller passes a temperature with no end time we
+  fill `{until}` with `-1` [I], because the document names no "no end" value
+  for this command (the sibling `startmodetimer` does use `-1` for "always
+  on" [D]). Second: `states.activeMode` is read as a timer mode below 112 and
+  as a packed custom temperature at or above it [D daytimer encoding,
+  X fork], and the split point between 5 and 111 is a reading, not a
+  statement.
+- **Volunteer:** anyone with an `IRoomControllerV2`; the maintainer's house
+  has none.
+- **Observe first (read-only):** `aioloxone watch --uuid <irc-uuid>` while you
+  set a manual temperature and a preset from the Lox App; note
+  `activeMode`, `overrideReason` and the request in the debug log.
+- **Test (owner runs it):** from a manual target of 21.5 °C, send
+  `override/3/-1/21.5` and read `tempTarget` back; then send
+  `override/3/500000600/21.5` and read `overwriteUntil`/`overrideEntries`.
+- **Pass:** the first leaves the manual target at 21.5 with an override that
+  does not expire on its own; the second reports an override ending at that
+  seconds-since-2009 value. `activeMode` shows the packed value (≥ 112) while
+  a manual target is active.
+- **Fail:** the target moves to something else (the second segment is read as
+  a temperature, so `OVERRIDE_UNTIL_OPEN` becomes `""` and we build
+  `override/{modeId}//{temp}`), or a small value ≥ 5 that the app shows as a
+  temperature decodes as "unknown" here — then move
+  `CUSTOM_TEMPERATURE_ALL_MODES_FLAG`, the one split constant, to the observed
+  value.
+- **Why it matters:** the override is how a user sets a temperature now; a
+  wrong argument order silently heats to the wrong number, and `Code 200`
+  looks like success either way.
+- **Result:** open
+
+### LC-A.11-2. AcControl and IRCv2: the mode numbers `setMode`/`setFan`/`setAirDir` expect
+
+- **Helper:** `AcControlMode`, `ac_action`, `ac_climate_mode`,
+  `AcControl.command_set_mode`, `AcControl.command_set_fan`,
+  `AcControl.command_set_air_dir` and the IRCv2 twins in
+  `src/aioloxone/controls/climate.py`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_ac_action_and_mode_numbering_is_one_place`,
+  `::test_ac_control_command_builders` (unverified, LC-A.11-2).
+- **The doubt:** [D] documents `states.mode` as "Active mode (1-5)" and never
+  names the five; the reading 1 auto, 2 heat, 3 cool, 4 dry, 5 fan is the
+  fork's [X fork `climate.py:1048-1069`] and is what B.9 shows as
+  "heating"/"cooling". The argument domain of `setFan`/`setAirDir` (and the
+  IRCv2 pass-through of the same commands to the linked unit, since 16.2) is
+  also unread: we pass an id from the control's own list rather than a number
+  from a table, which cannot be wrong for one project but is untested.
+  Command casing is settled — the 2026-09-10 run confirmed the websocket
+  command path is case-insensitive [O, F#27] — so it is not asked here.
+- **Volunteer:** anyone with an `AcControl` (and ideally an IRCv2 with a
+  linked AC unit).
+- **Observe first (read-only):** watch `status`, `mode`, `fan` and `ventMode`
+  while switching modes and fan speeds in the Lox App; write down which number
+  belongs to which app label.
+- **Test (owner runs it):** with the unit on, send `setMode/2`, then `setMode/3`,
+  `setMode/4`, `setMode/5`, reading `mode` back each time; then one `setFan/{id}`
+  and one `setAirDir/{id}` from the control's own list, reading `fan` and
+  `ventMode`.
+- **Pass:** `mode` echoes the number sent and the unit does what the app's
+  label for that number says (2 heats, 3 cools, 4 dries, 5 fans); the fan and
+  airflow states move to the requested id.
+- **Fail:** a different number heats or cools — fix the two mapping tables
+  `AC_MODE_TO_ACTION`/`AC_MODE_TO_CLIMATE` in one place, and the labels B.9
+  shows follow them.
+- **Why it matters:** a wrong table tells the user the AC is cooling while it
+  is heating, and a preset that maps to the wrong number is a comfort bug on
+  a device that costs real money.
+- **Result:** open
+
+### LC-A.11-3. IRCv2 override reasons: is our slug wording the one to ship?
+
+- **Helper:** `override_reason` and `OVERRIDE_REASONS` in
+  `src/aioloxone/controls/climate.py`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_override_reason_codes`
+  (unverified, LC-A.11-3).
+- **The doubt:** the codes 0-20 are documented in v17 (`overrideEntries.reason`)
+  [D], so a firmware that adds 21 gets `"unknown"` rather than a made-up slug.
+  What is ours is the *slug text* (`"window_open"`, `"load_shedding"`, …),
+  which B.9 turns into a translation key [I]. The fork took 9-20 from an
+  upstream pull request [X fork `sensor.py:110-128`], and this WP found the
+  same table in v17, which is why the codes are no longer a question.
+- **Observe first (read-only):** watch `overrideReason` while opening a window,
+  being detected as present, and letting a central block take over; the numbers
+  should be 2, 1 and 8 for those three.
+- **Test (owner runs it):** no write. Compare the observed numbers with the
+  table and say whether the slug wording reads well in the integration's
+  sensor name.
+- **Pass:** the numbers match the table and the slugs are acceptable as
+  translation keys.
+- **Fail:** a number means something else in this firmware (then re-tag that
+  row and note the firmware here), or the wording needs a rename — a
+  user-visible change, so it must happen before the first release.
+- **Why it matters:** this slug is the only user-facing part of the override
+  table; a wrong one misreads *why* the heating is not doing what the user
+  asked.
+- **Result:** open
+
+### LC-A.11-4. Legacy room controller: the argument syntax of its commands
+
+- **Helper:** `IRoomController.command_mode`, `command_service`,
+  `command_start_timer`, `command_stop_timer`, `command_set_temperature` in
+  `src/aioloxone/controls/climate.py`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_legacy_command_builders`,
+  `::test_legacy_command_for_mode` (unverified, LC-A.11-4).
+- **The doubt:** [D] names the commands (`mode`, `service`, `starttimer`,
+  `stoptimer`, `settemp`) and the value tables, but not the argument syntax;
+  `mode/{n}`, `service/{n}`, `starttimer/{id}/{secs}` and `settemp/{id}/{temp}`
+  are [I]. `settemp/0/` … `settemp/7/` exist literally in Loxone Config's
+  command table [R], which is the strongest backing available without
+  hardware. The fork's fixture table for this type was fiction (its live check
+  F#4 ended *INCONCLUSIVE*: no v1 controller in the house) [O].
+- **Volunteer:** anyone still running an `IRoomController` (v1).
+- **Observe first (read-only):** watch `mode`, `serviceMode`, `currHeatTempIx`
+  and `tempTarget` while changing mode and a temperature from the Lox App.
+- **Test (owner runs it):** `mode/3` (read `mode` back = 3), `service/1` (read
+  `serviceMode` = 1), `service/0`, then `settemp/1/21.5` and read the matching
+  temperature state back, then `starttimer/1/300` and read `override`, then
+  `stoptimer` and read `override` again.
+- **Pass:** each state moves to the value the command names.
+- **Fail:** the reply is `Code 200` with `"0"` and no state changes (an
+  unknown command looks exactly like that [O]) — then the segment separator or
+  the order is wrong; fix it in these five builders only.
+- **Why it matters:** this is the only way a v1 controller can be operated at
+  all, and a silent no-op is indistinguishable from success without the
+  read-back.
+- **Result:** open
+
+### LC-A.11-5. "Back to the schedule" while an override is running for a non-timer reason
+
+- **Helper:** `schedule_preset_commands` and
+  `IRoomControllerV2.command_schedule_preset` in `src/aioloxone/controls/climate.py`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_schedule_preset_stops_the_timer_while_an_override_runs`,
+  `::test_schedule_preset_is_also_the_way_out_of_a_non_timer_override_reason`
+  (unverified, LC-A.11-5).
+- **The doubt:** [D] says `stopOverride` "stops a currently running override
+  timer" and `setOperatingMode/0` is "Automatic, heating and cooling allowed".
+  We send the first when `overrideReason` is non-zero and the second otherwise
+  [X fork `climate.py:357-383`], but `overrideReason` also counts reasons that
+  are not timers (1 presence, 2 window open, 17 load shedding), so what
+  `stopOverride` does for those is unknown [I], and the second branch also
+  lifts a heat-only or cool-only restriction (1/2) — a deliberate trade-off
+  inherited from the fork. Fork F#32 asked this and stayed open.
+- **Volunteer:** anyone with an `IRoomControllerV2`.
+- **Observe first (read-only):** watch `overrideReason`, `operatingMode` and
+  `activeMode` while presence (or a window contact) forces a mode, then press
+  the app's "schedule"/"auto" control.
+- **Test (owner runs it):** with `operatingMode` 1 (automatic, heating only)
+  send `setOperatingMode/0` and read `operatingMode` back; then, while
+  `overrideReason` is 1 or 2, send `stopOverride` and read `overrideReason` and
+  `overrideEntries`.
+- **Pass:** the first gives `operatingMode` 0. The second leaves a non-timer
+  override untouched (reason unchanged) or clears it, and never changes
+  `operatingMode`.
+- **Fail:** `stopOverride` clears a presence-driven override until the next
+  presence pulse (annoying but harmless — note it), or it changes the
+  operating mode, in which case the branch must also require
+  `overrideEntries[].isTimer` [I → note the rule here].
+- **Why it matters:** this is the preset a user presses to get the schedule
+  back; if it does nothing while a window is open the user thinks the
+  integration is broken.
+- **Result:** open
+
+### LC-A.11-6. Ventilation: does `setTimer` really set the speed, and what does `modeId` select? — owned by A.11, owner's house, write
+
+- **Helper:** `ventilation_timer_command`, `ventilation_auto_command`,
+  `Ventilation.command_timer`, `Ventilation.command_preset`,
+  `VentilationMode` in `src/aioloxone/controls/climate.py`; model decision in
+  `docs/decisions/A.11-ventilation-model.md`.
+- **Tests that depend on it:** `tests/controls/test_ventilation.py::test_timer_command_shape`,
+  `::test_preset_command_uses_the_profiles_own_numbers`,
+  `::test_the_observed_negative_has_no_command_of_its_own` (unverified, LC-A.11-6).
+- **The doubt:** [D] documents `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}`
+  and `setTimer/0` = "stops any currently running timer, returns to automatic
+  mode", and the 2026-09-13 run already confirmed the negative half (`setMode`
+  does nothing; a timer set `speed` 50 with `ventReason` 7) [O, fork F#2/F#3,
+  *CONFIRMED NEGATIVE 2026-09-13*]. Not yet shown: that a *profile* index (not
+  `-1`) behaves the same, what happens when a profile says its speed is not
+  changeable (`speed.enabled` false) and we still send a speed [I], and which
+  `modeId` means what in this project (`details.modes` ids are project text,
+  so `VentilationMode`'s labels are display sugar only) [D, I].
+- **Run in the owner's house, after B.10** (it writes to the ventilation).
+- **Observe first (read-only):** `aioloxone watch --uuid <ventilation-uuid>` on
+  `speed`, `activeTimerProfile`, `ventReason` and `overwriteUntil` while using
+  the Lox App's ventilation presets; note which `activeTimerProfile` index
+  belongs to which preset name from `details.timerProfiles`.
+- **Test (owner runs it):** 1) send
+  `setTimer/300/50/{modeId}/{profileIdx}` for the profile the app calls
+  "Comfort" — read back `speed` = 50, `ventReason` = 7,
+  `activeTimerProfile` = -1 and a future `overwriteUntil`; 2) after the 300 s
+  pass, read the four states again; 3) send
+  `setTimer/300/{profileSpeed}/{modeId}/{profileIdx}` for a profile whose
+  `speed.enabled` is false and note whether the speed moves; 4) send
+  `setTimer/0` and read `activeTimerProfile` = -2 with `overwriteUntil` 0;
+  5) for each id in `details.modes`, send one timer with that `modeId` and
+  write down the app's label for what the block then does.
+- **Pass:** every step moves exactly the states above, the speed reverts on its
+  own when the interval ends, `setTimer/0` returns to automatic, and the ids
+  from `details.modes` map to the labels in that project's `details.modes` text.
+- **Fail:** a speed is ignored for a non-changeable profile (then send the
+  profile's own value, which is what we already do, or omit the segment and
+  note the separator rule here), or a profile index behaves differently from
+  `-1` (then `command_preset` needs the observed shape).
+- **Why it matters:** this is the only write path the block has. A preset that
+  does not take effect means the integration cannot control ventilation at all,
+  and a speed that never reverts changes how the house breathes.
+- **Result:** open
+
+### LC-A.11-7. IRCv2 Eco+ limits: `setecoplusmintemperature` / `setecoplusmaxtemperature`
+
+- **Helper:** `IRoomControllerV2.command_eco_plus_min_temperature` and
+  `command_eco_plus_max_temperature`, reached through `set_temperature_plan`
+  in the building-protection window, in `src/aioloxone/controls/climate.py`.
+- **Tests that depend on it:** `tests/controls/test_climate.py::test_plan_building_protection_uses_the_eco_plus_commands`
+  (unverified, LC-A.11-7).
+- **The doubt:** [R] these two command strings are in Loxone Config 17.2.8.28's
+  command table, but the v17 IRCv2 command list does not mention them (it
+  documents `frostProtectTemperature`/`heatProtectTemperature` as *states*
+  only) [D], so the spelling, the argument form and whether they take an
+  absolute temperature are all unread [I]. The fork only ever wrote the comfort
+  and absent values, so nothing in it exercised this path.
+- **Volunteer:** anyone with an IRCv2 whose Building-protection (Eco+) limits
+  are editable.
+- **Observe first (read-only):** watch `frostProtectTemperature` and
+  `heatProtectTemperature` while changing the Eco+ min/max in the Lox App.
+- **Test (owner runs it):** send `setecoplusmintemperature/9.5`, read
+  `frostProtectTemperature`; send `setecoplusmaxtemperature/29`, read
+  `heatProtectTemperature`.
+- **Pass:** both states hold the sent numbers.
+- **Fail:** the states do not move (unknown command) — then this plan branch
+  has no writer: drop the two builders to [I]-only, keep the states read-only
+  and say so in `docs/controls/climate.md` and B.18's entity list.
+- **Why it matters:** a silently missing writer means the Eco+ limits in the
+  integration look editable and never change.
+- **Result:** open
+
+### LC-A.11-8. Daytimer: which mode id is which weekday, and what type strings do the sub-controls carry?
+
+- **Helper:** `daytimer_mode_for_date` and `DAYTIMER_WEEKDAY_MODE_BASE` in
+  `src/aioloxone/controls/daytimer.py`.
+- **Tests that depend on it:** `tests/controls/test_daytimer.py::test_weekday_mode_ids_run_from_three_to_nine`,
+  `::test_entries_for_a_day_are_the_weekday_plus_what_the_caller_declares`,
+  `::test_daytimer_types_registered_and_used_by_the_parser` (unverified, LC-A.11-8).
+- **The doubt:** [I] the weekday half of the mode ids is 3 (Monday) … 9
+  (Sunday): the `modeslist` section says the priority list ends with "all
+  weekdays from 3-9" and its example names ids 0 and 1 as project-defined
+  special days [D hint], but the document never says "3 is Monday". Second
+  question in the same file: only the strings `Daytimer` (Config object
+  registry) and `IRCV2Daytimer` (the fork's fixture sub-controls) have been
+  seen [D, O]; `IRCDaytimer` and `PoolDaytimer` rest on research note R4 §3.3
+  [I], so two registered type names may be wrong and would then never match a
+  parsed control.
+- **Observe first (read-only, answers both):** in any project with a Schedule
+  block, take the `modeList` **state value** (the proprietary text) and the
+  `type` strings of the daytimer sub-controls of an `IRoomController`, an
+  `IRoomControllerV2` and a Pool block, and report the strings and the
+  `mode=` numbers — names redacted.
+- **Test (owner runs it):** create a one-entry schedule that the app shows on
+  Tuesday only, decode the identifier-4 table (LC-A.3-2 covers the capture) and
+  compare the entry's `mode` with `daytimer_mode_for_date(<that Tuesday>)`.
+- **Pass:** a Tuesday entry carries mode 4, a Sunday entry 9, and the special
+  days use the ids the `modeList` text names; the sub-control type strings are
+  exactly `IRCDaytimer` / `IRCV2Daytimer` / `PoolDaytimer`.
+- **Fail:** the weekday base is not 3 (change `DAYTIMER_WEEKDAY_MODE_BASE`, the
+  one constant), or a type string differs (change that one `loxone_type`
+  ClassVar; an unmatched string means the control parses as a plain `Control`
+  and loses its helpers silently).
+- **Why it matters:** every schedule view ("what will the heating do
+  tonight?") and every calendar entity is built from this mapping; an
+  off-by-one shows tomorrow's schedule today.
+- **Result:** open
+
+### LC-A.11-9. Daytimer: does an entry whose `to` precedes its `from` wrap past midnight?
+
+- **Helper:** `entry_covers_minute` in `src/aioloxone/controls/daytimer.py`.
+- **Tests that depend on it:** `tests/controls/test_daytimer.py::test_entry_windows_including_the_midnight_wrap`,
+  `::test_active_entry_and_value_follow_the_clock_the_caller_passes`
+  (unverified, LC-A.11-9).
+- **The doubt:** [I] a window with `to_minutes` before `from_minutes` is read
+  as wrapping past midnight, because that is the only way to express
+  22:00-06:00, and equal bounds cover nothing. The document only says "from
+  and to are to be given as minutes since midnight" [D] and never describes
+  the inverted case; Loxone might store a night window as two entries instead.
+- **Observe first (read-only):** in the Lox App create one night window
+  (22:00-06:00) on a Schedule block, then read that control's identifier-4
+  table and note whether it is one entry with `to` < `from` or two entries.
+- **Test (owner runs it):** no write. Decode the table and check the entry's
+  `from_minutes`/`to_minutes` against what the app displays.
+- **Pass:** one entry, `from` 1320 and `to` 360, and `entry_covers_minute`
+  says on at 23:00 and at 02:00, off at 12:00.
+- **Fail:** the app stored two entries (or a `to` of 1440 plus a second day) —
+  then dropping the wrap branch is enough, and `entries_for` needs no change;
+  note the observed pair here.
+- **Why it matters:** a night setback read as an empty window means the
+  integration shows "no schedule" for the whole night — the one time the user
+  cares.
 - **Result:** open
 
 ## Settled

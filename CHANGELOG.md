@@ -103,6 +103,38 @@ packages (A.3–A.7).
   list is now pinned to the schema enum, so the two cannot drift
   (finding 2).
 
+- Climate and schedule controls (`aioloxone.controls.climate`,
+  `aioloxone.controls.daytimer`): typed `IRoomControllerV2`,
+  `IRoomController`, `AcControl`, `ClimateController`, `ClimateControllerUS`,
+  `Ventilation`, `Daytimer`, `IRCDaytimer`, `IRCV2Daytimer` and
+  `PoolDaytimer`, with a neutral mode/action vocabulary for the integration
+  to map onto, and one command builder per documented command — including
+  `increasetemperature`/`decreasetemperature`, `setFan` and `setAirDir`,
+  which the old fork never had (A.11, Structure File v17).
+  Three user-visible corrections come with it. An override now sends the
+  documented `override/{modeId}/[{until}]/[{temp}]` instead of putting a
+  temperature where the end time belongs, so a requested 21.5 °C arrives as
+  `21.5` and not as `21.500000000000004` in the wrong slot (fork
+  `climate.py:262`). Ventilation was redesigned from the document rather than
+  ported: the fork's `setMode` presets and its `Low`/`Medium`/`High`/`Auto`/
+  `Away` table do nothing on real hardware (*CONFIRMED NEGATIVE 2026-09-13*),
+  so speed is now the self-reverting `setTimer` override and the presets are
+  the block's own `timerProfiles`, with "automatic" as `setTimer/0`
+  (`docs/decisions/A.11-ventilation-model.md`). And one temperature-unit rule
+  now covers the library: a whole `°F`/`°C` token in the format decides,
+  otherwise the Miniserver's setting, so a label like `%.1f°C Fußboden` is no
+  longer read as Fahrenheit. Daytimer schedules are decoded at last — the
+  fork discarded the table — into a `DaytimerSchedule` that answers "what is
+  this schedule doing at that moment", across midnight, with no clock of its
+  own. Nine live checks carry what hardware has not confirmed: LC-A.11-1 (the
+  override argument order and where a mode id stops being one), LC-A.11-2
+  (AcControl's unnamed modes 1-5), LC-A.11-3 (override-reason wording),
+  LC-A.11-4 (the legacy controller's argument syntax), LC-A.11-5 (the
+  schedule preset during a non-timer override), LC-A.11-6 (the Ventilation
+  write path, owner's house after B.10), LC-A.11-7 (the Eco+ limit commands),
+  LC-A.11-8 (which mode id is which weekday, and the daytimer sub-control
+  type strings) and LC-A.11-9 (a schedule window that wraps past midnight).
+
 ## 0.0.1 - 2026-10-31
 
 Placeholder release that reserves the name; no functionality yet.
