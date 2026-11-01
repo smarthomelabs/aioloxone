@@ -19,7 +19,7 @@ converted in exactly one function per direction, named below.
 | Jalousie | `mode`/`number` (auto states) | `jalousie_auto_mode` → `JalousieAutoMode` (`off`/`auto`; the one-shot `shade` has no reported state, so it is never returned) | [D, X fork `select.py:41-54`] |
 | Jalousie | auto-run state | `Jalousie.auto_state_uuid` — the automatic-run marker (`autoActive` where present, fork fallback name otherwise [O]) | [X] |
 | Window | `active`, `position` | `window_position` (open/closed plus optional percent) | [D SF 6149-6200] |
-| Gate | `active`, `position` | gate base is *not* inverted (LC-A.10-2 covers the assumption) | [D SF 2830-2873, I] |
+| Gate | `active`, `position` | gate base is *not* inverted (LC-A.10-1 covers the assumption) | [D SF 2830-2873, I] |
 | WindowMonitor | `windowStates`, `numOpen` … | `parse_window_states` → per-window codes; `WindowMonitor.contacts` → `WindowContact(position, unlocked)` with `has_lock_info`/`window_unlocked` for the 8/16 lock-carrying codes | [D SF 6201-6246, X fork F#24 → LC-A.10-3] |
 
 `details.animation` maps to the neutral `CoverKind` (`SHADE`, `AWNING`,
@@ -36,9 +36,9 @@ and unknown values stay `None` so a consumer never guesses a device class.
 | `Jalousie.stop_command` | `stop` | [D SF 3770-3772] |
 | `jalousie_auto_command(mode)` | `autoOn` / `autoOff` | [D SF 3786-3790] |
 | `window_open_command` / `Window.open_command` | `open/on` | [D SF 6186] |
-| `window_stop_command` / `Window.stop_command` | `stop` — some chain drives *reopen* on stop (fork F#501/#502): LC-A.10-2 | [D absence, X] |
+| `window_stop_command` / `Window.stop_command` | `stop` — documented since 11.3, but some chain drives *reopen* on stop (fork F#501/#502): LC-A.10-2 | [D SF 6198-6199, X] |
 | `Gate.stop_command` / `gate_stop_command` | `stop`, not `FullStop` | [X fork F#34 → LC-A.10-1] |
-| `Gate.position_command` / `gate_position_command` | `moveToPosition/{0-100}` without inversion | [D SF 2860-2863, I → LC-A.10-1] |
+| `Gate.position_command` / `gate_position_command` | `manualPosition/{0-100}` without inversion | [D absence: SF 2855-2873 lists no Gate position command — `moveToPosition` is Window's (SF 6192); string from fork `cover.py:88-101`, I → LC-A.10-1] |
 | `Gate` open/close/slightly | `fullopen`, `fullclose`, `slightlyOpen`, `open/on|off`, `close/on|off` | [D SF 2850-2867] |
 
 Confirm every write by reading the state back — `Code 200` proves nothing

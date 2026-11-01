@@ -29,7 +29,8 @@ packages (A.3–A.7).
 - Typed controls for blinds, alarms, NFC readers and intercoms
   (`aioloxone.controls.shading`, `.security`, `.intercom`): Jalousie,
   Window, Gate and WindowMonitor with the documented open-percent
-  inversion on positions and the fork's live-verified gate stop;
+  inversion on positions and a gate stop built on the documented
+  `stop` word — whether firmware honours it is gated by LC-A.10-1;
   Alarm with the 2026-09-13 live-verified arm commands
   (`delayedon/0` home, `delayedon/1` away — the old suite had it
   backwards) and the `armed`/`disabledMove` mode read; SmokeAlarm causes;

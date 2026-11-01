@@ -284,20 +284,24 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   `lamelle_command` in `src/aioloxone/controls/shading.py`.
 - **The doubts:** (1) [X fork F#34, `cover.py:75-101`] a Gate answers
   `stop`, not `FullStop`/`stop`-of-the-Jalousie-table — one reporter's
-  gate, never confirmed here; (2) [I] `moveToPosition/{0-100}` on a Gate
-  counts like the Jalousie *without* the open-percent inversion (the
-  structure file [D SF 2830-2873] lists the command but not its base);
+  gate, never confirmed here; (2) [I] `manualPosition/{0-100}` on a Gate
+  counts like the Jalousie *without* the open-percent inversion — the
+  Gate section [D SF 2855-2873] documents **no** position command
+  (absence; the string comes from the fork [`cover.py:88-101`, X];
+  `moveToPosition` is the *Window* command [D SF 6192]);
   (3) [I, fork PC-19] `manualLamelle` deltas are clamped to 0.005 — the
   fork bound the delta at ≤ 0.009 after a slat ran away; the safe bound
   for this library's default 0.005 is unverified on hardware.
 - **Observe first (read-only):** drive the gate in the app and watch its
   streamed `position` while it opens and closes (which end is 0?).
 - **Test (owner runs it):** through the library send `stop` while the
-  gate moves, then `moveToPosition/50`, and read `position` back (rule 7
-  — the `Code 200` proves nothing); on a Jalousie with slats send
+  gate moves, then `manualPosition/30` (not 50 — a half-open value cannot
+  tell the two bases apart), and read `position` back (rule 7 — the
+  `Code 200` proves nothing); on a Jalousie with slats send
   `manualLamelle/<current+0.005>` and watch the slats actually move.
-- **Pass:** `stop` halts the gate, `moveToPosition/50` lands near 50 in
-  the streamed base, and the 0.005 delta visibly tilts the slats.
+- **Pass:** `stop` halts the gate, `manualPosition/30` lands near 30 in
+  the streamed base (the Jalousie base would read near 70), and the 0.005
+  delta visibly tilts the slats.
 - **Fail:** a different stop word or an inverted gate base → fix it in
   `gate_stop_command`/`gate_position_command` (one place each) and their
   table tests; a delta too small to move → raise the clamp constant in
@@ -312,8 +316,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **The doubts:** [X fork F#501/#502] the fork removed the Window stop
   for some drives because the command made chain drives *reopen*
   (stop was answered with the opposite travel on one reporter's window);
-  this library returns `stop` unconditionally [D SF 6149-6200 lists no
-  stop at all for Window — its presence is [I]].
+  this library returns `stop` unconditionally: the command itself is
+  documented [D SF 6198-6199, "Stop movement", since Miniserver 11.3];
+  what stays [I] is that it halts, rather than reverses, every drive.
 - **Observe first (read-only):** none beyond normal push traffic.
 - **Test (owner runs it):** start a window opening and send `stop`
   mid-travel; read `active`/`position` back; repeat on a drive that the
@@ -327,8 +332,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-3. WindowMonitor `windowStates` value table — owned by A.10
 
-- **Helpers:** `parse_window_states`, `window_contact` and
-  `WindowMonitor.contacts` in `src/aioloxone/controls/shading.py`.
+- **Helpers:** `parse_window_states`, `window_position`,
+  `window_unlocked`, `has_lock_info` and `WindowMonitor.contacts` in
+  `src/aioloxone/controls/shading.py`.
 - **The doubt:** [X fork F#24] the numeric per-contact codes (closed,
   open, tilted, plus lock variants at 8/16) are one reporter's decoded
   table; the structure file [D SF 6201-6246] only says the state mirrors
@@ -340,8 +346,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   position and compare against `WindowMonitor.contacts`.
 - **Pass:** every observed code decodes to the physical position (and
   unknown codes stay `None`, never a guess).
-- **Fail:** shifted or wider code table → extend `_WINDOW_POSITIONS` in
-  one place; report the observed set here.
+- **Fail:** shifted or wider code table → extend the `BIT_*` table and
+  `window_position`/`window_unlocked` in one place; report the observed
+  set here.
 - **Why it matters:** wrong decoding reports an open window as closed —
   a safety-relevant sensor reading.
 - **Result:** open
@@ -349,8 +356,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 ### LC-A.10-4. NfcCodeTouch history/event payloads — owned by A.10/B.11 (cross-check rides on F#21)
 
 - **Helpers:** `nfc_timestamp`, `unix_timestamp`, `nfc_access_events` and
-  `NfcCodeTouch.access_events`/`nfc_events` in
-  `src/aioloxone/controls/security.py`.
+  `NfcCodeTouch.access_events` in `src/aioloxone/controls/security.py`.
 - **The doubts:** [D SF 3855-3861, 3897-3945] the timestamps are Unix
   milliseconds (`codeDate`/`historyDate`) and Unix seconds (`events.ts`)
   — mixed bases in one control; [X fork F#21] the *raw wire format*
