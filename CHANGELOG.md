@@ -15,6 +15,19 @@ packages (A.3–A.7).
 
 ### Added
 
+- Typed lighting and input controls (`aioloxone.controls.lighting`,
+  `aioloxone.controls.inputs`): every LightControllerV2, Dimmer,
+  ColorPickerV2, LightsceneRGB, CentralLightController, Switch,
+  TimedSwitch, Pushbutton, UpDownLeftRight (digital and analog), Slider,
+  ValueSelector, Radio, TextInput and InfoOnly sensor block now arrives
+  as a typed class with documented state streams decoded to Python types
+  and exact command builders (`changeTo/…`, `hsv(…)`, `temp(…)`,
+  `presence/on`, rocker pulse/hold, …). Digital values decode through
+  one shared rule that gets `"0"`, `0` and empty values right (the
+  shared upstream bug read `"0"` as on), analog streams drop the −1
+  sentinel, and every guessed hardware rule names its live check
+  (`LC-A.9-1` … `LC-A.9-7`) instead of hiding in code. Guides:
+  `docs/controls/lighting.md`, `docs/controls/inputs.md`.
 - The typed structure model (`aioloxone.structure`): one pure, tolerant
   parse turns `LoxAPP3.json` into frozen dataclasses — Miniserver
   identity, rooms and categories resolved into every control, sub-controls

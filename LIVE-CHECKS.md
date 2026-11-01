@@ -369,6 +369,161 @@ Home Assistant question (wrong password rejected in the form, reauth prompt
 after a password change, duplicate-entry abort) and will live in
 `ha-loxone-miniserver/LIVE-CHECKS.md` (created by WP-B.1, fed by B.4).
 
+### LC-A.9-1. LightControllerV2 master semantics: on-state, plain turn-on, masterValue — volunteer wanted
+
+- **Helper:** `lcv2_is_on`, `lcv2_plain_turn_on_command`,
+  `LightControllerV2.master_control` / `.typed_details` in
+  `src/aioloxone/controls/lighting.py`.
+- **The doubt:** three coupled guesses. (a) [I] the controller is "on"
+  when `activeMoods` holds any non-off mood id (fork `lightcontroller.py`
+  F#29); the off-mood id set (`0`, plus name-based "off"/"uit") is fork
+  lore, not documentation. (b) [I] a plain turn-on sends the *all-on*
+  mood 777 when present, else the first non-off mood, else `plus` — the
+  fork's `changeTo/99` was fiction. (c) [D] says `details.masterValue`
+  "will always be present", but the fork saw it **missing on 13 of 20**
+  controllers [O, fork WP-7.1b] — the document and the field disagree.
+- **Observe first (read-only):** with the CLI (`aioloxone watch --uuid
+  <lcv2-uuid>`), toggle a LightControllerV2 on and off from a visualisa-
+  tion button and record how `activeMoods` changes (redact names/uuids),
+  plus the raw `details` keys of two controllers.
+- **Test (owner runs it):** send `lcv2_plain_turn_on_command(moods)` via
+  the CLI write path on a volunteer controller and watch the circuit.
+- **Pass:** on/off tracks non-zero non-off `activeMoods`; the computed
+  plain-turn-on command lights the controller; `masterValue` presence
+  matches one of the two spellings consistently.
+- **Fail:** any leg differs — each has exactly one named helper to fix
+  (mood-off table, plain-turn-on rule, or the master lookup order).
+- **Why it matters:** every B.6 light entity's on-state and its power
+  button ride on these three rules; a wrong on-state is user-visible
+  instantly.
+- **Result:** open
+
+### LC-A.9-2. Colour-picker turn-on planning and kelvin range keys — volunteer wanted
+
+- **Helper:** `plan_turn_on`, `plan_temp_turn_on`, `color_temp_range` in
+  `src/aioloxone/controls/lighting.py`.
+- **The doubt:** [I] turn-on keeps the current colour's coordinate system,
+  falls back to `setBrightness` for a brightness-only request, and treats
+  "never reported" as 100 % (fork ported 255/255) [O fork PC-03,
+  F#13+30]. [D/I] the kelvin range lives in `TWMin`/`TWMax` (v17,
+  "since 15.0") with `minKelvin`/`maxKelvin` as the v16 spelling — which
+  key a given firmware actually writes is unconfirmed, and clamping uses
+  whatever we derive.
+- **Observe first (read-only):** fetch `data/LoxAPP3.json` from a Gen-2
+  running ≥ 15.0 and report which kelvin key names appear on a
+  TunableWhite picker (values redactable).
+- **Test (owner runs it):** from a colour picker at a known warm state,
+  send a brightness-only turn-on computed by `plan_turn_on` and read
+  `color` back.
+- **Pass:** the picker turns on at the requested brightness keeping its
+  temperature; kelvin requests inside the reported range take effect.
+- **Fail:** coordinate-system or default-brightness surprise — fix the
+  one planning helper; a wrong kelvin key — extend the fallback pair.
+- **Why it matters:** B.7 light entities compute their turn-on command
+  here; a bad plan turns a lamp the wrong colour or not at all.
+- **Result:** open
+
+### LC-A.9-3. LightsceneRGB scene command: number or name? — inconclusive, needs a re-run
+
+- **Helper:** `lightscene_scene_command` (documented `{sceneNumber}`) vs
+  `lightscene_scene_command_by_name` (fork `scene/{name}` [X]).
+- **The doubt:** [D LightsceneRGB Commands] says the scene number; the
+  fork sent `scene/<name>` and its tests assert that; the 2026-09-10 live
+  run (F#22) did not settle which spelling a 14.x server accepts for a
+  LightsceneRGB block.
+- **Observe first (read-only):** export a project containing a
+  LightsceneRGB and report its `details.sceneList` shape (list or dict,
+  names redacted).
+- **Test (owner runs it):** on a volunteer block send one scene by number
+  through `command_scene`, then read `activeScene` back (hard rule 7).
+- **Pass:** `activeScene` moves to the sent number.
+- **Fail:** `"0"` reply with no state change — flip the default to
+  `lightscene_scene_command_by_name` and update B.7 to prefer it.
+- **Why it matters:** scene selection is the block's whole purpose; the
+  wrong spelling is a silent no-op (`Code 200` either way).
+- **Result:** open
+
+### LC-A.9-4. UpDownLeftRight-digital: press spelling and wire type name — volunteer wanted
+
+- **Helper:** `updown_pulse_command` (documented `PulseUp`/`PulseDown`),
+  `updown_hold_command` (`UpOn`/`UpOff`/`DownOn`/`DownOff`) in
+  `src/aioloxone/controls/inputs.py`; registered name `UpDownDigital` /
+  `UpDownAnalog`.
+- **The doubt:** [D] documents both pulse and hold commands but not
+  which one a UI press should send (the fork pressed with the hold pair,
+  F#18, and saw no press echo, PS-26 [O]). The wire type names
+  `UpDownDigital`/`UpDownAnalog` are the fork's; v17 spells the block
+  "UpDownLeftRight digital/analog" [D] — an alias question, not a
+  semantic one.
+- **Observe first (read-only):** watch a session with an
+  UpDownLeftRight-digital bound to a blind: report whether any state
+  arrives on press (redacted).
+- **Test (owner runs it):** send `PulseUp` and `UpOn` to a volunteer
+  block and compare the resulting motion.
+- **Pass:** one spelling starts motion, the counterpart stops it (or the
+  documented pulse semantics hold verbatim).
+- **Fail:** B.15 picks the other helper — both are already exported.
+- **Why it matters:** it decides the button entity's press handler; a
+  wrong pick makes blinds run away.
+- **Result:** open
+
+### LC-A.9-5. TextInput payload: minimal percent-encoding — volunteer wanted
+
+- **Helper:** `text_input_command` in `src/aioloxone/controls/inputs.py`.
+- **The doubt:** [I] only `%`, `/`, `?`, `#` are escaped (`%` first);
+  everything else — including non-ASCII and `SET(Ap;Fav;4)` — goes out
+  raw, per the fork (F#31) and the README live recipe. Full
+  `urllib.parse.quote()` (which the old library also used in places)
+  would encode the umlauts; which set the server accepts inside the LL
+  text command is unconfirmed [D says only `{text}`].
+- **Observe first (read-only):** none needed.
+- **Test (owner runs it):** send `SET(Ap;Fav;4)` and `Küche 21°C` to a
+  volunteer TextInput block and read the `text` state back.
+- **Pass:** the state shows the exact string sent.
+- **Fail:** mojibake or truncation — switch to full percent-encoding in
+  this one helper.
+- **Why it matters:** the intercom dial helper (B.x) sends exactly this
+  shape of string.
+- **Result:** open
+
+### LC-A.9-6. InfoOnlyDigital inference table — volunteer wanted
+
+- **Helper:** `infer_digital_kind` and `_DIGITAL_TEXT_PHRASES` /
+  `_DIGITAL_CATEGORY_KEYWORDS` in `src/aioloxone/controls/inputs.py`.
+- **The doubt:** [I] on/off texts ("Open"/"Closed" → opening, "Door",
+  "Window", …) and category keywords map to the neutral `DigitalKind`
+  (fork `binary_sensor.py`, F#16). Both sides are user data in any
+  language; the English table is a best guess and everything unknown
+  already degrades to `None`.
+- **Observe first (read-only):** on the maintainer's project, list
+  `InfoOnlyDigital` controls with their `details.text.on/off` (redact
+  custom texts) and report which kinds the helper would pick.
+- **Test:** none needed beyond the table review — no device-class
+  behaviour is wired yet (B.13 consumes this later).
+- **Pass:** the picked kinds match what the Config user means.
+- **Fail:** add the language/phrase to the one table; nothing else moves.
+- **Why it matters:** wrong device classes mislabel alarms as doors in
+  Home Assistant.
+- **Result:** open
+
+### LC-A.9-7. TextState `iconAndColor` payload shape — volunteer wanted
+
+- **Helper:** `text_state_icon_and_color` in
+  `src/aioloxone/controls/inputs.py`.
+- **The doubt:** [D TextState States] documents an `iconAndColor` state
+  "since 13.1" but not its JSON; the fork (F#25, `sensor.py:1449`) parses
+  `{"icon": ..., "color": ...}` and that shape was seen live once — one
+  sighting is not a contract [O/I].
+- **Observe first (read-only):** watch a TextState that carries an icon
+  and report the raw `iconAndColor` value once (names redacted; the hex
+  colour is fine to keep).
+- **Pass:** a JSON object with string `icon` and `color`.
+- **Fail:** another shape (e.g. nested or url-encoded) — adjust this one
+  parser; it already degrades to an empty mapping.
+- **Why it matters:** B.13 may surface the icon; today a wrong guess
+  costs nothing, but the shape should be settled before then.
+- **Result:** open
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the

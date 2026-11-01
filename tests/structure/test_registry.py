@@ -76,13 +76,16 @@ def test_registry_maps_names_to_classes() -> None:
 
 def test_parser_instantiates_registered_class(monkeypatch: pytest.MonkeyPatch) -> None:
     """A registered subclass is what the parser builds — proven with a
-    temporary registry entry (the real area modules arrive with A.9-A.12)."""
+    temporary registry entry (A.9 fills the real area modules)."""
+    import aioloxone.controls as controls_module
     import aioloxone.structure.parse as parse_module
 
     class Registered(Control):
         loxone_type = "MysteryBlock"
 
-    monkeypatch.setattr(parse_module, "CONTROL_TYPES", {**CONTROL_TYPES, "MysteryBlock": Registered})
+    # parse.py imports the registry lazily (controls-first import order,
+    # WP-A.9), so the patch goes on aioloxone.controls itself.
+    monkeypatch.setattr(controls_module, "CONTROL_TYPES", {**CONTROL_TYPES, "MysteryBlock": Registered})
     from conftest import load
 
     structure = parse_module.parse_structure(load("edge-cases.json"))
