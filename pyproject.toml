@@ -38,6 +38,13 @@ Repository = "https://github.com/smarthomelabs/aioloxone"
 Changelog = "https://github.com/smarthomelabs/aioloxone/blob/main/CHANGELOG.md"
 Issues = "https://github.com/smarthomelabs/aioloxone/issues"
 
+# The fake-Miniserver fixtures (WP-A.5) ship with the library: installing
+# aioloxone is all a consumer needs for `fake_miniserver` and
+# `fake_miniserver_factory`.  Only aioloxone.testing.pytest_plugin imports
+# pytest, so importing the library never pulls in a test dependency.
+[project.entry-points.pytest11]
+aioloxone = "aioloxone.testing.pytest_plugin"
+
 [dependency-groups]
 dev = [
     "freezegun>=1.5",
