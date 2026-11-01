@@ -334,7 +334,10 @@ def _intercom_outputs(control: Control) -> tuple[IntercomOutput, ...]:
     """Collect the Pushbutton sub-controls of an intercom, in structure order."""
     outputs: list[IntercomOutput] = []
     for sub in control.sub_controls:
-        if sub.loxone_type != "Pushbutton":
+        # Match the wire type field: until the Pushbutton class is
+        # registered the generic instance reports loxone_type "", but its
+        # declared type is still "Pushbutton" [D SF 3524].
+        if sub.type != "Pushbutton":
             continue
         if not sub.uuid_action:
             continue
