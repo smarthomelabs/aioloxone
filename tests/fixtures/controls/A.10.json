@@ -1,0 +1,103 @@
+{
+  "lastModified": "2026-11-01T00:00:00",
+  "msInfo": {
+    "tempUnit": 0
+  },
+  "rooms": {
+    "726f6f6d-0101-9617-ffff-8726f6f6d726000001": {
+      "name": "Hallway"
+    }
+  },
+  "controls": {
+    "63746c3a-0a10-9c7d-ffff-00000000000000000101": {
+      "name": "Entrance Intercom",
+      "type": "IntercomV2",
+      "room": "726f6f6d-0101-9617-ffff-8726f6f6d726000001",
+      "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000101",
+      "details": {
+        "deviceType": 1,
+        "serialNo": "000000000000",
+        "deviceUuid": "64657669-6365-9600-ffff-000000000000000000de",
+        "answers": ["Hello?", "Who is it?"]
+      },
+      "states": {
+        "bell": "63746c3a-0a10-9c7d-ffff-00000000000000000111",
+        "address": "63746c3a-0a10-9c7d-ffff-00000000000000000112",
+        "muted": "63746c3a-0a10-9c7d-ffff-00000000000000000113",
+        "deviceState": "63746c3a-0a10-9c7d-ffff-00000000000000000114"
+      },
+      "subControls": {
+        "63746c3a-0a10-9c7d-ffff-00000000000000000101/Door opener": {
+          "name": "Door opener",
+          "type": "Pushbutton",
+          "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000201",
+          "states": {
+            "active": "63746c3a-0a10-9c7d-ffff-00000000000000000211"
+          }
+        },
+        "63746c3a-0a10-9c7d-ffff-00000000000000000101/Lights": {
+          "name": "Lights",
+          "type": "Pushbutton",
+          "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000202",
+          "states": {}
+        }
+      }
+    },
+    "63746c3a-0a10-9c7d-ffff-00000000000000000301": {
+      "name": "House Alarm",
+      "type": "Alarm",
+      "isSecured": true,
+      "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000301",
+      "details": {},
+      "states": {
+        "armed": "63746c3a-0a10-9c7d-ffff-00000000000000000311",
+        "armedAt": "63746c3a-0a10-9c7d-ffff-00000000000000000312",
+        "nextLevelAt": "63746c3a-0a10-9c7d-ffff-00000000000000000313",
+        "disabledMove": "63746c3a-0a10-9c7d-ffff-00000000000000000314",
+        "level": "63746c3a-0a10-9c7d-ffff-00000000000000000315"
+      }
+    },
+    "63746c3a-0a10-9c7d-ffff-00000000000000000401": {
+      "name": "Smoke Cellar",
+      "type": "SmokeAlarm",
+      "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000401",
+      "details": {
+        "hasAcousticAlarm": true,
+        "availableAlarms": 3
+      },
+      "states": {
+        "level": "63746c3a-0a10-9c7d-ffff-00000000000000000411",
+        "alarmCause": "63746c3a-0a10-9c7d-ffff-00000000000000000412"
+      }
+    },
+    "63746c3a-0a10-9c7d-ffff-00000000000000000501": {
+      "name": "Window Contacts",
+      "type": "WindowMonitor",
+      "uuidAction": "63746c3a-0a10-9c7d-ffff-00000000000000000501",
+      "details": {
+        "windows": [
+          {
+            "uuid": "63746c3a-0a10-9c7d-ffff-00000000000000000511",
+            "name": "Hall Window",
+            "room": "726f6f6d-0101-9617-ffff-8726f6f6d726000001",
+            "installPlace": "North"
+          },
+          {
+            "uuid": "63746c3a-0a10-9c7d-ffff-00000000000000000512",
+            "name": "Hall Door",
+            "room": "726f6f6d-0101-9617-ffff-8726f6f6d726000001",
+            "installPlace": ""
+          },
+          {
+            "name": "No uuid entry",
+            "room": "726f6f6d-0101-9617-ffff-8726f6f6d726000001"
+          }
+        ]
+      },
+      "states": {
+        "windowStates": "63746c3a-0a10-9c7d-ffff-00000000000000000521",
+        "numOpen": "63746c3a-0a10-9c7d-ffff-00000000000000000522"
+      }
+    }
+  }
+}
