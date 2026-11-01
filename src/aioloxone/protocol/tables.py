@@ -215,9 +215,9 @@ def decode_daytimer_table(data: bytes) -> list[DaytimerTableEntry]:
 _WEATHER_FIXED_LENGTH = UUID_BYTES + 4 + 4  # uuid + uint32 lastUpdate + int32 n
 # Entry: five int32 (timestamp, weatherType, windDirection, solarRadiation,
 # relativeHumidity) then SIX float64 (temperature, perceivedTemperature,
-# dewPoint, precipitation, windSpeed, barometricPressure) = 68 bytes [D]
-# (v16.0 p.23; R4 §2.7's prose miscounted windSpeed into the int group —
-# the PDF's EvDataWeatherEntry types it double).
+# dewPoint, precipitation, windSpeed, barometricPressure) = 68 bytes
+# [D v16.0 p.23 EvDataWeatherEntry types windSpeed double; lxcommunicator
+# BinaryEvent.js parses 68-byte entries with windSpeed float64 [X]].
 _WEATHER_ENTRY_LENGTH = 5 * 4 + 6 * 8
 _WEATHER_HEADER = struct.Struct("<16sIi")
 # Digit repeat on purpose: it states the count exactly as the Loxone struct does.

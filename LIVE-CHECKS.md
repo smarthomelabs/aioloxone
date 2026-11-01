@@ -31,8 +31,10 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### F#8. Username percent-encoding: UTF-8 vs latin-1 (API-12) — owned by A.4
 
-- **Helper:** `percent_encode_credential` in `legacy/pyloxone_api/connection.py`;
-  port target `src/aioloxone/protocol/` (A.4).
+- **Helper:** `percent_encode_credential` + `user_password_hash` in
+  `src/aioloxone/protocol/` (ported by A.4, 2026-11-01 — still open;
+  both helpers are the single places to flip the encoding). Legacy
+  reference: `legacy/pyloxone_api/connection.py:218`.
 - **The doubt:** [I] usernames are percent-encoded UTF-8 first. The
   Miniserver may expect latin-1 percent-encoding. Related upstream #506,
   where the HTTP side had the same class of bug.
@@ -106,9 +108,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### F#12. `killtoken` form for JWT tokens (API-17) — owned by A.4
 
-- **Helper:** token kill in the auth/token state machine (fork usage in
-  `legacy/pyloxone_api/connection.py`); port target
-  `src/aioloxone/protocol/` + transport (A.4, A.7).
+- **Helper:** `commands.killtoken` + `AuthMachine.request_kill` in
+  `src/aioloxone/protocol/auth.py` (ported by A.4, 2026-11-01 — still
+  open; we send the documented HMAC form, the fork sent the raw token at
+  `legacy/pyloxone_api/connection.py:951`). The transport call site on
+  entry removal arrives with A.7.
 - **The doubt:** [I] a token is killed on entry removal using the legacy
   32-char form. Whether it also cancels SHA256 JSON-web tokens (JWT) is
   unconfirmed — the Miniserver answers `Code 200` either way, which proves
@@ -170,6 +174,68 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   `LoxoneTokenError` in the one place the token state machine branches.
 - **Why it matters:** the reauth flow branches on this signal; the wrong
   one means either a reauth loop or a dead token that is never replaced.
+- **Result:** open
+
+### LC-A.4-1. Refresh schedule and permission 4 on the house — owned by A.4
+
+- **Helper:** `refresh_delay` and `TOKEN_PERMISSION` in
+  `src/aioloxone/protocol/` (decides when the machine asks
+  `refreshjwt`; requests permission 4 per decision D7).
+- **The doubt:** [X] the rule `min(0.9 · remaining, 1 day)` is
+  lxcommunicator's shipped behaviour and permission 4 is the owner's
+  decision, but neither has been observed from *our* command shapes on
+  firmware 17: do permission-4 tokens really live for weeks, and does
+  the daily refresh cadence hold up under reconnects?
+- **Observe first (read-only):** run a token-authenticated session with
+  debug logging (redacted) for two days; the log shows `refreshjwt`
+  sends only — no new passwords, no re-auth.
+- **Test (owner runs it):** note the wall-clock gap between successive
+  `refreshjwt` commands and between `checktoken` and the first
+  `authwithtoken` after a restart; compare with the token's expiry the
+  reply reports (dates only, no JWT text in the log).
+- **Pass:** refreshes recur at ≈ `min(0.9 · remaining, 1 day)`, token
+  lifetimes are weeks, and every refresh ends in `TokenChanged` without
+  a password login.
+- **Fail/adjust:** refreshes fire much earlier (server shortens the
+  validity) or permission 4 silently degrades to hours → retune
+  `refresh_delay`/`TOKEN_PERMISSION`, the two named knobs; nothing else
+  changes. If instead the Miniserver rejects *our* zero-padded
+  commands (401 when a command is sent, not at auth), the padding
+  assumption is wrong — fw 17's reply padding is observed only through
+  the fork's PKCS#7 `Padding.unpad` (`connection.py:763`) [X], never by
+  this library; the switch points are exactly `SessionKey.aes_encrypt`
+  (outgoing zero padding [D p. 26 + X]) and `strip_reply_padding`
+  (reply acceptance [R]).
+- **Why it matters:** the whole D7 promise (weeks-long token, one
+  re-auth per install) rests on these two values; a wrong cadence means
+  either reconnect storms or tokens that expire under load.
+- **Result:** open
+
+### LC-A.4-2. First connect after an HA restart: `checktoken` then `authwithtoken` — owned by A.4
+
+- **Helper:** `AuthMachine.start` → `_handle_getkey2` →
+  `_handle_checktoken` in `src/aioloxone/protocol/auth.py` [D p. 29/31,
+  R4 §5 M11 — check, do not blind-refresh].
+- **The doubt:** [I] we assume a restarted integration reuses the
+  persisted token via `checktoken` + `authwithtoken` instead of logging
+  in with the password again. The fork never sent `checktoken` at all
+  (it blind-refreshed), so this exact sequence is unobserved from a
+  client of our shape.
+- **Observe first (read-only):** with debug logging on, restart Home
+  Assistant (or reload the entry) once with a valid stored token.
+- **Test (owner runs it):** read the redacted command log of the first
+  connection: expected order `keyexchange`, `getkey2`, `checktoken`,
+  `authwithtoken`; *no* `getjwt` and no password hash on this path.
+- **Pass:** that exact order, session reaches authenticated, no
+  `TokenChanged` (token unchanged).
+- **Fail:** `checktoken` is answered unexpectedly (error codes other
+  than 401/477, or a hang) → the fallback in `_handle_checktoken`
+  (drop token, one password login) is the single branch to adjust; if
+  `authwithtoken` needs the plain, unencrypted form on some firmware,
+  that is a flag in `AuthMachine`, not a rework.
+- **Why it matters:** every HA restart hits this path; if it silently
+  falls back to password login, permissions pile up and users with
+  password-less token-only configs (post-10.2 setups) cannot connect.
 - **Result:** open
 
 ### F#21. NfcCodeTouch `codeDate` format and auth-event trigger (WP-6.10, PS-27) — owned by A.10/B.11

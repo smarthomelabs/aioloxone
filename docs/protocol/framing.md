@@ -118,12 +118,15 @@ relativeHumidity; 6 × float64: temperature, perceivedTemperature,
 dewPoint, precipitation, windSpeed, barometricPressure}` — **68-byte
 entries** (`struct("<5i6d")`), 11 fields total.
 
-Finding: R4 §2.7's prose groups `windSpeed` with the integers (→ 60-byte
-entries); the PDF's `EvDataWeatherEntry` types it **double** (p. 23) and
-loxone/lxcommunicator parses it as a double too [X]. 68 is correct. The
-fork returned `{}` for this table as well (`message.py:284`), so weather
-was invisible there; values arrive **only** through identifier-7 tables
-[O] (R4 §2.11).
+The PDF's `EvDataWeatherEntry` types `windSpeed` **double** (p. 23) [D]
+and loxone/lxcommunicator parses it as a double too [X]
+(`BinaryEvent.js`: "1 entry = 68 Bytes") — 68 is correct, and R4 §2.7's
+prose agrees. (An earlier draft here claimed R4 §2.7 miscounted
+`windSpeed` into the integer group; that citation was a stale
+draft artifact and is dropped per REVIEW-A.3.) The fork returned `{}`
+for this table as well (`message.py:284`), so weather was invisible
+there; values arrive **only** through identifier-7 tables [O]
+(R4 §2.11).
 
 Times: `lastUpdate` is seconds since **2009-01-01 UTC**
 (`timebase.EPOCH_2009_UTC`) [D p. 22]. The per-entry `timestamp` field's
