@@ -167,6 +167,117 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one means either a reauth loop or a dead token that is never replaced.
 - **Result:** open
 
+### F#21. NfcCodeTouch `codeDate` format and auth-event trigger (WP-6.10, PS-27) — owned by A.10/B.11
+
+- **Helpers:** `credential_state_uuids` / `redact_value` in
+  `src/aioloxone/structure/index.py` (the credential part, ported here by
+  A.8); the `nfc_code_date` parse and the auth-event trigger live in the
+  `NfcCodeTouch` control (port target `src/aioloxone/controls/security.py`,
+  A.10) and the integration's event entity (B.16).
+- **The doubts:** (1) [I] nothing documents the wire format of the
+  reader's `codeDate` state — the fork assumed a Loxone-epoch millisecond
+  counter or a UTC `YYYY-MM-DD HH:MM:SS`/ISO string; (2) [I] "an
+  authentication happened" inferred from a *change* of `codeDate` cannot
+  distinguish the initial state push after (re)connecting; (3) [I] the
+  `events` text may echo the typed code (that is why it is in the
+  credential rule) — never observed unredacted.
+- **Observe first (read-only):** with debug logging on, authenticate at
+  the reader and watch the raw `codeDate`/`events` stream (values
+  redacted unless the owner opts in locally), once right after connecting
+  and once on a fresh tap.
+- **Test (owner runs it):** tap a tag; record the `codeDate` raw value
+  shape (epoch-ms / Unix / ISO), whether `events` echoed the code, and
+  that one auth signal arrives per authentication.
+- **Pass:** the parse yields the authentication instant and exactly one
+  event per auth; `lastcode`/`lasttag`/`events` values never appear in a
+  log line, event payload or diagnostic.
+- **Fail:** a different date form → fix the one `nfc_code_date` helper
+  (A.10); if `lastid`/`events` is the reliable marker, change the trigger
+  there; if a credential value leaks anywhere, fix `CREDENTIAL_STATE_RULES`
+  or the applier, not the callers.
+- **Confirmed meanwhile:** `lastcode`/`lasttag` are treated as
+  credentials and are not published as state, attribute or event payload
+  (PS-27 rule, fork `tests/test_wp610_nfc_lightscene.py`); this repo
+  enforces the rule in `tests/structure/test_index.py`.
+- **Result:** open (partly confirmed — the credential half holds, the
+  date format does not)
+
+### F#28. Control locks (`jLocked`) — owned by A.8
+
+- **Helper:** `parse_lock` / `is_writable` in
+  `src/aioloxone/structure/locks.py`; the refusal built on them raises
+  `LoxoneLockedError` before sending (`errors.py`, verification debt 13).
+- **The doubt:** [D] the structure file (v16) describes `jLocked` as a
+  text state with JSON `{"locked": 0|1|2, "reason": ...}` (empty = not
+  locked) and says locked controls cannot be controlled via API; **no
+  locked control has ever been observed live** [D, never observed], and
+  the check is applied library-side, not proven wire-side [I].
+- **Observe first (read-only):** in the Loxone app lock a switch (long
+  press > lock, with a reason) and watch that control's `jLocked` state
+  on a subscribed session — confirm the JSON shape and the reason text.
+- **Test (owner runs it):** with the control locked, send the command
+  through the library *without* the library-side refusal (debug flag or
+  one-line experiment) and read the state back; then unlock in the app
+  and repeat.
+- **Pass:** the locked control ignores/rejects the command and the state
+  read-back stays put; after unlocking the same command works;
+  `jLocked` arrives as the documented JSON.
+- **Fail:** if the Miniserver executes commands on a locked control
+  anyway, keep the library-side refusal (it is the product promise) and
+  say so here; if `jLocked` carries a different shape, fix `parse_lock`
+  (one place) and its table test.
+- **Why it matters:** a silent no-op (or a surprising write through a
+  lock) is exactly the `Code 200` trap (AGENTS.md rule 7).
+- **Result:** open
+
+### LC-A.8-1. Do the `restrictions` read-only bits appear as documented for the integration user? — volunteer wanted
+
+- **Helper:** `Restrictions` in `src/aioloxone/structure/locks.py`;
+  consumers decide via `is_writable`.
+- **The doubt:** [D] the structure file defines bits 0/4 (referenced
+  only) and 1/5 (read-only), split internal/external; the maintainer's
+  project has `restrictions: 0` on every control, so the *bits in the
+  wild* have never been seen. Whether a control marked read-only for the
+  visualisation user shows bit 1 or bit 5 (or only in a user-specific
+  structure delivery) is unconfirmed.
+- **Observe first (read-only):** on a volunteer project that marks at
+  least one block "read only" (or "referenced only") for the user the
+  integration logs in as, fetch `data/LoxAPP3.json` and report the raw
+  `restrictions` integer of that block (redact names/uuids).
+- **Test (owner runs it):** same project through the library:
+  `parse_structure(...)` → report `Restrictions.bits` and the derived
+  flags for that control.
+- **Pass:** the bit matches the Config setting (read-only → bit 1
+  internal or bit 5 external) and `is_writable` returns False.
+- **Fail:** a different bit carries it — fix the bit map in `Restrictions`
+  (one place) and its table test.
+- **Why it matters:** the read-only flag is the difference between an
+  entity the user can drive and a silent no-op.
+- **Result:** open (needs a volunteer project with marked blocks; the
+  owner's house has none)
+
+### LC-A.8-2. Sunrise in seconds, sunset in minutes — which is it on the wire? — owned by A.8
+
+- **Helper:** `GlobalStates.sun_times()` in `src/aioloxone/structure/model.py`
+  — it hands out the state uuids only; no unit conversion exists yet.
+- **The doubt:** [D, inconsistent] the structure-file document says
+  `sunrise` is *seconds* since midnight and `sunset` *minutes* since
+  midnight — in the same list. One of the two is almost certainly wrong
+  (R4 §2.9 flags it; verification debt "sunset units").
+- **Observe first (read-only):** subscribe to both state uuids on the
+  house Miniserver and compare the two raw values against the sunrise and
+  sunset times the Loxone app shows, same day.
+- **Test (owner runs it):** read both values once (they update around
+  midnight/occasionally) and report the pair plus the app's two times.
+- **Pass:** one clear base per state (e.g. both seconds, or exactly as
+  documented: sunrise seconds / sunset minutes) — the result becomes the
+  docstring of `sun_times()` and a named conversion helper.
+- **Fail:** a third base (Unix seconds, Loxone epoch) → convert in that
+  one helper.
+- **Why it matters:** anyone showing "sunset in 40 minutes" with the
+  wrong base is off by a factor of 60.
+- **Result:** open
+
 ### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
 
 Listed here only because it was ported from the same fork document. It is a
