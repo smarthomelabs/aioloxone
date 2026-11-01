@@ -24,6 +24,11 @@ R.3 and, where it is a claim about device behaviour, carrying a live-check
 id `LC-R.2b-<n>` (or naming an open entry that already asks the question).
 "[contract]" cites the repository's own session contract (`docs/contract.md`)
 and the rework proposal's design rules, which are clean inputs (WP-R §3).
+"[policy]" is a prescriptive decision of this spec — our own choice where
+the allowed sources are silent or contradict each other; the premises a
+policy rule leans on carry their own tags inside the rule. Vocabulary that
+`docs/contract.md` itself fixes (`dataclass`, `None`) is the sanctioned
+contract vocabulary, like `last_modified` and `controls`.
 
 Two halves are explicitly **not** here: the device-address half of the
 command-target question (physical device addresses accepted by some command
@@ -100,7 +105,7 @@ once"): consumers never handle raw dictionaries afterwards.
   serialiser "[contract]". The lean view contains no secrets beyond the
   personal fields listed in §7 — those follow the single redaction hook
   (SR-7.6, pending contract-gate item CG-3).
-- **SR-1.9 [D + O + I]** Key-spelling tolerance. Lowercase `lastModified`
+- **SR-1.9 [D + O + I, LC-R.2b-2]** Key-spelling tolerance. Lowercase `lastModified`
   is the documented marker [D v17 p. 9] and the spelling a real device
   sends [O capture 2026-10-18]. For the area unit, the *documented* key is
   the mis-spelling `squareMeasureligh` [D v16 and v17 p. 9, msInfo] while
@@ -138,7 +143,7 @@ shape only]. Generation classification comes from `msInfo.miniserverType`
 Rules for a caller who hands the model layer a version value from any
 source (a cached old document, the `cfg/apiKey` reply, or nothing):
 
-- **SR-2.1 [O + I]** Normalise a version value to a dotted string:
+- **SR-2.1 [O + I, LC-R.2b-1]** Normalise a version value to a dotted string:
   `None`/missing and empty are the empty string; a string is stripped of
   surrounding whitespace; a list/tuple of parts joins with `.` skipping
   `None` and empty parts; any other single value renders as its text.
@@ -163,7 +168,7 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   (an old-device or volunteer survey names the true floor; the symptom of
   a too-low floor is silent failure, which the connection layer reports
   anyway).
-- **SR-2.4 [D + I]** The interplay of version strings with Gen 2
+- **SR-2.4 [D + I, LC-R.2b-1]** The interplay of version strings with Gen 2
   classification: **none is specified, by rule.** `miniserverType` 0-4 is
   the documented and only classification [D v17 p. 10]. The circulated
   claim that devices on firmware 11 through 15 report a version whose first
@@ -195,9 +200,17 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   area unit (SR-1.9), location address, latitude/longitude/altitude
   (since 12.16.14), category and room display titles, the generation
   (SR-3.2), the rating-sort flag (`sortByRating`), the current user
-  (`uuid`, `name`, `isAdmin`, `changePassword`, a list of permission
-  strings), and the language code [O — documented field list v17 p. 9-11;
-  `languageCode` is undocumented but delivered [O research note]].
+  (`uuid`, `name`, `isAdmin`, `changePassword`, and the rights field
+  `userRights` — documented as a list of permission strings [D v17
+  p. 10] but delivered on the captured device as an **integer bitmap**
+  (all-bits-set), a contradiction no document mentions [O capture
+  2026-10-18]; the model therefore keeps the delivered value: an
+  integer is preserved whole — the bits are **not** decoded — a list
+  is filtered to its string members, anything else becomes empty;
+  which generations deliver which shape and what the bits mean is
+  **LC-R.2b-7**), and the language code [O — documented field list
+  v17 p. 9-11; `languageCode` is undocumented but delivered [O research
+  note]].
   The deprecated heating/cooling-period fields are not modelled; the
   document marks them DEPRECATED and names replacement commands
   [D v17 p. 10]. All personal fields (§7).
@@ -216,10 +229,14 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   `liveSearch`, `modifications` are [D v17 p. 11] and stay name → uuid;
   their payloads stream on the event tables (protocol spec of R.2a).
 - **SR-3.4 [D]** `rooms` keyed by uuid → {uuid, name, image icon,
-  default-rating number}. `cats` keyed by uuid → {uuid, name, semantic
-  type (`lights`, `indoortemperature`, `shading`, `media`, or free text
-  [O]), colour number, colour shade (since 17.0), default-rating number}
-  [D v17 p. 12].
+  default-rating number (`defaultRating`)} [D v17 p. 12]. `cats` keyed by
+  uuid → {uuid, name, semantic type (`lights`, `indoortemperature`,
+  `shading`, `media`, or free text [O]), colour number, colour shade
+  (since 17.0)} [D v17 p. 12]. `defaultRating` is documented under
+  **rooms only** — p. 12's category list is type, colour and colour
+  shade — and no allowed source gives it to categories, so the typed
+  category object carries **no rating field** (the rooms citation must
+  not be stretched to cover cats).
 - **SR-3.5 [O]** `operatingModes` maps integer ids — 0…11 and −1…−6 on the
   captured device — to project-chosen display names. The names are project
   text (the capture's project chose Dutch names): key logic on ids, never
@@ -276,32 +293,47 @@ capture shapes]. Rules:
   missing → none; exposing it is additive to the session contract), and
   `visualised`
   (SR-3.9).
-- **SR-4.2 [O + I]** Two flat indexes over the whole document, built at
+- **SR-4.2 [O + I, LC-R.2b-6]** Two flat indexes over the whole document, built at
   parse time: (a) *belongs-to-this-server*: the command uuid (`uuidAction`
   string) and every state-uuid string of every block-like object at *any
   depth of any section* — message-center and autopilot blocks included
   ("any section/any depth" is the inferred generalisation of the two
-  sections where it was observed: controls and message center — **[I]**
-  with LC-R.2b-6); (b) *state owner*: each string state uuid of each typed
-  control (sub-controls included) → (control, state name), first writer
-  wins. Index (a) answers "does this uuid come from this Miniserver" for
-  both command-addressable and streamed uuids. Vectors:
-  `structure-index.json`.
-- **SR-4.3 [D + O + I]** Loxone object id, printable form. Real files
-  deliver 35-character lowercase ids shaped `8-4-4-16` (four hex groups,
-  the last 16 digits undivided) — all ids in the captured device file have
-  that shape [O capture 2026-10-18]; that is **not** RFC 4122's 8-4-4-4-12.
-  A 36-character RFC-shaped id is additionally accepted so synthetic test
-  fixtures work [policy]. Extraction and comparison are case-insensitive,
-  results lower-cased: the firmware treats command paths and uuid segments
-  case-insensitively [O capture 2026-10-18, upper/lower-case command path
-  test], and real files are lowercase [O]. Two operations: *every id in a
-  document* (walk all keys, string values and nested values at any depth —
-  ids occur as data too, e.g. linked lists [D v17 p. 16, links]) and
-  *leading id* of a string (match at position 0 only; used by the
-  integration's stale-entry rule, a later package). The 35-character form
-  is preferred when a string could match both shapes [O].
-- **SR-4.4 [D-derived + I]** Command-target gate, the state-kind half. The
+  sections where it was observed: controls and message center — **[I,
+  LC-R.2b-6]**); (b) *state owner*: each string state uuid of each typed
+  control (sub-controls included) → (control, state name); when two
+  controls bind the same state uuid the owner is the one whose file key
+  sorts **first in plain lexicographic order of the key text** — no
+  document-order or insertion-order dependence, because JSON key order
+  is not observable in every language, so every implementation must
+  pick the same owner [policy]. Index (a) answers "does this uuid come
+  from this Miniserver" for both command-addressable and streamed
+  uuids. Vectors: `structure-index.json`.
+- **SR-4.3 [D + O + policy]** Loxone object id, printable form. Real
+  files deliver 35-character lowercase ids shaped `8-4-4-16` (four hex
+  groups, the last 16 digits undivided) — all ids in the captured device
+  file have that shape [O capture 2026-10-18]; that is **not** RFC 4122's
+  `8-4-4-4-12`. **Two shapes are recognised, and only these:** the
+  35-character device shape, and the 42-character **fixture shape**
+  `8-4-4-4-18` (four dashes, the last group 18 hex digits) used by this
+  repository's synthetic fixture kit [policy: the kit's ids carry that
+  shape throughout `tests/` — e.g. `tests/fixtures/structure/` — and
+  recognising it keeps the shared kit usable unchanged]. The RFC shape
+  is deliberately **not** recognised: no allowed source delivers it, and
+  a leading match on it would truncate every 42-character fixture id to
+  a 36-character prefix [policy]. The two recognised shapes are mutually
+  exclusive — the device shape needs a hex digit exactly where the
+  fixture shape carries its fourth dash, so no string can match both and
+  no preference rule is needed or given. Extraction and comparison are
+  case-insensitive, results lower-cased: the firmware treats command
+  paths and uuid segments case-insensitively [O capture 2026-10-18,
+  upper/lower-case command path test], and real files are lowercase [O].
+  Two operations: *every id in a document* (walk all keys, string values
+  and nested values at any depth — ids occur as data too, e.g. linked
+  lists [D v17 p. 16, links]) and *leading id* of a string (a complete
+  recognised shape starting at position 0; used by the integration's
+  stale-entry rule, a later package). A string that contains no complete
+  recognised shape at position 0 yields no id.
+- **SR-4.4 [D-derived + policy]** Command-target gate, the state-kind half. The
   model must let a later layer answer, for any uuid: *command-addressable*
   (a `uuidAction` value), *state-only* (index (b)) or *unknown*. The gate
   that refuses a command must refuse (i) every state-only uuid — control
@@ -353,7 +385,7 @@ Consequences the rebuild must keep apart: **unit templates** (the closed
 
 ### 5.1 Format recognition (`cfmt`)
 
-- **SR-5.1 [D + I]** A *conversion specifier* is `%`, optional flags
+- **SR-5.1 [D + policy, from R]** A *conversion specifier* is `%`, optional flags
   (any of `-`, `+`, space, `0`, `#`), an optional width (digits or `*`), an
   optional precision (`.` digits or `.*`), an optional length modifier
   (one of `h`, `l`, `ll`, `w`, `I`, `I32`, `I64`), and a conversion
@@ -363,8 +395,9 @@ Consequences the rebuild must keep apart: **unit templates** (the closed
   form taken by analogy — a superset of everything observed [R: Config's
   own literals use only `%.Nf`, `%d`, `%s`, `%%` plus `%dms`-style
   suffixed forms] — and harmless, because the parse only classifies,
-  never executes. Only the subset Config writes is *observed*; the wider
-  match is **[I]** by C analogy.
+  never executes. Only the subset Config writes is *observed* [R]; the
+  wider match is prescriptive **[policy]** — a superset is safe here
+  precisely because classification never executes a format.
 - **SR-5.2 [R]** A *value placeholder* is `<v` followed by any run of
   characters other than `<` and `>` and a closing `>`; a precision digit is
   the run `.` digits directly after `v` (as in `<v.2>`). Recognised
@@ -395,9 +428,12 @@ Consequences the rebuild must keep apart: **unit templates** (the closed
 
 Rendering a value with its format is *display behaviour*, shared with the
 fake Miniserver and consumer UIs, not wire behaviour: substitute the value
-per its conversion (fixed-point at the given precision for `f`, integer for
-`d`, text for `s`, decimal dot always — the format string is not localised
-even where the locale would render a comma [R]), `%%` to `%`, then append
+per its conversion (fixed-point at the given precision for `f`, integer
+for `d`, text for `s`, decimal dot always — the format string is not
+localised even where the locale would render a comma [R]; a conversion
+carrying **no precision** behaves as C's printf does — six decimals for
+the floating-point conversions `f e E g G a A`, no decimal point for the
+integer ones), `%%` to `%`, then append
 the unit text exactly as SR-5.3 produced it. Placeholders other than the
 value placeholders (`<vn>`, `<vt1>`, namespaced ones…) are template
 syntax the structure layer must not expand [R] — leave them verbatim.
@@ -499,7 +535,7 @@ LC id.
   controls whose details carry the flag, computed per project. The one
   type observed carrying it on a real device is Jalousie (details carry
   the flag and a `jLocked` state side by side) [O capture 2026-10-18].
-- **SR-6.3 [D + I]** Lock *state* is not part of the frozen structure —
+- **SR-6.3 [D + I, F#28]** Lock *state* is not part of the frozen structure —
   it streams through the control's `jLocked` **text state**: JSON
   `{locked: 0|1|2, reason}` with 0 not locked, 1 locked by the
   visualisation, 2 locked by logic; an empty string means not locked
@@ -546,7 +582,7 @@ LC id.
 One data-driven rule, kept in one place, so a later package extends the
 data without touching logic (WP-R §5.3).
 
-- **SR-7.1 [O + I]** *Which states carry credentials*: a table
+- **SR-7.1 [O + I, F#21 + LC-R.2b-6]** *Which states carry credentials*: a table
   control-type → set of state names whose **values** are credentials.
   Today one row: `NfcCodeTouch` → `lastcode`, `lasttag`, `events`. The
   NFC reader is confirmed as the credential carrier and its
@@ -706,3 +742,5 @@ done / deferred / rejected.
 - LC-R.2b-5 — whether any `states` value is ever a list (SR-1.2).
 - LC-R.2b-6 — whole-document depth of uuid and credential walks
   (SR-4.2, SR-7.1).
+- LC-R.2b-7 — `userRights`: which shape each generation delivers, and
+  what the bitmap bits mean (SR-3.1).

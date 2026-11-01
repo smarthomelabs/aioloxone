@@ -1485,8 +1485,36 @@ after a password change, duplicate-entry abort) and will live in
   device; a credential block missed by the walk publishes its values.
 - **Result:** open
 
-## Settled
+### LC-R.2b-7. `userRights`: which shape per generation, and what do the bits mean? — read-only survey
 
+- **Helper:** the current-user rights read (`docs/spec/structure.md`
+  SR-3.1): an integer is preserved whole, a list is filtered to its
+  strings, anything else becomes empty; the model never decodes bits.
+- **The doubt:** [D v17 p. 10] documents the current user's rights as a
+  list of permission strings; the read-only capture of 2026-10-18
+  delivers `userRights` as an **integer bitmap** (all bits set) instead,
+  and no document mentions the difference. Which shape each generation
+  delivers — and, if the bitmap is the going form, which bit names
+  which permission — is unsettled.
+- **Observe first (read-only):** on any Gen 1 and any Gen 2 device,
+  download the structure file and report only the **JSON type** of
+  `msInfo.currentUser.userRights` (list or integer); for the integer
+  form, report the value's popcount, not the value.
+- **Test (owner runs it):** run both forms through the typed view;
+  confirm the integer survives unchanged and a list keeps only its
+  string members.
+- **Pass:** shapes named per generation (a documented [X]-style
+  correction to p. 10 joins this entry); if a permission-bit table
+  surfaces, the model MAY decode it in a later package — until then
+  the raw value stands.
+- **Fail:** a third shape (object, mixed list) — widen the read and
+  record it here.
+- **Why it matters:** the file-real-first rule (SR-1.9) must not
+  silently drop the real value, and a wrongly decoded bitmap would
+  advertise permissions the user does not have.
+- **Result:** open
+
+## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
 list above (it covered other areas and items 1–4 could not be tested on that

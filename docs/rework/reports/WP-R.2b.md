@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `wp/R.2b-structure-spec` (off `main` at `abf0853`) |
-| Deliverables | `docs/spec/structure.md`, `docs/spec/vectors/structure-{firmware,units,parse,index,locks,diff}.json`, `docs/spec/vectors/cfmt-render.json`, six `LC-R.2b-<n>` entries appended to `LIVE-CHECKS.md`, this report |
+| Deliverables | `docs/spec/structure.md`, `docs/spec/vectors/structure-{firmware,units,parse,index,locks,diff}.json`, `docs/spec/vectors/cfmt-render.json`, seven `LC-R.2b-<n>` entries appended to `LIVE-CHECKS.md` (six at first submission, +LC-R.2b-7 on re-run), this report |
 | Written | 2026-11-01, spec team (R.2b), parallel with R.2a/R.2c; no file outside the deliverable list touched |
 
 ## Rule counts per tag
@@ -69,13 +69,13 @@ R.2a had not landed a convention file at write time).
 | `structure-firmware.json` | structure | 29 | hand-derived from SR-2.1-SR-2.5; timestamps = base 1230768000 + ms/1000, computed with two interpreters (system python3.9 + `uv run python` 3.14), overflow guard reproduced (ValueError) |
 | `structure-units.json` | structure | 25 | hand-derived from the SR-5.1-SR-5.5 definitions (removal order, `%%` collapse, token rules) |
 | `cfmt-render.json` | cfmt | 14 | C-printf semantics; every rendered value produced twice by independent tools — `LC_ALL=C printf` and Python's percent formatter — both recorded below; placeholder rows apply the documented N-decimals reading |
-| `structure-parse.json` | structure | 28 | projections hand-derived from the parse rules over synthetic inline documents |
-| `structure-index.json` | structure | 18 | hand-derived walks over inline synthetic documents |
+| `structure-parse.json` | structure | 29 | projections hand-derived from the parse rules over synthetic inline documents (28 at first submission, +SP-29 on re-run) |
+| `structure-index.json` | structure | 19 | hand-derived walks over inline synthetic documents (18 at first submission, +SI-19 on re-run) |
 | `structure-locks.json` | structure | 28 | bit decode straight from the documented bit numbers; lock decode from SR-6.3 |
 | `structure-diff.json` | structure | 12 | hand-derived over inline document pairs |
 
 Spot-verification (three+ values reproduced by a second tool):
-`%.1f 6792.272 → 6792.3`, `%.0f 417.6 → 418`, `%5.2f 7.5 → ' 7.50'`,
+`%.1f 1234.567 → 1234.6`, `%.0f 417.6 → 418`, `%5.2f 7.5 → ' 7.50'`,
 `%1.3f 230.4567 → 230.457` — `printf` and the percent formatter agree.
 
 Commands used for the value computations (throwaway shell/stdlib only,
@@ -83,9 +83,9 @@ nothing committed, nothing run in any old project's environment):
 
 ```bash
 LC_ALL=C printf '%.1f|%.1f|%.0f|%.3f|%.3f|%f|%.0f|%5.2f|%-5.2f|\n' \
-  21.5 6792.272 12.34 2.5 230.4567 1.5 417.6 7.5 7.5
+  21.5 1234.567 12.34 2.5 230.4567 1.5 417.6 7.5 7.5
 uv run python -c 'print("%.1f|%.1f|%.0f|%.3f|%.3f|%f|%.0f|%5.2f|%-5.2f|" \
-  % (21.5, 6792.272, 12.34, 2.5, 230.4567, 1.5, 417.6, 7.5, 7.5))'
+  % (21.5, 1234.567, 12.34, 2.5, 230.4567, 1.5, 417.6, 7.5, 7.5))'
 # timestamps: python heredoc computing datetime.fromtimestamp(1230768000 + ms/1000, utc)
 # on the base, on +86400000 ms, and on the overflow value (ValueError -> no value);
 # run twice (system 3.9 and uv-managed 3.14), identical results.
@@ -132,6 +132,85 @@ rewrites produced by the first prek run were restored with
 `git checkout -- scripts/__pycache__` per the known A.1 artifact and are
 not part of any commit.
 
+## Re-run after REVIEW-R.2b
+
+`REVIEW-R.2b` (tip `d97a46a`) returned **NOT MERGED** with six PROBLEM
+findings. Findings 1–10 are fixed here as new commits on top of the
+original `a23bde8` (no history rewritten); the review's "Verified green"
+items were not re-touched.
+
+### Per-finding changes
+
+| # | what was changed |
+|---|---|
+| 1 | `cfmt-render.json` `CR-12` now uses the invented reading `1234.567` → `"1234.6kWh"` (verified with `LC_ALL=C printf` and Python's `%`); the source line keeps the [O] observed-format claim and says "value invented". The three command-transcript lines in this report no longer carry the captured value. Sweep below. |
+| 2 | The four credential cases (`SI-12/13/14/17`) feed `states` as the documented name-to-uuid **map**, so a spec-faithful R.3 build creates the bindings and the redaction expectations are reachable. The file note was rewritten: no harness pre-processing; the map values are placeholder tokens (`<uuid-code>` etc.) — opaque strings, the same input shape a real file delivers — needed only because the repository guard declines quoted uuid-like text beside credential-shaped keys. |
+| 3 | SR-4.2 now pins the tie-break: the owner of a doubly-bound state uuid is the **lexicographically smallest file key** (key-text order; no JSON-key-order dependence, so Python and Go agree) [policy]. `SI-11` became `SI-11-state-owner-earliest-key` with the concrete key `"11111111-2222-3333-4444555555555555"` as `expect`. Lane-wide: no `expect` string anywhere carries ≥ 4 words. |
+| 4 | SR-4.3 rewritten: exactly two recognised shapes — the 35-character device shape `8-4-4-16` [O capture] and the 42-character **fixture shape** `8-4-4-4-18` used throughout `tests/` [policy] — and the RFC shape is deliberately **not** recognised [policy: a leading RFC match would truncate the 42-character fixture ids, the exact drift the review caught]. The unsatisfiable "preferred when both match" sentence is deleted; mutual exclusivity is stated where it actually sits (the device shape needs a hex digit exactly where the fixture shape carries its fourth dash). `SI-03` now accepts the fixture shape whole; `SI-04` (the 40-character `8-4-4-4-16` string, matching neither shape wholly) expects `null`; new `SI-19` pins the RFC rejection. |
+| 5 | SR-3.1 records the `userRights` contradiction in the open: a list of permission strings [D v17 p. 10] versus the captured device's **integer bitmap** [O capture 2026-10-18], undismentioned by any document. Disposition: keep the delivered value — an integer survives whole (bits NOT decoded), a list is filtered to strings, anything else becomes empty. New **LC-R.2b-7** asks the shape per generation and the bit meanings. `SP-25` keeps pinning the list form; new `SP-29` pins integer preservation (invented value 5). |
+| 6 | `I` dropped where the substance is D/O/[R]/policy: `SR-4.3` → `[D + O + policy]`, `SR-4.4` → `[D-derived + policy]`, `SR-5.1` → `[D + policy, from R]` (the wider grammar is a prescriptive acceptance, classification never executes). Every header still carrying `I` now names its anchor **in the header line** (`SR-1.9`, `SR-2.1`, `SR-2.4`, `SR-6.3`, `SR-7.1` gained inline anchors for the mechanical check). Result of `grep -nE '^- \*\*SR-[0-9.]+ \[[^]]*\bI\b[^]]*\]' docs/spec/structure.md`: **10 headers, 0 without an `LC-`/`F#` anchor**. |
+| 7 | SR-3.4: `defaultRating` is cited under rooms only [D v17 p. 12]; the typed category object carries no rating field, and the rule says so explicitly so the rooms citation cannot be stretched. |
+| 8 | §5.2 gained the missing clause: a conversion carrying no precision behaves as C's printf — six decimals for `f e E g G a A`, no decimal point for the integer conversions. `CR-04` is now derived, not hoped. |
+| 9 | The legend defines `[policy]`; no cross-lane rename (the three-lane fold stays an R.6 item). |
+| 10 | The stray blank line after `## Settled` in `LIVE-CHECKS.md` is gone. |
+| 11 | (optional, taken) The legend notes `dataclass` and `None` as sanctioned contract vocabulary, like `last_modified`/`controls`. |
+
+### Capture-value sweep (finding 1)
+
+Every float literal and quoted name-like token was extracted from the
+private 2026-10-18 capture notes and files under the live-capture tree
+(131 tokens) and each was grepped verbatim (`grep -F`) over all ten
+deliverable files. Findings: the `CR-12` meter reading named in the
+review was the **only** genuine captured reading present (one vector
+case + this report's three transcript lines — all fixed); the other 44 hits are generic
+vocabulary ("model", "local", "secured", …) and dotted substrings of
+version numbers and rule ids ("1.1" inside `SR-1.1`, "2.2" inside
+`SR-2.2`) — reviewed one by one, no captured name, id or value. The
+provenance claim "shapes only — no id, name, serial or value copied"
+was therefore untrue at first submission and is true again after this
+re-run.
+
+### Post-fix census (finding 12)
+
+- 50 rules, contiguous `SR-1.1`–`SR-8.4`, each defined once. Primary
+  tags unchanged: [D] 27 (3 of them D-derived, 1 tagged D/O), [O] 8,
+  [R] 1, [I] 3, [policy] 10, [contract] 1.
+- Rule headers carrying `I` anywhere in the tag list: **10** (was 12);
+  every one names an `LC-`/`F#` anchor in its own line.
+- The §5.4 table carries 4 `[I, LC-R.2b-3]` cells; body-internal `[I…]`
+  claims each cite their anchor in the same or the following line.
+- New live-check ids this re-run: **LC-R.2b-7** (`userRights`); the
+  lane now owns LC-R.2b-1..7.
+
+### Vector suite after the re-run
+
+Case counts: firmware 29, index **19**, parse **29**, locks 28,
+units 25, cfmt 14, diff 12 — **156 cases total** (was 154: +`SI-19`,
++`SP-29`; `SI-11` renamed; `SI-03`/`SI-04` re-pinned; the credential
+cases reshaped). All seven files parse with `python3 -m json.tool`;
+ids unique; exactly one of `expect`/`error` per case; no `expect` is
+prose.
+
+### Commands re-run on the re-run tip
+
+`scripts/provenance/citations.py docs/spec` — prints nothing; the
+forbidden-word grep over the deliverables **plus only the added
+`LC-R.2b-*` block** of `LIVE-CHECKS.md` — empty (the file's pre-existing
+port-history lines are main-side text, outside this lane); every vector
+file parses; `ruff check` and `ruff format --check` pass; `mypy` strict
+clean; `pytest -q` **1774 passed**; `check_coverage.py` OK (43 modules
+> 95 %); `prek run --all-files` every hook Passed — with
+`PYTHONDONTWRITEBYTECODE=1` the known `scripts/__pycache__` rewrite did
+not occur and nothing needed restoring.
+
+### Merge note
+
+`LC-R.2b-1..7` stay above `## Settled`; `LC-R.2b-7`'s final line is
+exactly `- **Result:** open`, per the anchor-merge trap rule
+(`REVIEW-R.2c.md` §Second pass item 7). The expected merge resolution is
+unchanged: keep all of main's `LC-R.2a-*` / `LC-R.2c-*` entries plus all
+seven `LC-R.2b-*`, verify byte-exactly.
+
 ## What R.3 needs first
 
 1. `docs/spec/structure.md` §1 (parsing contract) and §4 (controls/index)
@@ -145,8 +224,9 @@ not part of any commit.
    ship it additively.
 4. Do not resolve sunrise/sunset units (LC-A.8-2 open), do not classify
    generations from version numbers (SR-2.4), do not model manual/auto/all
-   cover locks (SR-6.5), and route every redaction through the single hook
-   (SR-7.6) when CG-3 passes.
+   cover locks (SR-6.5), do not decode the `userRights` bitmap
+   (SR-3.1, LC-R.2b-7 open), and route every redaction through the single
+   hook (SR-7.6) when CG-3 passes.
 5. The `LC-R.2b-*` entries are all surveys the owner or volunteers can run
    read-only; none blocks the implementation — every [I] rule fails open
    or is insurance.

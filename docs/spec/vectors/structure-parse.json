@@ -171,9 +171,15 @@
     },
     {
       "id": "SP-25-current-user-typed",
-      "source": "structure.md SR-3.1 [D v17 p.10-11 currentUser]",
+      "source": "structure.md SR-3.1 [D v17 p.10-11 currentUser; documented list shape]",
       "given": {"document": {"msInfo": {"currentUser": {"uuid": "aaaaaaaa-0000-1111-2222333344445555", "name": "test-user", "isAdmin": true, "changePassword": false, "userRights": ["Web", 7]}}}},
       "expect": {"ms_info": {"current_user": {"uuid": "aaaaaaaa-0000-1111-2222333344445555", "name": "test-user", "is_admin": true, "change_password": false, "user_rights": ["Web"]}}}
+    },
+    {
+      "id": "SP-29-user-rights-integer-preserved",
+      "source": "structure.md SR-3.1 [O capture 2026-10-18: userRights delivered as an integer bitmap, value invented; shape-per-generation is LC-R.2b-7]",
+      "given": {"document": {"msInfo": {"currentUser": {"uuid": "bbbbbbbb-0000-1111-2222333344445555", "name": "test-user", "isAdmin": false, "changePassword": false, "userRights": 5}}}},
+      "expect": {"ms_info": {"current_user": {"uuid": "bbbbbbbb-0000-1111-2222333344445555", "name": "test-user", "is_admin": false, "change_password": false, "user_rights": 5}}}
     },
     {
       "id": "SP-26-json-array-text-fatal",

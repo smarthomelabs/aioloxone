@@ -71,9 +71,9 @@
     },
     {
       "id": "CR-12-device-meter",
-      "source": "structure.md section 5.2; format observed on a real device [O capture 2026-10-18]",
-      "given": {"format": "%.1f", "unit": "kWh", "value": 6792.272},
-      "expect": "6792.3kWh"
+      "source": "structure.md section 5.2; format observed on a real device [O capture 2026-10-18], value invented",
+      "given": {"format": "%.1f", "unit": "kWh", "value": 1234.567},
+      "expect": "1234.6kWh"
     },
     {
       "id": "CR-13-percent-value",
