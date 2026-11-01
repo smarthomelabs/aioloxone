@@ -57,7 +57,7 @@ def _sim(files: list[dict[str, object]]) -> dict[str, object]:
 
 def _cit(hits: list[dict[str, object]]) -> dict[str, object]:
     """Return a minimal citation report."""
-    return {"hits": hits, "terms": [], "fork_files": [], "tool": "citations"}
+    return {"hits": hits, "terms": [], "reference_files": [], "tool": "citations"}
 
 
 def _hit(path: str, kind: str = "term", line: int = 1) -> dict[str, object]:

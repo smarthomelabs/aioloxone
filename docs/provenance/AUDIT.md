@@ -38,7 +38,7 @@ thresholds exact > 0 % and shape > 1 % per file after the allow-list.
 | Clean | skeleton, A.2 contract and schemas, corpus fixtures, repo harness | 39 |
 | Gate | the gate's own scripts and tests (see the note below) | 11 |
 
-The citation lint reports 893 hit(s) in 66 of these files.
+The citation lint reports 874 hit(s) in 65 of these files.
 
 The split is deliberately conservative: a file that merely *mentions*
 the reference project in prose is listed with its mention count so R.3
@@ -227,7 +227,7 @@ file:line citations of the reference project.
 | `tests/provenance/golden/reference_impl.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/golden/renamed_copy.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/test_audit.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | port statement |
-| `tests/provenance/test_citations.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 19 | 9 file:line citation(s); port statement |
+| `tests/provenance/test_citations.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | port statement |
 | `tests/provenance/test_run_gate.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/test_similarity.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/structure/conftest.py` | Exposed | A.8 | 0.0 / 0.0 | 5 | 5 prose mention(s) |

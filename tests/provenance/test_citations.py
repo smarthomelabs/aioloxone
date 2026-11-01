@@ -238,7 +238,7 @@ def test_cli_reports_hits_and_exits_one(
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["tool"] == "citations"
     assert report["hits"][0]["path"] == "src/a.py"
-    assert "helpers.py" in report["fork_files"]
+    assert "helpers.py" in report["reference_files"]
 
 
 def test_cli_report_only_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,7 +267,7 @@ def test_cli_missing_path_exits_two(
 
 
 def test_cli_lists_the_reference_file_names(capsys: pytest.CaptureFixture[str]) -> None:
-    assert citations.main(["--list-fork-files"]) == 0
+    assert citations.main(["--list-reference-files"]) == 0
     listed = capsys.readouterr().out.split()
     assert "helpers.py" in listed
     assert "colorpickers.py" in listed
@@ -289,11 +289,11 @@ def test_cli_truncates_a_loud_file(
 
 def test_reference_file_list_is_a_closed_set() -> None:
     """The list is a record of one commit: sorted, unique, and never a self-name."""
-    assert list(citations.FORK_FILES) == sorted(citations.FORK_FILES)
-    assert len(set(citations.FORK_FILES)) == len(citations.FORK_FILES)
-    assert all(name.endswith(".py") for name in citations.FORK_FILES)
-    assert "__init__.py" not in citations.FORK_FILES
-    assert set(citations.AMBIGUOUS_FILES) <= set(citations.FORK_FILES)
+    assert list(citations.REFERENCE_FILES) == sorted(citations.REFERENCE_FILES)
+    assert len(set(citations.REFERENCE_FILES)) == len(citations.REFERENCE_FILES)
+    assert all(name.endswith(".py") for name in citations.REFERENCE_FILES)
+    assert "__init__.py" not in citations.REFERENCE_FILES
+    assert set(citations.AMBIGUOUS_FILES) <= set(citations.REFERENCE_FILES)
 
 
 def test_empty_hit_list_renders_as_clean() -> None:

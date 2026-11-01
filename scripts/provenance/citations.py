@@ -5,7 +5,8 @@ WP-R §4 (``docs/rework/prompts/WP-R-clean-room-rewrite.md``) forbids code, test
 and specifications that *cite* the tainted sources: a comment saying "ported
 from ``helpers.py:392``" documents derivation even where the similarity scan
 finds nothing, and it keeps sending a reader to a file they must not open. This
-script fails on those citations.
+script fails on those citations. Its own directory and test directory are exempt
+(see ``SELF_EXEMPT``): they have to name what they hunt.
 
 What it looks for, in the paths you pass (``src tests`` by default):
 
@@ -14,7 +15,7 @@ What it looks for, in the paths you pass (``src tests`` by default):
     ``pyloxone_api``, ``dehli`` (so ``JoDehli`` and "Joachim Dehli"), the
     reference commit ``d266d8e`` and ``custom_components`` (the reference
     project's package directory). Case insensitive, matched anywhere on a line.
-``FORK_FILES``
+``REFERENCE_FILES``
     Every Python file name of the reference tree at the commit WP-R names, so a
     ``helpers.py:392`` or ``colorpickers.py:120`` citation is caught even when no
     project name sits next to it. The list is recorded below and was generated
@@ -42,7 +43,10 @@ Paths
 Documents: prose history under ``docs/`` keeps its citations — that audit trail
 is why WP-R exists — so ``docs/`` is skipped **except** ``docs/spec/``, which
 WP-R R.2 writes from specifications and which must be clean. This tool's own
-directory ``scripts/provenance/`` is exempt: it has to name the terms it hunts.
+directories ``scripts/provenance/`` and ``tests/provenance/`` are exempt: they
+have to name the terms they hunt, and an invented citation is how the lint is
+shown to work. ``docs/provenance/AUDIT.md`` lists those files with their counts,
+so the exemption hides nothing.
 A line carrying the marker ``provenance-allow`` is skipped, for a mention a
 reviewer has agreed to keep (a test of this lint, for instance).
 
@@ -77,7 +81,7 @@ TERMS: tuple[str, ...] = (
 )
 
 #: Python file names of the reference tree at ``d266d8e`` (command in the docstring).
-FORK_FILES: tuple[str, ...] = (
+REFERENCE_FILES: tuple[str, ...] = (
     "__main__.py",
     "alarm_control_panel.py",
     "binary_sensor.py",
@@ -125,8 +129,10 @@ AMBIGUOUS_FILES: tuple[str, ...] = ("climate.py", "const.py", "intercom.py", "re
 IGNORE_MARKER = "provenance-allow"
 #: Only this prefix of ``docs/`` must be citation-free (WP-R §3, R.2 output).
 SPEC_PREFIX = "docs/spec/"
-#: This tool must name the terms it hunts, so its own directory is exempt.
-SELF_EXEMPT = ("scripts/provenance/",)
+#: This tool and its tests must name the terms they hunt, so both are exempt:
+#: an example citation is how the lint is shown to work. AUDIT.md still lists
+#: those files, with their hit counts, so the exemption hides nothing.
+SELF_EXEMPT = ("scripts/provenance/", "tests/provenance/")
 #: File types that carry citations.
 SUFFIXES = frozenset({".py", ".pyi", ".json", ".toml", ".txt", ".md", ".cfg", ".yaml", ".yml"})
 SKIP_DIRS = frozenset(
@@ -181,7 +187,7 @@ def citation_pattern(excluded: frozenset[str] = frozenset()) -> re.Pattern[str]:
     :data:`AMBIGUOUS_FILES`) drops the names our package also uses.
     """
     drop = set(excluded) | set(AMBIGUOUS_FILES) | {"__init__.py"}
-    names = [name for name in FORK_FILES if name not in drop]
+    names = [name for name in REFERENCE_FILES if name not in drop]
     if not names:
         return re.compile(r"(?!x)x")
     return re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\s*(?::|#L|\d)", re.IGNORECASE)
@@ -316,7 +322,7 @@ def hits_to_json(hits: Sequence[Hit]) -> dict[str, object]:
     return {
         "tool": MODULE,
         "terms": list(TERMS),
-        "fork_files": list(FORK_FILES),
+        "reference_files": list(REFERENCE_FILES),
         "hits": [
             {"path": hit.path, "line": hit.line, "term": hit.term, "kind": hit.kind, "excerpt": hit.excerpt}
             for hit in _ordered(hits)
@@ -354,15 +360,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--json", dest="json_out", default=None, metavar="PATH", help="also write the machine-readable report here"
     )
     parser.add_argument("--all", action="store_true", help="print every hit instead of ten per file")
-    parser.add_argument("--list-fork-files", action="store_true", help="print the reference file-name list and exit")
+    parser.add_argument(
+        "--list-reference-files", action="store_true", help="print the reference file-name list and exit"
+    )
     parser.add_argument(
         "--report-only",
         action="store_true",
         help="exit 0 even when there are hits (a report job); without this a hit exits 1",
     )
     args = parser.parse_args(argv)
-    if args.list_fork_files:
-        print("\n".join(FORK_FILES))
+    if args.list_reference_files:
+        print("\n".join(REFERENCE_FILES))
         return 0
 
     root = Path(args.root) if args.root else None
