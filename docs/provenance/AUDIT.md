@@ -56,7 +56,6 @@ purpose. Same exemption the citation lint gives that directory.
 
 ```
 A.2 (bootstrap) (Ported): 1
-A.2 (repo harness) (Gate): 7
 A.2/A.3 (synthetic) (Ported): 1
 A.3 (Exposed): 2
 A.3 (Ported): 3
@@ -70,7 +69,7 @@ A.8 (Ported): 9
 A.8 (authored from documents) (Ported): 1
 A.9-A.12 (Exposed): 10
 A.9-A.12 (Ported): 18
-R.1 (gate tooling) (Gate): 4
+R.1 (gate tooling) (Gate): 11
 ```
 
 
@@ -223,13 +222,13 @@ file:line citations of the reference project.
 | `tests/protocol/test_no_io_imports.py` | Exposed | A.3/A.4 | 0.0 / 0.0 | 0 | none |
 | `tests/protocol/test_tables.py` | Exposed | A.3/A.4 | 0.0 / 0.0 | 0 | none |
 | `tests/protocol/test_timebase.py` | Exposed | A.3/A.4 | 0.0 / 0.0 | 0 | none |
-| `tests/provenance/golden/independent_impl.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
-| `tests/provenance/golden/reference_impl.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
-| `tests/provenance/golden/renamed_copy.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
-| `tests/provenance/test_audit.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | port statement |
-| `tests/provenance/test_citations.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | port statement |
-| `tests/provenance/test_run_gate.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
-| `tests/provenance/test_similarity.py` | Gate | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
+| `tests/provenance/golden/independent_impl.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
+| `tests/provenance/golden/reference_impl.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
+| `tests/provenance/golden/renamed_copy.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
+| `tests/provenance/test_audit.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | port statement |
+| `tests/provenance/test_citations.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | port statement |
+| `tests/provenance/test_run_gate.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
+| `tests/provenance/test_similarity.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `tests/structure/conftest.py` | Exposed | A.8 | 0.0 / 0.0 | 5 | 5 prose mention(s) |
 | `tests/structure/test_contract_fit.py` | Exposed | A.8 | 0.0 / 0.0 | 12 | 12 prose mention(s) |
 | `tests/structure/test_diff.py` | Exposed | A.8 | 0.0 / 0.0 | 6 | 6 prose mention(s) |

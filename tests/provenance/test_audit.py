@@ -124,6 +124,7 @@ def test_the_package_column_names_the_package_that_wrote_the_file(audit: ModuleT
     assert audit.package_of("src/aioloxone/controls/climate.py") == "A.9-A.12"
     assert audit.package_of("tests/transport/test_session.py") == "A.6/A.7"
     assert audit.package_of("scripts/provenance/similarity.py") == "R.1 (gate tooling)"
+    assert audit.package_of("tests/provenance/test_citations.py") == "R.1 (gate tooling)"
 
 
 # --------------------------------------------------------------------------- #

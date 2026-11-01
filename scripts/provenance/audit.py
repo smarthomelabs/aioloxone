@@ -167,6 +167,8 @@ def load(path: Path) -> dict[str, Any]:
 
 def package_of(path: str) -> str:
     """Return the package that wrote *path*, from the prompt deliverable map."""
+    if _is_gate(path):
+        return "R.1 (gate tooling)"
     if path.startswith("tests/"):
         for prefix, package in TEST_PACKAGE_OF.items():
             if path.startswith(prefix):
