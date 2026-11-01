@@ -186,6 +186,35 @@ packages (A.3–A.7).
   write path, owner's house after B.10), LC-A.11-7 (the Eco+ limit commands),
   LC-A.11-8 (which mode id is which weekday, and the daytimer sub-control
   type strings) and LC-A.11-9 (a schedule window that wraps past midnight).
+- A fake Miniserver to write tests against (`aioloxone.testing`): a real
+  aiohttp server on `127.0.0.1` that speaks the wire rather than standing in
+  for a connection object — key exchange, password login and token reuse,
+  encrypted and visualisation-password commands, the binary value and text
+  tables in A.3 framing, keepalive, every documented close code, and the
+  bootstrap HTTP endpoints (A.5). Synthetic structure and states only, so no
+  project data is ever shipped. Tests steer the device instead of patching it:
+  `push` and `feed` move a state, `echo` teaches the fake which state a write
+  moves, `sent` says what actually arrived (decrypted, with the transport),
+  and `inject(Fault.X)` stalls, drops the TCP transport without a close frame,
+  refuses the next upgrade, answers 420/477/503/901, sends the out-of-service
+  header, an estimated or garbage header, a truncated body, or a new
+  `lastModified`. `from_corpus` replays a conformance entry and
+  `assert_sent_matches_corpus` checks the commands the session owed it. The
+  pytest fixtures `fake_miniserver`, `fake_miniserver_config` and
+  `fake_miniserver_factory` ship with the package, so the Home Assistant
+  integration tests the same device (B.3). Every protocol belief the fake
+  encodes carries an evidence tag, and each inference is a named config knob
+  with a live check (LC-A.5-1, LC-A.5-2); guide:
+  `docs/testing/fake-miniserver.md`.
+
+### Fixed
+
+- Auth replies are recognised as auth replies on an encrypted socket
+  (`aioloxone.protocol.ll.is_auth_response`): the reply's `salt/<hex>/`
+  envelope is stripped before the command word is compared, and `checktoken`
+  joins the never-forward set the fork never sent [D p. 31-32]. A JWT or
+  token reply can therefore no longer be handed to a state subscriber, or
+  logged, on the encrypted path.
 
 ## 0.0.1 - 2026-10-31
 
