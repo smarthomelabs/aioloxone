@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Keepalive response header (identifier 6, empty payload [D]); it carries no contract event \u2014 liveness only. The out-direction text line is the client's keepalive request."
+}

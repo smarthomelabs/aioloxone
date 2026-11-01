@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Daytimer table (identifier 4): one control, default value, two timers (minutes since local midnight); layout [D] (v16.0 p.22, R4 \u00a72.7). The fork returned {} for this table."
+}

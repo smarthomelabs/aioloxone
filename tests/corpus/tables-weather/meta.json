@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Weather table (identifier 7): one control, lastUpdate in seconds since 2009 UTC [D], one forecast entry (five int32 + six float64 per v16.0 p.23) keeping timestamp_raw raw (per-entry epoch unverified, LC-A.3-3). Layout [D] (v16.0 p.22-23, R4 \u00a72.7/\u00a72.11). The fork returned {} for this table."
+}

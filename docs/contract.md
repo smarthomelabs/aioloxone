@@ -157,6 +157,7 @@ HA column is guidance for the integration (it uses translation keys).
 |---|---|---|
 | `LoxoneConnectionError` | unreachable, TLS/DNS failure, retryable close codes | `ConfigEntryNotReady`; `cannot_connect` in flows |
 | `LoxoneTimeoutError` | reply or keepalive missing in time | as above |
+| `LoxoneProtocolError` | wire violation: bad header, body without header, body overrun, unknown identifier, unparsable text reply (carries `reason`) | reconnect (framing resyncs); a repeat across reconnects is `RepairRequired`-worthy — the stream, not the network, is broken |
 | `LoxoneOutOfServiceError` | restart announced (identifier 5, `Code 503`) | `ConfigEntryNotReady` |
 | `LoxoneSlotsExhaustedError` | `Code`/close 901 or 4008 (carries `code`) | `ConfigEntryNotReady` + repair hint |
 | `LoxoneAuthError` | authentication/authorisation failed | `ConfigEntryAuthFailed` → reauth flow |

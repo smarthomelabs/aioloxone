@@ -21,6 +21,7 @@ __all__ = [
     "LoxoneInvalidCredentialsError",
     "LoxoneLockedError",
     "LoxoneOutOfServiceError",
+    "LoxoneProtocolError",
     "LoxoneSecuredCodeError",
     "LoxoneSlotsExhaustedError",
     "LoxoneTimeoutError",
@@ -102,6 +103,20 @@ class LoxoneSlotsExhaustedError(LoxoneConnectionError):
     Carries ``code``: HTTP/LL 901 (maximum concurrent connections [D]) or
     websocket close 4008 (no event slot free [D]). Back off and reconnect
     [I]; consumers should surface a repair (another client holds a slot).
+    """
+
+
+class LoxoneProtocolError(LoxoneConnectionError):
+    """The frame stream violated the documented framing or envelope rules [D/O].
+
+    Raised by the sans-I/O decoders (``protocol/framing.py``,
+    ``protocol/ll.py``, WP-A.3): a body frame without a pending header, a
+    body longer than its header declares, an unknown header identifier or
+    byte, or a text reply that is neither an LL envelope, bare JSON nor an
+    HTML error page. Every violation means the stream is desynchronised or
+    the peer is not a Miniserver, so the recoverable action is the same as
+    for any connection error: reconnect (never a blind retry of one frame).
+    Messages carry frame sizes and codes only — never payload bytes.
     """
 
 

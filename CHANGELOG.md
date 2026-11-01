@@ -59,6 +59,37 @@ packages (A.3–A.7).
   workflow that publishes from a published GitHub release through PyPI
   trusted publishing only — no API tokens.
 
+- Wire framing and the binary event tables (`aioloxone.protocol.framing`,
+  `aioloxone.protocol.tables`): the 8-byte header, the strict header→body
+  state machine (`FrameDecoder`), and decoders for value, text, daytimer
+  and weather tables — so pushed states, keepalives and restart
+  announcements arrive as typed messages (A.3, layouts in
+  `docs/protocol/framing.md`). Daytimer and weather states are decoded at
+  all: the old fork returned nothing for both. The estimated-length flag
+  follows the published document (first bit of the info byte, v16.0 p. 20)
+  rather than the fork's bit 7 — LC-A.3-1 keeps the hardware confirmation
+  open, and so do LC-A.3-2 (daytimer table on firmware 17) and LC-A.3-3
+  (the weather forecast entry's timestamp epoch).
+- LL text-reply parsing (`aioloxone.protocol.ll`): both key spellings
+  (`Code`/`code`), bare-JSON and HTML-error replies, and recognition of
+  the authentication commands whose replies must never reach subscribers
+  or logs unredacted (A.3, R4 §2.8).
+- `LoxoneProtocolError`, raised for wire violations — a bad header, a
+  body without a header, a body that overruns its declared length, an
+  unknown identifier. The transport (A.6) reconnects on it instead of
+  misparsing the rest of the stream.
+- Eight new conformance-corpus entries (`framing-estimated`,
+  `framing-keepalive`, `framing-out-of-service`, `ll-dialects`,
+  `tables-value-basic`, `tables-text-alignment`, `tables-daytimer`,
+  `tables-weather`), a replay helper (`aioloxone.testing.replay`) that
+  runs every entry through the decoder in both the strict wire form and
+  the recorded logical form, and the replay test for
+  `tests/corpus/sample-minimal` that the A.2 report promised but never
+  existed — the fixture itself decodes exactly as documented
+  (`docs/rework/reports/WP-A.2.md` finding 1). The loader's expected-type
+  list is now pinned to the schema enum, so the two cannot drift
+  (finding 2).
+
 ## 0.0.1 - 2026-10-31
 
 Placeholder release that reserves the name; no functionality yet.

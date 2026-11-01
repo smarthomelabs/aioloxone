@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Out-of-service header (identifier 5, no payload; the socket closes afterwards [D]) emitted as the out_of_service contract event; a normal value frame before it decodes."
+}
