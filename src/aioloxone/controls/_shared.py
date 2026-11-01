@@ -38,7 +38,15 @@ def raw_number(value: object) -> float | None:
 
 
 def raw_bool(value: object) -> bool | None:
-    """Decode a streamed 0/1 or true/false flag, or ``None`` when unreadable."""
+    """Decode a streamed 0/1, true/false or JSON ``bool`` flag, or ``None`` when unreadable.
+
+    A JSON ``true``/``false`` decodes to :class:`bool` itself (as the
+    websocket framing hands it over [O]); numeric flags decode by
+    ``!= 0``. Unreadable input stays ``None`` so the caller keeps its last
+    known value.
+    """
+    if isinstance(value, bool):
+        return value
     number = raw_number(value)
     if number is not None:
         return number != 0
