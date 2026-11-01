@@ -362,6 +362,189 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   the integration; the wrong epoch shows forecasts dated 1981 or 2065.
 - **Result:** open
 
+### LC-A.12-1. Does `details.storageMax` really mean 100 % on a storage Meter? — volunteer wanted
+
+- **Helper:** `storage_percent()` / `Meter.storage_level_percent()` in
+  `src/aioloxone/controls/energy.py`.
+- **The doubt:** [D] the structure-file document lists `storageMax` as the
+  value that equals a full storage; no Miniserver with a storage Meter has
+  been observed with this code. Whether Loxone itself renders the percent
+  the same way (and whether over-full values appear) is unverified.
+- **Observe first (read-only):** a project with a `Meter` whose
+  `details.type` is `storage`; subscribe to its `storage` state.
+- **Test (volunteer runs it):** compare
+  `storage_percent(raw, meter.storage_max)` against the percentage the
+  Loxone app shows for the same raw value.
+- **Pass:** same percentage (within rounding); over-full values above 100 %
+  may appear and stay unclamped.
+- **Fail:** app divides by something else (e.g. usable capacity) → adjust
+  the one helper.
+- **Why it matters:** every battery sensor in the integration (B.11) shows
+  this number.
+- **Result:** open
+
+### LC-A.12-2. "Bit n" in PowerUnit and LoadManager masks — is bit n `1 << n` or `1 << (n-1)`? — volunteer wanted
+
+- **Helper:** `device_info_flags()`, `fuse_outputs()` and
+  `load_manager_mask()` in `src/aioloxone/controls/energy.py` (all read "Bit
+  n" as `1 << n`; LoadManager indices come out 0-based).
+- **The doubt:** [D, I] the structure-file document numbers the
+  `deviceInfo`, `fuse` and `lockedLoads`/`statusLoads` bits as "Bit n" but
+  never states the base. One decode site per mask is the flip point.
+- **Observe first (read-only):** a PowerUnit or LoadManager project; note a
+  real event (a fuse that visibly fell, a load that is locked) and capture
+  the raw mask.
+- **Test (volunteer runs it):** the set decoded by the helper must contain
+  exactly the known output/load number.
+- **Pass:** `1 << n` reproduces reality.
+- **Fail:** everything is off by one → subtract the bit index in the three
+  helpers (the only decode sites).
+- **Why it matters:** wrong bit base names the wrong output in a repair
+  issue (B.29).
+- **Result:** open
+
+### LC-A.12-3. Does the wire type name read `Wallbox2` or `Wallbox`? — any Wallbox Gen. 2 project
+
+- **Helper:** the `Wallbox` alias next to `Wallbox2` in
+  `src/aioloxone/controls/energy.py` (both names are registered).
+- **The doubt:** [D vs X, I] the structure-file document names the type
+  `Wallbox2`; the fork's live captures show `"Wallbox"` in structure files.
+  Which one firmware ≥ 17 writes is unobserved.
+- **Observe first (read-only):** any `LoxAPP3.json` with a wallbox — read
+  the `type` field of the wallbox control.
+- **Test (volunteer runs it):** report the spelling (and firmware version).
+- **Pass:** one spelling observed → the alias stays harmless; keep both.
+- **Fail:** nothing fails; a third spelling needs another alias line.
+- **Why it matters:** an unregistered type name degrades the wallbox to a
+  plain `Control` and the energy sensors (B.11) disappear.
+- **Result:** open
+
+### LC-A.12-4. AudioZoneV2: volumeModes bit reading, TTS encoding, presence bits — HW with a zone wanted
+
+- **Helper:** `accepts_absolute_volume()`, `volume_step_command()`,
+  `tts_command()` and `AudioZoneV2.presence_allowed` / `.availability()` in
+  `src/aioloxone/controls/media.py`.
+- **The doubt:** [D, I] the document lists `volumeModes` as a *bitmask* but
+  names the modes as values 0/1/2; the reading here is mode m ↔ bit m. The
+  TTS path-segment encoding (percent-encoded UTF-8, `/` included) is the
+  library's choice; the document only shows `tts/{text}/{volume}`. The
+  `presence` detail bits (0 = DisP input, 1 = App setting) and the
+  availability question (does playback need server *and* client online?) are
+  read literally from the wording.
+- **Observe first (read-only):** a zone configured with "External up/down
+  pulses": does the app still send `volume/{v}`?
+- **Test (owner runs it, one zone):** send `tts/Hello%20World/50` and a
+  text containing a literal `/` percent-encoded; the spoken text decides.
+  Flip the pulse-only zone's volume by command and watch which word the app
+  uses.
+- **Pass:** encoded TTS is spoken, pulse-only zones follow the
+  `volUp`/`volDown` advice, both presence bits required matches the app's
+  door-intercom permission display.
+- **Fail:** change the one named helper (encoding policy, mask reading or
+  the `available` conjunction) — each is a single site.
+- **Why it matters:** these helpers gate every media write (B.12) and the
+  intercom doorbell speech (B.21).
+- **Result:** open
+
+### LC-A.12-5. Weather forecast entry epoch — consumer side of LC-A.3-3 — owner, read-only
+
+- **Helper:** `ForecastEntry.time` in `src/aioloxone/controls/weather.py`,
+  which is a thin call of A.3's `weather_entry_time()`.
+- **The doubt:** identical to LC-A.3-3 (2009-UTC vs Unix per-entry
+  timestamp); this entry exists so the A.12 surface references the open
+  question by name. Do not settle it twice — results go to LC-A.3-3.
+- **Test (owner runs it):** see LC-A.3-3.
+- **Pass/Fail:** see LC-A.3-3; the flip point for A.12 consumers stays the
+  named helper.
+- **Why it matters:** forecast charts (B.23) label their x-axis from this.
+- **Result:** open (tracked in LC-A.3-3)
+
+### LC-A.12-6. Are the known `/jdev/sys/info` child names complete for current firmware? — owner, read-only
+
+- **Helper:** `KNOWN_SYS_INFO_CHILDREN` and `SysInfo.unknown_children` in
+  `src/aioloxone/controls/system.py`.
+- **The doubt:** [O] the set is the union of element names seen in one
+  firmware-17 capture; the endpoint is undocumented and names may vary by
+  model and firmware. Unknown names are kept, so nothing breaks — but the
+  split known/unknown is only as good as the capture list.
+- **Observe first (read-only):** `GET /jdev/sys/info` on the house
+  Miniserver (and, if available, a Gen 1 device).
+- **Test (owner runs it):** list the element tag names (no values — they
+  carry IPs and names); any name outside the set is new evidence.
+- **Pass:** capture names ⊆ known set.
+- **Fail:** add the new names to the frozenset (purely additive).
+- **Why it matters:** the diagnostics sensor surface (B.29) labels these
+  children.
+- **Result:** open
+
+### LC-A.12-7. Sunrise seconds vs sunset minutes in `sun_times()` — owner, read-only
+
+- **Helper:** `sun_times()` in `src/aioloxone/controls/system.py` (applies
+  the document's literal reading: sunrise seconds, sunset minutes, both
+  since midnight; one constant per unit is the flip point).
+- **The doubt:** [D, inconsistent] the same document list gives two
+  different units; which one the *value stream* carries is unresolved — the
+  uuid side of the same question is LC-A.8-2.
+- **Observe first (read-only):** subscribe to the `sunrise` and `sunset`
+  global-state uuids; compare the raw pair with the app's displayed times.
+- **Test (owner runs it):** report the two raw values and the two app
+  times, same day.
+- **Pass:** the literal reading reproduces the app's times → `sun_times()`
+  is right as-is.
+- **Fail:** flip the matching `*_seconds_per_unit` constant (or both) in
+  `sun_times()` — no other call site changes.
+- **Why it matters:** the integration's sun-time sensors (B.11) show
+  wall-clock times from these values.
+- **Result:** open
+
+### LC-A.12-8. Weather condition ids 4-7: device texts vs the knowledge base — owner, read-only
+
+- **Helper:** `WeatherCondition` in `src/aioloxone/controls/weather.py`
+  (names follow the device's English `weatherTypeTexts`).
+- **The doubt:** [O vs D-public] the maintainer's firmware-17 device
+  publishes English texts for ids 1-29; Loxone's public *Weather Server*
+  knowledge base words ids 4-7 differently ("heavy cloud cover" /
+  "cloudy" / "fog" / "overcast" are shifted between the two sources). The
+  enum keeps the device wording; ids 8 and 9 ("not in use") confirm the id
+  range on both sides.
+- **Observe first (read-only):** one weather-enabled project: dump the
+  `weatherServer.weatherTypeTexts` object (it is project-language text —
+  redact anything project-specific, the ids are what matter).
+- **Test (owner runs it):** compare id → text pairs against the enum
+  member names.
+- **Pass:** id → category matches.
+- **Fail:** shift the affected member names (the numeric ids, the wire
+  values, stay).
+- **Why it matters:** icons and condition strings (B.23) map from these
+  names.
+- **Result:** open
+
+### LC-A.12-9. Message Center `getEntries/2`: the `/2` suffix, the severity classes, the timestamps base — owner, read-only
+
+- **Helper:** `MESSAGE_CENTER_GET_ENTRIES_COMMAND` (= `getEntries/2`),
+  `Severity.from_entry_value()` and
+  `message_center_entry_timestamp()` in `src/aioloxone/controls/system.py`.
+- **The doubt:** [X, I] all three are ported from the fork
+  (`sensor.py:226`, `sensor.py:384-459`), whose own expected values were
+  hand-derived — the meaning of the `/2` suffix (a version counter?), the
+  raw severity class set (the fork buckets `>3` critical, `>2` error, `>0`
+  warning, else informational, class 0 = informational) and whether
+  `timestamps` are Unix epoch seconds are all unverified on hardware.
+- **Observe first (read-only):** send `getEntries/2` at a Message Center
+  control's `uuidAction` on a firmware ≥ 10 device that has at least one
+  active message; also try plain `getEntries`.
+- **Test (owner runs it):** report whether both commands answer the same
+  entries object, and for one known message its severity number, its
+  `timestamps` and when the message appeared in the app (redact titles).
+- **Pass:** `1700000000`-magnitude timestamps decode to the visible
+  appearance time and the severity numbers fall inside the fork's buckets.
+- **Fail:** drop or change the suffix (one constant), re-bucket
+  `from_entry_value`, or pass the true epoch to
+  `message_center_entry_timestamp`.
+- **Why it matters:** the repair-issue mirror (B.29) keys and orders
+  issues by exactly these fields.
+- **Result:** open
+
 ### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
 
 Listed here only because it was ported from the same fork document. It is a
