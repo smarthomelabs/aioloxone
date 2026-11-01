@@ -25,7 +25,6 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, Final
 
-from aioloxone.controls import CONTROL_TYPES
 from aioloxone.errors import LoxoneUnsupportedError
 
 from .index import build_index
@@ -235,6 +234,13 @@ def _parse_statistic(value: object) -> StatisticInfo | None:
 
 
 def _control_type(type_name: str) -> type[Control]:
+    # Imported lazily: the area modules of ``aioloxone.controls`` subclass
+    # this module's ``Control`` at import time, so a module-level import of
+    # the registry deadlocks when ``aioloxone.controls`` is imported first
+    # (WP-A.10; A.8 had TYPE_CHECKING-only stubs and could not see the
+    # cycle).
+    from aioloxone.controls import CONTROL_TYPES  # noqa: PLC0415 - lazy by design, see above
+
     if type_name and type_name not in CONTROL_TYPES and type_name not in _logged_unknown_types:
         _logged_unknown_types.add(type_name)
         _LOGGER.debug("unknown control type %r: kept as plain Control", type_name)
