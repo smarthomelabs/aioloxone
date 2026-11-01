@@ -405,7 +405,7 @@ them by their in-repo paths: `AGENTS.md`, `CLAUDE.md`,
 |---|---|---|---|
 | D1 | Go / no-go; Python plan (proposal §10.1/1b) | Python, hybrid H1 (contract first) | all |
 | D2 | Minimum HA version | 2026.11.0 | B.1 |
-| D3 | GitHub organisation name (placeholder `<org>` in prompts) | owner's choice | A.1, B.1 |
+| D3 | GitHub organisation name (placeholder `<org>` in prompts) | **Decided 2026-11-01: `smarthomelabs`** (github.com/smarthomelabs) | A.1, B.1 |
 | D4 | Two repositories vs monorepo | two | A.1, B.1 |
 | D5 | Python floor: library 3.13 (ruff py313), integration 3.14 | as stated | A.1 |
 | D6 | Runtime dependencies of `aioloxone`: `aiohttp` + `cryptography` only (drop `websockets`, `pycryptodome`) | yes | A.1, A.4 |

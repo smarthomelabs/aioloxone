@@ -6,7 +6,7 @@
 ## Day one
 
 ```bash
-git clone https://github.com/<org>/aioloxone   # <org>: decision D3, see README
+git clone https://github.com/smarthomelabs/aioloxone
 cd aioloxone
 uv sync                       # installs the project and the dev tools from uv.lock
 uv run prek install           # once per clone: the gates run on every commit

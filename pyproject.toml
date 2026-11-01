@@ -33,10 +33,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/<org>/aioloxone"
-Repository = "https://github.com/<org>/aioloxone"
-Changelog = "https://github.com/<org>/aioloxone/blob/main/CHANGELOG.md"
-Issues = "https://github.com/<org>/aioloxone/issues"
+Homepage = "https://github.com/smarthomelabs/aioloxone"
+Repository = "https://github.com/smarthomelabs/aioloxone"
+Changelog = "https://github.com/smarthomelabs/aioloxone/blob/main/CHANGELOG.md"
+Issues = "https://github.com/smarthomelabs/aioloxone/issues"
 
 [dependency-groups]
 dev = [
