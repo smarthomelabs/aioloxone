@@ -65,8 +65,98 @@ clean-room rewrite (WP-R) is through R.2. Previous log:
 | ~06:55 | R.2b | re-run dispatched (same runner session, findings 1–6 verbatim + suggestions 7–10, capture-value sweep + [I]-anchor grep demanded; new LC entries to continue `LC-R.2b-7..`, anchor trap documented for merge time). Note: my pending night-log entry was lost in the reviewer's stash/restore cycle and is re-applied here — future lanes get `.wt/main` left alone entirely during reviews | running |
 | ~07:40 | R.2b | re-run reported (final message lost to a session error — branch state verified directly): two commits `306e0c1` + `7f5bfd4`, clean tree. Orchestrator spot-check confirms all six fixes: captured `6792.272` gone from spec/vectors/report (survives only inside the review file itself → second-pass reviewer instructed to redact it post-merge), SI ids descriptively renamed, `SI-11` expects a concrete key with SR-4.2 lexicographic tie-break, `SI-12` feeds the name→uuid map, `SI-04`/`SI-19` consistent with the documented 42-char fixture shape, userRights conflict + `LC-R.2b-7` present, no trailers | REVIEW-R.2b second pass dispatched (delta `d97a46a..7f5bfd4` + review-file redaction + anchor-trap merge) | running |
 
-Current phase: R.2b review in flight (last of the three lanes; R.2a merged
-`6678ba6`, R.2c merged `04d4984`). Next: on its verdict — merge (with the
-anchor trap warning already sent) or one re-run — then tag-notation
-reconciliation (`[P]`/`[policy]`/`[contract]`/`[S]`), the `protocol.md:391`
-2009-base re-point, Final state, STOP at the owner gate.
+| ~07:40 | R.2b | re-run reported (final message lost to a session error — branch state verified directly): two commits `306e0c1` + `7f5bfd4`, clean tree. Orchestrator spot-check confirms all six fixes: captured `6792.272` gone from spec/vectors/report (survives only inside the review file itself → second-pass reviewer instructed to redact it post-merge), SI ids descriptively renamed, `SI-11` expects a concrete key with SR-4.2 lexicographic tie-break, `SI-12` feeds the name→uuid map, `SI-04`/`SI-19` consistent with the documented 42-char fixture shape, userRights conflict + `LC-R.2b-7` present, no trailers | REVIEW-R.2b second pass dispatched (delta `d97a46a..7f5bfd4` + review-file redaction + anchor-trap merge) | running |
+| ~08:30 | R.2b | REVIEW-R.2b second pass: **MERGED** — `a16edc6`, redaction of the review file's own two captured-value quotes `f4dd6e4`, report `3dba9f4`; anti-recapture sweep 10 values × 3 capture trees = 0 hits (non-vacuous), id rules spot-verified against shipped `index.py` (drift closed), `[I]` audit 10/10 anchored, anchor-trap merge handled byte-exactly (12/12 entries + Result lines) | merged |
+| ~08:40 | all | **Owner worked on `main` in parallel**: applied R.1 owner patches `01`/`02a`/`03`/`04` at `7971e41` (22:33) and strengthened the push guard at `163ec4a` (`02b` deliberately held for the R.3 window). Orchestrator verified the applied state: push-guard cases all pass, clean-room cases all pass, `run_gate.sh` exit 0 report-only. Merged runner worktrees removed; shared checkout untouched at `b3796a2` | verified |
+
+## Final state
+
+Night's plan completed: **R.1 + R.2a/b/c all reviewed and merged**;
+stopping here at the owner gate. Nothing pushed by any agent; the owner
+pushes. `main` = `3dba9f4` at close, working tree clean.
+
+### Merged phases
+
+| phase | merge | review artifact | notes |
+|---|---|---|---|
+| R.1 provenance gate | `5909b56` | `REVIEW-R.1.md` (2nd pass `2bbd480`) | 1st pass NOT MERGED on two leftover `Read first` fork paths + one overstated count; fixed in one re-run |
+| R.2a protocol+auth spec | `6678ba6` | `REVIEW-R.2a.md` (2nd pass `de63613`) | 1st pass NOT MERGED on two evidence-attribution findings (`dev/` echo [O]→[X], prefix-agnostic rule); all vectors re-derived twice by the reviewer |
+| R.2c controls spec | `04d4984` | `REVIEW-R.2c.md` (2nd pass `dcd8912`) | 1st pass NOT MERGED on undocumented `current` vector key + captured private IP in fixture; truncation incident (energy vector zeroed by an external actor mid-run) proven faithfully restored |
+| R.2b structure spec | `a16edc6` | `REVIEW-R.2b.md` (2nd pass `3dba9f4`) | 1st pass NOT MERGED on 6 findings incl. a captured kWh reading in a fixture and four non-executable index vectors; redaction commit `f4dd6e4` masks the value the review file itself quoted |
+
+Every lane was bounced exactly once and passed its second pass; nothing
+ended NOT MERGED. Spec suite on `main`: `docs/spec/{protocol,auth,structure}.md`,
+`docs/spec/controls/` (13 files), `docs/spec/vectors/` (17 files, ~360
+language-neutral cases), 12 new `LIVE-CHECKS.md` entries — all gates green
+(citations lint, forbidden-word sweeps, battery 1774 tests).
+
+### Owner gate status — "R.1 owner patches applied + contract-gate list decided"
+
+- **Patches: applied by the owner tonight.** `01` push guard, `02a`
+  clean-room read block (`AIOLXONE_CLEAN_ROOM=1`), `03` AGENTS rule 4 (N5),
+  `04` prek/CI report-only gate — in `7971e41`/`163ec4a`; case suites
+  re-run green against the live guards. `02b` (unconditional deny profile)
+  awaits the R.3 window, as designed.
+- **Contract gate: still open — this is what blocks R.3.**
+  `docs/provenance/contract-gate.md`: CG-1 async callbacks · CG-2
+  `to_jsonable` rejects sets · CG-3 single redaction hook · CG-4 corpus
+  `{hash}` wildcard as contract · **CG-5 restate-vs-rebuild for the merged
+  A.2 files (R.3 cannot start on `contract.py` without it)** · CG-6 spec
+  rules name their live checks (de facto satisfied by R.2: every `[I]`
+  header is anchored).
+
+### Open [I] rules per spec (all drafted, none run — hard rule 1)
+
+| spec | new live checks | inherited anchors |
+|---|---|---|
+| protocol/auth | `LC-R.2a-1` reply envelope · `LC-R.2a-2` pre-10.2 refresh form · `LC-R.2a-3` plain keyexchange on fw 17 (cheapest, gates the start sequence) | `LC-A.3-1..3`, `LC-A.4-1/2`, `LC-A.2-1`, `LC-A.5-1`, `F#8`–`F#10`, `F#12` |
+| structure | `LC-R.2b-1..7` (firmware shapes, key-spelling survey, unit-suffix census, cover-lock reach, list-valued states, walk depth, `userRights` shape) | `F#8`, `F#21` (half), `F#28`, `LC-A.8-1`, `LC-A.8-2`/`LC-A.12-7` |
+| controls | `LC-R.2c-1` Alarm `dismv` polarity (spec and shipped builder are exact opposites) · `LC-R.2c-2` argument format (locale dot/comma, trailing `.0`, colour separator) | `LC-A.9-*`…`LC-A.12-*` families |
+
+Overall: 41 `LC-A.*` + 9 `F#` + 12 `LC-R.2*` = 62 open checks, none run.
+
+### Decisions and debts for the owner / R.6
+
+1. **Tag vocabulary fold:** one "our own decision" concept written three
+   ways — `[P]` (R.2a, reviewer-accepted), `[policy]`+`[contract]` (R.2b,
+   legend now complete), `[S]` (R.2c, reviewer-accepted). Each reviewer
+   accepted in-lane usage; the orchestrator deliberately did not late-edit
+   reviewed spec text. Fold one spelling into AGENTS rule 8 + the skills at
+   R.6.
+2. **Dangling pointer:** merged `docs/spec/protocol.md:391` delegates the
+   "seconds since 2009, Miniserver-local" base to "the controls spec", but
+   no controls spec carries it (AlarmClock/statistics are outside R.2c's
+   families) — re-point to an extras spec or its own LC entry.
+3. **Meter `legacy` type-word:** the documented `details.type` value
+   collides with the RUN-file forbidden-word grep (the R.1 citation lint
+   does *not* flag it) — grant the narrow exemption or schedule a contract
+   rename; `energy.md` cites line-only and survives either.
+4. **Merged-docs drift list** (code right, docs wrong): `drill`→
+   `startDrill`, `autoOn/autoOff`→`auto/NoAuto`, TimedSwitch phantom
+   states. Plus R.2a's finding that merged `docs/protocol/auth.md:60`'s
+   fixed-key-exchange-key claim contradicts the pages it cites (spec
+   resolved it [D+X]; the old doc line wants correcting at R.4).
+5. **N7 defect pin:** `plan_turn_on`'s or-chain sends explicit 0 %
+   brightness as 100 % (vector `ctl-lt-014` expects the intended
+   behaviour) — R.3 regression target, proof of non-vacuity by
+   construction.
+6. **`docs/spec/transport.md` does not exist** — R.1's stated prerequisite
+   for reopening the A.5 gate for A.6; still missing.
+7. **`lxcommunicator` licence unrecorded** — owner call before R.3 cites
+   it `[X]` in shipped specs (R.2 already cites it [X] in specs; R.4
+   wording should not depend on it until cleared).
+8. **A.16 debt** (pre-existing): untrack `scripts/__pycache__/*.pyc` — the
+   artifact bit every lane tonight.
+
+### Incidents (all disclosed, all contained)
+
+- R.2b runner's final report lost to a provider session error — branch
+  state verified commit-by-commit instead; second pass reviewed blind.
+- One reviewer session died on HTTP 502; resumed warm, finished clean.
+- The R.2b first-pass reviewer's stash cycle in `.wt/main` destroyed one
+  pending orchestrator log edit (re-applied); later review briefs forbid
+  touching `.wt/main`'s working tree at all.
+- An external actor zeroed one vector file mid-run (R.2c); restored from
+  git, faithfulness proven byte-wise at review.
+- The owner committed to `main` during the night (patch application
+  above) — handled with merge-retries; no collision.
