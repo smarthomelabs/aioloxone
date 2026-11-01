@@ -15,9 +15,10 @@ touch `wp/R.2b-structure-spec`.
 ## Findings
 
 1. `[PROBLEM]` `docs/spec/vectors/cfmt-render.json:75-76` (`CR-12`) — the
-   fixture value `6792.272` is a **real captured reading**, present verbatim
+   fixture value `6792.2xx` (full value redacted here post-review; it
+   was quoted in this first-pass text) is a **real captured reading**, present verbatim
    in the private 2026-10-18 capture (`…/pyloxone/live/README.md` —
-   `"Val8":6792.272` on a Meter whose format is `%.1fkWh`). It contradicts
+   `"Val8":6792.2xx` on a Meter whose format is `%.1fkWh`). It contradicts
    the run file's invented-values rule and the report's own claim at
    `WP-R.2b.md:104-105` ("shapes only — no id, name, serial or value
    copied"); the same value also sits in the report's command transcripts
