@@ -124,6 +124,26 @@
       }
     },
     {
+      "id": "stream-estimated-header-replaced-by-longer-frame",
+      "source": "[D Communicating v16.0 p. 20 + P protocol.md 2.5/3.2] under an estimated pending header even a frame longer than 8 bytes replaces it; its tail starts the new body",
+      "given": {
+        "frames": [
+          { "binary": "030201000f270000" },
+          { "binary": "0302000018000000443322116655887799aabbccddee0011000000000000f83f" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "stream-exact-header-replaces-pending-body",
       "source": "[P protocol.md 3.2] standalone exact header interrupts a pending body; partial body dropped, diagnostic surfaced",
       "given": {
@@ -190,7 +210,7 @@
     },
     {
       "id": "stream-single-byte-frame-latin1",
-      "source": "[I protocol.md 3.4] single-byte frames delivered decoded, latin-1 fallback never fails (LC-A.5-1-adjacent, observation open)",
+      "source": "[P protocol.md 3.4] tolerance: one-byte frames are delivered decoded, the latin-1 fallback never fails; whether firmware sends such frames is unrecorded here and sits under F#9's long-run framing observation",
       "given": { "frames": [ { "binary": "ff" } ] },
       "expect": { "messages": [ { "message": "text_reply", "text": "ÿ" } ] }
     },

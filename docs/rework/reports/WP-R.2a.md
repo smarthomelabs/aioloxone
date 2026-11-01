@@ -188,3 +188,84 @@ and was restored with `git checkout -- scripts/__pycache__`, uncommitted.
 - `e767c2c` docs(spec): protocol and auth behaviour specification for R.3
   (`docs/spec/` + `LIVE-CHECKS.md` appends)
 - the commit adding this report follows it (`git log -1` when reviewing)
+
+## Re-run after REVIEW-R.2a (NOT MERGED at `a5b68f4`)
+
+Review committed at `1859d6b` (`docs/rework/reports/REVIEW-R.2a.md`).
+Changes on top of the reviewed tip, findings by number:
+
+1. **protocol.md §6.8 rewritten.** The `control`-echo rule is now
+   prefix-agnostic and evidence-correct: the `dev/…` spelling is cited
+   **[X]** (web client reply-handling and recovery examples,
+   `modules/WebSocket.js`), the false `ll-dialects` pin is replaced by
+   the **explicit contradiction** (the corpus entry echoes `jdev/…`),
+   and the normative content is what §7.4 already required — routing
+   never depends on the prefix or the salt envelope. No new LC: the
+   spelling is stated not to matter, so no observation is owed.
+2. **auth-commands.json note** made prefix-agnostic, and the routing
+   group now carries **both** spellings as cases
+   (`routing-bare-control-dev-spelling` [X] + the new
+   `routing-bare-control-jdev-spelling` [O corpus]), proving the
+   non-dependence instead of assuming it. `ll.json` untouched (its note
+   says "as echoed"; no change requested or needed).
+3. **Suggestion taken.** §3.2's interruption sentence is scoped: under
+   an **exact** pending header only a standalone exact header may
+   interrupt; under an **estimated** one any header-shaped frame
+   replaces and its tail starts the body. The previously unpinned §2.5
+   case gained a vector: `stream-estimated-header-replaced-by-longer-frame`.
+4. **Suggestion taken.** §3.1's stray `[I]` is gone (now `[P]`, matching
+   §3.4's split); §3.4 states the single-byte behaviour as a pure
+   tolerance, names the external tracker report as *not* a local
+   capture, and points the observation at **F#9**; the framing vector's
+   source line now points at F#9 too (it pointed at the unrelated
+   auth-deadline check before).
+5. **NITs 5 and 7 taken** (6 deliberately not): auth.md §2.5's
+   client-error-path citation retagged **[X]**; the §6.4 [R] rule now
+   names the secured-controls RE note (sections 1 and 3); §2.4's
+   compound `[I→D/I]` normalised to a plain `[D, observation open]`;
+   §6.6's #517 citation marked external-tracker; the §9 minutes row
+   marks "local" as this spec's reading of a page that only says
+   "since midnight"; the §9 2009-local row's bare [I] became a
+   cross-reference pointer so a grep for [I] without an LC id stays
+   clean (remaining bare-[I] hits each name helper + LC/F# on the
+   following line). NIT 6 (renaming the `refreshtoken_legacy` builder
+   handle) skipped: it is this repository's shipped public name and
+   the reviewer accepted it as-is.
+8. **NIT 8 taken here:** the tallies below reproduce with the stated
+   grep (`grep -o '\[X' <file> | wc -l`; the legend row of protocol.md
+   counts once per tag, compound tags count under their leading letter).
+
+Tag tallies after the fixes (same method as before, reproducible by the
+grep above):
+
+| tag | protocol.md | auth.md |
+|---|---|---|
+| [D] | 39 | 53 |
+| [O] | 14 | 10 |
+| [R] | 1 (legend) | 1 |
+| [X] | 4 | 11 |
+| [I] | 4 | 6 |
+| [P] | 29 | 40 |
+
+([X] rose in both files by taking over the two mis-pinned [O] claims;
+[I] fell in protocol.md as §3.1/§3.4 collapsed into [P].)
+
+Vector inventory is now **79 cases** (framing 19, auth-commands 19,
+crypto 12, ll 9, tables 9, timebase 11); every value derivation command
+from the sections above still reproduces every expected value — the
+re-run changed no bytes of `crypto.json`, `tables.json`, `ll.json` or
+`timebase.json`.
+
+Re-run verification (all green on the branch):
+
+```
+uv run python scripts/provenance/citations.py docs/spec   -> 0 hits
+grep -rniE 'pyloxone|jodehli|d266d8e|\bfork\b|\blegacy\b' docs/spec -> empty
+python3 -m json.tool per vectors/*.json                   -> all parse (6/6)
+uv run ruff check . && uv run ruff format --check .       -> pass
+uv run mypy                                               -> pass (112 files)
+uv run pytest -q                                          -> 1774 passed
+uv run python scripts/check_coverage.py                   -> OK, 43 modules > 95 %
+uv run prek run --all-files                               -> all hooks pass (gitleaks incl.);
+                                                             no __pycache__ artifact on this pass
+```

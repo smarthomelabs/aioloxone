@@ -106,7 +106,7 @@ read the data correctly!". Residual doubt: no gateway-attached capture
 exists, and one earlier client read bit 7 instead; nothing observed ever
 contradicts bit 0, but bit 0 has never been observed set either. The
 flag helper is `header_is_estimated(info)` and the open check is
-**LC-A.3-1** [I→D/I].
+**LC-A.3-1** [D, observation of the bit on a gateway still open].
 
 2.5 Estimated headers are replaced, not executed. While a body is
 pending under an *estimated* header, the next frame that starts like a
@@ -134,7 +134,7 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
 * a **text message** is an LL reply (section 6) and is delivered as
   such [O];
 * a binary message of exactly **one byte** is handed to subscribers as
-  a decoded text reply (3.4) rather than dropped [I, section 3.4];
+  a decoded text reply (3.4) rather than dropped [P, section 3.4];
 * any other binary message — longer than 8 bytes without the `0x03`
   opening, or otherwise unclassifiable — is a protocol error
   `body-without-header`: the stream position is unknown and the decoder
@@ -150,9 +150,12 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
   transport must reconnect rather than the decoder silently dropping the
   extra bytes [P, deliberate deviation from the tolerant alternative of
   trimming to length];
-* a frame longer than 8 bytes that merely *starts* with `0x03` is body
-  data, not a header — only a standalone exact header may interrupt a
-  pending body [P];
+* under an **exact** pending header, a frame longer than 8 bytes that
+  merely *starts* with `0x03` is body data, not a header — only a
+  standalone exact header may interrupt an exact pending body [P];
+  under an **estimated** pending header any header-shaped frame (≥ 8
+  bytes, opening `0x03`) replaces it, its tail becoming the start of the
+  new body (§2.5) [D + P];
 * a standalone exact header (exactly 8 bytes, parses) while a body is
   pending: under an **estimated** header it replaces per 2.5; under an
   **exact** header it also replaces the pending header, and the decoder
@@ -172,17 +175,17 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
 table content is shorter than its last record requires is handled by
 section 5's truncation rule, not by the state machine.
 
-3.4 **Single-byte binary frames.** Small binary frames (one byte, not a
-header) reach clients on real installations; the decoder must deliver
-them to subscribers as text, decoded UTF-8 when that succeeds and
-otherwise **latin-1**, which maps every byte and therefore never raises
-[P]. The latin-1 fallback is a lossless-by-construction client choice;
-that servers send such frames is [O] only as far as the fw-17 stream
-showing occasional non-UTF-8 single bytes, reported in the public
-upstream defect tracker that predates this project (issue #517: raw
-control characters inside JSON reply strings — the same class of
-non-conforming text payload). The helper is one function,
-`decode_frame_text(bytes | str) -> str`.
+3.4 **Single-byte binary frames.** The client behaviour is a tolerance,
+not a hardware claim [P]: when a binary frame of one byte (not a header)
+does arrive, the decoder must deliver it to subscribers as text, decoded
+UTF-8 when that succeeds and otherwise **latin-1**, which maps every
+byte and therefore never raises. Whether firmware ever sends such frames
+is *not recorded in this repository*: the only public report of
+non-conforming small/text payloads of this class is an external tracker
+issue that predates this project (issue #517: raw control characters
+inside JSON reply strings), and long-run observation of the fw-17 stream
+for framing anomalies — such frames included — is the open **F#9**. The
+helper is one function, `decode_frame_text(bytes | str) -> str`.
 
 ## 4. UUIDs on the wire
 
@@ -306,19 +309,32 @@ the page carries none [O]. Note the algebra: `<errorcode>404` (no `LL`)
 [O].
 
 6.6 Raw control characters inside JSON string values must be tolerated
-by the parser (real firmware replies contain them [O], public upstream
-issue #517). The parse must not reject such a reply; it decodes it.
+by the parser: firmware replies of this class are publicly reported
+(issue #517 — an external defect tracker, not a capture recorded here)
+[P — tolerance policy]. The parse must not reject such a reply; it
+decodes it.
 
 6.7 An undecidable text message — neither an `LL` envelope, nor valid
 bare JSON, nor an HTML error page — is a protocol error
 (`ll-unparsable`) [P]; a reply the library cannot address (no usable
 control field or code) is unparsable too [P].
 
-6.8 The reply's `control` field echoes the command route as a
-**path** with the Miniserver's own `dev/...` prefix (the leading `j` of
-the sent `jdev/...` is absent in replies) [O — pinned by the corpus
-entry `ll-dialects`]. Command words and routes are case-insensitive;
-path *arguments* are case-sensitive [O].
+6.8 The reply's `control` field echoes the addressed route as a
+**path**, and **both prefix spellings occur in the record**: Loxone's
+own web client documents and parses replies whose `control` carries the
+route *without* the leading `j` of the sent command (its reply-handling
+and manual-recovery examples show `dev/sps/version` and
+`dev/sps/listcmds`) [X, `modules/WebSocket.js`], while this repository's
+corpus entry `ll-dialects` records the echo *with* the `j`
+(`jdev/sys/getkey2/…`) [O]. The corpus therefore **contradicts** the
+earlier belief that the `j` is always absent; nothing observed shows
+that spelling to matter for anything. The normative rule is
+prefix-agnostic: reply routing (`command_word_of_control`, auth spec
+§7.4) never depends on the presence or absence of a leading `j`, on the
+route prefix, or on an optional `salt/<hex>/` envelope. Should the
+spelling ever matter to a consumer, that is a new live check, not a
+folk rule. Command words and routes are case-insensitive; path
+*arguments* are case-sensitive [O].
 
 6.9 **Auth replies never reach subscribers.** Replies whose command word
 is one of `keyexchange`, `getkey`, `getkey2`, `getvisusalt`, `getjwt`,
@@ -372,11 +388,11 @@ on this stream [D unless tagged]:
 | Base | Direction | Used by |
 |---|---|---|
 | Seconds since **2009-01-01 00:00 UTC** | both signs legal; pre-2009 instants are negative | token `validUntil` [D v16 p. 30], weather `lastUpdate` [D v16 p. 22] |
-| Seconds since 2009 in **Miniserver-local** time | both signs | v1-era statistics and AlarmClock `nextEntryTime` [I — consumer layers, outside this spec; named there] |
+| Seconds since 2009 in **Miniserver-local** time | both signs | v1-era statistics and AlarmClock `nextEntryTime` — pointer only: inferred base whose helper and live check belong to the controls spec, not a rule of this file |
 | Unix seconds | positive | Alarm `armedAt`, Ventilation `overwriteUntil`, StatisticV2 and other control payloads — *control semantics*, owned by the controls spec |
 | Unix milliseconds | positive | NFC `historyDate`, `codeDate` — controls spec |
 | Seconds since midnight, local | | `globalStates.sunrise` [D, Structure File v17] |
-| **Minutes** since midnight, local | | daytimer entries [D v16 p. 22]; `globalStates.sunset` is documented in minutes and thereby **contradicts** `sunrise`'s seconds [D, inconsistent] — open check `LC-A.8-2` / `LC-A.12-7` |
+| **Minutes** since midnight, local (the page says "since midnight"; the local reading is this spec's, as with `sunrise`) | | daytimer entries [D v16 p. 22]; `globalStates.sunset` is documented in minutes and thereby **contradicts** `sunrise`'s seconds [D, inconsistent] — open check `LC-A.8-2` / `LC-A.12-7` |
 
 9.1 The two epoch directions must not be confused: a 2009-based field
 reaches its int32 ceiling at `2009-01-01 + 2^31 s ≈ 2076` if signed, and

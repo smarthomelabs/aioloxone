@@ -86,8 +86,9 @@ device. The command builder for this line is one named helper
 
 2.5 The key-exchange reply is a normal LL reply (`Code 200` on success).
 A `401` here means the stored public key is stale — the client must
-re-fetch the certificate, not retry blindly [O — behaviour recorded by
-Loxone's own client's error path, `modules/WebSocket.js`].
+re-fetch the certificate, not retry blindly [X — the error path of
+Loxone's own web client, `modules/WebSocket.js`, records this
+diagnosis].
 
 ## 3. Credential hashing (per-exchange)
 
@@ -321,8 +322,9 @@ the queue's *rules* are protocol behaviour and are specified here) [P]:
 * a failed or unusable salt reply fails **its own entry only** (reasons
   `salt-rejected`, `salt-unusable`), never the queue [P];
 * the visualisation password belongs to the *user*; the *secured* flag
-  belongs to the control [R]. The password never appears in a `repr`,
-  log or error message [P].
+  belongs to the control [R — the Config reverse-engineering note on
+  secured controls, sections 1 and 3]. The password never appears in a
+  `repr`, log or error message [P].
 
 6.5 Corpus conformance shape (contract-gate item CG-4, confirming the
 corpus schema as spec): a recorded secured command's wire line must
@@ -383,7 +385,10 @@ only; named helper `command_word_of_control(control)` strips an optional
 `salt/<hex>/` prefix, then matches the command word case-insensitively;
 **LC-R.2a-1** records one raw fw-17 reply]. The helper must equally
 accept a bare command-word control field — routing never depends on the
-envelope being present [P]. `fenc` replies carry plain (not
+envelope being present [P], and it never depends on the route behind
+the envelope carrying `dev/...` rather than `jdev/...` — both spellings
+occur in the record and the prefix is not routing material (protocol
+spec §6.8) [P]. `fenc` replies carry plain (not
 percent-encoded) base64 ciphertext in the value position [I — same
 observation, same live check].
 

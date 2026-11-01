@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "auth-commands",
-  "note": "Command-string builders and reply routing per docs/spec/auth.md sections 1, 4, 6, 7 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} (routing per auth.md 4.10 and 7.4: an optional \"salt/<hex>/\" envelope is stripped, replies echo the dev/... spelling without the leading j [O], and command words match case-insensitively [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json).",
+  "note": "Command-string builders and reply routing per docs/spec/auth.md sections 1, 4, 6, 7 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} (routing per auth.md 4.10 and 7.4: an optional \"salt/<hex>/\" envelope is stripped, routing never depends on whether the route carries the dev/ or jdev/ prefix (protocol.md 6.8 records both spellings and the corpus contradiction), and command words match case-insensitively [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json).",
   "cases": [
     {
       "id": "keyexchange-plain-line",
@@ -95,9 +95,15 @@
       "expect": "nextSalt/4f3a/77aa/jdev/sps/io/AI1/on"
     },
     {
-      "id": "routing-bare-control",
-      "source": "[O] replies echo the route with the dev/... spelling (protocol.md 6.8)",
+      "id": "routing-bare-control-dev-spelling",
+      "source": "[X] the web client's own reply examples carry the dev/... spelling (protocol.md 6.8); routing must accept it",
       "given": { "command_word_of_control": "dev/sys/getkey2/test-user" },
+      "expect": { "command_word": "getkey2" }
+    },
+    {
+      "id": "routing-bare-control-jdev-spelling",
+      "source": "[O corpus ll-dialects] the corpus entry echoes jdev/...; the same word must route identically - routing is prefix-agnostic (protocol.md 6.8)",
+      "given": { "command_word_of_control": "jdev/sys/getkey2/test-user" },
       "expect": { "command_word": "getkey2" }
     },
     {
