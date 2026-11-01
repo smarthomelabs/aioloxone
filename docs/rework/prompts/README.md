@@ -26,6 +26,21 @@ checkout, `legacy/` or an installed `pyloxone*` package. Fork paths left in an
 unamended prompt are spec-team provenance only. Nobody writes to the reference
 checkout, except WP-C.8 (the bridge release).
 
+This is mechanically checkable: in every amended A prompt the section
+`#### Reference implementation map (spec team only)` separates the run's own
+inputs (above) from the spec-team map (below), so
+
+```bash
+for f in docs/rework/prompts/WP-A.{4,5,6,7,10,11,12,13,14,15,16}-*.md; do
+  sed '/^#### Reference implementation map/,$d' "$f" |
+    grep -n 'PyLoxone' | sed "s|^|$f:|"
+done
+```
+
+prints nothing: none of the amended prompts' run-visible text names a
+reference-checkout path. (`~/github/wt/aioloxone-*` worktree paths in the setup
+blocks are this repository's own branches, not the reference checkout.)
+
 Dependencies amended by R.1: **A.6 also depends on R.2** — it needs the merged
 `docs/spec/protocol.md` and `docs/spec/auth.md` (and `docs/spec/transport.md`
 for its own layer) before an implementation run may start, because its

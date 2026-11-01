@@ -21,8 +21,7 @@ Read first: `AGENTS.md`, `.agents/skills/loxone-protocol/SKILL.md`,
 `docs/transport.md`, `docs/testing/fake-miniserver.md`, and
 
 - `docs/rework/research/04-loxone-protocol-and-features.md` §2.8 (close codes, LL codes, 477), §5 M6, M11, S13
-- `docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot"
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/incidents/2026-09-02-401-during-miniserver-reboot.md`
+- `docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot" (that row is the incident's summary; the incident note itself is named in the map below, for the spec team)
 - `docs/rework/research/02-ha-best-practices.md` §2.1 ("It owns reconnection"), §1 Silver `log-when-unavailable`
 - `docs/rework/research/03c-rebuttal-and-verdict.md` §2.2 (restart survival)
 
@@ -108,6 +107,11 @@ Paths relative to `/Users/alexandergeeraerts/github/PyLoxone/`:
   `_persist_token_data` `:163` (token persisted on every change),
   `set_connected_state` `:250`; `__init__.py:796` (token written at HA
   stop).
+- `docs/incidents/2026-09-02-401-during-miniserver-reboot.md`: the incident
+  behind the "Transient 401 during a Miniserver reboot" row of
+  `docs/rework/research/01-current-state-audit.md` §3.1 (the entry stayed
+  dead for 10.5 h). The row is the clean-room input; this note is why the
+  row exists, and R.2 restates it into `docs/spec/transport.md`.
 - Tests to mine: `tests/test_reconnect.py` (396),
   `tests/test_connection_lifecycle.py` (543), `tests/test_setup_retry.py`,
   the refresh-loop tests in `tests/test_cov_connection_token.py:198-470`.

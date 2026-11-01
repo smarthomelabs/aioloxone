@@ -20,12 +20,12 @@ cd ~/github/wt/aioloxone-A.16
 
 Read first: `AGENTS.md`, `tests/AGENTS.md`, `.agents/skills/aioloxone-lib/SKILL.md`,
 `.agents/skills/loxone-protocol/SKILL.md`, `.agents/skills/live-check/SKILL.md`,
-`.agents/skills/release/SKILL.md`; `docs/contract.md` (A.2); research
-`/Users/alexandergeeraerts/github/PyLoxone/docs/rework/00-rework-proposal.md`
-§4 (conformance and soak), §6 (phase 1 exit);
-`research/03c-rebuttal-and-verdict.md` §4 H1 step 3 (language-neutral
-corpus shared with loxstudio); `research/07-platinum-gap-audit.md` §5.1
-(per-module coverage); `docs/rework/prompts/README.md` §4.
+`.agents/skills/release/SKILL.md`; `docs/contract.md` (A.2);
+`docs/rework/00-rework-proposal.md` §4 (conformance and soak), §6 (phase 1
+exit); `docs/rework/research/03c-rebuttal-and-verdict.md` §4 H1 step 3
+(language-neutral corpus shared with loxstudio);
+`docs/rework/research/07-platinum-gap-audit.md` §5.1 (per-module coverage);
+`docs/rework/prompts/README.md` §4.
 
 ## Goal
 

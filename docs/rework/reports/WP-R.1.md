@@ -88,8 +88,13 @@ results, `lxcommunicator` as `[X]`; the old file map kept below a heading that
 marks it R.2 input; `## Rules` gained the clean-room rule and the pointer to
 WP-R §5. `A.4` no longer generates known-answer vectors inside the reference
 project's environment (openssl and spec vectors instead). `A.14`'s third-party
-client list is scoped to the spec team. Research inputs in 41 places now point at
-the in-repo copies instead of the reference checkout.
+client list is scoped to the spec team. Commit `d8e4bb0` removed 22
+fork-prefixed research paths and added 55 in-repo references; the 11 amended
+prompts now carry 24 `docs/rework/research/…` references and no
+reference-checkout path above the spec-team map — with two exceptions the
+first review caught (A.7's incident note, A.16's rework proposal), fixed in
+the re-run commit below, so the sweep is now exhaustive and grep-checkable
+(see `docs/rework/prompts/README.md`).
 
 Run prompts: the clean-room bullet and the gate command added to all 11
 `RUN-A.*` files behind the A.5 gate; the stale "no remote" sentence corrected in
@@ -176,6 +181,36 @@ untyped.
 - `lxcommunicator`'s licence is not recorded: no local copy to read, and no
   network from a gate run. Owner call before R.3 cites it as `[X]`.
 - No live-check entries: this package touches no protocol behaviour.
+
+## Re-run after REVIEW-R.1
+
+The first review (`REVIEW-R.1.md`) reproduced everything green but held the
+merge on two prompt defects and one overstated sentence. Fixed here:
+
+- **A.7**: the `Read first` bullet naming the fork's incident note is gone
+  from the run-visible list; the incident now lives in A.7's
+  `(spec team only)` map, pointing at the in-repo row of
+  `docs/rework/research/01-current-state-audit.md` §3.1 as the clean-room
+  input.
+- **A.16**: `Read first` repointed to the in-repo
+  `docs/rework/00-rework-proposal.md` §4/§6 (same sections), and two bare
+  `research/…` references normalised to `docs/rework/research/…`.
+- **Report**: the "41 places" sentence above restated with counts a reviewer
+  can reproduce from `git show d8e4bb0` and a grep.
+- **Suggestion taken**: `docs/rework/prompts/README.md` now carries the
+  grep-able statement (the `sed '/^#### Reference implementation map/,$d' …
+  | grep 'PyLoxone'` loop) that the caveat can be checked mechanically.
+
+Sweep of all 11 amended prompts and their `RUN-A.*` files: the loop above and
+its `/Users/` variant, plus the same two patterns applied to each RUN file's
+read-first block (cut at `**How to work:**`), print nothing — the only
+remaining `PyLoxone` mentions in RUN files are the clean-room prohibition
+itself and this repository's own `~/github/wt/aioloxone-*` worktree paths.
+
+Battery after the fix: `ruff check` + `ruff format --check` clean (113 files);
+`mypy` clean (112 files); `pytest -q` 1774 passed; `check_coverage.py` OK (43
+modules > 95 %); `prek run --all-files` 16/16 hooks passed (the agent-files
+hook rewrote a tracked `__pycache__` `.pyc` again; restored, not committed).
 
 ## What R.2 needs first
 
