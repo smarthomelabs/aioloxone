@@ -190,3 +190,91 @@ the merge in `.wt/main` will hit the known `LIVE-CHECKS.md` anchor conflict —
 keep both sides.
 
 NOT MERGED
+
+## Second pass — MERGED
+
+Branch `wp/R.2c-controls-spec`, tip `d4a78f2` (`c9a5755` spec →
+`8264723` first review → `d4a78f2` fixes), reviewed delta-only
+(`8264723..d4a78f2`) from a detached worktree at the tip; the first pass's
+green items were not re-reviewed. `main` at merge time: `4196798`
+(R.2a merged at `6678ba6`; R.2b not merged — no race observed; single
+attempt, no `index.lock`). Decision: **MERGED**, merge commit `04d4984`.
+
+1. `[PASS]` Finding 1. README §Vectors defines the top-level `current`
+   key verbatim per the fix text (prose only, never an expectation,
+   runners ignore unknown keys and never compare it) and states no
+   `given` key is ever named `current`; the energy file's `note` mirrors
+   it and the lighting note records the rename. Mechanical check over
+   all four `controls*.json`: zero cases carry `current` inside `given`;
+   exactly 10 extension-`current` cases remain — shading-security-intercom 7
+   (`ctl-sh-001/002/003/007/010`, `ctl-se-005/006`), lighting-inputs 2
+   (`ctl-lt-013/014`), energy-audio-weather-system 1 (`ctl-au-002`),
+   climate 0.
+2. `[PASS]` Finding 2. `ctl-sy-009` now carries `IP="192.0.2.1"`
+   (TEST-NET-1; the BOM and rest of the fixture untouched). Sweep over
+   `docs/spec/controls docs/spec/vectors/controls*.json`: the only
+   IP-shaped strings apart from that address are version numbers
+   (`13.3.1.10`, `12.2.9.14`, `17.2.8.28` ×2, `12.4.2.24`, `11.3.1.26`,
+   the fixture's own `Version="17.0.7.14"` ×2), each verified in context.
+3. `[PASS]` NITs 3–5. `ctl-lt-014`'s `current` note now reads "drops the
+   explicit 0 % in favour of the last-known brightness (30 % here; only
+   when no level was ever reported does it reach 100 %)" — matches its
+   own `given` (`last_color.value` 30). `given.current` →
+   `given.last_color` in `ctl-lt-013/014/016`: the delta diff moves only
+   the key name and the two notes; every `expect` is byte-identical.
+   `audio.md` sweep line now denies masks 1/2 and allows "both-bit
+   masks — 3, or 7 when the used-on-block bit is set", matching the
+   normative §presence rule (v17 §AudioZoneV2 1595-1601). README gained
+   the short `## Improvements` pointer. Cosmetic only, not a finding:
+   the §Vectors paragraph keeps one over-long source line; markdown
+   width is not linted and `prek` passes.
+4. `[PASS]` Truncation-incident integrity. The committed energy vector
+   file parses (`python3 -m json.tool`), 39 cases, ids unique, exactly
+   one of `expect`/`error` per case.
+   `git diff 8264723..d4a78f2 -- <energy file>` shows exactly two lines:
+   the note sentence and the IP swap — no content loss versus the
+   first-pass-reviewed state, so the restore-from-git + re-edit was
+   faithful. Delta file-set is exactly five: `docs/spec/controls/README.md`,
+   `docs/spec/controls/audio.md`, the two vector files,
+   `docs/rework/reports/WP-R.2c.md` (the runner's fix record incl. the
+   incident disclosure and the finding-7 statement for the reconciler).
+   Zero `.py`, nothing outside the lane.
+5. `[PASS]` Gates. `citations.py docs/spec` prints nothing (and is not
+   vacuous: the 17 lane files are walked-and-scanned, a synthetic
+   `PyLoxone helpers.py:392` line hits, a clean line does not);
+   forbidden-word grep (`pyloxone|jodehli|d266d8e|\bfork\b|\blegacy\b`)
+   over the lane's deliverables empty (exit 1); all four vector files
+   parse; trailer scan `main..HEAD` empty.
+6. `[PASS]` Battery (review worktree, tip `d4a78f2`): `ruff check` +
+   `ruff format --check` pass; `mypy` strict clean (112 files);
+   `pytest -q` **1774 passed**; `check_coverage.py` OK (43 modules
+   > 95 %); `prek run --all-files` every hook Passed. The known tracked
+   `scripts/__pycache__` `.pyc` was rewritten by the local run, restored
+   via `git checkout --`, never committed, not counted; later runs used
+   `PYTHONDONTWRITEBYTECODE=1`.
+7. `[MERGE]` Merged `--no-ff` in `.wt/main`: merge commit **`04d4984`**
+   (parents `4196798` + `d4a78f2`). The predicted `LIVE-CHECKS.md`
+   anchor conflict was the only conflict (`merge-tree` agreed).
+   Resolution keep-ALL-sides: `LC-R.2a-1..3` (main) then `LC-R.2c-1/2`
+   (branch), both above `## Settled`; the branch contributes exactly its
+   68 added lines. One trap recorded for future anchor merges: both
+   sides' last entries end with the identical lines
+   `- **Result:** open` + blank + `## Settled`, so git folded the shared
+   suffix outside the conflict — stripping only the three marker lines
+   silently dropped `LC-R.2a-3`'s `- **Result:** open`. Caught by
+   reconstructing the expected keep-all file and comparing byte-exact;
+   the amended merge commit restores it, and both parents' full line
+   sets are provably present. No R.2b entries were in main at merge
+   time; whoever merges R.2b hits the same anchor with the same rule.
+   Post-merge on `main`: full `uv run pytest -q` **1774 passed**,
+   `check_coverage.py` OK, `citations.py docs/spec` clean across the
+   now-merged cross-lane surface (25 files walked and scanned,
+   R.2a + R.2c, zero hits). Worktree `.wt/review-R.2cb` removed after
+   the merge; `.wt/main`, `.wt/R.2c`, `.wt/R.2b`, `.wt/review-R.2b`
+   left in place.
+
+**MERGED** at `04d4984`. Findings 6–8 of the first pass remain INFO
+items for the R.6 reconciler (`[S]` vs `[P]` fold; the dangling
+2009-base pointer in `docs/spec/protocol.md:391`; the `legacy`
+type-word owner question — run-file word list, not the citation lint,
+needs the answer).
