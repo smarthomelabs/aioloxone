@@ -1,0 +1,30 @@
+{
+  "LastModified": "2026-10-31T12:00:00",
+  "msInfo": {
+    "serialNr": "TEST-SERIAL-0002",
+    "msName": "Edge Case Miniserver",
+    "miniserverType": 0,
+    "tempUnit": 1,
+    "currentUser": {
+      "name": "Tester",
+      "uuid": "00000000-0001-0001-ffff00000000000c",
+      "isAdmin": true,
+      "changePassword": false,
+      "userRights": ["visualisation", "config"]
+    }
+  },
+  "controls": {
+    "f0000000-0000-0000-ffff000000000001": {
+      "name": "Bare Switch",
+      "type": "Switch",
+      "uuidAction": "f0000000-0000-0000-ffff000000000002",
+      "defaultRating": 0,
+      "isSecured": false,
+      "restrictions": 0,
+      "states": {
+        "active": "f0000000-0000-0000-ffff000000000003",
+        "jLocked": "f0000000-0000-0000-ffff000000000004"
+      }
+    }
+  }
+}

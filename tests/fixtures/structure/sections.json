@@ -1,0 +1,51 @@
+{
+  "lastModified": "2026-11-01T10:30:00",
+  "msInfo": {
+    "serialNr": "TEST-SERIAL-0004",
+    "miniserverType": 2
+  },
+  "globalStates": {
+    "sunrise": "61000000-0000-0000-ffff000000000001",
+    "sunset": "61000000-0000-0000-ffff000000000002",
+    "notifications": "61000000-0000-0000-ffff000000000003",
+    "modifications": "61000000-0000-0000-ffff000000000004"
+  },
+  "operatingModes": {
+    "0": "Public Holiday",
+    "1": "Holiday",
+    "-1": "Always off"
+  },
+  "weatherServer": {
+    "states": {
+      "actual": "77000000-0000-0000-ffff000000000001",
+      "forecast": "77000000-0000-0000-ffff000000000002"
+    },
+    "format": {
+      "temperature": "%.1f\u00b0C",
+      "windSpeed": "%.1fkm/h"
+    },
+    "weatherTypeTexts": {
+      "0": "mixed weather",
+      "1": "sunny"
+    }
+  },
+  "messageCenter": {
+    "88000000-0000-0000-ffff000000000001": {
+      "name": "System status",
+      "uuidAction": "88000000-0000-0000-ffff000000000001",
+      "states": {
+        "changed": "88000000-0000-0000-ffff000000000002"
+      }
+    }
+  },
+  "autopilot": {
+    "99000000-0000-0000-ffff000000000001": {
+      "name": "Autopilot rule",
+      "uuidAction": "99000000-0000-0000-ffff000000000001",
+      "states": {
+        "changed": "99000000-0000-0000-ffff000000000002"
+      }
+    }
+  },
+  "controls": {}
+}

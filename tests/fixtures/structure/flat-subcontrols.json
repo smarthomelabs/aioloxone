@@ -1,0 +1,49 @@
+{
+  "lastModified": "2026-11-01T09:00:00",
+  "controls": {
+    "c4000000-0000-0000-ffff000000000001": {
+      "name": "Flat Controller",
+      "type": "LightControllerV2",
+      "uuidAction": "c4000000-0000-0000-ffff000000000002",
+      "details": {
+        "masterValue": "c4000000-0000-0000-ffff00000000000a",
+        "states": "ignore"
+      },
+      "states": {
+        "activeMood": "c4000000-0000-0000-ffff000000000003"
+      },
+      "subControls": {
+        "c4000000-0000-0000-ffff000000000001/AI1": {
+          "name": "Circuit One Nested",
+          "type": "Dimmer",
+          "uuidAction": "c4000000-0000-0000-ffff000000000011",
+          "states": {
+            "active": "c4000000-0000-0000-ffff000000000012"
+          }
+        }
+      }
+    },
+    "c4000000-0000-0000-ffff000000000001/AI1": {
+      "name": "Circuit One Flat Duplicate",
+      "type": "Dimmer",
+      "uuidAction": "ignored-duplicate",
+      "states": {}
+    },
+    "c4000000-0000-0000-ffff000000000001/masterValue": {
+      "name": "Master Value",
+      "type": "InfoOnlyAnalog",
+      "uuidAction": "c4000000-0000-0000-ffff000000000013",
+      "states": {
+        "value": "c4000000-0000-0000-ffff000000000014"
+      }
+    },
+    "d5000000-0000-0000-ffff000000000009/orphan": {
+      "name": "Orphan Sub",
+      "type": "InfoOnlyDigital",
+      "uuidAction": "d5000000-0000-0000-ffff00000000000a",
+      "states": {
+        "active": "d5000000-0000-0000-ffff00000000000b"
+      }
+    }
+  }
+}

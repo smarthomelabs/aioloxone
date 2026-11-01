@@ -1,0 +1,107 @@
+{
+  "lastModified": "2026-11-01T08:15:00",
+  "msInfo": {
+    "serialNr": "TEST-SERIAL-0003",
+    "miniserverType": 4,
+    "tempUnit": 0,
+    "currency": "EUR",
+    "latitude": 48.2,
+    "longitude": 16.37,
+    "altitude": 180.5,
+    "sortByRating": true
+  },
+  "rooms": {
+    "r0000000-0000-0000-ffff000000000001": {
+      "name": "Utility",
+      "image": "i0000000-0000-0000-ffff000000000009",
+      "defaultRating": 3
+    }
+  },
+  "cats": {
+    "c0000000-0000-0000-ffff000000000001": {
+      "name": "All",
+      "type": "lights",
+      "color": 1,
+      "colorShade": 2
+    }
+  },
+  "controls": {
+    "a1000000-0000-0000-ffff000000000001": {
+      "name": "Mystery Block",
+      "type": "MysteryBlock",
+      "uuidAction": "a1000000-0000-0000-ffff000000000002",
+      "room": "r0000000-0000-0000-ffff000000000001",
+      "cat": "c0000000-0000-0000-ffff000000000001",
+      "isSecured": true,
+      "restrictions": 2,
+      "hasControlNotes": true,
+      "details": {
+        "jLockable": true,
+        "hasHistory": true,
+        "format": "%.1f\u00b0",
+        "states": "not the states key"
+      },
+      "states": {
+        "value": "a1000000-0000-0000-ffff000000000003",
+        "jLocked": "a1000000-0000-0000-ffff000000000004"
+      },
+      "statistic": {
+        "frequency": 10,
+        "outputs": [
+          {
+            "id": 0,
+            "name": "CO2 Sensor Tree",
+            "format": "%.0fppm",
+            "uuid": "a1000000-0000-0000-ffff000000000005",
+            "visuType": 0
+          }
+        ]
+      },
+      "subControls": {
+        "b2000000-0000-0000-ffff000000000010/reader": {
+          "name": "Nested Reader",
+          "type": "NfcCodeTouch",
+          "uuidAction": "b2000000-0000-0000-ffff000000000011",
+          "isSecured": false,
+          "states": {
+            "lastuser": "b2000000-0000-0000-ffff000000000015",
+            "lastcode": "b2000000-0000-0000-ffff000000000012",
+            "lasttag": "b2000000-0000-0000-ffff000000000013",
+            "events": "b2000000-0000-0000-ffff000000000014",
+            "LastCode": "b2000000-0000-0000-ffff000000000016"
+          }
+        }
+      }
+    },
+    "a1000000-0000-0000-ffff000000000020": {
+      "name": "Hidden Layout Entry",
+      "type": "",
+      "uuidAction": "a1000000-0000-0000-ffff000000000021",
+      "room": "r0000000-0000-0000-ffff000000000001",
+      "states": {}
+    },
+    "a1000000-0000-0000-ffff000000000030": "not a dict",
+    "a1000000-0000-0000-ffff000000000031": {
+      "name": "Dangling Room Ref",
+      "type": "InfoOnlyAnalog",
+      "uuidAction": "a1000000-0000-0000-ffff000000000032",
+      "room": "r0000000-0000-0000-ffff0000000000ff",
+      "cat": "c0000000-0000-0000-ffff0000000000ff",
+      "states": {
+        "value": "a1000000-0000-0000-ffff000000000033"
+      }
+    },
+    "a1000000-0000-0000-ffff000000000040": {
+      "type": "Tracker",
+      "uuidAction": "a1000000-0000-0000-ffff000000000041",
+      "name": "List States",
+      "states": {
+        "sensors": [
+          "a1000000-0000-0000-ffff000000000042",
+          "a1000000-0000-0000-ffff000000000043"
+        ],
+        "entries": "a1000000-0000-0000-ffff000000000044"
+      }
+    }
+  }
+}
