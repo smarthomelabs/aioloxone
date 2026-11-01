@@ -1,0 +1,469 @@
+{
+  "msInfo": {
+    "serialNr": "TEST-SERIAL-A11",
+    "msName": "WP A11 Test Miniserver",
+    "projectName": "PyLoxone Test Project",
+    "tempUnit": 0
+  },
+  "globalStates": {},
+  "rooms": {
+    "726f6f6d-00a1-0000-ffff-00000000000000a1": {
+      "name": "Synthetic Room A11"
+    }
+  },
+  "cats": {},
+  "controls": {
+    "a1100000-0000-4000-8000-0000000000000001": {
+      "name": "A11 Dual Controller",
+      "type": "IRoomControllerV2",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000001",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "format": "%.1f \u00b0C",
+        "possibleCapabilities": 3,
+        "connectedInputs": 5,
+        "SingleComfortTemperature": false,
+        "timerModes": [
+          { "id": 0, "name": "Away", "description": "Economy" },
+          { "id": 1, "name": "Here", "description": "Comfort temperature" },
+          { "id": 2, "name": "Frost protect", "description": "Building protection" },
+          { "id": 50, "name": "Party" }
+        ],
+        "sources": [
+          { "name": "A11 Input Source", "uuid": "a1100000-0000-4000-8000-00000000000000aa" }
+        ],
+        "linkedAcControls": [
+          "a1100000-0000-4000-8000-0000000000000004"
+        ],
+        "linkedFancoils": [
+          { "uuid": "a1100000-0000-4000-8000-00000000000000ab", "useFancoil": true, "fanspeedSteps": 4 }
+        ]
+      },
+      "states": {
+        "activeMode": "a1100001-0000-4000-8000-0000000000000001",
+        "operatingMode": "a1100001-0000-4000-8000-0000000000000002",
+        "currentMode": "a1100001-0000-4000-8000-0000000000000003",
+        "overrideReason": "a1100001-0000-4000-8000-0000000000000004",
+        "overrideEntries": "a1100001-0000-4000-8000-0000000000000005",
+        "prepareState": "a1100001-0000-4000-8000-0000000000000006",
+        "tempActual": "a1100001-0000-4000-8000-0000000000000007",
+        "tempTarget": "a1100001-0000-4000-8000-0000000000000008",
+        "comfortTemperature": "a1100001-0000-4000-8000-0000000000000009",
+        "comfortTemperatureCool": "a1100001-0000-4000-8000-000000000000000a",
+        "comfortTolerance": "a1100001-0000-4000-8000-000000000000000b",
+        "absentMinOffset": "a1100001-0000-4000-8000-000000000000000c",
+        "absentMaxOffset": "a1100001-0000-4000-8000-000000000000000d",
+        "frostProtectTemperature": "a1100001-0000-4000-8000-000000000000000e",
+        "heatProtectTemperature": "a1100001-0000-4000-8000-000000000000000f",
+        "comfortTemperatureOffset": "a1100001-0000-4000-8000-0000000000000010",
+        "excessEnergyTempOffset": "a1100001-0000-4000-8000-0000000000000011",
+        "openWindow": "a1100001-0000-4000-8000-0000000000000012",
+        "temperatureBoundaryInfo": "a1100001-0000-4000-8000-0000000000000013",
+        "actualOutdoorTemp": "a1100001-0000-4000-8000-0000000000000014",
+        "averageOutdoorTemp": "a1100001-0000-4000-8000-0000000000000015",
+        "capabilities": "a1100001-0000-4000-8000-0000000000000016",
+        "shadingCoolTemp": "a1100001-0000-4000-8000-0000000000000017",
+        "shadingHeatTemp": "a1100001-0000-4000-8000-0000000000000018",
+        "shadingOut": "a1100001-0000-4000-8000-0000000000000019",
+        "useOutdoor": "a1100001-0000-4000-8000-000000000000001a",
+        "modeList": "a1100001-0000-4000-8000-000000000000001b",
+        "valveHeat": "a1100001-0000-4000-8000-000000000000001c",
+        "valveCool": "a1100001-0000-4000-8000-000000000000001d",
+        "isPreparing": "a1100001-0000-4000-8000-000000000000001e"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false,
+      "subControls": {
+        "a1100000-0000-4000-8000-0000000000000002": {
+          "name": "A11 IRCv2 Schedule",
+          "type": "IRCV2Daytimer",
+          "uuidAction": "a1100000-0000-4000-8000-0000000000000002",
+          "details": {
+            "analog": true,
+            "format": "%.1f \u00b0C"
+          },
+          "states": {
+            "modeList": "a1100002-0000-4000-8000-0000000000000001",
+            "mode": "a1100002-0000-4000-8000-0000000000000002",
+            "override": "a1100002-0000-4000-8000-0000000000000003",
+            "value": "a1100002-0000-4000-8000-0000000000000004",
+            "entriesAndDefaultValue": "a1100002-0000-4000-8000-0000000000000005",
+            "needsActivation": "a1100002-0000-4000-8000-0000000000000006"
+          },
+          "defaultRating": 0,
+          "isFavorite": false,
+          "isSecured": false
+        }
+      }
+    },
+    "a1100000-0000-4000-8000-0000000000000003": {
+      "name": "A11 Heat Only Controller",
+      "type": "IRoomControllerV2",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000003",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "format": "%.1f \u00b0",
+        "possibleCapabilities": 1,
+        "SingleComfortTemperature": true
+      },
+      "states": {
+        "activeMode": "a1100003-0000-4000-8000-0000000000000001",
+        "operatingMode": "a1100003-0000-4000-8000-0000000000000002",
+        "tempActual": "a1100003-0000-4000-8000-0000000000000003",
+        "comfortTemperature": "a1100003-0000-4000-8000-0000000000000004",
+        "absentMinOffset": "a1100003-0000-4000-8000-0000000000000005",
+        "co2": "a1100003-0000-4000-8000-0000000000000006",
+        "humidityActual": "a1100003-0000-4000-8000-0000000000000007",
+        "fan": "a1100003-0000-4000-8000-0000000000000008",
+        "ventMode": "a1100003-0000-4000-8000-0000000000000009",
+        "co2Target": "a1100003-0000-4000-8000-000000000000000a"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000004": {
+      "name": "A11 AC Unit",
+      "type": "AcControl",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000004",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "type": "SyntheticSplit",
+        "modes": [
+          { "id": 1, "name": "Auto" },
+          { "id": 2, "name": "Heat" },
+          { "id": 3, "name": "Cool" },
+          { "id": 4, "name": "Dry" },
+          { "id": 5, "name": "Fan" }
+        ],
+        "airflow": [
+          { "id": 1, "name": "Auto" },
+          { "id": 2, "name": "Swing" }
+        ],
+        "fanspeed": [
+          { "id": 1, "name": "Auto" },
+          { "id": 2, "name": "Quiet" },
+          { "id": 3, "name": "Turbo" }
+        ],
+        "connectedInputs": 1,
+        "connectedParameters": 0,
+        "externalControlled": true,
+        "UuidExternal": "a1100000-0000-4000-8000-0000000000000001",
+        "UuidClimate": "a1100000-0000-4000-8000-0000000000000008"
+      },
+      "states": {
+        "status": "a1100004-0000-4000-8000-0000000000000001",
+        "mode": "a1100004-0000-4000-8000-0000000000000002",
+        "fan": "a1100004-0000-4000-8000-0000000000000003",
+        "defaultFan": "a1100004-0000-4000-8000-0000000000000004",
+        "ventMode": "a1100004-0000-4000-8000-0000000000000005",
+        "operatingmodes": "[{\"id\":1,\"name\":\"Auto\"},{\"id\":2,\"name\":\"Heat\"}]",
+        "fanspeeds": "[{\"id\":1,\"name\":\"Auto\"},{\"id\":2,\"name\":\"Quiet\"}]",
+        "airflows": "[{\"id\":1,\"name\":\"Auto\"},{\"id\":2,\"name\":\"Swing\"}]",
+        "pauseUntil": "a1100004-0000-4000-8000-0000000000000006",
+        "pauseReason": "a1100004-0000-4000-8000-0000000000000007",
+        "pauseTime": "a1100004-0000-4000-8000-0000000000000008",
+        "temperature": "a1100004-0000-4000-8000-0000000000000009",
+        "targetTemperature": "a1100004-0000-4000-8000-000000000000000a",
+        "silentMode": "a1100004-0000-4000-8000-000000000000000b",
+        "override": "a1100004-0000-4000-8000-000000000000000c",
+        "settings": "a1100004-0000-4000-8000-000000000000000d",
+        "minTemp": "a1100004-0000-4000-8000-000000000000000e",
+        "maxTemp": "a1100004-0000-4000-8000-000000000000000f"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000005": {
+      "name": "A11 Minimal AC Unit",
+      "type": "AcControl",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000005",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {},
+      "states": {
+        "status": "a1100005-0000-4000-8000-0000000000000001",
+        "mode": "a1100005-0000-4000-8000-0000000000000002"
+      },
+      "defaultRating": 0,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000006": {
+      "name": "A11 Ventilation",
+      "type": "Ventilation",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000006",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "type": 0,
+        "hasPresence": true,
+        "hasAbsenceMin": true,
+        "hasAbsenceMax": true,
+        "hasPresenceMin": true,
+        "hasPresenceMax": false,
+        "hasHumidityMax": true,
+        "hasIndorHumidity": true,
+        "modes": [
+          { "id": 0, "name": "Exhaust air" },
+          { "id": 1, "name": "Supply air" },
+          { "id": 2, "name": "Heat Exchanger Activated" },
+          { "id": 3, "name": "Heat exchanger deactivated" }
+        ],
+        "timerProfiles": [
+          {
+            "name": "Eco",
+            "useCase": "A11 eco use case",
+            "interval": 3600,
+            "speed": { "value": 30, "enabled": true },
+            "modes": [0, 1],
+            "defaultMode": 1
+          },
+          {
+            "name": "Comfort",
+            "useCase": "",
+            "interval": 7200,
+            "speed": { "value": 100, "enabled": false },
+            "modes": [0, 1, 2, 3],
+            "defaultMode": 2
+          },
+          {
+            "name": "Fall asleep",
+            "useCase": "night",
+            "interval": 1800,
+            "speed": { "value": 50, "enabled": true },
+            "modes": [],
+            "defaultMode": 0
+          },
+          {
+            "name": "Broken profile"
+          }
+        ]
+      },
+      "states": {
+        "speed": "a1100006-0000-4000-8000-0000000000000001",
+        "mode": "a1100006-0000-4000-8000-0000000000000002",
+        "ventReason": "a1100006-0000-4000-8000-0000000000000003",
+        "activeTimerProfile": "a1100006-0000-4000-8000-0000000000000004",
+        "overwriteUntil": "a1100006-0000-4000-8000-0000000000000005",
+        "stoppedBy": "a1100006-0000-4000-8000-0000000000000006",
+        "controlInfo": "a1100006-0000-4000-8000-0000000000000007",
+        "temperatureSupport": "a1100006-0000-4000-8000-0000000000000008",
+        "frostTemp": "a1100006-0000-4000-8000-0000000000000009",
+        "humidityMax": "a1100006-0000-4000-8000-000000000000000a",
+        "humidityIndoor": "a1100006-0000-4000-8000-000000000000000b",
+        "airQualityMax": "a1100006-0000-4000-8000-000000000000000c",
+        "airQualityIndoor": "a1100006-0000-4000-8000-000000000000000d",
+        "temperatureIndoor": "a1100006-0000-4000-8000-000000000000000e",
+        "temperatureOutdoor": "a1100006-0000-4000-8000-000000000000000f",
+        "temperatureTarget": "a1100006-0000-4000-8000-0000000000000010",
+        "presence": "a1100006-0000-4000-8000-0000000000000011",
+        "presenceMin": "a1100006-0000-4000-8000-0000000000000012",
+        "presenceMax": "a1100006-0000-4000-8000-0000000000000013",
+        "absenceMin": "a1100006-0000-4000-8000-0000000000000014",
+        "absenceMax": "a1100006-0000-4000-8000-0000000000000015"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000007": {
+      "name": "A11 Bare Ventilation",
+      "type": "Ventilation",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000007",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {},
+      "states": {
+        "speed": "a1100007-0000-4000-8000-0000000000000001"
+      },
+      "defaultRating": 0,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000008": {
+      "name": "A11 Climate Controller",
+      "type": "ClimateController",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000008",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "capabilities": 7,
+        "connectedParameters": 2,
+        "connectedInputs": 1
+      },
+      "states": {
+        "currentMode": "a1100008-0000-4000-8000-0000000000000001",
+        "autoMode": "a1100008-0000-4000-8000-0000000000000002",
+        "currentAutomatic": "a1100008-0000-4000-8000-0000000000000003",
+        "temperatureBoundaryInfo": "a1100008-0000-4000-8000-0000000000000004",
+        "heatingTempBoundary": "a1100008-0000-4000-8000-0000000000000005",
+        "coolingTempBoundary": "a1100008-0000-4000-8000-0000000000000006",
+        "actualOutdoorTemp": "a1100008-0000-4000-8000-0000000000000007",
+        "averageOutdoorTemp": "a1100008-0000-4000-8000-0000000000000008",
+        "overwriteReason": "a1100008-0000-4000-8000-0000000000000009",
+        "infoText": "a1100008-0000-4000-8000-000000000000000a",
+        "serviceMode": "a1100008-0000-4000-8000-000000000000000b",
+        "nextMaintenance": "a1100008-0000-4000-8000-000000000000000c",
+        "ventilation": "a1100008-0000-4000-8000-000000000000000d",
+        "excessEnergy": "a1100008-0000-4000-8000-000000000000000e",
+        "standbyReason": "a1100008-0000-4000-8000-000000000000000f"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-0000000000000009": {
+      "name": "A11 HVAC Controller",
+      "type": "ClimateControllerUS",
+      "uuidAction": "a1100000-0000-4000-8000-0000000000000009",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "capabilities": 3,
+        "type": 1,
+        "ctype": 2,
+        "connectedOutputs": 4,
+        "connectedInputs": 1,
+        "connectedParameters": 0
+      },
+      "states": {
+        "mode": "a1100009-0000-4000-8000-0000000000000001",
+        "currentStatus": "a1100009-0000-4000-8000-0000000000000002",
+        "stage": "a1100009-0000-4000-8000-0000000000000003",
+        "fan": "a1100009-0000-4000-8000-0000000000000004",
+        "fanTimerUntil": "a1100009-0000-4000-8000-0000000000000005",
+        "modeTimerUntil": "a1100009-0000-4000-8000-0000000000000006",
+        "emergencyTimerUntil": "a1100009-0000-4000-8000-0000000000000007",
+        "emergencyOverride": "a1100009-0000-4000-8000-0000000000000008",
+        "humidity": "a1100009-0000-4000-8000-0000000000000009",
+        "actualOutdoorTemp": "a1100009-0000-4000-8000-000000000000000a",
+        "minimumTempCooling": "a1100009-0000-4000-8000-000000000000000b",
+        "maximumTempHeating": "a1100009-0000-4000-8000-000000000000000c",
+        "protectionTemp": "a1100009-0000-4000-8000-000000000000000d",
+        "threshold": "a1100009-0000-4000-8000-000000000000000e",
+        "demandCool": "a1100009-0000-4000-8000-000000000000000f",
+        "demandHeat": "a1100009-0000-4000-8000-0000000000000010",
+        "serviceMode": "a1100009-0000-4000-8000-0000000000000011",
+        "outdoorTempInfo": "a1100009-0000-4000-8000-0000000000000012",
+        "outdoorTempMode": "a1100009-0000-4000-8000-0000000000000013"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-000000000000000a": {
+      "name": "A11 Legacy Controller",
+      "type": "IRoomController",
+      "uuidAction": "a1100000-0000-4000-8000-000000000000000a",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "restrictedToMode": 0,
+        "heatPeriodStart": 31622400,
+        "heatPeriodEnd": 15811200,
+        "coolPeriodStart": 15811200,
+        "coolPeriodEnd": 23673600,
+        "temperatures": [
+          { "id": 0, "name": "Economy" },
+          { "id": 1, "name": "Comfort Heating" },
+          { "id": 2, "name": "Comfort Cooling" },
+          { "id": 3, "name": "Empty House" }
+        ]
+      },
+      "states": {
+        "mode": "a110000a-0000-4000-8000-0000000000000001",
+        "serviceMode": "a110000a-0000-4000-8000-0000000000000002",
+        "currHeatTempIx": "a110000a-0000-4000-8000-0000000000000003",
+        "currCoolTempIx": "a110000a-0000-4000-8000-0000000000000004",
+        "tempActual": "a110000a-0000-4000-8000-0000000000000005",
+        "tempTarget": "a110000a-0000-4000-8000-0000000000000006",
+        "error": "a110000a-0000-4000-8000-0000000000000007",
+        "override": "a110000a-0000-4000-8000-0000000000000008",
+        "overrideTotal": "a110000a-0000-4000-8000-0000000000000009",
+        "openWindow": "a110000a-0000-4000-8000-000000000000000a",
+        "manualMode": "a110000a-0000-4000-8000-000000000000000b",
+        "stop": "a110000a-0000-4000-8000-000000000000000c",
+        "temperatures": [
+          "a110000b-0000-4000-8000-0000000000000001",
+          "a110000b-0000-4000-8000-0000000000000002",
+          "a110000b-0000-4000-8000-0000000000000003",
+          "a110000b-0000-4000-8000-0000000000000004"
+        ]
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false,
+      "subControls": {
+        "a1100000-0000-4000-8000-000000000000000c": {
+          "name": "A11 Legacy IRC Schedule",
+          "type": "IRCDaytimer",
+          "uuidAction": "a1100000-0000-4000-8000-000000000000000c",
+          "details": {
+            "analog": true
+          },
+          "states": {
+            "modeList": "a110000c-0000-4000-8000-0000000000000001",
+            "mode": "a110000c-0000-4000-8000-0000000000000002",
+            "entriesAndDefaultValue": "a110000c-0000-4000-8000-0000000000000003"
+          },
+          "defaultRating": 0,
+          "isFavorite": false,
+          "isSecured": false
+        }
+      }
+    },
+    "a1100000-0000-4000-8000-000000000000000d": {
+      "name": "A11 Digital Schedule",
+      "type": "Daytimer",
+      "uuidAction": "a1100000-0000-4000-8000-000000000000000d",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "analog": false,
+        "text": {
+          "on": "A11 On",
+          "off": "A11 Off"
+        }
+      },
+      "states": {
+        "modeList": "a110000d-0000-4000-8000-0000000000000001",
+        "mode": "a110000d-0000-4000-8000-0000000000000002",
+        "override": "a110000d-0000-4000-8000-0000000000000003",
+        "value": "a110000d-0000-4000-8000-0000000000000004",
+        "entriesAndDefaultValue": "a110000d-0000-4000-8000-0000000000000005",
+        "resetActive": "a110000d-0000-4000-8000-0000000000000006",
+        "needsActivation": "a110000d-0000-4000-8000-0000000000000007"
+      },
+      "defaultRating": 2,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-000000000000000e": {
+      "name": "A11 Plain Text Schedule",
+      "type": "Daytimer",
+      "uuidAction": "a1100000-0000-4000-8000-000000000000000e",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "text": "A11 Schedule"
+      },
+      "states": {},
+      "defaultRating": 0,
+      "isFavorite": false,
+      "isSecured": false
+    },
+    "a1100000-0000-4000-8000-000000000000000f": {
+      "name": "A11 Pool Schedule",
+      "type": "PoolDaytimer",
+      "uuidAction": "a1100000-0000-4000-8000-000000000000000f",
+      "room": "726f6f6d-00a1-0000-ffff-00000000000000a1",
+      "details": {
+        "analog": true,
+        "format": "%.0f"
+      },
+      "states": {
+        "modeList": "a110000f-0000-4000-8000-0000000000000001",
+        "value": "a110000f-0000-4000-8000-0000000000000002",
+        "entriesAndDefaultValue": "a110000f-0000-4000-8000-0000000000000003"
+      },
+      "defaultRating": 0,
+      "isFavorite": false,
+      "isSecured": false
+    }
+  }
+}
