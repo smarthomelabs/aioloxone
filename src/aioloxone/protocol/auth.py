@@ -349,8 +349,8 @@ class AuthMachine:
         self._pending_kill = False
 
     def __repr__(self) -> str:
-        """Secret-free representation."""
-        return f"AuthMachine(user={self._user!r}, state={self._state!r}, token={self._token!r})"
+        """Secret-free representation — the user name is a secret too (rule 2)."""
+        return f"AuthMachine(user='***', state={self._state!r}, token={self._token!r})"
 
     __str__ = __repr__
 

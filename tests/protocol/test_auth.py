@@ -459,6 +459,9 @@ def test_machine_repr_and_errors_carry_no_secrets() -> None:
     assert OLD_TOK not in text
     assert FAKE_KEY not in text
     assert PW not in text
+    # user names are rule-2 secrets: the repr must not carry one, even
+    # though the wire command legitimately does (REVIEW-A.4 finding 4).
+    assert "admin" not in repr(m)
 
 
 # --- secured command queue -----------------------------------------------------------
