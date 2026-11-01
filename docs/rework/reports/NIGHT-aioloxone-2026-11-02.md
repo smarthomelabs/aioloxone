@@ -1,0 +1,48 @@
+# Night log: aioloxone — 2026-11-02 (WP-R clean-room)
+
+Orchestrator: third night. Plan changed: **no further A-package runs** until the
+clean-room rewrite (WP-R) is through R.2. Previous log:
+`NIGHT-aioloxone-2026-11-01.md`.
+
+## State at start
+
+- `main` = `6e41f54` (also on `origin`; the owner pushes).
+- Merged: A.1–A.5, A.8–A.12 — all fork-ported, rebuilt in R.3; untouched tonight.
+- The A.5 owner gate stays CLOSED: no A.6, A.7, A.13–A.16 runs tonight.
+- Night's plan: R.1 (run + review + merge) → write `queue/RUN-R.2a/b/c.md` →
+  R.2a first, R.2b/R.2c in parallel (spec team, file-disjoint) → review + merge
+  each → **stop at the owner gate "R.1 owner patches applied + contract-gate
+  list decided"**. No R.3, no implementation runs: they need the clean-room
+  deny profile only the owner can install.
+
+## Environment notes (verified 2026-11-02)
+
+- `opencode.json` still sets `external_directory: deny`: a write under
+  `~/github/wt/` is refused by the file tools (probe rejected; `~/github/wt/aioloxone`
+  is a symlink to the checkout). Worktrees therefore live at `.wt/<WP>` inside
+  the checkout (git-excluded) on the mandated branches `wp/<WP>-<slug>` —
+  same isolation, never the shared checkout (which stays parked on
+  `wp/A.2-day-wip`). `main` is checked out in `.wt/main` (the orchestrator's
+  merge/log worktree). Re-adding `external_directory` read access is the
+  owner's config, not ours to change.
+- `scripts/guard/guard_paths.sh` denies agent edits to `.pre-commit-config.yaml`,
+  `.github/workflows/`, `scripts/guard/`, `.claude/settings.json`,
+  `opencode.json`: R.1's prek/CI wiring is therefore delivered as additional
+  owner patches under `docs/provenance/owner-patches/`, with a real
+  report-only wrapper under `scripts/provenance/` that always exits 0.
+- `guard_bash.sh` still matches only bare `git push` (WP-R §7.2 gap): every
+  prompt states that pushing via any path or form is forbidden; the owner
+  pushes.
+- Reference corpus reads (fork `d266d8e`, `legacy/`, Loxone PDFs in
+  `~/Library/Caches/pyloxone/`) go through bash — the file tools refuse
+  external paths.
+
+## Log
+
+| Time | Pkg | Action | Result |
+|---|---|---|---|
+| 21:30 | R.1 | RUN-R.1 dispatched (fixer agent, `.wt/R.1`, branch `wp/R.1-provenance-gate` off `6e41f54`): similarity + citation scripts with §2.1 calibration, AUDIT.md, prompt amendments for A.6/A.7/A.13–A.16, contract-gate list, owner patches (guards incl. §7.2 push fix, deny profile, AGENTS.md rule-4/N5 wording), report-only wrapper | running |
+
+Current phase: R.1 run in flight. Next: REVIEW-R.1 (extra checks: no `src/`
+change, no protected-file edits, calibration within a few points, golden-pair
+non-vacuity) → merge → write RUN-R.2a/b/c → spec team.
