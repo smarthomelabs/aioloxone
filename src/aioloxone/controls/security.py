@@ -699,11 +699,14 @@ class CentralAlarm(Control):
 
 
 #: State names per control type whose *values* are credentials and must be
-#: redacted (PS-27). A.8's ``structure.index.CREDENTIAL_STATE_RULES`` is
-#: built from exactly this data; a test pins the two together so a new
-#: credential type is added in one place and enforced everywhere.
-#: ``lastid`` (the raw tag id) is listed as defensive extra [O fork]: it
-#: identifies a held tag, the fork only ever redacted the three below.
+#: redacted (PS-27). A.8's ``structure.index.CREDENTIAL_STATE_RULES`` is a
+#: pinned *subset* of this data (a test pins the two together), not a copy:
+#: every name the index rule carries is enforced through the structure
+#: path, but a name listed only here — ``lastid`` (the raw tag id),
+#: defensive extra [O fork: it identifies a held tag; the fork only ever
+#: redacted ``lastcode``/``lasttag``/``events``] — is enforced solely for
+#: consumers that read this mapping. Follow-up: fold ``lastid`` into the
+#: index rule (A.8's file).
 CREDENTIAL_STATES: Mapping[str, frozenset[str]] = {
     "NfcCodeTouch": frozenset({"lastcode", "lasttag", "events", "lastid"}),
 }
