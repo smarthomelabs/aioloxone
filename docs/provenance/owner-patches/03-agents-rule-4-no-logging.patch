@@ -1,0 +1,27 @@
+From: WP-R R.1 (provenance gate)
+Subject: [PATCH 3] AGENTS.md: rule 4 says no logging, and says what replaces it
+
+    git apply docs/provenance/owner-patches/03-agents-rule-4-no-logging.patch
+    uv run python scripts/sync-agent-files.py      # CLAUDE.md, Copilot, wrappers
+
+Night report N5, decided by the owner and carried by WP-R 7.1: `protocol/` does
+not log, it returns diagnostics and the transport logs them. Rule 4 as written
+("...or logging there") forbade the call without saying where the information
+goes, so A.4 added `getLogger` inside a pure function to collect diagnostics and
+the rule read as an obstacle rather than a design. The new wording is the design.
+
+Rule 11 of AGENTS.md is unchanged; the commit that applies this patch carries
+only the human's Signed-off-by. After applying, `sync-agent-files.py` regenerates
+the derived files and the `agent-files` prek hook and CI job check them again.
+
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -5,7 +5,7 @@
+ 1. Never contact a real Miniserver, Audioserver or intercom, and never write to one. Work against the fake Miniserver (`aioloxone.testing.FakeMiniserver`). If you need hardware evidence, draft a `LIVE-CHECKS.md` entry (skill `live-check`) and stop; the owner runs it after giving an explicit go.
+ 2. Never put a secret in code, logs, fixtures, docs or commit text: passwords, tokens, JWTs, key/salt/hash values, visualisation passwords, NFC `lastcode`/`lasttag`/`events`, a real serial, MAC, IP, hostname or project/room/user name.
+ 3. No `homeassistant` import anywhere in this repository.
+-4. `src/aioloxone/protocol/` is sans-I/O: no `asyncio`, `aiohttp`, sockets, files, clocks or logging there. I/O lives in `src/aioloxone/transport/`.
++4. `src/aioloxone/protocol/` is sans-I/O: no `asyncio`, `aiohttp`, sockets, files or clocks there, and it never logs — it returns diagnostics values and the transport logs them. I/O lives in `src/aioloxone/transport/`.
+ 5. All HTTP and the websocket use the caller's `aiohttp.ClientSession`. Library code never creates a `ClientSession` or builds an `SSLContext`.
+ 6. `uv run mypy` (strict) passes, every public name is typed, `py.typed` ships.
+ 7. A `Code 200` reply never proves a command worked: an unknown command also answers `Code 200` with `"0"`. Confirm writes by reading the state back.

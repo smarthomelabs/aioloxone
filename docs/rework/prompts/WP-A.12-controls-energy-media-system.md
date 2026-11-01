@@ -21,7 +21,7 @@ cd ~/github/wt/aioloxone-A.12
 Read first: `AGENTS.md`, `src/aioloxone/protocol/AGENTS.md`,
 `.agents/skills/loxone-protocol/SKILL.md`, `.agents/skills/aioloxone-lib/SKILL.md`,
 `.agents/skills/live-check/SKILL.md`; research
-`/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/04-loxone-protocol-and-features.md`
+`docs/rework/research/04-loxone-protocol-and-features.md`
 §1 items 3, 5, 6, §2.9 (globalStates, weather sections), §2.11, §2.12,
 §3.4, §3.6, §5 (M1, M3, M4, M5, S9); `docs/rework/prompts/README.md` §4.
 
@@ -52,7 +52,40 @@ Read first: `AGENTS.md`, `src/aioloxone/protocol/AGENTS.md`,
 
 ## Inputs
 
-### Port from (fork at `d266d8e`)
+### Specification sources (clean room — WP-R §3)
+
+R.1 rewrites this section: an **implementation run reads specifications, not
+the reference project**. Read, in order:
+
+- `docs/spec/<this package>.md` and `docs/spec/vectors/*.json` — behaviour,
+  states, wire effects and language-neutral test vectors, written by the R.2
+  spec team. If the spec for this package does not exist yet, report
+  `BLOCKED: docs/spec/<this package>.md missing (R.2)` and stop: the fallback
+  this prompt used to offer — reading the reference implementation — is exactly
+  what WP-R removes.
+- `docs/contract.md`, `schema/`, `src/aioloxone/contract.py` — the A.2 session
+  contract.
+- `docs/protocol/` and `docs/controls/` — in-repo protocol and control notes.
+- `docs/rework/research/` — the in-repo research copies (R.2 strips their
+  reference file:line citations so they can be allow-listed whole).
+- Loxone documents in `~/Library/Caches/pyloxone/` (cite file and page, as the
+  corpus does), `LIVE-CHECKS.md` results (a result is a fact), and
+  `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
+  transcribe.
+
+The map below names files in the reference project. It is for the **R.2 spec
+team**, who may read everything and turn it into prose in `docs/spec/`. An
+implementation run must not open, grep, `git show` or `git log -p` it, nor
+anything else under the reference checkout, `legacy/` or an installed
+`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
+make that a failed run, not a judgement call.
+
+make that a failed run, not a judgement call.
+
+Where a section below cites a reference file, line or test, that citation
+is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
+the rule, never the citation.
+#### Reference implementation map (spec team only)
 
 - `custom_components/loxone/sensor.py:138-230`: `METER_STATE_CLASSES`,
   `METER_FORMAT_KEYS`, `METER_FORMAT_FALLBACK_KEYS` (`totalNeg` →
@@ -195,6 +228,18 @@ statistics (A.13), the Audioserver websocket (A.14), writes to energy
 blocks (`setMinSoc`, Wallbox2 control: post-1.0), price/forecast entities.
 
 ## Rules
+- **Clean room (WP-R §3).** Implement from `docs/spec/`, `docs/contract.md` and
+  `schema/`, `docs/protocol/` and `docs/controls/`, the in-repo
+  `docs/rework/research/` copies, the Loxone PDFs with page numbers and
+  `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
+  checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
+  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  spec is a `BLOCKED` report, not a licence to read code.
+- **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
+  inherited defects you must not reproduce, §5.2 keeps API changes additive and
+  gated, §5.3 single source of truth, §5.4 tests that prove more, §5.5 design
+  and performance, §5.6 what "better" does not mean. Name in your report which
+  §5 item each deliberate improvement answers.
 
 - Do not push, tag, publish, open PRs or post on GitHub. Never contact the
   live Miniserver or Home Assistant; never call `mcp__loxone__*`.

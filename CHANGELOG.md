@@ -15,6 +15,24 @@ packages (A.3–A.7).
 
 ### Added
 
+- A provenance gate (`scripts/provenance/run_gate.sh`, WP-R R.1), so
+  "nothing here is derived from the reference implementation" is a
+  measurement and not a promise. `similarity.py` fingerprints every
+  source file twice — tokens as written, and a normalised *shape* where
+  every name, string and number is erased so a renamed copy still
+  matches — and reports the share of each file's fingerprints that also
+  occurs in a reference corpus built at run time from git refs and
+  cached outside the repository; the threshold is 0 % exact and 1 %
+  shape per file after `allowlist.toml` masks generic boilerplate, and
+  every allow-list entry carries its own token window and reason and is
+  re-checked on load. `citations.py` fails on a comment that cites the
+  reference implementation, because a citation documents derivation even
+  where the scan finds nothing. `audit.py` turns both reports into
+  `docs/provenance/AUDIT.md`, which classifies every file under `src/`,
+  `tests/`, `schema/` and `scripts/`. The gate runs in prek and CI
+  report-only until R.3 is merged (the tree still holds ported files),
+  and the rework prompts now send an implementation run to `docs/spec/`
+  instead of to the reference source.
 - Typed lighting and input controls (`aioloxone.controls.lighting`,
   `aioloxone.controls.inputs`): every LightControllerV2, Dimmer,
   ColorPickerV2, LightsceneRGB, CentralLightController, Switch,

@@ -1,0 +1,642 @@
+"""Tests for the provenance similarity scanner (``scripts/provenance/similarity.py``).
+
+The golden fixtures under ``golden/`` carry the proof in both directions: a
+renamed copy of the reference function is flagged by the shape pass, and an
+independently written implementation of the same behaviour is not. Two further
+tests keep those two honest — all three fixtures must agree on the same bytes (a
+file cannot pass the gate by being broken), and a verbatim copy must score 100 %
+(a corpus that matched nothing would pass the renamed copy too).
+
+The reference corpus here is built from a throwaway git repository holding
+``golden/reference_impl.py``, so the corpus machinery — ref parsing, ``git
+ls-tree``/``git show`` extraction, the fingerprint cache — runs for real against
+something that is not the reference project.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "provenance" / "similarity.py"
+GOLDEN = Path(__file__).resolve().parent / "golden"
+ALLOWLIST = REPO_ROOT / "scripts" / "provenance" / "allowlist.toml"
+
+
+def _load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("provenance_similarity", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # dataclass(slots=True) resolves through sys.modules on 3.14+.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+similarity = _load_script()
+
+
+def _golden(name: str) -> str:
+    return (GOLDEN / name).read_text(encoding="utf-8")
+
+
+def _git(repo: Path, *args: str) -> None:
+    """Run git in *repo* with an identity of its own and no user config."""
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "gate",
+        "GIT_AUTHOR_EMAIL": "gate@example.invalid",
+        "GIT_COMMITTER_NAME": "gate",
+        "GIT_COMMITTER_EMAIL": "gate@example.invalid",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "HOME": str(repo),
+    }
+    subprocess.run(["git", *args], cwd=repo, env=env, check=True)  # noqa: S607 - git from PATH
+
+
+def _corpus_from_text(source: str = "", name: str = "reference_impl.py") -> Any:
+    """Build an in-memory corpus of one source, for the unit tests."""
+    text = source or _golden("reference_impl.py")
+    passes = {
+        pass_name: {
+            gram.fp: f"golden:{name}"
+            for gram in similarity.winnow(
+                similarity.grams_for(similarity.tokenise(text, pass_name), pass_name=pass_name)
+            )
+        }
+        for pass_name in similarity.PASSES
+    }
+    return similarity.Corpus(passes=passes, files=(f"golden:{name}",), refs=(("golden", "0" * 40),))
+
+
+def _corpus_from_repo(repo: Path, *, directory: Path, offline: bool = False) -> Any:
+    return similarity.build_corpus(
+        [similarity.parse_ref_spec(f"golden={repo}@HEAD:reference_impl.py")], directory=directory, offline=offline
+    )
+
+
+def _scan(source: str, corpus: Any, pass_name: str, entries: tuple[Any, ...] = ()) -> Any:
+    return similarity.scan_source(source, pass_name=pass_name, corpus=corpus, entries=entries)
+
+
+# --------------------------------------------------------------------------- #
+# the golden pair: the two directions of the proof
+# --------------------------------------------------------------------------- #
+
+
+def test_renamed_copy_is_flagged_by_the_shape_pass(corpus_cache: Path, reference_repository: Path) -> None:
+    """A rename-only copy is invisible to the exact pass and obvious to the shape pass."""
+    corpus = _corpus_from_repo(reference_repository, directory=corpus_cache)
+    entries = similarity.load_allowlist(ALLOWLIST)
+    exact = _scan(_golden("renamed_copy.py"), corpus, similarity.EXACT, entries)
+    shape = _scan(_golden("renamed_copy.py"), corpus, similarity.SHAPE, entries)
+    assert exact.hits == 0, "the renamed copy must not match on tokens as written"
+    assert shape.percent > similarity.SHARE_MAX[similarity.SHAPE]
+    assert shape.violated
+    assert shape.lines, "a flag has to say which lines matched"
+
+
+def test_independent_implementation_passes(corpus_cache: Path, reference_repository: Path) -> None:
+    """Same behaviour, written differently, is not a hit: this is not a behaviour detector."""
+    corpus = _corpus_from_repo(reference_repository, directory=corpus_cache)
+    entries = similarity.load_allowlist(ALLOWLIST)
+    for pass_name in similarity.PASSES:
+        result = _scan(_golden("independent_impl.py"), corpus, pass_name, entries)
+        assert not result.violated, f"{pass_name} flagged an independent implementation at {result.percent:.2f} %"
+
+
+def test_fixtures_agree_on_the_same_bytes() -> None:
+    """All three fixtures decode the same payload to the same answer.
+
+    Without this, ``test_independent_implementation_passes`` could be satisfied
+    by a file that does not implement the behaviour at all.
+    """
+    modules = {
+        name: _load(GOLDEN / f"{name}.py", name) for name in ("reference_impl", "renamed_copy", "independent_impl")
+    }
+    payload = b"LLPP" + struct.pack("<I", 2)
+    payload += b"alpha".ljust(16, b"\x00") + struct.pack("<d", 1.5) + struct.pack("<I", 7)
+    payload += b"b".ljust(16, b"\x00") + struct.pack("<d", -2.25) + struct.pack("<I", 3)
+
+    decoded = modules["reference_impl"].read_records(payload)
+    assert modules["renamed_copy"].parse_stream(payload) == decoded
+    assert modules["independent_impl"].read_table(payload) == decoded
+    assert (
+        modules["reference_impl"].summarise(decoded)
+        == modules["renamed_copy"].render(decoded)
+        == modules["independent_impl"].report(decoded)
+    )
+    assert decoded == {"alpha": (7, 1.5), "b": (3, -2.25)}
+
+    duplicates = (
+        b"LLPP" + struct.pack("<I", 2) + (b"a".ljust(16, b"\x00") + struct.pack("<d", 1.0) + struct.pack("<I", 1)) * 2
+    )
+    for bad in (
+        b"sho",
+        b"LLPP" + struct.pack("<I", 5000) + b"x" * 28,
+        b"LLPP" + struct.pack("<I", 3) + b"x" * 28,
+        duplicates,
+    ):
+        for name in ("reference_impl", "renamed_copy", "independent_impl"):
+            reader = (
+                modules[name].read_records
+                if name == "reference_impl"
+                else getattr(modules[name], "parse_stream" if name == "renamed_copy" else "read_table")
+            )
+            with pytest.raises(ValueError, match=r"\w"):
+                reader(bad)
+
+
+def test_verbatim_copy_scores_full_exact_share(corpus_cache: Path, reference_repository: Path) -> None:
+    """A file identical to the corpus scores 100 % exact: the detector does detect."""
+    corpus = _corpus_from_repo(reference_repository, directory=corpus_cache)
+    result = _scan(_golden("reference_impl.py"), corpus, similarity.EXACT)
+    assert result.share == pytest.approx(1.0)
+    assert result.violated
+
+
+def _load(path: Path, name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def corpus_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("provenance-cache")
+
+
+@pytest.fixture(scope="module")
+def reference_repository(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A git repository holding only ``golden/reference_impl.py`` at HEAD."""
+    repo = tmp_path_factory.mktemp("reference-repo")
+    (repo / "reference_impl.py").write_text(_golden("reference_impl.py"), encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "reference")
+    return repo
+
+
+# --------------------------------------------------------------------------- #
+# tokenising
+# --------------------------------------------------------------------------- #
+
+
+def test_tokenise_drops_comments_docstrings_and_layout() -> None:
+    source = '"""Module doc."""\n\nimport os  # comment\n\n\ndef f(x):\n    """Function doc."""\n    return x\n'
+    tokens = similarity.tokenise(source, similarity.EXACT)
+    assert [token.text for token in tokens] == ["import", "os", "def", "f", "(", "x", ")", ":", "return", "x"]
+    assert [token.line for token in tokens] == [3, 3, 6, 6, 6, 6, 6, 6, 8, 8]
+
+
+def test_shape_pass_normalises_names_strings_and_numbers() -> None:
+    source = "def compute(limit):\n    return {'a': 12} if limit else None\n"
+    exact = [token.text for token in similarity.tokenise(source, similarity.EXACT)]
+    shape = [token.text for token in similarity.tokenise(source, similarity.SHAPE)]
+    assert exact[:4] == ["def", "compute", "(", "limit"]
+    assert shape[:4] == ["def", "N", "(", "N"]
+    assert "S" in shape
+    assert "#" in shape
+    assert "None" in shape, "keywords stay: they are structure, not a name"
+
+
+def test_tokenise_reports_unparsable_source() -> None:
+    with pytest.raises(similarity.ScanError, match="cannot tokenise"):
+        similarity.tokenise("def broken(:\n    pass\n", similarity.EXACT)
+
+
+def test_docstring_positions_cover_module_class_and_method() -> None:
+    source = (
+        '"""Module."""\n\n\nclass C:\n    """Class."""\n\n    def m(self):\n        """Method."""\n        return 1\n'
+    )
+    assert similarity.docstring_positions(source) == {(1, 0), (5, 4), (8, 8)}
+
+
+# --------------------------------------------------------------------------- #
+# fingerprinting and winnowing
+# --------------------------------------------------------------------------- #
+
+
+def test_fingerprint_is_stable_and_sensitive() -> None:
+    assert similarity.fingerprint(["a", "b"]) == similarity.fingerprint(["a", "b"])
+    assert similarity.fingerprint(["a", "b"]) != similarity.fingerprint(["a", "b", "c"])
+    assert similarity.fingerprint(["a", "b"]) != similarity.fingerprint(["ab"])
+    assert 0 <= similarity.fingerprint(["x"]) < 2**64
+
+
+def test_grams_need_a_full_window_and_report_their_span() -> None:
+    short = similarity.tokenise("a = 1\nb = 2\n", similarity.EXACT)
+    assert similarity.grams_for(short, pass_name=similarity.EXACT) == []
+    tokens = similarity.tokenise(f"x = [{', '.join(str(n) for n in range(1, 31))}]\n", similarity.EXACT)
+    grams = similarity.grams_for(tokens, pass_name=similarity.EXACT)
+    size = similarity.GRAM_LENGTH[similarity.EXACT]
+    assert len(grams) == len(tokens) - size + 1
+    assert grams[0].start == 0
+    assert grams[0].end == size - 1
+    assert grams[0].first_line == grams[0].last_line == 1
+
+
+def test_winnowing_keeps_one_minimum_per_window_and_survives_an_insert() -> None:
+    source = _golden("reference_impl.py")
+    grams = similarity.grams_for(similarity.tokenise(source, similarity.EXACT), pass_name=similarity.EXACT)
+    selected = similarity.winnow(grams)
+    assert 0 < len(selected) < len(grams)
+    assert len({gram.fp for gram in selected}) == len(selected), "a fingerprint is emitted once"
+    assert {gram.fp for gram in selected} <= {gram.fp for gram in grams}
+
+    inserted = source.replace("import struct", "import struct\nimport math")
+    after = similarity.winnow(
+        similarity.grams_for(similarity.tokenise(inserted, similarity.EXACT), pass_name=similarity.EXACT)
+    )
+    assert len(after) >= len(selected) - 1, "one inserted line must not reset the selection"
+
+
+def test_winnowing_handles_short_sequences_and_rejects_a_bad_window() -> None:
+    tokens = similarity.tokenise(f"x = [{', '.join(str(n) for n in range(1, 31))}]", similarity.EXACT)
+    grams = similarity.grams_for(tokens, pass_name=similarity.EXACT)
+    assert similarity.winnow([]) == []
+    assert len(similarity.winnow(grams, window=10_000)) == 1, "a short sequence still yields its minimum"
+    with pytest.raises(similarity.ScanError, match="window"):
+        similarity.winnow(grams, window=0)
+
+
+def test_masking_removes_only_overlapping_windows() -> None:
+    tokens = similarity.tokenise("import os\nimport sys\nprint(os.sep, sys.path)\n", similarity.EXACT)
+    spans = similarity.mask_spans(tokens, [("import", "os"), ("import", "sys")])
+    assert len(spans) == 2
+    grams = [similarity.Gram(fp=index, start=index, end=index + 1, first_line=1, last_line=1) for index in range(4)]
+    assert similarity.drop_masked(grams, []) == grams
+    assert [gram.start for gram in similarity.drop_masked(grams, [(0, 1)])] == [2, 3], "a gram touching the span goes"
+    assert similarity.drop_masked(grams, [(0, 3)]) == [], "every gram overlaps the long span"
+    assert similarity.mask_spans(tokens, [()]) == []
+    assert similarity.mask_spans(tokens, [tuple(["z"] * 400)]) == []
+
+
+def test_line_ranges_merge_neighbours() -> None:
+    gram = similarity.Gram
+    ranges = similarity.line_ranges(
+        [
+            gram(fp=1, start=0, end=1, first_line=9, last_line=11),
+            gram(fp=2, start=1, end=2, first_line=10, last_line=12),
+            gram(fp=3, start=2, end=3, first_line=40, last_line=40),
+        ]
+    )
+    assert ranges == ((9, 12), (40, 40))
+    assert similarity.line_ranges([]) == ()
+
+
+# --------------------------------------------------------------------------- #
+# thresholds
+# --------------------------------------------------------------------------- #
+
+
+def _pass_result(pass_name: str, hits: int, grams: int) -> Any:
+    return similarity.PassResult(pass_name=pass_name, grams=grams, hits=hits, share=hits / grams, lines=(), sources=())
+
+
+def test_thresholds_are_zero_exact_and_one_percent_shape() -> None:
+    assert similarity.SHARE_MAX == {similarity.EXACT: 0.0, similarity.SHAPE: 0.01}
+    assert similarity.GRAM_LENGTH == {similarity.EXACT: 20, similarity.SHAPE: 30}
+    assert similarity.WINDOW == 8
+
+    assert _pass_result(similarity.EXACT, 0, 100).violated is False
+    assert _pass_result(similarity.EXACT, 1, 1000).violated is True, "any exact hit is a flag"
+    assert _pass_result(similarity.SHAPE, 1, 100).violated is False, "exactly 1 % of shape is allowed"
+    assert _pass_result(similarity.SHAPE, 2, 100).violated is True
+    assert _pass_result(similarity.SHAPE, 1, 100).percent == pytest.approx(1.0)
+
+
+def test_unscannable_file_is_never_a_flag() -> None:
+    empty = {
+        name: similarity.PassResult(pass_name=name, grams=0, hits=0, share=0.0, lines=(), sources=())
+        for name in similarity.PASSES
+    }
+    result = similarity.FileResult(path="x.py", passes=tuple(empty.values()))
+    assert result.violated is False
+    assert result.scannable is False
+    assert "nothing to compare" in similarity.format_result(result)
+    assert "too short" in similarity.summary([result])
+    assert result.pass_result(similarity.SHAPE) is empty[similarity.SHAPE]
+    shape_only = similarity.FileResult(path="y.py", passes=(empty[similarity.SHAPE],))
+    with pytest.raises(similarity.ScanError, match="no exact result"):
+        shape_only.pass_result(similarity.EXACT)
+
+
+def test_format_ranges_truncates_and_reports_sources() -> None:
+    assert similarity.format_ranges([]) == "-"
+    assert similarity.format_ranges([(3, 3), (9, 12)]) == "3, 9-12"
+    assert "+3 more" in similarity.format_ranges([(n, n) for n in range(1, 10)], limit=6)
+    row = similarity.format_result(
+        similarity.FileResult(
+            path="a.py",
+            passes=(
+                similarity.PassResult(pass_name=similarity.EXACT, grams=200, hits=0, share=0.0, lines=(), sources=()),
+                similarity.PassResult(
+                    pass_name=similarity.SHAPE,
+                    grams=200,
+                    hits=1,
+                    share=0.005,
+                    lines=((4, 6),),
+                    sources=("x:b.py", "c.py", "d.py", "e.py"),
+                ),
+            ),
+        )
+    )
+    assert "ok   a.py" in row, "1 % of shape is still ok"
+    assert "reference: c.py, d.py, e.py (+1 more)" in row
+    assert "4-6" in row
+
+
+# --------------------------------------------------------------------------- #
+# allow-list
+# --------------------------------------------------------------------------- #
+
+
+def test_shipped_allowlist_loads_masks_and_explains_itself() -> None:
+    entries = similarity.load_allowlist(ALLOWLIST)
+    assert entries, "the shipped allow-list is not empty"
+    assert all(len(entry.reason) > 20 for entry in entries), "every entry carries a reason a reviewer can disagree with"
+    corpus = _corpus_from_text()
+    masked = _scan(_golden("renamed_copy.py"), corpus, similarity.SHAPE, entries)
+    plain = _scan(_golden("renamed_copy.py"), corpus, similarity.SHAPE)
+    assert masked.masked > 0, "at least one entry masks something in the fixtures"
+    assert masked.hits < plain.hits, "masking has to reduce the hit count"
+
+
+def _allowlist(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "allowlist.toml"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_allowlist_rejects_a_snippet_that_is_too_short(tmp_path: Path) -> None:
+    path = _allowlist(tmp_path, '[[allow]]\nid = "tiny"\nreason = "too short to be an excuse"\nsnippet = "import os"\n')
+    with pytest.raises(similarity.ScanError, match="token"):
+        similarity.load_allowlist(path)
+
+
+def test_allowlist_rejects_a_drifting_fingerprint(tmp_path: Path) -> None:
+    path = _allowlist(tmp_path, '[[allow]]\nid = "drift"\nreason = "not a real window"\nfingerprint = 12345\n')
+    assert similarity.load_allowlist(path)[0].excuses(similarity.SHAPE) == frozenset({12345})
+    path.write_text(
+        f'[[allow]]\nid = "drift"\nreason = "not a real window"\npass = "{similarity.SHAPE}"\n'
+        f'fingerprint = 12345\nshape = "{" ".join(["N"] * 30)}"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(similarity.ScanError, match="does not hash"):
+        similarity.load_allowlist(path)
+
+
+def test_allowlist_checks_the_shape_length_against_the_pass(tmp_path: Path) -> None:
+    texts = ["N"] * similarity.GRAM_LENGTH[similarity.EXACT]
+    body = (
+        f'[[allow]]\nid = "short"\nreason = "wrong pass for this length"\npass = "{similarity.SHAPE}"\n'
+        f'fingerprint = {similarity.fingerprint(texts)}\nshape = "{" ".join(texts)}"\n'
+    )
+    with pytest.raises(similarity.ScanError, match="token"):
+        similarity.load_allowlist(_allowlist(tmp_path, body))
+
+
+def test_allowlist_accepts_a_verified_fingerprint_entry(tmp_path: Path) -> None:
+    texts = ["N"] * similarity.GRAM_LENGTH[similarity.SHAPE]
+    digest = similarity.fingerprint(texts)
+    body = (
+        f'[[allow]]\nid = "ok"\nreason = "a window a reviewer read and agreed is generic"\n'
+        f'pass = "{similarity.SHAPE}"\nfingerprint = {digest}\nshape = "{" ".join(texts)}"\n'
+    )
+    entry = similarity.load_allowlist(_allowlist(tmp_path, body))[0]
+    assert entry.excuses(similarity.SHAPE) == frozenset({digest})
+    assert entry.excuses(similarity.EXACT) == frozenset()
+    assert similarity.allowed_fingerprints([entry], similarity.SHAPE) == frozenset({digest})
+    assert similarity.allowed_fingerprints([], similarity.SHAPE) == frozenset()
+
+
+def test_allowlist_excuses_a_fingerprint_without_hiding_the_rest(tmp_path: Path) -> None:
+    """An entry hides one window only: the hit count drops, it does not vanish."""
+    corpus = _corpus_from_text()
+    source = _golden("renamed_copy.py")
+    grams = similarity.winnow(
+        similarity.grams_for(similarity.tokenise(source, similarity.SHAPE), pass_name=similarity.SHAPE)
+    )
+    matched = [gram for gram in grams if gram.fp in corpus.owners(similarity.SHAPE)]
+    one = similarity.load_allowlist(
+        _allowlist(
+            tmp_path,
+            f'[[allow]]\nid = "one"\nreason = "excuse one window, named by its fingerprint"\n'
+            f'pass = "{similarity.SHAPE}"\nfingerprint = {matched[0].fp}\n',
+        )
+    )
+    result = similarity.scan_source(source, pass_name=similarity.SHAPE, corpus=corpus, entries=one)
+    assert result.hits == len(matched) - 1
+    assert result.excused == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("not toml at all", "TOML"),
+        ('[[allow]]\nid = "x"\nreason = "nothing given"\n', "snippet or a fingerprint|exactly one"),
+        (
+            '[[allow]]\nid = "x"\nreason = "both"\nsnippet = "import os\\nimport sys\\nimport json"\nfingerprint = 1\n',
+            "exactly one",
+        ),
+        ('[[allow]]\nid = "x"\nreason = "wrong pass"\nfingerprint = 1\npass = "everything"\n', "pass must be"),
+        ('[[allow]]\nreason = "nameless"\nfingerprint = 1\n', "'id'"),
+        ("allow = 3\n", "list of tables"),
+        ('[[allow]]\nid = "x"\nreason = "tokens must be text"\ntokens = 7\n', "string or a number"),
+    ],
+)
+def test_allowlist_rejects_malformed_entries(tmp_path: Path, body: str, expected: str) -> None:
+    with pytest.raises(similarity.ScanError, match=expected):
+        similarity.load_allowlist(_allowlist(tmp_path, body))
+
+
+def test_allowlist_file_missing_is_a_configuration_error(tmp_path: Path) -> None:
+    with pytest.raises(similarity.ScanError, match="cannot read"):
+        similarity.load_allowlist(tmp_path / "absent.toml")
+
+
+def test_tokens_entry_masks_only_its_own_pass(tmp_path: Path) -> None:
+    path = _allowlist(
+        tmp_path,
+        '[[allow]]\nid = "call"\nreason = "one call shape, in the shape pass only"\n'
+        'pass = "shape"\ntokens = "N = N ( S ) N = N ( S )"\n',
+    )
+    entry = similarity.load_allowlist(path)[0]
+    assert entry.masks(similarity.SHAPE) is True
+    assert entry.masks(similarity.EXACT) is False
+    assert entry.sequences[similarity.EXACT] == ()
+    tokens = similarity.tokenise("a = b('c')\nd = e('f')\n", similarity.SHAPE)
+    assert len(similarity.mask_spans(tokens, [entry.sequences[similarity.SHAPE]])) == 1
+    assert similarity.mask_spans(tokens, [entry.sequences[similarity.EXACT]]) == []
+
+
+# --------------------------------------------------------------------------- #
+# references, cache, command line
+# --------------------------------------------------------------------------- #
+
+
+def test_ref_spec_parses_label_repo_rev_and_subpath() -> None:
+    ref = similarity.parse_ref_spec("hist=/srv/repo@v1.2.3:pkg/deep")
+    assert (ref.label, ref.rev, ref.subpath) == ("hist", "v1.2.3", "pkg/deep")
+    assert ref.display == "hist@v1.2.3:pkg/deep"
+    whole = similarity.parse_ref_spec("all=/srv/repo@HEAD")
+    assert whole.subpath == ""
+    assert whole.display == "all@HEAD:."
+    assert whole.repo.name == "repo"
+
+
+def test_ref_spec_rejects_nonsense() -> None:
+    for spec in ("no-equals", "label=repo-no-at", "=repo@rev", "label=@rev", "label=repo@-r", "label=repo@two words"):
+        with pytest.raises(similarity.ScanError, match=r"bad --ref"):
+            similarity.parse_ref_spec(spec)
+
+
+def test_corpus_is_cached_and_reusable_offline(reference_repository: Path, tmp_path: Path) -> None:
+    directory = tmp_path / "cache"
+    first = _corpus_from_repo(reference_repository, directory=directory)
+    assert first.size > 0
+    cached = sorted(directory.glob("*.json"))
+    assert len(cached) == len(similarity.PASSES), "one fingerprint set per pass"
+    text = "\n".join(path.read_text(encoding="utf-8") for path in cached)
+    assert "def read_records" not in text, "the cache holds fingerprints, never source"
+    again = _corpus_from_repo(reference_repository, directory=directory, offline=True)
+    assert again.owners(similarity.EXACT) == first.owners(similarity.EXACT)
+    assert (
+        again.owner_of(next(iter(first.owners(similarity.EXACT))), pass_name=similarity.EXACT)
+        == "golden:reference_impl.py"
+    )
+    assert again.owner_of(-1, pass_name=similarity.EXACT) == "unknown"
+    assert again.refs[0][0].startswith("golden@HEAD")
+
+
+def test_missing_cached_corpus_fails_offline(reference_repository: Path, tmp_path: Path) -> None:
+    with pytest.raises(similarity.ScanError, match="offline"):
+        _corpus_from_repo(reference_repository, directory=tmp_path / "cold", offline=True)
+
+
+def test_unreadable_reference_is_reported(tmp_path: Path, corpus_cache: Path) -> None:
+    with pytest.raises(similarity.ScanError, match="git"):
+        similarity.build_corpus([similarity.parse_ref_spec(f"x={tmp_path}@HEAD:")], directory=corpus_cache)
+
+
+def test_reference_without_python_files_is_an_error(tmp_path: Path, corpus_cache: Path) -> None:
+    (tmp_path / "notes.txt").write_text("nothing to fingerprint", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "text only")
+    with pytest.raises(similarity.ScanError, match="no Python files"):
+        similarity.build_corpus([similarity.parse_ref_spec(f"x={tmp_path}@HEAD:")], directory=corpus_cache)
+
+
+def test_target_files_skips_caches_and_keeps_python_only(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    (package / "__pycache__").mkdir(parents=True)
+    (package / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (package / "notes.md").write_text("text\n", encoding="utf-8")
+    (package / "__pycache__" / "a.cpython-313.pyc").write_bytes(b"\x00")
+    assert [path.name for path in similarity.target_files([package])] == ["a.py"]
+    assert similarity.target_files([package / "notes.md"]) == [package / "notes.md"]
+    with pytest.raises(similarity.ScanError, match="neither a file nor a directory"):
+        similarity.target_files([tmp_path / "absent"])
+
+
+def _cli_args(reference_repository: Path, tmp_path: Path, target: Path, *extra: str) -> list[str]:
+    return [
+        "--ref",
+        f"golden={reference_repository}@HEAD:reference_impl.py",
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        "--allowlist",
+        str(ALLOWLIST),
+        *extra,
+        str(target),
+    ]
+
+
+def test_main_flags_a_renamed_copy_and_exits_one(
+    reference_repository: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "renamed.py"
+    target.write_text(_golden("renamed_copy.py"), encoding="utf-8")
+    code = similarity.main(_cli_args(reference_repository, tmp_path, target, "--json", str(tmp_path / "report.json")))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FLAG" in out
+    assert "renamed.py" in out
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["tool"].startswith("similarity/")
+    assert report["thresholds"][similarity.EXACT] == 0.0
+    assert report["files"][0]["violated"] is True
+    assert report["files"][0]["passes"][similarity.SHAPE]["hits"] > 0
+    assert report["refs"][0]["label"] == "golden"
+    assert len(report["refs"][0]["resolved"]) == 40
+
+
+def test_main_report_only_exits_zero_and_shows_shapes(
+    reference_repository: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "renamed.py"
+    target.write_text(_golden("renamed_copy.py"), encoding="utf-8")
+    assert similarity.main(_cli_args(reference_repository, tmp_path, target, "--report-only", "--show-shapes")) == 0
+    out = capsys.readouterr().out
+    assert "fingerprint" in out, "--show-shapes prints the window a reviewer would allow-list"
+    assert "tokens" in out
+
+
+def test_main_without_reference_or_with_bad_input_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert similarity.main([str(tmp_path)]) == 2
+    assert "at least one reference" in capsys.readouterr().err
+    assert similarity.main(["--ref", "broken-spec", str(tmp_path)]) == 2
+    assert "bad --ref" in capsys.readouterr().err
+    assert (
+        similarity.main(["--ref", f"x={tmp_path}@HEAD:", "--allowlist", str(tmp_path / "gone.toml"), str(tmp_path)])
+        == 2
+    )
+    assert "cannot read allow-list" in capsys.readouterr().err
+
+
+def test_main_reports_a_file_that_is_too_short(
+    reference_repository: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "tiny.py"
+    target.write_text("X = 1\n", encoding="utf-8")
+    assert similarity.main(_cli_args(reference_repository, tmp_path, target, "--all-files")) == 0
+    assert "too short" in capsys.readouterr().out
+
+
+def test_main_reports_a_file_it_cannot_read(reference_repository: Path, tmp_path: Path) -> None:
+    directory = tmp_path / "not-a-file.py"
+    with pytest.raises(similarity.ScanError, match="cannot read"):
+        similarity.scan_file(directory, corpus=_corpus_from_text())
+
+
+def test_shape_report_skips_a_file_it_cannot_show(corpus_cache: Path) -> None:
+    corpus = _corpus_from_text()
+    entries = similarity.load_allowlist(ALLOWLIST)
+    result = similarity.FileResult(
+        path="gone.py",
+        passes=tuple(_scan(_golden("renamed_copy.py"), corpus, name, entries) for name in similarity.PASSES),
+    )
+    assert (
+        similarity.shape_report([Path("/nonexistent/gone.py")], result, corpus=corpus, entries=entries, root=None) == ""
+    )
+    assert similarity.hit_shapes(_golden("renamed_copy.py"), pass_name=similarity.SHAPE, corpus=corpus, entries=entries)

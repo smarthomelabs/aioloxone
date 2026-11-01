@@ -1,0 +1,28 @@
+# Contract gate list for WP-R
+
+WP-R §5.2 keeps every API change in this rewrite additive and gated, "as the A.2
+review did". This is the list for the next gate, collected by R.1: the §5.2 items,
+owner decision N3 from §7.1, and two items R.1 found while auditing. Each row is
+a **proposal** — the owner decides, an agent never applies a contract change.
+
+Anchors are `main` at the R.1 base. `contract.py` line numbers are the merged A.2
+session contract.
+
+| id | proposal | shape of the change | compatibility note |
+|---|---|---|---|
+| CG-1 | Callbacks accept a coroutine function as well as a plain one: `cb: Callable[[StateValue], None \| Awaitable[None]]`, awaited when it returns an awaitable | widen the four `subscribe*` parameters (`contract.py:496-512`) and the transport that invokes them | additive for every existing caller (a plain function still satisfies the wider type); strict mypy users get a new error only if they pass a callable returning something else than `None` or an awaitable. Fixes REVIEW-A.2 finding 3, "async by convention" |
+| CG-2 | `to_jsonable` rejects `set` and `frozenset` the way it rejects `bytes` | `contract.py:549` raises `LoxoneSerializationError` (or the contract's existing serialisation error) instead of emitting `list(obj)` | behaviour change only for payloads that were already non-deterministic: a set serialised in arbitrary order, so no consumer can depend on it. State it in the docstring and the CHANGELOG. Fixes REVIEW-A.2 finding 4 |
+| CG-3 | One redaction hook: personal fields are marked in the model and one function produces a shareable payload | new `src/aioloxone/redaction.py` with `PERSONAL_FIELDS` (`serial_nr`, `project_name`, `location`, user names — see `structure/model.py:142-144`), `redacted_payload(...)` and `to_jsonable(obj, *, redact=...)` defaulting to `None`; `structure/model.py:323` keeps its method | additive: today `to_jsonable` emits the typed serial and project fields (night report N4, REVIEW-A.8 finding 3). The default keeps the current output, so nothing breaks until a caller asks for a shareable payload — the A.15 recorder and the integration's `diagnostics.py` are the two consumers named in §5.2 |
+| CG-4 | N3: the corpus `{hash}` wildcard stays contract | keep `testing/corpus.py:347-350` as a schema-level rule (a secured-command entry's `wire` must address `jdev/sps/io/{uuid}` or use `{hash}`) and `server.py:141` as the matching placeholder, and cite `schema/corpus-v1.json` from `docs/spec/` | confirming, not changing. R.2 writes it as behaviour so a corpus author learns the rule from the spec and not from a validator message. The 9 shipped corpus entries already obey it (AUDIT.md, corpus claim) |
+| CG-5 | Restate the reference mentions in the merged A.2 files: `contract.py` (one reference `file:line` citation, four prose mentions), `errors.py` (three mentions), `tests/corpus/*/meta.json` (three mentions, one with a reference `file:line`), `tests/fixtures/controls/A.9.json`, `A.11.json` | comments and note text only; no signature, no field, no behaviour | **needs an explicit nod** because it edits files a gate already approved. R-D1 says Exposed counts as Ported, which read literally would rebuild `contract.py` — the audit says these are sentences, not code, and asks for the narrower ruling (AUDIT.md, "Clean inputs that are not clean yet"). Until the owner rules, R.3 leaves them alone and the gate reports them |
+| CG-6 | Record which live checks a spec rule depends on | not an API change: `docs/spec/` gains one line per rule naming its `LC-A.*` id, or `[I]` plus a named helper | protects the contract from the 41 unrun `LC-A.*` entries (§7.1): a rule resting on an unrun check is marked, so R.3 does not harden an assumption into the API |
+
+## What this list deliberately does not contain
+
+- Any renaming, any removed parameter, any changed default beyond CG-2.
+  Breaking changes are out of WP-R (§5.2).
+- The brightness `or`-chain fix (N7) and the other §5.1 defect fixes: they change
+  what the library *sends* for an explicit 0 %, which is behaviour the spec owns,
+  not the contract. They go through R.2/R.3 with a live check.
+- The `set_timer`/`automatic` naming (N6) — prompts follow the shipped names, and
+  that is R.5's work in the integration repository.

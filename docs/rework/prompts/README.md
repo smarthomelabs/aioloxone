@@ -18,10 +18,33 @@ Three repositories are involved:
 | **B** | `ha-loxone-miniserver`: the integration, domain `loxone_miniserver` | `~/github/ha-loxone-miniserver` | `main` |
 | **C** | migration, takeover and release; mostly in **B**, one WP in this fork (`alxzndr/PyLoxone`, `master`) | `~/github/PyLoxone` | `master` |
 
-The fork is the **source** for porting. All fork paths in the prompts are
-relative to `/Users/alexandergeeraerts/github/PyLoxone` at commit
-`d266d8e` (release 1.1.1); line numbers are against that commit. Agents
-read the fork; they never change it, except WP-C.8 (the bridge release).
+Since **WP-R R.1** the fork is no longer an input for implementation runs.
+The spec team (WP-R R.2) reads it and writes behaviour into `docs/spec/`;
+implementation runs (R.3, and every A/B prompt amended by R.1) read
+`docs/spec/` plus the clean inputs of WP-R §3 and must not open the reference
+checkout, `legacy/` or an installed `pyloxone*` package. Fork paths left in an
+unamended prompt are spec-team provenance only. Nobody writes to the reference
+checkout, except WP-C.8 (the bridge release).
+
+This is mechanically checkable: in every amended A prompt the section
+`#### Reference implementation map (spec team only)` separates the run's own
+inputs (above) from the spec-team map (below), so
+
+```bash
+for f in docs/rework/prompts/WP-A.{4,5,6,7,10,11,12,13,14,15,16}-*.md; do
+  sed '/^#### Reference implementation map/,$d' "$f" |
+    grep -n 'PyLoxone' | sed "s|^|$f:|"
+done
+```
+
+prints nothing: none of the amended prompts' run-visible text names a
+reference-checkout path. (`~/github/wt/aioloxone-*` worktree paths in the setup
+blocks are this repository's own branches, not the reference checkout.)
+
+Dependencies amended by R.1: **A.6 also depends on R.2** — it needs the merged
+`docs/spec/protocol.md` and `docs/spec/auth.md` (and `docs/spec/transport.md`
+for its own layer) before an implementation run may start, because its
+"Port from" section is gone. The same holds for A.7, A.13–A.16 and A.4/A.5.
 
 ---
 

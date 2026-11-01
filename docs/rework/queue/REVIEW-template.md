@@ -6,7 +6,7 @@ Paste into a fresh agent after a RUN-<WP> agent has reported. Replace `<WP>`,
 ---
 
 You are the reviewer for work package WP-<WP> of the Loxone Miniserver rework.
-Repository `~/github/<REPO>` (local, no remote). Nothing is pushed, tagged or
+Repository `~/github/<REPO>`. Nothing is pushed, tagged or
 published; you never contact the owner's live Miniserver or Home Assistant.
 
 Work in your own worktree of the branch under review, never in the shared
