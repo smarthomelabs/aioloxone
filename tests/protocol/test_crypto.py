@@ -11,6 +11,7 @@ that worked on hardware. All key material is synthetic.
 from __future__ import annotations
 
 import base64
+import json
 import random
 import urllib.parse
 from datetime import UTC, datetime, timedelta
@@ -32,6 +33,7 @@ from aioloxone.protocol.crypto import (
     hmac_hex,
     load_miniserver_public_key,
     rsa_encrypt_session_key,
+    strip_reply_padding,
     strip_salt_prefix,
     user_password_hash,
 )
@@ -56,6 +58,22 @@ FORK_CIPHER_B64 = (
     "3suPTsIkB5prabJlx3lz57eEB096/IsTyxPcuhX2Qk0="
 )
 GETJWT_CMD = "jdev/sys/getjwt/hashvalue/adminuser/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone"
+
+# Reply-side oracle (REVIEW-A.4 finding 1): a *reply* body as the fork's
+# _decrypt expects to find it on the wire — text + NUL terminator under
+# PKCS#7 padding — encrypted once in PyLoxone/.venv with pycryptodome
+# ``Padding.pad`` + AES-CBC (fork connection.py:749-765 [X]). Synthetic
+# SESSION key/IV and the fake key/salt literals above; not secrets.
+REPLY_JSON = (
+    '{"LlType":"Web","Title":"jdev/sys/getkey2/admin",'
+    '"Value":{"key":"00112233445566778899aabbccddeeff","salt":"0011223344556677","hashAlg":"SHA256"}}'
+)
+FORK_PKCS7_REPLY_B64 = (
+    "1S5LkjNh9cUt9AZ+557IM+2/ehCNFuMhZvvwM/QfHR2wxwPgYyWPagSwzhxGpBIcdALwM1cRvCNG"
+    "CIEw/2hFdcIousmqGeAD99fBc1gkxXUIGKb8tk6EIwNHA1NK0Jt2QpyL97vwIYtLsEcH2QdQPPQf"
+    "7/u5ZchVGKjqp4LsZM26DiBLJk2mMxjS9UotWL+BmN39BrXL1NlBupV4HgSMu+xewwYkLJDFli3U"
+    "nQNEXj0y0zy6an2pMgOEyAs0KlsR"
+)
 
 
 # --- hashing -----------------------------------------------------------------
@@ -260,6 +278,41 @@ def test_decrypt_control_accepts_bare_base64_and_prefixes() -> None:
     assert decrypt_control(SESSION, f"jdev/sys/enc/{cipher}").startswith("salt/")  # replies are not percent-encoded [O]
     assert decrypt_control(SESSION, f"dev/sys/enc/{cipher}").startswith("salt/")
     assert decrypt_control(SESSION, cipher).startswith("salt/")
+
+
+def test_decrypt_control_decodes_a_pkcs7_padded_fork_reply() -> None:
+    """KAT (REVIEW-A.4 finding 1): a PKCS#7+NUL reply decodes down to ``json.loads``.
+
+    ``FORK_PKCS7_REPLY_B64`` is the fork-venv ciphertext of
+    ``salt/{ENVELOPE_SALT}/`` + reply JSON + NUL under pycryptodome
+    ``Padding.pad`` (the wire shape the fork's ``_decrypt`` unpads,
+    ``connection.py:763`` [X]). Before ``strip_reply_padding`` the tail
+    survived and ``json.loads`` raised ``Extra data``.
+    """
+    plain = decrypt_control(SESSION, f"jdev/sys/enc/{FORK_PKCS7_REPLY_B64}")
+    assert plain == f"salt/{ENVELOPE_SALT.hex}/{REPLY_JSON}"
+    payload = json.loads(plain.removeprefix(f"salt/{ENVELOPE_SALT.hex}/"))
+    assert payload["Value"]["hashAlg"] == "SHA256"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"keepalive\x00\x00\x00", b"keepalive"),  # zero padding + terminator [D p. 26]
+        (b"keepalive\x00", b"keepalive"),  # bare NUL terminator
+        (b"keepalive" + b"\x0b" * 11, b"keepalive"),  # pure PKCS#7 [X fork :763]
+        (b"keepalive\x00" + b"\x0a" * 10, b"keepalive"),  # NUL under PKCS#7 — the observed shape
+        (b'{"ok":true}' + b"\x09" * 9, b'{"ok":true}'),  # a JSON final byte is never padding
+        (b"ab\x02", b"ab\x02"),  # one 0x02 without matching neighbours stays
+        (b"plain", b"plain"),
+        (b"", b""),
+        (b"\x00" * 16, b""),
+        (b"\x10" * 16, b""),  # full PKCS#7 block
+    ],
+)
+def test_strip_reply_padding_accepts_both_padding_shapes(raw: bytes, expected: bytes) -> None:
+    """One decrypt-side acceptance point for NUL, PKCS#7 and both stacked [R]."""
+    assert strip_reply_padding(raw) == expected
 
 
 def test_decrypt_control_rejects_corrupt_bodies() -> None:

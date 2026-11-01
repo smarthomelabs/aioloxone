@@ -17,7 +17,9 @@ packages (A.3–A.7).
 
 - The crypto, command builders and the auth/token state machine
   (`aioloxone.protocol.crypto`, `.commands`, `.auth`, `.const`): AES-256
-  command encryption with zero padding and the rotating salt, RSA
+  command encryption with zero padding and the rotating salt (reply
+  decryption also accepts the PKCS#7 padding the fork's captures show
+  on the wire), RSA
   session-key exchange, the documented credential and token hashes
   (SHA1/SHA256 per challenge), every text command as a typed builder,
   and `AuthMachine` — a sans-I/O state machine that logs in with a

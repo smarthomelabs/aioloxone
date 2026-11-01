@@ -48,6 +48,7 @@ __all__ = [
     "hmac_hex",
     "load_miniserver_public_key",
     "rsa_encrypt_session_key",
+    "strip_reply_padding",
     "strip_salt_prefix",
     "user_password_hash",
 ]
@@ -152,6 +153,35 @@ def rsa_encrypt_session_key(public_key: RSAPublicKey, session: SessionKey) -> st
     return base64.b64encode(cipher_text).decode("ascii")
 
 
+def strip_reply_padding(data: bytes) -> bytes:
+    r"""Remove the padding bytes a Miniserver *reply* carries. [R].
+
+    The single acceptance point for reply padding (the encrypt side
+    stays zero-padded in :meth:`SessionKey.aes_encrypt` — [D p. 26
+    "ZeroBytePadding"] + lxcomm ``CryptoAdapter.js`` ZeroPadding [X]).
+    Two reply shapes are known: zero/NUL padding, and PKCS#7 over a
+    NUL-terminated text — the fork runs pycryptodome ``Padding.unpad``
+    then ``rstrip(b"\x00")`` on every reply and works in production
+    (``connection.py:749-765``, unpad at ``:763``) [X]. This helper
+    therefore strips trailing NULs, then — if the remainder ends in a
+    valid PKCS#7 block (1 ≤ N ≤ 16 and N trailing copies of byte N) —
+    that block and any NULs beneath it.
+
+    The residual ambiguity is accepted [R]: content that genuinely ends
+    in N copies of byte N is indistinguishable from padding, but LL
+    reply bodies end in ``}``, a quote or a digit (all ``> 0x10``), so
+    no real reply is affected. Whether firmware 17 really answers
+    PKCS#7-padded is unobserved by this library — LC-A.4-1.
+    """
+    stripped = data.rstrip(b"\x00")
+    if not stripped:
+        return stripped
+    count = stripped[-1]
+    if 1 <= count <= _BLOCK_SIZE and stripped.endswith(bytes((count,)) * count):
+        stripped = stripped[:-count].rstrip(b"\x00")
+    return stripped
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SessionKey:
     """The AES-256 session key and CBC IV established once per socket. [D].
@@ -202,14 +232,15 @@ class SessionKey:
         return encryptor.update(data + b"\x00" * pad) + encryptor.finalize()
 
     def aes_decrypt(self, data: bytes) -> bytes:
-        r"""AES-256-CBC decrypt and strip zero padding/terminator. [D/O].
+        r"""AES-256-CBC decrypt, then :func:`strip_reply_padding`. [D/R].
 
-        Replies are not percent-encoded and zero-padded/terminated the
-        same way, so trailing ``\\x00`` bytes carry no information
-        (fork ``_decrypt``, ``connection.py:749-765``).
+        Replies arrive zero-padded or PKCS#7-padded and NUL-terminated,
+        so trailing bytes carry no information (fork ``_decrypt``,
+        ``connection.py:749-765``); both shapes are accepted by the one
+        named helper, and it is applied on decrypt only.
         """
         decryptor = Cipher(algorithms.AES(self.key), modes.CBC(self.iv)).decryptor()
-        return (decryptor.update(data) + decryptor.finalize()).rstrip(b"\x00")
+        return strip_reply_padding(decryptor.update(data) + decryptor.finalize())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -267,8 +298,9 @@ def encrypt_command(
 ) -> str:
     r"""Wrap ``cmd`` as ``jdev/sys/enc/…`` (or ``fenc``) with the salt envelope. [D].
 
-    Plaintext is ``"salt/{salt}/{cmd}\\0"`` or, when ``rotate_to`` is
-    given, ``"nextSalt/{old}/{new}/{cmd}\\0"`` (v16.0 p. 26-27; fork
+    Plaintext is ``"salt/{salt}/{cmd}\\x00"`` (v16.0 p. 26 step 4) or,
+    when ``rotate_to`` is given,
+    ``"nextSalt/{old}/{new}/{cmd}\\x00"`` (v16.0 p. 9; fork
     ``connection.py:728-735``). The cipher is base64, then URI-component
     encoded exactly like the fork (``quote`` default — ``=`` is escaped,
     ``+`` and ``/`` pass through; that is what fw 17 accepts [O]).
