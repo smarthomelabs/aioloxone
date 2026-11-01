@@ -32,5 +32,15 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~05:10 | A.3 | RUN-A.3 reported: 6 commits `a779368..db45b06` off `0503fb6`, 314 tests, gates green; contract-review follow-ups 1+2 delivered (sample decode test, loader/schema pin). Findings: estimated-flag bit 0 [D v16] vs fork bit 7 (LC-A.3-1), weather entry 68 B (R4 prose miscount), body-overrun raise deviates from fork | ready for review |
 | ~05:15 | A.3 | run worktree removed; shared checkout found detached at old main (a subagent switched it) — restored to `wp/A.2-day-wip`; REVIEW-A.3 dispatched (`.wt/review-A.3`, merge via `.wt/main`, 6 focus items incl. sans-I/O grep and synthetic-meta check) | running |
 
-Current wave: 3 in flight (A.9, A.10 runs; A.3 review). A.4, A.11, A.12
-need A.3 merged. Next owner gate: after A.5 (fake Miniserver).
+| ~06:30 | – | owner commit `da59e10` on main (D3 organisation smarthomelabs) | noted |
+| ~07:20 | A.10 | RUN-A.10 reported: 6 commits, tip `7bf6efc`, 515 tests green, 8 non-vacuity proofs incl. a real intercom wire-type bug fix | ready for review |
+| ~07:25 | A.9 | RUN-A.9 reported: 6 commits, tip `e948960` off `b919145` (pre-A.3, A.9 needs only A.8 — verified), 557 tests green | ready for review |
+| ~07:35 | A.9, A.10 | parallel reviewers dispatched with merge-race rules (identical lazy-registry patch in both branches) | running |
+| ~08:40 | A.9 | REVIEW-A.9: **MERGED** — `9aa7eb6`, review `9d89ead`; post-merge main: 704 passed; 7 non-blocking findings (doc overstatements, dead constant) | merged |
+| ~08:50 | A.10 | REVIEW-A.10: **NOT MERGED** — 2 PROBLEM evidence errors (CHANGELOG "live-verified" for gated gate-stop; Gate position command documented as `moveToPosition` with wrong [D] citation, real word `manualPosition`) + 8 minor; review committed on branch as `21b5336`; code/tests verified merge-ready | request changes |
+| ~08:55 | A.10 | re-run #2 dispatched on the same branch with the findings appended ("Findings from the previous review, fix these") | running |
+| ~09:00 | A.4 | RUN-A.4 reported: 9 commits, tip `7d315c6`, 534 tests, D7 implemented, REVIEW-A.3 carry-over done; REVIEW-A.4 dispatched | running |
+
+Current wave: 3 — merged: A.3, A.8, A.9; in flight: A.4 review, A.10
+re-run, A.11/A.12 runs. Wave 4 (A.5) needs A.3+A.4 merged; next owner gate
+is after A.5 (fake Miniserver passes key exchange and replay).
