@@ -198,14 +198,27 @@ snake_case. Corpus expected-events use the same shapes (`docs/corpus.md`).
 - The integration pins `aioloxone==x.y.z` exactly; a Go daemon pins a
   `CONTRACT_VERSION`.
 
-## Open questions for the owner (A.2 review gate)
+## Decisions from the owner's contract review (2026-11-01)
 
-1. `secured_details(uuid)` — keep in the contract, or let A.10 expose it
-   as a helper over `command`? Intercom camera work (B.22) wants it.
-2. Token permission (D7): permission 2 (web, hours) as today, or 4 (app,
-   weeks) with a kill on entry removal? Affects what `AuthRequired`
-   reasons a live session ever sees.
-3. There is deliberately **no** `send_raw(uuid, command)` in v1: the
-   api-contract skill mentioned one, but "send any string" contradicts
-   the verified-command discipline. The CLI (A.15) and services (B.28)
-   may want an explicitly marked unverified escape hatch.
+The three open questions of A.2 are decided; the gate "contract reviewed by
+the owner" is passed (see `docs/rework/reports/GATE-contract-review.md`).
+
+1. **`secured_details(uuid)` stays in the contract** as a fourth operation:
+   `async secured_details(uuid: str) -> Mapping[str, object]`, a read of the
+   control's `securedDetails` [D]. Its result is never logged, serialised by
+   `to_jsonable`, or cached beyond the session. A.6/A.7 add it to
+   `MiniserverSession` and the schema (additive, MINOR); B.22 consumes it.
+2. **Token permission is 4 (app, weeks)** (D7): the token is persisted via
+   `TokenChanged`, kept across reloads, and killed only on entry removal.
+   A.4 requests it, A.7 refreshes it.
+3. **No `send_raw` in v1.** `Command(uuid, action)` is the only write path;
+   the CLI (A.15) and the legacy service shim (C.6) send an arbitrary action
+   word through `Command` with `verify=None`, and the result is honestly
+   `verified=None`.
+
+Follow-ups passed to dependents, not contract changes: A.6/A.7 widen the
+callback annotations to `Callable[[X], None | Awaitable[None]]`
+(REVIEW-A.2 finding 3); `to_jsonable` rejects `set`/`frozenset` like
+`bytes` (finding 4); A.3 adds the decoder test over
+`tests/corpus/sample-minimal` (finding 1); the corpus loader's expected-type
+list is pinned to the schema enum (finding 2).

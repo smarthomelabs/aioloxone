@@ -409,7 +409,7 @@ them by their in-repo paths: `AGENTS.md`, `CLAUDE.md`,
 | D4 | Two repositories vs monorepo | two | A.1, B.1 |
 | D5 | Python floor: library 3.13 (ruff py313), integration 3.14 | as stated | A.1 |
 | D6 | Runtime dependencies of `aioloxone`: `aiohttp` + `cryptography` only (drop `websockets`, `pycryptodome`) | yes | A.1, A.4 |
-| D7 | JWT permission: 2 (web, hours) as today, or 4 (app, weeks) with kill on removal | 2 for 1.0, revisit with LC data | A.4, A.7 |
+| D7 | JWT permission: 2 (web, hours) as today, or 4 (app, weeks) with kill on removal | **Decided 2026-11-01: 4 (app)**, token killed on entry removal, kept across reloads; persistence via `TokenChanged` | A.4, A.7 |
 | D8 | Legacy auto-groups `group.loxone_*`: drop and list them in `takeover_review` | drop | C.5 |
 | D9 | Integration versioning | SemVer, tag = manifest version | B.1, C.10 |
 | D10 | Brand icon: original artwork (no Loxone green, no HA logo) | owner supplies or approves | B.1 |
@@ -421,7 +421,7 @@ them by their in-repo paths: `AGENTS.md`, `CLAUDE.md`,
 | D16 | Unique ids | verbatim fork formats (R8 §3), no serial prefix | B.5 |
 | D17 | Value-picker storage | config subentries per link | B.27 |
 | D18 | Selective import default | import everything; preview offers exclusion | B.26 |
-| D19 | May the loxstudio captures (real frames from the house, private repo) be converted by the A.15 anonymiser into the public corpus? | only after the owner reviews the anonymised diff | A.2, A.15 |
+| D19 | May the loxstudio captures (real frames from the house, private repo) be converted by the A.15 anonymiser into the public corpus? | **Decided 2026-11-01: yes**; the owner reviews the anonymised diff once per batch, `meta.redaction` names the anonymiser version | A.2, A.15 |
 | D20 | `appropriate-polling`: B.29 polls `/jdev/sys/info` every 15 min for health sensors, so the rule becomes `done` with a comment instead of R2's `exempt` | accept | B.2, B.29 |
 
 ---
