@@ -48,6 +48,8 @@ clean-room rewrite (WP-R) is through R.2. Previous log:
 | ~00:45 | R.1 | re-run #2 dispatched (same session, `.wt/R.1`, findings appended verbatim; expects delta-only fixes + full battery) | running |
 | ~01:20 | R.1 | re-run reported: one docs commit `824419b` on top of 13 (delta = exactly the 4 expected docs files); A.7 incident bullet moved to the spec-team map, A.16 repointed to the in-repo proposal, report counts restated, suggestion 4 taken (grep-able sweep in prompts README); battery green (1774 tests, 16/16 hooks) | delta verified by orchestrator; re-review dispatched |
 | ~01:25 | R.1 | REVIEW-R.1 second pass dispatched (`.wt/review-R.1b`, merge via `.wt/main`): delta-only per the first review's path-to-merge — verdicts on findings 1–3, the sweep grep, four-file delta, battery, merge | running |
+| ~02:10 | R.1 | REVIEW-R.1 second pass: **MERGED** — `5909b56`, review appended `2bbd480`; findings 1–3 verified at current text (in-repo §3.1 content opened, counts reproduced 22/55/24, sweep grep reproduced non-vacuously); post-merge main 1774 passed, `run_gate.sh` exit 0 report-only; one non-blocking nit (report's "24" could name its scope) | merged |
+| ~02:15 | R.2 | R.1 runner worktree removed; `queue/RUN-R.2a/b/c.md` written and committed (`a3fff9c`); spec team dispatched: R.2a protocol+auth (`.wt/R.2a`), R.2b structure (`.wt/R.2b`), R.2c controls (`.wt/R.2c`) — parallel, file-disjoint, each briefed on prose+JSON-only writes, no old-project identifiers (gate: `citations.py docs/spec`), non-code source per rule, vectors via openssl/hashlib only | running |
 
 Current phase: R.1 run in flight. Next: REVIEW-R.1 (extra checks: no `src/`
 change, no protected-file edits, calibration within a few points, golden-pair
