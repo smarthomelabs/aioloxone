@@ -41,12 +41,15 @@ New modules (all under `src/aioloxone/protocol/`, sans-I/O per rule 4,
   `load_miniserver_public_key` (SPKI between `CERTIFICATE` markers,
   rejects non-SPKI [O R4 §2.4]); `rsa_encrypt_session_key` (PKCS#1
   v1.5 [D p. 27]); `SessionKey`/`Salt` with `needs_rotation`;
-  `encrypt_command`/`decrypt_control` — AES-256-CBC, `{iv_hex}:{cipher}`
-  framing, control-field salt `{salt}::{cmd}` [D p. 26]; **zero
-  padding** on encrypt [D p. 26 + X lxcomm `CryptoAdapter.js`
-  ZeroPadding], decrypt also accepts PKCS7 because the fork's captures
-  use it and the Miniserver terminates at the first NUL byte [R]. All
-  secret-holding types define redacting `__repr__`.
+  `encrypt_command`/`decrypt_control` — AES-256-CBC on the
+  `jdev/sys/enc/{urlenc(b64(cipher))}` wire form, salt envelope
+  `salt/{salt}/{cmd}` in the plaintext [D p. 26 step 4, p. 9]; **zero
+  padding** on encrypt [D p. 26 "ZeroBytePadding" + X lxcomm
+  `CryptoAdapter.js` ZeroPadding], and one named decrypt-side
+  acceptance point `strip_reply_padding` for the NUL and PKCS#7 reply
+  shapes [R] — added in the re-run after REVIEW-A.4, see §8. All
+  secret-holding types define redacting `__repr__` (including the
+  user name in `AuthMachine`, per rule 2).
 - **`commands.py`** — every builder in the v16.0 **path forms**
   (verified against the v16.0 PDF text, not the fork): `getkey2` p. 29,
   `getjwt/{hash}/{user}/{perm}/{uuid}/{info}` p. 30, `authwithtoken`
@@ -97,9 +100,11 @@ Tests: 100 new assertions across `test_crypto.py`, `test_commands.py`,
   points this package implements (hash formulas, encryption
   requirements, token commands); where they differ in emphasis (477)
   the tag follows the source actually seen.
-- Padding is zeros [D p. 26, X lxcomm]; the fork's PKCS7 worked only
-  because the Miniserver stops reading at the first NUL byte [R] —
-  kept decrypt-compatible.
+- Padding is zeros [D p. 26 "ZeroBytePadding", X lxcomm]; the fork's
+  PKCS7 worked because the Miniserver stops reading at the first NUL
+  byte [X], and its decoder unpads PKCS7 *then* strips NUL on replies
+  (`connection.py:749-765` [X]) — replies therefore arrive
+  PKCS7-over-NUL, and `strip_reply_padding` accepts both shapes (§8).
 - The challenge `hashAlg` applies to the whole exchange [O, fork
   `connection.py:2197`]; the machine stores it per login.
 - `authwithtoken` may answer as a bare JSON string instead of an LL
@@ -214,7 +219,74 @@ before the final green run.
   F#12 decides; `commands.killtoken` is the single call site.
 - REVIEW-A.3 cosmetic carry-over done as specified (two locations;
   WP-A.3's own report left as history).
-- Zero padding chosen over the fork's PKCS7 with a decrypt fallback —
-  the one place where behaviour could differ on old firmwares; if
-  LC-A.4-1/LC-A.4-2 ever show a Gen 1 rejecting zero-padded commands,
-  the switch is one constant in `crypto.py`.
+- Zero padding chosen over the fork's PKCS7 — the one place where
+  behaviour could differ on old firmwares; if LC-A.4-1/LC-A.4-2 ever
+  show a Gen 1 rejecting zero-padded commands, the switch points are
+  exactly two named functions and nothing else: `SessionKey.aes_encrypt`
+  (outgoing zero padding) and `strip_reply_padding` (reply acceptance)
+  — stated in the LC-A.4-1 Fail branch (post-REVIEW-A.4; the earlier
+  "one constant" wording did not match the code).
+
+## 8. Re-run after REVIEW-A.4
+
+`docs/rework/reports/REVIEW-A.4.md` returned **NOT MERGED** (findings
+1-3 contradicted-by-code claims, 4-7 small). Fixed on top of the nine
+reviewed commits — none rewritten; the fix commits are
+
+```
+protocol: accept PKCS#7-padded replies via one named helper
+protocol: redact the user name in the auth machine repr
+docs: correct the auth reference and LC-A.4-1 against REVIEW-A.4
+docs(rework): record the WP-A.4 re-run after REVIEW-A.4
+```
+
+| # | Fix | Where |
+|---|---|---|
+| 1 | Implemented the claimed fallback: one named, `[R]`-tagged helper `strip_reply_padding` (rstrip NUL → strip valid PKCS#7 block 1 ≤ N ≤ 16 → rstrip NUL again), applied on **decrypt only** (`aes_decrypt`, hence `decrypt_control`); encrypt stays zero-pad. Pinned by a fork-venv KAT (`FORK_PKCS7_REPLY_B64`) plus a ten-case helper table | `crypto.py`, `tests/protocol/test_crypto.py` |
+| 2 | Wire form restated to `jdev/sys/enc/{urlenc(b64(cipher))}` with no per-message IV; `{hexkey}:{hexiv}` restored as the RSA keyexchange payload; the invented "fork `aes.py`" citation dropped | `docs/protocol/auth.md` |
+| 3 | Control/plaintext form restated to `salt/{salt}/{cmd}` — now verified against the v16.0 PDF text itself, so [D p. 26] stands; `nextSalt` citation corrected to p. 9 where the PDF actually shows it | `auth.md`, `crypto.py` docstring |
+| 4 | Chose **redact** over docstring-amend: `AuthMachine.__repr__` shows `user='***'` (rule 2 lists user names; A.6 debug-logs the repr); test now pins the user name's absence | `auth.py`, `test_auth.py` |
+| 5 | §7 above now names the two real switch points instead of a nonexistent constant | this report |
+| 6 | `refreshtoken_legacy` docstring tense fixed: the fork's *current* `const.py:75` has the slash and documents the historical gluing | `commands.py` |
+| 7 | LC-A.4-1 Fail branch names the padding acceptance and the two switch functions | `LIVE-CHECKS.md` |
+
+### Evidence tags chosen, and why
+
+- Reply-padding acceptance is **[R]**: the *decision* to accept both
+  shapes is our reverse-engineered merge; the observation behind it —
+  the fork unpads PKCS#7 then strips NUL on every reply in production
+  (`connection.py:749-765`, unpad at `:763`) — is quoted as **[X]**.
+  Whether fw 17 really replies PKCS#7-padded stays unobserved by *our*
+  client, so it is **[X], never [O]**, and rides LC-A.4-1's Fail
+  branch. Encrypt-side zero padding remains **[D p. 26]** — verified
+  in the v16.0 PDF itself ("ZeroBytePadding" bullet, printed p. 26).
+- Finding 2/3 citations were re-verified against
+  `CommunicatingWithMiniserver-v16.pdf` (owner cache, read-only): salt
+  envelope "Prepend the salt to the actual message
+  `salt/{salt}/{cmd}`" [D p. 26 step 4], `enc`/`fenc` forms
+  [D p. 26-27, both transports], keyexchange payload `"{key}:{iv}"`
+  [D p. 9 step 6a, p. 27 step 10a], `nextSalt` [D p. 9].
+
+### Non-vacuity (finding 1)
+
+Reverting the one call in `aes_decrypt` (back to
+`.rstrip(b"\x00")`) and running `uv run pytest tests/protocol -q
+--no-cov` fails
+`tests/protocol/test_crypto.py::test_decrypt_control_decodes_a_pkcs7_padded_fork_reply`
+(1 failed, 225 passed); file restored, suite green again. The KAT
+vector `FORK_PKCS7_REPLY_B64` was generated **once** in
+`PyLoxone/.venv` (read-only) with the fork's own pycryptodome
+`Padding.pad` + AES-CBC over `salt/{ENVELOPE_SALT}/{REPLY_JSON}` +
+NUL, using the test file's synthetic SESSION key/IV and fake key/salt
+literals — no real secret, and the generation is stated in the test.
+
+### Verification (re-run, all in `.wt/A.4`)
+
+| Command | Result |
+|---|---|
+| `uv run ruff check .` | All checks passed! |
+| `uv run ruff format --check .` | 66 files already formatted |
+| `uv run mypy` | Success: no issues found in 66 source files |
+| `uv run pytest` | **545 passed** (11 new), per-module coverage gate active |
+| `uv run python scripts/check_coverage.py` | OK — all 38 modules above 95 % (`crypto.py` 100 %) |
+| `uv run prek run --all-files` | All hooks Passed (incl. gitleaks, protected files, fast tests); the known `scripts/__pycache__` worktree artifact restored, not committed |
