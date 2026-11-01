@@ -26,3 +26,17 @@ session contract.
   not the contract. They go through R.2/R.3 with a live check.
 - The `set_timer`/`automatic` naming (N6) — prompts follow the shipped names, and
   that is R.5's work in the integration repository.
+
+## Owner decisions (2026-11-01)
+
+The owner accepted the list with the following rulings. Agents implement them
+in R.3; nobody applies a contract change outside an R.3 lane.
+
+| id | ruling | implemented by |
+|---|---|---|
+| CG-1 | **Accepted.** A callback may return an awaitable; the transport awaits it. An exception raised by a callback (sync or async) is logged by the transport and never ends the session or stops delivery to other subscribers. | R.3 lane `contract` (types), A.6/A.7 (invocation) |
+| CG-2 | **Accepted.** `set`/`frozenset` raise the contract's serialisation error; docstring and CHANGELOG say so. | R.3 lane `contract` |
+| CG-3 | **Accepted, one change:** `redact=` defaults to off for general callers, but the two named consumers must always redact — the A.15 recorder (library) and the integration's `diagnostics.py` (B.29). Their package prompts carry it as a rule with a test that fails when a personal field leaks. | R.3 lane `contract`; A.15, B.29 prompts |
+| CG-4 | **Accepted** (confirming): the `{hash}` wildcard is contract; `docs/spec/` states it as behaviour. | R.2d (spec text), R.3 lane `testing` (keeps it) |
+| CG-5 | **Middle route.** `errors.py`, `tests/corpus/*/meta.json` and the fixtures `A.9.json`/`A.11.json`: restate only the sentences that mention the reference implementation (interface and data, no rebuild). `contract.py`: every public signature, dataclass field and name stays; its **implementation** (`to_jsonable`, helpers, validation) is rebuilt by a clean-room R.3 agent, together with CG-1–CG-3, which change that code anyway. | R.3 lane `contract` |
+| CG-6 | **Accepted.** Every spec rule that rests on an unrun live check names the check id, or is `[I]` with a named helper. | R.2d (all specs) |

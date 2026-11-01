@@ -28,3 +28,6 @@ coverage.json
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+
+# WP-R R.3: interface stubs captured before a lane removes derived code (scratch)
+.r3-stubs/

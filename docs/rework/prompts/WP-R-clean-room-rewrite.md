@@ -424,6 +424,29 @@ that way after its prompt told it to push `main`. Fix in both repositories
   orchestrator prompts say so. Recommendation: allow the exact
   fast-forward push of `main`, deny everything else.
 
+### 7.3 Owner gate after R.2 (decided 2026-11-01)
+
+- **Contract-gate list accepted** with the rulings recorded in
+  `docs/provenance/contract-gate.md` § "Owner decisions": CG-1/2/4/6 as
+  proposed; CG-3 with mandatory redaction for the A.15 recorder and the
+  integration's diagnostics; CG-5 middle route — restate the mentions in
+  `errors.py`, corpus `meta.json` and the two fixtures, rebuild the
+  *implementation* of `contract.py` with every public signature kept.
+- **lxcommunicator is MIT** (`Loxone/lxcommunicator`, checked on GitHub
+  2026-11-01): reading it as [X] stays allowed; transcribing it would need
+  an MIT notice, so the rule "read, cite, never transcribe" stands.
+- **Evidence tags:** `[policy]` and `[S]` fold into `[P]` (this library's
+  own decision) in R.6; until then all three are accepted.
+- **Order from here:** R.2d (transport spec, testing-kit spec, CG-6
+  annotations, the remaining reference maps moved out of the A.6+ prompts)
+  → owner applies patch 02b and starts the orchestrator with
+  `CLEAN_ROOM=1` → R.3 lanes (`queue/RUN-R.3.md`) → the A.5 owner gate is
+  **open** for A.6 once R.3 lanes `protocol`, `auth` and `testing` are
+  merged; A.6 onwards run in the same clean-room session.
+- The drift list from the R.2 night (the `docs/protocol/auth.md` key-exchange
+  claim, the N7 `plan_turn_on` pin, the Meter word exemption) is fixed by the
+  R.3 lane that owns the layer.
+
 ## 8. Verification (whole WP)
 
 ```
