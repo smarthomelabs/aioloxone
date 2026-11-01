@@ -26,5 +26,8 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~02:50 | A.8 | same session corrected: report committed (`853336a`), hashes fixed vs reflog; orchestrator re-verified 4-commit branch, empty trailer grep, clean status | ready for review |
 | ~02:55 | A.8 | REVIEW-A.8 dispatched (fixer agent, `.wt/review-A.8`; merge fallback `.wt/main`) with 5 focus items (controls/ stubs scope, additive Structure.index/firmware_version, jsonable duality, structure.md move, fixture fiction) | running |
 
-Current wave: 2. Queue stands at: A.3 + A.8 runs in progress; wave 3
-(A.4, A.9–A.12) needs them merged; next owner gate after A.5.
+| ~03:40 | A.8 | REVIEW-A.8: **MERGED** — merge commit `695cb56`, review file `afad568`. All gates re-run green (291 tests), non-vacuity proof 4 reproduced, fixture secret scan clean. 4 non-blocking findings; runner's claimed `firmware_version(raw, major_version=…)` extension does not actually exist (report artifact); jsonable duality confirmed and passed to A.15/A.16 | merged |
+| ~03:45 | A.9, A.10 | dependents of A.8 with no gate in between → RUN-A.9 (`.wt/A.9`, `wp/A.9-controls-lighting-inputs`) and RUN-A.10 (`.wt/A.10`, `wp/A.10-controls-shading-security`) dispatched in parallel; both briefed on disjoint area modules and truthful-hash rule | running |
+
+Current wave: 3 in flight (A.9, A.10) while A.3 (wave 2) still runs. A.4,
+A.11, A.12 need A.3 merged. Next owner gate: after A.5 (fake Miniserver).
