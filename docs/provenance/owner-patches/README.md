@@ -19,6 +19,11 @@ git apply docs/provenance/owner-patches/<name>.patch           # apply
 | `03-agents-rule-4-no-logging.patch` | rule 4 reworded for night-report N5: `protocol/` returns diagnostics, the transport logs | now, then run `scripts/sync-agent-files.py` | yes |
 | `04-prek-ci-provenance-job.patch` | the provenance gate as a prek hook and a CI job, both report-only | now | yes; R.4 flips it to blocking |
 
+The repository's `trailing-whitespace` hook strips the single leading space of
+blank context lines, so the committed patches are the stripped form. `git apply`
+accepts it: all five were checked with `git apply --check` after the strip, and
+pass.
+
 `01` and `02a` touch the same file, so apply them in that order (both were
 checked together). `02b` is the heavy variant of `02a`: use `02a` unless R.3 runs
 in a repository where the environment variable can be trusted to be set. Its

@@ -26,7 +26,7 @@ them against the installed guard and prints PASS/FAIL per case.
 @@ -19,8 +19,20 @@
      fi
  }
- 
+
 -deny_if '(^|[;&|[:space:]])git[[:space:]]+push([[:space:]]|$)' \
 +# Push (WP-R 7.2). Match `git` however it is spelled or reached: after a path
 +# separator, behind `command ` or `env `, behind a backslash, anywhere in the

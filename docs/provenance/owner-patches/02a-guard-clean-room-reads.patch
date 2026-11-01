@@ -22,7 +22,7 @@ and an edit, and that everything is inert without the switch.
 @@ -38,6 +38,25 @@
  deny_if '(twine|flit)[[:space:]]+upload|(uv|poetry|hatch|pdm)[[:space:]]+publish' \
      "Publishing packages is human-only (trusted publishing from CI)."
- 
+
 +# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
 +# with AIOLXONE_CLEAN_ROOM=1 so the reference implementation is not readable from
 +# the shell; R.2 spec runs leave it unset. Paths that do not exist simply never
@@ -50,7 +50,7 @@ and an edit, and that everything is inert without the switch.
 @@ -55,6 +55,13 @@
      # Creating one of these for the first time (repository bootstrap) is allowed; changing it is not.
      deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply instead.")
- 
+
 +# Clean-room block (WP-R 3), same switch as guard_bash.sh: an R.3 implementer
 +# neither edits nor reads the reference implementation or the imported history.
 +if os.environ.get("AIOLXONE_CLEAN_ROOM") == "1":
@@ -60,4 +60,3 @@ and an edit, and that everything is inert without the switch.
 +
  if rel.startswith("tests/fixtures/recorded/") and target.exists():
      deny("Recorded captures are immutable evidence. Add a new capture folder instead of editing this one.")
- 

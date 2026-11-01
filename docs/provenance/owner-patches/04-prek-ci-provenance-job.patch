@@ -28,7 +28,7 @@ sign off the last finding.
 @@ -64,6 +64,13 @@
          pass_filenames: false
          files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|\.github/|\.agents/|\.claude/|opencode\.json|\.gemini/|\.gitignore|tests/meta/)
- 
+
 +      - id: provenance-gate
 +        name: provenance gate (report-only until WP-R R.3)
 +        entry: scripts/provenance/run_gate.sh
@@ -43,7 +43,7 @@ sign off the last finding.
 +++ b/.github/workflows/ci.yaml
 @@ -132,6 +132,32 @@
          run: uv run --no-sync prek run gitleaks --all-files
- 
+
    # ---------------------------------------------------------------------------
 +  # provenance: the WP-R gate. Report-only until R.3 lands, so the job is
 +  # information, not a wall: it prints both scans and uploads them. R.4 makes it

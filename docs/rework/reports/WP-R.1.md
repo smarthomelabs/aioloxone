@@ -143,7 +143,8 @@ uv run ruff check .                      All checks passed! (113 files formatted
 uv run mypy                              Success: no issues found in 112 source files
 uv run pytest                            1774 passed, 99 % total
 uv run python scripts/check_coverage.py  OK - all 43 modules above 95 %
-uv run prek run --all-files              every hook Passed (see the one caveat below)
+uv run prek run --all-files              all hooks pass but `agent-files-test`,
+                                         which rewrites a tracked .pyc (below)
 uv run python -m coverage run --source=scripts/provenance -m pytest tests/provenance
                                          similarity 96 %, citations 95 %, audit 94 %
 ./scripts/provenance/run_gate.sh         112 scanned, 19 flagged; 874 citations in 65 files
