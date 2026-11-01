@@ -209,3 +209,130 @@ known `LIVE-CHECKS.md` anchor conflict and apply the byte-exact
 keep-all-sides rule above.
 
 NOT MERGED
+
+## Second pass — MERGED
+
+Branch `wp/R.2b-structure-spec`, tip `7f5bfd4` (`a23bde8` spec →
+`d97a46a` first review → `306e0c1` fixes → `7f5bfd4` report annotation),
+reviewed delta-only (`d97a46a..7f5bfd4`) from a detached worktree at the
+tip; the first pass's green items were not re-reviewed. The runner's
+final message was lost to a session error, so this pass is the first
+reader of the fix set. `main` at merge time: `163ec4a` — it moved twice
+during this review (`7971e41`, then the orchestrator's guard commit
+`163ec4a` whose working-tree edits were pending in `.wt/main` at first
+check); per the dispatch rule the merge was retried after that commit
+landed and `.wt/main status --short` was empty. Decision: **MERGED**,
+merge commit `a16edc6`, redaction commit `f4dd6e4` (item 7), this report
+as a follow-up commit.
+
+1. `[PASS]` Finding 1. `6792.272` is gone from the spec, all seven lane
+   vectors and `WP-R.2b.md` (it remains only in this review file —
+   redacted post-merge, item 7). `CR-12` now uses the invented
+   `1234.567` → `"1234.6kWh"`, re-derived here with `LC_ALL=C printf
+   '%.1f'` and Python's `%` (both `1234.6`); the source keeps the [O]
+   observed-format claim and says "value invented". Independent sweep:
+   ten distinctive numeric values now in the lane's vectors (`230.4567`,
+   `417.6`, `12.34`, `3.14`, `0.28`, `1234.567`, `21.5`, `12.5`, `2.5`,
+   `8.0`) grepped verbatim (`grep -F`) over all three 2026-10-18 capture
+   trees — zero hits; the sweep is non-vacuous (the captured reading
+   itself hits 8 times with the same command).
+2. `[PASS]` Finding 2. `SI-12/13/14/17` feed `states` as the documented
+   name-to-uuid map per SR-1.1/SR-1.2, and the note now says "no harness
+   pre-processing is required or allowed". The map values are placeholder
+   tokens (`<uuid-code>` …) — legal, because SR-1.1 and SR-4.2 treat
+   state-uuid entries as strings with no shape validation, so a
+   spec-faithful R.3 binds and matches them like any other string.
+   Expectations stay meaningful: case-insensitive name matching
+   (`lastCode`/`EVENTS` redact, per SR-7.1's policy clause),
+   `codeDate` passes through, the nested sub-control walk redacts, a
+   `TextState` carrying a `lastcode`-named state does **not** (rule
+   keyed by type — matches SR-7.1 "today no TextState row exists"), and
+   `SI-17` still refuses the credential uuid as a command target.
+3. `[PASS]` Finding 3. SR-4.2 pins the tie-break: owner = the file key
+   that sorts first in plain lexicographic order of the key text
+   [policy], with the language-neutrality reason stated; no
+   insertion-order dependence. `SI-11` (renamed `…-earliest-key`)
+   expects the concrete key `"11111111-2222-3333-4444555555555555"`.
+   Lane-wide scan of all 156 cases: the longest string inside any
+   `expect` is 3 words — no prose expectations remain anywhere.
+4. `[PASS]` Finding 4. SR-4.3 now recognises exactly two shapes — the
+   35-character device shape `8-4-4-16` [O capture] and the 42-character
+   fixture shape `8-4-4-4-18` [policy: the kit's ids carry it] — and
+   deliberately not the RFC shape; the unsatisfiable preference sentence
+   is deleted and mutual exclusivity is stated where it truly sits.
+   `SI-03` accepts the fixture shape whole, `SI-04` (the 40-character
+   `8-4-4-4-16`) expects `null`, new `SI-19` pins the RFC rejection.
+   Spot-verified from the review worktree against the shipped
+   `index.py:53-56` extractor: 35 and 42 accept, 36 and 40 reject —
+   the spec now matches shipped behaviour, so the WP-R §6 drift (an R.3
+   truncating every 42-character fixture id) is closed and recorded.
+5. `[PASS]` Findings 5+6. SR-3.1 records the conflict in place: a list
+   of permission strings [D v17 p. 10] versus the captured device's
+   integer bitmap [O capture 2026-10-18, value not quoted — "all bits
+   set", `4294967295` appears nowhere in the lane], disposition
+   preserve-as-delivered (integer whole, list filtered to strings, else
+   empty), and new `SP-29` pins integer preservation with the invented
+   value 5 while `SP-25` keeps the list form. `LC-R.2b-7` is well-formed
+   per the live-check skill: helper, doubt, read-only observe step
+   (reports only the JSON type and a popcount, never the value),
+   test/pass/fail, result open. Mechanical `[I]` audit: rule headers
+   total 50; **10** carry `I` (was 12 — `I` dropped from `SR-4.3`,
+   `SR-4.4`, `SR-5.1` where the substance is D/O/R/policy), and **all
+   10 name an `LC-`/`F#` anchor in the header line**; every body-internal
+   `[I…]` claim cites its anchor in the same or following sentence (unit
+   rows → LC-R.2b-3, defensive read → F#28, walks → LC-R.2b-6).
+6. `[PASS]` Suggestions 7–8 and NITs 9–12, as claimed: SR-3.4 cites
+   `defaultRating` under rooms only and gives cats no rating field;
+   §5.2 carries the default-precision clause ("no precision … six
+   decimals" — `CR-04` now derivable); the legend defines `[policy]`
+   (cross-lane tag fold stays an R.6 item); the stray blank line after
+   `## Settled` is gone; contract vocabulary (`dataclass`, `None`)
+   recorded as sanctioned; the report's census is restated in the
+   re-run section (50 rules, 10 `[I]` headers, LC-R.2b-1..7) with the
+   first-submission counts annotated, not rewritten.
+7. `[PASS]` Gates + battery at `7f5bfd4`: `citations.py docs/spec`
+   prints nothing and is non-vacuous (a planted old-project citation line
+   in `cfmt-render.json` → 2 hits, exit 1; restored clean); the
+   forbidden-word grep over the lane deliverables is empty; all seven
+   vector files parse — 156 cases, unique ids, exactly one of
+   `expect`/`error` each; trailer scan `main..HEAD` empty; and the full
+   battery passes: `ruff check`, `ruff format --check`, `mypy` strict,
+   `pytest -q` **1774 passed**, `check_coverage.py` (43 modules > 95 %),
+   `prek run --all-files` every hook Passed (with
+   `PYTHONDONTWRITEBYTECODE=1` the known `__pycache__` artifact did not
+   appear).
+8. `[DONE]` Redaction of this file (dispatch item 7): the committed
+   first-pass text quoted the captured reading **twice** (the dispatch
+   said three; `grep -o` counts two) at former lines 18 and 20. Masked
+   to `6792.2xx` with an explicit "redacted post-review" note, sentences
+   intact; committed on `main` as `f4dd6e4` after the merge. `grep
+   -c 6792\.272` over the file: 0.
+
+### Merge and conflict resolution
+
+`git merge --no-ff wp/R.2b-structure-spec` in `.wt/main` (status proven
+empty at merge time); the rehearsal in a scratch worktree was discarded
+after use. Sole conflict: `LIVE-CHECKS.md`, resolved keep-all-sides —
+`LC-R.2a-1..3`, `LC-R.2c-1/2` (main) then `LC-R.2b-1..7` (branch), all
+above `## Settled`; order recorded in the merge message. The anchor trap
+was live: the conflict region ended with main's LC-R.2c-2 *Fail* lines
+and the branch's LC-R.2b-7 *Why-it-matters* line, with the shared
+`- **Result:** open` + blank + `## Settled` suffix folded **outside** the
+conflict. Resolution restored a `- **Result:** open` + blank pair closing
+LC-R.2c-2 before the branch block; the shared suffix closes LC-R.2b-7.
+Byte-exact verification after resolution: all 12 `### LC-R.2*` headers
+present, each followed by its own `- **Result:** open` before the next
+header or `## Settled` (12/12); file-wide count 52 (main) + 7 (branch) =
+**59**; merged diff vs main = 206 insertions, 0 deletions; exactly one
+blank line after `## Settled` (NIT 10 not resurrected). Post-merge on
+`main`: `pytest -q` 1774 passed, `check_coverage.py` OK,
+`citations.py docs/spec` clean.
+
+### Assessment
+
+All six first-pass PROBLEM findings are fixed and verified; the
+delta introduced no new problems (one process note, not a finding: this
+file's own captured-value quotation is a second instance of the hygiene
+rule the review invoked — now redacted). Approve.
+
+MERGED
