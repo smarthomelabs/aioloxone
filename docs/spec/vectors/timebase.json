@@ -1,0 +1,73 @@
+{
+  "vectors_version": 1,
+  "layer": "timebase",
+  "note": "Timebase conversions per docs/spec/protocol.md section 9. Expected instants computed with Python stdlib datetime (timezone-aware UTC) on 2026-11-01; ISO 8601 UTC strings are the expected printed form. Case families: given {\"from_2009_utc_seconds\": N} -> expect ISO string (N may be negative: values before 2009-01-01 are legal and print before the epoch); given {\"to_2009_utc_seconds\": \"<ISO UTC>\"} -> expect N; given {\"minutes_since_midnight\": N} -> expect \"HH:MM\" (local wall-clock time of day, no date, no zone); given {\"unix_seconds\": N} -> expect ISO string. The weather per-entry conversion is inference on the same 2009-UTC base, unverified until LC-A.3-3 runs; the helper keeps the raw field and the conversion is the named helper weather_entry_time().",
+  "cases": [
+    {
+      "id": "from-2009-epoch-zero",
+      "source": "[D Communicating v16.0 p. 22, 30] seconds since 2009-01-01 UTC; epoch itself",
+      "given": { "from_2009_utc_seconds": 0 },
+      "expect": "2009-01-01T00:00:00Z"
+    },
+    {
+      "id": "from-2009-2025-01-01",
+      "source": "[D] base arithmetic; 2025-01-01T00:00:00Z is 504921600 s after 2009-01-01 (leap days 2012, 2016, 2020, 2024 included)",
+      "given": { "from_2009_utc_seconds": 504921600 },
+      "expect": "2025-01-01T00:00:00Z"
+    },
+    {
+      "id": "from-2009-int32-scale",
+      "source": "[D] base arithmetic; documents the 2^30-scale value LC-A.3-3 names for the signed-field ceiling discussion",
+      "given": { "from_2009_utc_seconds": 1000000000 },
+      "expect": "2040-09-09T01:46:40Z"
+    },
+    {
+      "id": "from-2009-negative-direction",
+      "source": "[P protocol.md 9] both directions are legal; one day before the epoch",
+      "given": { "from_2009_utc_seconds": -86400 },
+      "expect": "2008-12-31T00:00:00Z"
+    },
+    {
+      "id": "to-2009-2025-01-01",
+      "source": "[D] base arithmetic, inverse direction",
+      "given": { "to_2009_utc_seconds": "2025-01-01T00:00:00Z" },
+      "expect": 504921600
+    },
+    {
+      "id": "to-2009-cross-check-unix-offset",
+      "source": "[P] the 2009 epoch starts at Unix 1230768000; unix 1735689600 (2025-01-01) minus that offset",
+      "given": { "to_2009_utc_seconds": "2025-01-01T00:00:00Z" },
+      "expect": 504921600
+    },
+    {
+      "id": "unix-seconds-base",
+      "source": "[D control-payload base, see the controls spec] plain Unix seconds are a different base and must not be run through the 2009 helper",
+      "given": { "unix_seconds": 1735689600 },
+      "expect": "2025-01-01T00:00:00Z"
+    },
+    {
+      "id": "minutes-since-midnight-zero",
+      "source": "[D Communicating v16.0 p. 22] daytimer from/to are minutes since (local) midnight",
+      "given": { "minutes_since_midnight": 0 },
+      "expect": "00:00"
+    },
+    {
+      "id": "minutes-since-midnight-daytimer-values",
+      "source": "[D Communicating v16.0 p. 22] the 480 and 1320 used by vectors/tables.json daytimer case",
+      "given": { "minutes_since_midnight": 480 },
+      "expect": "08:00"
+    },
+    {
+      "id": "minutes-since-midnight-last-minute",
+      "source": "[D Communicating v16.0 p. 22] base arithmetic",
+      "given": { "minutes_since_midnight": 1439 },
+      "expect": "23:59"
+    },
+    {
+      "id": "weather-entry-timestamp-helper-belief",
+      "source": "[I LC-A.3-3] the named helper weather_entry_time() currently assumes the 2009-UTC base; this vector pins the assumption, it does NOT confirm the epoch",
+      "given": { "from_2009_utc_seconds": 315532800 },
+      "expect": "2019-01-01T00:00:00Z"
+    }
+  ]
+}

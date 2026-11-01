@@ -1,0 +1,66 @@
+{
+  "vectors_version": 1,
+  "layer": "ll",
+  "note": "LL text-reply dialects per docs/spec/protocol.md section 6. Shapes are the fw-17 dialect set recorded in tests/corpus/ll-dialects (shapes cited, no recorded contents copied); the code-in-string example form is also shown in lxcommunicator modules/WebSocket.js [X]. All strings are synthetic placeholders; no real secret appears anywhere. Given {\"text\": \"<the websocket text message>\"}; expect {\"dialect\": \"upper_code_string\"|\"lower_code_object\"|\"bare_json\"|\"bare_json_string\"|\"html_error\", \"control\": \"<as echoed>\", \"code\": <int>, \"value\": <string or object or null>} — bare_json has no control/code (value is the document), bare_json_string carries \"data\" (a secret string; placeholder here), html_error carries only \"code\" (0 when the page has none). A message in none of these shapes is {\"error\": \"ll-unparsable\"}. In given.text, \"\\u0001\" is the JSON escape for the literal control character the parser must tolerate inside a string value.",
+  "cases": [
+    {
+      "id": "upper-code-string",
+      "source": "[O fw-17 LL algebra, corpus ll-dialects] the common dialect: Code string, value string",
+      "given": { "text": "{\"LL\":{\"control\":\"dev/sps/io/11223344-5566-7788-99aabbccddee0011/on\",\"value\":\"OK\",\"Code\":\"200\"}}" },
+      "expect": { "dialect": "upper_code_string", "control": "dev/sps/io/11223344-5566-7788-99aabbccddee0011/on", "code": 200, "value": "OK" }
+    },
+    {
+      "id": "upper-code-integer-accepted",
+      "source": "[O] Code arrives quoted in most captures; accepting the unquoted integer is policy protocol.md 6.1",
+      "given": { "text": "{\"LL\":{\"control\":\"dev/sps/version\",\"value\":\"17.2.8.28\",\"Code\":200}}" },
+      "expect": { "dialect": "upper_code_string", "control": "dev/sps/version", "code": 200, "value": "17.2.8.28" }
+    },
+    {
+      "id": "lower-code-object-getkey2-shape",
+      "source": "[O corpus ll-dialects; D Communicating v16.0 p. 29 for the fields] lowercase code, JSON object value; key/salt are placeholders, not secrets",
+      "given": { "text": "{\"LL\":{\"control\":\"dev/sys/getkey2/test-user\",\"value\":{\"salt\":\"4f3a\",\"key\":\"30313233343536373839616263646566\",\"hashAlg\":\"SHA1\"},\"code\":200}}" },
+      "expect": {
+        "dialect": "lower_code_object",
+        "control": "dev/sys/getkey2/test-user",
+        "code": 200,
+        "value": { "salt": "4f3a", "key": "30313233343536373839616263646566", "hashAlg": "SHA1" }
+      }
+    },
+    {
+      "id": "bare-json-no-envelope",
+      "source": "[O fw-17 LL algebra, corpus ll-dialects] getReadings-style reply without an LL envelope is success",
+      "given": { "text": "{\"controls\":{}}" },
+      "expect": { "dialect": "bare_json", "value": { "controls": {} } }
+    },
+    {
+      "id": "bare-json-string-token-reply",
+      "source": "[O] authwithtoken may answer the bare token string (placeholder value here); distinct shape for the auth machine, protocol.md 6.4",
+      "given": { "text": "\"eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN\"" },
+      "expect": { "dialect": "bare_json_string", "data": "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN" }
+    },
+    {
+      "id": "html-error-unknown-route",
+      "source": "[O fw-17 LL algebra, corpus ll-dialects] HTML <errorcode>404 without LL = unknown route (vs LL Code 404 = unknown command)",
+      "given": { "text": "<html><head><title>Title of page</title></head><body><center><h1>404 Not found</h1></center><errorcode>404</errorcode></body></html>" },
+      "expect": { "dialect": "html_error", "code": 404 }
+    },
+    {
+      "id": "html-error-without-code-element",
+      "source": "[P protocol.md 6.5] error page without the code element reports 0",
+      "given": { "text": "<html><body>Something went wrong</body></html>" },
+      "expect": { "dialect": "html_error", "code": 0 }
+    },
+    {
+      "id": "control-character-in-value-accepted",
+      "source": "[O] real firmware replies carry raw control characters inside JSON strings (public upstream issue #517); tolerance is protocol.md 6.6",
+      "given": { "text": "{\"LL\":{\"control\":\"dev/sps/io/text-state/on\",\"value\":\"line1\u0001line2\",\"Code\":\"200\"}}" },
+      "expect": { "dialect": "upper_code_string", "control": "dev/sps/io/text-state/on", "code": 200, "value": "line1\u0001line2" }
+    },
+    {
+      "id": "undecidable-text-raises",
+      "source": "[P protocol.md 6.7] neither envelope, nor bare JSON, nor an HTML error page",
+      "given": { "text": "this is not json and not html" },
+      "expect": { "error": "ll-unparsable" }
+    }
+  ]
+}

@@ -1,0 +1,210 @@
+{
+  "vectors_version": 1,
+  "layer": "framing",
+  "note": "Expected values derived from the layout in docs/spec/protocol.md sections 2-3 (Communicating with the Miniserver v16.0 p. 19-20) and assembled/checked with Python stdlib struct.pack on 2026-11-01 (throwaway commands recorded in docs/rework/reports/WP-R.2a.md). Two case families: given {\"parse_header\": \"<hex>\"} tests the 8-byte header parse alone; given {\"frames\": [...]} feeds a whole websocket frame sequence to the decoder, each frame {\"binary\": \"<hex>\"} or {\"text\": \"<utf8 string>\"}. expect.frames / expect.messages lists the messages completed for that feed sequence, in order; expect.diagnostics lists diagnostic kinds the run must surface (\"header-replaced\", \"mid-body-resync\", or \"truncated-table:<table>\"); errors are {\"error\": \"<reason>\"}. Message objects: {\"message\": \"value_table\"|\"text_table\"|\"daytimer_table\"|\"weather_table\"|\"keepalive\"|\"out_of_service\"|\"text_reply\", ...} with table entries exactly as vectors/tables.json defines them. Bytes are lowercase hex everywhere.",
+  "cases": [
+    {
+      "id": "parse-header-value-table",
+      "source": "[D Communicating v16.0 p. 19] header layout, identifier table p. 20",
+      "given": { "parse_header": "0302000030000000" },
+      "expect": { "identifier": 2, "estimated": false, "payload_length": 48 }
+    },
+    {
+      "id": "parse-header-estimated-flag-bit-0",
+      "source": "[D Communicating v16.0 p. 20] \"1st Bit: Estimated\"; observation open (LC-A.3-1)",
+      "given": { "parse_header": "030201000f270000" },
+      "expect": { "identifier": 2, "estimated": true, "payload_length": 9999 }
+    },
+    {
+      "id": "parse-header-reserved-byte-ignored",
+      "source": "[D Communicating v16.0 p. 19] fourth byte reserved, not used right now; policy protocol.md 2.1",
+      "given": { "parse_header": "0306ff5a00000000" },
+      "expect": { "identifier": 6, "estimated": false, "payload_length": 0 }
+    },
+    {
+      "id": "parse-header-bad-first-byte",
+      "source": "[D Communicating v16.0 p. 19] first byte fixed 0x03; refusal is policy protocol.md 2.3",
+      "given": { "parse_header": "0402000030000000" },
+      "expect": { "error": "header-byte-0" }
+    },
+    {
+      "id": "parse-header-too-short",
+      "source": "[D Communicating v16.0 p. 19] header is an 8-byte message; refusal is policy protocol.md 2.3",
+      "given": { "parse_header": "03020000" },
+      "expect": { "error": "header-length" }
+    },
+    {
+      "id": "parse-header-unknown-identifier",
+      "source": "[D Communicating v16.0 p. 20] identifiers 0-7; refusal policy protocol.md 2.3",
+      "given": { "parse_header": "0308000030000000" },
+      "expect": { "error": "header-identifier" }
+    },
+    {
+      "id": "stream-split-form",
+      "source": "[D Communicating v16.0 p. 19] header arrives as a separate message, payload follows",
+      "given": {
+        "frames": [
+          { "binary": "0302000030000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83fefcdab890123456789abcdef01234567000000000000d0bf" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 },
+              { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-concat-form-equals-split",
+      "source": "[O tests/corpus/ logical frame form, docs/corpus.md] plus policy protocol.md 1.3",
+      "given": {
+        "frames": [
+          { "binary": "0302000030000000443322116655887799aabbccddee0011000000000000f83fefcdab890123456789abcdef01234567000000000000d0bf" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 },
+              { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-split-body-two-chunks",
+      "source": "[P protocol.md 3.1] split-body concatenation; declared length decides completion",
+      "given": {
+        "frames": [
+          { "binary": "0302000030000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83f" },
+          { "binary": "efcdab890123456789abcdef01234567000000000000d0bf" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 },
+              { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-estimated-header-replaced",
+      "source": "[D Communicating v16.0 p. 20] an estimated header is always followed by an exact header",
+      "given": {
+        "frames": [
+          { "binary": "030201000f270000" },
+          { "binary": "0302000018000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83f" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-exact-header-replaces-pending-body",
+      "source": "[P protocol.md 3.2] standalone exact header interrupts a pending body; partial body dropped, diagnostic surfaced",
+      "given": {
+        "frames": [
+          { "binary": "0302000030000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83f" },
+          { "binary": "0306000000000000" }
+        ]
+      },
+      "expect": {
+        "messages": [ { "message": "keepalive" } ],
+        "diagnostics": [ "header-replaced" ]
+      }
+    },
+    {
+      "id": "stream-body-starting-like-header-is-data",
+      "source": "[P protocol.md 3.2] only a standalone 8-byte header may replace; a longer frame starting 0x03 is body. Body then truncates per protocol.md 5.6",
+      "given": {
+        "frames": [
+          { "binary": "0302000028000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83f" },
+          { "binary": "03020000deadbeef000000000000f03f" }
+        ]
+      },
+      "expect": {
+        "messages": [
+          {
+            "message": "value_table",
+            "entries": [
+              { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 }
+            ]
+          }
+        ],
+        "diagnostics": [ "truncated-table:value" ]
+      }
+    },
+    {
+      "id": "stream-body-overrun",
+      "source": "[P protocol.md 3.2] collected body exceeds declared length: desynchronised, raise and reconnect",
+      "given": {
+        "frames": [
+          { "binary": "0302000018000000" },
+          { "binary": "443322116655887799aabbccddee0011000000000000f83fefcdab890123456789abcdef01234567000000000000d0bf" }
+        ]
+      },
+      "expect": { "error": "body-overrun" }
+    },
+    {
+      "id": "stream-body-without-header",
+      "source": "[P protocol.md 3.1] never guess a message kind from length (F#9 discipline)",
+      "given": { "frames": [ { "binary": "41414141414141414141414141414141" } ] },
+      "expect": { "error": "body-without-header" }
+    },
+    {
+      "id": "stream-text-mid-body-resyncs",
+      "source": "[P protocol.md 3.2] text is never body content; pending body and text dropped, resync diagnostic",
+      "given": {
+        "frames": [
+          { "binary": "0302000030000000" },
+          { "text": "{\"LL\":{\"control\":\"dev/sps/version\",\"value\":\"17.2.8.28\",\"Code\":\"200\"}}" }
+        ]
+      },
+      "expect": { "messages": [], "diagnostics": [ "mid-body-resync" ] }
+    },
+    {
+      "id": "stream-single-byte-frame-latin1",
+      "source": "[I protocol.md 3.4] single-byte frames delivered decoded, latin-1 fallback never fails (LC-A.5-1-adjacent, observation open)",
+      "given": { "frames": [ { "binary": "ff" } ] },
+      "expect": { "messages": [ { "message": "text_reply", "text": "ÿ" } ] }
+    },
+    {
+      "id": "stream-keepalive-no-payload",
+      "source": "[D Communicating v16.0 p. 20, 32] identifier 6 answers keepalive, no payload, liveness only",
+      "given": { "frames": [ { "binary": "0306000000000000" } ] },
+      "expect": { "messages": [ { "message": "keepalive" } ] }
+    },
+    {
+      "id": "stream-out-of-service-no-payload",
+      "source": "[D Communicating v16.0 p. 20] identifier 5, no message follows, socket closes afterwards",
+      "given": { "frames": [ { "binary": "0305000000000000" } ] },
+      "expect": { "messages": [ { "message": "out_of_service" } ] }
+    }
+  ]
+}

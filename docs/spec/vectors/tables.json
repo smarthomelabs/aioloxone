@@ -1,0 +1,154 @@
+{
+  "vectors_version": 1,
+  "layer": "tables",
+  "note": "Table bodies assembled with Python stdlib struct.pack from the record layouts in docs/spec/protocol.md section 5 (Communicating with the Miniserver v16.0 p. 20-23); uuid printable form follows the document's own format string p. 23. Given {\"table\": \"value\"|\"text\"|\"daytimer\"|\"weather\", \"body_hex\": \"<lowercase hex>\"}; expect {\"entries\": [...], \"diagnostics\": [...]}. Entry fields, language-neutral: value -> {uuid, value}; text -> {uuid, icon_uuid, text}; daytimer -> {uuid, default_value, entries:[{mode, from_minutes, to_minutes, need_activate, value}]}; weather -> {uuid, last_update_seconds_2009_utc, entries:[{timestamp_raw, weather_type, wind_direction, solar_radiation, relative_humidity, temperature, perceived_temperature, dew_point, precipitation, wind_speed, barometric_pressure}]}. weather entries keep timestamp_raw raw: its epoch is unverified (LC-A.3-3), conversion is the named helper's job. Truncation never raises: complete records before the break are emitted plus one \"truncated-table:<table>\" diagnostic (protocol.md 5.6).",
+  "cases": [
+    {
+      "id": "value-two-records-wire-order",
+      "source": "[D Communicating v16.0 p. 21] 24-byte value records; uuid order p. 23",
+      "given": { "table": "value", "body_hex": "443322116655887799aabbccddee0011000000000000f83fefcdab890123456789abcdef01234567000000000000d0bf" },
+      "expect": {
+        "entries": [
+          { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 },
+          { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25 }
+        ]
+      }
+    },
+    {
+      "id": "value-uuid-printable-844-16",
+      "source": "[D Communicating v16.0 p. 23] Data1/2/3 little-endian, Data4 raw; last 8 bytes print as 16 hex digits, no dash",
+      "given": { "table": "value", "body_hex": "efcdab890123456789abcdef012345670000000000002440" },
+      "expect": {
+        "entries": [
+          { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": 10.0 }
+        ]
+      }
+    },
+    {
+      "id": "value-truncated-drops-partial",
+      "source": "[P protocol.md 5.6] partial trailing record dropped with one diagnostic, never raised",
+      "given": { "table": "value", "body_hex": "443322116655887799aabbccddee0011000000000000f83f00000000" },
+      "expect": {
+        "entries": [
+          { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 }
+        ],
+        "diagnostics": [ "truncated-table:value" ]
+      }
+    },
+    {
+      "id": "text-padding-cases-0-5-7",
+      "source": "[D Communicating v16.0 p. 21-22] padding to a multiple of 4 is per text field; record = 36 + ceil4(textLength); cross-checked against lxcommunicator modules/BinaryEvent.js readTextEvents [X]",
+      "given": { "table": "text", "body_hex": "443322116655887799aabbccddee0011efcdab890123456789abcdef0123456700000000443322116655887799aabbccddee0011efcdab890123456789abcdef012345670500000068656c6c6f000000efcdab890123456789abcdef01234567443322116655887799aabbccddee0011070000004772c3bcc39f6500" },
+      "expect": {
+        "entries": [
+          { "uuid": "11223344-5566-7788-99aabbccddee0011", "icon_uuid": "89abcdef-2301-6745-89abcdef01234567", "text": "" },
+          { "uuid": "11223344-5566-7788-99aabbccddee0011", "icon_uuid": "89abcdef-2301-6745-89abcdef01234567", "text": "hello" },
+          { "uuid": "89abcdef-2301-6745-89abcdef01234567", "icon_uuid": "11223344-5566-7788-99aabbccddee0011", "text": "Grüße" }
+        ]
+      }
+    },
+    {
+      "id": "text-truncated-inside-text-field",
+      "source": "[D Communicating v16.0 p. 21] declared length 5 with padding needs 8 text bytes; body stops 4 bytes short; truncation rule protocol.md 5.6",
+      "given": { "table": "text", "body_hex": "443322116655887799aabbccddee0011efcdab890123456789abcdef012345670500000068656c6c" },
+      "expect": { "entries": [], "diagnostics": [ "truncated-table:text" ] }
+    },
+    {
+      "id": "daytimer-two-entries",
+      "source": "[D Communicating v16.0 p. 22] uuid + float64 default + int32 count + count x 24-byte entries, minutes since (local) midnight; firmware-17 emission unverified (LC-A.3-2)",
+      "given": { "table": "daytimer", "body_hex": "00000000002000002000000000000000000000000000e03f0200000001000000e00100002805000001000000000000000000f03f02000000000000003c000000000000000000000000000000" },
+      "expect": {
+        "entries": [
+          {
+            "uuid": "00000000-2000-0000-2000000000000000",
+            "default_value": 0.5,
+            "entries": [
+              { "mode": 1, "from_minutes": 480, "to_minutes": 1320, "need_activate": 1, "value": 1.0 },
+              { "mode": 2, "from_minutes": 0, "to_minutes": 60, "need_activate": 0, "value": 0.0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "daytimer-count-exceeds-body",
+      "source": "[D Communicating v16.0 p. 22] declared count 3 but only two entries fit (record = 28 + 24 x count); truncation rule protocol.md 5.6",
+      "given": { "table": "daytimer", "body_hex": "00000000002000002000000000000000000000000000e03f0300000001000000e00100002805000001000000000000000000f03f02000000000000003c000000000000000000000000000000" },
+      "expect": { "entries": [], "diagnostics": [ "truncated-table:daytimer" ] }
+    },
+    {
+      "id": "weather-two-entries-68-byte",
+      "source": "[D Communicating v16.0 p. 22-23] lastUpdate seconds since 2009 UTC; entry = 5 x int32 + 6 x float64 = 68 bytes, windSpeed double; 68-byte entry cross-checked against lxcommunicator modules/BinaryEvent.js readWeatherEvents [X]",
+      "given": { "table": "weather", "body_hex": "010000000200030004000500060007000046c3230200000000a6ce1203000000b4000000fa0000004100000000000000008035406666666666e634406666666666662e4000000000000000003333333333330b400000000000aa8f4000050613050000005a0000007800000047000000000000000000334066666666666632400000000000002c409a9999999999c93fcdcccccccccc00406666666666a68f40" },
+      "expect": {
+        "entries": [
+          {
+            "uuid": "00000001-0002-0003-0400050006000700",
+            "last_update_seconds_2009_utc": 600000000,
+            "entries": [
+              {
+                "timestamp_raw": 315532800,
+                "weather_type": 3,
+                "wind_direction": 180,
+                "solar_radiation": 250,
+                "relative_humidity": 65,
+                "temperature": 21.5,
+                "perceived_temperature": 20.9,
+                "dew_point": 15.2,
+                "precipitation": 0.0,
+                "wind_speed": 3.4,
+                "barometric_pressure": 1013.25
+              },
+              {
+                "timestamp_raw": 319161600,
+                "weather_type": 5,
+                "wind_direction": 90,
+                "solar_radiation": 120,
+                "relative_humidity": 71,
+                "temperature": 19.0,
+                "perceived_temperature": 18.4,
+                "dew_point": 14.0,
+                "precipitation": 0.2,
+                "wind_speed": 2.1,
+                "barometric_pressure": 1012.8
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "weather-second-record-after-first",
+      "source": "[D Communicating v16.0 p. 22] variable-size records: second record must start exactly 24 + 68 x count_1 bytes after the first",
+      "given": { "table": "weather", "body_hex": "010000000200030004000500060007000046c3230100000000a6ce1203000000b4000000fa0000004100000000000000008035406666666666e634406666666666662e4000000000000000003333333333330b400000000000aa8f40efcdab890123456789abcdef012345674046c32300000000" },
+      "expect": {
+        "entries": [
+          {
+            "uuid": "00000001-0002-0003-0400050006000700",
+            "last_update_seconds_2009_utc": 600000000,
+            "entries": [
+              {
+                "timestamp_raw": 315532800,
+                "weather_type": 3,
+                "wind_direction": 180,
+                "solar_radiation": 250,
+                "relative_humidity": 65,
+                "temperature": 21.5,
+                "perceived_temperature": 20.9,
+                "dew_point": 15.2,
+                "precipitation": 0.0,
+                "wind_speed": 3.4,
+                "barometric_pressure": 1013.25
+              }
+            ]
+          },
+          {
+            "uuid": "89abcdef-2301-6745-89abcdef01234567",
+            "last_update_seconds_2009_utc": 600000064,
+            "entries": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1308,6 +1308,89 @@ after a password change, duplicate-entry abort) and will live in
   cares.
 - **Result:** open
 
+### LC-R.2a-1. Does an encrypted command's reply carry the `salt/<hex>/` envelope in its control field? — owned by R.2a
+
+- **Helper:** `command_word_of_control` in the protocol layer (named in
+  `docs/spec/auth.md` §7.4; the single strip point), and the reply-value
+  shape noted in the same section.
+- **The doubt:** [I] replies to `enc`/`fenc` commands have been seen (in
+  old capture notes, never by this library's own observation) with
+  `LL.control` carrying `salt/<hex>/<command>` instead of the bare
+  `dev/...` echo, and `fenc` reply values as plain base64 rather than
+  percent-encoded. Routing must not *depend* on either shape; the
+  stripper exists so it never has to.
+- **Observe first (read-only):** with debug logging on (redacted),
+  perform any ordinary authenticated session for a few minutes; one
+  encrypted command's LL reply in the log (control field only, salt
+  value redacted to length) is enough evidence.
+- **Test (owner runs it):** no write beyond what the library sends
+  anyway. Record, redacted: does the control field start with
+  `salt/<hex>/`, and is the `fenc` value plain base64?
+- **Pass:** the observed shape matches one of the two accepted shapes;
+  the entry settles and the helper stays as specified.
+- **Fail:** a third envelope shape appears (e.g. a different prefix or a
+  doubled salt) — extend `command_word_of_control` in that one function
+  and note the shape here.
+- **Why it matters:** reply routing keys the whole auth state machine;
+  a shape it cannot strip means commands time out on replies that
+  actually arrived.
+- **Result:** open
+
+### LC-R.2a-2. The legacy `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
+
+- **Helper:** `refreshtoken_legacy` in the command builders (named in
+  `docs/spec/auth.md` §4.9; the vector is pinned in
+  `docs/spec/vectors/auth-commands.json`).
+- **The doubt:** [I] the trailing slash of
+  `jdev/sys/refreshtoken/{tokenHash}/{user}/` (without which the hash
+  would glue onto the command word) rests on an old-client behaviour
+  note only; the v16 document names the legacy refresh but not this
+  detail, and no device below firmware 10.2 has ever been contacted here.
+  The house Miniserver (fw 17.2.8.28) cannot answer this — firmware
+  ≥ 10.2 takes `refreshjwt` instead.
+- **Observe first (read-only):** needs a volunteer with a pre-10.2
+  Miniserver; read-only is not possible for a form question — this entry
+  is a *capture* request, not a house test.
+- **Test (volunteer runs it, with the owner's go):** one legacy refresh
+  against a dedicated test user on that device; record the command form
+  that receives a non-404 `LL` answer.
+- **Pass:** the slashed form is accepted — the entry settles with the
+  capture id.
+- **Fail:** the unslashed form is the accepted one — flip the one
+  builder and note it here. If nobody ever runs this: keep the builder,
+  keep the marker, the behaviour stays unreachable on modern firmware.
+- **Why it matters:** a Gen 1 still on old firmware would otherwise
+  refresh with a malformed command forever — and `Code 200` proves
+  nothing, so it would look like success.
+- **Result:** open
+
+### LC-R.2a-3. Is the plain (unencrypted) `keyexchange` command accepted on firmware 17? — owned by R.2a
+
+- **Helper:** the key-exchange command builder and the start sequence
+  (`docs/spec/auth.md` §2.4; the spec follows the documented plain form).
+- **The doubt:** [D/I] *Communicating with the Miniserver* v16 p. 9
+  step 7 sends `jdev/sys/keyexchange/{b64}` as a plain command and Loxone's
+  own web client sends it with request encryption disabled; but at least
+  one earlier client encrypted the key-exchange line itself under a
+  fixed AES key that appears in no Loxone document, and neither this
+  library nor the observation record has a fw-17 capture of the very
+  first command on the socket.
+- **Observe first (read-only):** with debug logging on (redacted), the
+  first outbound line of any normal connect is the evidence: is it
+  `jdev/sys/keyexchange/...` in the clear, and does it receive
+  `Code 200`?
+- **Test (owner runs it):** no extra command, no write: one ordinary
+  reconnect with logging; note the first command's form and its reply
+  code (no key material in the log excerpt).
+- **Pass:** plain `keyexchange` answered `Code 200` on fw 17 Gen 1 — the
+  documented form is confirmed and this entry settles.
+- **Fail:** the plain form is refused (400/401) — the start sequence
+  switches to the encrypted key-exchange line in the one builder/helper
+  named in the spec, and the fixed-key question reopens with it.
+- **Why it matters:** every single connection starts with this command;
+  a wrong assumption here is a total-failure mode, not an edge case.
+- **Result:** open
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
