@@ -62,6 +62,8 @@ clean-room rewrite (WP-R) is through R.2. Previous log:
 | ~05:45 | R.2c | re-run reported: one fix commit `d4a78f2` (delta = exactly the 5 expected files); `current` key defined in README §Vectors + mirrored in notes, `given.current` renamed `given.last_color` in three lighting cases, IP → TEST-NET-1 `192.0.2.1`, presence-mask and Improvements-pointer NITs taken; IP sweep clean; battery green. **Incident disclosed by runner: the energy vector file was found truncated to 0 bytes by an external actor between verification runs — restored from git and re-edited.** Orchestrator spot-check: committed file complete (39 cases), all fixes present. Second pass carries an explicit truncation-integrity check (diff tightness per file vs reviewed state) | REVIEW-R.2c second pass dispatched (delta-only + integrity + LIVE-CHECKS keep-all-sides merge) | running |
 | ~06:20 | R.2c | REVIEW-R.2c second pass: **MERGED** — `04d4984`, report appended `dcd8912`; truncation restore proven faithful (energy file delta = exactly note + IP swap, 39 cases intact), rename byte-identical expects, gates non-vacuous, battery green. **Merge trap recorded:** identical `- **Result:** open` + `## Settled` suffix makes git fold LIVE-CHECKS conflicts so marker-stripping silently drops an entry line — caught by byte-exact reconstruction; warning sent mid-flight to the still-running R.2b reviewer | merged |
 
-Current phase: R.1 run in flight. Next: REVIEW-R.1 (extra checks: no `src/`
-change, no protected-file edits, calibration within a few points, golden-pair
-non-vacuity) → merge → write RUN-R.2a/b/c → spec team.
+Current phase: R.2b review in flight (last of the three lanes; R.2a merged
+`6678ba6`, R.2c merged `04d4984`). Next: on its verdict — merge (with the
+anchor trap warning already sent) or one re-run — then tag-notation
+reconciliation (`[P]`/`[policy]`/`[contract]`/`[S]`), the `protocol.md:391`
+2009-base re-point, Final state, STOP at the owner gate.
