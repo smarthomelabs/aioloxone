@@ -1,0 +1,56 @@
+# Allow-list for scripts/provenance/similarity.py — the provenance gate (WP-R §4).
+#
+# A hit on one of these shapes is not evidence of derivation: the shape is
+# Python boilerplate that any file of this kind contains. Every entry states the
+# shape it excuses and why, in a sentence a reviewer can disagree with.
+#
+# Forms (exactly one per entry):
+#
+#   snippet = """<python>"""     token sequence masked in both passes
+#   tokens  = "<tok tok ...>"    explicit token window, masked in `pass`
+#   fingerprint = <int>          one window fingerprint excused in `pass`
+#
+# `shape` documents the entry; for `fingerprint` entries similarity.py checks that
+# `shape` really hashes to `fingerprint`, so an entry cannot drift. A masking
+# entry must cover at least 8 tokens. Nothing here is a path, a glob or a
+# wildcard: a masked sequence has to occur verbatim, token for token.
+#
+# Every entry below was added because a *specific* file hit on it; the file is
+# named in the reason. Run `similarity.py --show-shapes` to see a hit's token
+# window before allowing it. Entries are not added for files that hit on their
+# own logic — those are rebuilt by WP-R R.3, not excused.
+
+[[allow]]
+id = "long-name-list"
+pass = "shape"
+tokens = "N , N , N , N , N , N , N , N , N , N , N , N ,"
+shape = "N , N , N , N , N , N , N , N , N , N , N , N ,"
+reason = "A long comma-separated name list: parenthesised imports, __all__ and tuple literals. It carries no logic, only the order of names. Added for src/aioloxone/__init__.py and src/aioloxone/structure/__init__.py, which hit on their re-export lists."
+
+[[allow]]
+id = "relative-import-header"
+pass = "shape"
+tokens = "from . N import ( N , N , N , N , N ,"
+shape = "from . N import ( N , N , N , N , N ,"
+reason = "The opening of a parenthesised relative import. Package layout is the A.2 contract, not expression. Added for src/aioloxone/protocol/framing.py and src/aioloxone/structure/__init__.py."
+
+[[allow]]
+id = "class-header-run"
+pass = "shape"
+tokens = "class N ( N ) : class N ( N ) : class N ( N ) :"
+shape = "class N ( N ) : class N ( N ) : class N ( N ) :"
+reason = "A run of class headers with one base class: the exception ladder and the dataclass rows of the A.2 contract. Names are normalised away, so the shape says 'several classes, each with a base'. Added for src/aioloxone/errors.py."
+
+[[allow]]
+id = "numeric-constant-run"
+pass = "shape"
+tokens = "N = # N = # N = # N = # N = #"
+shape = "N = # N = # N = # N = # N = #"
+reason = "Class-level numeric constants (IntEnum/IntFlag members and header sizes). The numbers are Loxone protocol facts with a [D] citation in the module; the shape is 'NAME = number' repeated. Added for src/aioloxone/protocol/framing.py."
+
+[[allow]]
+id = "annotated-empty-tuple-run"
+pass = "shape"
+tokens = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
+shape = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
+reason = "A run of annotated, empty-container constants (Final[...] = () style). Added for src/aioloxone/structure/diff.py."
