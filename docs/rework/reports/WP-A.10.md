@@ -182,3 +182,82 @@ asserts none of them is digit-shaped (`…_placeholders`).
   is the test to update (it asserts the generic-class absence).
 - No live check blocks B.8 or B.20 from merging; LC-A.10-1..6 gate the
   *hardware-shipping* of the affected buttons, not the entity code.
+
+## 8. Re-run after REVIEW-A.10
+
+The review (`docs/rework/reports/REVIEW-A.10.md`, branch at `7bf6efc`) said
+NOT MERGED. The fixes ride on top of the existing commits as three new
+commits; no history was rewritten, nothing was merged or pushed.
+
+```
+(this commit) docs(rework): WP-A.10 re-run report after REVIEW-A.10
+5c84f72 controls(security): narrow the credential-states redaction claim
+5de65e6 controls(intercom): tag the last-bell-event order as inferred
+12c3045 docs(controls): correct gate, Window stop and helper-name claims
+```
+
+### Findings and where each was fixed
+
+| Finding | Fix |
+|---|---|
+| 1 `[PROBLEM]` "the fork's live-verified gate stop" | `CHANGELOG.md` bullet now reads "a gate stop built on the documented `stop` word — whether firmware honours it is gated by LC-A.10-1"; only the 2026-09-13 alarm direction is still claimed as live-verified ([O]) |
+| 2 `[PROBLEM]` gate position command named wrong with a non-existent [D] citation | `LIVE-CHECKS.md` LC-A.10-1 (doubt 2, owner test, Pass) and `docs/controls/shading.md` commands table: the tested string is now the one `gate_position_command` actually sends, `manualPosition/{0-100}`, tagged [D absence] (SF v17 2855-2873 lists **no** Gate position command; `moveToPosition` is the *Window* command, SF 6192) + fork `cover.py:88-101` [X] → LC-A.10-1. The owner test moved from `/50` to `/30` because a half-open value cannot tell the gate base from the inverted Jalousie base |
+| 3 wrong LC pointer for the gate base | `docs/controls/shading.md` states table: gate row points at LC-A.10-1, not LC-A.10-2 |
+| 4 phantom helpers in LC-A.10-3 | `LIVE-CHECKS.md`: Helpers names `window_position`, `window_unlocked`, `has_lock_info`; Fail names the `BIT_*` table — the Fail action is now carried out as written |
+| 5 phantom `nfc_events` in LC-A.10-4 | `LIVE-CHECKS.md`: `nfc_access_events` / `NfcCodeTouch.access_events` |
+| 6 Window `stop` claimed "[D absence]" | `LIVE-CHECKS.md` LC-A.10-2 and `docs/controls/shading.md`: [D SF 6198-6199] documents `stop` (since Miniserver 11.3); only the mid-travel behaviour on chain drives stays [I]. Related nit: "oldest first" is now [I] in the `parse_last_bell_events` docstring and `docs/controls/intercom.md` (the format itself is [D SF 3510-3513]); LC-A.10-6 records the order doubt with a test/Pass/Fail step — the parser preserves input order, so a newest-first finding changes the docstring only |
+| 7 `lastid` docstring overpromise | `security.py` `CREDENTIAL_STATES` comment narrowed: the index rule is a pinned *subset*, `lastid` is enforced for consumers of this mapping only, follow-up = fold `lastid` into A.8's `structure/index.py` (file untouched this round) |
+
+All [D] re-verifications were re-checked against the local SF v17 text
+export: Gate section 2855-2873 (open/close/stop/forceOpen/forceClose/
+PartiallyOpen — no position command), Window `moveToPosition` 6192,
+Window `stop` 6198-6199, `lastBellEvents` block 3510-3515.
+
+### Notes from finding 8 (report-only, no diff)
+
+- `dataclasses.asdict(SecuredDetails(...))` — and the `_plain` engine of
+  `to_jsonable`, which skips only `raw`/`index` — would serialise
+  `_video_user`/`_video_pass`/`_audio_user`/`_audio_pass` (the A.8 review
+  finding 3 leak class). `SecuredDetails` never enters the frozen
+  structure model and A.10's classes add no model-embedded dataclass
+  fields, so nothing leaks today. **For A.6/B.22: never feed a
+  `SecuredDetails` to a generic serialiser** — use
+  `SecuredDetails.credential(channel)` — or harden it there.
+- Pre-existing: a pre-8.1 structure whose `details.videoInfo` still
+  carries `user`/`pass` would serialise them via `to_jsonable`. SF
+  documents these empty since 8.1 [D]; no action in A.10.
+
+### Non-vacuity this round
+
+The three commits change docs, comments and one docstring — no behaviour
+change, so the sweep was re-run only where a shipped doc now names a
+guarded string: swapping `manualPosition` back to `moveToPosition` in
+`gate_position_command` fails
+`test_gate_position_command_no_inversion_unverified_lc_a10_1` (all six
+params); restored. Per finding 9, the new commit bodies carry the
+failing-test names; the old commits keep the §3 table above for the PR
+text.
+
+### Re-verification (worktree root, with these commits)
+
+| Command | Result |
+|---|---|
+| `uv run ruff check .` / `uv run ruff format --check .` | passed / 52 files formatted |
+| `uv run mypy` (strict) | no issues in 52 files |
+| `uv run pytest` | **515 passed**, coverage gate green |
+| `uv run python scripts/check_coverage.py` | OK, all 29 modules > 95 % |
+| `uv run prek run --all-files` | all 16 hooks passed, no pyc churn |
+
+### Superseded line from §4
+
+The "Gate states/commands, `moveToPosition`, …" evidence row listed
+`moveToPosition` among Gate commands — superseded by finding 2: SF v17
+lists no Gate position command and the library sends `manualPosition`
+[I → LC-A.10-1].
+
+### For the reviewer
+
+LC-A.10-6's Pass line now also settles the `lastBellEvents` order in the
+same volunteer run, so the new [I] does not open a second hardware pass.
+Merge-conflict rules from the review stand (A.9 lazy-registry: main
+already carries the fix).
