@@ -26,6 +26,22 @@ packages (A.3–A.7).
   contract promises (A.2). Open questions ride along as live checks:
   LC-A.8-1 (restriction bits in the wild), LC-A.8-2 (sunrise/sunset
   units), F#28 (locks never observed locked) (A.8, R4 §2.9).
+- Typed controls for blinds, alarms, NFC readers and intercoms
+  (`aioloxone.controls.shading`, `.security`, `.intercom`): Jalousie,
+  Window, Gate and WindowMonitor with the documented open-percent
+  inversion on positions and the fork's live-verified gate stop;
+  Alarm with the 2026-09-13 live-verified arm commands
+  (`delayedon/0` home, `delayedon/1` away — the old suite had it
+  backwards) and the `armed`/`disabledMove` mode read; SmokeAlarm causes;
+  PresenceDetector without the fork's invented illuminance and noise
+  states (fiction F#23 — the raw data stays reachable untyped);
+  NfcCodeTouch and Tracker with one timestamp helper that keeps Unix
+  milliseconds and seconds apart and credential records whose `repr`
+  cannot leak a code; Intercom and IntercomV2 bells, missed-ring lists,
+  pulse outputs and a secured-details record that hides its passwords
+  in every formatted form. Commands are plain action strings; they
+  become typed commands with the transport. Open points are live
+  checks LC-A.10-1 to LC-A.10-6 (A.10, R4 §2.12-§2.13).
 - The session contract (`docs/contract.md`): `snapshot()`, the push API
   (`subscribe(uuid, cb)`, `subscribe_events`, `subscribe_connection`,
   `subscribe_structure_changed`), typed commands with declarative

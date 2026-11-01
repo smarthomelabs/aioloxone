@@ -24,7 +24,6 @@ from aioloxone.controls.intercom import (
     secured_details_request,
 )
 from aioloxone.structure import Control
-
 from fixtures import a10_structure, control_of, fork_structure
 
 # ---------------------------------------------------------------------------
@@ -45,7 +44,7 @@ from fixtures import a10_structure, control_of, fork_structure
         (None, None),
     ],
 )
-def test_bell_active_decodes(raw: object, expected: bool | None) -> None:
+def test_bell_active_decodes(raw: object, expected: bool | None) -> None:  # noqa: FBT001 - pytest parametrisation
     """[D SF 3496-3497] 0 = idle, 1 = ringing; anything unreadable stays None."""
     assert bell_active(raw) is expected
     assert Intercom.bell_active(raw) is expected
@@ -102,26 +101,27 @@ def test_secured_details_request_path() -> None:
         == "jdev/sps/io/63746c3a-0a10-9c7d-ffff-00000000000000000101/securedDetails"
     )
     assert INTERCOM_SECURED_DETAILS_ACTION in secured_details_request("u")
+    assert Intercom.secured_details_request("u") == secured_details_request("u")
     with pytest.raises(ValueError, match="non-empty uuid"):
         secured_details_request("")
 
 
-VIDEO_USER = "video-user-x1"
-VIDEO_PASS = "video-pass-x2"
-AUDIO_USER = "audio-user-x3"
-AUDIO_PASS = "audio-pass-x4"
+VIDEO_CRED_USER = "video-user-x1"
+VIDEO_CRED_VALUE = "video-pass-x2"
+AUDIO_CRED_USER = "audio-user-x3"
+AUDIO_CRED_VALUE = "audio-pass-x4"
 
 FULL_REPLY = {
     "videoInfo": {
         "alertImage": "alert.jpg",
         "streamUrl": "http://cloudDNS/mjpg/video.mjpg",
-        "user": VIDEO_USER,
-        "pass": VIDEO_PASS,
+        "user": VIDEO_CRED_USER,
+        "pass": VIDEO_CRED_VALUE,
     },
     "audioInfo": {
         "host": "sip.example.invalid",
-        "user": AUDIO_USER,
-        "pass": AUDIO_PASS,
+        "user": AUDIO_CRED_USER,
+        "pass": AUDIO_CRED_VALUE,
     },
 }
 
@@ -133,9 +133,10 @@ def test_parse_secured_details_documented_shape() -> None:
     assert details.alert_image == "alert.jpg"
     assert details.stream_url == "http://cloudDNS/mjpg/video.mjpg"
     assert details.sip_host == "sip.example.invalid"
-    assert details.credential("video") == (VIDEO_USER, VIDEO_PASS)
-    assert details.credential("audio") == (AUDIO_USER, AUDIO_PASS)
-    assert details.has_video_credentials and details.has_audio_credentials
+    assert details.credential("video") == (VIDEO_CRED_USER, VIDEO_CRED_VALUE)
+    assert details.credential("audio") == (AUDIO_CRED_USER, AUDIO_CRED_VALUE)
+    assert details.has_video_credentials
+    assert details.has_audio_credentials
 
 
 def test_parse_secured_details_accepts_text_and_bytes() -> None:
@@ -172,7 +173,7 @@ def test_secured_details_credentials_hidden_in_repr_and_str() -> None:
     details = parse_secured_details(FULL_REPLY)
     assert details is not None
     for text in (repr(details), str(details), f"{details}"):
-        for secret in (VIDEO_USER, VIDEO_PASS, AUDIO_USER, AUDIO_PASS):
+        for secret in (VIDEO_CRED_USER, VIDEO_CRED_VALUE, AUDIO_CRED_USER, AUDIO_CRED_VALUE):
             assert secret not in text
     assert "video_credentials=set" in repr(details)
     assert "audio_credentials=set" in repr(details)
@@ -203,7 +204,10 @@ def test_resolve_stream_url_remote_connect() -> None:
     assert details.resolve_stream_url(parts) == "https://adopted.snr.dyndns.loxonecloud.invalid:1234/mjpg/video.mjpg"
     # missing parts leave the URL untouched (caller has no Remote Connect yet)
     assert details.resolve_stream_url(StreamAddressParts()) == "https://remoteConnect/mjpg/video.mjpg"
-    assert details.resolve_stream_url(StreamAddressParts(remote_host="h.invalid")) == "https://remoteConnect/mjpg/video.mjpg"
+    assert (
+        details.resolve_stream_url(StreamAddressParts(remote_host="h.invalid"))
+        == "https://remoteConnect/mjpg/video.mjpg"
+    )
 
 
 def test_resolve_stream_url_plain_url_untouched() -> None:
@@ -260,6 +264,7 @@ def test_intercom_outputs_skip_non_pushbutton_and_actionless() -> None:
 
 def test_intercom_v1_fixture_shape() -> None:
     intercom = control_of(fork_structure(), "Intercom")
+    assert isinstance(intercom, Intercom)
     assert intercom.loxone_type in INTERCOM_TYPES
     assert intercom.answer_command() == "answer"  # [D SF 3519-3520]
     assert not intercom.stores_bell_images  # fork fixture has no lastBellEventImages
@@ -280,6 +285,7 @@ def test_intercom_stores_bell_images_flag() -> None:
 
 def test_intercom_v2_fixture_shape() -> None:
     v2 = control_of(a10_structure(), "IntercomV2")
+    assert isinstance(v2, IntercomV2)
     assert v2.answer_command() == "answer"  # [D SF 3603-3604]
     assert v2.mute_command(muted=True) == "mute/1"  # [D SF 3609-3610]
     assert v2.mute_command(muted=False) == "mute/0"
@@ -326,7 +332,8 @@ def test_intercom_v2_muted() -> None:
     """[D SF 3586-3587] the Qb ``muted`` flag."""
     assert IntercomV2.muted("0") is False
     assert IntercomV2.muted("1") is True
-    assert IntercomV2.muted(True) is True
+    assert IntercomV2.muted("off") is False  # text forms decode like the websocket hands them
+    assert IntercomV2.muted(True) is True  # noqa: FBT003 - the bool pass-through IS the test
     assert IntercomV2.muted(None) is None
 
 

@@ -198,6 +198,9 @@ def test_presence_detector_has_no_illuminance_or_noise() -> None:
     assert detector.presence_command(30) == "presence/30"
     assert detector.deactivate_command(0) == "deactivate/0"
     assert detector.active_state_uuid is None
+    assert detector.overrun_time_state_uuid is None
+    wired = PresenceDetector(uuid="a", states={"time": "s-time"})
+    assert wired.overrun_time_state_uuid == "s-time"
 
 
 def test_presence_detector_fixture_keeps_fiction_states_untyped() -> None:
@@ -246,7 +249,8 @@ def test_nfc_timestamp_is_unix_milliseconds(raw: object, expected: dt.datetime |
 
 def test_nfc_timestamp_year_is_2023_not_a_millennium_off() -> None:
     as_ms = nfc_timestamp(EPOCH_MS)
-    assert as_ms is not None and as_ms.year == 2023
+    assert as_ms is not None
+    assert as_ms.year == 2023
 
 
 def test_unix_timestamp_units() -> None:
@@ -272,9 +276,12 @@ def test_nfc_access_events_parses_history() -> None:
     first, denied, unknown, defaulted = events
     assert first == NfcAccessEvent(user="Ada", output=2, type=NfcHistoryType.CODE, ts=EPOCH_DT)
     assert first.allowed is True
-    assert denied.allowed is False and denied.user is None
-    assert unknown.type is None and unknown.allowed is False
-    assert defaulted.output == 0 and defaulted.ts is None
+    assert denied.allowed is False
+    assert denied.user is None
+    assert unknown.type is None
+    assert unknown.allowed is False
+    assert defaulted.output == 0
+    assert defaulted.ts is None
     assert nfc_access_events(None) == ()
     assert nfc_access_events("not json") == ()
     assert NfcCodeTouch(uuid="a").access_events(HISTORY_JSON) == events
@@ -325,9 +332,7 @@ def test_credential_state_uuids_cover_the_nfc_reader() -> None:
         {"controls": {"n1": {"type": "NfcCodeTouch", "uuidAction": "n1", "states": reader_states}}}
     )
     credential_uuids = structure.index.credential_state_uuids
-    assert credential_uuids == frozenset(
-        {reader_states["lastcode"], reader_states["lasttag"], reader_states["events"]}
-    )
+    assert credential_uuids == frozenset({reader_states["lastcode"], reader_states["lasttag"], reader_states["events"]})
     assert reader_states["lastuser"] not in credential_uuids
 
 
@@ -348,6 +353,7 @@ def test_credential_state_uuids_cover_the_nfc_reader() -> None:
         ('["alpha", "beta"]', ("alpha", "beta")),  # [X fork] JSON form accepted
         ('["x", 3, true]', ("x", "3")),
         ("[broken", None),
+        (["a", 1, True], ("a", "1")),  # already-decoded list payload [O websocket framing]
         (None, None),
         (5, None),
         ({"a": 1}, None),

@@ -299,6 +299,10 @@ def test_window_decoders_and_commands() -> None:
     assert window.jog_close_command(start=False) == "close/off"
     assert window_open_command() == "open/on"
     assert window.position_state_uuid is None
+    assert window.target_position_state_uuid is None
+    wired = Window(uuid="a", states={"position": "s-p", "targetPosition": "s-tp"})
+    assert wired.position_state_uuid == "s-p"
+    assert wired.target_position_state_uuid == "s-tp"
 
 
 # ---------------------------------------------------------------------------

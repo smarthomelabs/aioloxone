@@ -16,9 +16,8 @@ import pytest
 from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.intercom import TYPES as INTERCOM_TYPES_TUPLE
 from aioloxone.controls.intercom import Intercom, IntercomV2
-from aioloxone.controls.security import CREDENTIAL_STATES
-from aioloxone.controls.security import TYPES as SECURITY_TYPES_TUPLE
 from aioloxone.controls.security import (
+    CREDENTIAL_STATES,
     Alarm,
     CentralAlarm,
     NfcCodeTouch,
@@ -26,6 +25,7 @@ from aioloxone.controls.security import (
     SmokeAlarm,
     Tracker,
 )
+from aioloxone.controls.security import TYPES as SECURITY_TYPES_TUPLE
 from aioloxone.controls.shading import TYPES as SHADING_TYPES_TUPLE
 from aioloxone.controls.shading import (
     CentralJalousie,
@@ -35,7 +35,6 @@ from aioloxone.controls.shading import (
     WindowMonitor,
 )
 from aioloxone.structure import Control
-
 from fixtures import a10_structure, control_of, fork_structure
 
 A10_TYPES: dict[str, type[Control]] = {
@@ -92,6 +91,7 @@ def test_pushbutton_outputs_parse_as_generic_until_a9() -> None:
     so the outputs work today and after the merge (non-vacuity proof).
     """
     v2 = control_of(a10_structure(), "IntercomV2")
+    assert isinstance(v2, IntercomV2)
     sub = v2.sub_controls[0]
     assert sub.type == "Pushbutton"
     assert not isinstance(sub, Jalousie)
@@ -116,5 +116,6 @@ def test_fork_nfc_credential_state_uuids_are_placeholders() -> None:
     assert {"lastcode", "lasttag", "lastid", "events"} <= present
     for name in present | ({"lastuser"} & set(nfc["states"])):
         value = nfc["states"][name]
-        assert isinstance(value, str) and value == value.lower()
+        assert isinstance(value, str)
+        assert value == value.lower()
         assert not value.isdigit()  # a real code would be digits, not a uuid

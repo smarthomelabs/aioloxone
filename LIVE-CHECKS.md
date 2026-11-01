@@ -278,6 +278,157 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   wrong base is off by a factor of 60.
 - **Result:** open
 
+### LC-A.10-1. Gate stop, gate positions and the lamelle jitter delta — owned by A.10 (blocks B.8 on hardware)
+
+- **Helpers:** `gate_stop_command`, `gate_position_command` and
+  `lamelle_command` in `src/aioloxone/controls/shading.py`.
+- **The doubts:** (1) [X fork F#34, `cover.py:75-101`] a Gate answers
+  `stop`, not `FullStop`/`stop`-of-the-Jalousie-table — one reporter's
+  gate, never confirmed here; (2) [I] `moveToPosition/{0-100}` on a Gate
+  counts like the Jalousie *without* the open-percent inversion (the
+  structure file [D SF 2830-2873] lists the command but not its base);
+  (3) [I, fork PC-19] `manualLamelle` deltas are clamped to 0.005 — the
+  fork bound the delta at ≤ 0.009 after a slat ran away; the safe bound
+  for this library's default 0.005 is unverified on hardware.
+- **Observe first (read-only):** drive the gate in the app and watch its
+  streamed `position` while it opens and closes (which end is 0?).
+- **Test (owner runs it):** through the library send `stop` while the
+  gate moves, then `moveToPosition/50`, and read `position` back (rule 7
+  — the `Code 200` proves nothing); on a Jalousie with slats send
+  `manualLamelle/<current+0.005>` and watch the slats actually move.
+- **Pass:** `stop` halts the gate, `moveToPosition/50` lands near 50 in
+  the streamed base, and the 0.005 delta visibly tilts the slats.
+- **Fail:** a different stop word or an inverted gate base → fix it in
+  `gate_stop_command`/`gate_position_command` (one place each) and their
+  table tests; a delta too small to move → raise the clamp constant in
+  `lamelle_command`.
+- **Why it matters:** B.8 (cover entities) drives these commands on real
+  hardware; a wrong stop word leaves a gate moving until its limit switch.
+- **Result:** open
+
+### LC-A.10-2. Does a Window need stop, and does stop work mid-move? — owned by A.10
+
+- **Helper:** `window_stop_command` in `src/aioloxone/controls/shading.py`.
+- **The doubts:** [X fork F#501/#502] the fork removed the Window stop
+  for some drives because the command made chain drives *reopen*
+  (stop was answered with the opposite travel on one reporter's window);
+  this library returns `stop` unconditionally [D SF 6149-6200 lists no
+  stop at all for Window — its presence is [I]].
+- **Observe first (read-only):** none beyond normal push traffic.
+- **Test (owner runs it):** start a window opening and send `stop`
+  mid-travel; read `active`/`position` back; repeat on a drive that the
+  fork thread named (chain drive).
+- **Pass:** the slat/chain halts and stays put.
+- **Fail:** travel continues or reverses → hide stop behind a per-drive
+  flag in `window_stop_command` (one place) and note the drive type here.
+- **Why it matters:** B.8 offers stop on every cover entity; a stop that
+  reopens the window is worse than no stop.
+- **Result:** open
+
+### LC-A.10-3. WindowMonitor `windowStates` value table — owned by A.10
+
+- **Helpers:** `parse_window_states`, `window_contact` and
+  `WindowMonitor.contacts` in `src/aioloxone/controls/shading.py`.
+- **The doubt:** [X fork F#24] the numeric per-contact codes (closed,
+  open, tilted, plus lock variants at 8/16) are one reporter's decoded
+  table; the structure file [D SF 6201-6246] only says the state mirrors
+  the `windows` details list with one value per window.
+- **Observe first (read-only):** with a WindowMonitor installed, open,
+  tilt and lock one monitored window and watch the pushed
+  `windowStates` string.
+- **Test (owner runs it):** record the raw string in each physical
+  position and compare against `WindowMonitor.contacts`.
+- **Pass:** every observed code decodes to the physical position (and
+  unknown codes stay `None`, never a guess).
+- **Fail:** shifted or wider code table → extend `_WINDOW_POSITIONS` in
+  one place; report the observed set here.
+- **Why it matters:** wrong decoding reports an open window as closed —
+  a safety-relevant sensor reading.
+- **Result:** open
+
+### LC-A.10-4. NfcCodeTouch history/event payloads — owned by A.10/B.11 (cross-check rides on F#21)
+
+- **Helpers:** `nfc_timestamp`, `unix_timestamp`, `nfc_access_events` and
+  `NfcCodeTouch.access_events`/`nfc_events` in
+  `src/aioloxone/controls/security.py`.
+- **The doubts:** [D SF 3855-3861, 3897-3945] the timestamps are Unix
+  milliseconds (`codeDate`/`historyDate`) and Unix seconds (`events.ts`)
+  — mixed bases in one control; [X fork F#21] the *raw wire format*
+  (epoch vs ISO string) was never captured unredacted; [I] the `events`
+  JSON-array shape on the wire, and whether exactly one entry arrives
+  per authentication.
+- **Observe first (read-only):** see F#21 — same reader, same tap; this
+  entry additionally records the raw `events` string shape once.
+- **Test (owner runs it):** one tap on a known tag and one wrong code;
+  report (redacted): `codeDate` raw value, `events` raw string shape,
+  whether `nfc_access_events` parsed every entry and
+  `NfcAccessEvent.allowed` matched reality.
+- **Pass:** both time bases decode to the tap instants; the events array
+  parses fully; allowed/denied matches what happened at the door.
+- **Fail:** a third format or a different unit → fix `nfc_timestamp` or
+  the unit argument in `nfc_access_events` (one place each); never move
+  conversion into callers.
+- **Why it matters:** F#21's credential half is settled; this closes the
+  date half and the history-list shape for B.11's sensor and B.16's
+  events.
+- **Result:** open (cross-referenced from F#21)
+
+### LC-A.10-5. Tracker `entries` separator and delivery — owned by A.10
+
+- **Helpers:** `tracker_entries` and `Tracker.entries` in
+  `src/aioloxone/controls/security.py`.
+- **The doubts:** [D SF 5811-5820] entries are pipe-separated with
+  `\x14` for newlines inside one entry; [X fork F#17] some firmware
+  delivers a JSON *array* string instead — observed by the fork, not
+  here; both forms are accepted. [I] whether the separator is
+  user-definable in Config (the fork saw a project using `;`).
+- **Observe first (read-only):** watch the pushed `entries` value of a
+  Tracker with at least one entry.
+- **Test (owner runs it):** add an entry via the app and report the raw
+  pushed string (redact the entry texts — they are user text).
+- **Pass:** `tracker_entries` splits it into exactly one record per
+  entry, newlines intact.
+- **Fail:** another separator → add it to the split tuple in
+  `tracker_entries` (one place).
+- **Why it matters:** B.20 shows these entries; a wrong split merges two
+  devices into one row.
+- **Result:** open
+
+### LC-A.10-6. Intercom secured-details reply, v2 stream path, bell edge — owned by A.10 (volunteer with an intercom wanted)
+
+- **Helpers:** `parse_secured_details` (its flat-`streamUrl` guess),
+  `SecuredDetails.resolve_stream_url`,
+  `IntercomV2.stream_url_from_address`, `bell_active` and
+  `parse_last_bell_events` in `src/aioloxone/controls/intercom.py`.
+- **The doubts:** (1) [I] the wire envelope of the
+  `jdev/sps/io/{uuid}/securedDetails` reply has never been captured here
+  — the parser's one guess is "top-level `streamUrl` means the payload
+  *is* the video info"; (2) [X homebridge-loxone-proxy, verification
+  debt 6] the v2 stream path `http://{address}/mjpg/video.mjpg` is not
+  in the structure file; (3) [D SF 3499 → I] `lastBellEvents` stamps
+  carry no timezone — local wall time is assumed, and the library
+  deliberately keeps the raw strings; (4) [X fork `event.py:45`] the
+  bell threshold 0.5 — values other than 0/1 have never been observed.
+- **Observe first (read-only):** on a project with an Intercom Gen 2,
+  read the `address` state and fetch the built stream URL once (owner
+  judgment — it leaves the LAN only if Remote Connect is in play).
+- **Test (owner runs it):** ring the door once; report whether
+  `bell_active` fired on exactly the push, `resolve_stream_url` produced
+  a working image URL (placeholder replaced or plain URL as-is) and
+  whether the raw `securedDetails` reply needed the flat-payload guess
+  (report its *shape*, never its values — rule 2).
+- **Pass:** one ring → one rising edge; the resolved URL serves a frame;
+  the documented `{videoInfo, audioInfo}` envelope parses without the
+  guess.
+- **Fail:** a different envelope → tighten `parse_secured_details` in
+  one place and delete the guess; a different stream path → fix
+  `V2_STREAM_SUFFIX`; stamps in UTC → say so here and convert in the
+  caller that needs an instant.
+- **Why it matters:** B.22's camera and B.16's doorbell event both rest
+  on these four points, and a leaked credential in the reply would be
+  caught here before it reaches an event bus.
+- **Result:** open (needs a volunteer project with an intercom)
+
 ### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
 
 Listed here only because it was ported from the same fork document. It is a
