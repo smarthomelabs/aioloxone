@@ -99,8 +99,10 @@ def refreshjwt(hmac_hash: str, user: str) -> str:
 def refreshtoken_legacy(hmac_hash: str, user: str) -> str:
     """Refresh with the legacy command (fw < 10.2); converts to a JWT. [D p. 29/31].
 
-    The trailing ``/`` on the command word is load-bearing: the fork
-    constant lacked it and glued the hash onto the word
+    The trailing ``/`` on the command word is load-bearing: without
+    it the hash is glued onto the word
+    (``jdev/sys/refreshtoken<hash>/…``). The fork's current constant
+    carries the slash and its comment documents that historical bug
     (``const.py:75``; R4 §2.5 — caught by the fork's own test).
     """
     return f"jdev/sys/refreshtoken/{hmac_hash}/{user}"

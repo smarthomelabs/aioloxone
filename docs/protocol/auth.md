@@ -157,20 +157,34 @@ The visualisation password never appears in a `repr`, log or error.
 
 ## Encryption details
 
-- Commands and control fields are AES-256-CBC with the session key and
-  a random 16-byte IV; the wire form is `{iv_hex}:{cipher_b64}` inside
-  the LL text field [D p. 26, fork `aes.py`].
-- **Padding: zeros.** The v16.0 doc says the message is filled with
-  `\0` to the block size [D p. 26] and lxcomm's `CryptoAdapter.js` uses
-  `ZeroPadding` [X]. The fork instead used PKCS7 (pycryptodome's
-  `Padding.pad` default) and worked anyway because the Miniserver
-  terminates the string at the first NUL byte [R] — `decrypt` accepts
-  both forms so recorded fork traffic still decodes.
-- Every encrypted text message carries a fresh salt: the control field
-  gets `{salt}::{command}` [D p. 26]. `Salt` rotates after 100 uses or
-  1 h [O fork `connection.py:767-788`]; **not** on a closed socket — a
-  reconnect always starts from the stored salt counter reset, and
-  rotation is a pure decision (`Salt.needs_rotation`).
+- Commands are AES-256-CBC with the session key and IV negotiated
+  once per socket via `keyexchange`; the wire form is
+  `jdev/sys/enc/{urlenc(b64(cipher))}` (`fenc` also encrypts the
+  reply) — there is **no per-message IV on the wire** [D p. 26-27,
+  step-by-step §9; skill `loxone-protocol` transport-and-auth]. The
+  `{hexkey}:{hexiv}` form is the *RSA keyexchange payload* [D p. 27,
+  step 10a `{key}:{iv}`; fork `connection.py:1906-1907`], not an `enc`
+  body. Encrypted replies echo plain base64 (not percent-encoded) in
+  the control field [O fork `connection.py:749-765`].
+- **Padding: zeros out, tolerant back.** The v16.0 doc specifies
+  `ZeroBytePadding` for the client cipher [D p. 26] and lxcomm's
+  `CryptoAdapter.js` uses `ZeroPadding` [X], so `aes_encrypt` zero-pads.
+  The fork instead PKCS#7-padded its commands and worked because the
+  Miniserver terminates the text at the first NUL byte [X fork], and
+  its reply decoder runs `Padding.unpad` *then* `rstrip(b"\x00")` in
+  production (`connection.py:749-765`, unpad at `:763`) — i.e. replies
+  are expected PKCS#7-over-NUL [X]. `strip_reply_padding` is the one
+  decrypt-side acceptance point for NUL, PKCS#7 or both stacked [R];
+  encryption never uses it. Whether fw 17 really replies PKCS#7-padded
+  is unobserved by this library — LC-A.4-1.
+- Every encrypted text message carries the salt in the *plaintext*:
+  v16.0 step 4 prepends `salt/{salt}/{cmd}` [D p. 26], as the code,
+  the fork (`message.py:143-148`) and the skill all do; rotation uses
+  `nextSalt/{prevSalt}/{nextSalt}/{cmd}` [D p. 9, websocket §"Update
+  the {salt}"]. `Salt` rotates after 100
+  uses or 1 h [O fork `connection.py:767-788`]; **not** on a closed
+  socket — a reconnect always starts from the stored salt counter
+  reset, and rotation is a pure decision (`Salt.needs_rotation`).
 - The public key arrives as base64 SPKI between `CERTIFICATE
   BEGIN/END` markers [O R4 §2.4]; `load_miniserver_public_key` parses
   it, rejecting non-SPKI input rather than guessing.
@@ -195,7 +209,7 @@ bodies (`git log main..wp/A.4-crypto-and-auth`).
 | 1 | Waits half the token lifetime to refresh | `min(0.9·remaining, 1 day)` | lxcomm's shipped rule [X]; fewer expiring-under-load windows |
 | 2 | Sends `killtoken/{raw token}/{user}` | `killtoken/{HMAC}/{user}` | documented form [D p. 32]; F#12 open whether the raw form was required |
 | 3 | Permission 2 | Permission 4 | owner decision D7 |
-| 4 | PKCS7 padding | Zero padding | [D p. 26] + lxcomm [X]; decrypt still accepts PKCS7 [R] |
+| 4 | PKCS7 padding | Zero padding | [D p. 26 "ZeroBytePadding"] + lxcomm [X]; decrypt accepts PKCS#7 and NUL shapes via `strip_reply_padding` [R] |
 | 5 | Reuses fork client UUID | Fresh fixed v4 `CLIENT_UUID` | a token is bound to the client id [D p. 30]; domain switch must not inherit fork tokens (R8 §1.1) |
 | 6 | `getjwt` emitted with `tokenHash=true` on refresh | never set | the flag's flow (token→token reissue) is unused: we refresh with `refreshjwt` |
 | 7 | Kills the token when auth fails repeatedly | only `request_kill` kills | D7 + M11; a connection failure must not burn a valid token |

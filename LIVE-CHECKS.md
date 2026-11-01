@@ -199,7 +199,13 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Fail/adjust:** refreshes fire much earlier (server shortens the
   validity) or permission 4 silently degrades to hours → retune
   `refresh_delay`/`TOKEN_PERMISSION`, the two named knobs; nothing else
-  changes.
+  changes. If instead the Miniserver rejects *our* zero-padded
+  commands (401 when a command is sent, not at auth), the padding
+  assumption is wrong — fw 17's reply padding is observed only through
+  the fork's PKCS#7 `Padding.unpad` (`connection.py:763`) [X], never by
+  this library; the switch points are exactly `SessionKey.aes_encrypt`
+  (outgoing zero padding [D p. 26 + X]) and `strip_reply_padding`
+  (reply acceptance [R]).
 - **Why it matters:** the whole D7 promise (weeks-long token, one
   re-auth per install) rests on these two values; a wrong cadence means
   either reconnect storms or tokens that expire under load.
