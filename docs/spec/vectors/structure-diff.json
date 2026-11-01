@@ -1,0 +1,102 @@
+{
+  "vectors_version": 1,
+  "layer": "structure",
+  "note": "Structure diff per docs/spec/structure.md section 8: join by file-key uuid over the parents-plus-sub-controls index (SR-8.1), changed = type, name, room uuid, category uuid, states map or details payload (SR-8.2), result shape per SR-8.3. Given {\"old\": <document>, \"new\": <document>} (synthetic mini-documents, invented 35-character ids); expects {\"added\", \"removed\", \"changed\", \"last_modified_changed\"}, uuid lists sorted.",
+  "cases": [
+    {
+      "id": "SD-01-identical",
+      "source": "structure.md SR-8.1-SR-8.3",
+      "given": {"old": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch"}}},
+                "new": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch"}}}},
+      "expect": {"added": [], "removed": [], "changed": [], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-02-marker-only",
+      "source": "structure.md SR-8.3/SR-8.4 [D v17 p.9; D Communicating v16 p.25]",
+      "given": {"old": {"lastModified": "m1", "controls": {}}, "new": {"lastModified": "m2", "controls": {}}},
+      "expect": {"added": [], "removed": [], "changed": [], "last_modified_changed": true}
+    },
+    {
+      "id": "SD-03-rename-is-change-not-move",
+      "source": "structure.md SR-8.1 (identity is the uuid, never the name)",
+      "given": {"old": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Old Name", "type": "Switch"}}},
+                "new": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "New Name", "type": "Switch"}}}},
+      "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-04-type-change",
+      "source": "structure.md SR-8.2",
+      "given": {"old": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch"}}},
+                "new": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Dimmer"}}}},
+      "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-05-added-and-removed",
+      "source": "structure.md SR-8.3",
+      "given": {"old": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Gone", "type": "Switch"}}},
+                "new": {"lastModified": "m2", "controls": {"22222222-3333-4444-5555666666666666": {"name": "Fresh", "type": "Switch"}}}},
+      "expect": {"added": ["22222222-3333-4444-5555666666666666"], "removed": ["11111111-2222-3333-4444555555555555"], "changed": [], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-06-room-move-is-change",
+      "source": "structure.md SR-8.2 (resolved room uuid; absent counts as empty)",
+      "given": {"old": {"lastModified": "m1",
+                "rooms": {"aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee": {"name": "Test Room A"}, "bbbbbbbb-cccc-dddd-eeeeffffffffffff": {"name": "Test Room B"}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "room": "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee"}}},
+                "new": {"lastModified": "m1",
+                "rooms": {"aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee": {"name": "Test Room A"}, "bbbbbbbb-cccc-dddd-eeeeffffffffffff": {"name": "Test Room B"}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "room": "bbbbbbbb-cccc-dddd-eeeeffffffffffff"}}}},
+      "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-07-room-rename-not-control-change",
+      "source": "structure.md SR-8.2 (the room's own name is not part of control identity; a room rename alone does not change the control's room uuid)",
+      "given": {"old": {"lastModified": "m2",
+                "rooms": {"aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee": {"name": "Old Room Name"}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "room": "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee"}}},
+                "new": {"lastModified": "m2",
+                "rooms": {"aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee": {"name": "New Room Name"}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "room": "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee"}}}},
+      "expect": {"added": [], "removed": [], "changed": [], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-08-states-change",
+      "source": "structure.md SR-8.2 (the state-name-to-uuid map drives state wiring)",
+      "given": {"old": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "states": {"state": "33333333-4444-5555-6666777777777777"}}}},
+                "new": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "states": {"state": "44444444-5555-6666-7777888888888888"}}}}},
+      "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-09-details-change",
+      "source": "structure.md SR-8.2 (the details payload is part of identity of the wiring)",
+      "given": {"old": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Cover", "type": "Jalousie", "details": {"animation": 0}}}},
+                "new": {"lastModified": "m1", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Cover", "type": "Jalousie", "details": {"animation": 1}}}}},
+      "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-10-raw-only-drift-not-changed",
+      "source": "structure.md SR-8.2 (an undocumented extra key on the control object itself is raw-only drift)",
+      "given": {"old": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch"}}},
+                "new": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Block", "type": "Switch", "someFutureField": {"deep": true}}}}},
+      "expect": {"added": [], "removed": [], "changed": [], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-11-sub-control-added",
+      "source": "structure.md SR-8.2/SR-4.5 (diff runs over parents plus sub-controls)",
+      "given": {"old": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Parent", "type": "PresenceDetector"}}},
+                "new": {"lastModified": "m2", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Parent", "type": "PresenceDetector", "subControls": {"11111111-2222-3333-4444555555555555/AI1": {"name": "Sub", "type": "InfoOnlyAnalog"}}}}}},
+      "expect": {"added": ["11111111-2222-3333-4444555555555555/AI1"], "removed": [], "changed": [], "last_modified_changed": false}
+    },
+    {
+      "id": "SD-12-sorted-result",
+      "source": "structure.md SR-8.3 (each list sorted)",
+      "given": {"old": {"lastModified": "m2", "controls": {}},
+                "new": {"lastModified": "m2", "controls": {
+                  "cccccccc-1111-2222-3333444444444444": {"name": "C", "type": "Switch"},
+                  "aaaaaaaa-1111-2222-3333444444444444": {"name": "A", "type": "Switch"},
+                  "bbbbbbbb-1111-2222-3333444444444444": {"name": "B", "type": "Switch"}
+                }}},
+      "expect": {"added": ["aaaaaaaa-1111-2222-3333444444444444", "bbbbbbbb-1111-2222-3333444444444444", "cccccccc-1111-2222-3333444444444444"], "removed": [], "changed": [], "last_modified_changed": false}
+    }
+  ]
+}

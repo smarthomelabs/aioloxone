@@ -1,0 +1,208 @@
+{
+  "vectors_version": 1,
+  "layer": "structure",
+  "note": "Parse contract, section models and control typing per docs/spec/structure.md sections 1, 3 and 4 (tolerant parse, spelling tolerance SR-1.9, generation and temperature-unit codes SR-3.1/3.2, control defaults SR-4.1, sub-control shapes SR-4.5). All documents are synthetic: invented 35-character Loxone-shaped ids [O capture shape], invented names, no real project data. Given forms: {\"document\": <parsed JSON object>} or {\"text\": \"<raw JSON text>\"}; expect asserts only the listed projection keys: last_modified, ms_info (listed fields), controls (per-file-key objects with the listed fields, or listed keys only), all_control_keys (sorted keys of the parents-plus-sub-controls index), operating_modes, error (an unsupported-document failure). Generation labels are the documented names [D Structure File v17 p.10].",
+  "cases": [
+    {
+      "id": "SP-01-lowercase-marker",
+      "source": "structure.md SR-1.9 [D v17 p.9; O device sends lowercase]",
+      "given": {"document": {"lastModified": "2026-01-02T03:04:05"}},
+      "expect": {"last_modified": "2026-01-02T03:04:05"}
+    },
+    {
+      "id": "SP-02-capital-marker-accepted",
+      "source": "structure.md SR-1.9 [I, LC-R.2b-2: defensive tolerance, no observed sender]",
+      "given": {"document": {"LastModified": "2026-01-02T03:04:05"}},
+      "expect": {"last_modified": "2026-01-02T03:04:05"}
+    },
+    {
+      "id": "SP-03-lowercase-wins",
+      "source": "structure.md SR-1.9",
+      "given": {"document": {"lastModified": "lower", "LastModified": "upper"}},
+      "expect": {"last_modified": "lower"}
+    },
+    {
+      "id": "SP-04-missing-marker",
+      "source": "structure.md SR-1.4/SR-1.9 (missing comes back empty)",
+      "given": {"document": {"controls": {}}},
+      "expect": {"last_modified": ""}
+    },
+    {
+      "id": "SP-05-missing-msinfo",
+      "source": "structure.md SR-3.1/SR-3.2 [policy defaults]",
+      "given": {"document": {}},
+      "expect": {"ms_info": {"generation": "Unknown", "temp_unit": "celsius", "square_measure": null, "serial_nr": null, "current_user": null}}
+    },
+    {
+      "id": "SP-06-generation-codes",
+      "source": "structure.md SR-3.2 [D v17 p.10 codes 0-4]",
+      "given": {"document": {"msInfo": {"miniserverType": 2}}},
+      "expect": {"ms_info": {"generation": "Miniserver (Gen 2)"}}
+    },
+    {
+      "id": "SP-07-generation-compact",
+      "source": "structure.md SR-3.2 [D v17 p.10]",
+      "given": {"document": {"msInfo": {"miniserverType": 4}}},
+      "expect": {"ms_info": {"generation": "Miniserver Compact"}}
+    },
+    {
+      "id": "SP-08-generation-unknown-code",
+      "source": "structure.md SR-3.2 (anything else is Unknown)",
+      "given": {"document": {"msInfo": {"miniserverType": 5}}},
+      "expect": {"ms_info": {"generation": "Unknown"}}
+    },
+    {
+      "id": "SP-09-generation-bool-not-code",
+      "source": "structure.md SR-3.2 [policy: booleans are not codes]",
+      "given": {"document": {"msInfo": {"miniserverType": true}}},
+      "expect": {"ms_info": {"generation": "Unknown"}}
+    },
+    {
+      "id": "SP-10-temp-unit-fahrenheit",
+      "source": "structure.md SR-3.1 [D v17 p.9: 1 = Fahrenheit]",
+      "given": {"document": {"msInfo": {"tempUnit": 1}}},
+      "expect": {"ms_info": {"temp_unit": "fahrenheit"}}
+    },
+    {
+      "id": "SP-11-temp-unit-unknown-code",
+      "source": "structure.md SR-3.1 (unknown code stays Celsius) [policy]",
+      "given": {"document": {"msInfo": {"tempUnit": 3}}},
+      "expect": {"ms_info": {"temp_unit": "celsius"}}
+    },
+    {
+      "id": "SP-12-area-unit-real-spelling",
+      "source": "structure.md SR-1.9 [O capture: device sends squareMeasure]",
+      "given": {"document": {"msInfo": {"squareMeasure": "m²", "squareMeasureligh": "ft²"}}},
+      "expect": {"ms_info": {"square_measure": "m²"}}
+    },
+    {
+      "id": "SP-13-area-unit-documented-misspelling",
+      "source": "structure.md SR-1.9 [D v16+v17 p.9 spell the key squareMeasureligh]",
+      "given": {"document": {"msInfo": {"squareMeasureligh": "m²"}}},
+      "expect": {"ms_info": {"square_measure": "m²"}}
+    },
+    {
+      "id": "SP-14-empty-type-not-visualised",
+      "source": "structure.md SR-3.9 [D v17 p.15: empty type = do not visualise]",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Hidden Block", "type": ""}}}},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"visualised": false, "type": "", "name": "Hidden Block"}}}
+    },
+    {
+      "id": "SP-15-unknown-type-generic-visualised",
+      "source": "structure.md SR-3.9 [policy: unknown types stay the generic shape]",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Future Block", "type": "NotYetTypedType"}}}},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"visualised": true, "type": "NotYetTypedType"}}}
+    },
+    {
+      "id": "SP-16-room-resolved-and-dangling",
+      "source": "structure.md SR-4.1 [D v17 p.15 room is a uuid; resolution policy]",
+      "given": {"document": {
+        "rooms": {"aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee": {"name": "Test Room A"}},
+        "controls": {
+          "11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch", "room": "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee"},
+          "22222222-3333-4444-5555666666666666": {"name": "Test Light 2", "type": "Switch", "room": "deadbeef-0000-1111-2222333344445555"}
+        }}},
+      "expect": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"room": {"uuid": "aaaaaaaa-bbbb-cccc-ddddeeeeeeeeeeee", "name": "Test Room A"}},
+        "22222222-3333-4444-5555666666666666": {"room": null}}}
+    },
+    {
+      "id": "SP-17-nonstring-state-values-skipped",
+      "source": "structure.md SR-1.1/SR-1.4",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Block", "type": "Switch", "states": {"state": "55556666-7777-8888-9999000000000001", "count": 5, "list": ["55556666-7777-8888-9999000000000002", ""]}}}}},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"states": {"state": "55556666-7777-8888-9999000000000001"}}}}
+    },
+    {
+      "id": "SP-18-flat-sub-key-joins-parent",
+      "source": "structure.md SR-4.5 [O research note + capture suffix shapes]",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"name": "Parent", "type": "PresenceDetector"},
+        "11111111-2222-3333-4444555555555555/AI1": {"name": "Sub AI1", "type": "InfoOnlyAnalog"}
+      }}},
+      "expect": {
+        "controls": {"11111111-2222-3333-4444555555555555": {"sub_controls": [{"uuid": "11111111-2222-3333-4444555555555555/AI1", "parent": "11111111-2222-3333-4444555555555555"}]}},
+        "all_control_keys": ["11111111-2222-3333-4444555555555555", "11111111-2222-3333-4444555555555555/AI1"]}
+    },
+    {
+      "id": "SP-19-orphan-flat-key-stays-top-level",
+      "source": "structure.md SR-4.5",
+      "given": {"document": {"controls": {
+        "99998888-7777-6666-5555444433332222/AI2": {"name": "Orphan", "type": "InfoOnlyAnalog"}
+      }}},
+      "expect": {"controls": {"99998888-7777-6666-5555444433332222/AI2": {"name": "Orphan"}}}
+    },
+    {
+      "id": "SP-20-section-not-an-object",
+      "source": "structure.md SR-1.4 [policy]",
+      "given": {"document": {"rooms": 5, "controls": "not-an-object", "cats": ["x"]}},
+      "expect": {"controls": {}, "all_control_keys": []}
+    },
+    {
+      "id": "SP-21-entry-not-an-object-skipped",
+      "source": "structure.md SR-1.4",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555": "junk",
+        "22222222-3333-4444-5555666666666666": {"name": "Ok", "type": "Switch"}
+      }}},
+      "expect": {"controls": {"22222222-3333-4444-5555666666666666": {"name": "Ok"}}, "all_control_keys": ["22222222-3333-4444-5555666666666666"]}
+    },
+    {
+      "id": "SP-22-uuid-action-defaults-to-key",
+      "source": "structure.md SR-4.1",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Block", "type": "Switch"}}}},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"command_address": "11111111-2222-3333-4444555555555555"}}}
+    },
+    {
+      "id": "SP-23-rating-defaults-to-none",
+      "source": "structure.md SR-4.1 [D v17 p.15 defaultRating mandatory; missing = none, SR-1.4]",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"name": "Rated", "type": "Switch", "defaultRating": 3},
+        "22222222-3333-4444-5555666666666666": {"name": "Unrated", "type": "Switch"}
+      }}},
+      "expect": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"rating": 3},
+        "22222222-3333-4444-5555666666666666": {"rating": null}}}
+    },
+    {
+      "id": "SP-24-operating-modes-cleaned",
+      "source": "structure.md SR-3.5 [O capture: ids 0..11 and -1..-6, names project text]",
+      "given": {"document": {"operatingModes": {"0": "Mode A", "-3": "Mode B", "x": "Not An Id", "5": 7}}},
+      "expect": {"operating_modes": {"0": "Mode A", "-3": "Mode B"}}
+    },
+    {
+      "id": "SP-25-current-user-typed",
+      "source": "structure.md SR-3.1 [D v17 p.10-11 currentUser; documented list shape]",
+      "given": {"document": {"msInfo": {"currentUser": {"uuid": "aaaaaaaa-0000-1111-2222333344445555", "name": "test-user", "isAdmin": true, "changePassword": false, "userRights": ["Web", 7]}}}},
+      "expect": {"ms_info": {"current_user": {"uuid": "aaaaaaaa-0000-1111-2222333344445555", "name": "test-user", "is_admin": true, "change_password": false, "user_rights": ["Web"]}}}
+    },
+    {
+      "id": "SP-29-user-rights-integer-preserved",
+      "source": "structure.md SR-3.1 [O capture 2026-10-18: userRights delivered as an integer bitmap, value invented; shape-per-generation is LC-R.2b-7]",
+      "given": {"document": {"msInfo": {"currentUser": {"uuid": "bbbbbbbb-0000-1111-2222333344445555", "name": "test-user", "isAdmin": false, "changePassword": false, "userRights": 5}}}},
+      "expect": {"ms_info": {"current_user": {"uuid": "bbbbbbbb-0000-1111-2222333344445555", "name": "test-user", "is_admin": false, "change_password": false, "user_rights": 5}}}
+    },
+    {
+      "id": "SP-26-json-array-text-fatal",
+      "source": "structure.md SR-1.4 [policy: only a non-object document fails]",
+      "given": {"text": "[1, 2, 3]"},
+      "expect": {"error": "unsupported-document"}
+    },
+    {
+      "id": "SP-27-invalid-json-text-fatal",
+      "source": "structure.md SR-1.4",
+      "given": {"text": "{not json"},
+      "expect": {"error": "unsupported-document"}
+    },
+    {
+      "id": "SP-28-secured-and-lockable-flags",
+      "source": "structure.md SR-4.1 [D v17 p.15 isSecured, p.16 details.jLockable]",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"name": "Secured", "type": "Dimmer", "isSecured": true, "details": {"jLockable": true}},
+        "22222222-3333-4444-5555666666666666": {"name": "Plain", "type": "Dimmer"}
+      }}},
+      "expect": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"secured": true, "lockable": true},
+        "22222222-3333-4444-5555666666666666": {"secured": false, "lockable": false}}}
+    }
+  ]
+}

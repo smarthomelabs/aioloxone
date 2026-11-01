@@ -1,0 +1,181 @@
+{
+  "vectors_version": 1,
+  "layer": "structure",
+  "note": "Firmware normalisation and the Loxone-epoch conversion. String/list normalisation, numeric-part parsing and the floor comparison are defined by docs/spec/structure.md SR-2.1-SR-2.4 (shapes are [I, LC-R.2b-1]: no allowed source names which generation sends which shape, so every case is stated by the rule, not observed). Timestamps computed as base 1230768000 s (2009-01-01T00:00:00Z) + value/1000, checked with two interpreters (report WP-R.2b). null means 'no value' (the None of the rule text).",
+  "cases": [
+    {
+      "id": "SR21-01-null",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": null},
+      "expect": ""
+    },
+    {
+      "id": "SR21-02-empty",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": ""},
+      "expect": ""
+    },
+    {
+      "id": "SR21-03-strip-string",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": " 7.1.0 "},
+      "expect": "7.1.0"
+    },
+    {
+      "id": "SR21-04-string-not-split",
+      "source": "structure.md SR-2.1 (a string is never joined character by character)",
+      "given": {"normalise": "7.1.0"},
+      "expect": "7.1.0"
+    },
+    {
+      "id": "SR21-05-list-join",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": ["7", "1", "0", "28"]},
+      "expect": "7.1.0.28"
+    },
+    {
+      "id": "SR21-06-list-skip-empty",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": ["7", "1", null, ""]},
+      "expect": "7.1"
+    },
+    {
+      "id": "SR21-07-other-value",
+      "source": "structure.md SR-2.1",
+      "given": {"normalise": 7},
+      "expect": "7"
+    },
+    {
+      "id": "SR22-01-string-parts",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": "7.1.0.28"},
+      "expect": [7, 1, 0, 28]
+    },
+    {
+      "id": "SR22-02-list-parts",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": ["7", "1", "0", "28"]},
+      "expect": [7, 1, 0, 28]
+    },
+    {
+      "id": "SR22-03-nonnumeric-part",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": "7.1.0.beta"},
+      "expect": null
+    },
+    {
+      "id": "SR22-04-empty-string",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": ""},
+      "expect": null
+    },
+    {
+      "id": "SR22-05-empty-list",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": []},
+      "expect": null
+    },
+    {
+      "id": "SR22-06-gap-part",
+      "source": "structure.md SR-2.2 (an empty part is not all digits)",
+      "given": {"parts": "7..0"},
+      "expect": null
+    },
+    {
+      "id": "SR22-07-negative-part",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": "7.1.-2"},
+      "expect": null
+    },
+    {
+      "id": "SR22-08-bool-not-part",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": true},
+      "expect": null
+    },
+    {
+      "id": "SR22-09-number-not-list-or-string",
+      "source": "structure.md SR-2.2",
+      "given": {"parts": 7},
+      "expect": null
+    },
+    {
+      "id": "SR23-01-floor-equal",
+      "source": "structure.md SR-2.3 (floor 7.0.0, [I, LC-R.2b-1])",
+      "given": {"at_least": "7.0.0", "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR23-02-below-floor",
+      "source": "structure.md SR-2.3",
+      "given": {"at_least": "6.9.9", "floor": [7, 0, 0]},
+      "expect": false
+    },
+    {
+      "id": "SR23-03-pad-short",
+      "source": "structure.md SR-2.3 (missing parts count as zero)",
+      "given": {"at_least": "7.0", "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR23-04-newer-major",
+      "source": "structure.md SR-2.3",
+      "given": {"at_least": "8.0.0", "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR23-05-minor-above",
+      "source": "structure.md SR-2.3",
+      "given": {"at_least": [7, 0, 1], "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR23-06-just-below",
+      "source": "structure.md SR-2.3",
+      "given": {"at_least": "6.11.9", "floor": [7, 0, 0]},
+      "expect": false
+    },
+    {
+      "id": "SR23-07-unparseable-passes",
+      "source": "structure.md SR-2.3 (not checkable counts as supported)",
+      "given": {"at_least": "7.1.0.beta", "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR23-08-missing-passes",
+      "source": "structure.md SR-2.3",
+      "given": {"at_least": null, "floor": [7, 0, 0]},
+      "expect": true
+    },
+    {
+      "id": "SR25-01-epoch-zero",
+      "source": "structure.md SR-2.5 [O epoch; D v17 p.19 seconds-since-2009 family]",
+      "given": {"loxone_ms": 0},
+      "expect": "2009-01-01T00:00:00+00:00"
+    },
+    {
+      "id": "SR25-02-one-day",
+      "source": "structure.md SR-2.5",
+      "given": {"loxone_ms": 86400000},
+      "expect": "2009-01-02T00:00:00+00:00"
+    },
+    {
+      "id": "SR25-03-bool",
+      "source": "structure.md SR-2.5 (guards return no value)",
+      "given": {"loxone_ms": true},
+      "expect": null
+    },
+    {
+      "id": "SR25-04-text",
+      "source": "structure.md SR-2.5",
+      "given": {"loxone_ms": "1234"},
+      "expect": null
+    },
+    {
+      "id": "SR25-05-overflow",
+      "source": "structure.md SR-2.5 (out-of-range value is no value, not an error)",
+      "given": {"loxone_ms": 1000000000000000},
+      "expect": null
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+{
+  "vectors_version": 1,
+  "layer": "structure",
+  "note": "Format parsing (unit text, precision, kind) per docs/spec/structure.md SR-5.1-SR-5.5 and the temperature-unit decision per section 5.3. Unit strings are Loxone's own format payloads and the documented unit-template spellings [R]; the temperature token list is the spec's prescriptive decision. Expected values hand-derived from the stated rules; format payloads marked observed carry [R] (Config binary census) or [O] (device capture 2026-10-18) in their source line. Given forms: {\"parse\": \"<format>\"} expects {\"unit\", \"precision\", \"kind\"} with precision null when absent; {\"temperature\": \"<format-or-null>\", \"ms_temp_unit\": \"celsius\"|\"fahrenheit\"|null} expects the resolved unit.",
+  "cases": [
+    {
+      "id": "SR53-01-space-celsius",
+      "source": "structure.md SR-5.3; formats are [D v17 p.13 C-style]",
+      "given": {"parse": "%.1f °C"},
+      "expect": {"unit": "°C", "precision": 1, "kind": "float"}
+    },
+    {
+      "id": "SR53-02-floor-label",
+      "source": "structure.md SR-5.3 / section 5.3 floor-heating carve-out; the label is the classic German floor-heating word",
+      "given": {"parse": "%.1f°C Fußboden"},
+      "expect": {"unit": "°C Fußboden", "precision": 1, "kind": "float"}
+    },
+    {
+      "id": "SR53-03-bare-degree-default-celsius",
+      "source": "structure.md SR-5.3 bare degree is the Miniserver unit [D v17 p.9 tempUnit]; Config emits bare-degree literals [R]",
+      "given": {"parse": "%.1f°"},
+      "expect": {"unit": "°C", "precision": 1, "kind": "float"}
+    },
+    {
+      "id": "SR53-04-percent-collapse",
+      "source": "structure.md SR-5.3; literal observed in Config census [R]",
+      "given": {"parse": "%.0f%%"},
+      "expect": {"unit": "%", "precision": 0, "kind": "float"}
+    },
+    {
+      "id": "SR53-05-percent-only",
+      "source": "structure.md SR-5.5 (a lone double-percent yields unit %, kind none)",
+      "given": {"parse": "%%"},
+      "expect": {"unit": "%", "precision": null, "kind": "none"}
+    },
+    {
+      "id": "SR51-06-kilowatt",
+      "source": "structure.md SR-5.3; observed on a real device meter format [O capture 2026-10-18]",
+      "given": {"parse": "%.3fkW"},
+      "expect": {"unit": "kW", "precision": 3, "kind": "float"}
+    },
+    {
+      "id": "SR51-07-kwh",
+      "source": "structure.md SR-5.3; observed on a real device meter format [O capture 2026-10-18]",
+      "given": {"parse": "%.1fkWh"},
+      "expect": {"unit": "kWh", "precision": 1, "kind": "float"}
+    },
+    {
+      "id": "SR52-08-placeholder-precision",
+      "source": "structure.md SR-5.2/SR-5.4; template family [R documented unit templates]",
+      "given": {"parse": "<v.2>m3/h"},
+      "expect": {"unit": "m3/h", "precision": 2, "kind": "value"}
+    },
+    {
+      "id": "SR52-09-placeholder-plain",
+      "source": "structure.md SR-5.2; documented power template [R]",
+      "given": {"parse": "<v>W"},
+      "expect": {"unit": "W", "precision": null, "kind": "value"}
+    },
+    {
+      "id": "SR52-10-placeholder-unknown-suffix",
+      "source": "structure.md SR-5.2 (any run without angle brackets inside the placeholder matches; the unknown-suffix literal is from the Config census [R])",
+      "given": {"parse": "<v.pr>°C"},
+      "expect": {"unit": "°C", "precision": null, "kind": "value"}
+    },
+    {
+      "id": "SR53-11-not-a-format",
+      "source": "structure.md SR-5.3 (no conversion, no placeholder: returned unchanged)",
+      "given": {"parse": "plain text"},
+      "expect": {"unit": "plain text", "precision": null, "kind": "none"}
+    },
+    {
+      "id": "SR51-12-flags-width",
+      "source": "structure.md SR-5.1 (flags and width are consumed by the specifier, not left in the unit)",
+      "given": {"parse": "%5.2f€"},
+      "expect": {"unit": "€", "precision": 2, "kind": "float"}
+    },
+    {
+      "id": "SR54-13-star-precision",
+      "source": "structure.md SR-5.4 (a star width/precision yields none)",
+      "given": {"parse": "%*.*f"},
+      "expect": {"unit": "", "precision": null, "kind": "float"}
+    },
+    {
+      "id": "SR55-14-text-kind",
+      "source": "structure.md SR-5.5",
+      "given": {"parse": "%s"},
+      "expect": {"unit": "", "precision": null, "kind": "text"}
+    },
+    {
+      "id": "SR55-15-integer-kind",
+      "source": "structure.md SR-5.5; millisecond literal from the Config census [R]",
+      "given": {"parse": "%dms"},
+      "expect": {"unit": "ms", "precision": null, "kind": "integer"}
+    },
+    {
+      "id": "SR53-16-repeat-conversion",
+      "source": "structure.md SR-5.3 (every occurrence of the first specifier's text is removed)",
+      "given": {"parse": "%.1f/%.1f"},
+      "expect": {"unit": "/", "precision": 1, "kind": "float"}
+    },
+    {
+      "id": "T53-01-label-does-not-flip",
+      "source": "structure.md section 5.3 step 1-2; premise [R] (suffix is user text, substring tests are unsound)",
+      "given": {"temperature": "%.1f°C Fußboden", "ms_temp_unit": "fahrenheit"},
+      "expect": "celsius"
+    },
+    {
+      "id": "T53-02-explicit-f",
+      "source": "structure.md section 5.3 step 1",
+      "given": {"temperature": "%.1f°F", "ms_temp_unit": "celsius"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-03-bare-f-token",
+      "source": "structure.md section 5.3 step 1 (a lone F token is Fahrenheit)",
+      "given": {"temperature": "%.0fF", "ms_temp_unit": "celsius"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-04-unicode-degree-c",
+      "source": "structure.md section 5.3 step 2",
+      "given": {"temperature": "%.1f℃", "ms_temp_unit": "fahrenheit"},
+      "expect": "celsius"
+    },
+    {
+      "id": "T53-05-bare-degree-follows-device",
+      "source": "structure.md section 5.3 step 3 [D v17 p.9 tempUnit=1 means Fahrenheit]",
+      "given": {"temperature": "%.1f°", "ms_temp_unit": "fahrenheit"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-06-no-unit-follows-device",
+      "source": "structure.md section 5.3 step 3",
+      "given": {"temperature": "%.1f", "ms_temp_unit": "fahrenheit"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-07-missing-format",
+      "source": "structure.md section 5.3 step 3",
+      "given": {"temperature": null, "ms_temp_unit": "fahrenheit"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-08-no-info-celsius",
+      "source": "structure.md section 5.3 step 3 (missing msInfo defaults to Celsius)",
+      "given": {"temperature": "", "ms_temp_unit": null},
+      "expect": "celsius"
+    },
+    {
+      "id": "T53-09-empty-format",
+      "source": "structure.md section 5.3 step 3 (an empty format carries no token)",
+      "given": {"temperature": "", "ms_temp_unit": "fahrenheit"},
+      "expect": "fahrenheit"
+    }
+  ]
+}
