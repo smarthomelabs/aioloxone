@@ -22,7 +22,7 @@ A session is exactly three things (R3c §4):
 
 | Operation | What it gives you |
 |---|---|
-| `snapshot()` | `structure` (the typed `Structure`, filled by A.8) plus `{state_uuid: StateValue(value, ts, confirmed)}` — everything needed to rebuild a consumer's view after a restart |
+| `snapshot()` | `structure` (`aioloxone.structure.Structure`, delivered by A.8 — see `docs/structure.md`) plus `{state_uuid: StateValue(value, ts, confirmed)}` — everything needed to rebuild a consumer's view after a restart |
 | events | one ordered stream: per-uuid `StateValue`s via `subscribe(uuid, cb)`, everything else as `SessionEvent` objects via `subscribe_events(cb)` |
 | `command(cmd)` | one command to one control, answered by a `CommandResult`, optionally verified by reading a state back |
 

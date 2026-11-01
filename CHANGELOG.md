@@ -15,6 +15,17 @@ packages (A.3–A.7).
 
 ### Added
 
+- The typed structure model (`aioloxone.structure`): one pure, tolerant
+  parse turns `LoxAPP3.json` into frozen dataclasses — Miniserver
+  identity, rooms and categories resolved into every control, sub-controls
+  inline, restriction bits and the `jLocked` lock decoding, format and
+  temperature-unit parsing, firmware-version helpers, one uuid index whose
+  credential-state rule keeps NFC codes from ever leaving the library
+  unredacted (PS-27, F#21), and a structure `diff()` for the reload path
+  and dynamic devices. The parsed `Structure` is the shape the session
+  contract promises (A.2). Open questions ride along as live checks:
+  LC-A.8-1 (restriction bits in the wild), LC-A.8-2 (sunrise/sunset
+  units), F#28 (locks never observed locked) (A.8, R4 §2.9).
 - The session contract (`docs/contract.md`): `snapshot()`, the push API
   (`subscribe(uuid, cb)`, `subscribe_events`, `subscribe_connection`,
   `subscribe_structure_changed`), typed commands with declarative
