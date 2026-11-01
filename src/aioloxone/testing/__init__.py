@@ -54,9 +54,44 @@ from .server import (
     UserAccount,
     run_fake_miniserver,
 )
-from .structures import default_states, default_structure
+from .structures import (
+    CATEGORY_UUID,
+    DEFAULT_ICON_UUID,
+    DEFAULT_LAST_MODIFIED,
+    DIMMER_UUID,
+    DIMMER_VALUE_UUID,
+    INFO_STATE_UUID,
+    INFO_UUID,
+    ROOM_UUID,
+    SECURED_ACTION_UUID,
+    SECURED_UUID,
+    SWITCH_ACTION_UUID,
+    SWITCH_STATE_UUID,
+    SWITCH_UUID,
+    TEXT_STATE_UUID,
+    TEXT_UUID,
+    default_states,
+    default_structure,
+)
 
 __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
+    # Synthetic structure ids: the only uuids the fake knows by default, so a
+    # test never has to invent one (and never reaches for a real device's).
+    "CATEGORY_UUID",
+    "DEFAULT_ICON_UUID",
+    "DEFAULT_LAST_MODIFIED",
+    "DIMMER_UUID",
+    "DIMMER_VALUE_UUID",
+    "INFO_STATE_UUID",
+    "INFO_UUID",
+    "ROOM_UUID",
+    "SECURED_ACTION_UUID",
+    "SECURED_UUID",
+    "SWITCH_ACTION_UUID",
+    "SWITCH_STATE_UUID",
+    "SWITCH_UUID",
+    "TEXT_STATE_UUID",
+    "TEXT_UUID",
     "AuthMode",
     "CommandRecord",
     "Corpus",

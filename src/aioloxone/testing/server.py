@@ -107,6 +107,16 @@ _GETJWT_PERMISSION_ARG: Final = 2
 #: Argument index of the client uuid in the same command. [D p. 30]
 _GETJWT_CLIENT_UUID_ARG: Final = 3
 
+#: Argument index of the app name the client sends in the same command. [D p. 30]
+_GETJWT_INFO_ARG: Final = 4
+
+#: Command word that carries the client's own identity: its uuid and app name.
+#: A corpus entry recorded from one client stays replayable by another because
+#: :func:`_command_matches` does not compare those two arguments — the user and
+#: the permission still have to match. [design]
+_CLIENT_OWNED_ARGS: Final = frozenset({"jdev/sys/getjwt"})
+_LOGIN_CLIENT_ARGS: Final = frozenset({_GETJWT_CLIENT_UUID_ARG, _GETJWT_INFO_ARG})
+
 #: Argument index of the action in ``jdev/sps/ios/{hash}/{uuid}/{action}``.
 _IOS_ACTION_ARG: Final = 2
 
@@ -124,6 +134,11 @@ BARE_REPLY: Final = "\x00bare/"
 #: [D p. 31] ``authwithtoken`` has no ``jdev/sys/`` prefix on the wire.  The name
 #: avoids "token"/"key" so the secret scanners do not flag a command word.
 _AUTH_WITH_WORD: Final = "authwithtoken"
+
+#: The segment a corpus entry writes where a per-run hash travels, so the entry
+#: carries no credential (docs/corpus.md).  It matches any hash — see
+#: :func:`_command_matches`.
+_HASH_PLACEHOLDER: Final = "{hash}"
 
 #: [D p. 30, R4 §2.5] Command words the firmware only answers over an
 #: encrypted socket.  ``getkey2`` and ``getvisusalt`` are deliberately **not**
@@ -151,10 +166,18 @@ _INITIAL_TABLE_ORDER: Final = (
     MessageType.WEATHER_TABLE,
 )
 
+#: ``jdev/sps/io/listening``: PyLoxone's event-slot probe, answered with an
+#: empty list because the fake never holds a slot. [R]
+_LISTENING_PROBE: Final = "listening"
+
+#: The reply value a handler produces: the reply string, or ``None`` to fall
+#: through to the built-in behaviour.
+CommandReply = str | None
 #: A handler registered with :meth:`FakeMiniserver.add_handler` answers
-#: ``(command, args, session)`` and returns the reply value, or ``None`` to
-#: fall through to the built-in behaviour.
-CommandHandler = Callable[[str, tuple[str, ...], Any], Awaitable[str | None]]
+#: ``(command, args, session)``.  A plain function is fine — only a handler
+#: that needs to await (an Audioserver emulating a device) must be a coroutine
+#: function, so a test author is never forced to write ``async def``.
+CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[CommandReply]]
 
 
 class AuthMode(StrEnum):
@@ -331,7 +354,8 @@ class FakeMiniserverConfig:
     """Synthetic visualisation password for secured commands (a secret)."""
 
     auth_mode: AuthMode = AuthMode.NONE
-    """HTTP credential gate; see :class:`AuthMode`. [I] LC-A.5-1"""
+    """HTTP credential gate; see :class:`AuthMode`. [design] — the kit's own
+    gate, not a claim about how firmware guards its HTTP."""
 
     username: str = "loxone"
     """Basic-auth user when :attr:`auth_mode` is :attr:`AuthMode.BASIC`."""
@@ -391,7 +415,9 @@ class FakeMiniserverConfig:
     require_visu_challenge: bool = True
     """Refuse ``jdev/sps/ios`` with ``Code 500`` when no ``getvisusalt``
     challenge is outstanding for that connection. [D p. 34] (the hash is
-    meaningless without the salt the challenge carried)."""
+    meaningless without the salt the challenge carried).  ``False`` accepts
+    such a command without checking the hash, so a test can drive a secured
+    control without the challenge dance."""
 
     seed: int | None = None
     """Deterministic stream for salts, keys and tokens → byte-identical
@@ -401,12 +427,32 @@ class FakeMiniserverConfig:
     """Corpus entry to replay; see :meth:`FakeMiniserver.from_corpus`."""
 
     def resolved_structure(self) -> dict[str, Any]:
-        """Return the structure document to serve (a private copy)."""
-        return default_structure() if self.structure is None else json.loads(json.dumps(self.structure))
+        """Return the structure document to serve (a private copy).
+
+        An explicit ``structure`` wins; else a corpus entry's own
+        ``structure.json``, so a fake built from an entry serves what was
+        recorded; else the synthetic default.
+        """
+        source: dict[str, Any] = default_structure()
+        if self.structure is not None:
+            source = self.structure
+        elif self.corpus is not None and self.corpus.structure is not None:
+            source = dict(self.corpus.structure)
+        document: dict[str, Any] = json.loads(json.dumps(source))
+        return document
 
     def resolved_states(self) -> dict[str, float | str]:
-        """Return the initial state store."""
-        return default_states() if self.states is None else dict(self.states)
+        """Return the initial state store.
+
+        The store matches the structure that is actually served: an entry's own
+        structure zeroes its states, the synthetic default comes with the
+        sample values the docs describe.
+        """
+        if self.states is not None:
+            return dict(self.states)
+        if self.structure is None and self.corpus is not None and self.corpus.structure is not None:
+            return _states_from_structure(self.corpus.structure)
+        return default_states()
 
     def resolved_users(self) -> dict[str, UserAccount]:
         """Return the accounts the fake knows."""
@@ -437,6 +483,9 @@ class _Connection:
     token_valid_until: datetime | None = None
     authenticated: bool = False
     status_enabled: bool = False
+    #: Set by ``enablebinstatusupdate`` and cleared when the initial tables have
+    #: gone out, so they follow the acknowledgement instead of racing it.
+    pending_tables: bool = False
     challenge: _Challenge | None = None
     visu_challenges: deque[_Challenge] = field(default_factory=deque)
     known_salts: set[str] = field(default_factory=set)
@@ -501,7 +550,6 @@ class FakeMiniserver:
         self._echo_rules: list[EchoRule] = []
         self._sent: list[SentCommand] = []
         self._armed: list[_FaultState] = []
-        self._refusals = 0
         self._revoked_tokens: set[str] = set()
         self._accepted_tokens: set[str] = set(self.config.tokens)
         self._issued: list[str] = []
@@ -523,17 +571,13 @@ class FakeMiniserver:
     def from_corpus(cls, path: str | Path, **overrides: Any) -> Self:
         """Build a fake that replays a corpus entry. [design].
 
-        Serves the entry's ``structure.json`` when it carries one (the
-        synthetic default otherwise), sends its ``"in"`` frames in order once
-        the client enables status updates, and keeps the recorded commands as
-        expectations for :meth:`assert_sent_matches_corpus`.
+        Serves the entry's ``structure.json`` when it carries one (the synthetic
+        default otherwise), sends its ``"in"`` frames in order once the client
+        enables status updates, and keeps the recorded commands as expectations
+        for :meth:`assert_sent_matches_corpus`.  Passing
+        ``FakeMiniserverConfig(corpus=…`` directly is equivalent.
         """
-        corpus = load_corpus(path)
-        config = FakeMiniserverConfig(corpus=corpus, **overrides)
-        if corpus.structure is not None:
-            config.structure = dict(corpus.structure)
-            config.states = _states_from_structure(config.structure)
-        return cls(config)
+        return cls(FakeMiniserverConfig(corpus=load_corpus(path), **overrides))
 
     # ------------------------------------------------------------------
     # Introspection
@@ -552,15 +596,19 @@ class FakeMiniserver:
     @property
     def url(self) -> str:
         """``http://127.0.0.1:<port>`` once started."""
-        if self._port is None:
-            message = "the fake Miniserver is not listening; await start() or run_fake_miniserver()"
-            raise RuntimeError(message)
-        return f"http://127.0.0.1:{self._port}"
+        return f"http://127.0.0.1:{self._listening_port()}"
 
     @property
     def ws_url(self) -> str:
         """``ws://127.0.0.1:<port>/ws/rfc6455`` once started."""
-        return f"ws://127.0.0.1:{self._port}/ws/rfc6455"
+        return f"ws://127.0.0.1:{self._listening_port()}/ws/rfc6455"
+
+    def _listening_port(self) -> int:
+        """Return the bound port; an unstarted fake has no address to hand out."""
+        if self._port is None:
+            message = "the fake Miniserver is not listening; await start() or run_fake_miniserver()"
+            raise RuntimeError(message)
+        return self._port
 
     @property
     def last_modified(self) -> str:
@@ -721,13 +769,25 @@ class FakeMiniserver:
         self._site = site
 
     async def stop(self) -> None:
-        """Close every connection, socket and task the fake opened.  Idempotent."""
+        """Close every connection, socket and task the fake opened.  Idempotent.
+
+        The pushed-table tasks are cancelled *first*: they hold sockets the
+        teardown is about to close, and awaiting the close first would let them
+        run on and write to a socket that is already gone.
+        """
+        pending = [task for task in self._tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._tasks.clear()
         for connection in list(self._connections):
             if connection.deadline is not None:
                 connection.deadline.cancel()
                 connection.deadline = None
-            with contextlib.suppress(Exception):
-                await connection.ws.close()
+            if not isinstance(connection.ws, _NullWebSocket):  # every listed one is a real socket
+                with contextlib.suppress(Exception):
+                    await connection.ws.close()
         self._connections.clear()
         if self._site is not None:
             with contextlib.suppress(Exception):
@@ -737,12 +797,6 @@ class FakeMiniserver:
             with contextlib.suppress(Exception):
                 await self._runner.cleanup()
             self._runner = None
-        pending = [task for task in self._tasks if not task.done()]
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        self._tasks.clear()
         self._port = None
 
     def build_app(self) -> web.Application:
@@ -848,16 +902,30 @@ class FakeMiniserver:
         return web.json_response(text=json.dumps(self._structure, separators=(",", ":")))
 
     async def _handle_home_http(self, request: web.Request) -> web.Response:
-        """``GET /jdev/sps/home`` — the current states as a JSON map. [design]."""
+        """``GET /jdev/sps/home`` — the current states as a JSON map. [design].
+
+        Runs through the command engine so the read lands in :attr:`sent` like
+        any other command, whichever transport it arrived on.
+        """
         if (denied := self._deny(request)) is not None:
             return denied
-        return self._ll_http("jdev/sps/home", json.dumps(self.states, separators=(",", ":")))
+        return await self._answer_http(request, "jdev/sps/home")
 
     async def _handle_listening(self, request: web.Request) -> web.Response:
-        """``GET /jdev/sps/io/listening`` — the fork's event-slot probe. [R]]."""
+        """``GET /jdev/sps/io/listening`` — the fork's event-slot probe. [R]].
+
+        The generic ``/jdev/sps/io/...`` route answers this command too; the
+        explicit route exists so the probe is visible in :meth:`build_app`.
+        """
         if (denied := self._deny(request)) is not None:
             return denied
-        return self._ll_http("jdev/sps/io/listening", "[]")
+        return await self._answer_http(request, f"jdev/sps/io/{_LISTENING_PROBE}")
+
+    async def _answer_http(self, request: web.Request, command: str) -> web.Response:
+        """Run one fixed command for a dedicated route and render its reply."""
+        route, args = _split_route(command)
+        value, code = await self._execute(self._http_connection(request), command, route, args, transport="http")
+        return self._ll_http(command, value, code=code)
 
     async def _handle_jdev_sps(self, request: web.Request) -> web.Response:
         """Other ``/jdev/sps/...`` GETs are commands too (``checkuservisupwd``)."""
@@ -872,15 +940,13 @@ class FakeMiniserver:
         """
         if (denied := self._deny(request)) is not None:
             return denied
-        command = str(request.match_info["command"])
+        # The URL path *is* the command: /jdev/sps/io/<uuid>/on is the same
+        # command as the websocket text "jdev/sps/io/<uuid>/on" [D p. 33], so
+        # it is rebuilt from the path rather than from the captured tail.
+        command = request.path.lstrip("/")
         connection = self._http_connection(request)
         route, args = _split_route(command)
-        reply = await self._execute(connection, command, route, args, transport="http")
-        if reply is None:  # a command the fake does not know is a route error [O R4 §2.8]
-            return self._html_error(404)
-        value, code = reply
-        if value.startswith(BARE_REPLY):  # a bare JSON reply has no envelope [O]
-            return web.json_response(text=value.removeprefix(BARE_REPLY))
+        value, code = await self._execute(connection, command, route, args, transport="http")
         return self._ll_http(command, value, code=code)
 
     async def _handle_unknown_route(self, request: web.Request) -> web.Response:
@@ -923,11 +989,10 @@ class FakeMiniserver:
 
     async def _handle_websocket(self, request: web.Request) -> web.StreamResponse:
         """Serve the ``/ws/rfc6455`` command socket, or refuse it with ``503``."""
-        if self._refusals > 0:
-            self._refusals -= 1
-            return web.Response(status=503, text="no slot free")
-        if (refuse := self._take(Fault.REFUSE_CONNECTIONS, count=1)) is not None:
-            self._refusals = int(refuse.get("count", 1)) - 1
+        if self._take(Fault.REFUSE_CONNECTIONS) is not None:
+            # ``count=N`` arms N refusals (the arming's own remaining count),
+            # so each refused upgrade consumes one and no second counter is
+            # needed — a second one refused N+1 upgrades.
             return web.Response(status=503, text="no slot free")
         ws = web.WebSocketResponse(heartbeat=None, autoclose=False)
         await ws.prepare(request)
@@ -1046,8 +1111,8 @@ class FakeMiniserver:
     ) -> None:
         """Run one command and send its reply, unless a fault swallows it."""
         reply = await self._execute(connection, command, route, args, transport="ws", encrypted=encrypted)
-        if reply is None:
-            return
+        tables_wanted = connection.pending_tables
+        connection.pending_tables = False
         value, code = reply
         if self._take(Fault.NO_REPLIES) is not None:
             return
@@ -1055,6 +1120,9 @@ class FakeMiniserver:
             await asyncio.sleep(float(delay["seconds"]))
         control = f"salt/{salt}/{command}" if salt else command
         await self._send_ll(connection, control, code, value, fenc=fenc, salt_prefix=salt)
+        if tables_wanted:
+            # [I] LC-A.5-2 the acknowledgement is on the wire before the tables.
+            await self._send_initial_tables(connection)
 
     async def _apply_auth_timeout_fault(self, connection: _Connection, route: str) -> bool:
         """[D] Answer 420 on an unauthenticated socket and close it."""
@@ -1086,7 +1154,10 @@ class FakeMiniserver:
         return False
 
     async def _close_with(self, connection: _Connection, code: int) -> None:
+        """Close one socket with ``code``; a socket already gone is not an error."""
         connection.closed = True
+        if isinstance(connection.ws, _NullWebSocket):
+            return
         with contextlib.suppress(Exception):
             await connection.ws.close(code=code)
 
@@ -1134,15 +1205,22 @@ class FakeMiniserver:
         *,
         transport: str,
         encrypted: bool = False,
-    ) -> tuple[str, int] | None:
-        """Produce ``(value, code)`` for a command, or ``None`` for no reply."""
+    ) -> tuple[str, int]:
+        """Produce ``(value, code)`` for one command.
+
+        A command the fake does not know is *not* an error: it answers the
+        documented ``Code 200`` with ``"0"`` [O R4 §2.8], so there is always a
+        reply.  A fault that swallows the reply is armed separately.
+        """
         secured = route == "jdev/sps/ios"
         self._record(connection, command, route, args, encrypted=encrypted, secured=secured, transport=transport)
         if (fault_reply := self._fault_reply()) is not None:
             return fault_reply
         handler = self._match_handler(route)
         if handler is not None:
-            produced = await handler(command, args, connection)
+            produced = handler(command, args, connection)
+            if isinstance(produced, Awaitable):
+                produced = await produced
             if produced is not None:
                 return produced, 200
         if route in _ENCRYPTED_ONLY and not encrypted:
@@ -1169,7 +1247,7 @@ class FakeMiniserver:
 
     async def _command(
         self, connection: _Connection, command: str, route: str, args: tuple[str, ...]
-    ) -> tuple[str, int] | None:
+    ) -> tuple[str, int]:
         """Dispatch one command through the built-in table. [design]]."""
         auth = await self._auth_command(connection, command, route, args)
         if auth is not None:
@@ -1398,11 +1476,21 @@ class FakeMiniserver:
         self._accepted_tokens.add(token)
 
     def _checkuservisupwd(self, connection: _Connection, args: tuple[str, ...]) -> tuple[str, int]:
-        """Answer ``checkuservisupwd/{hash}``: the config-flow credential probe. [D p. 34]]."""
-        del connection
+        """Answer ``checkuservisupwd/{hash}``: the config-flow credential probe. [D p. 34]].
+
+        The hash is built from the ``getvisusalt`` challenge the client just
+        received, so the probe consumes one challenge exactly like a secured
+        command does.  A probe with no challenge outstanding is refused
+        ``401``: what firmware answers then is unobserved [I] LC-A.5-1.
+        """
         presented = args[0] if args else ""
+        challenge = connection.visu_challenges.popleft() if connection.visu_challenges else None
+        if challenge is None:
+            return "0", 401
         expected = hmac_hex(
-            HashAlg.SHA256, self._rng.label, user_password_hash(HashAlg.SHA256, self.config.visu_code, "")
+            challenge.hash_alg,
+            challenge.key,
+            user_password_hash(challenge.hash_alg, self.config.visu_code, challenge.salt.hex),
         )
         return ("OK", 200) if secrets.compare_digest(expected, presented) else ("0", 401)
 
@@ -1422,7 +1510,10 @@ class FakeMiniserver:
         if challenge is None:
             if self.config.require_visu_challenge:
                 return "0", 500
-            challenge = _Challenge(key=self._rng.hex(32), salt=self._new_salt(), hash_alg=HashAlg.SHA256)
+            # Knob off: there is no challenge to verify against, so the hash is
+            # not checked at all.  A test uses this to drive a secured control
+            # without the challenge dance.
+            return await self._apply_state(uuid, action)
         expected = hmac_hex(
             challenge.hash_alg,
             challenge.key,
@@ -1440,6 +1531,10 @@ class FakeMiniserver:
         """
         uuid = args[0] if args else ""
         action = args[1] if len(args) > 1 else ""
+        if uuid == _LISTENING_PROBE:
+            # [R] PyLoxone polls "jdev/sps/io/listening" for event slots; the
+            # fake never holds one, so the list is always empty.
+            return "[]", 200
         if uuid not in self._state_of_action and uuid not in self.states:
             return "0", 200
         if not self._known_action(action):
@@ -1448,22 +1543,29 @@ class FakeMiniserver:
         return await self._apply_state(uuid, "/".join(args[1:]) or action)
 
     async def _apply_state(self, uuid: str, action: str) -> tuple[str, int]:
-        """Apply an accepted action and push the resulting state. [design]."""
-        if not self._apply_echo(uuid, action):
+        """Apply an accepted action and push the resulting state. [design].
+
+        The delta carries the *state* uuid the echo rule moved, which is what a
+        client subscribes to — not the action uuid the command named (they
+        differ for most Loxone types).
+        """
+        changed = self._apply_echo(uuid, action)
+        if not changed:
             return "OK", 200
-        self._spawn(self._broadcast(uuid))
+        for state_uuid in changed:
+            self._spawn(self._broadcast(state_uuid))
         return "OK", 200
 
-    def _apply_echo(self, uuid: str, action: str) -> bool:
-        """Run the echo rules for one command; ``False`` when none matched."""
-        matched = False
+    def _apply_echo(self, uuid: str, action: str) -> tuple[str, ...]:
+        """Run the echo rules for one command; the state uuids they moved."""
         head, _, argument = action.partition("/")
+        changed: list[str] = []
         for rule in self._echo_rules:
             if rule.action_uuid != uuid or (rule.action is not None and rule.action != head):
                 continue
             self.states[rule.state_uuid] = _echo_value(rule, head, argument, self.states.get(rule.state_uuid, 0.0))
-            matched = True
-        return matched
+            changed.append(rule.state_uuid)
+        return tuple(changed)
 
     @staticmethod
     def _known_action(action: str) -> bool:
@@ -1474,11 +1576,13 @@ class FakeMiniserver:
         """``enablebinstatusupdate``: acknowledge, then send the initial tables.
 
         [D p. 22] the tables exist; **[I]** LC-A.5-2 their *order* and count.
-        The reply goes first so a client can match it, then the tables stream
-        as header + body frames.
+        The tables are only *requested* here: :meth:`_answer_command` sends them
+        once the acknowledgement is on the wire, so a client can always match
+        the reply to its command before the tables arrive. A spawned task would
+        have raced that reply, because the task starts at the ack's first await.
         """
         connection.status_enabled = True
-        self._spawn(self._send_initial_tables(connection))
+        connection.pending_tables = True
         return "OK", 200
 
     # ------------------------------------------------------------------
@@ -1486,13 +1590,21 @@ class FakeMiniserver:
     # ------------------------------------------------------------------
 
     async def _send_initial_tables(self, connection: _Connection) -> None:
-        """Send the corpus frames, else the initial value/text tables. [design]."""
+        """Send the corpus frames, else the configured initial tables. [design].
+
+        A table the fake has no data for (daytimer, weather) is skipped rather
+        than announced empty, so the number of tables a client counts is the
+        number that carry entries. [I] LC-A.5-2
+        """
         if self._corpus_frames:
             await self._send_corpus_frames(connection)
             return
-        if self.config.initial_tables == _INITIAL_TABLE_ORDER or self.config.initial_tables:
-            await self._send_table(connection, MessageType.VALUE_TABLE, encode_value_table(self._value_entries()))
-            await self._send_table(connection, MessageType.TEXT_TABLE, encode_text_table(self._text_entries()))
+        bodies = {
+            MessageType.VALUE_TABLE: encode_value_table(self._value_entries()),
+            MessageType.TEXT_TABLE: encode_text_table(self._text_entries()),
+        }
+        for kind in self.config.initial_tables:
+            await self._send_table(connection, kind, bodies.get(kind, b""))
 
     async def _send_corpus_frames(self, connection: _Connection) -> None:
         """Replay the corpus' inbound frames as the real socket would. [D p. 19-20].
@@ -1525,7 +1637,11 @@ class FakeMiniserver:
         await self._send_binary(connection, kind, body)
 
     async def _send_binary(self, connection: _Connection, kind: MessageType, body: bytes) -> None:
-        """Send ``header`` then ``body`` as two messages, with framing faults. [D]]."""
+        """Send ``header`` then ``body`` as two messages, with framing faults. [D]].
+
+        A message with no payload — the keepalive answer, identifier 6 — is the
+        header alone [D R4 §2.1], so the empty body is not sent as a frame.
+        """
         if self._take(Fault.OUT_OF_SERVICE) is not None:
             await self._send_raw(connection, encode_header(MessageType.OUT_OF_SERVICE, b""))
             await self._close_with(connection, 1000)
@@ -1543,19 +1659,21 @@ class FakeMiniserver:
             await self._send_raw(connection, body[: max(len(body) - 8, 1)])
             return
         await self._send_raw(connection, header)
-        await self._send_raw(connection, body)
+        if body:
+            await self._send_raw(connection, body)
 
     async def _send_raw(self, connection: _Connection, payload: bytes | str) -> None:
         """One outbound websocket message, tracked for the determinism test."""
-        if connection.closed or connection.ws.closed:
+        ws = connection.ws
+        if connection.closed or isinstance(ws, _NullWebSocket) or ws.closed:
             return
         async with connection.send_lock:
             connection.writes.append(payload)
             try:
                 if isinstance(payload, bytes):
-                    await connection.ws.send_bytes(payload)
+                    await ws.send_bytes(payload)
                 else:
-                    await connection.ws.send_str(payload)
+                    await ws.send_str(payload)
             except (ConnectionError, RuntimeError):
                 connection.closed = True
                 logger.debug("fake: peer gone while sending")
@@ -1612,9 +1730,9 @@ class FakeMiniserver:
         """Assert every command the corpus recorded was actually sent. [design].
 
         Matching is on the decrypted command text (the corpus records the
-        logical command, the wire carries it inside the salt envelope), with
-        ``authwithtoken``/``refreshjwt`` compared on their command word only:
-        their hashes are per-run.
+        logical command, the wire carries it inside the salt envelope) and treats
+        the entry's ``{hash}`` segment as the per-run hash it stands for — see
+        :func:`_command_matches`.
         """
         sent = [item.command for item in self._sent]
         missing = [
@@ -1766,18 +1884,13 @@ _FAULT_PARAMS: Final = {
 
 
 class _NullWebSocket:
-    """Stand-in for a websocket on the HTTP path (it never sends). [design]."""
+    """Stand-in for a websocket on the HTTP path: never opened, never sends. [design].
+
+    Only :attr:`closed` is ever read on it — every outbound helper returns
+    straight away on a closed socket — so the null object fakes nothing else.
+    """
 
     closed = True
-
-    async def send_str(self, text: str) -> None:
-        del text
-
-    async def send_bytes(self, data: bytes) -> None:
-        del data
-
-    async def close(self, **kwargs: Any) -> None:
-        del kwargs
 
 
 _NULL_WS: Final = _NullWebSocket()
@@ -1862,13 +1975,29 @@ def _strip_salt(plain: str) -> tuple[str, str]:
 
 
 def _command_matches(expected: str, actual: str) -> bool:
-    """Report whether a sent command satisfies a corpus-recorded one. [design]]."""
+    """Report whether a sent command satisfies a corpus-recorded one. [design].
+
+    The entry records the *logical* command and writes the per-run hash as the
+    ``{hash}`` placeholder (an entry never carries a credential, docs/corpus.md),
+    so that argument matches any hash and every other one must match exactly:
+    a near miss — right control, wrong action — stays red.  The login command
+    additionally carries the *client's* own uuid and app name, which a replay by
+    another client cannot pin, so those two arguments are not compared.
+    """
     if expected == actual:
         return True
-    expected_word = _split_route(expected)[0]
-    if expected_word in {_AUTH_WITH_WORD, "jdev/sys/refreshjwt", "jdev/sys/refreshtoken"}:
-        return _split_route(actual)[0] == expected_word
-    return False
+    expected_word, expected_args = _split_route(expected)
+    actual_word, actual_args = _split_route(actual)
+    if expected_word != actual_word or len(expected_args) != len(actual_args):
+        return False
+    client_owned = expected_word in _CLIENT_OWNED_ARGS
+    for index, (wanted, got) in enumerate(zip(expected_args, actual_args, strict=True)):
+        if wanted in (_HASH_PLACEHOLDER, got):
+            continue
+        if client_owned and index in _LOGIN_CLIENT_ARGS:
+            continue
+        return False
+    return True
 
 
 def _lower_code_value(payload: Mapping[str, Any]) -> str:
