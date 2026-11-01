@@ -143,6 +143,20 @@ def test_state_replies_are_not_auth() -> None:
     assert is_auth_response(reply) is False
 
 
+def test_salt_prefixed_auth_reply_is_still_auth() -> None:
+    """[O, fork ``message.py:143-148`] an encrypted reply echoes the salt envelope.
+
+    Regression, found by the WP-A.5 fake: the control of an encrypted reply is
+    ``salt/<hex>/jdev/sys/<cmd>/...``, and the prefix used to hide the command
+    word, so a ``getjwt`` answer looked like ordinary state and would have been
+    forwarded to subscribers with the token in it.
+    """
+    control = "salt/1a2b3c4d5e6f7a8b/jdev/sys/getjwt/hash/user/4/client-uuid/aioloxone"
+    reply = parse_ll(json.dumps({"LL": {"control": control, "code": 200, "value": "jwt-placeholder"}}))
+    assert isinstance(reply, LLResponse)
+    assert is_auth_response(reply) is True
+
+
 def test_authwithtoken_bare_string_is_marked_secret() -> None:
     """[O, old fork] a bare JSON string from authwithtoken is the raw token."""
     reply = parse_ll('"jwt-placeholder"')
@@ -157,21 +171,31 @@ def test_html_is_never_auth() -> None:
     assert is_auth_response(HtmlError(code=404, text="<html/>")) is False
 
 
-def test_auth_command_list_is_the_fork_list() -> None:
-    assert (
-        frozenset(
-            {
-                "keyexchange",
-                "getkey",
-                "getkey2",
-                "getvisusalt",
-                "getjwt",
-                "gettoken",
-                "refreshjwt",
-                "refreshtoken",
-                "authwithtoken",
-                "killtoken",
-            }
-        )
-        == AUTH_COMMANDS
-    )
+def test_auth_command_list_is_the_fork_list_plus_checktoken() -> None:
+    """[O fork ``connection.py:159-176``; D p. 31-32] the never-forward set.
+
+    The fork's list, plus ``checktoken``: the fork never sent it, this library's
+    :class:`~aioloxone.protocol.auth.AuthMachine` does, and its reply answers a
+    token probe on the encrypted socket.  WP-A.5's fake showed a ``checktoken``
+    answer would otherwise reach subscribers as ordinary state.
+    """
+    fork_list = {
+        "keyexchange",
+        "getkey",
+        "getkey2",
+        "getvisusalt",
+        "getjwt",
+        "gettoken",
+        "refreshjwt",
+        "refreshtoken",
+        "authwithtoken",
+        "killtoken",
+    }
+    assert frozenset(fork_list | {"checktoken"}) == AUTH_COMMANDS
+
+
+def test_checktoken_reply_is_never_forwarded() -> None:
+    """The token probe is protocol traffic, with the token hash in its control."""
+    reply = parse_ll('{"LL": {"control": "jdev/sys/checktoken/hash/loxone", "code": 401, "value": ""}}')
+    assert isinstance(reply, LLResponse)
+    assert is_auth_response(reply) is True
