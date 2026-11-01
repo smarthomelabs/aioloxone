@@ -24,7 +24,8 @@ Beyond primary tags: **[I] appears in 17 places** — 11 rules, the four
 [I] rows of the unit-category table (§5.4), and two inline claims — served
 by **six new live-check ids** (`LC-R.2b-1..6`) and by **naming five open
 existing entries instead of duplicating** (F#8, F#21, F#28, LC-A.8-1,
-LC-A.8-2 re-asked as LC-A.12-7). **[D] page/section citations appear in
+LC-A.8-2 re-asked as LC-A.12-7). (Counts superseded by "Post-fix census"
+in the re-run section: 10 [I] headers, LC-R.2b-1..7.) **[D] page/section citations appear in
 over 40 places** including premises inside policy rules; **[R]** premises
 (the format/unit census restated from the Config-analysis notes) in 7;
 **[X] in 0** — the two candidate [X] claims did not survive verification
@@ -47,7 +48,7 @@ already asks the question) or dropped.
 | jalousie "manual / automatic / all" lock bits | **dropped as structure data** — no source in any allowed input; explicit non-rule that the operating-unit flag `isAutomatic` is not a lock flag [D v17 p. 87]; reachability question kept alive in **LC-R.2b-4** |
 | UTF-8 + latin-1 byte fallback (SR-1.10) | kept as prescriptive policy `[policy]`; the code-page doubt rides on existing **F#8** (not duplicated) |
 | "[X] the web client decodes the same way" (byte fallback) | **dropped** — I could not verify it in the allowed other-client source, so the claim was removed rather than carried |
-| "[X] printf flag set as other matchers use it" (SR-5.1) | re-tagged **[I]** by C analogy (same reason: not re-verified in a client) |
+| "[X] printf flag set as other matchers use it" (SR-5.1) | claim not re-verified in a client, so removed; SR-5.1 first stood as [I] by C analogy, final re-tag (re-run, finding 6): **[D + policy, from R]** — the wider grammar is a prescriptive acceptance that never executes |
 
 ## Open [I] rules with live-check ids
 
