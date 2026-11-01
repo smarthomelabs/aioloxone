@@ -168,3 +168,80 @@ recorded-fixture edits, no HA imports, no new deps, no hardware contact.
 Request changes: fix findings 1–2 (doc-only, one phrase + two entries), sweep
 3–6 in the same pass. Code, tests, evidence chain and hygiene are otherwise
 merge-ready. **NOT MERGED.**
+
+## Second pass (re-run `12c3045`+`5de65e6`+`5c84f72`+`92d86d1`)
+
+Re-reviewed at tip `92d86d1` (branch base unchanged, `5ac6160` lineage;
+`main` at `3f3c2b6` when the merge was made). Verdict: **MERGED** as
+`70c329c`.
+
+### Finding-by-finding verification (current text, not fix-commit claims)
+
+1. **fixed** — `CHANGELOG.md:32–33` now reads "a gate stop built on the
+   documented `stop` word — whether firmware honours it is gated by
+   LC-A.10-1"; the only remaining "live-verified" claim is the
+   2026-09-13 alarm direction (`delayedon/0`/`delayedon/1`), which is [O].
+2. **fixed** — `LIVE-CHECKS.md` LC-A.10-1 doubt (2) and the owner test now
+   exercise `manualPosition/30`, the string `gate_position_command`
+   actually builds (`shading.py:275`), with the `/30`-not-`/50`
+   discriminator recorded in the entry ("a half-open value cannot tell
+   the two bases apart"; Pass names the inverted base ≈ 70). Tags match
+   SF v17 reality: Gate section [D SF 2855-2873] documented as carrying
+   **no** position command [D absence], string credited to fork
+   `cover.py:88-101` [X], `moveToPosition` named as the *Window* command
+   [D SF 6192]. Corroborated against the in-repo protocol reference
+   (`.agents/skills/loxone-protocol/reference/controls.md:47–48`: Gate
+   commands list has no position command; `moveToPosition/0-100` is
+   Window's). `docs/controls/shading.md:41` carries the same corrected
+   row.
+3. **fixed** — `docs/controls/shading.md:22` gate states row points at
+   LC-A.10-1.
+4. **fixed** — LC-A.10-3 Helpers name `window_position`, `window_unlocked`,
+   `has_lock_info`; Fail names the `BIT_*` table — carried out as written.
+5. **fixed** — LC-A.10-4 names `nfc_access_events` / `NfcCodeTouch.access_events`.
+6. **fixed** — LC-A.10-2 and `shading.md:39` cite [D SF 6198-6199] for
+   Window `stop` (since 11.3); only mid-travel chain-drive behaviour
+   stays [I]. "Oldest first" is now [I] in the `parse_last_bell_events`
+   docstring (`intercom.py:127–135`) and `intercom.md:14`, with LC-A.10-6
+   carrying the test/Pass/Fail step (parser preserves input order, so a
+   newest-first finding changes the docstring only).
+7. **fixed** — `security.py:701–710` `CREDENTIAL_STATES` comment narrowed:
+   the index rule is a pinned *subset*, `lastid` enforced for consumers
+   of this mapping only, follow-up = fold `lastid` into A.8's
+   `structure/index.py` (file untouched).
+8–10 unchanged (report-only / pre-existing / known pyc artifact); finding
+9's non-vacuity names are carried in the new commit bodies as asked.
+
+### Re-runs (worktree at `92d86d1`)
+
+| Check | Result |
+|---|---|
+| `uv sync --locked --all-extras` | ok |
+| `uv run pytest -q` | 515 passed, coverage gate green |
+| `uv run ruff check .` / `ruff format --check .` | pass / 52 files formatted |
+| `uv run mypy` | no issues in 52 files |
+| `uv run python scripts/check_coverage.py` | all 29 modules > 95 % |
+| `uv run prek run --all-files` | all 16 hooks passed (known pyc rewrite restored, not committed) |
+| trailer scan `main..HEAD` | empty |
+| secret scan `21b5336..HEAD` | nothing; test IPs are `198.51.100.x` doc space, hosts `.invalid` |
+| intercom.md citation spot-checks | `mute/`+`playTts/{idx}` and `pulse` rows consistent with the in-repo protocol reference; "at/near" tolerance applied |
+
+### Merge (into `main` at `3f3c2b6`)
+
+Merge commit `70c329c`. Conflict resolutions, all per the pre-agreed rules:
+
+- `src/aioloxone/structure/parse.py`: identical lazy-registry patch on both
+  sides (only WP-attribution comment differed) — kept **main's** side.
+- `tests/structure/test_registry.py`: two comment/docstring hunks differed —
+  kept **main's** side both times.
+- `LIVE-CHECKS.md`: HEAD's LC-A.3-1…3 block vs the branch's LC-A.10-1…6 —
+  kept **both sides** (A.3 entries then A.10 entries).
+- `CHANGELOG.md` auto-merged (both sides kept).
+
+### Post-merge verification on `main`
+
+`uv run pytest -q`: **928 passed**, coverage gate green;
+`scripts/check_coverage.py`: OK, all 35 modules > 95 %.
+
+**Decision: MERGED** (`70c329c`).
+
