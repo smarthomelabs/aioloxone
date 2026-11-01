@@ -25,7 +25,6 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, Final
 
-from aioloxone.controls import CONTROL_TYPES
 from aioloxone.errors import LoxoneUnsupportedError
 
 from .index import build_index
@@ -50,6 +49,15 @@ from .units import TemperatureUnit
 __all__ = ["check_and_decode_if_needed", "clean_up_control", "parse_structure"]
 
 _LOGGER: Final = logging.getLogger("aioloxone.structure")
+
+#: Control-type registry seam (WP-A.12). The area modules of
+#: ``aioloxone.controls`` subclass this module's ``Control``, so importing
+#: the registry at parse *import* time is a cycle: whichever package is
+#: imported first half-initialises the other (the stub area modules of
+#: A.8 hid this). ``None`` means "resolve from ``aioloxone.controls`` when
+#: parsing" — by then both packages are complete. Tests monkeypatch this
+#: name to inject a temporary registry.
+CONTROL_TYPES: Mapping[str, type[Control]] | None = None
 
 #: ``reason`` carried by ``LoxoneUnsupportedError`` for undecidable documents.
 _FEATURE: Final = "structure-file"
@@ -234,11 +242,26 @@ def _parse_statistic(value: object) -> StatisticInfo | None:
     return StatisticInfo(frequency=_opt_int(value.get("frequency")) or 0, outputs=tuple(outputs))
 
 
+def _registry() -> Mapping[str, type[Control]]:
+    """Read the control-type registry, lazily resolving the seam.
+
+    Uses the patched ``CONTROL_TYPES`` when a test set one, else imports
+    the live ``aioloxone.controls`` registry (see the seam above,
+    WP-A.12).
+    """
+    if CONTROL_TYPES is not None:
+        return CONTROL_TYPES
+    import aioloxone.controls  # noqa: PLC0415 - lazy: the registry seam above
+
+    return aioloxone.controls.CONTROL_TYPES
+
+
 def _control_type(type_name: str) -> type[Control]:
-    if type_name and type_name not in CONTROL_TYPES and type_name not in _logged_unknown_types:
+    registry = _registry()
+    if type_name and type_name not in registry and type_name not in _logged_unknown_types:
         _logged_unknown_types.add(type_name)
         _LOGGER.debug("unknown control type %r: kept as plain Control", type_name)
-    return CONTROL_TYPES.get(type_name, Control)
+    return registry.get(type_name, Control)
 
 
 def _parse_control(
