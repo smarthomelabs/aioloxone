@@ -4,7 +4,7 @@
 #   bash docs/provenance/owner-patches/guard-clean-room-cases.sh \
 #        --guard-dir /tmp/guard            # a directory holding _lib.sh + the two guards
 #
-# Proves three things, in this order: with AIOLXONE_CLEAN_ROOM unset the block is
+# Proves three things, in this order: with CLEAN_ROOM unset the block is
 # inert (the spec team of R.2 reads the reference on purpose), with the switch set
 # the block denies the four ways a run reaches the reference by accident, and the
 # edit guard denies an edit under the imported history. Exit 0 when all behave.
@@ -27,9 +27,9 @@ fails=0
 check() {  # check <expect> <switch> <guard> <payload-arg>
     local expect="$1" switch="$2" guard="$3" arg="$4"
     if [ "$switch" = "on" ]; then
-        out="$(payload "$arg" | AIOLXONE_CLEAN_ROOM=1 bash "$dir/$guard" 2>&1)"
+        out="$(payload "$arg" | CLEAN_ROOM=1 bash "$dir/$guard" 2>&1)"
     else
-        out="$(payload "$arg" | env -u AIOLXONE_CLEAN_ROOM bash "$dir/$guard" 2>&1)"
+        out="$(payload "$arg" | env -u CLEAN_ROOM bash "$dir/$guard" 2>&1)"
     fi
     got="allow"
     grep -q '"permissionDecision": *"deny"\|BLOCKED by' <<<"$out" && got="deny"

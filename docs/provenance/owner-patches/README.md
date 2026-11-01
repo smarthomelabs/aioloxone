@@ -14,7 +14,7 @@ git apply docs/provenance/owner-patches/<name>.patch           # apply
 | patch | what it does | when | permanent? |
 |---|---|---|---|
 | `01-guard-push-policy.patch` | catches `/usr/bin/git push`, `command git push`, `env git push`, `\git push`; documents the one-push exception WP-R §7.2 recommends | now, both repositories | yes |
-| `02a-guard-clean-room-reads.patch` | the WP-R §3 read block in both guard scripts, behind `AIOLXONE_CLEAN_ROOM=1` | now | yes, inert unless the switch is set |
+| `02a-guard-clean-room-reads.patch` | the WP-R §3 read block in both guard scripts, behind `CLEAN_ROOM=1` | now | yes, inert unless the switch is set |
 | `02b-agent-config-clean-room-denies.patch` | the same denies *unconditionally* in `.claude/settings.json` and `opencode.json` | only for the R.3 window, revert in R.4 | no |
 | `03-agents-rule-4-no-logging.patch` | rule 4 reworded for night-report N5: `protocol/` returns diagnostics, the transport logs | now, then run `scripts/sync-agent-files.py` | yes |
 | `04-prek-ci-provenance-job.patch` | the provenance gate as a prek hook and a CI job, both report-only | now | yes; R.4 flips it to blocking |
