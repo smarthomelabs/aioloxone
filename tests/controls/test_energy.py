@@ -46,7 +46,7 @@ from aioloxone.controls.energy import (
 )
 from aioloxone.protocol.timebase import loxone_time_from_2009_epoch
 from aioloxone.structure import Structure
-from fixtures import a12_structure  # noqa: F401 - registers the session fixture for this module
+from fixtures import _a12_structure_fixture  # noqa: F401 - registers the a12_structure session fixture
 
 GRID = "a1200001-0000-0000-ffff000000000001"
 STORAGE = "a1200002-0000-0000-ffff000000000002"

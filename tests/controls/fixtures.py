@@ -43,13 +43,16 @@ def a10_structure() -> Structure:
     return parse_structure(load_controls_fixture("A.10.json"))
 
 
-@pytest.fixture(scope="session")
-def a12_structure() -> Structure:
+@pytest.fixture(name="a12_structure", scope="session")
+def _a12_structure_fixture() -> Structure:
     """The A.12 overlay: Meters, EnergyManager(2), PowerUnit, Wallbox(2), EFM, AudioZoneV2, weatherServer.
 
-    A fixture (not a plain function) because the WP-A.12 tests take it as a parameter;
-    test modules import this name to register it (the conftest module name belongs to
-    ``tests/structure/``, see the module docstring).
+    A fixture (not a plain function) because the WP-A.12 tests take it as a
+    parameter; test modules import ``_a12_structure_fixture`` to register it
+    under the explicit name ``a12_structure`` (importing it under its own name
+    would collide with the identically named test parameter under ruff F811,
+    and the conftest module name belongs to ``tests/structure/``, see the
+    module docstring).
     """
     return parse_structure(load_controls_fixture("A.12.json"))
 

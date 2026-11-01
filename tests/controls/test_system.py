@@ -31,7 +31,7 @@ from aioloxone.controls.system import (
 )
 from aioloxone.errors import LoxoneProtocolError
 from aioloxone.structure import Structure
-from fixtures import a12_structure  # noqa: F401 - registers the session fixture for this module
+from fixtures import _a12_structure_fixture  # noqa: F401 - registers the a12_structure session fixture
 
 MC = "88000000-0000-0000-ffff000000000001"
 MC_ACTION = "88000000-0000-0000-ffff000000000009"

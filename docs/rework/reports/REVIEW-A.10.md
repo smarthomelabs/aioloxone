@@ -244,4 +244,3 @@ Merge commit `70c329c`. Conflict resolutions, all per the pre-agreed rules:
 `scripts/check_coverage.py`: OK, all 35 modules > 95 %.
 
 **Decision: MERGED** (`70c329c`).
-

@@ -16,7 +16,7 @@ from aioloxone.controls.weather import (
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 from aioloxone.structure import Structure
 from aioloxone.structure.model import WeatherServerInfo
-from fixtures import a12_structure  # noqa: F401 - registers the session fixture for this module
+from fixtures import _a12_structure_fixture  # noqa: F401 - registers the a12_structure session fixture
 
 ACTUAL = "77000000-0000-0000-ffff000000000001"
 FORECAST = "77000000-0000-0000-ffff000000000002"

@@ -31,7 +31,7 @@ from aioloxone.controls.media import (
     volume_step_command,
 )
 from aioloxone.structure import Structure
-from fixtures import a12_structure  # noqa: F401 - registers the session fixture for this module
+from fixtures import _a12_structure_fixture  # noqa: F401 - registers the a12_structure session fixture
 
 ZONE = "a120000f-0000-0000-ffff00000000000f"
 ZONE_ACTION = "a120000f-0000-0000-ffff0000000000ff"
