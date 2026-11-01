@@ -1,0 +1,128 @@
+{
+  "vectors_version": 1,
+  "layer": "auth-commands",
+  "note": "Command-string builders and reply routing per docs/spec/auth.md sections 1, 4, 6, 7 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} (routing per auth.md 4.10 and 7.4: an optional \"salt/<hex>/\" envelope is stripped, routing never depends on whether the route carries the dev/ or jdev/ prefix (protocol.md 6.8 records both spellings and the corpus contradiction), and command words match case-insensitively [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json).",
+  "cases": [
+    {
+      "id": "keyexchange-plain-line",
+      "source": "[D Communicating v16.0 p. 9 step 7; X lxcommunicator sends it with request encryption disabled] plain text, no enc wrapper (LC-R.2a-3 observes acceptance on fw 17)",
+      "given": { "build": "keyexchange", "encrypted_session_key_b64": "UkVQTEFDRU1FTlQ=" },
+      "expect": "jdev/sys/keyexchange/UkVQTEFDRU1FTQ=="
+    },
+    {
+      "id": "getkey2-path-form",
+      "source": "[D Communicating v16.0 p. 29] plain; user is a case-sensitive, percent-encoded path argument [O]",
+      "given": { "build": "getkey2", "user": "test%20user" },
+      "expect": "jdev/sys/getkey2/test%20user"
+    },
+    {
+      "id": "getjwt-slot-order-permission-4",
+      "source": "[D Communicating v16.0 p. 30] {hash}/{user}/{permission}/{uuid}/{info}; permission 4 per owner decision D7; must be sent encrypted (auth.md 1.1); client uuid example is the document's own printed example",
+      "given": {
+        "build": "getjwt",
+        "hash": "LOGIN-HASH-PLACEHOLDER",
+        "user": "test-user",
+        "permission": 4,
+        "client_uuid": "098802e1-02b4-603c-ffffeee000d80cfd",
+        "info": "aioloxone%20client"
+      },
+      "expect": "jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone%20client"
+    },
+    {
+      "id": "authwithtoken-no-jdev-prefix",
+      "source": "[D Communicating v16.0 p. 31] the auth command is literally \"authwithtoken/{hash}/{user}\" - no jdev/sys/ prefix, no tokenHash query flag (auth.md 4.4)",
+      "given": { "build": "authwithtoken", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
+      "expect": "authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user"
+    },
+    {
+      "id": "checktoken-path-form",
+      "source": "[D Communicating v16.0 p. 31-32] verify without renewing; startup path LC-A.4-2",
+      "given": { "build": "checktoken", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
+      "expect": "jdev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user"
+    },
+    {
+      "id": "refreshjwt-path-form",
+      "source": "[D Communicating v16.0 p. 31] firmware >= 10.2 refresh",
+      "given": { "build": "refreshjwt", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
+      "expect": "jdev/sys/refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user"
+    },
+    {
+      "id": "refreshtoken-pre102-trailing-slash",
+      "source": "[D Communicating v16.0 p. 29, 31] pre-JWT refresh for firmware < 10.2; the trailing-slash shape is [I] (LC-R.2a-2) and lives in this one builder",
+      "given": { "build": "refreshtoken_legacy", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
+      "expect": "jdev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user/"
+    },
+    {
+      "id": "killtoken-documented-hash-form",
+      "source": "[D Communicating v16.0 p. 32] tokenHash = HMAC(key, token); whether the raw-token form was ever required is F#12; the builder is the single call site",
+      "given": { "build": "killtoken", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
+      "expect": "jdev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user"
+    },
+    {
+      "id": "getvisusalt-path-form",
+      "source": "[D Communicating v16.0 p. 14] plain, like getkey2",
+      "given": { "build": "getvisusalt", "user": "test-user" },
+      "expect": "jdev/sys/getvisusalt/test-user"
+    },
+    {
+      "id": "checkuservisupwd-path-form",
+      "source": "[D Communicating v16.0 p. 14 + revision history 16.0] checks without acting; the auth machine never sends it (auth.md 6.3)",
+      "given": { "build": "checkuservisupwd", "secured_hash": "VISU-HASH-PLACEHOLDER" },
+      "expect": "jdev/sps/checkuservisupwd/VISU-HASH-PLACEHOLDER"
+    },
+    {
+      "id": "secured-command-path-form",
+      "source": "[D Communicating v16.0 p. 14 step 5] jdev/sps/ios/{hash}/{uuid}/{command}, sent encrypted",
+      "given": { "build": "secured_command", "secured_hash": "VISU-HASH-PLACEHOLDER", "uuid": "11223344-5566-7788-99aabbccddee0011", "action": "on" },
+      "expect": "jdev/sps/ios/VISU-HASH-PLACEHOLDER/11223344-5566-7788-99aabbccddee0011/on"
+    },
+    {
+      "id": "encrypted-plaintext-salt-prefix",
+      "source": "[D Communicating v16.0 p. 26 step 4] salt/{salt}/{cmd} is the encryption plaintext",
+      "given": { "build": "encryption_plaintext", "message_salt": "4f3a", "command": "jdev/sps/io/AI1/on" },
+      "expect": "salt/4f3a/jdev/sps/io/AI1/on"
+    },
+    {
+      "id": "encrypted-wire-form",
+      "source": "[D Communicating v16.0 p. 27] jdev/sys/enc/{percent-encoded base64 ciphertext}; the ciphertext placeholder matches the KAT ciphertext of vectors/crypto.json in shape",
+      "given": { "build": "encrypted_command", "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk+fVtR/U2YU=" },
+      "expect": "jdev/sys/enc/%2Bo7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D"
+    },
+    {
+      "id": "next-salt-rotation-form",
+      "source": "[D Communicating v16.0 p. 9] nextSalt/{prevSalt}/{nextSalt}/{cmd}, sent as the plaintext of the next encrypted command; rotation is a pure decision (auth.md 5.2)",
+      "given": { "build": "next_salt_command", "old_salt": "4f3a", "new_salt": "77aa", "command": "jdev/sps/io/AI1/on" },
+      "expect": "nextSalt/4f3a/77aa/jdev/sps/io/AI1/on"
+    },
+    {
+      "id": "routing-bare-control-dev-spelling",
+      "source": "[X] the web client's own reply examples carry the dev/... spelling (protocol.md 6.8); routing must accept it",
+      "given": { "command_word_of_control": "dev/sys/getkey2/test-user" },
+      "expect": { "command_word": "getkey2" }
+    },
+    {
+      "id": "routing-bare-control-jdev-spelling",
+      "source": "[O corpus ll-dialects] the corpus entry echoes jdev/...; the same word must route identically - routing is prefix-agnostic (protocol.md 6.8)",
+      "given": { "command_word_of_control": "jdev/sys/getkey2/test-user" },
+      "expect": { "command_word": "getkey2" }
+    },
+    {
+      "id": "routing-salt-envelope-stripped",
+      "source": "[I LC-R.2a-1] encrypted replies have been seen carrying the salt/<hex>/ envelope in front of the command; the helper must strip it when present and work without it [P]",
+      "given": { "command_word_of_control": "salt/4f3a/jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone" },
+      "expect": { "command_word": "getjwt" }
+    },
+    {
+      "id": "routing-case-insensitive-word",
+      "source": "[O] command words are case-insensitive, path arguments are not",
+      "given": { "command_word_of_control": "dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user" },
+      "expect": { "command_word": "refreshjwt" }
+    },
+    {
+      "id": "routing-unroutable",
+      "source": "[P auth.md 4.10] an empty or non-command control field routes to no handler",
+      "given": { "command_word_of_control": "" },
+      "expect": { "error": "unroutable-control" }
+    }
+  ]
+}

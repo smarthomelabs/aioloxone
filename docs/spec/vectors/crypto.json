@@ -1,0 +1,127 @@
+{
+  "vectors_version": 1,
+  "layer": "crypto",
+  "note": "Known-answer tests for the deterministic authentication primitives, docs/spec/auth.md sections 3 and 7. Every expected value was computed twice with independent tooling on 2026-11-01 and never inside any earlier project's environment: (a) Python stdlib hashlib/hmac/base64 and (b) system openssl (openssl dgst, openssl enc). Both command lines for each family are recorded in docs/rework/reports/WP-R.2a.md; the AES-256 primitive itself was validated against the FIPS-197 AES-256 known-answer (key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4, plaintext 6bc1bee22e409f96e93d7e117393172a, ciphertext f3eed1bdb5d2a03c064b5a7e3db181f8) with the same openssl build, and each Loxone-shape ciphertext below round-trips through openssl decrypt to the exact padded plaintext. All inputs are synthetic placeholders written for this file (each key_hex is the hex of a printable-ASCII byte string so openssl -hmac can re-derive the HMAC cases independently). No real credential, token, key or salt appears anywhere, and nothing here was produced by a Miniserver. RSA encryption is randomised (PKCS#1 v1.5) and therefore has NO known-answer vector here; its contract is the shape auth.md 2.1-2.3 states. Case families: given {\"password_hash\": {password, salt, hash_alg}} -> expect the UPPER-cased hash hex; given {\"hmac_hex\": {key_hex, message, hash_alg}} -> expect the lowercase hex HMAC of the UTF-8 message under the RAW key bytes from key_hex, case never changed; given {\"aes_encrypt\": {key_hex, iv_hex, plaintext}} -> expect {ciphertext_hex, ciphertext_b64} with zero-byte padding to the 16-byte block (padding sent, auth.md 7.3); given {\"percent_encode\": s} -> expect s with every byte outside unreserved [-._~A-Za-z0-9] percent-encoded (auth.md 3.5, 7.2).",
+  "cases": [
+    {
+      "id": "password-hash-sha1-upper",
+      "source": "[D Communicating v16.0 p. 29] UPPER(hashAlg(\"{password}:{salt}\"))",
+      "given": { "password_hash": { "password": "test-password", "salt": "4f3a", "hash_alg": "SHA1" } },
+      "expect": "ADA6B4E2EF3634208652B3FCF6C63E110277BA55"
+    },
+    {
+      "id": "password-hash-sha256-upper",
+      "source": "[D Communicating v16.0 p. 29] same formula with SHA256",
+      "given": { "password_hash": { "password": "test-password", "salt": "4f3a", "hash_alg": "SHA256" } },
+      "expect": "0E0D8092198CC9935DABE0773BA12B188086F046E8DC3B2C9CAE0E6EEA905987"
+    },
+    {
+      "id": "login-hash-hmac-sha1",
+      "source": "[D Communicating v16.0 p. 15, 30] HMAC-SHA1(key = hex-decoded key, \"{user}:{pwHash}\"), case unchanged",
+      "given": {
+        "hmac_hex": {
+          "key_hex": "30313233343536373839616263646566",
+          "message": "test-user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55",
+          "hash_alg": "SHA1"
+        }
+      },
+      "expect": "cc955b0e038858f9d2716c1f5163a49a4b4e6c99"
+    },
+    {
+      "id": "login-hash-hmac-sha256",
+      "source": "[D Communicating v16.0 p. 15, 30] HMAC-SHA256 variant of the login chain",
+      "given": {
+        "hmac_hex": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "message": "test-user:0E0D8092198CC9935DABE0773BA12B188086F046E8DC3B2C9CAE0E6EEA905987",
+          "hash_alg": "SHA256"
+        }
+      },
+      "expect": "c72a846dff44749de4a8eb2879364866e17aa080fae8b1f78f52ea3e302197df"
+    },
+    {
+      "id": "token-hash-hmac-sha256",
+      "source": "[D Communicating v16.0 p. 31-32] tokenHash = HMAC over the raw token string with the key from a key request; token is a synthetic placeholder",
+      "given": {
+        "hmac_hex": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "message": "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN",
+          "hash_alg": "SHA256"
+        }
+      },
+      "expect": "ce60905491d7690c6ad1dc94048982eb631055628f9c9434245854156356f622"
+    },
+    {
+      "id": "token-hash-hmac-sha1",
+      "source": "[D Communicating v16.0 p. 31-32] SHA1 variant, same chain",
+      "given": {
+        "hmac_hex": {
+          "key_hex": "30313233343536373839616263646566",
+          "message": "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN",
+          "hash_alg": "SHA1"
+        }
+      },
+      "expect": "38ad00de18f64f9454683dadca1483d961356e3a"
+    },
+    {
+      "id": "visu-password-hash-sha256-upper",
+      "source": "[D Communicating v16.0 p. 14] visuHash = UPPER(hashAlg(\"{visuPw}:{salt}\"))",
+      "given": { "password_hash": { "password": "visu-password", "salt": "9b2c", "hash_alg": "SHA256" } },
+      "expect": "6AAB0524B911B314D2AE6EFCA6611E463170DE06414A40F9D32271012E3B5707"
+    },
+    {
+      "id": "secured-command-hash-hmac-sha256",
+      "source": "[D Communicating v16.0 p. 14] HMAC over the BARE visuHash (no \"user:\" prefix, unlike the login chain)",
+      "given": {
+        "hmac_hex": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "message": "6AAB0524B911B314D2AE6EFCA6611E463170DE06414A40F9D32271012E3B5707",
+          "hash_alg": "SHA256"
+        }
+      },
+      "expect": "dcf027d1e7e2e9f9e82e5c07b84d85e3656ca54a2ad70a9fa7d6b4910004af64"
+    },
+    {
+      "id": "aes-256-cbc-zero-pad-encrypt",
+      "source": "[D Communicating v16.0 p. 26-27] AES-256-CBC, ZeroBytePadding, salted plaintext; the 28-byte plaintext is padded with four NUL bytes to 32",
+      "given": {
+        "aes_encrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "plaintext": "salt/4f3a/jdev/sps/io/AI1/on"
+        }
+      },
+      "expect": {
+        "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95798f676ac7f0fb0f93e7d5b51fd4d985",
+        "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk+fVtR/U2YU="
+      }
+    },
+    {
+      "id": "aes-256-cbc-full-block-no-extra-pad",
+      "source": "[D p. 26 ZeroBytePadding + X lxcommunicator vendor/CryptoAdapter.js ZeroPadding] a 32-byte plaintext is a full block: zero padding appends NOTHING (PKCS#7 would add a whole block) - pins auth.md 7.3",
+      "given": {
+        "aes_encrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "plaintext": "salt/4f3a/jdev/sps/io/AI1/on1234"
+        }
+      },
+      "expect": {
+        "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95442db7e935a3382dd94accf73d3b8990",
+        "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlUQtt+k1ozgt2UrM9z07iZA="
+      }
+    },
+    {
+      "id": "percent-encode-base64-cipher",
+      "source": "[D Communicating v16.0 p. 27 URI-Component-Encode; X lxcommunicator applies encodeURIComponent] the ciphertext of the case above addressed on the wire",
+      "given": { "percent_encode": "+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk+fVtR/U2YU=" },
+      "expect": "%2Bo7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D"
+    },
+    {
+      "id": "percent-encode-credential-utf8",
+      "source": "[P auth.md 3.5 + I F#8] UTF-8 percent-encoding of a non-ASCII credential; the UTF-8-versus-latin-1 question stays open (F#8), the encoding form pinned here assumes UTF-8",
+      "given": { "percent_encode": "test user/ø" },
+      "expect": "test%20user%2F%C3%B8"
+    }
+  ]
+}
