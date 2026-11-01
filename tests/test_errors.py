@@ -15,6 +15,7 @@ EXPECTED_TREE: dict[str, str | None] = {
     "LoxoneTimeoutError": "LoxoneConnectionError",
     "LoxoneOutOfServiceError": "LoxoneConnectionError",
     "LoxoneSlotsExhaustedError": "LoxoneConnectionError",
+    "LoxoneProtocolError": "LoxoneConnectionError",
     "LoxoneAuthError": "LoxoneError",
     "LoxoneInvalidCredentialsError": "LoxoneAuthError",
     "LoxoneTokenError": "LoxoneAuthError",
