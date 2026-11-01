@@ -64,7 +64,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   relaxed (or the length field trusted) in one place.
 - **Why it matters:** a wrong assumption desynchronises the stream: every
   later frame is misparsed and states go stale or wrong.
-- **Result:** open
+- **Result:** ported, settled awaiting long-run observation — A.3 ships
+  `FrameDecoder` (`src/aioloxone/protocol/framing.py`) with exactly this
+  discipline (header→body, estimated headers replaceable, bodies never
+  guessed; a body overrun raises `LoxoneProtocolError`). The transport
+  (A.6) must feed it every received frame verbatim. The hours-long
+  subscribed-session observation above still has to run once A.6 lands.
 
 ### F#10. Library-level ping disabled (API-06) — owned by A.7
 
@@ -165,6 +170,85 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   `LoxoneTokenError` in the one place the token state machine branches.
 - **Why it matters:** the reauth flow branches on this signal; the wrong
   one means either a reauth loop or a dead token that is never replaced.
+- **Result:** open
+
+### LC-A.3-1. Which info-bit do firmware 17 gateways set for "estimated"? — owned by A.3 (A.6 feeds it)
+
+- **Helper:** `ESTIMATED_FLAG_BIT` / `header_is_estimated()` in
+  `src/aioloxone/protocol/framing.py`.
+- **The doubt:** [D/I] the published document states “1st Bit: Estimated”
+  for the header info byte (*Communicating with the Miniserver* v16.0
+  p. 20) and `aioloxone` follows it (`info & 0x01`). The old fork tested
+  bit 7 instead (`legacy/.../message.py:125`, `ord(...) >> 7 == 1`).
+  Estimated headers are sent by gateway setups, and no captures of one
+  exist here; the v17 PDF could not be fetched during WP-A.3 (the Loxone
+  CDN answered 403 for every v17 URL, both plain and via a proxy — also
+  plausible fallout of the October 2026 cyberattack on loxone.com), so
+  neither the exact v17 wording nor a live observation backs the bit yet.
+- **Observe first (read-only):** a Gen 2 cluster or Air project uplink is
+  required (the maintainer's Gen 1 is not a gateway). Capture the raw
+  binary websocket messages while a bulk status push runs (opening the
+  Lox App config view triggers one); look at the info byte of headers
+  whose declared length is visibly wrong for the body that follows.
+- **Test (owner runs it):** record `info` of the first header of a large
+  push (a structure download works): `info & 0x01` set on a header that
+  is then replaced by an exact header confirms bit 0; `info & 0x80`
+  instead confirms the fork. Redacted log excerpt only (no token, no IP).
+- **Pass:** bit 0 observed, or the v17 document text quoted verbatim.
+- **Fail:** bit 7 observed — flip `ESTIMATED_FLAG_BIT` (one constant) and
+  note it here.
+- **Why it matters:** a missed estimated header makes the decoder wait for
+  the wrong body length; every later frame misparses until reconnect.
+- **Result:** open
+
+### LC-A.3-2. Does firmware 17 send identifier 4 (daytimer table) in the v16 layout? — owned by A.3
+
+- **Helper:** `decode_daytimer_table()` in `src/aioloxone/protocol/tables.py`.
+- **The doubt:** [D→O] the layout is documented (uuid, float64 default,
+  int32 count, count × 24-byte timers; v16.0 p. 22) and the corpus entry
+  `tests/corpus/tables-daytimer` is synthetic — no real capture of
+  identifier 4 exists, and the old fork never implemented the table
+  (`legacy/.../message.py:262` returned `{}`), so nothing has ever
+  observed it on firmware 17 either. R4 §2.7 flags the daytimer push as
+  the least-exercised table.
+- **Observe first (read-only):** a project with at least one Day Timer
+  control; run `aioloxone watch` (or a debug-logged subscribed session)
+  across a schedule change and capture the identifier-4 payload hex.
+- **Test (owner runs it):** decode the captured payload with
+  `decode_daytimer_table`; the timer minutes must match what the Lox App
+  shows for that control, and the record must consume exactly
+  `24 + 24 × count` bytes.
+- **Pass:** uuids, default value and timer minutes decode plausibly and
+  the record consumes the whole frame.
+- **Fail:** fields shift — a new leading word or a wider timer record;
+  adjust `_DAYTIMER_ENTRY` in the one struct and note the firmware here.
+- **Why it matters:** a silently misdecoded table shows wrong schedules in
+  the integration, and the misparse would end the table at the first bad
+  record instead of raising.
+- **Result:** open
+
+### LC-A.3-3. Which epoch does the weather forecast entry's timestamp use? — owned by A.3
+
+- **Helper:** `weather_entry_time()` in `src/aioloxone/protocol/tables.py`
+  (named inference helper; the decoder keeps the raw `timestamp_raw`).
+- **The doubt:** [I] the weather table's `lastUpdate` is documented as
+  seconds since 2009-01-01 UTC (v16.0 p. 22, `EPOCH_2009_UTC`), but the
+  per-forecast-entry `int32 timestamp` has no stated epoch. A 2009-based
+  epoch reaches 2040-09-09 before overflowing (`EPOCH_2009_UTC + 1e9 s`);
+  a Unix-based epoch overflows in 2038. Which one the server writes is
+  unobserved — the corpus entry `tests/corpus/tables-weather` pins the
+  layout, not the epoch.
+- **Observe first (read-only):** a project with the Loxone weather
+  service; capture one identifier-7 payload and note wall time.
+- **Test (owner runs it):** `weather_entry_time(entry.timestamp_raw)` must
+  land within a few hours of wall time for the first forecast entry
+  (hourly forecast grid).
+- **Pass:** decoded times straddle now — the 2009 base is right.
+- **Fail:** decoded times land ~39 years off (Unix base, `base=
+  datetime(1970, 1, 1, tzinfo=UTC)`) or the field means something else;
+  change the helper's documented base in one place.
+- **Why it matters:** the transport (A.6/A.14) exposes forecast times to
+  the integration; the wrong epoch shows forecasts dated 1981 or 2065.
 - **Result:** open
 
 ### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration

@@ -107,6 +107,21 @@ LE, `Data2`/`Data3` uint16 LE, `Data4` raw — which is
 `uuid.UUID(bytes_le=…)`; in string form it is Loxone's `8-4-4-16`
 (spelling), the last eight bytes as 16 hex digits [D].
 
+## The shipped table and framing entries (WP-A.3)
+
+Beyond the sample, `tests/corpus/` carries eight synthetic entries built
+from the same v16.0 layouts (`docs/protocol/framing.md`):
+`framing-estimated`, `framing-keepalive`, `framing-out-of-service`,
+`ll-dialects`, `tables-value-basic`, `tables-text-alignment`,
+`tables-daytimer` and `tables-weather`. Every binary frame carries the
+full 8-byte header in `header_b64` (the loader rejects anything else).
+`aioloxone.testing.replay.decode_frames` feeds an entry through
+`aioloxone.protocol.framing.FrameDecoder` both as the strict two-message
+wire form (header frame, then body — what a real socket delivers) and as
+the single logical frame recorded here; both must yield the same
+messages, and `expected.jsonl` the listed events (`tests/corpus/
+test_a3_framing_tables.py`).
+
 ## Converting loxstudio's fixtures (owner decision D19)
 
 loxstudio holds Go codec fixtures captured on fw 17.0.3.31 (private
