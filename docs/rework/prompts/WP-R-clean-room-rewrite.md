@@ -172,6 +172,13 @@ Decide R-D2…R-D5 and the §5.5 logging question (§7), then:
   (as behaviour, not as code references). Same for `queue/RUN-*.md`.
 - Tests: none for the scripts beyond a golden fixture pair (one copied
   snippet must be flagged, one independent snippet must pass — prove both).
+- Amend `WP-A.6`, `A.7`, `A.13`–`A.16` and their `queue/RUN-*.md` first:
+  these are the packages behind the A.5 owner gate, and the gate opens only
+  after R.1 is merged.
+- List for the contract gate: the §5.2 items and N3 (`{hash}` wildcard).
+- Draft the AGENTS.md rule-4 wording (N5) and the guard fix (§7.2) as a
+  patch file under `docs/provenance/owner-patches/` for the owner to apply;
+  do not edit protected files.
 - Wire both scripts into prek and CI as a required job, initially
   **report-only** (it fails until R.3 finishes); R.4 flips it to blocking.
 
@@ -376,10 +383,46 @@ package with its own prompt rather than stretched into WP-R.
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
 | R-D1 | How strict? | strict (Ported + Exposed rebuilt) or light (only Ported) | **Decided 2026-11-01: rebuild everything that came from the port (Ported and Exposed), and make it better while doing so (§5).** |
-| R-D2 | In-flight library runs (A.4, A.10, A.11, A.12) | stop now and re-run under R.1 rules; or let them finish and include them in R.3 | **stop A.4 now** (crypto/auth is the most copy-prone layer, 30 fork references in its prompt); let the control packages finish and rewrite them in R.3 |
+| R-D2 | In-flight library runs | — | **Overtaken 2026-11-01:** the night run merged A.4, A.5 and A.9–A.12 before the decision. All of them are in R.3's scope. The library queue holds at the A.5 owner gate; the owner opens it only after R.1 is merged, so A.6 onwards are written under the clean-room rules. |
 | R-D3 | History | `filter-repo` on the existing repo (keeps the project's own ~56 commits); or a fresh root commit at cut-over (simplest, loses project history) | **filter-repo** — keeps blame for the project's own work, repos are private so the force-push costs nothing yet |
 | R-D4 | Credit | keep a courtesy acknowledgement in README; or none | **keep a one-line thanks** — it is free, true, and the community will know the lineage anyway |
 | R-D5 | Telling upstream | before cut-over; after 1.0; not at all | **before going public**, in the same message as the "new project" note to Joachim and Dave; avoids it looking like quiet relabelling |
+
+### 7.1 Decisions from the library night report (2026-11-01), folded into WP-R
+
+The night report of 2026-11-01 (`docs/rework/reports/NIGHT-aioloxone-2026-11-01.md`)
+raised seven questions. The owner's answers, and where WP-R carries them:
+
+| # | Question | Decision | Carried by |
+|---|---|---|---|
+| N1 | Kit plugin pairing (`-p no:aioloxone` + root conftest) | Accept as is | — (no change) |
+| N2 | B.3 harness: copy `tests/testing/harness.py` or ship one in the kit | **Ship it in `aioloxone.testing`**; the integration imports it, never copies it | R.3 (testing layer), R.5 amends WP-B.3 |
+| N3 | Corpus `{hash}` wildcard command matching | Confirm as contract, through the contract gate | R.1 lists it for the gate; R.2 specifies it |
+| N4 | `to_jsonable` leaks typed serial/project fields | Redaction hook, in the rebuild rather than A.15/A.16 | §5.2 |
+| N5 | AGENTS.md rule 4 vs `getLogger` in `protocol/` | **No logging in `protocol/`**: it returns diagnostics, the transport logs them | §5.5; R.1 rewords rule 4 (owner applies, protected file) |
+| N6 | WP-B.10 names `set_timer()`/`automatic()`; the library ships `command_timer`/`command_automatic` | Prompts follow the shipped names | R.5 |
+| N7 | Brightness `or`-chain swallows an explicit 0.0 (fork-faithful, LC-A.9-2) | Fix: an explicit 0 % is sent as 0 % | §5.1, R.3 controls run |
+
+Two related facts from the same report go into R.2/R.3: A.4's
+known-answer tests were generated in the fork's virtualenv (§5.4 replaces
+them with vectors from `openssl`/`hashlib`), and 41 `LC-A.*` plus 9 F#
+live checks are drafted and none run — R.2 marks which spec rules depend on
+them.
+
+### 7.2 Guard gap found 2026-11-01 (owner, R.0)
+
+`scripts/guard/guard_bash.sh` denies `git push` with
+`(^|[;&|[:space:]])git[[:space:]]+push`, which a full path
+(`/usr/bin/git push`) does not match; the integration orchestrator pushed
+that way after its prompt told it to push `main`. Fix in both repositories
+(protected file, owner applies):
+
+- match `git` after `/` too, and `command git`, `env git`, `\git`;
+- decide one push policy: either orchestrators may run exactly
+  `git push origin main` (fast-forward, no `--force`, no other ref) and the
+  guard allows only that, or nobody but the owner pushes and the
+  orchestrator prompts say so. Recommendation: allow the exact
+  fast-forward push of `main`, deny everything else.
 
 ## 8. Verification (whole WP)
 
