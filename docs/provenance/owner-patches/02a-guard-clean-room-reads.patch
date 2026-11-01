@@ -17,20 +17,24 @@ patterns simply never match.
 Cases: `guard-clean-room-cases.sh` proves the block catches a grep, a `git show`
 and an edit, and that everything is inert without the switch.
 
+This patch uses one line of context (`diff -U1`) on purpose: the repository's
+trailing-whitespace hook strips the leading space of a blank context line, which
+truncates a three-line-context hunk. Both blocks land just before the script's
+final exit, where the neighbouring lines are not blank.
+
 --- a/scripts/guard/guard_bash.sh
 +++ b/scripts/guard/guard_bash.sh
-@@ -38,6 +38,25 @@
- deny_if '(twine|flit)[[:space:]]+upload|(uv|poetry|hatch|pdm)[[:space:]]+publish' \
-     "Publishing packages is human-only (trusted publishing from CI)."
+@@ -68,4 +68,22 @@
+     fi
+ fi
 
 +# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
 +# with AIOLXONE_CLEAN_ROOM=1 so the reference implementation is not readable from
 +# the shell; R.2 spec runs leave it unset. Paths that do not exist simply never
-+# match, so the same block is right in both repositories.
++# match, so the same block is right in both repositories. It sits last, before
++# the exit, so every rule above it still wins.
 +if [ "${AIOLXONE_CLEAN_ROOM:-0}" = "1" ]; then
 +    TAINTED='(~/github/PyLoxone|\$HOME/github/PyLoxone|/Users/[^/[:space:]]+/github/PyLoxone|~/github/wt/[^ &;|]*PyLoxone|[[:space:]:;"]legacy/|pyloxone_api|pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md)'
-+    # Reading the reference with a shell tool, in any of the four ways that
-+    # happen by accident: a search, a reader, a git history view, a pager.
 +    if printf '%s' "$cmd" | grep -Eiq "^[^|;&]*(grep|rg|ag|cat|head|tail|less|more|bat|sed|awk|open|code)[^|;&]*${TAINTED}"; then
 +        guard_deny "Clean-room run: the reference implementation is not readable (WP-R section 3). Read docs/spec/ instead; if the spec is missing, report BLOCKED."
 +    fi
@@ -42,15 +46,13 @@ and an edit, and that everything is inert without the switch.
 +    fi
 +fi
 +
- # Production hosts from the owner's environment.
- for var in LOXONE_PROD_HOST HA_PROD_HOST; do
-     hosts="${!var:-}"
+ exit 0
 --- a/scripts/guard/guard_paths.sh
 +++ b/scripts/guard/guard_paths.sh
-@@ -55,6 +55,13 @@
-     # Creating one of these for the first time (repository bootstrap) is allowed; changing it is not.
-     deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply instead.")
-
+@@ -82,5 +82,12 @@
+ for pattern, what in SECRET_PATTERNS:
+     if re.search(pattern, content):
+         deny(f"The new content contains what looks like {what}. Redact it (skill untrusted-input) or use a placeholder.")
 +# Clean-room block (WP-R 3), same switch as guard_bash.sh: an R.3 implementer
 +# neither edits nor reads the reference implementation or the imported history.
 +if os.environ.get("AIOLXONE_CLEAN_ROOM") == "1":
@@ -58,5 +60,5 @@ and an edit, and that everything is inert without the switch.
 +    if any(part in rel for part in CLEAN_ROOM_DENIED):
 +        deny(f"clean-room run: {rel} is the reference implementation or the imported history (WP-R section 3).")
 +
- if rel.startswith("tests/fixtures/recorded/") and target.exists():
-     deny("Recorded captures are immutable evidence. Add a new capture folder instead of editing this one.")
+ sys.exit(0)
+ PY

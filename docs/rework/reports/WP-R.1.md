@@ -107,7 +107,10 @@ report-only. `01`, `02a` and `02b` apply unchanged to the integration repository
 — the files are byte-identical there. Verify with
 `guard-push-cases.sh` (19/19 against a patched guard; against today's guard it
 reports three spellings that get through) and `guard-clean-room-cases.sh` (18/18,
-including the three cases that must stay allowed with the switch off).
+including the three cases that must stay allowed with the switch off). Both suites
+were last run against the files that the committed patches produce in a clean
+worktree, not against hand-written copies, and the five patches are `git apply
+--check` clean in the form the repository's own whitespace hooks leave them in.
 
 ## Contract gate
 

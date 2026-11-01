@@ -18,6 +18,10 @@ all. WP-R section 7.2 recommends instead allowing exactly `git push origin main`
 the hunk, commented, so the owner flips the policy with one edit and nothing
 else changes.
 
+This patch uses one line of context (`diff -U1`): the repository's
+trailing-whitespace hook strips the leading space of a blank context line, which
+truncates a wider hunk.
+
 Test cases: `docs/provenance/owner-patches/guard-push-cases.sh` runs all of
 them against the installed guard and prints PASS/FAIL per case.
 

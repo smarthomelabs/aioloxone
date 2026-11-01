@@ -8,6 +8,10 @@ tree still holds ported files until R.3 is merged, so a blocking hook here would
 break AGENTS.md rule 12 for every package in the meantime. `run_gate.sh` exits 0
 in report mode whatever it finds, which is what makes the hook safe to land now.
 
+This patch uses one line of context (`diff -U1`): the repository's
+trailing-whitespace hook strips the leading space of a blank context line,
+which truncates a wider hunk.
+
 What the two hunks do:
 
 - `.pre-commit-config.yaml`: a local `provenance-gate` hook, `always_run`,
