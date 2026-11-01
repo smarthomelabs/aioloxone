@@ -179,3 +179,61 @@ No re-review of the green items needed; a delta check of the two `Read
 first` blocks suffices. Everything else in R.1 is done and verified.
 
 NOT MERGED
+
+## Second pass (delta re-review of `824419b`, merged)
+
+The runner fixed all three findings in one docs-only commit (`824419b`).
+Delta check per the path to merge; the green items from the first pass
+were not re-reviewed. Review worktree: detached `.wt/review-R.1b` at
+`824419b` (the branch itself stays checked out in `.wt/R.1`).
+
+1. **Finding 1 — FIXED.** A.7's `Read first` (read from the tree, not
+   the commit message) no longer names the fork's incident note. It now
+   points at `docs/rework/research/01-current-state-audit.md` §3.1,
+   which exists and carries all five named rows (supervisor, fatal
+   close codes, read watchdog, token lifecycle, transient 401 — audit
+   lines 366–376, inside §3.1). The incident path
+   `docs/incidents/2026-09-02-…` appears in the prompt only under
+   `#### Reference implementation map (spec team only)` (line 110,
+   inside the 86–119 section).
+2. **Finding 2 — FIXED.** A.16's `Read first` points at the in-repo
+   `docs/rework/00-rework-proposal.md` §4/§6. Both exist; §4 (Quality
+   bar) contains the conformance suite and soak tests the prompt relies
+   on, §6 (Plan and effort) carries the phase table with the phase-1
+   exit criterion.
+3. **Finding 3 — FIXED, one nit.** The restated counts reproduce:
+   `git show d8e4bb0 | grep -c '^-.*PyLoxone.*research/'` = **22**,
+   `'^+.*docs/rework/research/'` = **55**, both exact. The "24
+   references" is exact as the count of `docs/rework/research/`
+   occurrences in the eleven prompts' `Read first` blocks. Nit
+   (non-blocking): the sentence does not name that scope — a naive
+   whole-file grep counts 47 (35 above the spec-team map). The number
+   under-states rather than over-states, unlike the original finding.
+4. **Sweep — CLEAN and non-vacuous.** The README loop and its `/Users/`
+   variant over the 11 amended prompts print nothing; the same two
+   patterns over each `RUN-A.*` read-first block (cut at
+   `**How to work:**`, each block genuinely 12 lines) print nothing.
+   The only remaining `PyLoxone` mentions in the RUN files are the
+   clean-room prohibition itself (line 46 in each) — as the report
+   says.
+5. **Delta — EXACTLY four files.** `git diff abb0df2..HEAD --stat`:
+   prompts README, WP-A.7, WP-A.16, `reports/WP-R.1.md`. Nothing else.
+6. **Battery — GREEN.** `pytest -q` **1774 passed**; `ruff check` +
+   `ruff format --check` clean (113 files); `mypy` clean (112 files);
+   `prek run --all-files` **16/16 hooks passed**. The tracked
+   `scripts/__pycache__/*.pyc` rewrite appeared again; restored, not
+   committed, not counted.
+7. **Trailers + secrets — EMPTY.** Trailer grep over `main..HEAD`
+   empty; strict secret grep over the diff hits only policy prose and
+   the fork-path quotes in this review report itself; gitleaks hook
+   passed. (The pre-existing absolute-path NIT stands, unchanged.)
+
+**Merge:** main had moved to `23890ac` meanwhile; `status --short`
+proved empty, merge-tree dry-run was clean, merged `--no-ff` as
+**`5909b56`**. Post-merge on main: `uv run pytest -q` **1774 passed**;
+`./scripts/provenance/run_gate.sh` **exit 0** (report-only; its
+pre-R.3 term/file hits are expected); `check_coverage.py` **OK, all 43
+modules > 95 %**. Review worktree `.wt/review-R.1b` removed after this
+append; `.wt/main` carries only this review commit.
+
+MERGED
