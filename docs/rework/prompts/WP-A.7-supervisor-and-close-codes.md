@@ -20,11 +20,11 @@ Read first: `AGENTS.md`, `.agents/skills/loxone-protocol/SKILL.md`,
 `.agents/skills/aioloxone-lib/SKILL.md`, `docs/contract.md`,
 `docs/transport.md`, `docs/testing/fake-miniserver.md`, and
 
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/04-loxone-protocol-and-features.md` §2.8 (close codes, LL codes, 477), §5 M6, M11, S13
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot"
+- `docs/rework/research/04-loxone-protocol-and-features.md` §2.8 (close codes, LL codes, 477), §5 M6, M11, S13
+- `docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot"
 - `/Users/alexandergeeraerts/github/PyLoxone/docs/incidents/2026-09-02-401-during-miniserver-reboot.md`
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/02-ha-best-practices.md` §2.1 ("It owns reconnection"), §1 Silver `log-when-unavailable`
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/03c-rebuttal-and-verdict.md` §2.2 (restart survival)
+- `docs/rework/research/02-ha-best-practices.md` §2.1 ("It owns reconnection"), §1 Silver `log-when-unavailable`
+- `docs/rework/research/03c-rebuttal-and-verdict.md` §2.2 (restart survival)
 
 ## Goal
 
@@ -51,7 +51,40 @@ to contract events:
 
 ## Inputs
 
-### Port from (fork at `d266d8e`)
+### Specification sources (clean room — WP-R §3)
+
+R.1 rewrites this section: an **implementation run reads specifications, not
+the reference project**. Read, in order:
+
+- `docs/spec/<this package>.md` and `docs/spec/vectors/*.json` — behaviour,
+  states, wire effects and language-neutral test vectors, written by the R.2
+  spec team. If the spec for this package does not exist yet, report
+  `BLOCKED: docs/spec/<this package>.md missing (R.2)` and stop: the fallback
+  this prompt used to offer — reading the reference implementation — is exactly
+  what WP-R removes.
+- `docs/contract.md`, `schema/`, `src/aioloxone/contract.py` — the A.2 session
+  contract.
+- `docs/protocol/` and `docs/controls/` — in-repo protocol and control notes.
+- `docs/rework/research/` — the in-repo research copies (R.2 strips their
+  reference file:line citations so they can be allow-listed whole).
+- Loxone documents in `~/Library/Caches/pyloxone/` (cite file and page, as the
+  corpus does), `LIVE-CHECKS.md` results (a result is a fact), and
+  `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
+  transcribe.
+
+The map below names files in the reference project. It is for the **R.2 spec
+team**, who may read everything and turn it into prose in `docs/spec/`. An
+implementation run must not open, grep, `git show` or `git log -p` it, nor
+anything else under the reference checkout, `legacy/` or an installed
+`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
+make that a failed run, not a judgement call.
+
+make that a failed run, not a judgement call.
+
+Where a section below cites a reference file, line or test, that citation
+is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
+the rule, never the citation.
+#### Reference implementation map (spec team only)
 
 Paths relative to `/Users/alexandergeeraerts/github/PyLoxone/`:
 
@@ -192,6 +225,18 @@ Repairs and HA logging (B.3/B.29 react to the events), the CLI (A.15),
 the long soak (A.16), structure parsing (A.8).
 
 ## Rules
+- **Clean room (WP-R §3).** Implement from `docs/spec/`, `docs/contract.md` and
+  `schema/`, `docs/protocol/` and `docs/controls/`, the in-repo
+  `docs/rework/research/` copies, the Loxone PDFs with page numbers and
+  `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
+  checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
+  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  spec is a `BLOCKED` report, not a licence to read code.
+- **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
+  inherited defects you must not reproduce, §5.2 keeps API changes additive and
+  gated, §5.3 single source of truth, §5.4 tests that prove more, §5.5 design
+  and performance, §5.6 what "better" does not mean. Name in your report which
+  §5 item each deliberate improvement answers.
 
 - No sleeps on the real clock in tests beyond a few milliseconds.
 - Every log line at most once per outage at INFO; per-attempt details at

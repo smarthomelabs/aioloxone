@@ -20,10 +20,10 @@ Read first: `AGENTS.md`, `src/aioloxone/protocol/AGENTS.md` (if present),
 `.agents/skills/loxone-protocol/SKILL.md`, `.agents/skills/aioloxone-lib/SKILL.md`,
 `docs/contract.md`, and
 
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/04-loxone-protocol-and-features.md` §2.5 (auth and encryption), §2.6 (secured commands), §2.8 (codes incl. 477), §5 M11, §6.1 (lxcommunicator lessons)
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/01-current-state-audit.md` §3.1 rows "Token lifecycle", "Command encryption", "Secured commands", "Auth-reply filter", "Secret-free logging"; §3.4
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/07-platinum-gap-audit.md` §6 last row (cryptography instead of pycryptodome)
-- `/Users/alexandergeeraerts/github/PyLoxone/docs/rework/research/08-domain-switch-workplan.md` §1.1 row "Token request client info" (new client UUID; never reuse the old token)
+- `docs/rework/research/04-loxone-protocol-and-features.md` §2.5 (auth and encryption), §2.6 (secured commands), §2.8 (codes incl. 477), §5 M11, §6.1 (lxcommunicator lessons)
+- `docs/rework/research/01-current-state-audit.md` §3.1 rows "Token lifecycle", "Command encryption", "Secured commands", "Auth-reply filter", "Secret-free logging"; §3.4
+- `docs/rework/research/07-platinum-gap-audit.md` §6 last row (cryptography instead of pycryptodome)
+- `docs/rework/research/08-domain-switch-workplan.md` §1.1 row "Token request client info" (new client UUID; never reuse the old token)
 
 ## Goal
 
@@ -44,7 +44,40 @@ All cryptography and authentication logic as **sans-I/O** code in
 
 ## Inputs
 
-### Port from (fork at `d266d8e`)
+### Specification sources (clean room — WP-R §3)
+
+R.1 rewrites this section: an **implementation run reads specifications, not
+the reference project**. Read, in order:
+
+- `docs/spec/<this package>.md` and `docs/spec/vectors/*.json` — behaviour,
+  states, wire effects and language-neutral test vectors, written by the R.2
+  spec team. If the spec for this package does not exist yet, report
+  `BLOCKED: docs/spec/<this package>.md missing (R.2)` and stop: the fallback
+  this prompt used to offer — reading the reference implementation — is exactly
+  what WP-R removes.
+- `docs/contract.md`, `schema/`, `src/aioloxone/contract.py` — the A.2 session
+  contract.
+- `docs/protocol/` and `docs/controls/` — in-repo protocol and control notes.
+- `docs/rework/research/` — the in-repo research copies (R.2 strips their
+  reference file:line citations so they can be allow-listed whole).
+- Loxone documents in `~/Library/Caches/pyloxone/` (cite file and page, as the
+  corpus does), `LIVE-CHECKS.md` results (a result is a fact), and
+  `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
+  transcribe.
+
+The map below names files in the reference project. It is for the **R.2 spec
+team**, who may read everything and turn it into prose in `docs/spec/`. An
+implementation run must not open, grep, `git show` or `git log -p` it, nor
+anything else under the reference checkout, `legacy/` or an installed
+`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
+make that a failed run, not a judgement call.
+
+make that a failed run, not a judgement call.
+
+Where a section below cites a reference file, line or test, that citation
+is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
+the rule, never the citation.
+#### Reference implementation map (spec team only)
 
 Paths relative to `/Users/alexandergeeraerts/github/PyLoxone/`. Port
 behaviour, not structure; the fork mixes all of this into one class.
@@ -179,14 +212,14 @@ A.2: `contract.TokenData`, `errors.py`. A.3: `protocol/ll.py`
 
 ## Tests
 
-- Known-answer tests: HMAC/hash vectors ported from
-  `test_hash_credentials_follows_the_loxone_auth_protocol` (both
-  algorithms), AES round trip with a fixed key/IV and a recorded ciphertext
-  computed once with the fork's pycryptodome code (generate the vector in
-  the fork's `.venv` at `/Users/alexandergeeraerts/github/PyLoxone/.venv`,
-  read-only, and paste the hex into the test; say so in the commit),
+- Known-answer tests: HMAC/hash vectors from
+  `docs/spec/vectors/auth.json` (R.2 writes them language-neutrally, both
+  algorithms), AES round trip with a fixed key/IV plus a recorded ciphertext
+  computed with `openssl enc` (document the exact command in the test),
   RSA: encrypt with a test keypair's public half, decrypt with the private
-  half.
+  half. Do not generate a vector inside the reference project's environment:
+  the first A.4 run did, and WP-R §5.4 replaces those vectors precisely
+  because of it.
 - `AuthMachine` scenario tests as tables of (reply in → actions out):
   fresh login; token reuse with `checktoken` OK; `checktoken` 401 →
   password login; refresh success emits `TokenChanged`; three failed
@@ -218,6 +251,18 @@ policy (A.7), secured details parsing for intercom video (A.6/B.22),
 `checkuservisupwd` flows in the integration (post-1.0).
 
 ## Rules
+- **Clean room (WP-R §3).** Implement from `docs/spec/`, `docs/contract.md` and
+  `schema/`, `docs/protocol/` and `docs/controls/`, the in-repo
+  `docs/rework/research/` copies, the Loxone PDFs with page numbers and
+  `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
+  checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
+  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  spec is a `BLOCKED` report, not a licence to read code.
+- **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
+  inherited defects you must not reproduce, §5.2 keeps API changes additive and
+  gated, §5.3 single source of truth, §5.4 tests that prove more, §5.5 design
+  and performance, §5.6 what "better" does not mean. Name in your report which
+  §5 item each deliberate improvement answers.
 
 - Sans-I/O: no asyncio/aiohttp/socket imports in `protocol/`.
 - Secrets never appear in logs, exceptions, `repr` or test output; every

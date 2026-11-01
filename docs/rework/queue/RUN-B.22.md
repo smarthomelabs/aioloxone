@@ -8,9 +8,10 @@ Paste everything below the line into a fresh coding agent.
 
 You are implementing one work package of a planned rewrite: the Home Assistant
 integration **Loxone Miniserver** (`~/github/ha-loxone-miniserver`) and its
-protocol library **aioloxone** (`~/github/aioloxone`). Both are local git
-repositories with no remote. Nothing is pushed, tagged or published without the
-owner's explicit instruction. You never contact the owner's live Miniserver or
+protocol library **aioloxone** (`~/github/aioloxone`). The library repository has a
+remote (`origin`) and is published on PyPI; the integration repository may not.
+Nothing is pushed, tagged or published without the owner's explicit
+instruction. Leave your branch ready and report it instead of pushing. You never contact the owner's live Miniserver or
 Home Assistant, and never use any `mcp__loxone__*` tool.
 
 **Your package:** WP-B.22, camera and image (intercom).

@@ -8,9 +8,10 @@ Paste everything below the line into a fresh coding agent.
 
 You are implementing one work package of a planned rewrite: the Home Assistant
 integration **Loxone Miniserver** (`~/github/ha-loxone-miniserver`) and its
-protocol library **aioloxone** (`~/github/aioloxone`). Both are local git
-repositories with no remote. Nothing is pushed, tagged or published without the
-owner's explicit instruction. You never contact the owner's live Miniserver or
+protocol library **aioloxone** (`~/github/aioloxone`). The library repository has a
+remote (`origin`) and is published on PyPI; the integration repository may not.
+Nothing is pushed, tagged or published without the owner's explicit
+instruction. Leave your branch ready and report it instead of pushing. You never contact the owner's live Miniserver or
 Home Assistant, and never use any `mcp__loxone__*` tool.
 
 **Your package:** WP-A.12, Controls: energy, audio zone, weather, system.
@@ -38,6 +39,15 @@ cd ~/github/wt/aioloxone-A.12
 
 
 **How to work:**
+- **Clean room (WP-R §3, in force since R.1):** implement from `docs/spec/`,
+  `docs/contract.md` and `schema/`, `docs/protocol/` and `docs/controls/`, the
+  in-repo `docs/rework/research/` copies, the Loxone PDFs and `LIVE-CHECKS.md`.
+  Never open, grep, `git show` or `git log -p` the reference checkout
+  (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an installed
+  `pyloxone*` package; the reference map in your package prompt is for the R.2
+  spec team. A missing spec is `BLOCKED`, not a reason to read code. The guard
+  deny rules and `scripts/provenance/run_gate.sh` make it a failed run.
+
 - Do exactly what the package says; its out-of-scope list is binding. Defects or
   questions outside your scope go in your report, not in your diff.
 - Evidence tags on every protocol statement: [D] documented, [O] observed,
@@ -63,6 +73,7 @@ uv run mypy
 uv run pytest
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
+scripts/provenance/run_gate.sh
 ```
 
 **Report** (write it to `docs/rework/reports/WP-A.12.md` in your worktree, commit
