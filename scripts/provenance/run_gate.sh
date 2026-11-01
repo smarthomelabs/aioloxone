@@ -19,6 +19,9 @@
 #   PROVENANCE_TARGETS   paths to scan (default: "src tests")
 #   PROVENANCE_ALLOWLIST allow-list TOML (default: scripts/provenance/allowlist.toml)
 #   PROVENANCE_CACHE_DIR fingerprint-set cache dir (default: the user cache dir)
+#   PROVENANCE_JSON_DIR  write similarity.json and citations.json here (CI job
+#                        uploads them, so a finding is reviewable without a
+#                        local reference checkout)
 #
 # Nothing here writes to a reference repository, and nothing fetches from a
 # remote: the similarity script reads the refs with local git commands only.
@@ -80,17 +83,27 @@ for spec in "${REFS[@]:-}"; do
     REF_ARGS+=(--ref "$spec")
 done
 
+# PROVENANCE_JSON_DIR: keep the machine-readable reports, so CI can upload them
+# and a finding is reviewable without re-running the scan locally.
+if [ -n "${PROVENANCE_JSON_DIR:-}" ]; then
+    mkdir -p "$PROVENANCE_JSON_DIR"
+fi
+
 if [ "${#REF_ARGS[@]}" -gt 0 ]; then
     similarity_ran=1
     args=(scripts/provenance/similarity.py "${REF_ARGS[@]}" --allowlist "$ALLOWLIST")
     [ -n "${PROVENANCE_CACHE_DIR:-}" ] && args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
+    [ -n "${PROVENANCE_JSON_DIR:-}" ] && args+=(--json "${PROVENANCE_JSON_DIR}/similarity.json")
     # shellcheck disable=SC2086
     uv run python "${args[@]}" $TARGETS || status=1
 else
     echo "  similarity scan skipped: no reference corpus is available here"
 fi
 
-uv run python scripts/provenance/citations.py $TARGETS || status=1
+citations_args=(scripts/provenance/citations.py)
+[ -n "${PROVENANCE_JSON_DIR:-}" ] && citations_args+=(--json "${PROVENANCE_JSON_DIR}/citations.json")
+# shellcheck disable=SC2086
+uv run python "${citations_args[@]}" $TARGETS || status=1
 
 if [ "$MODE" = "report" ]; then
     if [ "$status" -ne 0 ]; then

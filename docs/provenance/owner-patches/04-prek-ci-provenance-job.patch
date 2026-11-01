@@ -1,0 +1,76 @@
+From: WP-R R.1 (provenance gate)
+Subject: [PATCH 4] prek and CI: run the provenance gate, report-only
+
+    git apply docs/provenance/owner-patches/04-prek-ci-provenance-job.patch
+
+WP-R 4 R.1 wires both scans in as a job that is **report-only by design**: the
+tree still holds ported files until R.3 is merged, so a blocking hook here would
+break AGENTS.md rule 12 for every package in the meantime. `run_gate.sh` exits 0
+in report mode whatever it finds, which is what makes the hook safe to land now.
+
+What the two hunks do:
+
+- `.pre-commit-config.yaml`: a local `provenance-gate` hook, `always_run`,
+  report-only. A developer sees the findings on every commit, and the run still
+  passes.
+- `.github/workflows/ci.yaml`: a `provenance` job with the same call plus the
+  machine-readable reports as an artefact. It needs `fetch-depth: 0` to scan the
+  imported history, and it runs without the reference project (the gate says so
+  and scans the citation lint alone), so a PR from a fork is not silently
+  greener than a local run.
+
+R.4 flips both to blocking: the hook gets `--blocking`, the job gets
+`PROVENANCE_GATE=blocking`, and the artefact step is what a reviewer reads to
+sign off the last finding.
+
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -64,6 +64,13 @@
+         pass_filenames: false
+         files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|\.github/|\.agents/|\.claude/|opencode\.json|\.gemini/|\.gitignore|tests/meta/)
+ 
++      - id: provenance-gate
++        name: provenance gate (report-only until WP-R R.3)
++        entry: scripts/provenance/run_gate.sh
++        language: script
++        pass_filenames: false
++        always_run: true
++
+       - id: pytest-fast
+         name: pytest (fast subset, no network)
+         entry: uv run --no-sync pytest -x -q -m "not slow" --no-cov -p no:cacheprovider
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -132,6 +132,32 @@
+         run: uv run --no-sync prek run gitleaks --all-files
+ 
+   # ---------------------------------------------------------------------------
++  # provenance: the WP-R gate. Report-only until R.3 lands, so the job is
++  # information, not a wall: it prints both scans and uploads them. R.4 makes it
++  # blocking (PROVENANCE_GATE=blocking) once no ported file is left.
++  # ---------------------------------------------------------------------------
++  provenance:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v7
++        with:
++          fetch-depth: 0            # the imported history under legacy/ is a corpus
++      - uses: astral-sh/setup-uv@v7
++        with:
++          python-version: ${{ env.DEFAULT_PYTHON }}
++      - run: uv sync --group dev
++      - name: Provenance gate (report-only)
++        env:
++          PROVENANCE_JSON_DIR: provenance
++        run: uv run --no-sync scripts/provenance/run_gate.sh
++      - uses: actions/upload-artifact@v5
++        if: always()
++        with:
++          name: provenance-reports
++          path: provenance/
++          if-no-files-found: warn
++
++  # ---------------------------------------------------------------------------
+   # build: sdist + wheel build cleanly; on a tag the version must equal the tag.
+   # Publishing is a separate, human-approved workflow (release.yaml, trusted
+   # publishing through the `pypi` environment with required reviewers).

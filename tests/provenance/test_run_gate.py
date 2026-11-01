@@ -10,6 +10,7 @@ to be able to fail, or the gate would be decorative.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -148,3 +149,16 @@ def test_help_explains_the_two_modes(tmp_path: Path, dirty_tree: Path) -> None:
 
 def test_the_gate_script_is_executable() -> None:
     assert GATE.stat().st_mode & 0o111, "prek and CI call it directly"
+
+
+def test_the_json_directory_keeps_both_reports(reference_repository: Path, dirty_tree: Path, tmp_path: Path) -> None:
+    """CI uploads the two reports, so a finding is reviewable without the fork."""
+    out = tmp_path / "reports"
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {"PROVENANCE_JSON_DIR": str(out)}
+    result = _run([], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    similarity = json.loads((out / "similarity.json").read_text(encoding="utf-8"))
+    citations = json.loads((out / "citations.json").read_text(encoding="utf-8"))
+    assert any(f["violated"] for f in similarity["files"]), "the report must carry the finding"
+    assert "hits" in citations
+    assert citations["fork_files"], "the citation lint ships its reference file list"

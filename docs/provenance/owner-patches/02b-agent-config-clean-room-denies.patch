@@ -1,0 +1,69 @@
+From: WP-R R.1 (provenance gate)
+Subject: [PATCH 2b] agent config: hard read denies for the R.3 window (WP-R 3)
+
+    git apply docs/provenance/owner-patches/02b-agent-config-clean-room-denies.patch
+
+The env-gated block in 02a is what R.3 runs enable per run. This is the hard
+variant for the two configuration files, for the window in which R.3 runs: the
+reference implementation is not readable by any agent, whatever it sets. Apply
+it for that window and revert it in R.4 (WP-R R.2 runs in between need the read
+access back, so it is not a permanent state).
+
+Revert with:
+
+    git revert --no-edit <sha>        # or: git apply -R the same file
+
+What the rules do:
+
+- `.claude/settings.json`: deny Read and Bash reads under `legacy/` and the
+  reference checkout, and deny the three history views that reach it. The Read
+  deny is what the shell guard cannot do for Claude's own file reader.
+- `opencode.json`: `permission.read` gets the same three path patterns, and the
+  three sub-agent profiles lose `git show*` / `git log*`, which is how a
+  clean-room run leaks today (a reviewer reading `git show 9d89ead:legacy/...`).
+
+`external_directory` is already `deny` in opencode.json, so the reference
+checkout outside the repository is closed there; the rules below close the
+in-repo half (`legacy/`) and the Claude side.
+
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -17,6 +17,12 @@
+       "Bash(gh release:*)",
+       "Bash(twine upload:*)",
+       "Bash(uv publish:*)",
++      "Read(./legacy/**)",
++      "Read(~/github/PyLoxone/**)",
++      "Read(~/github/wt/**PyLoxone*)",
++      "Bash(git show:*)",
++      "Bash(git log -p:*)",
++      "Bash(git blame:*)",
+       "Read(./.env)",
+       "Read(./.env.*)",
+       "Read(~/.lox/**)",
+--- a/opencode.json
++++ b/opencode.json
+@@ -5,6 +5,13 @@
+     "edit": "allow",
+     "webfetch": "ask",
+     "external_directory": "deny",
++    "read": {
++      "*": "allow",
++      "legacy/*": "deny",
++      "**/pyloxone_api/*": "deny",
++      "~/github/PyLoxone/**": "deny",
++      "~/github/wt/*PyLoxone*": "deny"
++    },
+     "bash": {
+       "*": "allow",
+       "git push*": "deny",
+@@ -52,8 +59,7 @@
+         "bash": {
+           "*": "deny",
+           "git diff*": "allow",
+-          "git log*": "allow",
+-          "git show*": "allow",
++          "git log --oneline*": "allow",
+           "uv run pytest*": "allow",
+           "uv run ruff check*": "allow",
+           "uv run mypy*": "allow"

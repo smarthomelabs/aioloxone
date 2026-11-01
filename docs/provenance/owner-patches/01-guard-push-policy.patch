@@ -1,0 +1,47 @@
+From: WP-R R.1 (provenance gate)
+Subject: [PATCH 1/4] guard: catch every spelling of `git push`
+
+Applies to BOTH repositories unchanged: `scripts/guard/guard_bash.sh` is
+byte-identical in aioloxone and ha-loxone-miniserver (checked 2026-11-01).
+
+    git apply docs/provenance/owner-patches/01-guard-push-policy.patch
+
+WP-R section 7.2: the pattern `(^|[;&|[:space:]])git[[:space:]]+push` does not
+match `/usr/bin/git push`, so the integration orchestrator pushed `main` with a
+full path after its prompt told it to push. The replacement matches `git` after
+`/`, after `command `, after `env `, and after a backslash, at any position in
+the command line.
+
+The rule it enforces is the one AGENTS.md rule 10 states today: no agent push at
+all. WP-R section 7.2 recommends instead allowing exactly `git push origin main`
+(fast-forward, no force, no other ref); the two lines that would do that are in
+the hunk, commented, so the owner flips the policy with one edit and nothing
+else changes.
+
+Test cases: `docs/provenance/owner-patches/guard-push-cases.sh` runs all of
+them against the installed guard and prints PASS/FAIL per case.
+
+--- a/scripts/guard/guard_bash.sh
++++ b/scripts/guard/guard_bash.sh
+@@ -19,8 +19,20 @@
+     fi
+ }
+ 
+-deny_if '(^|[;&|[:space:]])git[[:space:]]+push([[:space:]]|$)' \
++# Push (WP-R 7.2). Match `git` however it is spelled or reached: after a path
++# separator, behind `command ` or `env `, behind a backslash, anywhere in the
++# line. `(^|[^[:alnum:]_])` still matches a command that starts with it.
++deny_if '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?git[[:space:]]+push([[:space:]]|$)' \
+     "git push is human-only. Leave the branch ready and tell the user."
++# WP-R 7.2 recommendation, if the owner decides that an orchestrator may
++# fast-forward `main` and nothing else: deny everything except that one command
++# line. The anchored start and end are the point - a compound command (`&&`,
++# `;`, a pipe) is never the exception, and `--force`, `-f`, `--force-with-lease`
++# and a `+refspec` never match it either.
++# if printf '%s' "$cmd" | grep -Eiq '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?git[[:space:]]+push'; then
++#     printf '%s' "$cmd" | grep -Eq '^[[:space:]]*(([[:alnum:]/._-]+/)?git|command[[:space:]]+git|env[[:space:]]+git|\\git)[[:space:]]+push[[:space:]]+origin[[:space:]]+main[[:space:]]*$' \
++#         || guard_deny "Only \`git push origin main\`, as the whole command, is allowed."
++# fi
+ if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])git[[:space:]]+tag([[:space:]]|$)' &&
+     ! printf '%s' "$cmd" | grep -Eiq 'git[[:space:]]+tag([[:space:]]+(-l|--list|-n)[^;&|]*)?[[:space:]]*($|[;&|])'; then
+     guard_deny "Creating or moving tags is human-only (skill release prepares, a human tags)."
