@@ -15,6 +15,21 @@ packages (A.3–A.7).
 
 ### Added
 
+- The crypto, command builders and the auth/token state machine
+  (`aioloxone.protocol.crypto`, `.commands`, `.auth`, `.const`): AES-256
+  command encryption with zero padding and the rotating salt, RSA
+  session-key exchange, the documented credential and token hashes
+  (SHA1/SHA256 per challenge), every text command as a typed builder,
+  and `AuthMachine` — a sans-I/O state machine that logs in with a
+  password or reuses a stored token (`checktoken` first), refreshes at
+  `min(0.9 × remaining, 1 day)` with permission 4, keeps the token
+  across reloads and failed refreshes, and kills it only on entry
+  removal (decision D7; LC-A.4-1, LC-A.4-2, F#8, F#12 ride along). A
+  `SecuredCommandQueue` runs visualisation-password commands one
+  `getvisusalt` round-trip at a time and drops any entry older than
+  30 s, so a gate never opens long after the user gave up (A.4, R4
+  §2.5–2.6, `docs/protocol/auth.md`).
+
 - The typed structure model (`aioloxone.structure`): one pure, tolerant
   parse turns `LoxAPP3.json` into frozen dataclasses — Miniserver
   identity, rooms and categories resolved into every control, sub-controls
