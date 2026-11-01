@@ -19,8 +19,20 @@ deny_if() {  # deny_if <extended regex> <reason>
     fi
 }
 
-deny_if '(^|[;&|[:space:]])git[[:space:]]+push([[:space:]]|$)' \
+# Push (WP-R 7.2). Match `git` however it is spelled or reached: after a path
+# separator, behind `command ` or `env `, behind a backslash, anywhere in the
+# line. `(^|[^[:alnum:]_])` still matches a command that starts with it.
+deny_if '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?git[[:space:]]+push([[:space:]]|$)' \
     "git push is human-only. Leave the branch ready and tell the user."
+# WP-R 7.2 recommendation, if the owner decides that an orchestrator may
+# fast-forward `main` and nothing else: deny everything except that one command
+# line. The anchored start and end are the point - a compound command (`&&`,
+# `;`, a pipe) is never the exception, and `--force`, `-f`, `--force-with-lease`
+# and a `+refspec` never match it either.
+# if printf '%s' "$cmd" | grep -Eiq '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?git[[:space:]]+push'; then
+#     printf '%s' "$cmd" | grep -Eq '^[[:space:]]*(([[:alnum:]/._-]+/)?git|command[[:space:]]+git|env[[:space:]]+git|\\git)[[:space:]]+push[[:space:]]+origin[[:space:]]+main[[:space:]]*$' \
+#         || guard_deny "Only \`git push origin main\`, as the whole command, is allowed."
+# fi
 if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])git[[:space:]]+tag([[:space:]]|$)' &&
     ! printf '%s' "$cmd" | grep -Eiq 'git[[:space:]]+tag([[:space:]]+(-l|--list|-n)[^;&|]*)?[[:space:]]*($|[;&|])'; then
     guard_deny "Creating or moving tags is human-only (skill release prepares, a human tags)."
@@ -65,6 +77,24 @@ if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])(curl|wget|http|https|xh|we
     done
     if [ -z "$hosts" ]; then
         guard_deny "Miniserver command or token endpoint without a visible loopback host. Use the fake Miniserver on localhost."
+    fi
+fi
+
+# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
+# with AIOLXONE_CLEAN_ROOM=1 so the reference implementation is not readable from
+# the shell; R.2 spec runs leave it unset. Paths that do not exist simply never
+# match, so the same block is right in both repositories. It sits last, before
+# the exit, so every rule above it still wins.
+if [ "${AIOLXONE_CLEAN_ROOM:-0}" = "1" ]; then
+    TAINTED='(~/github/PyLoxone|\$HOME/github/PyLoxone|/Users/[^/[:space:]]+/github/PyLoxone|~/github/wt/[^ &;|]*PyLoxone|[[:space:]:;"]legacy/|pyloxone_api|pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md)'
+    if printf '%s' "$cmd" | grep -Eiq "^[^|;&]*(grep|rg|ag|cat|head|tail|less|more|bat|sed|awk|open|code)[^|;&]*${TAINTED}"; then
+        guard_deny "Clean-room run: the reference implementation is not readable (WP-R section 3). Read docs/spec/ instead; if the spec is missing, report BLOCKED."
+    fi
+    if printf '%s' "$cmd" | grep -Eiq "(git[[:space:]]+(show|log[[:space:]]+-p|blame|grep|cat-file)[^|;&]*${TAINTED})|git[[:space:]]+show[[:space:]]+[0-9a-f]{7,40}"; then
+        guard_deny "Clean-room run: no git history view of the reference or of the imported history (WP-R section 3)."
+    fi
+    if printf '%s' "$cmd" | grep -Eiq "(ls-tree[[:space:]]+-[a-z]*r|find[[:space:]]+[^|;&]*-name|(uv|python)[^|;&]*(pip|import)[[:space:]]+[^|;&]*pyloxone)"; then
+        guard_deny "Clean-room run: no listing of the reference tree and no import of an installed pyloxone package (WP-R section 3)."
     fi
 fi
 

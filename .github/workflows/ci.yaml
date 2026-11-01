@@ -132,6 +132,32 @@ jobs:
         run: uv run --no-sync prek run gitleaks --all-files
 
   # ---------------------------------------------------------------------------
+  # provenance: the WP-R gate. Report-only until R.3 lands, so the job is
+  # information, not a wall: it prints both scans and uploads them. R.4 makes it
+  # blocking (PROVENANCE_GATE=blocking) once no ported file is left.
+  # ---------------------------------------------------------------------------
+  provenance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0            # the imported history under legacy/ is a corpus
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ env.DEFAULT_PYTHON }}
+      - run: uv sync --group dev
+      - name: Provenance gate (report-only)
+        env:
+          PROVENANCE_JSON_DIR: provenance
+        run: uv run --no-sync scripts/provenance/run_gate.sh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: provenance-reports
+          path: provenance/
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
   # build: sdist + wheel build cleanly; on a tag the version must equal the tag.
   # Publishing is a separate, human-approved workflow (release.yaml, trusted
   # publishing through the `pypi` environment with required reviewers).

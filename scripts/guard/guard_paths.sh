@@ -82,5 +82,12 @@ if not rel.startswith("tests/"):
 for pattern, what in SECRET_PATTERNS:
     if re.search(pattern, content):
         deny(f"The new content contains what looks like {what}. Redact it (skill untrusted-input) or use a placeholder.")
+# Clean-room block (WP-R 3), same switch as guard_bash.sh: an R.3 implementer
+# neither edits nor reads the reference implementation or the imported history.
+if os.environ.get("AIOLXONE_CLEAN_ROOM") == "1":
+    CLEAN_ROOM_DENIED = ("legacy/", "pyloxone_api", "PyLoxone", "pyloxone-gaps.md", "upstream-proposal.md", "HANDOFF.md")
+    if any(part in rel for part in CLEAN_ROOM_DENIED):
+        deny(f"clean-room run: {rel} is the reference implementation or the imported history (WP-R section 3).")
+
 sys.exit(0)
 PY

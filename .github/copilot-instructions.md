@@ -22,7 +22,7 @@ The project rules follow verbatim.
 1. Never contact a real Miniserver, Audioserver or intercom, and never write to one. Work against the fake Miniserver (`aioloxone.testing.FakeMiniserver`). If you need hardware evidence, draft a `LIVE-CHECKS.md` entry (skill `live-check`) and stop; the owner runs it after giving an explicit go.
 2. Never put a secret in code, logs, fixtures, docs or commit text: passwords, tokens, JWTs, key/salt/hash values, visualisation passwords, NFC `lastcode`/`lasttag`/`events`, a real serial, MAC, IP, hostname or project/room/user name.
 3. No `homeassistant` import anywhere in this repository.
-4. `src/aioloxone/protocol/` is sans-I/O: no `asyncio`, `aiohttp`, sockets, files, clocks or logging there. I/O lives in `src/aioloxone/transport/`.
+4. `src/aioloxone/protocol/` is sans-I/O: no `asyncio`, `aiohttp`, sockets, files or clocks there, and it never logs — it returns diagnostics values and the transport logs them. I/O lives in `src/aioloxone/transport/`.
 5. All HTTP and the websocket use the caller's `aiohttp.ClientSession`. Library code never creates a `ClientSession` or builds an `SSLContext`.
 6. `uv run mypy` (strict) passes, every public name is typed, `py.typed` ships.
 7. A `Code 200` reply never proves a command worked: an unknown command also answers `Code 200` with `"0"`. Confirm writes by reading the state back.

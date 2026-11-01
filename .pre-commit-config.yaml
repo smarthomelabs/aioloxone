@@ -64,6 +64,13 @@ repos:
         pass_filenames: false
         files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|\.github/|\.agents/|\.claude/|opencode\.json|\.gemini/|\.gitignore|tests/meta/)
 
+      - id: provenance-gate
+        name: provenance gate (report-only until WP-R R.3)
+        entry: scripts/provenance/run_gate.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+
       - id: pytest-fast
         name: pytest (fast subset, no network)
         entry: uv run --no-sync pytest -x -q -m "not slow" --no-cov -p no:cacheprovider
