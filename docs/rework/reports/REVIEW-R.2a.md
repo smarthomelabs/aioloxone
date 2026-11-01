@@ -239,3 +239,88 @@ direction and re-run the two greps + `json.tool`. Everything else in the
 package — including both decisions above — is approved as submitted.
 
 NOT MERGED
+
+---
+
+# Second pass — re-review of the fix commit
+
+Reviewer: review subagent (clean-room gate) · branch
+`wp/R.2a-protocol-auth-spec` at `0df266e` (`e767c2c`, `a5b68f4`,
+`1859d6b`, `0df266e`). Per the first pass's posture, this pass
+delta-checks the fix commit only; green items were not re-reviewed.
+
+## Decision
+
+**MERGED** at `6678ba6` (`git merge --no-ff` in `.wt/main`). All eight
+second-pass checks green; nothing stacked.
+
+## Verdicts
+
+1. **Finding 1 — FIXED.** §6.8 (protocol.md:322-337) is now
+   prefix-agnostic; the `dev/…` spelling is cited `[X]` naming
+   `modules/WebSocket.js`; the false ll-dialects `[O]` attribution is
+   replaced by an explicit recorded contradiction, and the routing norm
+   (`command_word_of_control`, auth §7.4) never depends on the prefix.
+   Contradiction verified independently: the `control` fields in
+   `tests/corpus/ll-dialects/frames.jsonl` are `jdev/sps/io/c0ffee60-…/on`
+   and `jdev/sys/getkey2/{user}` — both carry `jdev/`, so "the corpus
+   echoes `jdev/`" is accurate. auth.md §7.4 mirrors the norm.
+2. **Finding 2 — FIXED.** The `auth-commands.json` note is
+   prefix-agnostic ("routing never depends on the prefix", citing
+   protocol.md 6.8). Routing now carries both spellings:
+   `routing-bare-control-dev-spelling` `[X]` and
+   `routing-bare-control-jdev-spelling` `[O corpus ll-dialects]`, same
+   expected word `getkey2`; source lines correct; file parses; case count
+   19 as claimed.
+3. **Delta surface — CLEAN.** `git diff --name-only 1859d6b..HEAD` is
+   exactly `docs/spec/protocol.md`, `docs/spec/auth.md`,
+   `docs/spec/vectors/auth-commands.json`, `docs/spec/vectors/framing.json`,
+   `docs/rework/reports/WP-R.2a.md` — nothing else, no `.py`.
+4. **Suggestions 3-4 — EXECUTED.** §3.2 scopes the interruption rule to
+   an *exact* pending header and states the estimated-header replacement
+   (any ≥8-byte `0x03` frame replaces; tail becomes body), consistent
+   with §2.5. New vector
+   `stream-estimated-header-replaced-by-longer-frame` re-derived here:
+   estimated header `030201000f270000` (id 2, info bit 0, len 9999)
+   replaced by header-shaped 32-byte frame; new header
+   `0302000018000000` (exact, len 24), 24-byte tail = mixed-endian UUID
+   `11223344-5566-7788-99aabbccddee0011` + float64 LE `3ff8000000000000`
+   = 1.5, exactly one value-table entry, no overrun. §3.1 stray `[I]` is
+   now `[P, section 3.4]`; §3.4 is tolerance wording with the F#9
+   long-run pointer, mirrored in `stream-single-byte-frame-latin1`'s
+   source (the stale LC-A.5-1-adjacent reference is gone).
+5. **NITs 5/7/8 taken, 6 skipped — VERIFIED.** auth.md §2.5 is `[X]`
+   naming `modules/WebSocket.js`; §6.4's `[R]` names the Config
+   reverse-engineering note on secured controls (sections 1 and 3); no
+   compound `[I→…]` remains (grep empty); §6.6 marks #517 as an external
+   defect tracker; report tallies reproduce under the stated
+   `grep -o '\[X' … | wc -l` method — all 12 cells re-counted, match
+   (protocol 39/14/1/4/4/29, auth 53/10/1/11/6/40); NIT 7's "(local)" is
+   now parenthesised as the spec's reading; NIT 6 correctly skipped
+   (`refreshtoken_legacy` survives as the shipped public name); no bare
+   `[I]` without a named helper + LC/F reference remains in either spec
+   (all 10 hits are the legend or carry helper + `LC-…`/`F#…`).
+6. **Gates re-run at the tip — GREEN.** citations lint over `docs/spec`:
+   0 hits; identifier grep (`pyloxone|jodehli|d266d8e|\bfork\b|\blegacy\b`)
+   over `docs/spec`: empty; all six vector files parse; trailer scan
+   `main..HEAD`: empty.
+7. **Battery re-run at the tip — GREEN.** ruff check / format --check
+   (113 files), mypy strict (112 files), `pytest -q` 1774 passed,
+   check_coverage 43 modules > 95 %, `prek run --all-files` all hooks
+   passed (this run the agent-files meta test passed first try). The
+   known `scripts/__pycache__` artifact reappeared under prek, restored
+   with `git checkout --`, not committed, not counted.
+8. **Merge — DONE.** `.wt/main` clean before merge; `git merge --no-ff`
+   merged at `6678ba6` with **no conflict** (R.2b/R.2c had not landed in
+   main yet, so the anticipated LIVE-CHECKS anchor collision did not
+   materialise; no resolution to record). Post-merge on `main`:
+   `pytest -q` 1774 passed, check_coverage OK, citations lint 0 hits.
+
+## What was re-run
+
+Everything in verdicts 1-8 above, on `.wt/review-R.2ab` (detached at the
+tip) for checks 1-7 and on `.wt/main` for the merge and post-merge gate.
+Vector re-derivations from the first pass were not repeated (docs-only
+delta; framing vector 4 re-derived fresh here).
+
+**MERGED** at `6678ba6`.
