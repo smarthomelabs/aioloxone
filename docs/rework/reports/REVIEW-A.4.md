@@ -166,3 +166,46 @@ surprises; the state machine, D7 implementation and evidence discipline
 are otherwise sound.
 
 **NOT MERGED.**
+
+## Second pass (re-run review at tip `3900565`)
+
+Reviewer worktree `.wt/review-A.4b` (detached at `3900565`). Each fix
+claim was verified against the current text/code, not the claims:
+
+| # | Finding | Verdict at `3900565` |
+|---|---|---|
+| 1 | PKCS7 fallback missing | **Fixed.** `strip_reply_padding` is a named, `[R]`-tagged, public helper (`crypto.py:156-182`): rstrip NUL → strip valid PKCS#7 block (1 ≤ N ≤ 16, N trailing copies) → rstrip NUL again. Applied on decrypt only — `aes_decrypt` (`crypto.py:243`), hence `decrypt_control`; `aes_encrypt` stays zero-pad; grep shows no other call sites. Pinned by `test_decrypt_control_decodes_a_pkcs7_padded_fork_reply` (`FORK_PKCS7_REPLY_B64`) plus a ten-case helper table. **KAT independently regenerated**: pycryptodome `Padding.pad` + AES-CBC in `PyLoxone/.venv` (3.23.0) over `salt/{ENVELOPE_SALT}/{REPLY_JSON}` + NUL with the test's synthetic key/IV reproduces `FORK_PKCS7_REPLY_B64` byte-identical, and `FORK_CIPHER_B64` regenerates too. Vector labelled synthetic in the test header and comment. |
+| 2 | Invented `aes.py` citation, wrong wire form | **Fixed.** `auth.md` §"Encryption details" now states `jdev/sys/enc/{urlenc(b64(cipher))}` with no per-message IV, restores `{hexkey}:{hexiv}` as the RSA keyexchange payload, and cites fork lines re-checked live (`connection.py:1905-1906` builds `f"{aes_key}:{iv}"`; `_decrypt` at `:749-765`). No `aes.py` citation remains in docs or src (the only `aes.py` under PyLoxone is a snitun venv file). |
+| 3 | `::` salt form | **Fixed.** Restated to `salt/{salt}/{cmd}` [D p. 26 step 4], matching code (`crypto.py:310`), fork `message.py:143-148` and the skill's [D] row (`transport-and-auth.md:97`); `nextSalt` cited to p. 9. The runner re-verified the [D] page numbers against the owner's cached `CommunicatingWithMiniserver-v16.pdf`; that cache is not visible from my environment, so the page numbers ride the runner's word, while the *form* is corroborated by three in-repo sources. |
+| 4 | repr leaks user name | **Fixed.** `AuthMachine.__repr__` shows `user='***'` with a rule-2 docstring; `test_machine_repr_and_errors_carry_no_secrets` now pins `"admin" not in repr(m)`. |
+| 5 | "one constant" claim | **Fixed.** Report §7 and LC-A.4-1 name the two real switch points (`SessionKey.aes_encrypt`, `strip_reply_padding`). |
+| 6 | `refreshtoken_legacy` tense | **Fixed.** Docstring now says the fork's *current* `const.py:75` carries the slash — verified against the fork file. |
+| 7 | LC-A.4-1 padding wording | **Fixed.** Fail branch names the padding assumption, its [X]-only evidence and exactly the two switch functions (`LIVE-CHECKS.md` LC-A.4-1). |
+
+Re-runs in `.wt/review-A.4b` (branch tip): `uv run pytest -q` 545
+passed; `ruff check` / `ruff format --check` clean; `mypy` clean (66
+files); `check_coverage.py` OK (38 modules, `crypto.py` 100 % incl.
+branches); `prek run --all-files` all hooks passed except the known
+`scripts/__pycache__` worktree path artifact (its 17 tests pass).
+**Non-vacuity re-run (mine):** reverted the `strip_reply_padding` call in
+`aes_decrypt` to the old `.rstrip(b"\x00")` → exactly
+`test_decrypt_control_decodes_a_pkcs7_padded_fork_reply` fails (1 failed,
+225 passed); restored, green again. Fork `_decrypt` unpad-then-rstrip
+cited at `connection.py:763` re-confirmed in the read-only checkout.
+Trailer scan `main..HEAD`: no attribution/DCO trailers. Secret scan:
+clean (synthetic vectors labelled; `CLIENT_UUID` a fresh v4). Sans-I/O
+spot check `protocol/`: no asyncio/aiohttp/socket/time/clock/file calls.
+
+Merge into `main` (base `aa93efe`/`11cc06d`, after the A.10/A.11/A.12
+merges; no `index.lock` contention): one conflict in `CHANGELOG.md` —
+both sides appended an entry under `### Added`; **resolution: kept
+both** (A.9 lighting/inputs entry, then the A.4 crypto/auth entry).
+`LIVE-CHECKS.md` auto-merged; the A.4 lines verified intact (LC-A.4-1/-2
+present, F#8/F#12 helper-line updates are the intended ones). Merge
+race: an amend of the A.11 merge by its reviewer dropped the first
+merge commit `a65452c` from `main`'s history; re-merged on the new tip
+with the same both-sides CHANGELOG resolution.
+
+**MERGED as `f0969ed`.** Post-merge on `main`: `uv run pytest -q` 1495
+passed; `check_coverage.py` OK (all 39 modules above 95 %); `mypy`
+success (83 source files).
