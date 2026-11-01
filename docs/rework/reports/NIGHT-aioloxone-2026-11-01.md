@@ -47,6 +47,12 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~10:50 | A.4 | Re-run fixed all 7 findings (PKCS7 helper + fork-venv KAT, repr redaction, doc citations re-verified vs v16 PDF; tip `3900565`) | re-review dispatched |
 | ~11:20 | A.10 | REVIEW-A.10 second pass: **MERGED** — `70c329c`, review update `f1938b2`; all findings verified fixed at current text; conflicts resolved per rules (main's lazy seam, LC/CHANGELOG both sides); post-merge 928 passed | merged |
 
-Current wave: 3 — merged: A.3, A.8, A.9, A.10; in flight: A.4 re-review,
-A.11 review, A.12 review. Wave 4 (A.5) needs A.4 merged; next owner gate
-is after A.5 (fake Miniserver passes key exchange and replay).
+| ~12:10 | A.12 | REVIEW-A.12: **MERGED** — `8d64732` + test-plumbing resolution `3045442` + report `a779e3f`; lazy seam deduped to main's, fixtures.py layout won, post-merge 1388 passed | merged |
+| ~12:20 | A.11 | merged as `11cc06d` (rebuilt byte-identical by the A.12 reviewer after an amend race); final REVIEW-A.11 report still to arrive from its reviewer | merged, report pending |
+| ~12:30 | A.4 | REVIEW-A.4 second pass: **MERGED** — `f0969ed`, review `c0e9d09`; PKCS7 helper + KAT independently regenerated from the fork venv, all 7 findings verified fixed; post-merge 1495 passed | merged |
+| ~12:40 | A.5 | Wave 3 complete → RUN-A.5 dispatched (`.wt/A.5`, `wp/A.5-fake-miniserver` off `c0e9d09`), briefed that the next owner gate is exactly "fake Miniserver passes key exchange and replay" | running |
+
+Current wave: 4. Merged so far: A.3, A.4, A.8, A.9, A.10, A.11, A.12.
+In flight: A.5 run; late REVIEW-A.11 write-up. After A.5 merges the queue
+stops at the **owner gate: fake Miniserver passes key exchange and replay**
+(hard stop for wave 5 / A.6 tonight).
