@@ -1,0 +1,399 @@
+{
+  "vectors_version": 1,
+  "layer": "controls",
+  "note": "Lighting and inputs (WP-R R.2c). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README \u00a7Numbers, LC-R.2c-2). Cases whose expect differs from the merged library carry \"current\" \u2014 prose only, never an expectation (README \u00a7Vectors) \u2014 and are listed in docs/rework/reports/WP-R.2c.md. The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\".",
+  "cases": [
+    {
+      "id": "ctl-lt-001",
+      "source": "[D \u00a7ColorPickerV2 2203-2206] hsv state grammar",
+      "given": {
+        "type": "ColorPickerV2",
+        "state": "color",
+        "text": "hsv(210, 50, 80)"
+      },
+      "expect": {
+        "kind": "hsv",
+        "hue": 210.0,
+        "saturation": 50.0,
+        "value": 80.0
+      }
+    },
+    {
+      "id": "ctl-lt-002",
+      "source": "[D \u00a7ColorPickerV2 2203-2206] temp state grammar",
+      "given": {
+        "type": "ColorPickerV2",
+        "state": "color",
+        "text": "temp(65, 4000)"
+      },
+      "expect": {
+        "kind": "temp",
+        "brightness": 65.0,
+        "kelvin": 4000
+      }
+    },
+    {
+      "id": "ctl-lt-003",
+      "source": "[S README rule 3] unreadable colour is no information, never a guess",
+      "given": {
+        "type": "ColorPickerV2",
+        "state": "color",
+        "text": "nonsense"
+      },
+      "expect": null
+    },
+    {
+      "id": "ctl-lt-004",
+      "source": "[D \u00a7LCV2 4140-4160 + S README rule 4] active moods \"0\" are the off mood, not on",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [
+          "0",
+          "0"
+        ],
+        "master": null,
+        "circuit_levels": [
+          null
+        ]
+      },
+      "expect": {
+        "is_on": false
+      }
+    },
+    {
+      "id": "ctl-lt-005",
+      "source": "[D \u00a7LCV2] a non-zero active mood means on",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [
+          "1"
+        ],
+        "master": null,
+        "circuit_levels": [
+          null
+        ]
+      },
+      "expect": {
+        "is_on": true
+      }
+    },
+    {
+      "id": "ctl-lt-006",
+      "source": "[S N7] no mood but master 0.0 and one circuit level 0.0: on by state, brightness 0 \u2014 0 is a value, not absence",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [],
+        "master": 0.0,
+        "circuit_levels": [
+          0.0
+        ]
+      },
+      "expect": {
+        "is_on": false
+      }
+    },
+    {
+      "id": "ctl-lt-007",
+      "source": "[S README rule 1] every input missing is no information, not off",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [],
+        "master": null,
+        "circuit_levels": [
+          null
+        ]
+      },
+      "expect": {
+        "is_on": null
+      }
+    },
+    {
+      "id": "ctl-lt-008",
+      "source": "[D \u00a7LCV2 4080-4086] a DimmValue circuit level decodes its numeric string as a number",
+      "given": {
+        "type": "LightControllerV2",
+        "circuit_type": "DimmValue",
+        "level_text": "37.5"
+      },
+      "expect": {
+        "level": 37.5
+      }
+    },
+    {
+      "id": "ctl-lt-009",
+      "source": "[S N7 + O live-verified 2026-09-10] explicit 0 % brightness stays 0 = off on the rescaled wire value",
+      "given": {
+        "op": "percent_to_position",
+        "percent": 0,
+        "min": 10,
+        "max": 90
+      },
+      "expect": {
+        "position": 0.0
+      }
+    },
+    {
+      "id": "ctl-lt-010",
+      "source": "[O live-verified 2026-09-10, PC-18] a non-zero request never rounds to 0 = off",
+      "given": {
+        "op": "percent_to_position",
+        "percent": 1,
+        "min": 0,
+        "max": 100
+      },
+      "expect": {
+        "position": 1.0
+      }
+    },
+    {
+      "id": "ctl-lt-011",
+      "source": "[O live-verified 2026-09-10] the rescale spans the dimmer's min/max",
+      "given": {
+        "op": "percent_to_position",
+        "percent": 50,
+        "min": 10,
+        "max": 90
+      },
+      "expect": {
+        "position": 50.0
+      }
+    },
+    {
+      "id": "ctl-lt-012",
+      "source": "[O live-verified 2026-09-10] position back to percent; at/below the min reads 0",
+      "given": {
+        "op": "position_to_percent",
+        "position": 75,
+        "min": 50,
+        "max": 100
+      },
+      "expect": {
+        "percent": 50.0
+      }
+    },
+    {
+      "id": "ctl-lt-013",
+      "source": "[D \u00a7ColorPickerV2 2257-2258 + I LC-A.9-2] colour request with no brightness known falls back to 100 %; shortest-form number on the wire",
+      "given": {
+        "op": "plan_turn_on",
+        "last_color": null,
+        "request_hsv": {
+          "hue": 10,
+          "saturation": 20,
+          "value": 30
+        }
+      },
+      "expect": {
+        "action": "hsv(10, 20, 100)"
+      },
+      "current": "the merged builder formats the fallback as 100.0 \u2014 trailing .0, LC-R.2c-2 family"
+    },
+    {
+      "id": "ctl-lt-014",
+      "source": "[S N7] an explicitly requested 0 % brightness is sent as 0, never falling through to last-known or 100 %; truthiness must not skip it",
+      "given": {
+        "op": "plan_turn_on",
+        "last_color": {
+          "kind": "hsv",
+          "hue": 10,
+          "saturation": 20,
+          "value": 30
+        },
+        "request_hsv": {
+          "hue": 10,
+          "saturation": 20,
+          "value": 30
+        },
+        "request_brightness_pct": 0
+      },
+      "expect": {
+        "action": "hsv(10, 20, 0)"
+      },
+      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) \u2014 regression pin, see report \u00a75.1"
+    },
+    {
+      "id": "ctl-lt-015",
+      "source": "[D \u00a7ColorPickerV2 2259-2260] temperature request keeps its coordinate system",
+      "given": {
+        "op": "plan_temp_turn_on",
+        "request_kelvin": 4000,
+        "request_brightness_pct": 65
+      },
+      "expect": {
+        "action": "temp(65, 4000)"
+      }
+    },
+    {
+      "id": "ctl-lt-016",
+      "source": "[D \u00a7ColorPickerV2 2253-2255 + I LC-A.9-2] brightness-only call emits setBrightness, 100 % when nothing was ever reported",
+      "given": {
+        "op": "plan_turn_on",
+        "last_color": null,
+        "brightness_pct": null
+      },
+      "expect": {
+        "action": "setBrightness/100"
+      }
+    },
+    {
+      "id": "ctl-lt-017",
+      "source": "[S N7] setBrightness with an explicit 0 % sends 0 % \u2014 the off command \u2014 and does not drop the write",
+      "given": {
+        "type": "ColorPickerV2",
+        "op": "command_set_brightness",
+        "value": 0
+      },
+      "expect": {
+        "action": "setBrightness/0"
+      }
+    },
+    {
+      "id": "ctl-lt-018",
+      "source": "[D \u00a7LightsceneRGB 4266-4267] the documented scene argument is the bare number",
+      "given": {
+        "type": "LightsceneRGB",
+        "op": "command_scene",
+        "scene_number": 3
+      },
+      "expect": {
+        "action": "3"
+      }
+    },
+    {
+      "id": "ctl-lt-019",
+      "source": "[D \u00a7LightsceneRGB 4268-4270] learn overwrites the scene with the current colour",
+      "given": {
+        "type": "LightsceneRGB",
+        "op": "command_scene_learn",
+        "scene_number": 3
+      },
+      "expect": {
+        "action": "3/learn"
+      }
+    },
+    {
+      "id": "ctl-lt-020",
+      "source": "[D \u00a7LightsceneRGB 4262-4263] off is the all-off word, on is all-on",
+      "given": {
+        "type": "LightsceneRGB",
+        "op": "command_off"
+      },
+      "expect": {
+        "action": "off"
+      }
+    },
+    {
+      "id": "ctl-in-001",
+      "source": "[D value tables + S README rules 1-4 + O] digital input matrix; \"0\" is the number 0 = off (the historical mis-read is what this pins out)",
+      "given": {
+        "op": "digital_value_is_on",
+        "values": [
+          "0",
+          "1",
+          0,
+          1,
+          2,
+          -1,
+          0.5,
+          "on",
+          "off",
+          "OFF",
+          "",
+          "abc",
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          false,
+          true,
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          false,
+          false,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-002",
+      "source": "[S README rule 2] a boolean payload is itself; a number is a number",
+      "given": {
+        "op": "digital_value_is_on",
+        "values": [
+          true,
+          false
+        ]
+      },
+      "expect": {
+        "results": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-003",
+      "source": "[D \u00a7TimedSwitch states \u2014 only the two delay states are documented] remaining delay > 0 is running; 0 is not; missing is no information",
+      "given": {
+        "op": "timed_switch_is_on",
+        "values": [
+          5000.0,
+          0.0,
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          true,
+          false,
+          null
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-004",
+      "source": "[O, F-recorded sentinel] the analog error value -1 and a missing value both mean no reading; a real 0.0 passes through",
+      "given": {
+        "op": "analog_value",
+        "values": [
+          -1.0,
+          0.0,
+          12.5,
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          null,
+          0.0,
+          12.5,
+          null
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-005",
+      "source": "[D \u00a7InfoOnlyAnalog] the error sentinel is defined for the analog scale; 0 is a legitimate reading \u2014 never collapse reading and error",
+      "given": {
+        "op": "analog_value",
+        "values": [
+          -1,
+          -0.5
+        ]
+      },
+      "expect": {
+        "results": [
+          null,
+          -0.5
+        ]
+      }
+    }
+  ]
+}

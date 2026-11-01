@@ -1391,6 +1391,74 @@ after a password change, duplicate-entry abort) and will live in
   a wrong assumption here is a total-failure mode, not an edge case.
 - **Result:** open
 
+### LC-R.2c-1. Alarm `dismv/{n}`: which argument re-enables the motion detector? — owner, write needed (Alarm)
+
+- **Helper:** the Alarm motion builders — the `motion_on` / `motion_off`
+  actions of `alarm_command()` and `Alarm.motion_command()` in
+  `src/aioloxone/controls/security.py`. They are the single flip point.
+- **The doubt:** [D vs implementation, I] *Structure File* v17 §Alarm
+  1124-1128 documents `dismv/{number}` with "0 = disable movement, 1 =
+  enable movement" — read as the value naming the *movement* effect,
+  enabling detection means `dismv/1`. The shipped builder reads the
+  argument as a *disable-motion* flag and therefore sends `dismv/0` for
+  "enable". The two readings are exact opposites and the document's bullet
+  is the only [D] anchor; nothing in `LIVE-CHECKS.md` (including the
+  2026-09-13 arm/mode run) covers `dismv`. A wrong flip either disarms
+  motion detection while the alarm is armed or leaves it live while the
+  user believes it off. The R.2c spec follows the document
+  (`docs/spec/controls/access-security.md`); the vector pair
+  `ctl-se-005`/`ctl-se-006` pins the contradiction.
+- **Observe first (read-only):** a project whose Alarm has
+  `presenceConnected` true; note the detector's behaviour indicator in the
+  Lox App while the alarm is armed.
+- **Test (owner runs it):** with the alarm armed (drill mode or an
+  inert test zone if the project has one — never leave the house
+  un-protected longer than the test needs): send the builder's enable
+  word, wait for the state to settle, trip or cover the detector and note
+  whether motion is registered; then send the disable word and repeat.
+  There is no documented `dismv` *state* — the observation is the
+  detector's effect in the app, not the `Code 200` reply.
+- **Pass:** the document's reading holds — `dismv/1` makes motion count,
+  `dismv/0` suppresses it — the builder flips inside the one helper and
+  the spec stands as written.
+- **Fail:** the app shows the opposite (current builder behaviour is
+  right) — keep the builder, fix the spec line and this entry's
+  [D]-interpretation, and record the observed pair here with the date.
+- **Result:** open
+
+### LC-R.2c-2. Decimal form and `hsv(...)`/`temp(...)` separators on the io command path — owner, write needed (ColorPickerV2, Jalousie)
+
+- **Helper:** the shortest-decimal number formatter
+  (`format_temperature` in `src/aioloxone/controls/climate.py` and the
+  colour/percent argument formatting in the controls package) plus the
+  two colour command builders — together the flip points named by
+  `docs/spec/controls/README.md` §Numbers.
+- **The doubt:** [D partial + I] every documented command example uses
+  plain dot decimals (`default/8`, `moveToPosition/100`,
+  `temp(100,4483)`), the *Structure File* grammar shows
+  `hsv({hue},{saturation},{value})` without spaces, and field traffic
+  shows `hsv(10, 20, 30)` with `", "`. Unverified on hardware: whether
+  the separator inside the parentheses matters, whether a dot decimal is
+  accepted regardless of the project's locale, and whether a trailing
+  `.0` (`manualPosition/70.0`) is always treated as `70`. The specs
+  require the shortest dot form and keep the `, ` colour separator
+  because that is what observed traffic shows working.
+- **Observe first (read-only):** if a capture of the Lox App's own
+  commands for these actions exists (recorded frames), that is the
+  strongest evidence — check it before writing anything.
+- **Test (owner runs it):** on one ColorPickerV2 send
+  `hsv(210, 50, 80)` and `hsv(210,50,80)`, then `temp(50, 4000)`; on a
+  Jalousie send `manualPosition/70` and `manualPosition/70.0`. Read the
+  `color` / position state back after every send — a `Code 200` with
+  `"0"` is also what an unknown command answers, so only the read-back
+  decides.
+- **Pass:** every form above lands identically → the spec's shortest-form
+  rule stays a cosmetic choice; record the accepted forms here.
+- **Fail:** a form is refused or misread (e.g. a comma-locale project
+  wanting comma decimals) → flip the number helper and the colour
+  separator constant once each, and record which form the firmware wants.
+- **Result:** open
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
