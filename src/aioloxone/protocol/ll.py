@@ -30,6 +30,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from aioloxone.errors import LoxoneProtocolError
+from aioloxone.protocol.crypto import strip_salt_prefix
 
 __all__ = [
     "AUTH_COMMANDS",
@@ -46,6 +47,9 @@ __all__ = [
 #: fork's ``_AUTH_COMMANDS``, ``connection.py:159-176``). Their replies are
 #: protocol traffic for the connection itself — never state for a callback,
 #: and their payloads are secrets (redaction.py owns the rule set).
+#: ``checktoken`` is not in the fork's list because the fork never sent it;
+#: this library does [D p. 31-32], and its reply answers a token probe, so it
+#: belongs here — ``auth._COMMAND_WORDS`` already had it.
 AUTH_COMMANDS: Final[frozenset[str]] = frozenset(
     {
         "keyexchange",
@@ -54,6 +58,7 @@ AUTH_COMMANDS: Final[frozenset[str]] = frozenset(
         "getvisusalt",
         "getjwt",
         "gettoken",
+        "checktoken",
         "refreshjwt",
         "refreshtoken",
         "authwithtoken",
@@ -197,15 +202,20 @@ def is_auth_response(reply: ParsedReply) -> bool:
 
     Ported from the fork's ``is_auth_response`` (``connection.py:179-188``)
     [O]: the command is the second path segment of ``jdev/sys/<cmd>/...``,
-    ``dev/sys/<cmd>/...`` or a bare ``<cmd>/...`` (``authwithtoken``).
-    Bare-JSON and HTML replies cannot carry auth material by shape, except
-    the ``authwithtoken`` token string flagged at parse time.
+    ``dev/sys/<cmd>/...`` or a bare ``<cmd>/...`` (``authwithtoken``), after
+    the ``salt/<hex>/`` envelope an encrypted reply carries [O].  Bare-JSON and
+    HTML replies cannot carry auth material by shape, except the
+    ``authwithtoken`` token string flagged at parse time.
     """
     if isinstance(reply, BareJson):
         return reply.is_auth_token
     if isinstance(reply, HtmlError):
         return False
-    segments = reply.control.split("/")
+    # An encrypted reply echoes the salt envelope in its control
+    # (``salt/<hex>/jdev/sys/getjwt/...``) [O, fork message.py:143-148], so the
+    # prefix has to come off before the command word is looked for.  Without it
+    # a salt-prefixed auth reply looked non-auth and would have been forwarded.
+    segments = strip_salt_prefix(reply.control).split("/")
     return not AUTH_COMMANDS.isdisjoint(segments[:3])
 
 

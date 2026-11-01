@@ -238,6 +238,74 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   password-less token-only configs (post-10.2 setups) cannot connect.
 - **Result:** open
 
+### LC-A.5-1. The auth corners the fake has to invent — owned by A.5
+
+- **Helpers:** `FakeMiniserverConfig.auth_deadline`, `.token_ttl`,
+  `.max_token_ttl`, `.enforce_salt_registration`, `.require_visu_challenge`
+  and the synthetic token builder in `src/aioloxone/testing/server.py`.
+- **The doubts:** the fake must answer in the corners the documents leave
+  open, and each one is a config knob rather than a hidden guess. (1) [I] how
+  many seconds an unauthenticated socket gets before the `420` and the close
+  (R4 §2.1 gives the code, not the number); (2) [I] the lifetime firmware
+  hands out when a `getjwt` asks for none, and whether it clamps a requested
+  one; (3) [I] whether firmware reads a JWT's claims at all — the fake's
+  token is a synthetic three-part string; (4) [I] whether firmware keeps a
+  salt counter, i.e. refuses an `enc` command whose salt it never announced;
+  (5) [I] what a visualisation-password command answers when no
+  `getvisusalt` challenge is outstanding (the fake: `500` over `ios`, `401`
+  for `checkuservisupwd`); (6) [I] whether a plain `jdev/sps/io` write to a
+  control the structure marks `isSecured` is refused (the fake accepts it, so
+  no test may rely on a refusal).
+- **Observe first (read-only):** open a socket with debug logging on and
+  never authenticate: note the seconds until the close and the close code.
+  Then log in once and note the expiry the device reports for the token it
+  just issued — the duration, never the token.
+- **Test (owner runs it):** one unauthenticated socket left idle; one login
+  with a requested lifetime longer than a day; one `enc` command carrying a
+  salt the device never announced (the fork's captures already show the
+  exchange, so this is a read of a capture, not a write to the house).
+- **Pass:** the numbers land near the fake's defaults (5 s deadline, 24 h
+  issued lifetime, a clamp at 7 days, no salt counter, `500`/`401` for a
+  challenge-less visualisation command) — the entry settles and the knobs
+  keep their defaults.
+- **Fail:** set the observed value in the matching knob
+  (`auth_deadline=`, `token_ttl=`, `max_token_ttl=`,
+  `enforce_salt_registration=True`, `require_visu_challenge=True`) and record
+  the number here; a refusal for (6) is a change in the fake's `io` handler,
+  and A.6 must then treat a plain write to a secured control as a failure
+  rather than a success.
+- **Why it matters:** every one of these decides whether the library's
+  reconnect, refresh and secured-command tests are testing firmware or
+  testing the fake.
+- **Result:** open
+
+### LC-A.5-2. Which tables follow `enablebinstatusupdate`, in what order — owned by A.5
+
+- **Helper:** `FakeMiniserverConfig.initial_tables` (default: value table,
+  then text table) and `_send_initial_tables` in
+  `src/aioloxone/testing/server.py`.
+- **The doubt:** [D v16.0 p. 22] lists the status tables; it does not say
+  which of them a given Miniserver sends after the subscribe command, in what
+  order, whether one it has nothing for is announced empty, or whether the
+  `Code 200` acknowledgement is on the wire before the first table frame. All
+  four are [I], and A.6 will build its "initial state applied" transition on
+  them.
+- **Observe first (read-only):** A.15's `record` against the house, or any
+  fork debug capture that covers the first second after subscribing.
+- **Test (owner runs it):** list the header identifiers in arrival order
+  after `enablebinstatusupdate`, with the ack's position relative to the
+  first header frame, per generation (Gen 1, Gen 2, Go).
+- **Pass:** value then text, ack first, no empty table announced — the
+  fake's default needs no change and this entry settles.
+- **Fail:** pass the observed tuple to `initial_tables=` (any order, any
+  subset of value/text/daytimer/weather) so the fake reproduces the device
+  under test; if the ack arrives after the tables, say so here — that is an
+  expectation A.6 must implement, not something the fake should hide.
+- **Why it matters:** a client that counts the wrong number of tables either
+  waits forever for a table that never comes or reports a stale state as
+  confirmed.
+- **Result:** open
+
 ### F#21. NfcCodeTouch `codeDate` format and auth-event trigger (WP-6.10, PS-27) — owned by A.10/B.11
 
 - **Helpers:** `credential_state_uuids` / `redact_value` in

@@ -38,6 +38,13 @@ Repository = "https://github.com/smarthomelabs/aioloxone"
 Changelog = "https://github.com/smarthomelabs/aioloxone/blob/main/CHANGELOG.md"
 Issues = "https://github.com/smarthomelabs/aioloxone/issues"
 
+# The fake-Miniserver fixtures (WP-A.5) ship with the library: installing
+# aioloxone is all a consumer needs for `fake_miniserver` and
+# `fake_miniserver_factory`.  Only aioloxone.testing.pytest_plugin imports
+# pytest, so importing the library never pulls in a test dependency.
+[project.entry-points.pytest11]
+aioloxone = "aioloxone.testing.pytest_plugin"
+
 [dependency-groups]
 dev = [
     "freezegun>=1.5",
@@ -116,7 +123,10 @@ exclude = ["^legacy/"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered"
+# ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
+# conftest instead of the pytest11 entry point, because an entry-point plugin
+# is imported before pytest-cov starts measuring (see conftest.py).
+addopts = "--cov=aioloxone --cov-report=json --cov-report=term-missing:skip-covered -p no:aioloxone"
 markers = [
     "slow: long-running tests, deselected by the fast prek subset (pytest-fast)",
 ]
