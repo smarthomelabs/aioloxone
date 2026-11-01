@@ -1,0 +1,175 @@
+{
+  "vectors_version": 1,
+  "layer": "structure",
+  "note": "Restriction-bit decode per docs/spec/structure.md SR-6.1 [D Structure File v17 p.15-16] and the jLocked text-state decode plus writability per SR-6.2-SR-6.5 [D v16/v17 p.16-17; open doubts F#28]. Given {\"restrictions\": <int>} expects the sorted list of exposed decoded facts (only the listed names exist as queries; reserved bits expose nothing). Given {\"lock\": <value>} expects {\"locked\": \"none\"|\"visualisation\"|\"logic\", \"reason\": \"<text or empty>\"}. Given {\"writable\": ...} with a control's restriction integer and a lock value expects true/false.",
+  "cases": [
+    {
+      "id": "SL-01-zero",
+      "source": "structure.md SR-6.1 [D]",
+      "given": {"restrictions": 0},
+      "expect": {"referenced_only_internal": false, "read_only_internal": false, "referenced_only_external": false, "read_only_external": false, "referenced_only": false, "read_only": false, "external": false}
+    },
+    {
+      "id": "SL-02-bit0-referenced-internal",
+      "source": "structure.md SR-6.1 [D v17 p.15 bit 0]",
+      "given": {"restrictions": 1},
+      "expect": {"referenced_only_internal": true, "read_only_internal": false, "referenced_only": true, "read_only": false, "external": false}
+    },
+    {
+      "id": "SL-03-bit1-read-only-internal",
+      "source": "structure.md SR-6.1 [D v17 p.16 bit 1: not allowed to send any commands]",
+      "given": {"restrictions": 2},
+      "expect": {"referenced_only_internal": false, "read_only_internal": true, "referenced_only": false, "read_only": true, "external": false}
+    },
+    {
+      "id": "SL-04-reserved-bits-expose-nothing",
+      "source": "structure.md SR-6.1 [D v17 p.16 bits 2-3 reserved]",
+      "given": {"restrictions": 12},
+      "expect": {"referenced_only_internal": false, "read_only_internal": false, "referenced_only_external": false, "read_only_external": false, "referenced_only": false, "read_only": false, "external": false}
+    },
+    {
+      "id": "SL-05-bit4-referenced-external",
+      "source": "structure.md SR-6.1 [D v17 p.16 bit 4]",
+      "given": {"restrictions": 16},
+      "expect": {"referenced_only_external": true, "read_only_external": false, "referenced_only": true, "read_only": false, "external": true}
+    },
+    {
+      "id": "SL-06-bit5-read-only-external",
+      "source": "structure.md SR-6.1 [D v17 p.16 bit 5]",
+      "given": {"restrictions": 32},
+      "expect": {"read_only_external": true, "read_only": true, "external": true}
+    },
+    {
+      "id": "SL-07-internal-both",
+      "source": "structure.md SR-6.1 (bits 0 and 1 combined)",
+      "given": {"restrictions": 3},
+      "expect": {"referenced_only_internal": true, "read_only_internal": true, "referenced_only": true, "read_only": true, "external": false}
+    },
+    {
+      "id": "SL-08-mixed-internal-external",
+      "source": "structure.md SR-6.1 (bit 1 internal read-only plus bit 4 external referenced-only)",
+      "given": {"restrictions": 18},
+      "expect": {"read_only_internal": true, "referenced_only_external": true, "read_only": true, "referenced_only": true, "external": true}
+    },
+    {
+      "id": "SL-09-all-four-bits-plus-reserved",
+      "source": "structure.md SR-6.1",
+      "given": {"restrictions": 63},
+      "expect": {"referenced_only_internal": true, "read_only_internal": true, "referenced_only_external": true, "read_only_external": true, "referenced_only": true, "read_only": true, "external": true}
+    },
+    {
+      "id": "SL-10-empty-lock-is-unlocked",
+      "source": "structure.md SR-6.3 [D v17 p.17: an empty string means not locked]",
+      "given": {"lock": ""},
+      "expect": {"locked": "none", "reason": ""}
+    },
+    {
+      "id": "SL-11-null-lock",
+      "source": "structure.md SR-6.3 [policy: missing reads unlocked]",
+      "given": {"lock": null},
+      "expect": {"locked": "none", "reason": ""}
+    },
+    {
+      "id": "SL-12-visu-lock",
+      "source": "structure.md SR-6.3 [D v17 p.16-17: locked 1 = locked by visu, reason text]",
+      "given": {"lock": "{\"locked\": 1, \"reason\": \"maintenance\"}"},
+      "expect": {"locked": "visualisation", "reason": "maintenance"}
+    },
+    {
+      "id": "SL-13-logic-lock-no-reason",
+      "source": "structure.md SR-6.3 [D v17 p.16-17: locked 2 = locked by logic; reason missing = empty]",
+      "given": {"lock": "{\"locked\": 2}"},
+      "expect": {"locked": "logic", "reason": ""}
+    },
+    {
+      "id": "SL-14-zero-code-with-reason",
+      "source": "structure.md SR-6.3 (code 0 is not locked; a string reason is kept)",
+      "given": {"lock": "{\"locked\": 0, \"reason\": \"leftover\"}"},
+      "expect": {"locked": "none", "reason": "leftover"}
+    },
+    {
+      "id": "SL-15-unknown-code-unlocked",
+      "source": "structure.md SR-6.3 [policy: a code outside 0/1/2 reads as not locked]",
+      "given": {"lock": "{\"locked\": 5, \"reason\": \"weird\"}"},
+      "expect": {"locked": "none", "reason": "weird"}
+    },
+    {
+      "id": "SL-16-non-json-text-unlocked",
+      "source": "structure.md SR-6.3 (a parse problem never blocks)",
+      "given": {"lock": "not json"},
+      "expect": {"locked": "none", "reason": ""}
+    },
+    {
+      "id": "SL-17-json-array-unlocked",
+      "source": "structure.md SR-6.3 (JSON that is not an object reads unlocked)",
+      "given": {"lock": "[1, 2]"},
+      "expect": {"locked": "none", "reason": ""}
+    },
+    {
+      "id": "SL-18-missing-code-defaults-none",
+      "source": "structure.md SR-6.3 (missing locked member defaults to 0)",
+      "given": {"lock": "{\"reason\": \"x\"}"},
+      "expect": {"locked": "none", "reason": "x"}
+    },
+    {
+      "id": "SL-19-nonstring-reason-dropped",
+      "source": "structure.md SR-6.3 (a reason is kept only when it is a string)",
+      "given": {"lock": "{\"locked\": 1, \"reason\": 7}"},
+      "expect": {"locked": "visualisation", "reason": ""}
+    },
+    {
+      "id": "SL-20-bool-not-a-code",
+      "source": "structure.md SR-6.3 (a boolean is not a lock code)",
+      "given": {"lock": "{\"locked\": true}"},
+      "expect": {"locked": "none", "reason": ""}
+    },
+    {
+      "id": "SL-21-bare-number-text",
+      "source": "structure.md SR-6.3 [I defensive tolerance, shape question named in F#28]",
+      "given": {"lock": "2"},
+      "expect": {"locked": "logic", "reason": ""}
+    },
+    {
+      "id": "SL-22-bare-number-json",
+      "source": "structure.md SR-6.3 [I defensive tolerance, F#28]",
+      "given": {"lock": 1},
+      "expect": {"locked": "visualisation", "reason": ""}
+    },
+    {
+      "id": "SL-23-writable-clean",
+      "source": "structure.md SR-6.4",
+      "given": {"writable": {"restrictions": 0, "lock": ""}},
+      "expect": true
+    },
+    {
+      "id": "SL-24-writable-internal-read-only",
+      "source": "structure.md SR-6.4 [D bit 1]",
+      "given": {"writable": {"restrictions": 2, "lock": ""}},
+      "expect": false
+    },
+    {
+      "id": "SL-25-writable-external-read-only",
+      "source": "structure.md SR-6.4 [D bit 5]",
+      "given": {"writable": {"restrictions": 32, "lock": ""}},
+      "expect": false
+    },
+    {
+      "id": "SL-26-referenced-only-still-writable",
+      "source": "structure.md SR-6.4 [D: only bits 1/5 forbid commands; placement flags do not]",
+      "given": {"writable": {"restrictions": 16, "lock": ""}},
+      "expect": true
+    },
+    {
+      "id": "SL-27-locked-not-writable",
+      "source": "structure.md SR-6.4 [D + open wire doubt named F#28]",
+      "given": {"writable": {"restrictions": 0, "lock": "{\"locked\": 2, \"reason\": \"wind\"}"}},
+      "expect": false
+    },
+    {
+      "id": "SL-28-automatic-flag-not-a-lock",
+      "source": "structure.md SR-6.5 [D v17 p.87: isAutomatic names the operating unit, never a lock]",
+      "given": {"writable": {"restrictions": 0, "lock": "", "details": {"isAutomatic": true, "animation": 0}}},
+      "expect": true
+    }
+  ]
+}

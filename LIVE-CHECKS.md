@@ -1308,7 +1308,185 @@ after a password change, duplicate-entry abort) and will live in
   cares.
 - **Result:** open
 
+### LC-R.2b-1. Firmware version shapes, the 7.0 floor, and the firmware-11-15-reports-8 claim — volunteer with firmware 11–15 wanted
+
+- **Helpers:** the three firmware helpers of the rebuilt structure layer
+  (normalise-to-string, numeric-parts, at-or-above-floor — named per
+  `docs/spec/structure.md` SR-2.1 to SR-2.4); the version source is the
+  reachability reply of `jdev/cfg/apiKey` [D].
+- **The doubt:** [I] three stacked claims. (1) Which generations deliver a
+  firmware version as a dotted string and which as a list of parts (the
+  structure file itself carries no firmware field on current firmware
+  [D absence, v16+v17 `msInfo`], so the list-vs-string duality rests on no
+  allowed source). (2) The supported floor `(7, 0, 0)` — when the JSON
+  websocket protocol (tokens, structure download) actually became
+  available is not documented in the allowed inputs. (3) The circulated
+  claim that devices on firmware 11 through 15 report a version whose
+  first part is `8` has no source at all; the spec deliberately makes
+  generation classification come from `msInfo.miniserverType` alone
+  [D v17 p. 10] so the claim is non-load-bearing.
+- **Observe first (read-only):** on each device you have, `GET`
+  `/jdev/cfg/apiKey` and record only the shape of `version` (part count,
+  string vs list, first part) — no hostnames, no serials.
+- **Test (owner or volunteer runs it):** on a Gen 2 device or any device
+  with firmware 11–15, record `version` from `cfg/apiKey` plus
+  `msInfo.miniserverType` from the structure file (redact everything
+  else). On a 6.x or 7.0.x device, additionally try one library connect
+  (read-only commands only) to see whether the protocol floor is where the
+  spec puts it.
+- **Pass:** each generation's version shape is named; the floor is
+  confirmed at 7.0 (or the first version that serves the protocol is
+  named); the 11–15 claim is either observed or declared false.
+- **Fail:** none expected to "fail" — this is a survey. Any result changes
+  one named helper (the floor constant or the part parser), not callers;
+  if a generation sends a new shape, extend the parser in that one place.
+- **Why it matters:** the floor drives an "unsupported firmware" repair
+  issue; a wrong claim hardened into the API would mislead users of old
+  devices forever.
+- **Result:** open (needs volunteers; the owner's house is Gen 1, fw 17)
+
+### LC-R.2b-2. Structure-file key spellings in the wild — read-only survey, any project per generation
+
+- **Helper:** the spelling-tolerance read in the rebuilt parser
+  (`docs/spec/structure.md` SR-1.9).
+- **The doubt:** [I] which spellings real files actually send. Documented:
+  the area-unit key is mis-spelled `squareMeasureligh` in the *Structure
+  File* document (v16 and v17) while the 2026-10-18 device capture sends
+  `squareMeasure`; the reload marker is documented and observed lowercase.
+  Unobserved: whether any file ever sends the all-initial-capital
+  `LastModified` variant the parser tolerates defensively.
+- **Observe first (read-only):** for one project per firmware generation
+  you can reach, list which of {`lastModified`, `LastModified`,
+  `squareMeasure`, `squareMeasureligh`} occur as top-level or `msInfo`
+  keys. Key names only — no values, no names, no serial.
+- **Test (owner runs it):** feed the same file through the rebuilt parser
+  and confirm the marker and area unit are found.
+- **Pass:** every spelling survey turns up is resolved by the tolerance
+  rule, in this order: file-real spelling first, documented spelling
+  second.
+- **Fail:** a spelling the parser misses — add it to the one tolerance
+  helper and its table test; if the survey never shows the capital
+  variant, drop that branch and this entry's open doubt.
+- **Why it matters:** a missed marker means the document is re-downloaded
+  or never refreshed; a missed area unit shows wrong room sizes.
+- **Result:** open
+
+### LC-R.2b-3. Unit-suffix census — which unit texts do real format strings carry? — read-only, one volunteer project wanted
+
+- **Helpers:** the format parser of the rebuilt structure layer
+  (`docs/spec/structure.md` SR-5.1 to SR-5.5) and the unit-category table
+  (section 5.4), whose [I] rows are illuminance/irradiance (`lx`, `W/m²`),
+  coordinate degrees, the energy `MWh` spelling, and the single-letter
+  time suffixes.
+- **The doubt:** [I] the category table pins each unit text to a document
+  citation, a Config-binary literal, or a captured format; the four rows
+  above have none of those. Loxone has no unit enum — the unit lives in
+  user-editable format strings [R] — so the truth is a census, and the
+  census also proves the pinned rows are complete enough.
+- **Observe first (read-only):** from one project's `data/LoxAPP3.json`,
+  extract every format-bearing string (`actualFormat`, `totalFormat`,
+  `totalFormatNeg`, `storageFormat`, `format` inside `statistic.outputs`
+  and `statisticV2`, the `weatherServer.format` values), and report the
+  *distinct format strings with their unit suffixes* — no names, no
+  uuids, no values.
+- **Test (owner runs it):** run the parser over the census; every unit
+  text must classify (unit extracted, kind set) and every census unit
+  either already sits in the table or gets a new row with the census as
+  its source.
+- **Pass:** census is a subset of the table plus named additions; the four
+  [I] rows are confirmed, corrected or emptied.
+- **Fail:** a unit text the parser mangles (e.g. strips part of it, or a
+  multi-conversion format) — fix the one format parser and its vector.
+- **Why it matters:** display units and numeric-vs-text classification are
+  derived from these strings on every consumer; a mis-parse silently
+  labels a number as text or drops a unit.
+- **Result:** open
+
+### LC-R.2b-4. Cover locks (manual / automatic / all) — is there any structure-file or command reach for them? — volunteer with cover locks configured
+
+- **Helpers:** none in the structure layer by design
+  (`docs/spec/structure.md` SR-6.5): the rebuild models only the
+  documented `locked` (QI) state and the `jLockable` flag, and explicitly
+  never uses the `isAutomatic` operating-unit flag as a lock.
+- **The doubt:** [I] a cover lock is commonly configured in three
+  categories (manual operation, automatic operation, all), but no
+  structure-file section, command path, capture, or Config note in the
+  allowed inputs delivers those categories over this API. The doubt is
+  whether they arrive at all — as extra states, as commands, or only
+  inside Loxone's own UI.
+- **Observe first (read-only):** on a volunteer project with cover locks
+  configured (any block locking the manual and/or automatic operation),
+  list the *state names and detail keys* one affected Jalousie delivers,
+  and watch its state pushes while the owner engages and releases each
+  lock from the app. Key names and value shapes only, redacted.
+- **Test (owner runs it):** with a lock engaged, drive the cover from the
+  app (owner action) and watch which streamed states flip; optionally
+  attempt one library command and read the position state back (AGENTS
+  rule 7).
+- **Pass:** either "not reachable over this API" (the model stays as
+  specified) or a named set of states/commands — which then enters R.2c's
+  shading spec with this entry as its evidence, never as structure data.
+- **Fail:** nothing to fail; an observation that `isAutomatic` ever gates
+  writability on its own would contradict [D v17 p. 87] and must be
+  recorded loudly here.
+- **Why it matters:** the difference between "the API cannot see the
+  lock" (say so honestly) and "we silently fight the user's lock" (the
+  silent no-op trap).
+- **Result:** open (volunteer wanted)
+
+### LC-R.2b-5. Does any control's `states` entry ever carry a JSON list of uuids? — read-only survey
+
+- **Helper:** the tolerant state-map read (`docs/spec/structure.md`
+  SR-1.2): list values never enter the typed state-name map; their uuid
+  strings still count for the belongs-to-this-server index.
+- **The doubt:** [I] that Loxone ever writes a list into a control's
+  `states` map. The document only says `states` is a "list of state uuids
+  for the control" (a name-to-uuid map) [D v17 p. 15]; every state value
+  seen in captures and corpus shapes is a string. The claim that some
+  blocks carry lists rests on the pre-rewrite code alone.
+- **Observe first (read-only):** on any project, walk every control's
+  `states` object and report which types (not names) carry a JSON array
+  instead of a string, with the array's element type.
+- **Test (owner runs it):** feed that file through the parser; confirm the
+  list-valued entries are absent from the typed map yet their uuid
+  strings appear in the belongs-to index.
+- **Pass:** either no lists anywhere (drop the tolerance branch and this
+  entry) or a named set of types (then those types join the R.2c per-type
+  spec with this evidence).
+- **Fail:** a list the parser crashes on — fix the one read.
+- **Why it matters:** the belongs-to index is a security boundary (foreign
+  uuids must be refused); a missed nesting leaks an "unknown uuid"
+  rejection for a legitimate state.
+- **Result:** open
+
+### LC-R.2b-6. How deep does the uuid and credential walk have to go? — read-only survey over one full project
+
+- **Helpers:** the index walk and the credential-state walk
+  (`docs/spec/structure.md` SR-4.2, SR-7.1): both descend every section
+  and every nesting level rather than hard-coding section names.
+- **The doubt:** [I] that uuid-bearing and credential-bearing blocks can
+  only be found by a whole-document walk. Observed nesting: controls
+  (with `subControls`), message-center blocks; autopilot-style nesting is
+  shaped but never decoded [O capture shapes]. Whether *any other* section
+  (media server, custom payloads) can hold a `uuidAction` or an
+  `NfcCodeTouch`-shaped block is not settled.
+- **Observe first (read-only):** over one full project file, report
+  (count and section path only — no uuids) where objects carrying
+  `uuidAction` or a `states` map occur outside the controls and
+  message-center sections.
+- **Test (owner runs it):** build the index from that file; confirm every
+  uuid the survey found is in the belongs-to set, and that a nested
+  credential-shaped block (if any exists) lands in the credential set.
+- **Pass:** the whole-document walk finds everything (rule stands).
+- **Fail:** nothing found outside the two sections — the walk may stay
+  whole-document (cheap insurance) or narrow to named sections; record
+  the choice here so R.3 does not re-litigate it.
+- **Why it matters:** a uuid missed by the index looks like a foreign
+  device; a credential block missed by the walk publishes its values.
+- **Result:** open
+
 ## Settled
+
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
 list above (it covered other areas and items 1–4 could not be tested on that

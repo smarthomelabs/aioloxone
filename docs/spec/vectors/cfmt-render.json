@@ -1,0 +1,91 @@
+{
+  "vectors_version": 1,
+  "layer": "cfmt",
+  "note": "Display-side rendering per docs/spec/structure.md section 5.2: format the value per its conversion (fixed-point at the given precision for f, default six decimals when none, integer for d, text for s, N decimals for a <v.N> placeholder; decimal dot always), replace a lone %% with %, then append the unit text exactly as section 5.3 produced it for that format (the given carries the resolved unit so the parse side is not re-tested here). Expected strings computed with C-printf semantics and reproduced with two independent tools - printf(1) under LC_ALL=C and the language's percent formatter (commands in docs/rework/reports/WP-R.2b.md); placeholder rows apply the documented N-decimals reading [R].",
+  "cases": [
+    {
+      "id": "CR-01-one-decimal",
+      "source": "structure.md section 5.2",
+      "given": {"format": "%.1f", "unit": "°C", "value": 21.5},
+      "expect": "21.5°C"
+    },
+    {
+      "id": "CR-02-rounding-up",
+      "source": "structure.md section 5.2 (round, half away or to even never lands on a tie here)",
+      "given": {"format": "%.0f", "unit": "ppm", "value": 417.6},
+      "expect": "418ppm"
+    },
+    {
+      "id": "CR-03-three-decimals",
+      "source": "structure.md section 5.2",
+      "given": {"format": "%.3f", "unit": "kW", "value": 2.5},
+      "expect": "2.500kW"
+    },
+    {
+      "id": "CR-04-default-precision",
+      "source": "structure.md section 5.2 (no precision: six decimals)",
+      "given": {"format": "%f", "unit": "A", "value": 1.5},
+      "expect": "1.500000A"
+    },
+    {
+      "id": "CR-05-integer-negative",
+      "source": "structure.md section 5.2",
+      "given": {"format": "%d", "unit": "K", "value": -4},
+      "expect": "-4K"
+    },
+    {
+      "id": "CR-06-width-pad",
+      "source": "structure.md section 5.2 (width pads on the left by default)",
+      "given": {"format": "%5.2f", "unit": "€", "value": 7.5},
+      "expect": " 7.50€"
+    },
+    {
+      "id": "CR-07-left-flag",
+      "source": "structure.md section 5.2 (minus flag pads on the right)",
+      "given": {"format": "%-5.2f", "unit": "|", "value": 7.5},
+      "expect": "7.50 |"
+    },
+    {
+      "id": "CR-08-literal-percent",
+      "source": "structure.md section 5.2 / SR-5.5 (a lone double-percent renders a single percent sign)",
+      "given": {"format": "%%", "unit": "%", "value": null},
+      "expect": "%"
+    },
+    {
+      "id": "CR-09-text-value",
+      "source": "structure.md section 5.2 (text conversion: value verbatim, no unit on this format)",
+      "given": {"format": "%s", "unit": "", "value": "opened"},
+      "expect": "opened"
+    },
+    {
+      "id": "CR-10-placeholder-two-decimals",
+      "source": "structure.md section 5.2 with the documented N-decimals placeholder [R]",
+      "given": {"placeholder": "<v.2>", "unit": "m3/h", "value": 12.5},
+      "expect": "12.50m3/h"
+    },
+    {
+      "id": "CR-11-placeholder-one-decimal",
+      "source": "structure.md section 5.2 [R]",
+      "given": {"placeholder": "<v.1>", "unit": "l/h", "value": 3.14},
+      "expect": "3.1l/h"
+    },
+    {
+      "id": "CR-12-device-meter",
+      "source": "structure.md section 5.2; format observed on a real device [O capture 2026-10-18]",
+      "given": {"format": "%.1f", "unit": "kWh", "value": 6792.272},
+      "expect": "6792.3kWh"
+    },
+    {
+      "id": "CR-13-percent-value",
+      "source": "structure.md section 5.2; format observed on the device weather section [O capture 2026-10-18]",
+      "given": {"format": "%.0f", "unit": "%", "value": 12.34},
+      "expect": "12%"
+    },
+    {
+      "id": "CR-14-wide-round",
+      "source": "structure.md section 5.2; width plus precision from a census literal shape [R]",
+      "given": {"format": "%1.3f", "unit": "V", "value": 230.4567},
+      "expect": "230.457V"
+    }
+  ]
+}
