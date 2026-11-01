@@ -411,9 +411,10 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   — the parser's one guess is "top-level `streamUrl` means the payload
   *is* the video info"; (2) [X homebridge-loxone-proxy, verification
   debt 6] the v2 stream path `http://{address}/mjpg/video.mjpg` is not
-  in the structure file; (3) [D SF 3499 → I] `lastBellEvents` stamps
-  carry no timezone — local wall time is assumed, and the library
-  deliberately keeps the raw strings; (4) [X fork `event.py:45`] the
+  in the structure file; (3) [D SF 3510-3513 → I] `lastBellEvents`
+  stamps carry no timezone — local wall time is assumed, the library
+  deliberately keeps the raw strings, and "oldest first" rests on the
+  document's ascending example alone; (4) [X fork `event.py:45`] the
   bell threshold 0.5 — values other than 0/1 have never been observed.
 - **Observe first (read-only):** on a project with an Intercom Gen 2,
   read the `address` state and fetch the built stream URL once (owner
@@ -422,14 +423,18 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   `bell_active` fired on exactly the push, `resolve_stream_url` produced
   a working image URL (placeholder replaced or plain URL as-is) and
   whether the raw `securedDetails` reply needed the flat-payload guess
-  (report its *shape*, never its values — rule 2).
+  (report its *shape*, never its values — rule 2) and whether
+  `parse_last_bell_events` lists the stamps in the raw string's order
+  once more than one missed ring exists (newest first, or unsorted?).
 - **Pass:** one ring → one rising edge; the resolved URL serves a frame;
   the documented `{videoInfo, audioInfo}` envelope parses without the
-  guess.
+  guess; with several rings the raw string is oldest first.
 - **Fail:** a different envelope → tighten `parse_secured_details` in
   one place and delete the guess; a different stream path → fix
   `V2_STREAM_SUFFIX`; stamps in UTC → say so here and convert in the
-  caller that needs an instant.
+  caller that needs an instant; newest first → fix the docstring of
+  `parse_last_bell_events` (it preserves input order, so no code
+  change).
 - **Why it matters:** B.22's camera and B.16's doorbell event both rest
   on these four points, and a leaked credential in the reply would be
   caught here before it reaches an event bus.

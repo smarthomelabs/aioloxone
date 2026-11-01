@@ -124,12 +124,15 @@ def bell_active(raw: object) -> bool | None:
 
 
 def parse_last_bell_events(raw: object) -> tuple[str, ...]:
-    """Split ``lastBellEvents`` into its ``YYYYMMDDHHMMSS`` stamps, oldest first [D SF 3498-3503].
+    """Split ``lastBellEvents`` into its ``YYYYMMDDHHMMSS`` stamps, oldest first.
 
-    The document gives no timezone [D]; whether the Miniserver stamps
-    local time is [I] (LC-A.10-6), so the raw strings stay authoritative
-    — parse them with the Miniserver's zone when you need an instant
-    (e.g. for ``camimage/{uuidAction}/{timestamp}`` [D SF 3503-3504]).
+    The format and pipe separation are [D SF 3510-3513]. "Oldest first"
+    is [I]: the document's example is ascending but never states the
+    order — LC-A.10-6. The document gives no timezone [D]; whether the
+    Miniserver stamps local time is [I] (LC-A.10-6), so the raw strings
+    stay authoritative — parse them with the Miniserver's zone when you
+    need an instant (e.g. for ``camimage/{uuidAction}/{timestamp}``
+    [D SF 3514-3515]).
     Malformed fields are dropped; an unusable payload gives the empty
     tuple.
     """

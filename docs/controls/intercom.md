@@ -11,7 +11,7 @@ intercom reports back. Module: `aioloxone.controls.intercom`.
 | Control | State | Decoding | Evidence |
 |---|---|---|---|
 | both | `bell` | `bell_active`: `0` idle, `1` ringing; threshold ≥ 0.5 is [I, X fork `event.py:45`] — a *rising edge* is a ring, edge detection is B.16's | [D SF 3496-3497, 3577] |
-| Intercom | `lastBellEvents` | `parse_last_bell_events` → raw `YYYYMMDDHHMMSS` strings, oldest first; malformed members dropped. No timezone is documented [D SF 3499], so no conversion is guessed (LC-A.10-6) | [D] |
+| Intercom | `lastBellEvents` | `parse_last_bell_events` → raw `YYYYMMDDHHMMSS` strings, oldest first — [I], rests on the document's ascending example alone (LC-A.10-6); malformed members dropped. No timezone is documented [D SF 3510-3513], so no conversion is guessed | [D, I] |
 | Intercom | `lastBellTimestamp` | raw value; the instant of the last unanswered ring (fw 12.2.9.14) | [D SF 3505-3511] |
 | IntercomV2 | `address` | the device's resolved IP (`address_state_uuid` to subscribe) | [D SF 3574-3576] |
 | IntercomV2 | `answers` | `IntercomV2.answers` — documented under States, seen under `details` in real files [O fork]; JSON-string form accepted; a state-uuid-only entry gives `()` | [D SF 3584, O] |
