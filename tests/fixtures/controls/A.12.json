@@ -1,0 +1,314 @@
+{
+  "LastModified": "2026-11-01T12:00:00",
+  "msInfo": {
+    "serialNr": "TEST-SERIAL-0012",
+    "msName": "Synthetic Test Miniserver",
+    "miniserverType": 2,
+    "tempUnit": 1
+  },
+  "globalStates": {
+    "sunrise": "61000000-0000-0000-ffff000000000001",
+    "sunset": "61000000-0000-0000-ffff000000000002",
+    "notifications": "61000000-0000-0000-ffff000000000003",
+    "modifications": "61000000-0000-0000-ffff000000000004"
+  },
+  "weatherServer": {
+    "states": {
+      "actual": "77000000-0000-0000-ffff000000000001",
+      "forecast": "77000000-0000-0000-ffff000000000002"
+    },
+    "format": {
+      "temperature": "%.1f°C",
+      "windSpeed": "%.1fkm/h"
+    },
+    "weatherFieldTypes": {
+      "2": { "id": 2, "name": "Temperature", "analog": true, "unit": "°C", "format": "%.1f°C" },
+      "1": { "id": 1, "name": "Condition", "analog": false },
+      "26": { "id": 26, "name": "Wind speed", "analog": true, "unit": "km/h" }
+    },
+    "weatherTypeTexts": {
+      "0": "mixed weather",
+      "1": "clear sky",
+      "2": "clear",
+      "10": "light rain",
+      "18": "thunderstorms"
+    }
+  },
+  "messageCenter": {
+    "88000000-0000-0000-ffff000000000001": {
+      "name": "System status",
+      "uuidAction": "88000000-0000-0000-ffff000000000009",
+      "states": {
+        "changed": "88000000-0000-0000-ffff000000000002"
+      }
+    },
+    "88000000-0000-0000-ffff000000000005": {
+      "name": "Room status",
+      "states": {}
+    }
+  },
+  "controls": {
+    "a1200001-0000-0000-ffff000000000001": {
+      "name": "Meter Grid",
+      "type": "Meter",
+      "uuidAction": "a1200001-0000-0000-ffff000000000001",
+      "details": {
+        "type": "bidirectional",
+        "actualFormat": "%.1fW",
+        "totalFormat": "%.1fkWh",
+        "totalFormatNeg": "%.2fkWh"
+      },
+      "states": {
+        "totalYear": "a1200001-0000-0000-ffff000000000018",
+        "actual": "a1200001-0000-0000-ffff000000000011",
+        "total": "a1200001-0000-0000-ffff000000000012",
+        "totalNeg": "a1200001-0000-0000-ffff000000000013",
+        "totalNegYear": "a1200001-0000-0000-ffff000000000019",
+        "totalDay": "a1200001-0000-0000-ffff000000000014"
+      }
+    },
+    "a1200002-0000-0000-ffff000000000002": {
+      "name": "Meter Battery",
+      "type": "Meter",
+      "uuidAction": "a1200002-0000-0000-ffff000000000002",
+      "details": {
+        "type": "storage",
+        "storageMax": 9800.5,
+        "storageFormat": "%.0fWh"
+      },
+      "states": {
+        "storage": "a1200002-0000-0000-ffff000000000021"
+      }
+    },
+    "a1200003-0000-0000-ffff000000000003": {
+      "name": "Meter Cellar",
+      "type": "Meter",
+      "uuidAction": "a1200003-0000-0000-ffff000000000003",
+      "details": {
+        "type": "Module Meter"
+      },
+      "states": {
+        "actual": "a1200003-0000-0000-ffff000000000031",
+        "total": "a1200003-0000-0000-ffff000000000032"
+      }
+    },
+    "a1200004-0000-0000-ffff000000000004": {
+      "name": "Meter Bare",
+      "type": "Meter",
+      "uuidAction": "a1200004-0000-0000-ffff000000000004",
+      "details": {},
+      "states": {
+        "total": "a1200004-0000-0000-ffff000000000041"
+      }
+    },
+    "a1200005-0000-0000-ffff000000000005": {
+      "name": "Load Manager Old",
+      "type": "EnergyManager",
+      "uuidAction": "a1200005-0000-0000-ffff000000000005",
+      "details": {
+        "loads": [
+          { "id": 1, "name": "Load One", "minOnTime": 300 },
+          { "id": 2, "name": "Load Two", "minOnTime": 0 }
+        ]
+      },
+      "states": {
+        "currentPower": "a1200005-0000-0000-ffff000000000051",
+        "currentBat": "a1200005-0000-0000-ffff000000000052",
+        "loads": "a1200005-0000-0000-ffff000000000053"
+      }
+    },
+    "a1200006-0000-0000-ffff000000000006": {
+      "name": "Energy Manager",
+      "type": "EnergyManager2",
+      "uuidAction": "a1200006-0000-0000-ffff000000000006",
+      "details": {
+        "MinSoc": 20.0,
+        "MinSocLocked": 0,
+        "MaxSpwr": 5000.0,
+        "MaxSpwrLocked": 1,
+        "HasSsoc": 1,
+        "HasSpwr": 0
+      },
+      "states": {
+        "Gpwr": "a1200006-0000-0000-ffff000000000061",
+        "Spwr": "a1200006-0000-0000-ffff000000000062",
+        "Ppwr": "a1200006-0000-0000-ffff000000000063",
+        "Ssoc": "a1200006-0000-0000-ffff000000000064",
+        "MinSoc": "a1200006-0000-0000-ffff000000000065",
+        "MaxSpwr": "a1200006-0000-0000-ffff000000000066",
+        "loads": "a1200006-0000-0000-ffff000000000067"
+      }
+    },
+    "a1200007-0000-0000-ffff000000000007": {
+      "name": "Power Backup",
+      "type": "PowerUnit",
+      "uuidAction": "a1200007-0000-0000-ffff000000000007",
+      "details": {
+        "Outputs": ["Output One", "", "Output Three"],
+        "supplyMode": 1,
+        "meterRefs": { "0": { "uuid": "a1200001-0000-0000-ffff000000000001" } }
+      },
+      "states": {
+        "outputPower": "a1200007-0000-0000-ffff000000000071",
+        "fuse": "a1200007-0000-0000-ffff000000000072",
+        "deviceInfo": "a1200007-0000-0000-ffff000000000073",
+        "supplyTimeRemaining": "a1200007-0000-0000-ffff000000000074",
+        "batteryStateOfCharge": "a1200007-0000-0000-ffff000000000075"
+      }
+    },
+    "a1200008-0000-0000-ffff000000000008": {
+      "name": "Wallbox Garage",
+      "type": "Wallbox2",
+      "uuidAction": "a1200008-0000-0000-ffff000000000008",
+      "details": {
+        "min": 6.0,
+        "max": 11.0,
+        "modes": [{ "mode": 1, "name": "Fast" }],
+        "manager": "a120000b-0000-0000-ffff00000000000b",
+        "actualFormat": "%.2fkW",
+        "totalFormat": "%.1fkWh"
+      },
+      "states": {
+        "actual": "a1200008-0000-0000-ffff000000000081",
+        "total": "a1200008-0000-0000-ffff000000000082",
+        "connected": "a1200008-0000-0000-ffff000000000083",
+        "enabled": "a1200008-0000-0000-ffff000000000084",
+        "active": "a1200008-0000-0000-ffff000000000085",
+        "mode": "a1200008-0000-0000-ffff000000000086",
+        "limit": "a1200008-0000-0000-ffff000000000087",
+        "session": "a1200008-0000-0000-ffff000000000088"
+      }
+    },
+    "a1200009-0000-0000-ffff000000000009": {
+      "name": "Wallbox Older",
+      "type": "Wallbox",
+      "uuidAction": "a1200009-0000-0000-ffff000000000009",
+      "details": { "min": 4.0, "max": 8.0 },
+      "states": {
+        "actual": "a1200009-0000-0000-ffff000000000091",
+        "total": "a1200009-0000-0000-ffff000000000092"
+      }
+    },
+    "a120000a-0000-0000-ffff00000000000a": {
+      "name": "Energy Flow",
+      "type": "EnergyFlowMonitor",
+      "uuidAction": "a120000a-0000-0000-ffff00000000000a",
+      "details": {
+        "nodes": [
+          {
+            "uuid": "efm00001-0000-0000-ffff000000000001",
+            "nodeType": "Grid",
+            "title": "Grid",
+            "icon": "energy/grid.svg",
+            "ctrlUuid": "a1200001-0000-0000-ffff000000000001",
+            "actualEfmState": "a120000a-0000-0000-ffff0000000000a1"
+          },
+          {
+            "uuid": "efm00001-0000-0000-ffff000000000002",
+            "nodeType": "Production",
+            "title": "Production",
+            "nodes": [
+              {
+                "uuid": "efm00001-0000-0000-ffff000000000003",
+                "nodeType": "Group",
+                "title": "Strings",
+                "ctrlUuid": "a1200006-0000-0000-ffff000000000006"
+              }
+            ]
+          }
+        ]
+      },
+      "states": {
+        "Ppwr": "a120000a-0000-0000-ffff0000000000a2",
+        "Gpwr": "a120000a-0000-0000-ffff0000000000a3",
+        "Spwr": "a120000a-0000-0000-ffff0000000000a4",
+        "Pre": "a120000a-0000-0000-ffff0000000000a5",
+        "Pri": "a120000a-0000-0000-ffff0000000000a6",
+        "CO2": "a120000a-0000-0000-ffff0000000000a7",
+        "actual0": "a120000a-0000-0000-ffff0000000000a1"
+      }
+    },
+    "a120000b-0000-0000-ffff00000000000b": {
+      "name": "Wallbox Manager",
+      "type": "WallboxManager",
+      "uuidAction": "a120000b-0000-0000-ffff00000000000b",
+      "details": {
+        "nodes": [
+          {
+            "uuid": "wbm00001-0000-0000-ffff000000000001",
+            "nodeType": "WallboxGroup",
+            "title": "Strand",
+            "fuse": 22000.0,
+            "nodes": [
+              {
+                "uuid": "wbm00001-0000-0000-ffff000000000002",
+                "nodeType": "Wallbox",
+                "title": "Box One",
+                "ctrlUuid": "a1200008-0000-0000-ffff000000000008",
+                "actualState": "a120000b-0000-0000-ffff0000000000b1",
+                "limitedByState": "a120000b-0000-0000-ffff0000000000b2"
+              }
+            ]
+          }
+        ]
+      },
+      "states": {
+        "assignedPower": "a120000b-0000-0000-ffff0000000000b3",
+        "usedPower": "a120000b-0000-0000-ffff0000000000b4"
+      }
+    },
+    "a120000c-0000-0000-ffff00000000000c": {
+      "name": "Peak Manager",
+      "type": "LoadManager",
+      "uuidAction": "a120000c-0000-0000-ffff00000000000c",
+      "details": {
+        "mode": 1,
+        "loads": [
+          { "id": 0, "name": "Load Alpha", "power": 3.5, "hasStatus": true },
+          { "id": 1, "name": "Load Beta", "power": 7.0, "hasStatus": false }
+        ]
+      },
+      "states": {
+        "lockedLoads": "a120000c-0000-0000-ffff0000000000c1",
+        "statusLoads": "a120000c-0000-0000-ffff0000000000c2"
+      }
+    },
+    "a120000d-0000-0000-ffff00000000000d": {
+      "name": "Spot Optimizer",
+      "type": "SpotPriceOptimizer",
+      "uuidAction": "a120000d-0000-0000-ffff00000000000d",
+      "details": { "format": "%.3f€/kWh" },
+      "states": {
+        "price": "a120000d-0000-0000-ffff0000000000d1",
+        "output": "a120000d-0000-0000-ffff0000000000d2"
+      }
+    },
+    "a120000e-0000-0000-ffff00000000000e": {
+      "name": "PV Forecast",
+      "type": "PVProductionForecast",
+      "uuidAction": "a120000e-0000-0000-ffff00000000000e",
+      "details": {},
+      "states": {
+        "today": "a120000e-0000-0000-ffff0000000000e1"
+      }
+    },
+    "a120000f-0000-0000-ffff00000000000f": {
+      "name": "Zone Kitchen",
+      "type": "AudioZoneV2",
+      "uuidAction": "a120000f-0000-0000-ffff0000000000ff",
+      "details": {
+        "server": "a1200010-0000-0000-ffff000000000010",
+        "playerid": 3,
+        "volumeModes": 2,
+        "presence": 3
+      },
+      "states": {
+        "serverState": "a120000f-0000-0000-ffff0000000000f1",
+        "playState": "a120000f-0000-0000-ffff0000000000f2",
+        "clientState": "a120000f-0000-0000-ffff0000000000f3",
+        "volume": "a120000f-0000-0000-ffff0000000000f4",
+        "bluetooth": "a120000f-0000-0000-ffff0000000000f5"
+      }
+    }
+  }
+}

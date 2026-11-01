@@ -119,6 +119,25 @@ packages (A.3–A.7).
   (`docs/rework/reports/WP-A.2.md` finding 1). The loader's expected-type
   list is now pinned to the schema enum, so the two cannot drift
   (finding 2).
+- Energy, media, weather and system controls
+  (`aioloxone.controls.energy|media|weather|system`, A.12): typed read
+  models for `Meter` (register roles, the documented `totalFormatNeg`
+  format chain, storage percentages), `EnergyManager`/`EnergyManager2`
+  load payloads, `PowerUnit` fuse and device-info bitmasks, Wallbox Gen. 2
+  (both spellings of the type name, charging sessions with the `-1337`
+  no-price sentinel), the Energy Flow Monitor node tree and its two read
+  commands, `WallboxManager`, `LoadManager`, spot-price and PV forecasts;
+  `AudioZoneV2` commands and state decoding — the fork's
+  `on`/`off`/`mute`/`source` commands and `metadata`-style states are
+  fiction and were deliberately not ported; weather tables decoded by A.3
+  map onto a typed snapshot whose conditions are keyed by the stable Loxone
+  ids, never by project-language text; and the system surface — Message
+  Center entries with a neutral severity enum, push notifications, the
+  `sys/info` diagnostics tree, `cfg/api` capability flags and the
+  sunrise/sunset helpers with the document's contradictory units isolated
+  in one named place. Writes stay out until 1.0 (post-1.0 list), open
+  hardware questions ride along as LC-A.12-1…9, and `docs/controls/`
+  explains each evidence tag.
 
 ## 0.0.1 - 2026-10-31
 

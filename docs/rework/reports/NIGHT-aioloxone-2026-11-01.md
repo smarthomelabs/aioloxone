@@ -41,6 +41,12 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~08:55 | A.10 | re-run #2 dispatched on the same branch with the findings appended ("Findings from the previous review, fix these") | running |
 | ~09:00 | A.4 | RUN-A.4 reported: 9 commits, tip `7d315c6`, 534 tests, D7 implemented, REVIEW-A.3 carry-over done; REVIEW-A.4 dispatched | running |
 
-Current wave: 3 — merged: A.3, A.8, A.9; in flight: A.4 review, A.10
-re-run, A.11/A.12 runs. Wave 4 (A.5) needs A.3+A.4 merged; next owner gate
+| ~10:10 | A.11 | RUN-A.11 reported: 5 commits off `3f3c2b6` (rebased), 1045 tests green, 9 LC entries, deviations declared (no ×2560 constant, override order, conftest/mypy note) | review dispatched |
+| ~10:30 | A.10 | Re-run fixed all 7 actionable findings (4 new commits, tip `92d86d1`) | re-review dispatched |
+| ~10:40 | A.12 | RUN-A.12 reported: 7 commits off `da59e10`, 557 tests green, AudioZoneV2 kept in scope, own lazy-registry fix (3rd copy) + tests/controls/__init__.py | review dispatched |
+| ~10:50 | A.4 | Re-run fixed all 7 findings (PKCS7 helper + fork-venv KAT, repr redaction, doc citations re-verified vs v16 PDF; tip `3900565`) | re-review dispatched |
+| ~11:20 | A.10 | REVIEW-A.10 second pass: **MERGED** — `70c329c`, review update `f1938b2`; all findings verified fixed at current text; conflicts resolved per rules (main's lazy seam, LC/CHANGELOG both sides); post-merge 928 passed | merged |
+
+Current wave: 3 — merged: A.3, A.8, A.9, A.10; in flight: A.4 re-review,
+A.11 review, A.12 review. Wave 4 (A.5) needs A.4 merged; next owner gate
 is after A.5 (fake Miniserver passes key exchange and replay).

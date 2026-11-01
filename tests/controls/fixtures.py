@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from aioloxone.structure import Control, Structure, parse_structure
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "structure"
@@ -39,6 +41,17 @@ def fork_structure() -> Structure:
 def a10_structure() -> Structure:
     """The A.10 overlay: IntercomV2 with outputs, secured Alarm, SmokeAlarm, WindowMonitor."""
     return parse_structure(load_controls_fixture("A.10.json"))
+
+
+@pytest.fixture(scope="session")
+def a12_structure() -> Structure:
+    """The A.12 overlay: Meters, EnergyManager(2), PowerUnit, Wallbox(2), EFM, AudioZoneV2, weatherServer.
+
+    A fixture (not a plain function) because the WP-A.12 tests take it as a parameter;
+    test modules import this name to register it (the conftest module name belongs to
+    ``tests/structure/``, see the module docstring).
+    """
+    return parse_structure(load_controls_fixture("A.12.json"))
 
 
 def control_of(structure: Structure, loxone_type: str) -> Control:
