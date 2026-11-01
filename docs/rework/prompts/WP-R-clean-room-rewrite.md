@@ -4,7 +4,7 @@
 |---|---|
 | Repository | `aioloxone` (R.1–R.4, R.6), `ha-loxone-miniserver` (R.5) |
 | Branch | one per phase: `wp/R.<n>-<slug>` off `main` |
-| Depends on | owner decisions R-D1…R-D5 below (phase R.0) |
+| Depends on | owner decisions R-D2…R-D5 below (phase R.0); R-D1 decided 2026-11-01 |
 | Runs in parallel with | **nothing that ports from the fork.** While WP-R is open, every A/B/C package runs under the clean-room rules in §4 |
 | Size | L (≈ 6–8 agent runs of size M, plus one owner step for the history rewrite) |
 | Status | **Owner-held.** Not in `queue/QUEUE.md`; no orchestrator starts it. The owner starts R.0 by hand |
@@ -27,6 +27,10 @@ be deleted honestly**:
    obligation.
 4. A repeatable gate (similarity scan + citation lint) proves 1 in CI and keeps
    it true for every later package.
+5. The rebuilt code is **better** than what it replaces, not a re-typed copy:
+   the owner's instruction with R-D1 is "rebuild everything ported, and while
+   we do that make it better". §5 says what "better" means and how it is
+   measured.
 
 What WP-R does **not** remove: knowledge. Protocol facts, wire formats, bug
 histories, live-check results and the Loxone documentation are not
@@ -115,6 +119,10 @@ Clean inputs (allow-list for implementers):
   PyLoxone code locations; the spec team restates anything needed from them.
 - `LIVE-MINISERVER-CHECKS` / `LIVE-CHECKS` entries (results are facts; the
   spec team rewrites any entry that quotes code).
+- Loxone's own client `loxone/lxcommunicator` (reviewers already
+  cross-check against it, e.g. `modules/BinaryEvent.js`): behaviour
+  reference with the same rule as everything else — read, cite as [X], never
+  transcribe. R.1 records its licence.
 - The in-repo research copies `docs/rework/research/01..09`; R.2 strips their
   fork file:line citations into neutral references ("fork behaviour, see
   spec X") so they can be allow-listed whole.
@@ -134,7 +142,7 @@ files: the owner applies them (R.0).
 
 ### R.0 Owner decisions and freeze (owner, ≈ 1 h)
 
-Decide R-D1…R-D5 (§6), then:
+Decide R-D2…R-D5 and the §5.5 logging question (§7), then:
 
 1. Tell both orchestrators to stop dispatching packages with a "Port from"
    section; let in-flight runs finish or stop them (R-D2).
@@ -190,6 +198,10 @@ page, live-check id, RE note, observed frame):
    Python `hashlib`/`hmac`), framing bytes, `cfmt` renderings, firmware
    strings.
 
+Each spec ends with an "Improvements" section: the §5 items for its layer,
+with the intended behaviour written out (not "fix the fork's bug" but "an
+explicit 0 % is sent as 0 %").
+
 Review gate for R.2: the reviewer checks no code, no fork identifiers or
 structure, and that every rule has a non-code source. A spec rule whose only
 source is "the fork did this" is labelled [I] and gets a live-check entry.
@@ -209,6 +221,10 @@ Each run:
   Ported/Exposed in AUDIT.md are replaced, Clean tests stay);
 - passes the full verification (ruff, format, mypy --strict, pytest at
   100 % coverage, corpus replay) **and** both provenance scripts;
+- works the §5 items for its layer and reports each as done / deferred /
+  rejected with the reason; adds the property-based tests, the benchmark
+  baseline (protocol layer) and the mutation-test baseline (protocol and
+  auth);
 - records in its report, per module: inputs read, scan result, and the
   non-vacuity proof for new tests as usual.
 
@@ -263,7 +279,89 @@ sentence gone, a CHANGELOG entry under *Unreleased*, and a memo in
 `docs/decisions/` recording the method and evidence (useful if anyone ever
 asks).
 
-## 5. Out of scope
+## 5. Improvement mandate ("make it better", R-D1)
+
+The rebuild is the moment to fix what the port carried over and what the
+reviews of A.2–A.9 left open. Every R.2 spec and every R.3 run works this
+list for its layer; each item ends as **done**, **deferred with reason**, or
+**rejected with reason** in the run report.
+
+### 5.1 Behaviour: stop inheriting fork defects
+
+- The spec states the *intended* behaviour; a fork quirk is never a
+  requirement. Ported bugs found so far, to fix in the rebuild:
+  - an explicit brightness of 0 % falls through to the last level or 100 %
+    because the chain uses `or` (`controls/lighting.py:518,550`, REVIEW-A.9
+    finding 5; same in fork `colorpickers.py`). Use explicit `None` checks.
+  - any similar truthiness shortcut on numeric or string states (`"0"`,
+    `0.0`, `""`) — R.2 lists every such rule per control.
+- Every rule whose only source is "the fork did it" becomes [I] with a
+  live-check entry, or is dropped. R.2 reports the count per layer.
+
+### 5.2 Contract and API (through the contract-review gate only)
+
+Additive v1.x changes are allowed if the owner passes them at a contract
+gate, as the A.2 review did; breaking changes are not part of WP-R.
+
+- Async callbacks: type them as `Callable[[X], None | Awaitable[None]]`
+  instead of "async by convention" (REVIEW-A.2 finding 3).
+- `to_jsonable` rejects `set`/`frozenset` like `bytes`, so payloads are
+  deterministic (REVIEW-A.2 finding 4).
+- One redaction hook: personal fields (`serial_nr`, `project_name`,
+  `location`, user names) are marked in the model, and one function produces
+  a shareable payload (REVIEW-A.8 finding 3). This also serves A.15's
+  recorder and the integration's diagnostics.
+
+### 5.3 Single source of truth
+
+- Anything stated twice is generated or pinned by a test: the corpus
+  loader's expected types from `schema/corpus-v1.json` (REVIEW-A.2 finding
+  2); control capability tables in `docs/controls/*.md` from code metadata or
+  checked by a doc test, so docs cannot drift from code again (REVIEW-A.9
+  findings 1–3: `.AI0` fallback, mood-name matching and 0/100 vs 0/1 claimed
+  but not implemented).
+- No dead code (REVIEW-A.9 finding 4) — ruff `F`/vulture-style check in the
+  gate.
+
+### 5.4 Tests that prove more
+
+- Spec vectors (`docs/spec/vectors/*.json`) are language-neutral and shared
+  with the Go client `loxstudio`, as decided with Python (one protocol
+  truth, two implementations).
+- Property-based tests (`hypothesis`, dev-only) for every decoder/encoder
+  pair: framing headers, value/text/daytimer/weather tables, LL replies,
+  `cfmt` rendering, firmware strings, uuid wire order — decode(encode(x)) == x
+  and "never raises anything but `LoxoneProtocolError` on arbitrary bytes".
+- Mutation testing (`mutmut`, dev-only) on `protocol/` and auth as a gate
+  with a survival budget the owner sets after the first baseline; this
+  automates the manual "reintroduce the defect" proof for the core layers
+  (the manual proof stays for everything else).
+- Tests that pass vacuously are fixed (REVIEW-A.8 finding 2 pattern: a log
+  assertion that also passes with zero records).
+
+### 5.5 Design and performance
+
+- `protocol/` stays sans-I/O. Settle AGENTS.md rule 4 vs logging in
+  `protocol/` (REVIEW-A.3 finding 2) one way: either protocol returns
+  diagnostics as values and the transport logs them (preferred, keeps the
+  layer pure and testable), or the rule names `getLogger(__name__)` as the
+  one exception. Owner picks at R.0; default is the first.
+- Binary tables decode from a `memoryview` without per-entry copies; a
+  `pytest-benchmark` baseline on a synthetic large house (≥ 5,000 states)
+  is recorded in R.3 and may not regress afterwards.
+- Hygiene from the reviews: untrack `__pycache__` (REVIEW-A.2 finding 5),
+  refresh AGENTS.md's repository map and the skill's API reference
+  (finding 6), one commit-subject style for the whole repo (REVIEW-A.3
+  finding 3).
+
+### 5.6 What "better" does not mean
+
+No new features, controls or platforms inside WP-R; they go to the normal
+packages. No change to the integration-facing API beyond §5.2. If an
+improvement needs more than its layer's run, it is split out as a follow-up
+package with its own prompt rather than stretched into WP-R.
+
+## 6. Out of scope
 
 - Changing the contract, public API or behaviour. WP-R changes provenance,
   not features; behaviour differences found while specifying go to the
@@ -273,17 +371,17 @@ asks).
 - Contacting upstream. The owner decides whether and how to tell Joachim
   Dehli (R-D5).
 
-## 6. Owner decisions
+## 7. Owner decisions
 
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
-| R-D1 | How strict? | **strict**: everything Ported or Exposed is re-implemented by fresh agents; **light**: only Ported files (scan hit or "ported" docstring) are rewritten, Exposed files are cleaned of fork citations and kept | **strict** — the light option leaves "written while looking at it" code, which is exactly what the README sentence describes |
+| R-D1 | How strict? | strict (Ported + Exposed rebuilt) or light (only Ported) | **Decided 2026-11-01: rebuild everything that came from the port (Ported and Exposed), and make it better while doing so (§5).** |
 | R-D2 | In-flight library runs (A.4, A.10, A.11, A.12) | stop now and re-run under R.1 rules; or let them finish and include them in R.3 | **stop A.4 now** (crypto/auth is the most copy-prone layer, 30 fork references in its prompt); let the control packages finish and rewrite them in R.3 |
 | R-D3 | History | `filter-repo` on the existing repo (keeps the project's own ~56 commits); or a fresh root commit at cut-over (simplest, loses project history) | **filter-repo** — keeps blame for the project's own work, repos are private so the force-push costs nothing yet |
 | R-D4 | Credit | keep a courtesy acknowledgement in README; or none | **keep a one-line thanks** — it is free, true, and the community will know the lineage anyway |
 | R-D5 | Telling upstream | before cut-over; after 1.0; not at all | **before going public**, in the same message as the "new project" note to Joachim and Dave; avoids it looking like quiet relabelling |
 
-## 7. Verification (whole WP)
+## 8. Verification (whole WP)
 
 ```
 uv run python scripts/provenance/similarity.py --ref fork=d266d8e --ref upstream=master src tests
@@ -296,7 +394,7 @@ grep -rn -i 'derived from' README.md NOTICE          # nothing after R.4
 plus every repository's normal gates (ruff, format, mypy --strict, pytest
 100 %, integration HA matrix).
 
-## 8. Report (per phase)
+## 9. Report (per phase)
 
 What changed and why; per module: classification before, inputs read,
 scan result after; commits; non-vacuity evidence for new tests; open [I]
