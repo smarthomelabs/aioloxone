@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Energy, audio, weather, system and daytimer (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README §Numbers). Timestamp conversions use UTC ISO strings; bases per README §Timestamp bases.",
+  "note": "Energy, audio, weather, system and daytimer (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README §Numbers). Timestamp conversions use UTC ISO strings; bases per README §Timestamp bases. Cases carrying \"current\" record a merged-library value that differs from the spec — prose only, never an expectation (README §Vectors).",
   "cases": [
     {
       "id": "ctl-en-001",
@@ -181,7 +181,7 @@
     {
       "id": "ctl-sy-009",
       "source": "[O R4 §2.12 live capture] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
-      "given": {"op": "parse_sys_info", "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"10.0.0.2\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"},
+      "given": {"op": "parse_sys_info", "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"192.0.2.1\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"},
       "expect": {"version": "17.0.7.14", "npe_errors_n": 3, "known_children": ["NTPErrors"], "unknown_children": ["BrandX"]}
     },
     {

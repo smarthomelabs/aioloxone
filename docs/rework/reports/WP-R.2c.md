@@ -190,3 +190,53 @@ were green at commit time.
    TimedSwitch states) — small docs PR, independent of code.
 5. Vector runner: the four files plus README §Vectors fully specify the
    conformance harness; case ids are stable, ids are never reused.
+
+## Re-run after REVIEW-R.2c (NOT MERGED findings fixed on top)
+
+Branch fast-forwarded to `8264723` (the review file); fixes added as new
+commits — nothing rewritten. Per finding:
+
+1. **`current` documented (PROBLEM).** README §Vectors now defines the
+   top-level `current` key verbatim per the review (prose only, never an
+   expectation, runners ignore unknown keys and never compare it), and
+   states that no `given` key is ever named `current`: to remove the
+   collision the reviewer flagged, the three turn-on cases' last-known-
+   colour input (`ctl-lt-013/014/016`) is renamed `given.current` →
+   `given.last_color` (the reviewer left the rename to this lane; the
+   lighting note records it). `controls-energy-audio-weather-system.json`
+   and `controls-lighting-inputs.json` notes now mirror the shading note.
+2. **IP removed (PROBLEM).** The `parse_sys_info` fixture (`ctl-sy-009`)
+   now carries `IP="192.0.2.1"` (TEST-NET-1); the parser rule tested is
+   value-agnostic. Full sweep `grep -rnE
+   '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' docs/spec/controls
+   docs/spec/vectors/controls*.json`: every remaining match is a version
+   number (`13.3.1.10`, `12.2.9.14`, `17.2.8.28`, `12.4.2.24`,
+   `11.3.1.26`, and the fixture's own `Version="17.0.7.14"`), no IP-shaped
+   value remains apart from the reserved example address. Clean.
+3. **`ctl-lt-014` note (NIT).** Now reads: the or-chain drops the explicit
+   0 % in favour of the last-known brightness (30 % here; 100 % only when
+   no level was ever reported).
+4. **audio presence mask (NIT).** Sweep line now: masks 1 or 2 denied,
+   only both-bit masks — 3, or 7 with the used-on-block bit — allowed.
+5. **README §Improvements (NIT).** Added as a short conventions-pointer
+   section (§5.1 rules 1-4, §5.3 per-family pins, §5.4 stable ids, §N6
+   frozen names per family).
+
+**Finding 7 (INFO), stated for the reconciler:** no controls spec carries
+the "seconds since 2009 Miniserver-local" base that merged
+`docs/spec/protocol.md:391` delegates to "the controls spec" — AlarmClock
+is not modelled in the library and statistics are outside this lane's
+family list, so that pointer must be re-aimed (extras spec or its own
+`LC-`). `docs/spec/protocol.md` was not touched.
+
+**Verification re-run.** `citations.py docs/spec` prints nothing;
+forbidden-word grep over the deliverables empty (exit 1); all four vector
+files parse (`python3 -m json.tool`), 124 cases, ids unique, exactly one
+of `expect`/`error`, no `given` key named `current`, 10 extension
+`current` cases unchanged in count; full battery green —
+`ruff check`/`format --check`, `mypy` strict, `pytest -q`,
+`check_coverage.py`, `prek run --all-files` (results below).
+One incident during the re-run: the energy vector file was found truncated
+to 0 bytes by an external actor between two verification runs; restored
+from git, the two edits re-applied, re-verified. The committed content is
+complete.

@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Lighting and inputs (WP-R R.2c). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README \u00a7Numbers, LC-R.2c-2). Cases whose expect differs from the merged library are truthiness/format pins and are listed in docs/rework/reports/WP-R.2c.md.",
+  "note": "Lighting and inputs (WP-R R.2c). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README \u00a7Numbers, LC-R.2c-2). Cases whose expect differs from the merged library carry \"current\" \u2014 prose only, never an expectation (README \u00a7Vectors) \u2014 and are listed in docs/rework/reports/WP-R.2c.md. The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\".",
   "cases": [
     {
       "id": "ctl-lt-001",
@@ -176,7 +176,7 @@
       "source": "[D \u00a7ColorPickerV2 2257-2258 + I LC-A.9-2] colour request with no brightness known falls back to 100 %; shortest-form number on the wire",
       "given": {
         "op": "plan_turn_on",
-        "current": null,
+        "last_color": null,
         "request_hsv": {
           "hue": 10,
           "saturation": 20,
@@ -193,7 +193,7 @@
       "source": "[S N7] an explicitly requested 0 % brightness is sent as 0, never falling through to last-known or 100 %; truthiness must not skip it",
       "given": {
         "op": "plan_turn_on",
-        "current": {
+        "last_color": {
           "kind": "hsv",
           "hue": 10,
           "saturation": 20,
@@ -209,7 +209,7 @@
       "expect": {
         "action": "hsv(10, 20, 0)"
       },
-      "current": "the merged builder's or-chain collapses the explicit 0 to 100 % \u2014 regression pin, see report \u00a75.1"
+      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) \u2014 regression pin, see report \u00a75.1"
     },
     {
       "id": "ctl-lt-015",
@@ -228,7 +228,7 @@
       "source": "[D \u00a7ColorPickerV2 2253-2255 + I LC-A.9-2] brightness-only call emits setBrightness, 100 % when nothing was ever reported",
       "given": {
         "op": "plan_turn_on",
-        "current": null,
+        "last_color": null,
         "brightness_pct": null
       },
       "expect": {

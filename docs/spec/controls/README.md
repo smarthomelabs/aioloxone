@@ -146,8 +146,23 @@ the io command path).
 
 `given` holds control type, state/action name and arguments; a case that
 must fail carries `"error"` (a stable machine word) instead of `"expect"`.
-JSON primitives only; bytes lowercase hex; wire strings byte-exact inside
-`expect`. Every crisp rule — command strings, inversions, packing,
+A case may additionally carry a top-level `current` — prose only,
+recording where today's merged builder differs from `expect` (a known
+defect or an open LC question). It is never an expectation; runners
+ignore unknown keys and never compare `current`. To keep that key
+unambiguous, no `given` key is ever named `current` — the turn-on cases'
+last-known-colour input is `last_color`. JSON primitives only; bytes
+lowercase hex; wire strings byte-exact inside `expect`. Every crisp rule — command strings, inversions, packing,
 clamping edges (0, boundary, beyond), decode matrices, timestamp
 conversions — has at least one case; expected values were computed from the
 sources cited per case (computation commands: `docs/rework/reports/WP-R.2c.md`).
+
+## Improvements
+
+This file is the shared conventions document, not a family file; its
+WP-R §5 items live in the rules themselves. §5.1: the explicit-0 rule
+(owner decision N7) and the truthiness sweep are rules 1-4 of §Value
+reading, applied per family in each family's *Improvements*. §5.3: the
+pins the vectors enforce are listed per family. §5.4: the vectors are
+language-neutral and shared with other client implementations — ids are
+stable and never reused. §N6: frozen public names are pinned per family.

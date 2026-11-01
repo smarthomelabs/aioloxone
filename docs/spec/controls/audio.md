@@ -108,8 +108,9 @@ bit order read as bits is [I], **LC-A.12-4**. A consumer must not offer
   not "no state"; `volume` 0 is a real mute-level value; `bluetooth` 0
   and `power` 0 are facts; `playerid` 0 and favourite id 0 are
   legitimate ids; a `volumeModes` mask of 0 means "no bit observed", not
-  "pulses" — absolute volume stays allowed [I]; `presence` mask 1 or 2 is
-  *denied*, only 3 is allowed [D]; `clientState`/`serverState` negatives
+  "pulses" — absolute volume stays allowed [I]; `presence` masks 1 or 2 are
+  *denied*, only both-bit masks — 3, or 7 when the used-on-block bit is set
+  too — are allowed [D]; `clientState`/`serverState` negatives
   are meaningful states, not errors; `validOutputs` false is a wiring
   fact, not an unknown [D + S].
 * **§5.3 pins:** the fiction list (no `on`/`off`/`mute`/`source`/
