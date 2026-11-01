@@ -11,7 +11,9 @@ loopback is a long time), so the whole module runs in about a second.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -300,3 +302,14 @@ async def test_repeated_arming_takes_effect_repeatedly(
     third = await driver_factory.create(fake)
     await third.keyexchange(third.http)  # the armings are spent: this one works
     assert third.ws.closed is False
+
+
+def test_no_fault_member_is_left_unarmed() -> None:
+    """A fault no self-test arms is a fault nobody will notice is wrong.
+
+    The set is read from this module's own source, so extending
+    :class:`~aioloxone.testing.Fault` without extending the suite fails here
+    instead of quietly understating what the kit can do.
+    """
+    armed = set(re.findall(r"Fault\.([A-Z_0-9]+)", Path(__file__).read_text(encoding="utf-8")))
+    assert {fault.name for fault in Fault} - armed == set()
