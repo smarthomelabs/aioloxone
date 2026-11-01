@@ -52,7 +52,11 @@ are denied to agents): run worktrees at `.wt/<WP>` inside the checkout,
 | ~12:30 | A.4 | REVIEW-A.4 second pass: **MERGED** — `f0969ed`, review `c0e9d09`; PKCS7 helper + KAT independently regenerated from the fork venv, all 7 findings verified fixed; post-merge 1495 passed | merged |
 | ~12:40 | A.5 | Wave 3 complete → RUN-A.5 dispatched (`.wt/A.5`, `wp/A.5-fake-miniserver` off `c0e9d09`), briefed that the next owner gate is exactly "fake Miniserver passes key exchange and replay" | running |
 
+| ~13:00 | A.5 | RUN-A.5 reported: 7 commits `dec53be..05c429e` off `79f8422`, 185 kit self-tests in `tests/testing/`, suite 1682 passed, kit coverage 100 % (server.py 98.90 %), LC-A.5-1/-2 added; owner decisions raised: root-conftest plugin trick, B.3 harness choice, corpus {hash}-wildcard matching rule | ready for review |
+| ~13:05 | A.5 | REVIEW-A.5 dispatched (`.wt/review-A.5`) with GATE-EVIDENCE mandate: reviewer must personally run key-exchange and replay self-tests and write a labelled Gate-evidence section into REVIEW-A.5.md | running |
+| ~13:10 | – | worktree housekeeping: removed all nine finished-lane worktrees (clean, merged); `.wt/A.5` and `.wt/main` remain | done |
+
 Current wave: 4. Merged so far: A.3, A.4, A.8, A.9, A.10, A.11, A.12.
-In flight: A.5 run. After A.5 merges the queue
+In flight: A.5 review. After A.5 merges the queue
 stops at the **owner gate: fake Miniserver passes key exchange and replay**
 (hard stop for wave 5 / A.6 tonight).
