@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 __all__ = [
+    "CORPUS_EXPECTED_TYPES",
     "CORPUS_SCHEMA_VERSION",
     "CommandRecord",
     "Corpus",
@@ -34,14 +35,19 @@ __all__ = [
     "load_corpus",
 ]
 
+#: The strict header size enforced by ``aioloxone.protocol.framing`` (WP-A.3);
+#: inlined here so the stdlib loader has no import on the protocol layer.
+_HEADER_BYTES = 8
+
 CORPUS_SCHEMA_VERSION = 1
 
-_SOURCES = ("synthetic", "recorded")
-_EVIDENCE = ("D", "O")
-_GENERATIONS = ("gen1", "gen2", "go", "compact")
-_DIRS = ("in", "out")
-_KINDS = ("text", "binary")
-_EXPECTED_TYPES = (
+#: The complete ``expected.jsonl`` type enum of ``schema/corpus-v1.json``
+#: ($defs/Expected.properties.type.enum). ``tests/test_corpus_schema.py``
+#: pins this tuple to the schema file so loader and schema cannot drift
+#: when work packages extend the event types (WP-A.3 contract-review
+#: finding 2). ``"state"`` is corpus-only; every other tag is a contract
+#: event type (docs/corpus.md).
+CORPUS_EXPECTED_TYPES: tuple[str, ...] = (
     "state",
     "connection",
     "structure_changed",
@@ -53,6 +59,13 @@ _EXPECTED_TYPES = (
     "slots_exhausted",
     "out_of_service",
 )
+
+_SOURCES = ("synthetic", "recorded")
+_EVIDENCE = ("D", "O")
+_GENERATIONS = ("gen1", "gen2", "go", "compact")
+_DIRS = ("in", "out")
+_KINDS = ("text", "binary")
+_EXPECTED_TYPES = CORPUS_EXPECTED_TYPES
 
 
 class CorpusError(ValueError):
@@ -297,6 +310,14 @@ def _parse_frame(row: Mapping[str, Any], number: int, entry: str) -> CorpusFrame
     except CorpusError as exc:
         msg = f"{where}: {exc}"
         raise CorpusError(msg) from exc
+    if kind == "binary":
+        header = frame.header_bytes()
+        if len(header) != _HEADER_BYTES:
+            # The framing decoder refuses any other size (WP-A.3); refuse
+            # it here too so a bad entry fails with the readable
+            # "<entry>: <file>:<line>" message instead of a decode error.
+            msg = f"{where}: header_b64 must decode to the 8-byte header, got {len(header)} bytes"
+            raise CorpusError(msg)
     return frame
 
 
