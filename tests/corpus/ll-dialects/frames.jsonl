@@ -1,0 +1,5 @@
+{"t": 0.0, "dir": "in", "kind": "text", "text": "{\"LL\": {\"control\": \"jdev/sys/getkey2/{user}\", \"code\": 200, \"value\": {\"key\": \"key-placeholder\", \"salt\": \"salt-placeholder\", \"hashAlg\": \"SHA256\"}}}"}
+{"t": 0.1, "dir": "in", "kind": "text", "text": "{\"LL\": {\"control\": \"jdev/sps/io/c0ffee60-0001-0002-030405060708090b/on\", \"value\": \"1.0\", \"Code\": \"200\"}}"}
+{"t": 0.2, "dir": "in", "kind": "text", "text": "{\"10001\": {\"LimitValue\": 0, \"StatisticUUID\": \"c0ffee61-0001-0002-030405060708090c\", \"ActualValue\": 2.5}}"}
+{"t": 0.3, "dir": "in", "kind": "text", "text": "<html><head><title>LOXOPE</title></head><body><center><h1>404 Not Found</h1></center><errorcode>404</errorcode></body></html>"}
+{"t": 0.4, "dir": "in", "kind": "text", "text": "\"jwt-placeholder-value\""}

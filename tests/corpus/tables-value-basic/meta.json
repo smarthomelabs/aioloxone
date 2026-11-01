@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Value table (identifier 2): three 24-byte entries, uuid LE wire order + float64; layouts [D] from Communicating with the Miniserver v16.0 p.21 (R4 \u00a72.7)."
+}

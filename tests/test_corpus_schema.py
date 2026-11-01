@@ -97,7 +97,11 @@ def test_sample_entry_loads() -> None:
 
 def test_load_all_corpora_finds_the_sample() -> None:
     corpora = load_all_corpora("tests/corpus")
-    assert [c.name for c in corpora] == ["sample-minimal"]
+    names = [c.name for c in corpora]
+    assert "sample-minimal" in names
+    # the loader only picks up entry directories (dirs with a meta.json)
+    expected = sorted(p.name for p in Path("tests/corpus").iterdir() if p.is_dir() and (p / "meta.json").is_file())
+    assert names == expected
 
 
 def test_load_all_missing_root_is_empty() -> None:
@@ -289,7 +293,12 @@ def corpus_validator() -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
-@pytest.mark.parametrize("entry_dir", sorted(Path("tests/corpus").iterdir()))
+def _shipped_corpus_entries() -> list[Path]:
+    """Entry directories under tests/corpus (dirs with a meta.json only)."""
+    return sorted(p for p in Path("tests/corpus").iterdir() if p.is_dir() and (p / "meta.json").is_file())
+
+
+@pytest.mark.parametrize("entry_dir", _shipped_corpus_entries())
 def test_shipped_corpora_validate_against_schema(entry_dir: Path) -> None:
     """Every file of every shipped entry must pass schema v1 (CI conformance)."""
     schema = json.loads(Path("schema/corpus-v1.json").read_text(encoding="utf-8"))

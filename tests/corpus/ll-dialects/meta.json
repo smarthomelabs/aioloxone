@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-11-01",
+  "evidence": "O",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "LL reply dialects observed on fw 17 (R4 \u00a72.8): lowercase code + object value (getkey2 shape, placeholder secrets), Code + string value, bare JSON (getReadings), HTML <errorcode>404 (unknown route), bare-string authwithtoken token (placeholder). Decoded by protocol.ll in unit tests; replies produce no contract events."
+}

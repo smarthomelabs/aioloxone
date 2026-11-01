@@ -1,0 +1,1 @@
+{"type": "daytimer", "uuid": "c0ffee30-0001-0002-0304050607080908", "default_value": 0.5, "entries": [{"mode": 1, "from_minutes": 420, "to_minutes": 1320, "need_activate": 1, "value": 1.0}, {"mode": 2, "from_minutes": 0, "to_minutes": 1439, "need_activate": 0, "value": 0.0}]}
