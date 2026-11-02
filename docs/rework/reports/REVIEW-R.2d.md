@@ -213,3 +213,83 @@ currently has two entries *without* that line; do not let a fold
 "restore" what was never there or "lose" what was never there.
 
 NOT MERGED
+
+## Second pass — re-review of the fixes (`009edc7` + `1393ac3`), decision: **MERGED**
+
+Delta-reviewed `51fcbc8..1393ac3` in a detached worktree at the tip
+(exactly six files changed: `LIVE-CHECKS.md`, `docs/spec/transport.md`,
+`docs/spec/auth.md`, `docs/spec/testing.md`, `WP-A.7-supervisor-and-close-codes.md`,
+`docs/rework/reports/WP-R.2d.md`; zero code). Fix commits taken as-is;
+history not rewritten.
+
+1. **Finding 1 — fixed.** `LC-R.2d-1` and `LC-R.2d-2` each end
+   `- **Result:** open`, byte-conformant with the entry convention
+   (`LC-R.2b-7` checked); the `51fcbc8..1393ac3` diff of `LIVE-CHECKS.md`
+   is pure addition (two `+` lines, nothing else). Count on the branch:
+   **61** `Result:** open` lines (59 base + our two).
+2. **Findings 2–3 — fixed, report now matches artifacts.** Mechanical
+   re-derivation: `vectors/transport.json` **63** cases, case keys exactly
+   `id/source/given/expect|error` (58 `expect` / 5 `error`), unique ids,
+   no case-level `status`; per-group counts url 12, tls 5, dyndns 1,
+   redirect 2, remote 6, http 6, backoff 5, jitter 2, escalate 3, close 8,
+   code 3, watchdog 2, keepalive 2, verify 4, secured 2 = 63 — exactly as
+   §1/§4 now state. `wc -l`: transport 508, testing 311 (report states
+   508/311). No `T-` rule id left in the report (grep exit 1); `/J19062:80`
+   survives only in the fix note saying it was deleted; `audio.md` names
+   LC-A.12-4 inline and carries no `F#10`/`F#11` (they sit in
+   `transport.md` §2.5/§6.2/§10, as §1/§7 now say). Route (a) delivered:
+   `testing.md` §11 exists with a twelve-row kit table naming real
+   `tests/testing/` files (spot-checked `test_auth_flow.py`,
+   `test_faults.py`, `test_corpus_replay.py`, `test_secrets.py` — all
+   exist) and the two gaps are true: `gettoken` appears nowhere in
+   `src/aioloxone/testing/` or `tests/testing/` (auth §4.9 exists), and
+   `src/aioloxone/transport/` is a placeholder package (only
+   `__pycache__` sibling of `__init__.py`).
+3. **Finding 4 — fixed.** `transport.md` §5.3 and `auth.md` §6.4 both
+   read "reached or exceeded `SECURED_COMMAND_TIMEOUT`"; `secured-002`
+   unchanged (drop at exactly 30.0), `secured-001` releases at 29.9. The
+   auth.md delta is that one clause only (plus its re-wrap).
+4. **NITs 5–6 — fixed.** Report §3 audio `[I]` row now 6; `WP-A.7`
+   backoff row cites `#457/#486/#514`, matching `transport.md` §6.2; the
+   mandated twelve-file grep prints **zero** lines (exit 1).
+5. **Delta surface + hygiene — pass.** Exactly the six files; zero
+   `.py`/`.sh`, nothing under `src/` or `tests/`; `citations.py docs/spec`
+   clean and non-vacuous (planted `helpers.py:392 of pyloxone_api` →
+   2 hits exit 1, restored clean); forbidden-word grep over `docs/spec`
+   empty; no attribution/DCO trailers in `main..HEAD`.
+6. **Battery — green** (tip tree, `PYTHONDONTWRITEBYTECODE=1`): ruff
+   check pass; format 113 files already formatted; mypy clean (112
+   files); `pytest -q` **1774 passed**; `check_coverage.py` OK (43
+   modules > 95 %); `prek run --all-files` all 16 hooks Passed (first run
+   flagged only the tracked `scripts/__pycache__` .pyc artifact —
+   restored, not counted, not committed); `run_gate.sh` exit 0.
+
+New observations from the fix commits (non-blocking):
+
+- 7. `[SUGGESTION]` `WP-A.7-supervisor-and-close-codes.md:154-155` — the
+  tracker-id alignment wrapped the backoff row across two physical lines;
+  a GFM table row must stay on one line, so as committed the rendered
+  table splits that row (cells land in a stray continuation row). Content
+  and greps are unaffected; join the two lines next time the file is
+  touched.
+- 8. `[NIT]` `testing.md` §11 and report §6 say "172 kit tests at writing
+  time"; `pytest tests/testing --collect-only` collects **185** at this
+  tree. Snapshot number off by 13 — refresh or drop it next touch.
+
+**Merge.** `main` had moved only `NIGHT-aioloxone-2026-11-02.md` since the
+branch base (`6b72744`), so `LIVE-CHECKS.md` — untouched on main since
+base — merged with **no conflict** (the predicted same-anchor clash did
+not materialise; both R.2a/R.2b/R.2c entries predate the branch base).
+Merged `wp/R.2d-transport-testing-spec` (`1393ac3`) into `main` with
+`git merge --no-ff` as `41528d3` (`.wt/main` working tree was clean;
+verified clean again after). Post-merge integrity: **61** `Result:** open`
+lines, **14** `### LC-R.*` headers (3+2+7+2), every one above `## Settled`
+and each carrying its own Result line inside its entry (two carry
+pre-existing main-side parentheticals, e.g. `open (volunteer wanted)`,
+counted in the 61), one blank line after the `## Settled` heading, and
+**zero** deleted main-side lines in `bc923b7..41528d3 -- LIVE-CHECKS.md`.
+Post-merge on main: `pytest -q` **1774 passed**, `check_coverage.py` OK,
+`citations.py docs/spec` clean, forbidden-word grep over `docs/spec`
+empty. This report rides on top as its own commit.
+
+**MERGED** — branch tip `1393ac3`, merge commit `41528d3`.
