@@ -35,10 +35,11 @@ is A.7):
    `aiohttp.ClientSession`; the library never creates a session or an
    `SSLContext` itself (the caller passes `ssl=` as `False`, `None` or a
    context built outside the loop).
-2. Bootstrap in the documented order, with the fork's discipline: three
-   GET tries with backoff, the structure parsed off the hot path, the
-   websocket opened only on request (the integration opens it once its
-   platforms are ready, fork #527).
+2. Bootstrap in the documented order with the bounded GET retries, the
+   structure parsed off the hot path, and the websocket opened only on
+   request (the integration opens it once its platforms are ready) —
+   the order, the retry budget and the deferral are rules of
+   `docs/spec/transport.md` §3.1–3.3.
 3. A receive loop feeding A.3's `FrameDecoder`, a send path through A.4's
    builders and encryption, request/reply correlation with timeouts,
    keepalive every 30 s and a 90 s read watchdog, all as separate tasks in
@@ -74,53 +75,14 @@ the reference project**. Read, in order:
   `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
   transcribe.
 
-The map below names files in the reference project. It is for the **R.2 spec
-team**, who may read everything and turn it into prose in `docs/spec/`. An
-implementation run must not open, grep, `git show` or `git log -p` it, nor
-anything else under the reference checkout, `legacy/` or an installed
-`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
-make that a failed run, not a judgement call.
-
-make that a failed run, not a judgement call.
-
-Where a section below cites a reference file, line or test, that citation
-is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
-the rule, never the citation.
-#### Reference implementation map (spec team only)
-
-Paths relative to `/Users/alexandergeeraerts/github/PyLoxone/`. Port
-behaviour; the structure changes completely.
-
-- `custom_components/loxone/pyloxone_api/loxone_http_client.py` (264
-  lines): `_basic_auth_header` `:24`, `LoxoneAsyncHttpClient.get` `:85-167`
-  (error → exception mapping, the comment at `:118` about unreachable
-  handlers), `_handle_error` `:185+`. Today it creates its own session when
-  none is passed (`:69`); the new one never does.
-- `custom_components/loxone/pyloxone_api/connection.py`:
-  - `parse_loxone_url` / `build_loxone_url` `:231-266` (the Cloud-DNS
-    redirect keeps the scheme, API-11, F#11)
-  - `build_websocket_options` `:268-300` (ping disabled, close timeout,
-    max size `MAX_WEBSOCKET_MESSAGE_SIZE` = 5 MiB in `const.py`):
-    translate per R7 §6 to `ws_connect(heartbeat=None, autoping=True,
-    max_msg_size=5 * 1024 * 1024, compress=0, timeout=ClientWSTimeout(...))`
-  - `_websocket_ssl_context` `:553` (replaced by the caller-supplied `ssl`)
-  - `_send_text_command` `:693-747`, `_get_with_retry` `:970-999`
-  - `start_listening` `:1206-1486` (nested `keep_alive` `:1239-1262`,
-    `check_refresh_token`, `reconnect_task`), `_process_message`
-    `:1487-1553`, `_do_start_listening` `:1554-1725`
-  - `open` `:1726-1933` (bootstrap, `connect_websocket=False` path),
-    `_connect_websocket` `:1934-1983`, `close` `:1984-2048`
-  - `send_websocket_command` `:2058-2085`, `send_secured_websocket_command`
-    `:2086-2117` (and the deprecated alias `:2118`, which is **not** ported)
-- `custom_components/loxone/pyloxone_api/const.py`: `CONNECT_TRIES`,
-  `CONNECT_RETRY_BASE_DELAY`, `KEEP_ALIVE_PERIOD` (30), `WEBSOCKET_READ_TIMEOUT`
-  (90), `TIMEOUT`, `LOXAPPPATH`, `CMD_GET_API_KEY`, `CMD_GET_PUBLIC_KEY`.
-- `custom_components/loxone/coordinator.py:196-244` (`_async_setup`: the
-  structure parsed in the executor; ws opened later).
-- Tests to mine: `tests/test_cov_http_client.py` (432),
-  `tests/test_tls_configuration.py` (118), `tests/test_connection_lifecycle.py`
-  (543), `tests/test_send_thread_safety.py`, the URL table in
-  `tests/test_connection_unit.py`.
+The behaviour this package must show is fully specified in
+`docs/spec/transport.md` (with `docs/spec/auth.md` and
+`docs/spec/protocol.md` for the wire-side rules) and pinned by
+`docs/spec/vectors/transport.json`. R.2d consumed the last reference
+map this section used to carry: there is nothing to consult outside the
+allow-list above, and a rule you cannot find in the spec is a
+`BLOCKED` report, not a licence to read old code. Where a section below
+names a rule, the spec section in brackets is its binding source.
 
 ### Research
 
@@ -133,8 +95,7 @@ behaviour; the structure changes completely.
 - R4 §2.3: Remote Connect ≥ 17 `connect.loxonecloud.com/{snr}` → 307,
   `/getip?snr=` → `{"url": …}`; CloudDNS
   `dns.loxonecloud.com/?getip&snr={snr}&json=true` deprecated in 2026,
-  supported "at least until end of 2026" [D]. The fork has no explicit
-  cloud resolver; it only follows the HTTP redirect.
+  supported "at least until end of 2026" [D].
 - R4 §2.6: `jdev/sps/io/{uuid}/securedDetails` must be requested encrypted.
 
 ### Code from earlier WPs
@@ -206,10 +167,10 @@ plugin.
 | Bootstrap order apiKey → key → ws → keyexchange → auth → LoxAPPversion3 → enablebinstatusupdate | D | R4 §2.4 | `MiniserverClient.connect` | – |
 | Firmware version from `cfg/apiKey`, not `msInfo` (fw 17) | O | R4 §2.4 | `probe_api_key` | – |
 | TLS from `httpsStatus` (1 available, 2 expired), never from port | D/O | R4 §2.1 | `decide_tls` | – |
-| Library ping off; Loxone keepalive 30 s + 90 s watchdog is the liveness signal | O | F#10, fork `connection.py:268-300`, `const.py` | `WebsocketChannel` | F#10 (ported; re-observe once on aiohttp: LC-A.6-2, read-only 24 h run on the house with A.15 CLI, count 1011 closes) |
+| Library ping off; Loxone keepalive 30 s + 90 s watchdog is the liveness signal | O | F#10, `docs/spec/transport.md` §6.2–6.3 | `WebsocketChannel` | F#10 (ported; re-observe once on aiohttp: LC-A.6-2, read-only 24 h run on the house with A.15 CLI, count 1011 closes) |
 | Websocket does not follow redirects | D | R4 §2.3 | `resolve_remote` | – |
 | Remote Connect v17 response shape | D | R4 §2.3 | `resolve_remote` | LC-A.6-1 (volunteer with Remote Connect: resolve and connect) |
-| Cloud redirect keeps the scheme | O | F#11, fork `connection.py:231-252` | `parse_url` | F#11 (ported) |
+| Cloud redirect keeps the scheme | O | F#11, `docs/spec/transport.md` §2.5 | `parse_url` | F#11 (ported) |
 | `Code 200` never proves a write | O | R4 §2.8 | `CommandResult.verified` | – |
 | `securedDetails` must be requested encrypted | D | R4 §2.6 | `secured_details` | covered by B.22's LC |
 
@@ -243,8 +204,8 @@ Reconnect, backoff and the close-code policy (A.7), structure parsing
   `docs/rework/research/` copies, the Loxone PDFs with page numbers and
   `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
   checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
-  installed `pyloxone*` package: the reference map above is R.2 input. A missing
-  spec is a `BLOCKED` report, not a licence to read code.
+  installed `pyloxone*` package. A missing spec is a `BLOCKED` report, not
+  a licence to read code.
 - **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
   inherited defects you must not reproduce, §5.2 keeps API changes additive and
   gated, §5.3 single source of truth, §5.4 tests that prove more, §5.5 design
@@ -258,8 +219,8 @@ Reconnect, backoff and the close-code policy (A.7), structure parsing
 - Do not push, tag, publish, open PRs or issues. Do not contact the live
   Miniserver, Loxone's cloud services or Home Assistant; no
   `mcp__loxone__*` tools.
-- Conventional commits (`feat(transport): …`), bodies citing fork lines
-  and R7 §6 rows; no AI attribution trailers
+- Conventional commits (`feat(transport): …`), bodies citing spec
+  sections and R7 §6 rows; no AI attribution trailers
   (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 

@@ -49,8 +49,9 @@ exit); `docs/rework/research/03c-rebuttal-and-verdict.md` §4 H1 step 3
    (values unknown until confirmed).
 3. **Coverage bar:** every module > 95 % (scripts/check_coverage.py from
    A.1), `protocol/` and `transport/` included; add tests where short.
-4. **Clean-up:** delete `legacy/pyloxone_api/` (imported by A.1 for blame;
-   history keeps it), its exclusions in ruff/mypy/coverage config, and
+4. **Clean-up:** delete the vendored old-code package under `legacy/`
+   (imported by A.1 for blame; history keeps it until the owner's
+   history cut-over), its exclusions in ruff/mypy/coverage config, and
    review the public exports in `src/aioloxone/__init__.py` against
    `docs/contract.md` (`__all__` complete, nothing private exported).
 5. **Phase-1 exit checklist** for the owner (`docs/acceptance/phase-1.md`)
@@ -83,30 +84,18 @@ the reference project**. Read, in order:
   `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
   transcribe.
 
-The map below names files in the reference project. It is for the **R.2 spec
-team**, who may read everything and turn it into prose in `docs/spec/`. An
-implementation run must not open, grep, `git show` or `git log -p` it, nor
-anything else under the reference checkout, `legacy/` or an installed
-`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
-make that a failed run, not a judgement call.
-
-make that a failed run, not a judgement call.
-
-Where a section below cites a reference file, line or test, that citation
-is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
-the rule, never the citation.
-#### Reference implementation map (spec team only)
-
-- Scenario ideas, not code: `tests/test_reconnect.py`,
-  `tests/test_connection_lifecycle.py`, `tests/test_connection_unit.py`,
-  `tests/test_cov_connection_token.py`, `tests/test_setup_retry.py`,
-  `tests/test_tls_configuration.py`, `tests/test_message_parsing.py`.
-- `docs/incidents/2026-09-02-401-during-miniserver-reboot.md` (scenario:
-  transient 401s during a reboot must not escalate before the bounded
-  window).
-- Fork `docs/review/LIVE-MINISERVER-CHECKS.md` "Confirmed against live
-  hardware (2026-09-10)" for the read-only acceptance steps that were
-  already run once.
+The suite this package builds is scenario-driven from the specs, so
+there is no reference map to carry and none below: scenario ideas come
+from `docs/spec/testing.md` §4 and §9 (fault × policy matrix), the
+close-code rows of `docs/spec/transport.md` §7.4, and the auth paths of
+`docs/spec/auth.md` §1 and §4 — every conformance group named in Goal 1
+maps to a spec section, and a scenario without one is a `BLOCKED`
+report. The transient-401 reboot scenario is the escalation window of
+`docs/spec/transport.md` §7.5 (incident 2026-09-02 restated there,
+`LC-R.2d-2` open). The read-only acceptance runs already performed once
+on real hardware are restated as facts in this repository's
+`LIVE-CHECKS.md` (the ported `F#` entries and their notes) — cite those
+entries, nothing outside this repository.
 
 ### Research and specification
 
@@ -152,7 +141,7 @@ All of `aioloxone`: `protocol/` (A.3, A.4), `testing/` (A.5, A.13, A.14),
 | Close codes 4003–4008; 477, 901, 420, 503 handling | D / X (477) / I (policy) | R4 §2.8, A.7 table | conformance/close_codes | `LC-A.16-1` (owner observes a reconnect after a Miniserver reboot, read-only) |
 | Code 200 proves nothing; read-back decides | O | R4 §2.8 | conformance/readback | – |
 | Refresh at `min(0.9·remaining, 1 day)`; never kill after a failed refresh | X (lxcommunicator) | R4 §6.1 | conformance/token | `LC-A.16-2` (refresh observed during the acceptance run) |
-| Transient 401 during reboot: bounded escalation | O (incident 2026-09-02) | fork incident doc | conformance/auth | – |
+| Transient 401 during reboot: bounded escalation | O (incident 2026-09-02, restated) / I (thresholds) | `docs/spec/transport.md` §7.5 | conformance/auth | `LC-R.2d-2` |
 
 Every scenario file names its evidence tag in its metadata; a test fails
 if a scenario has none.
@@ -205,7 +194,7 @@ reason).
   `docs/rework/research/` copies, the Loxone PDFs with page numbers and
   `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
   checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
-  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  installed `pyloxone*` package. A missing
   spec is a `BLOCKED` report, not a licence to read code.
 - **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
   inherited defects you must not reproduce, §5.2 keeps API changes additive and

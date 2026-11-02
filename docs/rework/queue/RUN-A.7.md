@@ -44,8 +44,9 @@ cd ~/github/wt/aioloxone-A.7
   in-repo `docs/rework/research/` copies, the Loxone PDFs and `LIVE-CHECKS.md`.
   Never open, grep, `git show` or `git log -p` the reference checkout
   (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an installed
-  `pyloxone*` package; the reference map in your package prompt is for the R.2
-  spec team. A missing spec is `BLOCKED`, not a reason to read code. The guard
+  `pyloxone*` package. Your package prompt's specification sources list
+  carries every rule you need. A missing spec is `BLOCKED`, not a reason to
+  read code. The guard
   deny rules and `scripts/provenance/run_gate.sh` make it a failed run.
 
 - Do exactly what the package says; its out-of-scope list is binding. Defects or

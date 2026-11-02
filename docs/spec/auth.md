@@ -315,8 +315,9 @@ the queue's *rules* are protocol behaviour and are specified here) [P]:
   releases exactly one queued entry** — draining several entries on one
   reply is a named historical defect (a failed "open gate" replayed
   later as a "disarm") and must fail a conformance test [P];
-* **no late commands**: an entry older than `SECURED_COMMAND_TIMEOUT`
-  (30 s) at its release moment is dropped with the expired error — a
+* **no late commands**: an entry whose age at its release moment has
+  reached or exceeded `SECURED_COMMAND_TIMEOUT` (30 s) is dropped with
+  the expired error — a
   gate must not act long after the user gave up [P — safety policy, the
   constant is tunable];
 * a failed or unusable salt reply fails **its own entry only** (reasons

@@ -11,7 +11,9 @@ separate listener, not a control family [D].
 The following commands and states appear in **no** structure file section
 and a real Miniserver sends or accepts none of them [D absence, §Music
 Server Zone Gen. 2 full command list 1649-1675; O settled by live
-probing recorded in `LIVE-CHECKS.md` (F#5-F#7, F#14)]:
+probing recorded in the predecessor project's live-check list and
+restated here as facts per WP-R §3 — entries F#5–F#7, F#14; no entry of
+this repository's `LIVE-CHECKS.md` re-runs them]:
 
 * commands `on`, `off`, `mute`, `mute/1`, `source`, `source/{n}`;
 * states `active`, `mute`, `source`, `sourceList`, `favouriteList`,
@@ -73,7 +75,8 @@ to be sent instead of absolute values or volume step changes"*. So: a
 zone with bit 2 set **and** bit 1 clear must be driven with `volUp` /
 `volDown` only — sending `volume/{v}` to it is the fault that motivated
 the sentence; a mask without bit 2 (including 0) accepts `volume/{v}`
-[I, same LC entry]. The step words themselves are documented
+[I, **LC-A.12-4** — same entry as the mask reading above]. The step
+words themselves are documented
 unconditionally, so the choice *which word to send* does not depend on
 the mask today; the mask decides *whether the absolute word may be sent
 at all* [D 1650-1652].
@@ -108,7 +111,8 @@ bit order read as bits is [I], **LC-A.12-4**. A consumer must not offer
   not "no state"; `volume` 0 is a real mute-level value; `bluetooth` 0
   and `power` 0 are facts; `playerid` 0 and favourite id 0 are
   legitimate ids; a `volumeModes` mask of 0 means "no bit observed", not
-  "pulses" — absolute volume stays allowed [I]; `presence` masks 1 or 2 are
+  "pulses" — absolute volume stays allowed [I, same open mask-reading
+  question as **LC-A.12-4**]; `presence` masks 1 or 2 are
   *denied*, only both-bit masks — 3, or 7 when the used-on-block bit is set
   too — are allowed [D]; `clientState`/`serverState` negatives
   are meaningful states, not errors; `validOutputs` false is a wiring

@@ -44,8 +44,9 @@ cd ~/github/wt/aioloxone-A.15
   in-repo `docs/rework/research/` copies, the Loxone PDFs and `LIVE-CHECKS.md`.
   Never open, grep, `git show` or `git log -p` the reference checkout
   (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an installed
-  `pyloxone*` package; the reference map in your package prompt is for the R.2
-  spec team. A missing spec is `BLOCKED`, not a reason to read code. The guard
+  `pyloxone*` package. Your package prompt's specification sources list
+  carries every rule you need. A missing spec is `BLOCKED`, not a reason to
+  read code. The guard
   deny rules and `scripts/provenance/run_gate.sh` make it a failed run.
 
 - Do exactly what the package says; its out-of-scope list is binding. Defects or
@@ -61,6 +62,13 @@ cd ~/github/wt/aioloxone-A.15
 - Secrets (tokens, hashes, visualisation passwords, NFC codes, real serials,
   addresses, house names) never appear in code, fixtures, logs or your report.
   The owner's real structure file is never copied into a repository.
+- **CG-3 (owner ruling 2026-11-01, binding for this package):** the
+  `aioloxone record` recorder *always* produces a redacted payload —
+  personal fields (`serial_nr`, `project_name`, `location`, user names)
+  are stripped through the one redaction hook on every written file, no
+  flag disables it, and you ship a test that fails when a personal
+  field leaks (see the package prompt's CG-3 items; bypassing the hook
+  must fail that test).
 - Small conventional commits; `CHANGELOG.md` under `## Unreleased` in the
   file's prose voice.
 
