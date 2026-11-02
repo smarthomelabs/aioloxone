@@ -275,8 +275,8 @@ mismatch is debug-logged and returned as False; it never raises [P].
 5.3 Secured (visualisation-password) commands run through the
 secured-command queue whose rules are auth §6.4 — one `getvisusalt`
 round-trip per command, exactly one reply releases exactly one entry,
-an entry older than `SECURED_COMMAND_TIMEOUT` (30 s, tunable constant)
-is dropped with the expired error, a failed salt reply fails only its
+an entry whose age has reached or exceeded `SECURED_COMMAND_TIMEOUT`
+(30 s, tunable constant) is dropped with the expired error, a failed salt reply fails only its
 own entry [P + D v16 p. 14]. The transport owns the queue's *existence*
 (a FIFO with per-entry expiry on release), the auth spec owns the
 *rules*; the named historical defect — one reply draining several

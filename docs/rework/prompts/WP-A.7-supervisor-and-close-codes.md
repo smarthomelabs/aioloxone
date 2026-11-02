@@ -151,7 +151,8 @@ A.2 events and errors; A.4 `AuthMachine`, `Token`; A.5 faults; A.6
 | 4004/4005 → silent reconnect + `checktoken` | I | R4 §2.8 | `CLOSE_POLICY[4004/4005]` | LC-A.7-1 (owner changes a different user's password in Loxone Config while the CLI runs read-only; observe 4004 and a clean reconnect) |
 | 4007 → long backoff | I | R4 §2.8 | `CLOSE_POLICY[4007]` | LC-A.7-2 (next firmware update on the house: CLI runs read-only; record close code, downtime, reconnect) |
 | 4008/901 slots full → event + backoff | D/I | R4 §2.1, §2.8 | `CLOSE_POLICY[4008]` | LC-A.7-3 (volunteer, or a test bench with 31 clients; not on the house) |
-| Backoff 1 → 300 s, jitter 0.5–1.0, only retryable errors | O | `docs/spec/transport.md` §7.3 (vector-pinned `backoff-*`); external tracker reports #475/#486/#491 on retry storms, read as history | `reconnect_backoff_seconds` | – (settled) |
+| Backoff 1 → 300 s, jitter 0.5–1.0, only retryable errors | O | `docs/spec/transport.md` §7.3 (vector-pinned `backoff-*`); external tracker reports #457/#486/#514 on retry storms, read as history
+(aligned to `docs/spec/transport.md` §6.2) | `reconnect_backoff_seconds` | – (settled) |
 | Bounded 401 window 5 attempts / 300 s | O (incident) / I (thresholds) | `docs/spec/transport.md` §7.5 — incident 2026-09-02 restated there; **LC-R.2d-2** | `should_escalate_auth_failure` | **LC-R.2d-2** (bench/volunteer device: reboot it, observe how long 401s last); F#15-related VERIFY carried |
 | 477 → password login | X | R4 §2.8 lxcommunicator | `LL_POLICY[477]` | LC-A.2-1 |
 | Token persisted on every change, not killed on reload | O | `docs/spec/transport.md` §8, R1 §3.1 | `TokenChanged` | – |

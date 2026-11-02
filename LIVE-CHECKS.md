@@ -1699,6 +1699,7 @@ after a password change, duplicate-entry abort) and will live in
   encrypted command — token acquisition, token auth, secured commands,
   the explicit kill — fails on that device, and nothing below the auth
   layer explains why.
+- **Result:** open
 
 ### LC-R.2d-2. How long does a booting Miniserver actually answer 401? — owned by R.2d (bench device wanted)
 
@@ -1733,6 +1734,7 @@ after a password change, duplicate-entry abort) and will live in
   flow for a human. Too eager wakes the user on every firmware update;
   too lazy hides genuinely wrong credentials for minutes longer than
   the consumer can explain.
+- **Result:** open
 
 ## Settled
 
