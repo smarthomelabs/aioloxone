@@ -160,3 +160,10 @@ Overall: 41 `LC-A.*` + 9 `F#` + 12 `LC-R.2*` = 62 open checks, none run.
   git, faithfulness proven byte-wise at review.
 - The owner committed to `main` during the night (patch application
   above) — handled with merge-retries; no collision.
+
+## Continuation — 2026-11-02 (owner gate passed; R.2d)
+
+| Time | Pkg | Action | Result |
+|---|---|---|---|
+| 23:22 | gate | Owner decided the contract gate (`6b72744`, `contract-gate.md` §Owner decisions): CG-1/2/4/6 accepted, CG-3 accepted-with-change (A.15 recorder + integration diagnostics always redact, leak-failing test), CG-5 middle route (restate sentences; rebuild `contract.py` implementation only). Owner gate "R.1 owner patches applied + contract-gate list decided" is **passed**; `RUN-R.2d.md` and `RUN-R.3.md` added | passed |
+| 08:31 | R.2d | RUN-R.2d dispatched (fresh fixer session, `.wt/R.2d`, branch `wp/R.2d-transport-testing-spec` off `6b72744`): transport spec + testing-kit spec + `transport.json` vectors; CG-6 annotation pass across all specs (incl. the dangling 2009-base pointer fix); prompt clean-up of the twelve A.6/A.7/A.13–A.16 files (CG-3 rule into A.15); binding role text inherited verbatim from RUN-R.2a. Orchestrator brief adds: binding CG rulings; new specs use the `[P]` tag (suggestion, no cross-lane renames — the R.6 fold is not this lane); LIVE-CHECKS append after `LC-R.2b-7` above `## Settled` with the anchor-trap hygiene; per-file `json.tool`; bash-only external reads; no `.wt/main`/shared-checkout touching; no push in any spelling | running |
