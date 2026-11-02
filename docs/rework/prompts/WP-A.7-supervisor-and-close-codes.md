@@ -21,7 +21,7 @@ Read first: `AGENTS.md`, `.agents/skills/loxone-protocol/SKILL.md`,
 `docs/transport.md`, `docs/testing/fake-miniserver.md`, and
 
 - `docs/rework/research/04-loxone-protocol-and-features.md` §2.8 (close codes, LL codes, 477), §5 M6, M11, S13
-- `docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot" (that row is the incident's summary; the incident note itself is named in the map below, for the spec team)
+- `docs/rework/research/01-current-state-audit.md` §3.1 rows "In-place reconnect supervisor", "Fatal close codes", "Read watchdog", "Token lifecycle", "Transient 401 during a Miniserver reboot" (that row is the incident's summary; the incident itself is restated as behaviour in `docs/spec/transport.md` §7.5)
 - `docs/rework/research/02-ha-best-practices.md` §2.1 ("It owns reconnection"), §1 Silver `log-when-unavailable`
 - `docs/rework/research/03c-rebuttal-and-verdict.md` §2.2 (restart survival)
 
@@ -71,50 +71,15 @@ the reference project**. Read, in order:
   `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
   transcribe.
 
-The map below names files in the reference project. It is for the **R.2 spec
-team**, who may read everything and turn it into prose in `docs/spec/`. An
-implementation run must not open, grep, `git show` or `git log -p` it, nor
-anything else under the reference checkout, `legacy/` or an installed
-`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
-make that a failed run, not a judgement call.
-
-make that a failed run, not a judgement call.
-
-Where a section below cites a reference file, line or test, that citation
-is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
-the rule, never the citation.
-#### Reference implementation map (spec team only)
-
-Paths relative to `/Users/alexandergeeraerts/github/PyLoxone/`:
-
-- `custom_components/loxone/pyloxone_api/connection.py`
-  - `FATAL_CLOSE_CODES` and `raise_if_fatal_close` `:128-152` (4003, 4006
-    only today)
-  - `_TRANSIENT_NETWORK_ERRORS` `:155`
-  - `reconnect_backoff_seconds` `:316-327`, `_notify_state` `:330`,
-    `RETRYABLE_SESSION_ERRORS` `:337-355`
-  - `_note_connection_lost` / `_note_connection_restored` `:675-692`,
-    `_note_refresh_failure` `:614`
-  - `run` `:1016-1188` (the docstring `:1020-1060` is the spec of today's
-    behaviour; jitter and latch around `:1141`), `_close_and_reset`
-    `:1190`, `close` `:1984-2048`
-- `custom_components/loxone/__init__.py`: `AUTH_RETRY_MAX_ATTEMPTS = 5`,
-  `AUTH_RETRY_MIN_ELAPSED_SECONDS = 300` (`:162-163`),
-  `_should_escalate_auth_failure` `:694-706` (its VERIFY note),
-  `run_loxone_session` `:1020+` (reload-after-30-s fallback, which the new
-  design makes unnecessary).
-- `custom_components/loxone/coordinator.py`: `_on_token_changed` `:135`,
-  `_persist_token_data` `:163` (token persisted on every change),
-  `set_connected_state` `:250`; `__init__.py:796` (token written at HA
-  stop).
-- `docs/incidents/2026-09-02-401-during-miniserver-reboot.md`: the incident
-  behind the "Transient 401 during a Miniserver reboot" row of
-  `docs/rework/research/01-current-state-audit.md` §3.1 (the entry stayed
-  dead for 10.5 h). The row is the clean-room input; this note is why the
-  row exists, and R.2 restates it into `docs/spec/transport.md`.
-- Tests to mine: `tests/test_reconnect.py` (396),
-  `tests/test_connection_lifecycle.py` (543), `tests/test_setup_retry.py`,
-  the refresh-loop tests in `tests/test_cov_connection_token.py:198-470`.
+The behaviour this package must show is fully specified in
+`docs/spec/transport.md` §6–§8 (liveness, the policy table, back-off,
+the escalation window, token persistence) and pinned by
+`docs/spec/vectors/transport.json` (`backoff-*`, `escalate-*`,
+`close-*`). R.2d consumed the last reference map this section used to
+carry: there is nothing to consult outside the allow-list above, and a
+rule you cannot find in the spec is a `BLOCKED` report, not a licence to
+read old code. Where a section below names a rule, the spec section in
+brackets is its binding source.
 
 ### Research
 
@@ -182,14 +147,14 @@ A.2 events and errors; A.4 `AuthMachine`, `Token`; A.5 faults; A.6
 
 | Rule | Tag | Source | Helper | Live check |
 |---|---|---|---|---|
-| 4003/4006 fatal; retrying extends a block | D/O | R4 §2.8, fork `connection.py:128-135`, upstream eea3580 | `CLOSE_POLICY` | – |
+| 4003/4006 fatal; retrying extends a block | D/O | R4 §2.8, `docs/spec/transport.md` §7.4, `docs/spec/auth.md` §8.1 | `CLOSE_POLICY` | – |
 | 4004/4005 → silent reconnect + `checktoken` | I | R4 §2.8 | `CLOSE_POLICY[4004/4005]` | LC-A.7-1 (owner changes a different user's password in Loxone Config while the CLI runs read-only; observe 4004 and a clean reconnect) |
 | 4007 → long backoff | I | R4 §2.8 | `CLOSE_POLICY[4007]` | LC-A.7-2 (next firmware update on the house: CLI runs read-only; record close code, downtime, reconnect) |
 | 4008/901 slots full → event + backoff | D/I | R4 §2.1, §2.8 | `CLOSE_POLICY[4008]` | LC-A.7-3 (volunteer, or a test bench with 31 clients; not on the house) |
-| Backoff 1 → 300 s, jitter 0.5–1.0, only retryable errors | O | fork `connection.py:316-355`, API-09; upstream #475/#486/#491 | `reconnect_backoff_seconds` | – (settled) |
-| Bounded 401 window 5 attempts / 300 s | O (incident) / I (thresholds) | fork `__init__.py:162-163, 694-706`, incident 2026-09-02 | `should_escalate_auth_failure` | carried as F#15-related VERIFY: LC-A.7-4 (reboot the house Miniserver during the beta; observe how long 401s last) |
+| Backoff 1 → 300 s, jitter 0.5–1.0, only retryable errors | O | `docs/spec/transport.md` §7.3 (vector-pinned `backoff-*`); external tracker reports #475/#486/#491 on retry storms, read as history | `reconnect_backoff_seconds` | – (settled) |
+| Bounded 401 window 5 attempts / 300 s | O (incident) / I (thresholds) | `docs/spec/transport.md` §7.5 — incident 2026-09-02 restated there; **LC-R.2d-2** | `should_escalate_auth_failure` | **LC-R.2d-2** (bench/volunteer device: reboot it, observe how long 401s last); F#15-related VERIFY carried |
 | 477 → password login | X | R4 §2.8 lxcommunicator | `LL_POLICY[477]` | LC-A.2-1 |
-| Token persisted on every change, not killed on reload | O | fork `coordinator.py:135-187`, R1 §3.1 | `TokenChanged` | – |
+| Token persisted on every change, not killed on reload | O | `docs/spec/transport.md` §8, R1 §3.1 | `TokenChanged` | – |
 | `modifications` global state signals a Config deploy | D | R4 §2.9, S13 | `StructureWatcher` | LC-A.7-5 (owner deploys a trivial change in Loxone Config; observe `StructureChanged` within one minute; read-only on the HA side) |
 
 ## Tests
@@ -220,7 +185,9 @@ A.2 events and errors; A.4 `AuthMachine`, `Token`; A.5 faults; A.6
   a small script or kept in sync by a test that compares the doc table
   with the code), the event sequence per scenario.
 - `docs/decisions/A.7-close-code-policy.md`.
-- `CHANGELOG.md` `## Unreleased`; `LIVE-CHECKS.md`: LC-A.7-1 … LC-A.7-5;
+- `CHANGELOG.md` `## Unreleased`; `LIVE-CHECKS.md`: LC-A.7-1 … LC-A.7-3,
+  LC-A.7-5 (the reboot/401-window check is already drafted as
+  **LC-R.2d-2** — extend that entry, do not duplicate it);
   F#10 status (ping disabled carried over; re-observation is LC-A.6-2).
 
 ## Out of scope
@@ -234,7 +201,7 @@ the long soak (A.16), structure parsing (A.8).
   `docs/rework/research/` copies, the Loxone PDFs with page numbers and
   `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
   checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
-  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  installed `pyloxone*` package. A missing
   spec is a `BLOCKED` report, not a licence to read code.
 - **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
   inherited defects you must not reproduce, §5.2 keeps API changes additive and
@@ -247,8 +214,9 @@ the long soak (A.16), structure parsing (A.8).
   DEBUG. No secrets in logs.
 - Do not push, tag, publish, open PRs or issues. Do not contact the live
   Miniserver or Home Assistant; no `mcp__loxone__*` tools.
-- Conventional commits (`feat(supervisor): …`), bodies citing fork lines,
-  R4 §2.8 rows and the incident doc; no AI attribution trailers
+- Conventional commits (`feat(supervisor): …`), bodies citing spec
+  sections,
+  R4 §2.8 rows and `docs/spec/transport.md` §7.5 for the incident; no AI attribution trailers
   (`AGENTS.md` rule 11).
   No `Signed-off-by`.
 

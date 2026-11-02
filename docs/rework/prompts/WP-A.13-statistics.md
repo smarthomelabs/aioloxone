@@ -68,24 +68,15 @@ the reference project**. Read, in order:
   `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
   transcribe.
 
-The map below names files in the reference project. It is for the **R.2 spec
-team**, who may read everything and turn it into prose in `docs/spec/`. An
-implementation run must not open, grep, `git show` or `git log -p` it, nor
-anything else under the reference checkout, `legacy/` or an installed
-`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
-make that a failed run, not a judgement call.
+#### Where this package's rules live
 
-make that a failed run, not a judgement call.
-
-Where a section below cites a reference file, line or test, that citation
-is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
-the rule, never the citation.
-#### Reference implementation map (spec team only)
-
-Nothing to port: the fork never fetches statistics. Reuse its parsing
-discipline for binary payloads: `custom_components/loxone/pyloxone_api/message.py:99-260`
-(little-endian, truncated-record warnings) and the binary-file message type
-(`message.py:169` `BinaryFile`).
+No reference map: no earlier implementation of this family is read by
+anyone. The parsing discipline the binary decoders must show is
+specified as behaviour: the truncated-record rule of
+`docs/spec/protocol.md` §5.6 (complete records decode, the break emits
+one diagnostic value, nothing raises) and the binary-file identifier 1
+handling of `docs/spec/protocol.md` §2.2; the statistics command and
+time-base rules are the Loxone sources named under Research below.
 
 ### Research and specification
 
@@ -139,7 +130,7 @@ registry `add_handler(prefix, fn)`).
 | v1 timestamps are seconds since 2009 in **local** Miniserver time | D | SF Statistic, R4 §2.13 | `decode_v1` | `LC-A.13-1` |
 | `getStatistic` works on v1-statistic meters | I (R4 verification debt) | R4 §5 | `get_statistic_v2` raises `LoxoneUnsupportedError` when info is empty | `LC-A.13-2` |
 | Statistics are not sent encrypted | D | Communicating v17 | request path | – |
-| Binary payload length must be a multiple of the record size; partial record dropped with a warning | I (fork discipline) | fork `message.py` | decoders | – |
+| Binary payload length must be a multiple of the record size; partial record dropped with a diagnostic | [P] | `docs/spec/protocol.md` §5.6 (truncation rule of this library) | decoders | – |
 
 `LC-A.13-1` and `LC-A.13-2` are read-only and suit the owner's house: fetch
 one day of one Meter through `binstatisticdata` and through `getStatistic`
@@ -177,7 +168,7 @@ Home Assistant LTS import (post-1.0 integration WP), `getReadings`,
   `docs/rework/research/` copies, the Loxone PDFs with page numbers and
   `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
   checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
-  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  installed `pyloxone*` package. A missing
   spec is a `BLOCKED` report, not a licence to read code.
 - **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
   inherited defects you must not reproduce, §5.2 keeps API changes additive and

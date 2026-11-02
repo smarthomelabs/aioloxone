@@ -23,15 +23,15 @@ Read first: `AGENTS.md`, `.agents/skills/aioloxone-lib/SKILL.md`,
 `.agents/skills/live-check/SKILL.md`; `docs/contract.md` and the corpus
 schema `schema/corpus-v1.json` (A.2); research
 `docs/rework/research/01-current-state-audit.md`
-§2.5 (CLI inside `custom_components`), §3.4 (CLI security fixes);
+§2.5 (where a CLI belongs in a library), §3.4 (CLI security fixes);
 `04-loxone-protocol-and-features.md` §2.2 (discovery);
 `09-ai-coding-setup.md` §6.5 (recorded fixtures are evidence);
 `docs/rework/prompts/README.md` §4.3 rule 3.
 
 ## Goal
 
-1. An `aioloxone` console script (`[project.scripts]`) replacing the fork's
-   `scripts/pyloxone-cli` and `pyloxone_api/__main__.py`, with the
+1. An `aioloxone` console script (`[project.scripts]`), written from
+   this package's deliverables (no earlier CLI is a source), with the
    subcommands `raw`, `pretty`, `web`, `info`, `discover` and `record`. It
    is **read-only by construction**: no subcommand sends `io`/`ios`
    commands. Credentials come from a prompt or an environment variable,
@@ -50,6 +50,13 @@ schema `schema/corpus-v1.json` (A.2); research
    minutes (default 10) of frames as an A.2 corpus entry, anonymised before
    anything touches the disk, with `meta.json` (firmware, generation, date,
    duration, anonymiser version, evidence tag `O`).
+5. **Always-redact (owner ruling CG-3, 2026-11-01):** the recorder has
+   no unredacted mode. Every payload it writes passes through the one
+   redaction hook (`redacted_payload`, marked personal fields:
+   `serial_nr`, `project_name`, `location`, user names) *in addition to*
+   the anonymiser, and no flag disables either. The integration's
+   diagnostics share the same always-redact duty (ruled the same way;
+   delivered by that repository's diagnostics package).
 
 ## Inputs
 
@@ -74,41 +81,30 @@ the reference project**. Read, in order:
   `loxone/lxcommunicator` as a behaviour reference — read, cite `[X]`, never
   transcribe.
 
-The map below names files in the reference project. It is for the **R.2 spec
-team**, who may read everything and turn it into prose in `docs/spec/`. An
-implementation run must not open, grep, `git show` or `git log -p` it, nor
-anything else under the reference checkout, `legacy/` or an installed
-`pyloxone*` package: the guard deny rules and `scripts/provenance/run_gate.sh`
-make that a failed run, not a judgement call.
+#### Where the CLI's rules come from
 
-make that a failed run, not a judgement call.
+Earlier CLIs are not a source for this package: R.2d removed the last
+map that named them. The rules that section used to carry live here
+now — implement these, never a memory of another tool:
 
-Where a section below cites a reference file, line or test, that citation
-is provenance for R.2 to restate as behaviour in `docs/spec/`: implement
-the rule, never the citation.
-#### Reference implementation map (spec team only)
-
-- `custom_components/loxone/pyloxone_api/__main__.py` (555 lines):
-  `Formatter`/`RawFormatter`/`PrettyFormatter` (`:78-141`), `_control_uuids`
-  (`:142`, uuid filter), `_state_labels` (`:163`), `_tree_nodes` (`:189`),
-  `_esc`/`_value_text`/`_value_class` (`:224-255`), the page template
-  (`:256`), `WebUi` (`:309`; loopback bind and the Host-header check against
-  DNS rebinding `:436-445`), `_parse_args` (`:462`), `main` (`:493`), NFC
-  redaction in every format.
-- `custom_components/loxone/pyloxone_api/redaction.py` (credential state
-  ids), `custom_components/loxone/pyloxone_api/discover.py` (whole file:
-  `_DISCOVERY_RESPONSE_RE` `:18`, `parse_discovery_response` `:21`,
-  `discover` `:45`, `_discover_blocking` `:59`).
-- `scripts/pyloxone-cli` (wrapper; its docstring explains the import trap
-  that the console script removes).
-- Fork tests to port: `tests/test_cli_formatters.py`, `tests/test_cli_web.py`,
-  `tests/test_cov_discover.py`, `tests/test_wp69_discovery.py`
-  (`tests/test_discover_online.py` is a network test: keep it skipped by
-  default behind a marker).
+* formatter and web-view behaviour: this prompt's Deliverables and
+  Tests sections are the whole specification;
+* rejecting foreign `Host` headers in the web view (DNS rebinding) and
+  binding to loopback: security rules of *this* library, pinned by the
+  Tests below [P];
+* never printing NFC credential states (`lastcode`/`lasttag`/`events`)
+  in any format: contract v1 ordering guarantee 5 and `AGENTS.md`
+  rule 2, enforced through the shared redaction rule set;
+* the recorder's always-redact rule: owner ruling CG-3, quoted in the
+  Rules section below;
+* LoxLIVE discovery: R4 §2.2 and the live checks F#20 → LC-A.15-1;
+* every test case is written from the behaviours above, not ported from
+  any earlier test suite.
 
 ### Research and specification
 
-- Fork live checks #20 (LoxLIVE discovery in the setup form).
+- Live checks: **F#20** (ported entry — LoxLIVE discovery in the setup
+  form), to be re-run as **LC-A.15-1**.
 - R4 §2.2: the Miniserver does not advertise via mDNS; `msInfo.serialNr` is
   the MAC without colons; OUI `50:4F:94` (Gen 1 may use `EE:E0:00` [I]).
 
@@ -146,9 +142,9 @@ loader).
 
 | Rule | Tag | Source | Helper | Live check |
 |---|---|---|---|---|
-| LoxLIVE broadcast 7070 → reply on 7071 | O (fork) / R | fork `discover.py`, R4 §2.2 | `discover` | F#20 → `LC-A.15-1` |
-| Web view must reject foreign Host headers (DNS rebinding) | security fix (fork 1.0) | fork `__main__.py:436-445` | `web.host_allowed` | – |
-| NFC credential states never printed in any format | security rule | fork 1.1.1 | formatters + anonymiser | – |
+| LoxLIVE broadcast 7070 → reply on 7071 | R / O | R4 §2.2; RE note `discovery.md`; ported live check F#20 (open) | `discover` | F#20 → `LC-A.15-1` |
+| Web view must reject foreign Host headers (DNS rebinding) | P (security rule of this library) | this prompt's Tests; `AGENTS.md` never-rules | `web.host_allowed` | – |
+| NFC credential states never printed in any format | P (security rule) | contract v1 ordering guarantee 5; `AGENTS.md` rule 2 | formatters + anonymiser | – |
 | Serial = MAC without colons; uuid last block carries the MAC | O | R4 §2.2, R8 §3 | `Anonymiser.uuid` | – |
 
 `LC-A.15-1` (owner's house, read-only): `aioloxone discover` on the house
@@ -168,7 +164,8 @@ firmware in the message. The agent never runs this.
 
 ## Tests
 
-- Formatters: port the fork's cases; the `pretty` tree and the web JSON
+- Formatters: cover every case the Deliverables name; the `pretty` tree
+  and the web JSON
   never contain `lastcode`/`lasttag` values (grep the output).
 - Web: bound to 127.0.0.1; requests with `Host: evil.example` → 400;
   `Host: localhost:<port>` → 200; served through aiohttp's test client.
@@ -177,6 +174,13 @@ firmware in the message. The agent never runs this.
   against `schema/corpus-v1.json`; the anonymiser self-check passes; none of
   the original strings appear in any written file; the recording replays in
   the FakeMiniserver and decodes to the same number of events.
+- **CG-3 leak test (mandatory):** a recording run against a
+  FakeMiniserver whose structure carries synthetic personal fields
+  (`serial_nr`, `project_name`, `location`, user names) fails — byte
+  for byte — to produce any of them in **any** written file, including
+  `meta.json` and any debug dump. Bypassing the redaction hook in the
+  recorder must fail this test (non-vacuity proof); there is no flag
+  that makes the test or the hook optional.
 - Anonymiser: deterministic for a seed; uuids keep the `8-4-4-16` shape;
   sub-control keys `<uuid>/AI1` stay consistent with their parent.
 - Discovery: parse good and bad replies; the async wrapper with a fake
@@ -185,7 +189,8 @@ firmware in the message. The agent never runs this.
   lists no write subcommand.
 - **Non-vacuity proof:** remove the Host check, let `lastcode` through the
   pretty formatter, skip remapping of sub-control keys, accept a password
-  positional; see the tests fail; record in commit bodies; restore.
+  positional, bypass the CG-3 redaction hook in the recorder; see the
+  tests fail; record in commit bodies; restore.
 
 ## Documentation
 
@@ -206,7 +211,7 @@ CLI for Home Assistant (it never ships inside the integration).
   `docs/rework/research/` copies, the Loxone PDFs with page numbers and
   `LIVE-CHECKS.md`. Do not open, grep, `git show` or `git log -p` the reference
   checkout (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an
-  installed `pyloxone*` package: the reference map above is R.2 input. A missing
+  installed `pyloxone*` package. A missing
   spec is a `BLOCKED` report, not a licence to read code.
 - **Improve, don't re-port (WP-R §5).** Read §5 before you design: §5.1 lists
   inherited defects you must not reproduce, §5.2 keeps API changes additive and
@@ -219,6 +224,9 @@ CLI for Home Assistant (it never ships inside the integration).
   `record` or `discover` against a real network.
 - Never copy the owner's structure file or captures into the repository,
   not even to test the anonymiser; build synthetic inputs.
+- **CG-3 (owner ruling 2026-11-01):** the recorder *always* produces a
+  redacted payload — unconditional, no opt-out flag; the leak-failing
+  test named in Tests is a deliverable, not an option.
 - No HA imports; ruff py313; `mypy --strict`; no new dependency (argparse,
   aiohttp web).
 - Conventional commits (`feat(cli): …`); no AI attribution trailers
@@ -240,5 +248,5 @@ uv run aioloxone --help
 ## Report
 
 README §4.8, plus: the list of fields the anonymiser rewrites or drops, the
-exact owner command for the recording, and anything in the fork CLI you did
-not port and why.
+exact owner command for the recording, and anything the deliverables left
+open that you decided yourself, and why.
