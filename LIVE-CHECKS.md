@@ -1665,6 +1665,75 @@ after a password change, duplicate-entry abort) and will live in
   advertise permissions the user does not have.
 - **Result:** open
 
+### LC-R.2d-1. Do encrypted commands need the NUL terminator on their plaintext? — owned by R.2d
+
+- **Helper:** `encrypted_command` — the single encrypted-command builder
+  of the auth layer (named in `docs/spec/transport.md` §5.6; the wire
+  form itself is `docs/spec/auth.md` §7.2). One `+ b"\0"` or its absence
+  is the whole flip.
+- **The doubt:** [I] the plaintext `salt/{salt}/{command}` is terminated
+  with a single NUL byte before AES. Every documented example of the
+  form omits the terminator; the only proven record of firmware
+  accepting it comes from the earlier client's years of field operation,
+  restated here as behaviour (WP-R §3) — no capture in this repository
+  shows which form the Miniserver requires, tolerates or ignores.
+- **Observe first (read-only):** any ordinary authenticated session
+  already sends the terminated form (the token login rides the
+  encrypted path). A decrypt failure surfaces as `401` on an encrypted
+  request — if today's sessions log in, the terminated form is at least
+  accepted.
+- **Test (owner runs it):** on any firmware generation, one login with
+  the terminator stripped from the builder (a one-line local change,
+  never committed), then one login with it restored. Record only the
+  outcome per attempt (`Code 200` / `401` / transport error) — no
+  payloads.
+- **Pass:** both forms log in → the terminator is decoration; drop it
+  from the builder and settle this entry as "not required". Only the
+  terminated form logs in → keep it and settle this entry as [O] for
+  the generation tested.
+- **Fail:** only the *stripped* form logs in (third outcome) — drop the
+  terminator and record the surprise here; ambiguous results across
+  generations — record the split per firmware version and the builder
+  gains a version gate in that one function.
+- **Why it matters:** if firmware rejects the form we send, every
+  encrypted command — token acquisition, token auth, secured commands,
+  the explicit kill — fails on that device, and nothing below the auth
+  layer explains why.
+
+### LC-R.2d-2. How long does a booting Miniserver actually answer 401? — owned by R.2d (bench device wanted)
+
+- **Helper:** `should_escalate_auth_failure(consecutive, first_failure,
+  now)` — the pure predicate of `docs/spec/transport.md` §7.5, vector
+  pinned by `docs/spec/vectors/transport.json` (`escalate-*`). The two
+  constants (5 consecutive, 300 s) live in the tuning module.
+- **The doubt:** [I] escalation to `AUTH_REQUIRED` happens only after
+  ≥ 5 consecutive credential rejections spanning ≥ 300 s. The
+  conjunction follows the shape of the 2026-09-02 incident (a
+  reboot-time 401 treated as dead credentials left an installation
+  unavailable ≈ 10.5 h), but no measurement in this repository says how
+  long a rebooting Miniserver really rejects *valid* credentials, nor
+  whether it ever does at all on current firmware.
+- **Observe first (read-only):** none needed before the test — the test
+  itself is the observation. Do not volunteer the house device without
+  the household's consent; a bench device is the wanted hardware.
+- **Test (owner/volunteer runs it):** with the library pointed at a
+  bench Miniserver that is about to reboot (restart from Loxone Config
+  or a power cycle), let it attempt logins per its normal pass policy;
+  record, minute by minute: rejected-login count and the moment the
+  first login succeeds. No payloads, no credentials.
+- **Pass:** first success arrives within 300 s and within 5 consecutive
+  rejections → the window as specified never escalates a healthy
+  reboot; settle with the observed numbers.
+- **Fail:** rejections validly outlast either bound → raise the two
+  constants in the tuning module (both are single values) and record
+  how long they actually last; conversely, if no 401 phase is ever
+  observed, note that here and the window stays as the cheap defence it
+  is.
+- **Why it matters:** escalation is terminal — it raises the reauth
+  flow for a human. Too eager wakes the user on every firmware update;
+  too lazy hides genuinely wrong credentials for minutes longer than
+  the consumer can explain.
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the

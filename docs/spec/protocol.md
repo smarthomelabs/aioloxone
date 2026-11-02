@@ -388,7 +388,7 @@ on this stream [D unless tagged]:
 | Base | Direction | Used by |
 |---|---|---|
 | Seconds since **2009-01-01 00:00 UTC** | both signs legal; pre-2009 instants are negative | token `validUntil` [D v16 p. 30], weather `lastUpdate` [D v16 p. 22] |
-| Seconds since 2009 in **Miniserver-local** time | both signs | v1-era statistics and AlarmClock `nextEntryTime` — pointer only: inferred base whose helper and live check belong to the controls spec, not a rule of this file |
+| Seconds since 2009 in **Miniserver-local** time | both signs | v1-era binary statistics stream — pointer only, and the rule lives where the statistics block is modelled: `structure.md` SR-2.5 and its time-base list ([D Structure File v17 p. 19, BinaryFormat]), not in this file and not in a controls family file |
 | Unix seconds | positive | Alarm `armedAt`, Ventilation `overwriteUntil`, StatisticV2 and other control payloads — *control semantics*, owned by the controls spec |
 | Unix milliseconds | positive | NFC `historyDate`, `codeDate` — controls spec |
 | Seconds since midnight, local | | `globalStates.sunrise` [D, Structure File v17] |

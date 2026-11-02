@@ -1,0 +1,430 @@
+{
+  "vectors_version": 1,
+  "layer": "transport",
+  "note": "Expected values are derived from the rules of docs/spec/transport.md and docs/spec/auth.md — no captured traffic, no real hosts: addresses come from the RFC 5737 documentation ranges (192.0.2.0/24, 198.51.100.0/24) and every serial/host/user is synthetic (AGENTS rule 2). Case families, keyed by the given object: given {\"parse_url\": \"<str>\"} tests URL parsing, expect {\"scheme\", \"host\", \"port\", \"path\"} (transport.md SS2.1); given {\"build_base\": {\"scheme\",\"host\",\"port\"}} tests base building with the default-port omission rule; given {\"ws_url\": {\"scheme\",\"host\",\"port\"}} expects the dial URL ws{s}://{host}:{port}/ws/rfc6455 (SS2.2, port always explicit); given {\"decide_tls\": {\"use_tls\", \"https_status\"}} expects {\"tls\": bool, \"warn\": bool} (SS2.3); given {\"dyndns\": {\"ip\", \"serial\"}} (SS2.4); given {\"adopt_redirect\": {\"final_url\"}} expects the adopted {\"scheme\",\"host\",\"port\"} of the redirect target, path stripped (SS2.5, F#11); given {\"resolve_remote\": {\"kind\", ...}} with kind getip_json/redirect307/clouddns_json carrying the answer body expects the resolved {\"scheme\",\"host\",\"port\"} or {\"error\": \"remote-status-<n>\"} (SS2.6); given {\"http_status\": <int>} expects the contract error class name (SS3.6); given {\"backoff_attempt\": <int>} expects the unscaled seconds of min(300, 1*2**n) — series [1,2,4,8,16,32,64,128,256,300,300,300] for n=0..11 computed on 2026-11-02 with: python3 -c \"print([min(300, int(1 * 2**n)) for n in range(12)])\" (SS7.3); given {\"jitter_bounds\": <unscaled>} expects [lo, hi] = [0.5*d, 1.0*d] (SS7.3); given {\"escalate\": {\"consecutive\", \"elapsed\"}} expects the predicate of SS7.5 (>= 5 AND >= 300 s); given {\"close_action\": <code>} expects the policy row of SS7.4 {retry, fatal?, min_delay?, check_token?, event?, reason?, error?} — delay values are the row's floor BEFORE jitter scaling; given {\"watchdog_gap\": <seconds>} / {\"keepalive_due\": <seconds>} expect the boundary decisions of SS6.2-6.3 (>= boundary is true); given {\"verify\": {...}} expects CommandResult.verified per SS5.2; given {\"secured_age\": <seconds>} expects release or drop at the 30 s bound (auth.md SS6.4). Errors are {\"error\": \"<machine reason>\"}. Bytes lowercase hex; JSON primitives only.",
+  "cases": [
+    {
+      "id": "url-001",
+      "source": "[P transport.md 2.1] scheme-less host[:port] defaults to http, default port concrete",
+      "given": { "parse_url": "192.0.2.10" },
+      "expect": { "scheme": "http", "host": "192.0.2.10", "port": 80, "path": "" }
+    },
+    {
+      "id": "url-002",
+      "source": "[P transport.md 2.1] explicit https without port gets 443",
+      "given": { "parse_url": "https://192.0.2.10" },
+      "expect": { "scheme": "https", "host": "192.0.2.10", "port": 443, "path": "" }
+    },
+    {
+      "id": "url-003",
+      "source": "[P transport.md 2.1] scheme case is normalised, explicit port kept, path preserved",
+      "given": { "parse_url": "HTTP://192.0.2.10:8080/base" },
+      "expect": { "scheme": "http", "host": "192.0.2.10", "port": 8080, "path": "/base" }
+    },
+    {
+      "id": "url-004",
+      "source": "[P transport.md 2.1] host:port without scheme is http with the explicit port",
+      "given": { "parse_url": "198.51.100.7:1900" },
+      "expect": { "scheme": "http", "host": "198.51.100.7", "port": 1900, "path": "" }
+    },
+    {
+      "id": "url-005",
+      "source": "[P transport.md 2.1] a non-http scheme is rejected, never downgraded",
+      "given": { "parse_url": "ftp://192.0.2.10" },
+      "error": "url-scheme"
+    },
+    {
+      "id": "url-006",
+      "source": "[P transport.md 2.1] empty host is a configuration error",
+      "given": { "parse_url": "https://" },
+      "error": "url-host"
+    },
+    {
+      "id": "url-007",
+      "source": "[P transport.md 2.1] whitespace in the host is a configuration error",
+      "given": { "parse_url": "http://bad host" },
+      "error": "url-host"
+    },
+    {
+      "id": "url-008",
+      "source": "[P transport.md 2.1] base building omits the default port",
+      "given": { "build_base": { "scheme": "http", "host": "192.0.2.10", "port": 80 } },
+      "expect": "192.0.2.10"
+    },
+    {
+      "id": "url-009",
+      "source": "[P transport.md 2.1] base building omits 443 for https",
+      "given": { "build_base": { "scheme": "https", "host": "192.0.2.10", "port": 443 } },
+      "expect": "192.0.2.10"
+    },
+    {
+      "id": "url-010",
+      "source": "[P transport.md 2.1] a non-default port always appears in the base",
+      "given": { "build_base": { "scheme": "http", "host": "192.0.2.10", "port": 1900 } },
+      "expect": "192.0.2.10:1900"
+    },
+    {
+      "id": "url-011",
+      "source": "[D v16 p.26-27 + P transport.md 2.2] ws dial URL, explicit port",
+      "given": { "ws_url": { "scheme": "http", "host": "192.0.2.10", "port": 1900 } },
+      "expect": "ws://192.0.2.10:1900/ws/rfc6455"
+    },
+    {
+      "id": "url-012",
+      "source": "[D v16 p.26-27 + P transport.md 2.2] https maps to wss",
+      "given": { "ws_url": { "scheme": "https", "host": "192.0.2.10", "port": 443 } },
+      "expect": "wss://192.0.2.10:443/ws/rfc6455"
+    },
+    {
+      "id": "tls-001",
+      "source": "[D + O R4 2.1, P transport.md 2.3] httpsStatus 1 with no user choice enables TLS",
+      "given": { "decide_tls": { "use_tls": null, "https_status": 1 } },
+      "expect": { "tls": true, "warn": false }
+    },
+    {
+      "id": "tls-002",
+      "source": "[D + O R4 2.1, P transport.md 2.3] expired certificate stays plain and warns",
+      "given": { "decide_tls": { "use_tls": null, "https_status": 2 } },
+      "expect": { "tls": false, "warn": true }
+    },
+    {
+      "id": "tls-003",
+      "source": "[O R4 2.1, P transport.md 2.3] the port is never a TLS signal: 443 + no https info stays plain (Gen 1 plain-HTTP-on-443 case)",
+      "given": { "decide_tls": { "use_tls": null, "https_status": 0, "port": 443 } },
+      "expect": { "tls": false, "warn": false }
+    },
+    {
+      "id": "tls-004",
+      "source": "[P transport.md 2.3] an explicit user choice beats httpsStatus",
+      "given": { "decide_tls": { "use_tls": true, "https_status": 2 } },
+      "expect": { "tls": true, "warn": true }
+    },
+    {
+      "id": "tls-005",
+      "source": "[P transport.md 2.3] explicit no-TLS wins the other way too",
+      "given": { "decide_tls": { "use_tls": false, "https_status": 1 } },
+      "expect": { "tls": false, "warn": false }
+    },
+    {
+      "id": "dyndns-001",
+      "source": "[D R4 2.1 + P transport.md 2.4] dashed-IP certificate hostname; synthetic serial",
+      "given": { "dyndns": { "ip": "192.0.2.10", "serial": "001122334455" } },
+      "expect": "192-0-2-10.001122334455.dyndns.loxonecloud.com"
+    },
+    {
+      "id": "redirect-001",
+      "source": "[O F#11, P transport.md 2.5] the redirect target decides scheme/host/port; apiKey path stripped",
+      "given": { "adopt_redirect": { "final_url": "https://198.51.100.7:443/jdev/cfg/apiKey" } },
+      "expect": { "scheme": "https", "host": "198.51.100.7", "port": 443 }
+    },
+    {
+      "id": "redirect-002",
+      "source": "[O F#11, P transport.md 2.5] a redirect to a plain endpoint never leaves wss behind: adopted scheme is http, so the socket dials ws",
+      "given": { "adopt_redirect": { "final_url": "http://192.0.2.55:1900/jdev/cfg/apiKey" } },
+      "expect": { "scheme": "http", "host": "192.0.2.55", "port": 1900 }
+    },
+    {
+      "id": "remote-001",
+      "source": "[D R4 2.3, P transport.md 2.6] Remote Connect getip JSON body carries the target URL",
+      "given": { "resolve_remote": { "kind": "getip_json", "body": { "url": "http://192.0.2.55:1900" } } },
+      "expect": { "scheme": "http", "host": "192.0.2.55", "port": 1900 }
+    },
+    {
+      "id": "remote-002",
+      "source": "[D R4 2.3, P transport.md 2.6] the 307 Location is the target",
+      "given": { "resolve_remote": { "kind": "redirect307", "location": "https://198.51.100.7:443/" } },
+      "expect": { "scheme": "https", "host": "198.51.100.7", "port": 443 }
+    },
+    {
+      "id": "remote-003",
+      "source": "[D R4 2.3 + X WebSocket.js _resolveHost, P transport.md 2.6] CloudDNS answer with IPHTTPS present picks the HTTPS pair",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55", "PortOpen": 1900, "IPHTTPS": "192.0.2.55", "PortOpenHTTPS": 443 },
+          "prefer_https": true
+        }
+      },
+      "expect": { "scheme": "https", "host": "192.0.2.55", "port": 443 }
+    },
+    {
+      "id": "remote-004",
+      "source": "[D R4 2.3, P transport.md 2.6] without an HTTPS hint the plain pair is used",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55", "PortOpen": 1900 },
+          "prefer_https": false
+        }
+      },
+      "expect": { "scheme": "http", "host": "192.0.2.55", "port": 1900 }
+    },
+    {
+      "id": "remote-005",
+      "source": "[D R4 2.3, P transport.md 2.6] a CloudDNS refusal maps to a connection error carrying the status",
+      "given": { "resolve_remote": { "kind": "clouddns_json", "body": { "Code": 403 } } },
+      "error": "remote-status-403"
+    },
+    {
+      "id": "remote-006",
+      "source": "[D R4 2.3, P transport.md 2.6] Remote Connect 404 (unknown serial) maps the same way",
+      "given": { "resolve_remote": { "kind": "getip_json", "status": 404 } },
+      "error": "remote-status-404"
+    },
+    {
+      "id": "http-001",
+      "source": "[D v16 p.9,34 + P transport.md 3.6, contract errors] 401 is rejected credentials",
+      "given": { "http_status": 401 },
+      "expect": "LoxoneInvalidCredentialsError"
+    },
+    {
+      "id": "http-002",
+      "source": "[D + P transport.md 3.6] 403 is an authorisation failure",
+      "given": { "http_status": 403 },
+      "expect": "LoxoneAuthError"
+    },
+    {
+      "id": "http-003",
+      "source": "[D + P transport.md 3.6] 423 user disabled is an auth error",
+      "given": { "http_status": 423 },
+      "expect": "LoxoneAuthError"
+    },
+    {
+      "id": "http-004",
+      "source": "[D + P transport.md 3.6] 503 is out of service",
+      "given": { "http_status": 503 },
+      "expect": "LoxoneOutOfServiceError"
+    },
+    {
+      "id": "http-005",
+      "source": "[D + P transport.md 3.6] 901 is capacity, informational-but-typed",
+      "given": { "http_status": 901 },
+      "expect": "LoxoneSlotsExhaustedError"
+    },
+    {
+      "id": "http-006",
+      "source": "[O R4 2.8, P transport.md 3.6] the HTML 404 page (unknown route) is unsupported",
+      "given": { "html_404_page": true },
+      "expect": "LoxoneUnsupportedError"
+    },
+    {
+      "id": "backoff-001",
+      "source": "[P transport.md 7.3] attempt 0 waits the base",
+      "given": { "backoff_attempt": 0 },
+      "expect": 1
+    },
+    {
+      "id": "backoff-002",
+      "source": "[P transport.md 7.3] doubling",
+      "given": { "backoff_attempt": 3 },
+      "expect": 8
+    },
+    {
+      "id": "backoff-003",
+      "source": "[P transport.md 7.3] still doubling at 256",
+      "given": { "backoff_attempt": 8 },
+      "expect": 256
+    },
+    {
+      "id": "backoff-004",
+      "source": "[P transport.md 7.3] the cap holds",
+      "given": { "backoff_attempt": 9 },
+      "expect": 300
+    },
+    {
+      "id": "backoff-005",
+      "source": "[P transport.md 7.3] far beyond the cap it stays capped",
+      "given": { "backoff_attempt": 40 },
+      "expect": 300
+    },
+    {
+      "id": "jitter-001",
+      "source": "[P transport.md 7.3] jitter factor range [0.5, 1.0] applied by the caller",
+      "given": { "jitter_bounds": 8 },
+      "expect": [4, 8]
+    },
+    {
+      "id": "jitter-002",
+      "source": "[P transport.md 7.3] bounds at the cap",
+      "given": { "jitter_bounds": 300 },
+      "expect": [150, 300]
+    },
+    {
+      "id": "escalate-001",
+      "source": "[I LC-R.2d-2, P transport.md 7.5] below the count bound: keep retrying (booting Miniserver)",
+      "given": { "escalate": { "consecutive": 4, "elapsed": 900 } },
+      "expect": false
+    },
+    {
+      "id": "escalate-002",
+      "source": "[I LC-R.2d-2, P transport.md 7.5] below the time bound: keep retrying",
+      "given": { "escalate": { "consecutive": 9, "elapsed": 299.999 } },
+      "expect": false
+    },
+    {
+      "id": "escalate-003",
+      "source": "[I LC-R.2d-2, P transport.md 7.5] both bounds reached: escalate",
+      "given": { "escalate": { "consecutive": 5, "elapsed": 300 } },
+      "expect": true
+    },
+    {
+      "id": "close-4003",
+      "source": "[D v16 p.9 + P AGENTS/auth 8.1, transport.md 7.4] blocked is fatal, never retried",
+      "given": { "close_action": 4003 },
+      "expect": {
+        "retry": false,
+        "fatal": true,
+        "event": "auth_required",
+        "reason": "user-blocked",
+        "error": "LoxoneUserBlockedError"
+      }
+    },
+    {
+      "id": "close-4006",
+      "source": "[D v16 p.35 + P AGENTS/auth 8.1, transport.md 7.4] disabled is fatal, never retried",
+      "given": { "close_action": 4006 },
+      "expect": {
+        "retry": false,
+        "fatal": true,
+        "event": "auth_required",
+        "reason": "user-disabled",
+        "error": "LoxoneUserDisabledError"
+      }
+    },
+    {
+      "id": "close-4004",
+      "source": "[D + P transport.md 7.4] some user changed: reconnect now with a token check, no password login by default",
+      "given": { "close_action": 4004 },
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": true, "check_token": true, "password_login": false }
+    },
+    {
+      "id": "close-4005",
+      "source": "[D + P transport.md 7.4] the connected user changed: same row as 4004",
+      "given": { "close_action": 4005 },
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": true, "check_token": true, "password_login": false }
+    },
+    {
+      "id": "close-4007",
+      "source": "[D + P transport.md 7.4] firmware update: backed-off reconnect, event with reason, no reauthentication change",
+      "given": { "close_action": 4007 },
+      "expect": {
+        "retry": true,
+        "min_delay": 60,
+        "reset_backoff": false,
+        "check_token": false,
+        "password_login": false,
+        "event": "connection_changed",
+        "reason": "firmware-update"
+      }
+    },
+    {
+      "id": "close-4008",
+      "source": "[D + P transport.md 7.4] no event slot: keep trying, SlotsExhausted once per outage",
+      "given": { "close_action": 4008 },
+      "expect": {
+        "retry": true,
+        "reset_backoff": false,
+        "check_token": false,
+        "password_login": false,
+        "event": "slots_exhausted",
+        "once_per_outage": true
+      }
+    },
+    {
+      "id": "close-1006",
+      "source": "[P transport.md 7.4] abrupt network loss is an ordinary retryable pass end",
+      "given": { "close_action": 1006 },
+      "expect": { "retry": true, "reset_backoff": false, "check_token": false, "password_login": false }
+    },
+    {
+      "id": "close-4999",
+      "source": "[P transport.md 7.4] an unlisted close code is not retried blindly: it propagates for triage (7.2 catch-all)",
+      "given": { "close_action": 4999 },
+      "expect": { "retry": false, "propagate": true }
+    },
+    {
+      "id": "code-477",
+      "source": "[X + P transport.md 7.4, auth.md 4.7] invalid token: drop it (never kill), password login next pass",
+      "given": { "close_action": "ll-477" },
+      "expect": { "retry": true, "drop_token": true, "kill_token": false, "password_login_next": true }
+    },
+    {
+      "id": "code-503",
+      "source": "[D + P transport.md 7.4, auth.md 8.3] restarting: back off, do not treat as an auth problem",
+      "given": { "close_action": "ll-503" },
+      "expect": {
+        "retry": true,
+        "reset_backoff": false,
+        "check_token": false,
+        "password_login": false,
+        "event": "out_of_service"
+      }
+    },
+    {
+      "id": "code-420",
+      "source": "[D v16 p.9 + P transport.md 7.4] auth-deadline close is retryable",
+      "given": { "close_action": "ll-420" },
+      "expect": { "retry": true, "reset_backoff": false, "check_token": false, "password_login": false }
+    },
+    {
+      "id": "watchdog-001",
+      "source": "[P transport.md 6.3] a gap just under the read timeout is still healthy",
+      "given": { "watchdog_gap": 89.999 },
+      "expect": false
+    },
+    {
+      "id": "watchdog-002",
+      "source": "[P transport.md 6.3] at the read timeout the socket is closed with a timeout reason",
+      "given": { "watchdog_gap": 90.0 },
+      "expect": true
+    },
+    {
+      "id": "keepalive-001",
+      "source": "[P transport.md 6.2] just under the cadence: do not send",
+      "given": { "keepalive_due": 29.999 },
+      "expect": false
+    },
+    {
+      "id": "keepalive-002",
+      "source": "[P transport.md 6.2] at the cadence send (server-side limit is 5 min, D v16 p.32; client default 30 s)",
+      "given": { "keepalive_due": 30.0 },
+      "expect": true
+    },
+    {
+      "id": "verify-001",
+      "source": "[O LL algebra + P transport.md 5.2] Code 200 with value 0 and no stream update is NOT verified",
+      "given": { "verify": { "reply_code": 200, "reply_value": "0", "update": null, "timed_out": true } },
+      "expect": { "verified": false }
+    },
+    {
+      "id": "verify-002",
+      "source": "[P transport.md 5.2] a matching streamed update verifies",
+      "given": { "verify": { "reply_code": 200, "update": { "uuid": "e1000000-0000-0000-0000-00000000000a", "value": 1 }, "predicate": { "eq": 1 }, "timed_out": false } },
+      "expect": { "verified": true }
+    },
+    {
+      "id": "verify-003",
+      "source": "[P transport.md 5.2] a non-matching update is False, not an error",
+      "given": { "verify": { "reply_code": 200, "update": { "uuid": "e1000000-0000-0000-0000-00000000000a", "value": 0 }, "predicate": { "eq": 1 }, "timed_out": false } },
+      "expect": { "verified": false }
+    },
+    {
+      "id": "verify-004",
+      "source": "[P transport.md 5.2, contract] no verify requested means None",
+      "given": { "verify": null },
+      "expect": { "verified": null }
+    },
+    {
+      "id": "secured-001",
+      "source": "[P auth.md 6.4, transport.md 5.3] an entry younger than the bound is released",
+      "given": { "secured_age": 29.9 },
+      "expect": "release"
+    },
+    {
+      "id": "secured-002",
+      "source": "[P auth.md 6.4, transport.md 5.3] at the 30 s bound the entry is dropped, never late-executed",
+      "given": { "secured_age": 30.0 },
+      "expect": { "error": "secured-command-expired" }
+    }
+  ]
+}
