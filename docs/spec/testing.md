@@ -258,6 +258,43 @@ change; the kit never grows a behaviour no case pins [P — WP-R §5.3].
   fixture, test and doc cites them.
 * The plugin pairing (§7.2) is guarded by one meta-test.
 
+## 11. Kit status, per work-package lens (for A.13/A.16 planning)
+
+Statuses describe **this kit** (our code, not the server), so every row
+is [I]-level in the sense of §Evidence tags — the rules honoured carry
+their own tags in §2; what this table adds is *what is exercised today*,
+named by the test files under `tests/testing/` (172 kit tests at writing
+time). It is a snapshot: a change to any listed file should tick the row
+in the same PR [P].
+
+| Kit area | Exercised today by | Status |
+|---|---|---|
+| Auth flow (key exchange, token machine, `refreshjwt`, `killtoken`) | `test_auth_flow.py` | exercised at kit level |
+| Secured commands (one challenge releases one entry, refusals) | `test_secured_commands.py` | exercised at kit level |
+| State, echo, zero-trap replies, pushes | `test_state_and_echo.py` | exercised at kit level |
+| Status/initial tables, text vs value tables | `test_status_updates.py` | exercised at kit level |
+| HTTP endpoints incl. GET-only and 404 HTML shape | `test_endpoints_http.py` | exercised at kit level |
+| Fault injection (every `Fault` member walked, §4) | `test_faults.py` | exercised at kit level |
+| Corpus replay and `{hash}` wildcard (§6) | `test_corpus_replay.py` | exercised at kit level |
+| Determinism under a seed (§1.4) | `test_determinism.py` | exercised at kit level |
+| Plugin registration and import purity (§7, N1) | `test_plugin.py` | exercised at kit level |
+| Redaction / no secrets in frames (§1.6) | `test_secrets.py` | exercised at kit level |
+| Lifecycle and cleanup (own device per test, no task leaks) | `test_cleanup.py` | exercised at kit level |
+| Framing/encoding helpers as the fake sees them | `test_encoding.py` | exercised at kit level |
+
+Two gaps A.13 must design around, stated as of this branch:
+
+1. **Gen-1 token acquisition (`gettoken`) is not served by the fake** —
+   the pre-JWT path was never in use for the reference installation
+   (auth §4.9) and no kit test drives it. A.13's gen-1 token-flow tests
+   need the fake to serve it first; until then gen-1 token behaviour is
+   untestable here and stays behind auth §4.9's tags.
+2. **No client-side conformance scenarios exist yet** —
+   `src/aioloxone/transport/` is a placeholder package, so every §4
+   fault has its *trigger* but no supervisor scenario consuming it.
+   Those scenarios are R.3's supervisor deliverable with A.16 as the
+   acceptance suite; A.13 must not gate on them.
+
 ## Improvements (this layer, WP-R §5)
 
 * **Harness shipped, not copied** (§8): the integration gets protocol
