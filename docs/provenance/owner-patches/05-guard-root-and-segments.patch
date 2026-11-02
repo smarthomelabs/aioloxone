@@ -1,0 +1,767 @@
+From: WP-F.2 (clean-room enforcement that holds)
+Subject: [PATCH 05] guard: judge paths in their own worktree, commands segment by segment
+
+    git apply docs/provenance/owner-patches/05-guard-root-and-segments.patch
+
+Finding L-2. Every path rule was evaluated against `$CLAUDE_PROJECT_DIR`, so a
+session whose root was a parent of the lane worktree saw
+`.wt/<lane>/scripts/guard/guard_bash.sh` and called it an ordinary file, while a
+session started in `.wt/main` called every edit in the lane "outside the
+repository". And guard_bash.sh matched one regex against the whole command line,
+so a reader behind `&&`, a `cd <ref> && cat …` or a path behind `$( )` was never
+looked at (finding L-3).
+
+  * _policy.py is new and holds the path arithmetic: a target is judged relative
+    to its own checkout (`git -C <dir> rev-parse --show-toplevel`) and belongs to
+    the session when the two checkouts share a git common directory, so a lane
+    worktree, the shared checkout and `.wt/main` all enforce the same rules while
+    a checkout of a *different* repository is still refused.
+  * `_lib.sh` gained `guard_policy`, `GUARD_CWD` and `GUARD_TOOL`; the rules moved
+    out of the two adapters, so both repositories keep one copy of them.
+  * `guard_bash.sh` hands the command to the module, which splits it on `;`,
+    `&&`, `||`, `|`, newlines, `$( )` and backticks, tracks `cd` inside the
+    command and resolves every path token. Git's global options (`-C`,
+    `--git-dir`, `--work-tree`, `-c`, `--no-pager`) are consumed before the
+    subcommand is matched, and `legacy` matches as a path component.
+  * The clean-room block denies the reference implementation whatever the verb is
+    (the old three regexes denied a fixed list of readers only), and it blanks the
+    allow-listed clean inputs out first: a cached Loxone PDF in a folder named for
+    the old project is a clean input, not a reference read (WP-R section 3).
+
+Applies unchanged to both repositories: the guard scripts stay byte-identical
+there (F-QUEUE owner step 1). Cases:
+`docs/provenance/owner-patches/guard-clean-room-cases.sh` — run it against the
+guards as they are today first; every new must-deny row fails there, which is the
+non-vacuity proof that the patch closes a real gap.
+
+`diff -U1` on purpose: the trailing-whitespace hook strips the leading space of a
+blank context line, which truncates a wider hunk.
+
+diff --git a/scripts/guard/_lib.sh b/scripts/guard/_lib.sh
+index 69bd568..5d9d19e 100644
+--- a/scripts/guard/_lib.sh
++++ b/scripts/guard/_lib.sh
+@@ -18,2 +18,20 @@ export GUARD_ROOT
+ 
++# Where the shell of the hook runs: the policy module resolves a relative path
++# against this, the way the shell would.
++GUARD_CWD="$PWD"
++export GUARD_CWD
++
++# The shared policy module (WP-F.2). Path arithmetic, the protected-path list and
++# the clean-room rules live there and nowhere else, so every adapter enforces the
++# same thing and the two repositories keep these scripts byte-identical.
++GUARD_POLICY="$(dirname "$0")/_policy.py"
++export GUARD_POLICY
++
++# guard_policy <path|clean-room|writes> — run the module; it answers with the deny
++# JSON and exits 2 itself, and anything else lets the tool call through.
++guard_policy() {
++    GUARD_TOOL="$(guard_field tool)" python3 "$GUARD_POLICY" "$1"
++    exit $?
++}
++
+ # guard_field tool|command|path|content|old|stop_active
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+new file mode 100755
+--- /dev/null
++++ b/scripts/guard/_policy.py
+@@ -0,0 +1,570 @@
++#!/usr/bin/env python3
++"""Path and command policy shared by the agent guards (WP-F.2).
++
++The per-tool adapters in this directory stay thin: they read the tool payload,
++call one mode here and let it answer. All path arithmetic lives in one place, so
++the library and the integration repository keep the same rules byte-for-byte
++(F-QUEUE owner step 1) and so the rules survive a nested worktree.
++
++Modes
++
++* ``path``       one file path from an edit (or read) tool call
++* ``clean-room`` a shell command, the rules that only apply when ``CLEAN_ROOM=1``
++
++Each mode exits 0 to allow and 2 to deny, with the hook's deny JSON on stdout and
++the same reason on stderr — the shape ``_lib.sh``'s ``guard_deny`` uses.
++
++Two rules of construction:
++
++* Every target path is judged relative to *its own* git worktree
++  (``git -C <dir> rev-parse --show-toplevel``), never relative to whatever root
++  the tool host happened to export. A guard started in a parent directory, in
++  ``.wt/main`` or in a sibling lane worktree then applies the same rules as one
++  started in the checkout itself (finding L-2).
++* A command is split into segments (``;``, ``&&``, ``||``, ``|``, newlines,
++  ``$( )`` and backticks) and every segment is checked on its own, with ``cd``
++  tracked inside the command so a relative path is resolved where the shell
++  resolves it (finding L-3).
++
++The guards are a convenience layer: prek, CI, branch protection, CODEOWNERS and
++the DCO check stay the binding gates.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import re
++import shlex
++import subprocess
++import sys
++from pathlib import Path
++from typing import NoReturn
++
++DENY_JSON = '{"permissionDecision": "deny", "permissionDecisionReason": %s}\n'
++
++
++def deny(reason: str) -> NoReturn:
++    """Deny the tool call: reason as hook JSON on stdout, on stderr, exit 2."""
++    sys.stdout.write(DENY_JSON % json.dumps(reason))
++    sys.stderr.write(f"BLOCKED by {os.environ.get('GUARD_NAME') or '_policy.py'}: {reason}\n")
++    raise SystemExit(2)
++
++
++# --------------------------------------------------------------------------
++# the tool payload
++# --------------------------------------------------------------------------
++
++
++def _payload() -> dict[str, object]:
++    """Parse the JSON the tool host sent (``_lib.sh`` exported it), tolerating junk."""
++    try:
++        data = json.loads(os.environ.get("GUARD_PAYLOAD") or "{}")
++    except ValueError:
++        return {}
++    return data if isinstance(data, dict) else {}
++
++
++def _args(payload: dict[str, object]) -> dict[str, object]:
++    """Read the tool's arguments from whichever envelope the host used (Claude, Copilot, OpenCode)."""
++    for key in ("tool_input", "toolArgs", "args"):
++        raw = payload.get(key)
++        if isinstance(raw, str):
++            try:
++                raw = json.loads(raw)
++            except ValueError:
++                raw = None
++        if isinstance(raw, dict):
++            return {str(key): value for key, value in raw.items()}
++    return {}
++
++
++def _first(args: dict[str, object], *keys: str) -> str:
++    """Return the first of ``keys`` that carries a non-empty string."""
++    for key in keys:
++        value = args.get(key)
++        if isinstance(value, str) and value:
++            return value
++    return ""
++
++
++# --------------------------------------------------------------------------
++# git arithmetic: which checkout owns a path, and which repository owns that
++# --------------------------------------------------------------------------
++
++
++def _git(cwd: Path | None, *args: str) -> str | None:
++    """Run git and return stripped stdout, or None when it fails for any reason."""
++    argv = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
++    try:
++        done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=15)  # noqa: S603
++    except (OSError, subprocess.SubprocessError):
++        return None
++    if done.returncode != 0:
++        return None
++    return done.stdout.strip()
++
++
++def _probe(target: Path, *args: str) -> Path | None:
++    """Ask git about the directory ``target`` lives in, walking up until an ancestor answers."""
++    probe = target if target.is_dir() else target.parent
++    for candidate in (probe, *probe.parents):
++        if not candidate.is_dir():
++            continue
++        out = _git(candidate, *args)
++        if out:
++            return Path(out).resolve()
++        if not candidate.name:  # reached the filesystem root without finding a repository
++            break
++    return None
++
++
++def worktree_root(target: Path) -> Path | None:
++    """Return the root of the checkout that contains ``target`` (a linked worktree counts)."""
++    return _probe(target, "rev-parse", "--show-toplevel")
++
++
++def common_dir(target: Path) -> Path | None:
++    """Return the shared ``.git`` directory of ``target``'s repository: equal in every worktree."""
++    return _probe(target, "rev-parse", "--path-format=absolute", "--git-common-dir")
++
++
++def session_root() -> Path:
++    """Return the directory the tool host started this session in (a hint, never a rule's root)."""
++    return Path(os.environ.get("GUARD_ROOT") or Path.cwd()).resolve()
++
++
++def session_cwd() -> Path:
++    """Return the directory the hook itself ran in — what a relative path resolves against."""
++    return Path(os.environ.get("GUARD_CWD") or Path.cwd()).resolve()
++
++
++def same_repository(target: Path, root: Path) -> bool:
++    """Return True when ``target`` and ``root`` are checkouts of one repository, any worktree of it."""
++    mine, theirs = common_dir(target), common_dir(root)
++    return mine is not None and theirs is not None and mine == theirs
++
++
++def under(path: Path, root: Path) -> bool:
++    """Return True when ``path`` is ``root`` or lives inside it."""
++    try:
++        path.relative_to(root)
++    except ValueError:
++        return False
++    return True
++
++
++# --------------------------------------------------------------------------
++# paths inside a shell command
++# --------------------------------------------------------------------------
++
++
++def expand(raw: str, cwd: Path) -> Path:
++    """Resolve one path token the way the shell would: ``~``, ``$HOME``, then the current directory."""
++    text = raw.strip()
++    home = os.environ.get("HOME", "")
++    if home:
++        text = re.sub(r"\$\{HOME\}", home, text).replace("$HOME", home)
++    path = Path(text).expanduser()
++    if not path.is_absolute():
++        path = cwd / path
++    return path.resolve()
++
++
++def _command_substitution(command: str, index: int) -> tuple[str, int]:
++    """Return the inside of the backtick or ``$( )`` group at ``index`` and where the outer text resumes."""
++    if command.startswith("$(", index):
++        stop = _matching_paren(command, index + 1)
++        return command[index + 2 : stop], min(stop + 1, len(command))
++    end = command.find("`", index + 1)
++    if end < 0:
++        return command[index + 1 :], len(command)
++    return command[index + 1 : end], end + 1
++
++
++def _matching_paren(text: str, start: int) -> int:
++    """Return the index of the ``)`` closing the ``(`` at ``start``, ignoring quoted parentheses."""
++    depth = 0
++    quote = ""
++    for index in range(start, len(text)):
++        char = text[index]
++        if quote:
++            if char == quote:
++                quote = ""
++        elif char in "'\"":
++            quote = char
++        elif char == "(":
++            depth += 1
++        elif char == ")":
++            depth -= 1
++            if depth == 0:
++                return index
++    return len(text)
++
++
++def structural(command: str) -> list[bool]:
++    """Mark which characters of a command are shell structure rather than quoted data."""
++    marks = [True] * len(command)
++    quote = ""
++    index = 0
++    size = len(command)
++    while index < size:
++        char = command[index]
++        if quote:
++            marks[index] = False
++            if char == "\\" and quote != "'" and index + 1 < size:
++                marks[index + 1] = False
++                index += 2
++                continue
++            if char == quote:
++                quote = ""
++            index += 1
++            continue
++        marks[index] = char not in "'\""
++        if char in "'\"":
++            quote = char
++        index += 1
++    return marks
++
++
++def split_segments(command: str) -> list[str]:
++    """Split a command line into the segments a guard must judge one at a time.
++
++    Splits on ``;``, ``&&``, ``||``, ``|`` and newlines, and judges the inside of
++    ``$( )`` and backticks as its own segments while the outer text carries on.
++    A separator inside quotes is data, not a separator (finding L-3: the old
++    guard judged the whole command line as one rule match, so a reader hiding
++    behind ``&&`` or a command substitution was never looked at).
++    """
++    segments: list[str] = []
++    buf: list[str] = []
++    marks = structural(command)
++
++    def flush() -> None:
++        text = "".join(buf).strip()
++        buf.clear()
++        if text:
++            segments.append(text)
++
++    index = 0
++    while index < len(command):
++        char = command[index]
++        if not marks[index]:
++            buf.append(char)
++            index += 1
++            continue
++        if char == "`" or command.startswith("$(", index):
++            inner, index = _command_substitution(command, index)
++            flush()
++            segments.extend(split_segments(inner))
++            continue
++        if char in ";|&\n":
++            if char in "&|" and command[index : index + 2] == char * 2:
++                index += 1
++            flush()
++            index += 1
++            continue
++        buf.append(char)
++        index += 1
++    flush()
++    return segments
++
++
++def tokens(segment: str) -> list[str]:
++    """Shell-split one segment, falling back to a whitespace split when quoting is unbalanced."""
++    try:
++        return [token for token in shlex.split(segment, posix=True) if token]
++    except ValueError:
++        return [token for token in re.split(r"\s+", segment.strip()) if token]
++
++
++GIT_GLOBAL_VALUE = ("--git-dir", "--work-tree", "--namespace", "--super-prefix", "-C")
++GIT_GLOBAL_FLAGS = ("--no-pager", "-p", "--paginate", "--bare", "--exec-path", "-P")
++
++
++def _git_globals(words: list[str], index: int, directory: Path) -> tuple[int, Path, str]:
++    """Skip git's global options; return where the subcommand starts, its directory and its name."""
++    while index < len(words):
++        word = words[index]
++        valued = next((flag for flag in GIT_GLOBAL_VALUE if word == flag or word.startswith(f"{flag}=")), "")
++        if valued:
++            if "=" in word:
++                value = word.partition("=")[2]
++                index += 1
++            elif index + 1 < len(words):
++                value = words[index + 1]
++                index += 2
++            else:
++                break
++            if valued == "-C":
++                directory = expand(value, directory)
++            continue
++        if word == "-c" or word.startswith("--config-env"):
++            index += 2 if word == "-c" else 1
++            continue
++        if word in GIT_GLOBAL_FLAGS:
++            index += 1
++            continue
++        return index, directory, word
++    return index, directory, ""
++
++
++def git_command(segment: str) -> tuple[Path, str, list[str]] | None:
++    """Return ``(repository directory, subcommand, arguments)`` for a segment that runs git.
++
++    Git's global options are consumed first — ``-C``, ``--git-dir``,
++    ``--work-tree``, ``-c`` and ``--no-pager`` — so the subcommand the policy
++    matches on is the real one (finding L-3: ``git -C <ref> show`` used to read
++    as an unknown command). The directory ``-C`` names becomes the segment's
++    working directory, which is where a relative path in that segment resolves.
++    """
++    words = tokens(segment)
++    index = 0
++    while index < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[index]):
++        index += 1  # a leading VAR=value prefix
++    while index < len(words) and words[index] in {"command", "env"}:
++        index += 1
++    if index >= len(words) or (words[index] != "git" and Path(words[index]).name != "git"):
++        return None
++    index, directory, subcommand = _git_globals(words, index + 1, session_cwd())
++    if not subcommand:
++        return None
++    return directory, subcommand, words[index + 1 :]
++
++
++def advance_cwd(segment: str, cwd: Path) -> Path:
++    """Return the directory the shell is in after this segment, so ``cd`` inside a command is tracked.
++
++    ``cd <ref> && cat file`` reads ``file`` from the reference checkout, and the
++    guard has to resolve the second segment the way the shell would (finding L-3).
++    """
++    words = tokens(segment)
++    if not words or words[0] != "cd":
++        return cwd
++    return expand(words[1] if len(words) > 1 else "~", cwd)
++
++
++# --------------------------------------------------------------------------
++# clean-room: the reference implementation is not readable (WP-R 3)
++# --------------------------------------------------------------------------
++
++# The three RE notes WP-R 3 excludes from the allow-list, because they cite
++# reference code locations instead of restating the behaviour.
++EXCLUDED_NOTES = ("pyloxone-gaps.md", "upstream-proposal.md", "HANDOFF.md")
++
++# Clean inputs (WP-R 3 allow-list). A path under one of these is never tainted,
++# whatever it is named: a cached Loxone PDF sitting in a folder whose name cites
++# the old project is not a reference read.
++ALLOWED_EXTERNAL = ("~/Library/Caches/pyloxone", "~/github/loxone-mac/docs/pyloxone")
++
++# The reference implementation, in every spelling a command reaches it with.
++# ``legacy`` matches as a path component, so ``rg -n def legacy`` and
++# ``legacy/x.py`` are both caught, which the old pattern (a separator before and
++# a ``/`` after) missed (finding L-3).
++TAINTED_TEXT = (
++    re.compile(r"github/(?:wt/)?[^\s&;|'\"]*pyloxone", re.IGNORECASE),
++    # `legacy` as a path component, including the git spelling `HEAD:legacy/...`.
++    re.compile(r"(^|[/\s&;|'\":])legacy(/|[\s&;|'\":]|$)", re.IGNORECASE),
++    re.compile(r"pyloxone[-_]api", re.IGNORECASE),
++    re.compile(r"pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md", re.IGNORECASE),
++    # The reference's own package layout: neither of our repositories holds a
++    # custom_components/loxone (the integration's domain is loxone_miniserver).
++    re.compile(r"custom_components/loxone(?![\w-])", re.IGNORECASE),
++)
++
++# The allow-list spelled out in a command, blanked out before TAINTED_TEXT runs.
++ALLOWED_TEXT = re.compile(
++    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone/[^\s&;|'\"]*",
++    re.IGNORECASE,
++)
++
++
++def clean_inputs(text: str) -> str:
++    """Blank out the allow-listed clean inputs so the tainted patterns cannot see them."""
++    return ALLOWED_TEXT.sub(" ", text)
++
++
++def tainted_path(path: Path) -> str | None:
++    """Return why ``path`` is a clean-room read, or None when it is clean."""
++    if path.name in EXCLUDED_NOTES:
++        return f"{path} is one of the three RE notes WP-R 3 excludes"
++    if any(under(path, expand(allowed, Path.cwd())) for allowed in ALLOWED_EXTERNAL):
++        return None
++    if any(pattern.search(clean_inputs(str(path))) for pattern in TAINTED_TEXT):
++        return f"{path} is the reference implementation or the imported history"
++    return None
++
++
++def segment_tainted(segment: str, cwd: Path) -> str | None:
++    """Return why one command segment reads the reference: its text, and every path token in it."""
++    text = clean_inputs(segment)
++    if any(pattern.search(text) for pattern in TAINTED_TEXT):
++        return "the reference implementation or the imported history is not readable"
++    for word in tokens(segment)[1:]:
++        if word.startswith("-") or word in {">", ">>", "<"}:
++            continue
++        why = tainted_path(expand(word.rpartition("=")[2] or word, cwd))
++        if why:
++            return why
++    return None
++
++
++# --------------------------------------------------------------------------
++# mode: one path from an edit or read tool call
++# --------------------------------------------------------------------------
++
++GENERATED = {
++    ".github/copilot-instructions.md": (
++        "Generated: edit AGENTS.md, then run `uv run python scripts/sync-agent-files.py`."
++    ),
++}
++AGENT_SHADOWS = ("CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.md")
++OWNER_ONLY = (
++    "LICENSE",
++    "NOTICE",
++    "AI_POLICY.md",
++    ".pre-commit-config.yaml",
++    ".gitleaks.toml",
++    "uv.lock",
++    ".claude/settings.json",
++    "opencode.json",
++    ".github/CODEOWNERS",
++)
++OWNER_ONLY_DIRS = (".github/workflows/", ".github/hooks/", "scripts/guard/", ".opencode/plugins/")
++SECRET_PATTERNS = (
++    (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", "a JWT"),
++    (r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", "a private key"),
++    (
++        r"(?i)(?:authwithtoken|getjwt|gettoken|refreshjwt|checktoken|killtoken|sps/ios|checkuservisupwd)/[0-9a-f]{40,}",
++        "a Loxone auth or visualisation hash",
++    ),
++    (
++        r"(?i)[\"'](?:lastcode|lasttag)[\"']\s*:\s*[\"'](?![\"']|<|\*|REDACTED|redacted|x+[\"'])[^\"']+[\"']",
++        "an NFC code or tag value",
++    ),
++)
++CREDENTIAL_PATTERN = (
++    r"(?i)(?:password|passwd|visu_?pass(?:word)?|token)\s*[:=]\s*[\"'][^\"'<>{}$\s]{6,}[\"']",
++    "a hard-coded credential",
++)
++
++
++def mode_path() -> None:
++    """Judge one file path from a tool call, relative to the checkout that owns it."""
++    args = _args(_payload())
++    raw = os.environ.get("GUARD_PATH") or _first(args, "file_path", "filePath", "path", "notebook_path")
++    if not raw:
++        raise SystemExit(0)
++    root = session_root()
++    target = Path(raw)
++    target = (target if target.is_absolute() else root / target).resolve()
++
++    own = worktree_root(target)
++    if own is None or not same_repository(target, root):
++        deny(f"{target} is outside the repository; agents work only inside this repository's checkouts.")
++    rel = target.relative_to(own).as_posix()
++    name = Path(rel).name
++
++    if name in AGENT_SHADOWS:
++        deny(f"{name} would shadow AGENTS.md for some tools; personal notes belong in your user-level config.")
++    if rel in GENERATED:
++        deny(GENERATED[rel])
++    if name == "CLAUDE.md":
++        deny("CLAUDE.md is exactly '@AGENTS.md'. Put rules in AGENTS.md.")
++    if os.environ.get("CLEAN_ROOM") == "1":
++        why = tainted_path(target)
++        if why:
++            deny(f"clean-room run: {why} (WP-R section 3). Read docs/spec/ instead.")
++    if name.startswith(".env") or "/.lox/" in f"/{rel}/":
++        deny("Credential files are off limits.")
++    owner_only(rel, target)
++    recorded(rel, target)
++    changelog(rel, target)
++    secrets(rel, os.environ.get("GUARD_CONTENT", ""))
++
++
++def owner_only(rel: str, target: Path) -> None:
++    """Refuse an edit to a guardrail, licence, policy or lockfile that already exists."""
++    if (rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS)) and target.exists():
++        deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply.")
++
++
++def recorded(rel: str, target: Path) -> None:
++    """Refuse an edit to a recorded capture, which is immutable evidence."""
++    if rel.startswith("tests/fixtures/recorded/") and target.exists():
++        deny("Recorded captures are immutable evidence. Add a new capture folder instead of editing this one.")
++
++
++def changelog(rel: str, target: Path) -> None:
++    """Refuse a rewrite of a released CHANGELOG section: only ``## Unreleased`` may change."""
++    if rel != "CHANGELOG.md" or not target.exists():
++        return
++    text = target.read_text(encoding="utf-8")
++    match = re.search(r"^## \[?\d", text, flags=re.MULTILINE)
++    if not match:
++        return
++    released = text[match.start() :]
++    old = os.environ.get("GUARD_OLD", "")
++    content = os.environ.get("GUARD_CONTENT", "")
++    if old and old in released and old not in text[: match.start()]:
++        deny("Released CHANGELOG sections are history. Add your entry under '## Unreleased'.")
++    if content and not old and released not in content:
++        deny("This rewrite changes released CHANGELOG sections. Only '## Unreleased' may change.")
++
++
++def secrets(rel: str, content: str) -> None:
++    """Refuse new content that looks like a secret, whatever it is labelled as.
++
++    The test tree skips the generic credential pattern only: fake passwords and
++    token values are what the auth tests are made of, and gitleaks screens them
++    anyway (AGENTS.md rule 2 still applies to a real one).
++    """
++    if not content:
++        return
++    patterns = list(SECRET_PATTERNS)
++    if not rel.startswith("tests/"):
++        patterns.append(CREDENTIAL_PATTERN)
++    for pattern, what in patterns:
++        if re.search(pattern, content):
++            deny(
++                f"The new content holds what looks like {what}. Redact it (skill untrusted-input) or use a placeholder."
++            )
++
++
++# --------------------------------------------------------------------------
++# mode: a shell command under CLEAN_ROOM=1
++# --------------------------------------------------------------------------
++
++
++def mode_clean_room() -> None:
++    """Deny a shell command that reaches the reference implementation, segment by segment."""
++    command = os.environ.get("GUARD_COMMAND", "")
++    if not command:
++        raise SystemExit(0)
++    cwd = session_cwd()
++    for segment in split_segments(command):
++        why = segment_tainted(segment, cwd)
++        if why:
++            deny(
++                f"Clean-room run: {why} (WP-R section 3). "
++                "Read docs/spec/ instead; report BLOCKED if the spec is missing."
++            )
++        cwd = advance_cwd(segment, cwd)
++    raise SystemExit(0)
++
++
++MODES = {"path": mode_path, "clean-room": mode_clean_room}
++
++
++def main(argv: list[str]) -> int:
++    """Run one mode; the mode itself allows (exit 0) or denies (exit 2)."""
++    runner = MODES.get(argv[1] if len(argv) > 1 else "")
++    if runner is None:
++        sys.stderr.write("_policy.py: unknown mode, allowing\n")
++        return 0
++    runner()
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv))
+diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
+index c3bbf91..ff80978 100755
+--- a/scripts/guard/guard_bash.sh
++++ b/scripts/guard/guard_bash.sh
+@@ -88,18 +88,11 @@ fi
+ 
+-# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
+-# with CLEAN_ROOM=1 so the reference implementation is not readable from
+-# the shell; R.2 spec runs leave it unset. Paths that do not exist simply never
+-# match, so the same block is right in both repositories. It sits last, before
+-# the exit, so every rule above it still wins.
++# Clean-room block (WP-R 3, segment-aware since WP-F.2): off unless a run asks for
++# it. R.3 implementers work with CLEAN_ROOM=1 so the reference implementation is
++# not readable from the shell; R.2 spec runs leave it unset. The rules live in
++# _policy.py, which splits the command into segments (`;`, `&&`, `||`, `|`,
++# newlines, `$( )`, backticks), tracks `cd` inside it and resolves every path
++# token, so a reader after `&&` or a relative path is judged where it lands. It
++# sits last, before the exit, so every rule above it still wins.
+ if [ "${CLEAN_ROOM:-0}" = "1" ]; then
+-    TAINTED='(~/github/PyLoxone|\$HOME/github/PyLoxone|/Users/[^/[:space:]]+/github/PyLoxone|~/github/wt/[^ &;|]*PyLoxone|[[:space:]:;"]legacy/|pyloxone_api|pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md)'
+-    if printf '%s' "$cmd" | grep -Eiq "^[^|;&]*(grep|rg|ag|cat|head|tail|less|more|bat|sed|awk|open|code)[^|;&]*${TAINTED}"; then
+-        guard_deny "Clean-room run: the reference implementation is not readable (WP-R section 3). Read docs/spec/ instead; if the spec is missing, report BLOCKED."
+-    fi
+-    if printf '%s' "$cmd" | grep -Eiq "(git[[:space:]]+(show|log[[:space:]]+-p|blame|grep|cat-file)[^|;&]*${TAINTED})|git[[:space:]]+show[[:space:]]+[0-9a-f]{7,40}"; then
+-        guard_deny "Clean-room run: no git history view of the reference or of the imported history (WP-R section 3)."
+-    fi
+-    if printf '%s' "$cmd" | grep -Eiq "(ls-tree[[:space:]]+-[a-z]*r|find[[:space:]]+[^|;&]*-name|(uv|python)[^|;&]*(pip|import)[[:space:]]+[^|;&]*pyloxone)"; then
+-        guard_deny "Clean-room run: no listing of the reference tree and no import of an installed pyloxone package (WP-R section 3)."
+-    fi
++    GUARD_COMMAND="$cmd" guard_policy clean-room
+ fi
+diff --git a/scripts/guard/guard_paths.sh b/scripts/guard/guard_paths.sh
+index 0652862..ed9fe5a 100755
+--- a/scripts/guard/guard_paths.sh
++++ b/scripts/guard/guard_paths.sh
+@@ -4,2 +4,7 @@
+ # protected or generated files and content that looks like a secret.
++#
++# The rules live in _policy.py (WP-F.2). This adapter only reads the payload: each
++# target path is judged relative to its own git worktree, so a session started in
++# a parent directory or in a sibling lane worktree enforces the same rules as one
++# started in the checkout itself (finding L-2).
+ set -uo pipefail
+@@ -11,83 +16,2 @@ path="$(guard_field path)"
+ 
+-GUARD_PATH="$path" GUARD_CONTENT="$(guard_field content)" GUARD_OLD="$(guard_field old)" python3 - <<'PY'
+-import json
+-import os
+-import re
+-import sys
+-from pathlib import Path
+-
+-root = Path(os.environ["GUARD_ROOT"]).resolve()
+-raw = Path(os.environ["GUARD_PATH"])
+-target = (raw if raw.is_absolute() else root / raw).resolve()
+-content = os.environ.get("GUARD_CONTENT", "")
+-old = os.environ.get("GUARD_OLD", "")
+-
+-
+-def deny(reason: str) -> None:
+-    print(json.dumps({"permissionDecision": "deny", "permissionDecisionReason": reason}))
+-    print(f"BLOCKED by guard_paths.sh: {reason}", file=sys.stderr)
+-    sys.exit(2)
+-
+-
+-try:
+-    rel = target.relative_to(root).as_posix()
+-except ValueError:
+-    deny(f"{target} is outside the repository; agents edit only this checkout.")
+-
+-name = target.name
+-if name.startswith(".env") or "/.lox/" in f"/{rel}/":
+-    deny("Credential files are off limits.")
+-
+-GENERATED = {
+-    ".github/copilot-instructions.md": "Generated: edit AGENTS.md, then run `uv run python scripts/sync-agent-files.py`.",
+-}
+-if rel in GENERATED:
+-    deny(GENERATED[rel])
+-if name == "CLAUDE.md":
+-    deny("CLAUDE.md is exactly '@AGENTS.md'. Put rules in AGENTS.md.")
+-if name in {"CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.md"}:
+-    deny(f"{name} would shadow AGENTS.md for some tools; personal notes belong in your user-level config.")
+-
+-OWNER_ONLY = ("LICENSE", "NOTICE", "AI_POLICY.md", ".pre-commit-config.yaml", ".gitleaks.toml", "uv.lock",
+-              ".claude/settings.json", "opencode.json", ".github/CODEOWNERS")
+-OWNER_ONLY_DIRS = (".github/workflows/", ".github/hooks/", "scripts/guard/", ".opencode/plugins/")
+-if (rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS)) and target.exists():
+-    # Creating one of these for the first time (repository bootstrap) is allowed; changing it is not.
+-    deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply instead.")
+-
+-if rel.startswith("tests/fixtures/recorded/") and target.exists():
+-    deny("Recorded captures are immutable evidence. Add a new capture folder instead of editing this one.")
+-
+-if rel == "CHANGELOG.md" and target.exists():
+-    text = target.read_text(encoding="utf-8")
+-    match = re.search(r"^## \[?\d", text, flags=re.MULTILINE)
+-    if match:
+-        released = text[match.start():]
+-        if old and old in released and old not in text[: match.start()]:
+-            deny("Released CHANGELOG sections are history. Add your entry under '## Unreleased'.")
+-        if content and not old and released not in content:
+-            deny("This rewrite changes released CHANGELOG sections. Only '## Unreleased' may change.")
+-
+-SECRET_PATTERNS = [
+-    (r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", "a JWT"),
+-    (r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----", "a private key"),
+-    (r"(?i)(?:authwithtoken|getjwt|gettoken|refreshjwt|checktoken|killtoken|sps/ios|checkuservisupwd)/[0-9a-f]{40,}",
+-     "a Loxone auth or visualisation hash"),
+-    (r"(?i)[\"'](?:lastcode|lasttag)[\"']\s*:\s*[\"'](?![\"']|<|\*|REDACTED|redacted|x+[\"'])[^\"']+[\"']",
+-     "an NFC code or tag value"),
+-]
+-if not rel.startswith("tests/"):
+-    SECRET_PATTERNS.append(
+-        (r"(?i)(?:password|passwd|visu_?pass(?:word)?|token)\s*[:=]\s*[\"'][^\"'<>{}$\s]{6,}[\"']", "a hard-coded credential"))
+-for pattern, what in SECRET_PATTERNS:
+-    if re.search(pattern, content):
+-        deny(f"The new content contains what looks like {what}. Redact it (skill untrusted-input) or use a placeholder.")
+-# Clean-room block (WP-R 3), same switch as guard_bash.sh: an R.3 implementer
+-# neither edits nor reads the reference implementation or the imported history.
+-if os.environ.get("CLEAN_ROOM") == "1":
+-    CLEAN_ROOM_DENIED = ("legacy/", "pyloxone_api", "PyLoxone", "pyloxone-gaps.md", "upstream-proposal.md", "HANDOFF.md")
+-    if any(part in rel for part in CLEAN_ROOM_DENIED):
+-        deny(f"clean-room run: {rel} is the reference implementation or the imported history (WP-R section 3).")
+-
+-sys.exit(0)
+-PY
++GUARD_PATH="$path" GUARD_CONTENT="$(guard_field content)" GUARD_OLD="$(guard_field old)" guard_policy path
