@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "tables",
-  "note": "Table bodies assembled with Python stdlib struct.pack from the record layouts in docs/spec/protocol.md section 5 (Communicating with the Miniserver v16.0 p. 20-23); uuid printable form follows the document's own format string p. 23. Given {\"table\": \"value\"|\"text\"|\"daytimer\"|\"weather\", \"body_hex\": \"<lowercase hex>\"}; expect {\"entries\": [...], \"diagnostics\": [...]}. Entry fields, language-neutral: value -> {uuid, value}; text -> {uuid, icon_uuid, text}; daytimer -> {uuid, default_value, entries:[{mode, from_minutes, to_minutes, need_activate, value}]}; weather -> {uuid, last_update_seconds_2009_utc, entries:[{timestamp_raw, weather_type, wind_direction, solar_radiation, relative_humidity, temperature, perceived_temperature, dew_point, precipitation, wind_speed, barometric_pressure}]}. weather entries keep timestamp_raw raw: its epoch is unverified (LC-A.3-3), conversion is the named helper's job. Truncation never raises: complete records before the break are emitted plus one \"truncated-table:<table>\" diagnostic (protocol.md 5.6).",
+  "note": "Table bodies assembled with Python stdlib struct.pack from the record layouts in docs/spec/protocol.md section 5 (Communicating with the Miniserver v16.0 p. 20-23); uuid printable form follows the document's own format string p. 23. Given {\"table\": \"value\"|\"text\"|\"daytimer\"|\"weather\", \"body_hex\": \"<lowercase hex>\"}; expect {\"entries\": [...], \"diagnostics\": [...]}. Entry fields, language-neutral: value -> {uuid, value}; text -> {uuid, icon_uuid, text}; daytimer -> {uuid, default_value, entries:[{mode, from_minutes, to_minutes, need_activate, value}]}; weather -> {uuid, last_update_seconds_2009_utc, entries:[{timestamp_raw, weather_type, wind_direction, solar_radiation, relative_humidity, temperature, perceived_temperature, dew_point, precipitation, wind_speed, barometric_pressure}]}. weather entries keep timestamp_raw raw: its epoch is unverified (LC-A.3-3), conversion is the named helper's job. Truncation never raises: complete records before the break are emitted plus one \"truncated-table:<table>\" diagnostic (protocol.md 5.6). A NEGATIVE count (nrEntries is signed int32) is handled the same way, never as a record size: earlier complete records kept, one truncation diagnostic, decode of that body stops (protocol.md 5.6). A text record whose TEXT bytes are all present but whose body ends inside the final pad is KEPT, plus a \"text-pad-short\" diagnostic (protocol.md 5.2).",
   "cases": [
     {
       "id": "value-two-records-wire-order",
@@ -148,6 +148,40 @@
             "entries": []
           }
         ]
+      }
+    },
+    {
+      "id": "daytimer-negative-count",
+      "source": "[D Communicating v16.0 p. 22] nrEntries is a signed int32; count = -1 is not a record size; handling is protocol.md 5.6. First record (default 0.5, 1 entry mode 1 480->1320 need 1 value 1.0) is complete and kept; second record has count -1. Assembled with struct.pack (command in WP-F.6 report)",
+      "given": { "table": "daytimer", "body_hex": "00000000002000002000000000000000000000000000e03f0100000001000000e00100002805000001000000000000000000f03fefcdab890123456789abcdef012345670000000000000000ffffffff" },
+      "expect": {
+        "entries": [
+          {
+            "uuid": "00000000-2000-0000-2000000000000000",
+            "default_value": 0.5,
+            "entries": [
+              { "mode": 1, "from_minutes": 480, "to_minutes": 1320, "need_activate": 1, "value": 1.0 }
+            ]
+          }
+        ],
+        "diagnostics": [ "truncated-table:daytimer" ]
+      }
+    },
+    {
+      "id": "weather-negative-count",
+      "source": "[D Communicating v16.0 p. 22-23] nrEntries is a signed int32; count = -1; handling is protocol.md 5.6. This record is the first in the body, so no complete record precedes it. Assembled with struct.pack (command in WP-F.6 report)",
+      "given": { "table": "weather", "body_hex": "010000000200030004000500060007000046c323ffffffff" },
+      "expect": { "entries": [], "diagnostics": [ "truncated-table:weather" ] }
+    },
+    {
+      "id": "text-pad-short-keeps-record",
+      "source": "[X lxcommunicator modules/BinaryEvent.js readTextEvents keeps text already read when the buffer ends mid-pad + P protocol.md 5.2] textLength 5, the 5 text bytes 'hello' are all present, only 1 of the 3 pad bytes is in the body (42 of 44 record bytes): the record is KEPT plus a text-pad-short diagnostic. Assembled with struct.pack (command in WP-F.6 report)",
+      "given": { "table": "text", "body_hex": "443322116655887799aabbccddee0011efcdab890123456789abcdef012345670500000068656c6c6f00" },
+      "expect": {
+        "entries": [
+          { "uuid": "11223344-5566-7788-99aabbccddee0011", "icon_uuid": "89abcdef-2301-6745-89abcdef01234567", "text": "hello" }
+        ],
+        "diagnostics": [ "text-pad-short" ]
       }
     }
   ]
