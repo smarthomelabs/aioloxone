@@ -200,3 +200,35 @@ provides the enforcement.
 State seen at stop: `main` = `6b72744` (R.1+R.2 merged, RUN-R.3 dispatched-ready,
 owner gate half-open, seven owner items in the previous final state). Night log
 above untouched.
+
+## Final state — 2026-11-02 close (orchestrator, R.2d)
+
+| Time | Pkg | Action | Result |
+|---|---|---|---|
+| ~12:20 | R.2d | re-run reported: two commits `009edc7` + `1393ac3` (delta = exactly the six expected files); both `Result: open` lines byte-conformant (59→61, pure additions), report rewritten to shipped truth (63 cases, real keys/group table, real section ids, 90 s non-strict watchdog, `/J19062:80` claim deleted), **A.13 route (a)**: `testing.md` §11 kit-status table added from the real `tests/testing/` files + two honest gaps (gen-1 `gettoken` unserved; no client-side conformance scenarios), secured-queue prose conformed to `≥` (transport.md §5.3 + one clause in merged auth.md), tracker ids aligned; twelve-file grep zero; battery green. Orchestrator spot-check: delta files exact, 61 Result lines, vectors untouched, no trailers | REVIEW-R.2d second pass dispatched |
+| ~13:30 | R.2d | REVIEW-R.2d second pass: **MERGED** — `41528d3`, report `bac54df`; findings 1–6 all verified fixed mechanically (63-case recount exact, route-(a) table rows checked against the real `tests/testing/` files, both gaps true, `secured-002` consistent with conformed prose); predicted LIVE-CHECKS conflict did not materialise (branch base already carried a/c/b entries); post-merge main: 61 Result lines, 14 `LC-R.*` headers all above `## Settled`, zero deleted main-side lines, 1774 tests, citations clean | merged |
+
+**Merged phase:** R.2d — merge `41528d3`, second-pass review `bac54df`
+(run commits `1916959`/`0891fdd`, fixes `009edc7`/`1393ac3`, review file
+`51fcbc8`). First pass NOT MERGED (two missing live-check `Result:` lines +
+report-vs-artifact misstatements), fixed in one re-run, passed the second
+pass. Nothing else ended NOT MERGED. Runner worktree `.wt/R.2d` removed;
+shared checkout untouched at `b3796a2`; `main` = `bac54df`, clean; nothing
+pushed — the owner pushes.
+
+**Spec suite is now complete for R.3:** `docs/spec/` carries protocol, auth,
+structure, transport, testing + 13 controls specs and 18 vector files; all
+twelve implementer prompts (A.6/A.7/A.13–A.16 + RUNs) are reference-free;
+CG-1/CG-3/CG-4 rulings are embedded as behaviour; CG-6 holds suite-wide.
+Open items carried forward unchanged from the R.2 final state (tag-vocabulary
+fold, Meter `legacy` word, merged-docs drift list, N7 pin, `lxcommunicator`
+licence call, `__pycache__` untracking) plus two new non-blocking notes:
+`WP-A.7:154` backoff row wrapped across two lines (renders as a split table
+row — join next touch) and `testing.md` §11's "172 kit tests" is 185 at the
+current tree. The A.13 queue-row unblock is deliberately **not** flipped: it
+is the owner's/next orchestrator's call at R.3 start, not an action from this
+session.
+
+**STOP.** Next phase is R.3 per `RUN-R.3.md` — it requires a session started
+by the owner with `CLEAN_ROOM=1`; no R.3 lane and no A-package was started
+here.
