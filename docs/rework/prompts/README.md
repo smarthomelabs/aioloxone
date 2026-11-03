@@ -38,13 +38,17 @@ done
 ```
 
 prints nothing: none of the amended prompts' run-visible text names a
-reference-checkout path. (`~/github/wt/aioloxone-*` worktree paths in the setup
-blocks are this repository's own branches, not the reference checkout.)
+reference-checkout path. (A run's own worktree is `~/github/<repo>/.wt/<WP>`,
+inside this repository — §4.1 — so a setup block never prints a path that could
+be confused with the reference checkout.)
 
-Dependencies amended by R.1: **A.6 also depends on R.2** — it needs the merged
-`docs/spec/protocol.md` and `docs/spec/auth.md` (and `docs/spec/transport.md`
-for its own layer) before an implementation run may start, because its
-"Port from" section is gone. The same holds for A.7, A.13–A.16 and A.4/A.5.
+Dependencies amended by R.1 and R.3: **A.6 depends on the R.3 lanes** —
+`protocol`, `auth`, `testing` and `contract` merged on `main` (WP-R §7.3 opens the
+A.5 owner gate only then) — as well as the merged specs it needs to read instead
+of a port map: `docs/spec/protocol.md`, `docs/spec/auth.md` and
+`docs/spec/transport.md` for its own layer. Its "Port from" section is gone, so a
+spec gap is a `BLOCKED` report, not a licence to read code. The same holds for
+A.7 and A.13–A.16; A.4 and A.5 are already merged and are rebuilt by R.3.
 
 ---
 
@@ -64,17 +68,21 @@ Dave's Audioserver, `post-1.0` = not needed for 1.0.
 | A.3 | [Sans-I/O framing, LL envelope and event tables](WP-A.3-framing-and-tables.md) | A.2 | M | – |
 | A.4 | [Crypto, command builders and the auth/token state machine](WP-A.4-crypto-and-auth.md) | A.3 | M | D6, D7 |
 | A.5 | [Fake Miniserver test kit](WP-A.5-fake-miniserver.md) | A.3, A.4 | M | – |
-| A.6 | [Transport on an injected aiohttp session, bootstrap, Remote Connect v17](WP-A.6-transport-and-bootstrap.md) | A.5 | M | HW (live check, non-blocking) |
-| A.7 | [Supervisor, close-code policy, token persistence](WP-A.7-supervisor-and-close-codes.md) | A.6 | M | – |
+| A.6 | [Transport on an injected aiohttp session, bootstrap, Remote Connect v17](WP-A.6-transport-and-bootstrap.md) | A.5, R.3 | M | HW (live check, non-blocking) |
+| A.7 | [Supervisor, close-code policy, token persistence](WP-A.7-supervisor-and-close-codes.md) | A.6, R.3 | M | – |
 | A.8 | [Typed structure model, units, locks, structure diff](WP-A.8-structure-model.md) | A.2 | M | – |
 | A.9 | [Controls: lighting, switching and inputs](WP-A.9-controls-lighting-inputs.md) | A.8 | M | – |
 | A.10 | [Controls: shading, access, security, intercom](WP-A.10-controls-shading-security.md) | A.8 | M | – |
 | A.11 | [Controls: climate, ventilation, daytimers](WP-A.11-controls-climate.md) | A.8, A.3 | M | – |
 | A.12 | [Controls: energy, audio zone, weather, system](WP-A.12-controls-energy-media-system.md) | A.8, A.3 | M (may split: AudioZoneV2 can move to a follow-up run) | – |
-| A.13 | [Statistics API (StatisticV2 and v1)](WP-A.13-statistics.md) | A.7, A.8 | M | HW (live check), post-1.0 consumer |
-| A.14 | [Audioserver module scaffold (listen-only, optional)](WP-A.14-audioserver-scaffold.md) | A.6 | S–M | HW-Dave, D15 |
-| A.15 | [CLI, recorder with anonymiser, LoxLIVE discovery](WP-A.15-cli-recorder-discovery.md) | A.7, A.8 | M | HW (owner records the house corpus) |
-| A.16 | [Conformance suite, soak tests, phase-1 acceptance](WP-A.16-conformance-and-acceptance.md) | A.7, A.9–A.12, A.15 | M | HW (phase-1 exit run) |
+| A.13 | [Statistics API (StatisticV2 and v1)](WP-A.13-statistics.md) | A.7, A.8, R.3 | M | HW (live check), post-1.0 consumer |
+| A.14 | [Audioserver module scaffold (listen-only, optional)](WP-A.14-audioserver-scaffold.md) | A.6, R.3 | S–M | HW-Dave, D15 |
+| A.15 | [CLI, recorder with anonymiser, LoxLIVE discovery](WP-A.15-cli-recorder-discovery.md) | A.7, A.8, R.3 | M | HW (owner records the house corpus) |
+| A.16 | [Conformance suite, soak tests, phase-1 acceptance](WP-A.16-conformance-and-acceptance.md) | A.7, A.9–A.12, A.15, R.3 | M | HW (phase-1 exit run) |
+
+`R.3` is the owner-held clean-room rebuild (`../queue/RUN-R.3.md`, WP-R §4 and
+§7.3): the four lanes `protocol`, `auth`, `testing` and `contract` merged on
+`main`. It is not a package in this index and no orchestrator dispatches it.
 
 ### B — `ha-loxone-miniserver` (integration)
 
@@ -141,7 +149,9 @@ flowchart LR
   A2 --> A3[A.3 framing]
   A3 --> A4[A.4 crypto+auth]
   A3 & A4 --> A5[A.5 fake MS]
-  A5 --> A6[A.6 transport] --> A7[A.7 supervisor]
+  R3[R.3 lanes protocol/auth/testing/contract] --> A6[A.6 transport]
+  A5 --> A6
+  A6 --> A7[A.7 supervisor]
   A2 --> A8[A.8 structure]
   A8 --> A9[A.9 lighting] & A10[A.10 shading/security] & A11[A.11 climate] & A12[A.12 energy/media/system]
   A7 & A8 --> A13[A.13 statistics] & A15[A.15 CLI/recorder]
@@ -189,7 +199,7 @@ files. The shared files and the rule for each:
 | `quality_scale.yaml` (B) | A WP flips only the rules the README of B.2 assigns to it; one line per rule. |
 | `src/aioloxone/controls/__init__.py` (A) | Written by A.8 with one import per area module; A.9–A.12 only edit their own `controls/<area>.py`. |
 | `src/aioloxone/testing/` (A) | A.5 owns the server core and a handler registry; later WPs add their own module (`testing/statistics.py`, `testing/audioserver.py`) and register handlers. |
-| `src/aioloxone/__init__.py` exports (A) | Written by A.2; only A.7 and A.16 edit it. Other WPs export from their submodule. |
+| `src/aioloxone/__init__.py` exports (A) | Written by A.2. During R.3 the **`contract` lane** owns it (`RUN-R.3.md`: CG-1/2/3 change what is exported); outside R.3 only A.7 and A.16 edit it. Other WPs export from their submodule. |
 | `.github/workflows/ci.yml` (A) | A.1 owns it; A.16 adds the weekly soak job. |
 | Platform modules (B) | B.5 creates every platform module as a stub (`PARALLEL_UPDATES`, empty schema tuple). Each platform WP owns exactly its module(s) and its test file and snapshot. |
 | `translations/*.json`, `icons.json` (B) | Generated by `scripts/build_strings.py` (B.1) from per-area fragments `strings/<lang>/<area>.json` and `icons/<area>.json`. A WP edits only its fragment and re-runs the script; a conflict in the generated file is resolved by re-running it. |
@@ -239,31 +249,47 @@ stays under two days.
 
 ### 4.1 Worktree and branch
 
-One worktree per WP, cut from the default branch:
+One worktree per WP, **inside** its repository, cut from the default
+branch — one convention for every document in this rework:
 
 ```
 R=~/github/aioloxone            # or ~/github/ha-loxone-miniserver
-git -C $R fetch --all --prune
-git -C $R worktree add ~/github/wt/<repo>-<WP> -b wp/<WP>-<slug> main
-cd ~/github/wt/<repo>-<WP>
+git -C $R worktree add "$R/.wt/<WP>" -b wp/<WP>-<slug> main
+cd "$R/.wt/<WP>"                # start the agent host HERE
 ```
+
+`.wt/` is git-ignored, so several runs share one clone without stepping on
+each other. Start the host **inside** the worktree and never in the shared
+checkout: the guards judge a path in its own worktree, so a host rooted one
+directory up — or in `.wt/main` — cannot edit the lane it is supposed to be
+building (finding L-2). The shared checkout is the orchestrator's and the
+owner's, not a run's project dir, and it must sit on `main`.
 
 Branch names: `wp/A.3-framing-and-tables`, `wp/B.6-light`,
 `wp/C.3-adoption-engine`; the fork bridge uses `release/1.2.0-bridge`
 off `master`. The owner merges; agents never merge into `main`.
 
 Until `aioloxone` is on PyPI, the integration's `pyproject.toml` (B.1)
-points `[tool.uv.sources] aioloxone` at `../aioloxone` (editable). A
-B-worktree resolves it as `~/github/aioloxone`, so the library WPs a B WP
-depends on must be **merged** there first.
+points `[tool.uv.sources] aioloxone` at `../aioloxone` (editable), which a
+worktree resolves to the **shared checkout** — whatever branch happens to be
+checked out there. So a B WP that must see a library branch names the worktree
+explicitly instead of trusting that path: `scripts/link-aioloxone.sh
+<library worktree>` (B.1), or `uv run --with-editable <library worktree> …` in
+a throw-away integration worktree. Either way the shared checkout is never the
+source of a B run's library code (finding L-10).
 
 ### 4.2 Commits
 
 - Small commits with Conventional Commit subjects (`feat(transport): …`,
   `fix(light): …`, `test(parity): …`, `docs: …`).
-- Bodies cite the fork file and line the behaviour came from
-  (`fork connection.py:1016-1188`), finding ids (`API-06`, `PC-31`),
-  upstream hashes and issue numbers, and the research section (`R4 §2.8`).
+- Bodies cite **this repository's** sources: the spec section a rule comes
+  from (`docs/spec/auth.md §4.2`), the Loxone page behind it (`Structure
+  File v17 p.21`), the live-check id (`LC-A.6-1`), the contract ruling
+  (`CG-3`), a review finding id (`API-06`, `PC-31`, `L-9`), an upstream
+  hash or issue number, and the research section (`R4 §2.8`). Never another
+  project's file and line: `connection.py:1016-1188` in a commit body is
+  what the citation lint fails on, and it re-states a derivation the
+  specification exists to replace (§4.4).
 - Bodies carry the non-vacuity evidence: the command run with the defect
   reintroduced and the names of the tests that failed.
 - Commits carry no AI attribution trailers (no `Co-Authored-By`, no
@@ -318,7 +344,7 @@ carries a tag, as in R4:
 | Tag | Meaning | Where to look |
 |---|---|---|
 | **[D]** documented | Loxone *Structure File* v17 (`~/Library/Caches/pyloxone/StructureFile-v17.txt`, v16 alongside) and *Communicating with the Miniserver* v17 (URL in R4 Appendix A; download to `~/Library/Caches/pyloxone/` if missing, never commit it) |
-| **[O]** observed | Fork `docs/review/LIVE-MINISERVER-CHECKS.md` (resolved entries), `~/github/loxone-mac/docs/pyloxone/live/` (read-only), the fork's incident docs |
+| **[O]** observed | This repository's `LIVE-CHECKS.md` (settled entries keep their old number as `F#29`, §4.5) and, for behaviour observed in another project's notes, the RE notes WP-R §3 allow-lists (`~/github/loxone-mac/docs/pyloxone/`, except the three that quote old code — the spec team restates anything those hold) |
 | **[R]** reverse-engineered | `~/github/loxone-mac/docs/pyloxone/*.md` (LoxoneConfig 17.2.8.28) |
 | **[X]** other implementation | R4 §6 (lxcommunicator, ioBroker, openHAB, homebridge-loxone-proxy) |
 | **[I]** inferred | Must sit behind a named helper and have a live-check entry |
@@ -348,7 +374,15 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy                                      # strict, configured in pyproject (A.1)
 uv run python scripts/check_coverage.py          # every module > 95 % (A.1)
 uv run prek run --all-files                      # once A.1 has configured prek
+git ls-files -- <this package's paths> > .r3-targets
+uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets
 ```
+
+The last two lines are the provenance verdict (WP-R R.1, hardened by WP-F.1):
+`--blocking` scans **your files only** and exits 1 on a hit, while prek's own
+gate hook stays report-only until WP-F.5 wires the CI job — so `prek` passing is
+never the provenance result. A WP-R R.3 lane adds `--prerewrite <rev>` and
+`scripts/provenance/interface_check.py`: `queue/RUN-R.3.md` has that block.
 
 **Integration (`ha-loxone-miniserver`)**, from the worktree root:
 
@@ -360,18 +394,27 @@ uv run mypy
 uv run python scripts/build_strings.py --check   # generated translations/icons up to date (B.1)
 uv run python scripts/check_coverage.py          # every module > 95 %, config_flow/diagnostics 100 % (B.2)
 
-# Local Home Assistant venvs (HA and phcc preinstalled; aioloxone from source, nothing installed):
-L=~/github/aioloxone/src
+# Local Home Assistant venvs (HA and phcc preinstalled; aioloxone from the tree under
+# test, installed into nothing):
+L=~/github/aioloxone/.wt/<WP>/src                # the library worktree you are testing against, or
+                                                 # ~/github/aioloxone/.wt/main once it is merged:
+                                                 # never the shared checkout, whose branch is
+                                                 # somebody else's work (finding L-10)
 D=~/Library/Caches/pyloxone
 PYTHONPATH=$L:. $D/pytest-ha2026.11b -q          # HA 2026.11.0b0 (phcc 0.13.375, patched locally)
-PYTHONPATH=$L:. $D/pytest-ha2026.9 -q            # HA 2026.9.1  } below the recommended floor 2026.11:
-PYTHONPATH=$L:. /Users/alexandergeeraerts/github/PyLoxone/.venv/bin/python -m pytest -q   # HA 2026.8.1 }
-                                                 # run these two only if D2 sets the floor at or below them;
-                                                 # otherwise report "skipped: below floor"
+PYTHONPATH=$L:. $D/pytest-ha2026.9 -q            # HA 2026.9.1, below the floor 2026.11 (D2): run it
+                                                 # only if D2 sets the floor at or below it, otherwise
+                                                 # report "skipped: below floor"
 
 # hassfest and the HACS action locally, if Docker (Rancher Desktop) is running; otherwise rely on CI:
 docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest
 ```
+
+Never run an integration test from a virtualenv inside **another** project: an
+old checkout's `.venv` carries that project's `site-packages` — under the
+clean-room rules, possibly the reference implementation — and the run then
+proves nothing about the tree you are testing. Below-floor HA versions belong to
+the CI matrix, or are reported `skipped: below floor`.
 
 The CI matrix (B.1) runs: minimum HA (the floor), latest stable, beta
 (allowed to fail, scheduled weekly), plus hassfest, `hacs/action`, ruff,
