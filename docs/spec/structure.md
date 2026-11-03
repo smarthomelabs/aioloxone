@@ -162,13 +162,18 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
 - **SR-2.1 [O + I, LC-R.2b-1]** Normalise a version value to a dotted string:
   `None`/missing and empty are the empty string; a string is stripped of
   surrounding whitespace; a list/tuple of parts joins with `.` skipping
-  `None` and empty parts; any other single value renders as its text.
-  Both shapes are claimed for real files — the finished string on one
-  generation, the list of parts on another — but the current document
-  carries no firmware field at all, so the shape claim is [I, LC-R.2b-1]:
-  the survey names which generations send which shape. (Joining a *string*
-  part-by-part would interleave dots between characters — the rebuild must
-  not do that.)
+  `None` and empty parts. Any other single value: an **integer** renders as
+  plain base-10 text (no thousands separators, `-` only for negatives —
+  `7` → `"7"`), while a **boolean or any non-integer number renders the
+  empty string** [policy: platform-neutral text (WP-F.9 S-49) — a boolean is
+  never a firmware version (SR-2.2) and float text is locale- and
+  rounding-dependent, so both are treated as *not a version*, not rendered
+  per-platform]. Both shapes are claimed for real files — the finished
+  string on one generation, the list of parts on another — but the current
+  document carries no firmware field at all, so the shape claim is [I,
+  LC-R.2b-1]: the survey names which generations send which shape. (Joining
+  a *string* part-by-part would interleave dots between characters — the
+  rebuild must not do that.)
 - **SR-2.2 [I, LC-R.2b-1]** Numeric parts: split a string on `.` or take
   the list parts; every part must be pure ASCII digits, else "not
   checkable" (`None`); the result is the integer tuple, empty input is
