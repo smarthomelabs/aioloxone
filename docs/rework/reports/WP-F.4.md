@@ -163,3 +163,42 @@ docs/provenance/owner-patches/10-agents-md-map-and-clean-room.patch` → clean).
 - `docs/contract.md`'s prose mention (gap 3) and any `LIVE-CHECKS.md` rewording
   are deliberately **not** touched here — they belong to the contract lanes and
   the F-lane that owns `LIVE-CHECKS.md`.
+
+## Review round 1 (review commit `fe9eb94`, branch `review/F.4-findings`)
+
+One PROBLEM plus seven smaller items, fixed as a delta (`ee3146e`, then the
+patch reissue and this report); no earlier commit was rewritten.
+
+| # | Finding | Disposition (delta commit `ee3146e` unless noted) |
+|---|---|---|
+| 1 | **PROBLEM** — patch 10 claimed `check_coverage.py` runs in "prek and CI" (prek runs only `pytest -m "not slow" --no-cov`; CI runs the gate) and left `AGENTS.md` Commands saying `uv run pytest  # full suite with the per-module coverage gate` | patch 10 **regenerated against current main** (`c899059`): Definition-of-done line now "…`scripts/check_coverage.py` enforces it (CI runs it; `uv run pytest` only measures). The WP-R R.3 lanes hold 100 %." and a **fourth `-U1` hunk per file** rewrites the Commands comment to "`uv run pytest  # full suite (coverage measured; the 95 % gate is scripts/check_coverage.py)`" — in both `AGENTS.md` and the embedded copy in `copilot-instructions.md` (8 hunks total). `git apply --check` clean on a throw-away `git worktree add --detach $(mktemp -d) main` (removed) and on this branch; applying lands `AGENTS.md` at **9191 bytes** (< 10 240). The only "coverage gate" phrase left in the patched file is the map line describing `check_coverage.py` itself, which is true |
+| 2 | `[P]` used in six places but not defined; rule 1 said "five tags" | `loxone-protocol/SKILL.md`: table row added — "**[P]** \| policy of this library (a decision, not a hardware claim) \| `docs/contract.md`, owner decisions, `docs/spec/*` §Evidence tags" — and rule 1 now reads "one of the tags below". **No `docs/spec/` legend was touched: the tag fold ([P]/[policy]/[contract]/[S], plus [T] from WP-F.9) stays R.6's job.** Mirroring [P] into AGENTS.md rule 8 via patch 10 was considered and skipped to keep the owner patch minimal (the optional allowance in the review) |
+| 3 | `controls.md` cited a non-existent `climate.md` §IRCv2 | re-pointed to `docs/spec/controls/climate.md` §IRoomControllerV2 → Commands (where `LC-A.11-1` is cited); the §IRCv2 heading (`climate.md:38`, `activeMode` decode) is no longer referenced |
+| 4 | truncation tagged [O] though `protocol.md` §5.6 tags it [P] and declines a firmware-truncation claim; F#9 named in the report but not on the line | framing rule now tagged **[D + P]** citing `protocol.md` §3 and §5.6 (noted as a client policy, no firmware-truncation claim), and names open live check **F#9** in `LIVE-CHECKS.md` for the header→body assumption on a busy long-run stream — matching F#9's actual entry text. This also makes round-0 disposition 11–12 true as written |
+| 5 | 10.5 h incident kept as [O] although it is external history without an `LC-` id | retagged **[I — external incident history, no `LC-` id of its own; policy `docs/spec/transport.md` §7]**, consistent with the 1011 row (history + F#10). Narrative kept; no LC entry drafted (the finding allowed either, the re-tag is the honest minimum) |
+| 6 | queue row cited "§5.2–5.3"; the rules are entirely in §5.3 | cite now reads `transport.md` §5.3 only |
+| 7 | callback bullet attributed "and does not run it" to the contract, which only says "flooded the log" | clause dropped; the bullet states the rule and cites `docs/contract.md` §Callback rule only for what it says |
+| 8 | "Worked examples (settled live checks…)" overstates (example 3 is INCONCLUSIVE) | title → "Worked examples (live-check outcomes, written generically)" |
+| + | *additional, found while re-verifying:* the review example line `const.py:12` is a hit under WP-F.1's **merged** `citations.py` (F.1 removed the ambiguous-file-name exemption) although it passes the branch's pre-F.1 copy | same example restyled to a name that is not a reference file: `[NIT][PRE-EXISTING] src/aioloxone/errors.py:12` — 0 hits under both the branch copy and the merged tool |
+
+Corrected patch text (round-1 patch 10, both hunks per file — `AGENTS.md` and
+the verbatim copy inside `copilot-instructions.md`):
+
+```
+-uv run pytest                             # full suite with the per-module coverage gate
++uv run pytest                             # full suite (coverage measured; the 95 % gate is scripts/check_coverage.py)
+```
+
+```
+- Coverage stays above 95 % for every module (`uv run pytest` enforces it).
++ Coverage stays above 95 % for every module; `scripts/check_coverage.py` enforces it
++   (CI runs it; `uv run pytest` only measures). The WP-R R.3 lanes hold 100 %.
+```
+
+(The `+` continuation line is indented two spaces in the patch; shown so here.)
+
+Re-verified after the delta — citations 0 hits (also under WP-F.1's merged
+`citations.py`, run from `main` against these skills), `--check` clean,
+`tests/meta` 19 passed, prek all hooks, `uv run pytest` 1776 passed,
+`git ls-files '*.pyc'` empty, patch 10 `apply --check` clean on detached
+`main` and on the branch, trailer grep silent.
