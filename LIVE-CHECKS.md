@@ -228,33 +228,34 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   either reconnect storms or tokens that expire under load.
 - **Result:** open
 
-### LC-A.4-2. First connect after an HA restart: `checktoken` then `authwithtoken` — owned by A.4
+### LC-A.4-2. First connect after an HA restart: token reuse without the password — owned by A.4
 
-- **Helper:** the token-check branch of the auth state machine — the
-  `TOKEN_CHECK` step of the startup pass, with the re-use rule
-  (`docs/spec/auth.md` §1 sequence, §4.4 re-use, §4.7 invalid-token policy,
-  §4.10 state list) [D p. 29/31, R4 §5 M11 — check, do not blind-refresh].
+- **Helper:** the token-auth branch of the auth state machine — the
+  startup pass over a stored token (`docs/spec/auth.md` §1 sequence,
+  §4.4 re-use, §4.7 invalid-token policy, §4.10 state list) [D p. 29/31,
+  R4 §5 M11 — check, do not blind-refresh].
 - **The doubt:** [I] we assume a restarted integration reuses the
-  persisted token via `checktoken` + `authwithtoken` instead of logging
-  in with the password again. No observation record here holds a startup
-  connection log for a client of this shape, so the whole sequence —
-  including which key request precedes each token command — is unobserved.
+  persisted token through the stored-token command (`authwithtoken`)
+  instead of logging in with the password again. No observation record
+  here holds a startup connection log for a client of this shape, so the
+  whole sequence — including which key request precedes each token
+  command — is unobserved.
 - **Observe first (read-only):** with debug logging on, restart Home
   Assistant (or reload the entry) once with a valid stored token.
 - **Test (owner runs it):** read the redacted command log of the first
   connection: expected order `keyexchange`, `getkey`, `authwithtoken`
-  (WP-F.7 S-15 and S-14: `checktoken` is **not** on this path — sent
-  before authentication the Miniserver answers it `400` — and every token
-  command rides its own fresh key request); *no* `getkey2`, no `getjwt`
-  and no password hash on this path. Record how many `getkey` requests
-  precede the `authwithtoken`, never their values.
+  (`docs/spec/auth.md` §4.4 and §4.4a: `checktoken` is **not** on this
+  path — sent before authentication the Miniserver answers it `400` — and
+  every token command rides its own fresh key request); *no* `getkey2`,
+  no `getjwt` and no password hash on this path. Record how many `getkey`
+  requests precede the `authwithtoken`, never their values.
 - **Pass:** that exact order, session reaches authenticated, no
   `TokenChanged` (token unchanged). A `400` or any code other than
   `401`/`477` on `authwithtoken` counts as a **pass of the token rule**
   only if the token is still in the store afterwards: S-15 keeps the token
   on every code except `401`/`477` and fails the pass as retryable
   instead.
-- **Fail:** `checktoken` is answered unexpectedly (error codes other
+- **Fail:** `authwithtoken` is answered unexpectedly (error codes other
   than 401/477, or a hang) → the one branch that decides what happens to a
   rejected token — drop it, never kill it, exactly one password login
   (`docs/spec/auth.md` §4.7) — is the single place to adjust; if
@@ -350,14 +351,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **The doubts:** (1) [D] the *Structure File* v17 documents the reader's
   `codeDate` state as a **Unix-millisecond** timestamp, `0` meaning "nothing
   yet" (§NFC Code Touch 3855-3861; `historyDate` the same, while a history
-  entry's `ts` is Unix **seconds**) — as recorded in
-  `docs/spec/controls/access-security.md` §NfcCodeTouch; (1b) [I] whether
-  firmware really writes that form is unobserved: the raw value has never
-  been captured unredacted here, and the converter still accepts an ISO-8601
-  text stamp as a fallback; (2) [I] "an authentication happened" inferred
-  from a *change* of `codeDate` cannot distinguish the initial state push
-  after (re)connecting; (3) [I] the `events` text may echo the typed code
-  (that is why it is in the credential rule) — never observed unredacted.
+  entry's `ts` is a plain unix timestamp — seconds by contrast, [I]) — as
+  recorded in `docs/spec/controls/access-security.md` §NfcCodeTouch;
+  (1b) [I] whether firmware really writes that form is unobserved: the raw
+  value has never been captured unredacted here, and the converter still
+  accepts an ISO-8601 text stamp as a fallback; (2) [I] "an authentication
+  happened" inferred from a *change* of `codeDate` cannot distinguish the
+  initial state push after (re)connecting; (3) [I] the `events` text may
+  echo the typed code (that is why it is in the credential rule) — never
+  observed unredacted.
 - **Observe first (read-only):** with debug logging on, authenticate at
   the reader and watch the raw `codeDate`/`events` stream (values
   redacted unless the owner opts in locally), once right after connecting
@@ -465,10 +467,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   p. 20) and this library follows it (`info & 0x01`); an earlier client is
   recorded as testing **bit 7** for the same flag [X]. Estimated headers are
   sent by gateway setups, and no captures of one
-  exist here; the v17 PDF could not be fetched during WP-A.3 (the Loxone
-  CDN answered 403 for every v17 URL, both plain and via a proxy — also
-  plausible fallout of the October 2026 cyberattack on loxone.com), so
-  neither the exact v17 wording nor a live observation backs the bit yet.
+  exist here; the v17 PDF could not be fetched during an earlier spec pass
+  (the Loxone CDN answered 403 for every v17 URL, both plain and via a
+  proxy — also plausible fallout of the October 2026 cyberattack on
+  loxone.com), so neither the exact v17 wording nor a live observation
+  backs the bit yet.
 - **Observe first (read-only):** a Gen 2 cluster or Air project uplink is
   required (the maintainer's Gen 1 is not a gateway). Capture the raw
   binary websocket messages while a bulk status push runs (opening the
@@ -1437,9 +1440,8 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-R.2a-2. The pre-JWT `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
 
-- **Helper:** `refreshtoken_legacy` in the command builders (named in
-  `docs/spec/auth.md` §4.9; the vector is pinned in
-  `docs/spec/vectors/auth-commands.json`).
+- **Helper:** the pre-JWT refresh builder, removed with the 10.2 firmware
+  floor (`docs/spec/auth.md` §4.9; see the Withdrawn note below).
 - **The doubt:** [I] the trailing slash of
   `jdev/sys/refreshtoken/{tokenHash}/{user}/` (without which the hash
   would glue onto the command word) rests on an earlier client's behaviour
@@ -1463,13 +1465,15 @@ after a password change, duplicate-entry abort) and will live in
   nothing, so it would look like success.
 - **Result:** open
 
-- **Withdrawn (2026-11-03, WP-F.7):** the path this entry asks about is
-  **removed**, so the question can no longer be answered by our code: the
-  supported firmware floor is 10.2 (`docs/spec/auth.md` §4.9), the pre-JWT
-  `refreshtoken` builder and its vector are gone, and Loxone's own client's
-  pre-JWT refresh form carries no trailing slash either. The entry and its
-  id stay here, unedited above, because ids are never reused; nobody needs
-  a pre-10.2 volunteer for us any more.
+- **Withdrawn (2026-11-03, with the 10.2 firmware floor):** the path this
+  entry asks about is **removed**, so the question can no longer be
+  answered by our code: the supported firmware floor is 10.2
+  (`docs/spec/auth.md` §4.9), the pre-JWT `refreshtoken` builder and its
+  vector are gone, and Loxone's own client's pre-JWT refresh form carries
+  no trailing slash either. The entry and its id stay here — the firmware-
+  floor decision removed this path, it did not re-decide the entry above —
+  because ids are never reused; nobody needs a pre-10.2 volunteer for us
+  any more.
 
 ### LC-R.2a-3. Is the plain (unencrypted) `keyexchange` command accepted on firmware 17? — owned by R.2a
 
@@ -1799,7 +1803,7 @@ after a password change, duplicate-entry abort) and will live in
   test proves nothing: with zero padding, a plaintext and that plaintext
   plus one NUL encrypt to the *same* bytes unless the length is a multiple
   of 16 (pinned in `docs/spec/vectors/crypto.json`,
-  `aes-256-cbc-unaligned-nul-same-as-stripped`; WP-F.7 S-11). So: (1) have
+  `aes-256-cbc-unaligned-nul-same-as-stripped`). So: (1) have
   the builder print `len(plaintext)` for the encrypted login command and
   record the **length only** — never the plaintext, never a hash; (2)
   choose the message-salt byte count (the salt generator's length is the
