@@ -253,15 +253,18 @@ content; renaming it touches `tests/`, out of scope for a spec package).
 | `grep -rniE 'pyloxone\|jodehli\|d266d8e\|\bfork\b\|\blegacy\b' docs/spec` | empty |
 | `grep -n 'tests/fixtures' docs/spec/structure.md` | empty (S-51) |
 | `python3 -m json.tool` each `docs/spec/vectors/*.json` | all 18 parse |
-| `uv run prek run --all-files` | 16/16 Passed |
+| `uv run prek run --all-files` | 17/17 Passed |
 | `uv run pytest` | 1774 passed, total coverage 99 % |
 
-Known recurring artifact, same as the F.6 report notes: the first prek run
-recompiles the **tracked** `scripts/__pycache__/sync-agent-files.cpython-314.pyc`
-(committed on main; its header records an mtime no fresh checkout can match,
-so the meta hook rewrites it once). It was restored before committing and is
-**not** part of this branch; untracking it belongs to A.16 / an owner patch,
-not to a spec package.
+Known recurring artifact, same as the F.6 report notes: on a fresh checkout
+the first prek run recompiles the **tracked**
+`scripts/__pycache__/sync-agent-files.cpython-314.pyc` (committed on main;
+its header records an mtime no fresh checkout can match), so the
+*agent files meta test* hook reports "files were modified" although its
+17 tests pass. Warming that test once (`uv run pytest tests/meta -q --no-cov`)
+makes the full run 17/17. The rewritten pyc was restored and is **not** part
+of this branch; untracking it belongs to A.16 / an owner patch, not to a
+spec package.
 
 ## Owner questions
 
