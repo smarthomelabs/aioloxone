@@ -134,9 +134,10 @@ end-of-day form, the recommendation adopted); the reverse direction
 maps `24:00` back to 1440. Out-of-domain values (`-1`, `1441`) are
 **reported, never wrapped or clamped**: the helper returns a failure the
 caller surfaces as a diagnostic / protocol error value with reason
-`minutes-out-of-range` (consistent with §10.1/§10.2). This closes the
-open rendering that `controls/daytimer.md` ("bounded by 1440", owned by
-WP-F.10) left undefined — see the F.10 note below.
+`minutes-out-of-range` (consistent with §10.1/§10.2). This section is
+the single source for that domain: WP-F.10's `controls/daytimer.md`
+("Window bounds" paragraph) delegates the minutes domain here instead
+of restating a bound — see the F.10 note below.
 
 ### S-8 (protocol part) — bare-JSON-string `authwithtoken` retagged [I]
 
@@ -248,10 +249,10 @@ heading was touched.
   reason `minutes-out-of-range`) are what the kit and the fake must
   emit/expect; §3.1's empty-header completion is what the fake uses for
   "announced empty" tables (LC-A.5-2).
-- **WP-F.10 (controls/daytimer.md)**: §9.4 now fixes the domain, the
-  `24:00` rendering and the reverse direction for the "bounded by 1440"
-  bound in `daytimer.md:43`; the sibling spec should point at §9.4
-  rather than restate it.
+- **WP-F.10 (controls/daytimer.md)**: §9.4 fixes the domain, the
+  `24:00` rendering and the reverse direction; WP-F.10's "Window
+  bounds" paragraph delegates the minutes domain to §9.4 rather than
+  restating a bound, so this spec stays the single source.
 
 ## Clean-room statement
 
@@ -303,5 +304,18 @@ count reproduced in the worktree). **F-5** skipped as optional per the
 review. The LC-F.6-1 edit touched only this package's own appended
 entry; `git diff --numstat cdcfdce -- LIVE-CHECKS.md` stays a pure
 append (47 insertions, 0 deletions).
+
+## Review round 3 (cross-lane dangling quote from the WP-F.10 review `d4e187d`, finding 2)
+
+The §9.4 [P] basis quoted `"bounded by 1440"` from `controls/daytimer.md`;
+WP-F.10's branch replaces that phrasing with a delegation to §9.4
+("Window bounds"), so the quote would dangle after either merge order.
+Re-pointed in `protocol.md` §9.4 (now cites the delegation and the
+`to`-exclusive tiling in that paragraph, no quoted phrase) and in this
+report's S-7 summary and F.10 bullet. Verified against
+`wp/F.10-controls-spec` read-only; no sweep hit remains on
+`grep -n 'daytimer\|1440' docs/spec/protocol.md
+docs/rework/reports/WP-F.6.md` that quotes sibling-owned text.
+`LIVE-CHECKS.md` untouched this round.
 
 Do not merge; branch left for review with `docs/rework/queue/REVIEW-template.md`.

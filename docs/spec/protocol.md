@@ -535,9 +535,12 @@ width and let the helper sign-extend only where the base table says
 9.4 The **minutes-since-midnight** helper (daytimer `from`/`to`, §5.3)
 has a **closed domain of 0–1440 inclusive**, where **1440 is the end of
 the day**, not the next day's `00:00` [P — the sibling controls spec
-treats a `to` bound of 1440 as legal, "bounded by 1440"
-(`controls/daytimer.md`); this rule fixes the rendering and the reverse
-that sibling left open].
+delegates the minutes domain to this section (its "Window bounds"
+paragraph in `controls/daytimer.md` points here as the rule instead of
+restating a bound), and that spec's window tiling — `to` exclusive, per
+the same paragraph — needs an end-of-day bound that no `00:00` in the
+domain can express; this rule fixes that domain's rendering and its
+reverse].
 
 * **Forward (minutes → time-of-day string):** `0` → `00:00`, `480` →
   `08:00`, `1439` → `23:59`, and `1440` → **`24:00`** — a distinct
