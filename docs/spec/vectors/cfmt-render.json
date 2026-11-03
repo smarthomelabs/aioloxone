@@ -1,91 +1,175 @@
 {
   "vectors_version": 1,
   "layer": "cfmt",
-  "note": "Display-side rendering per docs/spec/structure.md section 5.2: format the value per its conversion (fixed-point at the given precision for f, default six decimals when none, integer for d, text for s, N decimals for a <v.N> placeholder; decimal dot always), replace a lone %% with %, then append the unit text exactly as section 5.3 produced it for that format (the given carries the resolved unit so the parse side is not re-tested here). Expected strings computed with C-printf semantics and reproduced with two independent tools - printf(1) under LC_ALL=C and the language's percent formatter (commands in docs/rework/reports/WP-R.2b.md); placeholder rows apply the documented N-decimals reading [R].",
+  "note": "Display-side rendering per docs/spec/structure.md SR-5.7/SR-5.8 (WP-F.9 S-37 rewrote section 5.2: the renderer substitutes the FIRST value slot only, keeps the literal text around it - collapsing %% to % and expanding a bare degree sign to the caller's temperature unit - and appends the given unit ONLY when the format carries none; 'carries a unit' = the format text minus every value placeholder and every occurrence of the first conversion specifier, %% collapsed, trimmed, is non-empty). Given: {\"format\": \"<string>\"} or {\"placeholder\": \"<bare template placeholder>\"}, plus \"unit\" = the caller's SR-5.3 resolved unit text for that format (for a bare-degree format this is the msInfo-resolved temperature unit) and \"value\" = the float64 event value. The string values \"NaN\", \"Infinity\", \"-Infinity\" mean the IEEE-754 doubles, which JSON cannot write as numbers (SR-5.8). CR-15..CR-20 start from real format strings that already carry their unit - the cases the old append-always rule rendered wrong (S-37). CR-21..CR-28 pin the numeric rules (S-38): half-to-even on the binary value, %d truncates toward zero, non-finite render nan/inf/-inf for every conversion, negative zero keeps the sign under %.Nf and loses it under %d. Expected numbers computed twice - printf(1) under LC_ALL=C and Python's % - and for %d of a float with awk, because the shell printf rejects float arguments to %d; commands in docs/rework/reports/WP-F.9.md. Placeholder rows apply the documented N-decimals reading [R].",
   "cases": [
     {
       "id": "CR-01-one-decimal",
-      "source": "structure.md section 5.2",
+      "source": "structure.md SR-5.7 (unit-less format: the caller's unit is appended)",
       "given": {"format": "%.1f", "unit": "°C", "value": 21.5},
       "expect": "21.5°C"
     },
     {
       "id": "CR-02-rounding-up",
-      "source": "structure.md section 5.2 (round, half away or to even never lands on a tie here)",
+      "source": "structure.md SR-5.8 (417.6 is not a tie; rounds up under any rule)",
       "given": {"format": "%.0f", "unit": "ppm", "value": 417.6},
       "expect": "418ppm"
     },
     {
       "id": "CR-03-three-decimals",
-      "source": "structure.md section 5.2",
+      "source": "structure.md SR-5.7/SR-5.8",
       "given": {"format": "%.3f", "unit": "kW", "value": 2.5},
       "expect": "2.500kW"
     },
     {
       "id": "CR-04-default-precision",
-      "source": "structure.md section 5.2 (no precision: six decimals)",
+      "source": "structure.md SR-5.8 (no precision: six decimals, C's printf default)",
       "given": {"format": "%f", "unit": "A", "value": 1.5},
       "expect": "1.500000A"
     },
     {
       "id": "CR-05-integer-negative",
-      "source": "structure.md section 5.2",
+      "source": "structure.md SR-5.8",
       "given": {"format": "%d", "unit": "K", "value": -4},
       "expect": "-4K"
     },
     {
       "id": "CR-06-width-pad",
-      "source": "structure.md section 5.2 (width pads on the left by default)",
+      "source": "structure.md SR-5.8 (width pads on the left by default)",
       "given": {"format": "%5.2f", "unit": "€", "value": 7.5},
       "expect": " 7.50€"
     },
     {
       "id": "CR-07-left-flag",
-      "source": "structure.md section 5.2 (minus flag pads on the right)",
+      "source": "structure.md SR-5.8 (minus flag pads on the right)",
       "given": {"format": "%-5.2f", "unit": "|", "value": 7.5},
       "expect": "7.50 |"
     },
     {
       "id": "CR-08-literal-percent",
-      "source": "structure.md section 5.2 / SR-5.5 (a lone double-percent renders a single percent sign)",
+      "source": "structure.md SR-5.7 (a lone %% has no value slot; it collapses to % and carries its own unit - nothing is appended; WP-F.9 S-37: the old append-always rule rendered %% here, contradicting this expectation)",
       "given": {"format": "%%", "unit": "%", "value": null},
       "expect": "%"
     },
     {
       "id": "CR-09-text-value",
-      "source": "structure.md section 5.2 (text conversion: value verbatim, no unit on this format)",
+      "source": "structure.md SR-5.7 (text conversion: value verbatim, no unit on this format)",
       "given": {"format": "%s", "unit": "", "value": "opened"},
       "expect": "opened"
     },
     {
       "id": "CR-10-placeholder-two-decimals",
-      "source": "structure.md section 5.2 with the documented N-decimals placeholder [R]",
+      "source": "structure.md SR-5.7 with the documented N-decimals placeholder [R]",
       "given": {"placeholder": "<v.2>", "unit": "m3/h", "value": 12.5},
       "expect": "12.50m3/h"
     },
     {
       "id": "CR-11-placeholder-one-decimal",
-      "source": "structure.md section 5.2 [R]",
+      "source": "structure.md SR-5.7 [R]",
       "given": {"placeholder": "<v.1>", "unit": "l/h", "value": 3.14},
       "expect": "3.1l/h"
     },
     {
       "id": "CR-12-device-meter",
-      "source": "structure.md section 5.2; format observed on a real device [O capture 2026-10-18], value invented",
+      "source": "structure.md SR-5.7; format observed on a real device [O capture 2026-10-18], value invented",
       "given": {"format": "%.1f", "unit": "kWh", "value": 1234.567},
       "expect": "1234.6kWh"
     },
     {
       "id": "CR-13-percent-value",
-      "source": "structure.md section 5.2; format observed on the device weather section [O capture 2026-10-18]",
+      "source": "structure.md SR-5.7; unit-less format from the device weather section [O capture 2026-10-18]; the caller passes the weather field's explicit unit (SR-3.6)",
       "given": {"format": "%.0f", "unit": "%", "value": 12.34},
       "expect": "12%"
     },
     {
       "id": "CR-14-wide-round",
-      "source": "structure.md section 5.2; width plus precision from a census literal shape [R]",
+      "source": "structure.md SR-5.8; width plus precision from a census literal shape [R]",
       "given": {"format": "%1.3f", "unit": "V", "value": 230.4567},
       "expect": "230.457V"
+    },
+    {
+      "id": "CR-15-bare-degree-celsius",
+      "source": "structure.md SR-5.7 step 3-4; format observed on a real device [O capture 2026-10-18], device tempUnit = Celsius; the bare degree sign expands to the caller's unit, nothing is appended (WP-F.9 S-37: the old rule rendered 21.5°°C)",
+      "given": {"format": "%.1f°", "unit": "°C", "value": 21.5},
+      "expect": "21.5°C"
+    },
+    {
+      "id": "CR-16-bare-degree-fahrenheit",
+      "source": "structure.md SR-5.7 step 3-4; same observed format [O capture 2026-10-18], device tempUnit = Fahrenheit [D v17 p.9]",
+      "given": {"format": "%.1f°", "unit": "°F", "value": 21.5},
+      "expect": "21.5°F"
+    },
+    {
+      "id": "CR-17-percent-carries-its-unit",
+      "source": "structure.md SR-5.7 step 4 (the format's own %% is the unit - no append); format observed on the device weather section [O capture 2026-10-18] and in the Config census [R]",
+      "given": {"format": "%.0f%%", "unit": "%", "value": 12.34},
+      "expect": "12%"
+    },
+    {
+      "id": "CR-18-kilowatt-carries-its-unit",
+      "source": "structure.md SR-5.7 step 4; format observed on a real device meter [O capture 2026-10-18]",
+      "given": {"format": "%.3fkW", "unit": "kW", "value": 2.5},
+      "expect": "2.500kW"
+    },
+    {
+      "id": "CR-19-ms-carries-its-unit",
+      "source": "structure.md SR-5.7 step 4; literal from the Config census [R]",
+      "given": {"format": "%dms", "unit": "ms", "value": 1500},
+      "expect": "1500ms"
+    },
+    {
+      "id": "CR-20-template-with-unit",
+      "source": "structure.md SR-5.7 (placeholder slot inside a template; the literal ' °C' is kept verbatim, no append); template family [R documented unit templates]",
+      "given": {"format": "<v.1> °C", "unit": "°C", "value": 21.5},
+      "expect": "21.5 °C"
+    },
+    {
+      "id": "CR-21-half-to-even-integer",
+      "source": "structure.md SR-5.8 (2.5 is an exact tie; half-to-even on the binary value gives 2; printf and Python % agree)",
+      "given": {"format": "%.0f", "unit": "", "value": 2.5},
+      "expect": "2"
+    },
+    {
+      "id": "CR-22-half-to-even-binary-value",
+      "source": "structure.md SR-5.8 (the double nearest 0.35 is 0.34999…, so one decimal is 0.3 — round on the binary value, not on the decimal literal)",
+      "given": {"format": "%.1f", "unit": "", "value": 0.35},
+      "expect": "0.3"
+    },
+    {
+      "id": "CR-23-negative-zero-keeps-sign",
+      "source": "structure.md SR-5.8 (a value rounding to zero keeps its sign, as C does: -0.4 at %.0f is -0)",
+      "given": {"format": "%.0f", "unit": "", "value": -0.4},
+      "expect": "-0"
+    },
+    {
+      "id": "CR-24-integer-truncates-toward-zero",
+      "source": "structure.md SR-5.8 (%d of a float64 event value truncates toward zero: 7.9 is 7; awk and Python %d agree; the shell printf refuses float arguments to %d)",
+      "given": {"format": "%d", "unit": "", "value": 7.9},
+      "expect": "7"
+    },
+    {
+      "id": "CR-25-integer-truncates-negative",
+      "source": "structure.md SR-5.8 (toward zero, not toward minus infinity: -2.9 is -2)",
+      "given": {"format": "%d", "unit": "", "value": -2.9},
+      "expect": "-2"
+    },
+    {
+      "id": "CR-26-nan",
+      "source": "structure.md SR-5.8 [policy: non-finite render the lowercase strings nan/inf/-inf for every conversion; printf(1) and Python % both print nan]",
+      "given": {"format": "%f", "unit": "", "value": "NaN"},
+      "expect": "nan"
+    },
+    {
+      "id": "CR-27-positive-infinity",
+      "source": "structure.md SR-5.8",
+      "given": {"format": "%.0f", "unit": "", "value": "Infinity"},
+      "expect": "inf"
+    },
+    {
+      "id": "CR-28-negative-infinity",
+      "source": "structure.md SR-5.8",
+      "given": {"format": "%f", "unit": "", "value": "-Infinity"},
+      "expect": "-inf"
     }
   ]
 }
