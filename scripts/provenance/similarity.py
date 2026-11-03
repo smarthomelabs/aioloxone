@@ -58,6 +58,7 @@ import ast
 import json
 import keyword
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -89,6 +90,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
 MODULE = "similarity"
+
+#: Inherited git context that must not leak into ``-C <repo>`` calls: a
+#: pre-commit hook runs the gate with ``GIT_DIR`` set, and the reference
+#: repositories are throw-away clones elsewhere (WP-F.8 review round 1).
+_GIT_CONTEXT = re.compile(r"^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE|PREFIX)$")
 EXACT = "exact"
 SHAPE = "shape"
 PASSES: tuple[str, ...] = (EXACT, SHAPE)
@@ -945,10 +951,18 @@ class Corpus:
 
 
 def _git(repo: Path, *args: str) -> str:
-    """Run a read-only git command in *repo* and return stdout as text."""
+    """Run a read-only git command in *repo* and return stdout as text.
+
+    The inherited ``GIT_DIR``/``GIT_WORK_TREE`` (a pre-commit hook runs the
+    gate with them set) is dropped, or ``-C <repo>`` still resolves to the
+    enclosing repository (WP-F.8 review round 1).
+    """
     command = ["git", "-C", str(repo), *args]
+    env = {k: v for k, v in os.environ.items() if not _GIT_CONTEXT.match(k)}
     try:
-        completed = subprocess.run(command, check=True, capture_output=True)  # noqa: S603 - fixed argv, git from PATH, read-only subcommands only
+        completed = subprocess.run(  # noqa: S603 - fixed argv, git from PATH, read-only subcommands only
+            command, check=True, capture_output=True, env=env
+        )
     except (subprocess.CalledProcessError, OSError) as exc:
         message = f"git {args[0]} failed in {repo}: {exc}"
         raise ScanError(message) from exc

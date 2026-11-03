@@ -2113,6 +2113,63 @@ after a password change, duplicate-entry abort) and will live in
   both claiming one minute.
 - **Result:** open
 
+### LC-F.8-1. Is the structure file really downloaded over the authenticated websocket, and is an unauthenticated request refused? — owned by F.8 (testing lane consumes it)
+
+- **Helpers:** the structure phase of the bootstrap pass
+  (`docs/spec/transport.md` §3.4: send `jdev/sps/LoxAPPversion3`, then
+  `data/LoxAPP3.json` on the authenticated socket; the framer's
+  identifier-1 → text-file branch of `docs/spec/protocol.md` §2.2/§3.2)
+  and the fake's authentication gate (`docs/spec/testing.md` §2, §3).
+  One path, two observations.
+- **The doubt:** [I] the documented sequence puts both requests on the
+  websocket — "sending `data/LoxAPP3.json` to the Miniserver … the
+  Miniserver will respond with a Message-Header … accordingly" and
+  "sending `jdev/sps/LoxAPPversion3`" [D v16 p. 24–25] — and the
+  pre-auth `400` refusal for any non-auth command is documented too
+  [D v16 p. 9]. What has **never been observed by this library** is
+  either half on real firmware: whether firmware 17 answers those two
+  websocket requests (and whether `LoxAPPversion3` is reachable before
+  `enablebinstatusupdate` on every generation), and whether an
+  unauthenticated structure request really fails rather than quietly
+  serving the file. An older HTTP download path with `?autht=` exists on
+  paper [D v16 p. 31] but is unobserved here and not the chosen path —
+  the owner's default is the websocket (WP-F.8 S-26). The fake now
+  refuses an unauthenticated structure request by default, so a kit test
+  can never again pass a download the hardware would refuse; this entry
+  is what proves the fake right.
+- **Observe first (read-only):** one ordinary authenticated session
+  with debug logging on (redacted): the two requests go out after the
+  auth completes and before `enablebinstatusupdate`; record only the
+  header identifier of the file answer (expect 1), whether the body
+  arrived as one text frame, and the byte count of the file — never its
+  contents, never the project name.
+- **Test (owner runs it, read-only):** with any client (the CLI's
+  read-only watch once A.15 ships, or a two-line script), open the
+  socket and send `data/LoxAPP3.json` **before** authenticating: record
+  only the numeric reply code (expect `400`, or `420` + close past the
+  deadline). Then authenticate, send `jdev/sps/LoxAPPversion3` and the
+  file request, and record the code, the file's header identifier and
+  its frame type. No write, no credential in the log line, and nothing
+  from the file body leaves the machine.
+- **Pass:** refusal before authentication, identifier-1 header + text
+  frame after it, on at least one generation → set **Result:**, mark
+  `transport.md` §3.4's two [I] halves observed for that generation, and
+  the fake's gate and shape need no change.
+- **Fail:** an unauthenticated download **succeeds** → the device serves
+  the file without auth; keep the fake strict (a client must not depend
+  on the hole), record the generation, and the transport may treat the
+  pre-auth request as tolerated-but-unused rather than refused. A
+  websocket file request that is refused while authenticated → flip the
+  structure phase to the documented HTTP path with `?autht=` and a fresh
+  key (transport §3.4's alternative (b)) and record the observed codes
+  here; that is an owner decision, not a silent fallback.
+- **Why it matters:** the testing lane builds the fake's authentication
+  gate from this rule; if the gate does not mirror the device, every
+  kit-passing structure download is a hardware failure waiting for the
+  first real installation, and the reverse (a device that serves the
+  file to anyone) is a privacy fact the owner must know.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above

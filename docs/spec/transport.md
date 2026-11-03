@@ -87,7 +87,9 @@ two spellings of one device never exist as two states [P]. Cases:
 
 2.2 The websocket URL is `{ws|wss}://{host}:{port}/ws/rfc6455` with
 subprotocol `remotecontrol`; the scheme follows the HTTP scheme of the
-session (`http`→`ws`, `https`→`wss`) [D v16 p. 26–27, R4 §2.1].
+session (`http`→`ws`, `https`→`wss`) [D v16 p. 8 step 3, R4 §2.1 —
+step 3 names the path and the `remotecontrol`
+`Sec-WebSocket-Protocol` and notes WSS for the second generation].
 
 2.3 **TLS is never inferred from the port.** Port 443 may serve plain
 HTTP (a Gen 1 answering `https://` there fails the TLS handshake)
@@ -101,11 +103,32 @@ https_status)` [P]:
 * with no information, plain HTTP is the default [P].
 
 2.4 TLS hostnames: certificates cover the Loxone dynamic-DNS name
-`{ip-with-dashes}.{serial}.dyndns.loxonecloud.com`, which resolves
-locally as well; an IP-address connection cannot pass certificate
-verification unless a custom certificate covers it [D R4 §2.1]. The
-builder `dyndns_hostname(ip, serial)` is the one place the shape is
-written [P]; a vector pins it (`dyndns-*`).
+`{ip-with-dashes}.{serial}.dyndns.{cloud-domain}`, default domain
+`loxonecloud.com` — the name resolves locally as well; an IP-address
+connection cannot pass certificate verification unless a custom
+certificate covers it [D R4 §2.1]. The builder
+`dyndns_hostname(ip, serial, cloud_domain="loxonecloud.com")` is the one
+place the shape is written [P]; a vector pins it (`dyndns-*`). The
+builder's input is the **host alone, never a `host:port` string and
+never bracketed**: it rejects an input carrying a port, brackets,
+whitespace or a slash rather than dash-encoding it [P — §2.6 splits
+first; a builder that dashes a port in produces a hostname no certificate
+and no resolver can name]. Port vs bare-IPv6 is decided by parsing the
+input as an address first: an address-shaped input (dotted quad or any
+IPv6, bracketless included) is a host, and only a non-address input whose
+part after the final colon is a decimal port is a `host:port` [P —
+otherwise `2001:db8::1` would be rejected by a naive colon split].
+Dashing rules applied to that post-split host [D v16 p. 11]: IPv4 dots
+become dashes; IPv6 colons become dashes (brackets were stripped by the
+§2.6 split, not here), so the documentation address `2001:db8::1` builds
+`2001-db8--1.{serial}.dyndns.{cloud_domain}` — two consecutive dashes
+where the compressed `::` was [P — mechanical consequence of the
+document's replace rule, pinned by `dyndns-002`]; bracketed input is the
+split step's business and rejected by the builder, pinned by
+`dyndns-004`. `cloud_domain` takes a non-default value only from the
+adopted `DataCenter` of §2.6 — never from a caller's free text — so the
+rebuilt host and the certificate always name the same data center [D v16
+p. 13 + P]. Cases: `dyndns-*`.
 
 2.5 **Cloud redirect keeps the session's view of the device.** When the
 API-key probe is served through a Loxone cloud address, the served URL
@@ -137,8 +160,33 @@ step a pure URL decision plus one HTTP GET through the injected session
 2. **CloudDNS (deprecated in 2026; Loxone supports it "at least until
    end of 2026"):** `dns.loxonecloud.com/?getip&snr={snr}&json=true`
    answering `{Code, IP, PortOpen, LastUpdated, IPHTTPS,
-   PortOpenHTTPS}`; codes 200/403/405/409/412/418/481/482/483, each
-   mapped to a distinct reason word [D R4 §2.3 + P].
+   PortOpenHTTPS, DataCenter}`; codes 200/403/405/409/412/418/481/482/483,
+   each mapped to a distinct reason word [D R4 §2.3 + P]. Parse rules,
+   all [D v16 p. 11–12] unless tagged otherwise:
+   * `IP` and `IPHTTPS` are **`host:port` strings** — "Current IP & port
+     reported by the Miniserver" [D v16 p. 12], the document's own
+     resolved-IP example is `123.123.123.123:12345` [D v16 p. 13] — and
+     the resolver **splits** them; bracketed IPv6 (`[2001:db8::1]:443`)
+     splits at the colon after the closing bracket [P — mechanical
+     consequence of the two [D] statements];
+   * `PortOpen` and `PortOpenHTTPS` are **flags** ("indicates whether or
+     not the port reported is open" [D v16 p. 12]), never port numbers.
+     The scheme decision of §2.3 plus `prefer_https` (§2.5: TLS is
+     available when `IPHTTPS` is present or `httpsStatus` = 1 on the
+     redirect path) selects the pair to dial; the selected pair's flag
+     false yields the connection error with the distinct reason word
+     `remote-port-closed` — "indicates configuration issues on the
+     Miniserver" [D v16 p. 12 + P] — and the resolver never silently
+     dials a port the service just reported closed, nor switches scheme
+     around it [P];
+   * `LastUpdated` is informational (the time of the last IP update
+     [D v16 p. 12]) and `DataCenter`, when present, **replaces the cloud
+     domain** (`loxonecloud.com` → e.g. `loxonecloud.cn`) for every
+     later cloud request of the installation **and for the TLS hostname
+     rebuild below** — the adopted domain is what §2.4's builder is
+     called with, so host and certificate stay in one data center
+     [D v16 p. 13 + P]; a 405 from a data-center endpoint falls back to
+     the base endpoint once [D v16 p. 13].
    When the probe says TLS is available (`IPHTTPS` present, or
    `httpsStatus` = 1 on the redirect path), the *scheme* chosen is
    `https`/`wss` even though the entry point was plain HTTP [X, same
@@ -146,17 +194,59 @@ step a pure URL decision plus one HTTP GET through the injected session
 3. A plain address with no cloud component skips resolution entirely
    [P].
 
-The resolution functions are pure URL-in/URL-out; `vectors/transport.json`
-pins them (`remote-*`) with synthetic serials only.
+**A TLS target is never dialled at an IP.** Whatever produced the
+address — CloudDNS `IP`/`IPHTTPS`, a Remote Connect `url` or 307
+`Location`, or the §2.5 adopted redirect — a TLS dial whose host is a
+bare IP is rebuilt as `dyndns_hostname(ip, serial, cloud_domain):port`
+(§2.4), `cloud_domain` the adopted `DataCenter` of the bullet above or
+the default when none was adopted, because "certificates cannot be
+created for IP-Addresses" [D v16 p. 10–11 + P — p. 11 step 2 and p. 13
+step 4a build exactly this hostname, `.cn` included, from the resolved IP
+and port; applying the rebuild to the §2.5 adopted-redirect IP is this
+library's [P] on that [D] fact; p. 11 says the same host works locally
+with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
+p. 10: plain HTTP/WSS-vs-WS needs no hostname]. The serial comes from
+the configuration or the probe (§2.7); without it a TLS dial fails as a
+configuration error rather than an expected certificate failure [P]. A
+Remote Connect target that is already a hostname keeps it [P].
 
-2.7 The API-key probe answers `snr`, `version`, `key`, `httpsStatus`,
-`local`, `isInTrust` [O R4 §2.4; the RE note's live capture of both
-`jdev/cfg/api` and `jdev/cfg/apiKey`]. `local` false means the request
-arrived through a cloud relay — §2.5 then applies [O]. The firmware
-version is read from this probe, never from `msInfo` (firmware 17 has
-no firmware field there) [O R4 §2.4]. The typed probe result is
-public: serial, version, https status, local, trust [P — the
-integration's config flow consumes it].
+The resolution functions are pure URL-in/URL-out; `vectors/transport.json`
+pins them (`remote-*`, `dyndns-*`) with synthetic serials only.
+
+2.7 The API-key probe (`GET /jdev/cfg/apiKey`, §3.1) is the transport's
+only version and capability source before the socket opens. **Parse
+rule** [R + X]: the LL reply's `value` is a **string holding
+single-quoted pseudo-JSON** — keys and string values in `'` — not a JSON
+document and not an object value; the normaliser swaps unescaped single
+quotes to double quotes and parses the result as JSON [R: the RE note's
+`/jdev/cfg/apiKey` row shows exactly that shape and its field set, and
+the same note's live capture `20261018-transport-auth` (`jdev_cfg_apiKey`
+— shape cited, contents not copied); X: Loxone's own client swaps the
+quotes before parsing, `modules/WebSocket.js` `_resolveHost`]. A value
+that is still not parsable after the swap, or that parses to something
+other than a key/value mapping, is the configuration-class connection
+error `probe-reply-unparsable` carrying no reply bytes [P — the probe gates
+the whole bootstrap; guessing field values from an unparsable reply
+would pick TLS or plain at random]. A JSON `null` in an optional field
+reads as absent [P].
+
+Fields, and the behaviour when one is absent [R + O + P]:
+
+| Field | Type | Absent means |
+|---|---|---|
+| `snr` | string, **required** | `probe-reply-unparsable` — nothing downstream can be built without it; the transport forwards it verbatim as the `{snr}` of §2.6 and never rewrites it, and it is a personal field under the redaction rule set (§9.2) [P] |
+| `version` | string, **required** | `probe-reply-unparsable` — the firmware floor decision (§4.9 of `auth.md`) reads it [P] |
+| `key` | string (hex text) | no API key is known; nothing in this library's flow requires it [R — the field is present and hex-encoded on the observed device + P] |
+| `httpsStatus` | integer: `1` TLS available, `2` certificate expired | no TLS information: §2.3's no-information branch applies — this is the ordinary Gen 1 shape [D v16 p. 8 step 1b, p. 10 + R — absent in the Gen 1 capture + O] |
+| `local` | boolean | unknown locality; access-restriction behaviour is not inferred [D v16 p. 8 step 1c — since 12.1] |
+| `isInTrust` | boolean | unknown trust state; no rule keys on it [R — present in the RE note's capture of the sibling `jdev/cfg/api` shape + P] |
+
+`local` false means the request arrived through a cloud relay — §2.5
+then applies [O]. The firmware version is read from this probe, never
+from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
+typed probe result is public: serial, version, https status, local,
+trust [P — the integration's config flow consumes it]. Cases:
+`vectors/transport.json` (`probe-*`).
 
 ## 3. Bootstrap — one connection pass
 
@@ -169,9 +259,11 @@ HTTP  GET /jdev/cfg/apiKey            reachability + version + httpsStatus
 HTTP  GET /jdev/sys/getPublicKey      (or getcertificate) RSA SPKI, auth §2.3
       ── websocket opened on request: keyexchange immediately ──
 WS    keyexchange → auth machine (auth §1) → AUTHENTICATED
-HTTP  structure: version token vs cached lastModified → download only on change
-WS    enablebinstatusupdate           initial tables applied
-      → ConnectionChanged(CONNECTED)   only after the tables arrived
+WS    jdev/sps/LoxAPPversion3         version token vs cached lastModified →
+                                      download only on change
+WS    data/LoxAPP3.json               identifier-1 header + text file (§3.4)
+WS    enablebinstatusupdate           initial tables complete (§3.5)
+      → ConnectionChanged(CONNECTED)   only after §3.5's predicate holds
 ```
 
 3.2 The HTTP phase and the websocket phase are separate operations
@@ -196,21 +288,78 @@ budget is one named constant triple (`HTTP_CONNECT_TRIES`,
 one commit]. Retries apply to transport-level failures (connection
 refused, DNS, timeout) only — never to an answered 4xx [P].
 
-3.4 Structure download is cache-gated: `GET /jdev/sps/LoxAPPversion3`
-first; when the token it answers equals the cached structure's
-`lastModified`, no download happens [D R4 §2.4 step 5 + contract
-§"Lifecycle" — "structure (cached by `lastModified`)"]. The raw bytes
-plus the new `last_modified` are handed to the parsing layer; the
-transport never parses [P]. The bytes arrive as `data/LoxAPP3.json`
-(the plain path; the `/web/` variant needs the optional web interface
-and 404s without it [O, RE note `endpoints-and-hosts.md` §3]).
+3.4 Structure download is cache-gated and travels **the authenticated
+websocket** — the owner's choice of path (default (a) of WP-F.8; the
+alternative, authenticated HTTP with `?autht={hash}&user={user}` and a
+fresh one-time key per request [D v16 p. 31], stays unspecified here on
+purpose: basic auth is documented as a debugging affordance, not a
+client path [D v16 p. 4], and the HTTP form of these two requests is not
+observed in this repository). Send `jdev/sps/LoxAPPversion3` on the
+socket first; when the token it answers equals the cached structure's
+`lastModified`, no download happens [D v16 p. 25 + R4 §2.4 step 5 +
+contract §"Lifecycle" — "structure (cached by `lastModified`)"]. The
+download request is the literal `data/LoxAPP3.json`; the Miniserver
+answers "a Message-Header … accordingly" [D v16 p. 24–25]: an **exact
+header with identifier 1** whose body is a **text** frame (protocol §1.1,
+§2.2, §3.2) — the file arrives whole in that one body, the transport
+never parses it [P]. The raw bytes plus the new `last_modified` are
+handed to the parsing layer [P]. The `/web/` variant needs the optional
+web interface and 404s without it [O, RE note `endpoints-and-hosts.md`
+§3].
+
+Auth and form, normative for this path:
+
+* both requests are sent **plain on the authenticated socket**: the
+  file family is not encryptable — `LoxAPP3.json` supports `enc` at most
+  and encrypting the *response* would load a Gen 1 [D v16 p. 26], and
+  auth §7.6 keeps the structure download out of the encrypted set;
+  sending it under `enc`/`fenc` is a builder defect, not a variant [P];
+* an unauthenticated structure request **fails**: before authentication
+  any command outside the auth set is answered `400` and, past the
+  deadline, `420` + close (auth §1.2 [D v16 p. 9]) — there is no route
+  to the structure file that skips authentication, and an
+  unauthenticated download must fail every kit test (testing §2)
+  [D-derived; the observed refusal on firmware 17 and the observed
+  success of this websocket path are **LC-F.8-1** [I]];
+* the two requests are ordinary LL/text-file traffic after
+  authentication, so §4's routing applies: the version token is an LL
+  reply routed by its word (`loxappversion3`, auth §7.4a) and the file
+  is a `text_file` out of the framer (protocol §3.5) delivered to
+  whoever asked — never to the LL parser, never to state subscribers
+  [P — protocol §3.5].
 
 3.5 `enablebinstatusupdate` is a websocket-only command; over HTTP the
 route answers HTML 404 and that is not a bug [O R4 §2.4 step 6].
-Success of the whole pass is defined by the contract's first ordering
-guarantee: the first `CONNECTED` of a session only after the initial
-value, text, daytimer and weather tables were applied [P — contract v1,
-built on D].
+Success of the whole pass is defined by **one named predicate**, not by
+a table count:
+
+* the `Code 200` acknowledgement of `enablebinstatusupdate` starts a
+  bounded window — the single constant `INITIAL_TABLES_WINDOW` (default
+  5 s, tuning module §6.4) [P — the acknowledgement-before-tables order
+  and the table set are the [I] of **LC-A.5-2**, whose fake knob
+  `initial_tables` (testing §3) is the single flip];
+* `initial_tables_complete(acked, arrived, now, window)` [P — one pure
+  function, the single source of the pass-success decision; vectors
+  `initial-*`] holds once a **value** table (identifier 2) and a **text**
+  table (identifier 3) have each completed since the acknowledgement; an
+  announced-empty table counts as arrived (protocol §3.1: an exact
+  zero-length header completes as an empty message; WP-F.6) [D + P];
+* daytimer (identifier 4) and weather (identifier 7) tables are
+  **applied when they arrive and are never waited for**: weather arrives
+  only "If an active Weather-Abo is up and running" [D v16 p. 22], so a
+  predicate requiring it can never complete on a house without the
+  subscription [D + P]; late tables apply under the normal
+  per-uuid ordering (contract ordering guarantee 2) and never re-open
+  CONNECTED [P];
+* the window expiring without both required tables ends the pass as an
+  ordinary retryable failure (connection class, §7.2) — it is never a
+  silent CONNECTED on partial state [P];
+* the first `CONNECTED` of the pass is emitted only when the predicate
+  holds [P — contract ordering guarantee 1, **pending the owner's
+  contract-gate ruling**: that guarantee currently enumerates value,
+  text, daytimer *and* weather, and this package does not edit
+  `docs/contract.md`; until the ruling lands, the four-table wording is
+  what the contract states and §10's drift item is the pin].
 
 3.6 HTTP replies map to contract errors at the boundary [P — contract
 §"Errors"; the code meanings are [D v16 p. 9, 34] and §8.2 of
@@ -258,11 +407,20 @@ dispatch point — documented consequence of CG-1, not a defect [P].
 ## 5. The command path
 
 5.1 `command(Command(uuid, action, verify))` encodes through the auth
-builders (io/ios route, escaping per the controls spec and auth §3.5),
-sends it, and awaits the LL reply with a timeout (default per the
-tuning module, §6.3 family); a non-success code raises the contract's
-rejected error carrying the code [P — contract]. Nothing on this path
-is fire-and-forget [P].
+builders (io/ios route per auth §7.6, secured controls riding the auth
+§6 `ios` route with the builder output byte-identical to the plain one)
+and sends it. **Escaping ownership**, mirrored verbatim from the rule's
+owner (controls `README.md` §Command construction): *The transport
+inserts the controls builder's action segment verbatim and never
+re-escapes it; credential path segments follow auth §3.5.* The builder
+therefore returns the final, escaped action segment, and a
+transport-side blanket escaper would double-escape every family escaper
+[**P** — WP-F.10 S-52]. The route is then
+`jdev/sps/io/{uuid}/{action-segment}`, assembled by one builder [P]. The
+command awaits its LL reply with a timeout (default per the tuning
+module, §6.3 family); a non-success code raises the contract's rejected
+error carrying the code [P — contract]. Nothing on this path is
+fire-and-forget [P].
 
 5.2 A write is confirmed only by read-back. With `verify` set
 (`VerifySpec`: state uuid, predicate, timeout — contract), the result's
@@ -311,11 +469,10 @@ cadence default is 30 s. The library's **own** websocket-level ping is
 disabled: Loxone's keepalive is the single liveness channel, and a
 transport ping with a late pong has publicly been reported to kill
 healthy connections of this protocol family with a 1011 and no usable
-diagnostics (external defect-tracker reports #457, #486, #514, read as
-history, not as captures) [P — policy; the open hardware question is
-**F#10** (intermediaries dropping idle sockets); until it runs,
-"no library ping" is marked unverified and the flip is one websocket
-option].
+diagnostics — externally reported, not captured here [P — policy; the
+open hardware question is **F#10** (intermediaries dropping idle
+sockets); until it runs, "no library ping" is marked unverified and the
+flip is one websocket option].
 
 6.3 Watchdog: when **no frame at all** (text or binary, keepalive
 answer included) has arrived for the read-timeout window (default 90
@@ -336,10 +493,11 @@ live in one tuning module that the pump imports; none is written twice
 initial table a large synthetic house is specified to produce
 (protocol §10.4's ≥ 5,000-state target), small enough that a runaway
 stream cannot exhaust memory. A frame over the bound surfaces as a
-connection error and reconnect, never as a silent truncation [P —
-client policy; no observation of an oversized frame exists in this
-repository, so the constant is a decision, tunable, with §10.4 as its
-sizing evidence].
+connection error and reconnect — the websocket then closes with 1009
+(message too big), which §7.2/§7.4 list as a retryable pass end, never
+as a silent truncation and never as a stop [P — client policy; no
+observation of an oversized frame exists in this repository, so the
+constant is a decision, tunable, with §10.4 as its sizing evidence].
 
 ## 7. Reconnection, back-off and the close-code policy
 
@@ -349,13 +507,18 @@ sequence (open → key exchange → auth → `enablebinstatusupdate` →
 listen) [P — contract §"Lifecycle"; consumers never see a raw socket
 error].
 
-7.2 Retryable vs fatal. The retryable set is explicit: network/timeout
-errors, protocol framing errors, close codes and codes listed in the
-table below, and a server-initiated clean close. Anything outside it —
-a programming error surfacing from the dispatch path, the fatal codes
-4003 and 4006, a credentials rejection during password login — ends
-`run()` and propagates the contract error [P — contract §"Errors":
-"the supervisor retries only the documented retryable set"].
+7.2 Retryable vs fatal, and "propagate" means exactly one thing.
+Retryable: network/timeout errors, protocol framing errors, the close
+codes and codes listed in the table below, **any server-sent close code
+not in that table** (the unknown-code row), and a server-initiated clean
+close. "Propagate" is reserved for **exceptions raised by this library's
+own code** — a programming error surfacing from the dispatch path — plus
+the fatal close codes 4003 and 4006 and a credentials rejection during
+password login; only those end `run()` and carry the contract error out
+[P — contract §"Errors": "the supervisor retries only the documented
+retryable set"; an unlisted *remote* code is a fact about the server,
+not a defect in this library, and stopping the supervisor for it would
+need a human reload of the entry].
 
 7.3 Back-off: the unscheduled delay before attempt *n* (0-based) is
 `min(300, 1 · 2ⁿ)` seconds — 1, 2, 4, 8, 16, 32, 64, 128, 256, then
@@ -369,8 +532,10 @@ attempt counter; consecutive failed passes advance it [P].
 
 7.4 The policy table is **one mapping** from every known signal to a
 row `{retry, min_delay, reset_backoff, check_token, password_login,
-event, log_level}`; one test per row; an unknown signal is not in the
-table and therefore falls to "propagate" (7.2) [P]. Close-code meanings
+event, log_level}`; one test per row. A signal the table does not name
+splits two ways (§7.2): a **server-sent close code** falls to the
+unknown-close-code row below (retryable), and only an **exception raised
+by this library's own code** propagates [P]. Close-code meanings
 are [D v16 p. 9, 35] and their auth-layer reading is `auth.md` §8.1;
 the actions are this library's decisions [P], and none of the
 4004/4005/4007/4008 *actions* has been exercised on hardware — they are
@@ -390,7 +555,9 @@ client decisions, not hardware claims (auth §8.1 note). Cases:
 | **LL 401 during the bootstrap auth phase with a stored token** | per auth §4.7 the token is dead: drop (never kill), one password login on this pass [P] |
 | **LL 401 during bootstrap with password credentials** — the booting-Miniserver case | §7.5 bounded window [P] |
 | close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | retryable pass failure: back off, full pass [P] |
-| anything else | propagate (programming error) [P] |
+| close **1009** (message too big — follows §6.5's oversized frame), **1012** (restart), **1013** (try again later) | retryable pass failure: back off, full pass; 1009 logs the frame-size bound once per outage at INFO, because the bound is ours, not the server's [P] |
+| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx) | retryable pass failure: back off, full pass; `ConnectionChanged(RECONNECTING, reason=unknown-close-code)` with `close_code` set; **one INFO line per outage** naming the code (per-attempt detail at DEBUG, §9.1) [P — the supervisor must survive a code invented after this spec; the meanings of unlisted codes are unknown, so no auth action, no token decision and no password login follows] |
+| exception raised by this library's own code | propagate: end `run()`, contract error (§7.2) [P] |
 
 7.5 **Transient 401 escalation window.** A Miniserver that is booting
 answers 401 for a stretch before it is ready; treating those answers as
@@ -469,6 +636,14 @@ source or pinned by a test (WP-R §5.3):
 * the close-code meanings (`auth.md` §8.1) vs the action rows here —
   the policy table is the action source of truth, the meanings are
   cited, never re-derived;
+* the initial-tables completion predicate (§3.5) — one function, one
+  window constant, and the single `CONNECTED` call site; contract
+  ordering guarantee 1's table list must be ruled against it at the
+  contract gate (WP-F.8's S-25 question) or a test fails on the drift;
+* the API-key probe field table (§2.7) — one parse function feeding the
+  typed probe result, the TLS decision (§2.3) and the fake's probe
+  answer (`testing.md` §2), so no second reader of the pseudo-JSON can
+  appear;
 * the back-off schedule and escalation predicate — pure functions with
   vectors, no second copy inside the supervisor loop;
 * the liveness constants (§6.4) — one tuning module;
@@ -494,7 +669,8 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-R.2d-1**,
+  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-2**,
+  **LC-F.8-1**, **LC-R.2d-1**,
   **LC-R.2d-2**); none of them hardens into the public API beyond its
   named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver

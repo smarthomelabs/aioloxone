@@ -73,20 +73,23 @@ owns it, and why the fake's conformance matters.
 | HTTP is GET-only; `POST` answers `501` | transport §3.6 | [O R4 §2.1] |
 | Unknown route (HTTP or websocket word) → HTML `<errorcode>404`, no `LL` | protocol §6.5 | [O] |
 | LL algebra: unknown command word, unknown control or unknown action → `Code 200` with value `"0"`, indistinguishable from a real zero | protocol preamble, contract read-back rule | [O] |
-| Reply dialects per endpoint: `getkey2`/`getvisusalt` answer the lowercase-`code` object dialect; ordinary commands the `Code`-string dialect; `authwithtoken` may answer a bare JSON string | protocol §6 | [O] |
+| Reply dialects per endpoint: `getkey2`/`getvisusalt` answer the lowercase-`code` object dialect; ordinary commands the `Code`-string dialect; `authwithtoken` answers the **`LL`-envelope-with-object-value shape by default** — the bare JSON string is the knob `auth_with_token_bare` (§3), never the default | protocol §6, §6.4; auth §4.5 | [X + I → LC-F.6-1] |
 | Challenge endpoints never reject a user name: real user → stable salt (SHA1 typical), unknown or mis-cased → fresh salt each call + `SHA256` | auth §3.4 | [O] |
 | A plain (unencrypted) `getjwt` is refused (`400`); token commands ride the encrypted form | auth §1.1 | [D v16 p. 30] |
 | Key exchange: RSA-decrypt the session `"{key}:{iv}"`, hold it per socket, no per-message IV; reply per auth §2.5 | auth §2, §7 | [D v16 p. 9] |
-| Encrypted commands: `jdev/sps/enc/` decryption with per-message salt bookkeeping, `nextSalt` rotation tracked, `fenc` encrypts the reply value too | auth §5, §7 | [D v16 p. 26–27] |
-| Token machine: `checktoken` → `authwithtoken`, `getjwt`, `refreshjwt`, `killtoken` recorded, dead-token answers (`401`/armed `477`) drop-without-kill semantics | auth §1, §4 | [D + X per auth] |
+| Encrypted commands: `jdev/sys/enc/` and `jdev/sys/fenc/` decryption (the routes of auth §7.2's wire line) with per-message salt bookkeeping, `nextSalt` rotation tracked, `fenc` encrypts the reply value too — the per-command `enc`/`fenc`/plain choice is auth §7.6's table and the reply decryption is auth §7.7 | auth §5, §7.2, §7.6, §7.7 | [D v16 p. 26–27] |
+| Token machine: `authwithtoken`, `getjwt`, `refreshjwt`, `killtoken` (and `checktoken` only on an already-authenticated socket — auth §4.4) recorded, dead-token answers (`401`/armed `477`) drop-without-kill semantics | auth §1, §4 | [D + X per auth] |
 | `getvisusalt` → `ios/{hash}/…`: one challenge per command, wrong hash → `Code 500` | auth §6.1–6.2 | [D v16 p. 14] |
-| `enablebinstatusupdate`: acknowledgement, then the initial tables as header+body frame pairs (two websocket messages each, re-split from the corpus's logical form); deltas afterwards as one-table pushes | protocol §5, §8; transport §3.5 | [D + order [I] → LC-A.5-2] |
+| Every message it sends is preceded by its own exact 8-byte header as a **separate** websocket message: identifier **0** before every text reply (`nLen` = the reply's UTF-8 byte length), identifier **1** before a file — a text file (`data/LoxAPP3.json`, an SVG) as a text frame, a binary file as a binary frame; when a knob makes it announce a table it has nothing for, the announcement is the exact zero-length header alone with no body frame (the decoder completes it as an empty message, protocol §3.1) | protocol §1.1, §1.2, §2.2, §3.1; transport §3.4 | [D v16 p. 19, 21, 24–25; whether firmware announces empty tables at all is [I] → LC-A.5-2] |
+| `enablebinstatusupdate`: acknowledgement, then the initial tables as header+body frame pairs (two websocket messages each, re-split from the corpus's logical form); deltas afterwards as one-table pushes; the default set is the value table then the text table (transport §3.5 needs those two; daytimer/weather only via the knob) | protocol §5, §8; transport §3.5 | [D + order [I] → LC-A.5-2] |
 | A `str` state rides the text table (icon uuid, ceil-4 padding), a number the value table | protocol §5.1–5.2 | [D v16 p. 21] |
 | `keepalive` answers a header identifier 6 with no body frame | protocol §8.1 | [D v16 p. 32] |
 | Out-of-service: header identifier 5, no body, then close | protocol §2.2 | [D v16 p. 20] |
 | Close codes 4003–4008 close right after the handshake | auth §8.1 | [D] |
 | Authentication deadline: an unauthenticated socket is answered `420` and closed after `auth_deadline` seconds | auth §1.2 | [D v16 p. 9; the *number* [I] → LC-A.5-1] |
-| A structure file is served with `lastModified`, and `LoxAPPversion3` answers the version token | transport §3.4 | [D R4 §2.4] |
+| A structure file carries `lastModified` and `jdev/sps/LoxAPPversion3` answers the version token it is compared against — both requests on the **authenticated websocket** (identifier-1 header + text frame for the file, LL reply for the token), matching transport §3.4 | transport §3.4 | [D v16 p. 24–25; R4 §2.4] |
+| An **unauthenticated** structure request — either of the two requests, on a socket that has not authenticated — is refused `400`, and past the auth deadline `420` + close; the fake enforces the authentication the real device needs, on by default (§3's `http_auth` gate) | transport §3.4; auth §1.2 | [D v16 p. 9; observed refusal [I] → LC-F.8-1] |
+| `jdev/cfg/apiKey` answers exactly transport §2.7's shape: an LL string value holding **single-quoted** pseudo-JSON with `snr`, `version`, `key`, `local`, `isInTrust`, and `httpsStatus` only when the §3 `https_status` knob says TLS is available (off = the Gen 1 shape, field absent) | transport §2.7 | [R + X per transport §2.7] |
 | Secured-details route exists and answers only on the encrypted path | auth §6.6, transport §5.4 | [D + R4 §2.6] |
 
 ## 3. Knobs that deviate from firmware **on purpose**
@@ -98,14 +101,15 @@ case the firmware question (right column) has not yet answered. Every
 
 | Knob | Default | Deviation and why | Check |
 |---|---|---|---|
-| `auth_deadline` | 10 s | The documented rule is "within the first few seconds" [D]; the number is invented so tests are deterministic | **LC-A.5-1** [I] |
+| `auth_deadline` | the `auth.md` §1.2 default (5 s) — one number, stated once there | The documented rule is "within the first few seconds" [D]; the number is invented so tests are deterministic. The knob and its number are named in `auth.md` §1.2 — this row points at it and must not restate a different one (an earlier 10 s here contradicted the auth spec and the LC-A.5-1 pass criterion) | **LC-A.5-1** [I] |
 | `token_ttl` / `max_token_ttl` | clamp at 7 days | Firmware clamps long lifetimes; the clamp shape is invented | **LC-A.5-1** [I] |
 | `enforce_salt_registration` | off | Whether firmware counts salts at all is unobserved; the knob lets R.3 test the strict variant | **LC-A.5-1** [I] |
 | `require_visu_challenge` | on | Real flow is one challenge per command [D]; off accepts a secured write without the dance so tests can reach a secured control cheaply | – [P] |
-| `auth_with_token_bare` | bare string | Both success shapes are accepted by the auth machine (auth §4.5); the knob exercises each | – [P] |
-| `initial_tables` (which tables, in what order) | value, text, daytimer, weather | The order is not documented; the knob is the single flip when the capture lands | **LC-A.5-2** [I] |
+| `auth_with_token_bare` | off — success answers the `LL`-envelope-with-object shape | The envelope shape is what the auth spec expects (auth §4.5, protocol §6.4); on flips the reply to the bare JSON string so a test can drive the accepted [I] variant. Both shapes are consumed by the auth machine | **LC-F.6-1** [I] |
+| `initial_tables` (which tables, in what order) | value table, then text table — the default LC-A.5-2 states | The order is not documented and a table the device has nothing for may never be announced; the knob is the single flip when the capture lands, and accepts any subset/order of value/text/daytimer/weather. Transport §3.5's predicate needs value + text, so the default satisfies it | **LC-A.5-2** [I] |
 | `hashAlg` per user | SHA256 synthetic | Reproduces the observed unknown-user discriminator on purpose (auth §3.4) | – [O] |
-| `auth_mode` HTTP gate | off | The kit puts its own Basic-auth gate in front of its routes; a kit policy, **not** a firmware claim | – [P] |
+| **authentication gate** (`http_auth`) | **on** — the fake enforces the authentication the real device needs: no protected route (structure download, `sps/io` writes, secured commands, encrypted-path-only commands) answers an unauthenticated request (§2) | A kit gate mirroring auth §1.2 [D v16 p. 9]; off exists for hand-written kit tests only — off must never be the default a conformance scenario runs with, because an unauthenticated structure download that passes the kit fails on hardware. The gate's *behaviour* is the spec; the config field carrying it is the lane's naming choice, and the gate may ride the existing `AuthMode` enum [P] | – [P] |
+| `https_status` in the probe answer (`https_status`) | off — `jdev/cfg/apiKey` omits `httpsStatus` entirely, the Gen 1 shape (§2) | On, the fake answers `httpsStatus: 1` (or `2`, expired certificate) so a test can drive the TLS-decision rows of transport §2.3 without a TLS-capable device; the field is a *claim the fake makes about itself*, never a firmware fact [D v16 p. 10 — the field and its values; which devices carry it is the §2.7 observation] | – [P] |
 | `users`, `visu_code`, `serial`, `device_name`, `mac_address`, `api_key`, `seed` | synthetic constants | Test fixtures; never real values (`AGENTS.md` rule 2) | – [P] |
 | corpus `{hash}` wildcard matching | on | §6: the matching rule is a corpus-author agreement, not firmware behaviour | – [P] |
 
@@ -127,7 +131,11 @@ Rule: the fault enum is the enumeration — a test that walks every
 silently go untested [P]. Every fault must have at least one client-side
 conformance scenario that ends in the transport action the policy table
 promises (the supervisor package supplies the scenarios; the kit
-supplies the trigger) [P].
+supplies the trigger) [P]. An unlisted close code (the `CLOSE_CODE`
+fault with `code=`, e.g. 4999) and the websocket's own 1009/1012/1013
+need a scenario too — transport §7.4 makes them retryable, and the fault
+that triggers them is what proves the supervisor does not stop on a code
+it does not know [P].
 
 ## 5. Observability — how a test learns what happened
 
@@ -164,10 +172,19 @@ remembers across instances [P].
 `corpus=…` — never both a config and a corpus at once; that is refused,
 because a silently ignored config beside a corpus is a trap) serves the
 entry's `structure.json` when it has one, sends its `dir: "in"` frames
-after `enablebinstatusupdate` — re-splitting each logical frame into
-the strict two-message wire form (protocol §1.2) — and keeps its
-`dir: "out"` frames as expectations checkable with
-`assert_sent_matches_corpus()` [P — `docs/corpus.md`].
+after `enablebinstatusupdate`, and keeps its `dir: "out"` frames as
+expectations checkable with `assert_sent_matches_corpus()` [P —
+`docs/corpus.md`]. The wire form is always the strict two-message
+sequence of §2 (protocol §1.2): each `dir: "in"` **binary** logical frame
+is re-split into header message + body message(s); each `dir: "in"`
+**text** logical line — the corpus stores a text message as one logical
+line, header-less — gets the exact identifier-0 header **synthesised**
+and sent ahead of it (`nLen` = the line's UTF-8 byte length; a text file
+would ride identifier 1), because the wire never carries a header-less
+text message (protocol §1.1, §3.1) [P — the synthesis is a corpus-format
+bridge, not firmware behaviour; the conformance row is that a client
+fed a replay sees the identical message sequence as one fed the split
+wire form].
 
 6.2 **The `{hash}` rule, stated for corpus authors** (this is the
 contract-gate CG-4 confirmation; `schema/corpus-v1.json` stays the
@@ -258,41 +275,46 @@ change; the kit never grows a behaviour no case pins [P — WP-R §5.3].
   fixture, test and doc cites them.
 * The plugin pairing (§7.2) is guarded by one meta-test.
 
-## 11. Kit status, per work-package lens (for A.13/A.16 planning)
+## 11. Kit capability checklist (non-normative — for A.13/A.16 planning)
 
-Statuses describe **this kit** (our code, not the server), so every row
-is [I]-level in the sense of §Evidence tags — the rules honoured carry
-their own tags in §2; what this table adds is *what is exercised today*,
-named by the test files under `tests/testing/` (172 kit tests at writing
-time). It is a snapshot: a change to any listed file should tick the row
-in the same PR [P].
+**This checklist is non-normative status information, not a spec**: it
+describes *this kit* (our code, not the server) as a planning snapshot,
+so every row is [I]-level in the sense of §Evidence tags — the rules the
+fake honours carry their own tags in §2. What this table adds is *which
+capabilities the kit exercises at kit level today*. It deliberately
+names **no test files**: the test-kit lane owns `tests/testing/` and
+must not read the current bodies while rebuilding (WP-R §3, the
+implementation row), so a checklist that named files would point it at
+them. Tick the row in the same PR that changes the capability [P].
 
-| Kit area | Exercised today by | Status |
-|---|---|---|
-| Auth flow (key exchange, token machine, `refreshjwt`, `killtoken`) | `test_auth_flow.py` | exercised at kit level |
-| Secured commands (one challenge releases one entry, refusals) | `test_secured_commands.py` | exercised at kit level |
-| State, echo, zero-trap replies, pushes | `test_state_and_echo.py` | exercised at kit level |
-| Status/initial tables, text vs value tables | `test_status_updates.py` | exercised at kit level |
-| HTTP endpoints incl. GET-only and 404 HTML shape | `test_endpoints_http.py` | exercised at kit level |
-| Fault injection (every `Fault` member walked, §4) | `test_faults.py` | exercised at kit level |
-| Corpus replay and `{hash}` wildcard (§6) | `test_corpus_replay.py` | exercised at kit level |
-| Determinism under a seed (§1.4) | `test_determinism.py` | exercised at kit level |
-| Plugin registration and import purity (§7, N1) | `test_plugin.py` | exercised at kit level |
-| Redaction / no secrets in frames (§1.6) | `test_secrets.py` | exercised at kit level |
-| Lifecycle and cleanup (own device per test, no task leaks) | `test_cleanup.py` | exercised at kit level |
-| Framing/encoding helpers as the fake sees them | `test_encoding.py` | exercised at kit level |
+| Kit capability | Status |
+|---|---|
+| Auth flow (key exchange, token machine, `refreshjwt`, `killtoken`) | exercised at kit level |
+| Secured commands (one challenge releases one entry, refusals) | exercised at kit level |
+| State, echo, zero-trap replies, pushes | exercised at kit level |
+| Status/initial tables, text vs value tables, the per-message header of §2 | exercised at kit level |
+| HTTP endpoints incl. GET-only and 404 HTML shape | exercised at kit level |
+| Fault injection (every `Fault` member walked, §4) | exercised at kit level |
+| Corpus replay and `{hash}` wildcard (§6), text-line header synthesis (§6.1) | exercised at kit level |
+| Determinism under a seed (§1.4) | exercised at kit level |
+| Plugin registration and import purity (§7, N1) | exercised at kit level |
+| Redaction / no secrets in frames (§1.2's synthetic-only invariant) | exercised at kit level |
+| Lifecycle and cleanup (own device per test, no task leaks) | exercised at kit level |
+| Framing/encoding helpers as the fake sees them | exercised at kit level |
 
 Two gaps A.13 must design around, stated as of this branch:
 
-1. **Gen-1 token acquisition (`gettoken`) is not served by the fake** —
-   the pre-JWT path was never in use for the reference installation
-   (auth §4.9) and no kit test drives it. A.13's gen-1 token-flow tests
-   need the fake to serve it first; until then gen-1 token behaviour is
-   untestable here and stays behind auth §4.9's tags.
-2. **No client-side conformance scenarios exist yet** —
-   `src/aioloxone/transport/` is a placeholder package, so every §4
-   fault has its *trigger* but no supervisor scenario consuming it.
-   Those scenarios are R.3's supervisor deliverable with A.16 as the
+1. **Pre-10.2 firmware is out of the kit's world** — this library's
+   firmware floor is 10.2 (auth §4.9), the fake therefore serves no
+   pre-JWT `gettoken` acquisition, and no kit test drives one. A device
+   below the floor is reported unsupported before the socket opens, so
+   its token flow is untestable here by design; if the owner ever
+   lowers the floor, the fake needs a specified pre-JWT variant first
+   (auth §4.9's owner decision).
+2. **No client-side conformance scenarios exist yet** — every §4 fault
+   has its *trigger* but no supervisor scenario consuming it; the
+   transport layer is a placeholder package at writing time. Those
+   scenarios are R.3's supervisor deliverable with A.16 as the
    acceptance suite; A.13 must not gate on them.
 
 ## Improvements (this layer, WP-R §5)
