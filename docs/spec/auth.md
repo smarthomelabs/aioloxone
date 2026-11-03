@@ -553,7 +553,11 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `failed.new-pass` | FAILED | the transport starts a new pass | IDLE | reset the per-pass counters | — |
 | `failed.any-other` | FAILED | any other input | FAILED | diagnostic only | — |
 
-Every row is a case in `vectors/auth-machine.json` [P — S-19: a state
+Every row is a case in `vectors/auth-machine.json`, and three cases pin the
+distinctions the table folds into one row: the two fatal close codes
+separately, the missing-`hashAlg` default of §3.1a, and the used-up stale-key
+retry of §4.4a. `vectors/auth-machine.json` also carries the pure decisions —
+`am-refresh-delay-*` (§4.6) and `am-rotation-*` (§5.2) [P — S-19: a state
 machine with no pinned transition is a sketch].
 
 ## 5. Salts (per-message, distinct from the challenge salt)
