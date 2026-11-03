@@ -267,16 +267,21 @@ WS    enablebinstatusupdate           initial tables complete (§3.5)
 ```
 
 3.2 The HTTP phase and the websocket phase are separate operations
-[P]. A caller (the integration) may complete the HTTP bootstrap, then
-set up its platform layer, then ask for the websocket. The rule that
-forces the split: the Miniserver closes a socket that has not
+[P], and the public two-phase shape is §3.7's [P]. The rule that
+forces a split at all: the Miniserver closes a socket that has not
 authenticated within the first seconds (auth §1.2 [D v16 p. 9]); a
 socket opened *before* the caller is ready would sit unauthenticated
 past that deadline — the external tracker's "websocket opened too
 early" outage is the public report of exactly this failure class
 [O-class: externally reported, restated; design response is [P]].
-Consequence, normative: **the key exchange runs as the first act on the
-socket, immediately at open**, never before it [P + D v16 p. 9 step 7].
+Because §3.4 put the structure download on the authenticated socket,
+the phase a caller may finish first is **not** "everything HTTP" —
+there is no route to the structure file that skips authentication
+(§3.4) — so the caller-facing break sits after authentication and the
+structure, at §3.7's step 2, and the caller never holds a socket that
+the deadline could bite [P]. Consequence, normative: **the key exchange
+runs as the first act on the socket, immediately at open**, never before
+it [P + D v16 p. 9 step 7].
 
 3.3 Every bootstrap GET is bounded: per-request timeout, then at most
 two retries (three tries total) with an exponential base of 1 s
@@ -303,9 +308,17 @@ answers "a Message-Header … accordingly" [D v16 p. 24–25]: an **exact
 header with identifier 1** whose body is a **text** frame (protocol §1.1,
 §2.2, §3.2) — the file arrives whole in that one body, the transport
 never parses it [P]. The raw bytes plus the new `last_modified` are
-handed to the parsing layer [P]. The `/web/` variant needs the optional
-web interface and 404s without it [O, RE note `endpoints-and-hosts.md`
-§3].
+handed to the parsing layer [P]. The seam is deliberately symmetric with
+the token store: a session built with a `structure_store` hands it the
+raw bytes and the marker after a download and loads from it before the
+version-token request, so an unchanged marker means no download on the
+next start — the contract already promises the cache by *what* it caches
+(`lastModified`), the store says *where*, and "where" stays the caller's
+[P — **gate item CG-F12-7**]. A stored document is project data
+(`structure.md` SR-7.5): never logged, and a shareable copy comes from
+the redaction hook (`structure.md` SR-7.6), never from the store [P].
+The `/web/` variant needs the optional web interface and 404s without it
+[O, RE note `endpoints-and-hosts.md` §3].
 
 Auth and form, normative for this path:
 
@@ -356,9 +369,9 @@ a table count:
   silent CONNECTED on partial state [P];
 * the first `CONNECTED` of the pass is emitted only when the predicate
   holds [P — contract ordering guarantee 1, **pending the owner's
-  contract-gate ruling**: that guarantee currently enumerates value,
-  text, daytimer *and* weather, and this package does not edit
-  `docs/contract.md`; until the ruling lands, the four-table wording is
+  contract-gate ruling (gate item CG-F12-10)**: that guarantee currently
+  enumerates value, text, daytimer *and* weather, and this package does not
+  edit `docs/contract.md`; until the ruling lands, the four-table wording is
   what the contract states and §10's drift item is the pin].
 
 3.6 HTTP replies map to contract errors at the boundary [P — contract
@@ -369,6 +382,60 @@ route) → unsupported; transport failures → connection error; timeouts
 → timeout error. `POST` is answered 501 by firmware [O R4 §2.1] and
 the library never POSTs [P]. Cases: `vectors/transport.json`
 (`http-*`).
+
+3.7 **The two-phase public shape: `connect()` then `start_updates()`.**
+§3.1 is one order; it is exposed as **two** operations so a consumer can
+build what the structure implies before any device traffic arrives — the
+split §3.2 already requires, now named [P; the integration's setup order
+is the consumer this shape exists for]. The one order, in the public
+names:
+
+1. `await session.connect()` — §3.1's steps **up to and including the
+   structure phase**: probe, public key, websocket open, key exchange as
+   the first act on the socket (§3.2), authentication, the version token
+   and the structure download (§3.4). It returns once the structure is
+   parsed; from that moment `session.structure` is readable. It sends no
+   `enablebinstatusupdate` [P].
+2. *The caller* builds its own view from `session.structure` (its
+   platform layer, its subscriptions, its caches) — the library knows
+   nothing about this step and waits [P].
+3. `await session.start_updates()` — `enablebinstatusupdate`, returning
+   when §3.5's predicate holds. The pass's first
+   `ConnectionChanged(CONNECTED)` follows it, exactly as §3.5 states
+   [P — contract ordering guarantee 1].
+
+Normative consequences:
+
+* **Nothing is delivered to a subscriber before step 3.** No state value,
+  no text/daytimer/weather table entry and no `CONNECTED` reaches a
+  callback before `start_updates()` was called. Before step 3 there is no
+  status traffic to deliver — the initial tables are the answer to
+  `enablebinstatusupdate` (§3.5) — and the library invents none; if a
+  device pushes a frame early anyway, the pump (§4.1) decodes and applies
+  it (per-uuid ordering stays contract guarantee 2) and still emits no
+  `CONNECTED`, which is the one thing consumers wait for [P].
+* `start_updates()` is **idempotent and latching**: a second call on a
+  live session is a no-op, and once it has been called every later pass
+  (§7.1) includes the `enablebinstatusupdate` step without the caller
+  doing anything, so ordering guarantee 1 holds for every later
+  `CONNECTED` and no reconnect needs the caller to re-arm updates [P].
+* `snapshot()` keeps the meaning contract §"Ordering guarantees" gives it
+  (`None` until the first `CONNECTED`). The window between steps 1 and 3
+  is read through `session.structure`, never through a partial snapshot —
+  this rule changes no reading of that guarantee, it is why the split is
+  safe [P].
+* Failure semantics of step 1 are §3.1/§3.3/§3.6's: when `connect()`
+  raises, nothing keeps running (contract §"Lifecycle"). A caller that
+  never reaches step 3 (its own setup failed after `connect()`) gets no
+  `CONNECTED` and no pushes; `close()` on a half-bootstrapped session is
+  legal and ends the pass (§7.6) [P].
+* **A consumer with no platform split makes one call**: the supervisor
+  entry point `run()` (§7.1) runs both phases in this order, so the
+  single-call behaviour the contract describes still exists and the split
+  is opt-in by calling the two operations directly [P].
+* The public names, adding `start_updates()` to the contract's operation
+  list and the "nothing before step 3" sentence are additive: **contract
+  pending gate item CG-F12-1** [P].
 
 ## 4. The receive pump and reply routing
 
@@ -456,6 +523,29 @@ this section states no rule of its own, and the single
 encrypted-command builder there is the one place the terminator exists
 (the `nul_terminated` switch; its default and the open check
 **LC-R.2d-1** are in `auth.md` §7.2) [P].
+
+5.7 **Reader-side operations the session owns.** Four reads and two
+values a consumer cannot build for itself without re-inventing address
+handling, TLS hostnames and authentication; they are named here so the
+contract's operation list can carry them [P — integration review E-87,
+E-92; **contract pending gate items CG-F12-2, CG-F12-3, CG-F12-4,
+CG-F12-5, CG-F12-6**]. Naming an operation here states its behaviour; it
+does not move a rule that belongs to another section or file.
+
+| Member | Shape | Behaviour, and who owns it |
+|---|---|---|
+| `secured_command` | `async secured_command(cmd: Command, code: str) -> CommandResult` | §5.3's queue is its only path and `auth.md` §6 its only rules; the error mapping is the contract's: a wrong visualisation code → `LoxoneSecuredCodeError`, another non-success `Code` → `LoxoneCommandRejected` carrying the code, no release inside `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError`, a `jLocked` control → `LoxoneLockedError` before anything is sent, no open pass → `LoxoneConnectionError`. `code` never enters a log line, a `repr`, a `CommandResult` or a diagnostic [P — contract §"Errors"; `AGENTS.md` rule 2] |
+| `fetch_file` | `async fetch_file(path: str) -> tuple[bytes, str]` — the body and the reply's `Content-Type` | a GET of one **finite** device file (a `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still) against the session's adopted base (§2.5) on the injected session (§1.2), authenticated with the HTTP token form §3.4 names. One bounded read: `MAX_FETCH_BYTES`, a named constant sized for a still image, refused **before** the parser sees it on the same discipline as §6.5's frame bound, as a protocol error with reason `oversize-body` [P]. **Never logged**: the auth form puts a credential in the query string, so the URL is unloggable as a whole — the log line carries the route word and the byte count, redacted (§9.2) [P]. Whether every generation serves these **non-`/jdev` file routes** with that auth form is unobserved — **LC-F.12-5** [I]; until it runs, the auth construction is one named helper (`file_fetch_url`) and the flip is local |
+| `sys_info` | `async sys_info() -> str` — the raw `/jdev/sys/info` text | the undocumented diagnostics endpoint [O R4 §2.12]; the session hands out the **text** and never a parsed object, because the parse, the BOM rule and the size cap belong to `controls/system.md` (`parse_sys_info`, `MAX_SYS_INFO_BYTES`) [P]. Nothing in the library polls it: a consumer that polls owns that timer (`AGENTS.md`'s push rule) |
+| `https_status` | `session.https_status: int \| None` | the §2.7 probe field as the session's own view, refreshed per pass: `1` TLS available, `2` certificate expired, `None` = the probe carried nothing (§2.3's no-information branch). The certificate-expired repair reads it; the TLS *decision* stays §2.3's [D v16 p. 8 step 1b + P] |
+| `token_rights` | `TokenData.token_rights` (optional, additive) and `session.token_rights` | the raw `tokenRights` value of `auth.md` §4.1's reply, carried **undecoded**: no document names the bits, so no rule in this library keys on them and none is invented [D presence + D absence of meaning]. A consumer surfaces the value (its own "user lacks a right" repair); the structure's separate `userRights` field is `structure.md` SR-3.1's, contradiction and check (LC-R.2b-7) included. A token store written before the field exists round-trips with it absent, never with a guessed value [P] |
+| minimum firmware | `aioloxone.structure.MINIMUM_SUPPORTED_FIRMWARE`, `meets_minimum_firmware(version)` | the public constant a consumer checks **before** building a client, so "firmware too old" is a config-flow answer and not a failed connect. The floor's value, its evidence and the "report unsupported before the socket opens" rule are `auth.md` §4.9's (with `structure.md` SR-2.3 taking the same number) — cited here, never re-derived [P] |
+
+`fetch_file` and `sys_info` are caller-initiated reads; they make the
+library no more polling than `command()` does [P]. `secured_command` is
+already in the contract's `MiniserverSession` protocol but missing from
+`docs/contract.md`'s operations list — that list is CG-F12-2, and this
+section adds no signature of its own beyond CG-F12-3/4/5.
 
 ## 6. Liveness
 
@@ -583,15 +673,39 @@ callback is awaited must still reach the teardown path (CG-1's
 consequence) [P].
 
 7.7 The structure file is re-checked on every reconnect pass: the
-version token (§3.4) compared with the cached `lastModified`; on
-difference emit `StructureChanged(last_modified)` **before** applying
-the new structure's states (contract ordering guarantee 3) [P + D].
+version token (§3.4) compared with the cached `lastModified`. On a
+difference the order is fixed: download, **apply** the new structure,
+then emit `StructureChanged(last_modified)`, then dispatch states [P —
+contract ordering guarantee 3 requires only that the event precede the
+states of a newly-appearing control; applying first is what makes the
+event usable, because a consumer reading `session.structure` from inside
+the callback must see the structure the event announces and not the one
+it replaces, and the event's payload stays `last_modified`]. Joining old
+and new is the consumer's diff (`structure.md` §8), never the session's:
+the session applies and announces [P].
+
 While the session is live, the structure's `modifications` global state
-(its uuid delivered by the structure layer) is watched: a change pushes
-a `StructureChanged`, and the new file is downloaded on the next pass
-[D — R4 §2.9 documents the state; observing its push on the house is
-the hardware item the supervisor package files with its own check id;
-the rule above does not depend on the timing] [P].
+(its uuid is delivered by the structure layer, `structure.md` SR-3.3) is
+the live signal — and narrower than its name: the document publishes it
+for "structural changes made via API (not via Loxone Config)" [D v17
+p. 11 §globalStates; R4 §2.9]. Rules [P + D]:
+
+* a `modifications` change triggers §3.4's cache gate **immediately, on
+  the live socket** — not "on the next pass": deferring the download
+  would let states of new controls arrive against the stale model, the
+  one thing ordering guarantee 3 forbids;
+* the emit order of the paragraph above applies to the push as well, so
+  model, event and states agree at every point a consumer can observe
+  [P];
+* a Loxone Config deploy that pushes nothing on the live socket is
+  therefore noticed at the next pass, where §3.4's version-token
+  comparison runs. Whether such a deploy pushes anything at all — on
+  `modifications` or on any other state — has never been observed:
+  **LC-F.12-4** [I; named flip `structure_change_push_seen`, one flag in
+  the live-watch decision]. The library **polls nothing** for it
+  (`AGENTS.md`'s push rule); a bounded detection delay for the consumer
+  would be an opt-in interval, default off, and that is a contract
+  question — **CG-F12-11** — not a timer this layer invents [P].
 
 ## 8. Token persistence
 
@@ -619,11 +733,15 @@ returned per protocol §5.6/§3.2/§2.5 (every value, once each per
 occurrence), close-code decisions (one INFO line per outage at its
 policy level, per-attempt detail at DEBUG), callback exceptions (once
 per subscriber per outage at WARNING), unsolicited replies (once),
-kill failures (once) [P — WP-R §5.5 hygiene, the review's
+kill failures (once), and one line per failed §5.7 read carrying the
+route word and the byte count — never a URL, whose query carries a
+credential (§5.7) [P — WP-R §5.5 hygiene, the review's
 "log at most once per outage" rule].
 
 9.2 Every logged command travels through the redaction rule set
-(command-for-log); auth replies, salts, tokens, hashes, secured
+(command-for-log; the one hook and its names are `structure.md` SR-7.6's
+— this layer is a caller, never a second rule set); auth replies, salts,
+tokens, hashes, secured
 details, personal structure fields never appear unredacted anywhere
 [O — `AGENTS.md` never-rules; auth §9; contract §"Errors" — messages
 carry no secret, host or serial].
@@ -636,10 +754,14 @@ source or pinned by a test (WP-R §5.3):
 * the close-code meanings (`auth.md` §8.1) vs the action rows here —
   the policy table is the action source of truth, the meanings are
   cited, never re-derived;
+* the bootstrap order (§3.1) — the step list exists once, and §3.7 names
+  the public operations that expose it without stating a step of its own
+  (WP-R §5.3);
 * the initial-tables completion predicate (§3.5) — one function, one
   window constant, and the single `CONNECTED` call site; contract
   ordering guarantee 1's table list must be ruled against it at the
-  contract gate (WP-F.8's S-25 question) or a test fails on the drift;
+  contract gate (WP-F.8's S-25 question, carried as gate item
+  **CG-F12-10** by WP-F.12) or a test fails on the drift;
 * the API-key probe field table (§2.7) — one parse function feeding the
   typed probe result, the TLS decision (§2.3) and the fake's probe
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
@@ -651,6 +773,11 @@ source or pinned by a test (WP-R §5.3):
   compares them so the docs cannot drift;
 * the HTTP-status → error mapping (§3.6) vs the contract error table —
   the same test pattern;
+* the reader-side reads (§5.7) — one helper builds a device file URL and
+  owns its size bound and its log line, so no second place in the
+  library assembles an authenticated URL (the query carries a
+  credential), and the diagnostics text of `/jdev/sys/info` has exactly
+  one parser, `controls/system.md`'s [P];
 * the TLS decision inputs (§2.3) — one function, both callers (client
   construction and the config-flow probe) read it.
 
@@ -670,7 +797,7 @@ source or pinned by a test (WP-R §5.3):
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
   tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-2**,
-  **LC-F.8-1**, **LC-R.2d-1**,
+  **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**, **LC-R.2d-1**,
   **LC-R.2d-2**); none of them hardens into the public API beyond its
   named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver

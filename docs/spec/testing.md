@@ -51,8 +51,8 @@ the fake (`FakeMiniserver`, `FakeMiniserverConfig`,
 `UserAccount`, `AuthMode`, `EchoRule`), the synthetic device
 (`default_structure`, `default_states` and its exported uuid constants),
 the corpus-driven conformance runner (a later package), and — the
-decision N2 addition — the **integration harness** of §8 [P — shipped
-kit API].
+decision N2 addition — the **integration harness** of §8, whose names
+§8.4 fixes [P — shipped kit API].
 
 1.4 Determinism: every salt, key pair, token and uuid the fake mints
 comes from an injectable seed; two runs with one seed produce
@@ -237,9 +237,8 @@ protocol knowledge — exactly the kind the integration must not own.
   client session (bootstrap → connect → subscribe → command), so a
   consumer test ends with *events flowing and commands recorded*, not
   with sockets;
-* the same steering helpers under the names the consumer tests already
-  read: set-and-push (`push`/`feed`), echo rules, faults, and the
-  recorded-command list;
+* the same steering helpers under the names §8.4 fixes — set-and-push,
+  echo rules, faults, and the recorded-command list;
 * teardown owned by the harness: no task, socket or fake outlives the
   test;
 * the harness uses only the public kit API — the same face the
@@ -250,6 +249,42 @@ future client: the fake is validated against raw aiohttp plus the
 protocol-layer primitives, so the fake is never proven by the very
 client it later proves [P — the conformance discipline; the harness is
 additionally covered through its own tests].
+
+8.4 **The names** (normative). §8.2 states what the harness does; a
+consumer cannot import behaviour, so this table is the interface. The
+R.3 lane **`testing`** (`queue/RUN-R.3.md` wave 2 — owner decision N2's
+delivery row) ships exactly these names in `aioloxone.testing`; a
+consumer imports them and defines no harness, fake or fault helper of
+its own [P]. Every behaviour behind a name is owned by the section cited
+in the last column — this table renames nothing and states no rule.
+
+| What a consumer test does | Name it imports | Owned by |
+|---|---|---|
+| build one device + one contract-shaped client | `MiniserverHarness` (class), `run_harness(fake=…, client_session=…, config=…)` (async context manager) | §8.2; the caller's `aiohttp.ClientSession` is a **required** argument and is never closed by the harness (kit mirror of `AGENTS.md` rule 5) [P] |
+| read the pieces | `harness.fake` (the `FakeMiniserver`), `harness.session` (the contract-shaped client) | §8.2 |
+| run the whole documented pass for the common case | `await harness.setup()` (bootstrap → connect → structure → updates, `transport.md` §3.7's two steps in order) | §8.2 |
+| drive the split itself | `await harness.session.connect()`, then `await harness.session.start_updates()` | `transport.md` §3.7 — the harness does not choose the consumer's bootstrap shape [P] |
+| broadcast a state so subscribers see it | `harness.push(uuid, value)`, `harness.push_text(uuid, text)` | §5.2 (`push` picks value vs text table by type; `push_text` is the text-table spelling and takes a `str`) |
+| set a state **without** broadcasting | `harness.feed(uuid, value)` | §5.2 — `feed` never broadcasts, so a test that means "the device told the client" must call `push`/`push_text` |
+| teach the fake that a write moves a state | `harness.echo(action_uuid, action, state_uuid, value)` | §5.2 |
+| assert what the device received | `harness.sent` → tuple of `SentCommand` (decrypted) | §5.1 — a read-only view, never a list the test appends to |
+| break the connection on purpose | `harness.inject(fault, **params)`, `harness.clear_faults()` | §4's `Fault` enum is the enumeration: `Fault.DROP_TCP`, `Fault.STALL`, `Fault.CLOSE_4003` … `Fault.CLOSE_4008`, `Fault.CLOSE_CODE(code=…)` |
+| answer a route the kit does not model | `harness.fake.add_handler(prefix, fn)` | §5.4 |
+| as a fixture | `miniserver_harness` (function scope, yielded by the `aioloxone` `pytest11` plugin beside §7.1's three kit fixtures), already set up and torn down | §7.1's mechanism, §8.2's teardown ownership |
+
+**Extending the fixture without shadowing it** [P]: a consumer extends
+`miniserver_harness` by *requesting* it and returning something derived
+— `def loxone_harness(miniserver_harness, hass): …` — under the
+consumer's own prefix. Redefining `miniserver_harness` (or
+`fake_miniserver`, `fake_miniserver_config`, `fake_miniserver_factory`)
+in a consumer `conftest.py` *replaces* the plugin fixture for every test
+under that directory: the kit's teardown stops owning the device, so a
+fake, socket or task outlives the test (§1.4's cleanup invariant) and the
+consumer's suite silently stops exercising the shipped kit. The four kit
+fixture names and `miniserver_harness` are reserved for the kit; a
+consumer-side name that means the same thing (`feed` for a broadcast,
+`sent_commands`, `drop_connection`, `stall_connection`) is the drift N2
+exists to prevent — the kit's spelling is the one above (§5.1, §5.2, §4).
 
 ## 9. Conformance corpus, per-layer vectors, and their split
 
@@ -274,6 +309,11 @@ change; the kit never grows a behaviour no case pins [P — WP-R §5.3].
 * The synthetic uuid constants exist once (`structures.py`) and every
   fixture, test and doc cites them.
 * The plugin pairing (§7.2) is guarded by one meta-test.
+* The harness interface (§8.4) exists once: the kit exports those names
+  and the consumer imports them. One kit test imports every name in the
+  §8.4 table — a rename fails an import, it does not quietly stale the
+  table — and the consumer's suite keeps no harness, fake or fault
+  helper of its own (§8.1) [P — WP-R §5.3].
 
 ## 11. Kit capability checklist (non-normative — for A.13/A.16 planning)
 

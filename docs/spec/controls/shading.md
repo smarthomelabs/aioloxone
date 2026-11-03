@@ -74,10 +74,58 @@ line].
 
 Device-class mapping `cover_kind(animation, gate=…)`: the Jalousie
 `details.animation` table (0 Blinds, 1 Shutters, 2 Curtain both sides,
-4 Curtain left, 5 Curtain right, 3 unsupported) and the Gate table
+3 Not supported, 4 Curtain left, 5 Curtain right) and the Gate table
 (0 Garage Door, 1/2 single gate left/right, 3 both sides, 4/5 folding
-left/right) differ [D §Jalousie 3693-3699; D §Gate 2834-2840]; unknown
+left/right) differ [D §Jalousie 3694-3701; D §Gate 2834-2840]; unknown
 values decode to *no class*, never a guess [S].
+
+### The animation values the document does not name — 6 above all
+
+The Jalousie table has six entries and stops: `0 = Blinds`,
+`1 = Shutters`, `2 = Curtain both sides`, `3 = Not supported`,
+`4 = Curtain Left`, `5 = Curtain Right` [D §Jalousie 3694-3701]. *Structure
+File* v16 lists the same six, word for word [D v16 §Jalousie 3649-3656].
+**Neither export contains a `6`, and neither export contains the word
+"awning" at all** — not for a Jalousie, not for any other cover type
+[D absence: whole-document search of both text exports]. The integration
+review (E-70) asked for a page reference for "animation 6 = awning"; there
+is none, so this spec takes the other branch of that choice and states the
+status positively:
+
+* **6 is unsupported by this library.** `cover_kind(6)` → `None`, exactly
+  like every other value the table does not name (7, `"1x"`, 2.5, a
+  boolean, a missing key) [S — the rule above]. The Jalousie branch is the
+  only place slats exist, and the document restricts them to one entry:
+  `shadePosition` is "important only for animation 0 = blinds" [D
+  §Jalousie 3717-3719], which is as close as the document comes to
+  discussing a seventh animation.
+* The merged library's `6 → awning` is *another client's* mapping [X], and
+  that client also reads **3** as a shutter where the document prints "Not
+  supported" [X]. A device class copied from a foreign table is a guess,
+  and a guess here decides what entity a user is offered for a drive
+  nobody has identified: **both** entries are retired, and 3 is no class
+  either (the document's own word for it is "Not supported") [D §Jalousie
+  3699 + S].
+* `CoverKind.AWNING` consequently has **no producer** in this family — the
+  Gate table yields garage, gate and door classes only [D §Gate
+  2834-2840]. Removing the enum member is the shading lane's public-API
+  call with the owner, not a spec decision; what is decided here is that
+  no animation value may be invented to reach it [S].
+* The **control is not lost.** A Jalousie reporting animation 6 keeps its
+  type, its states and its documented commands (this file §Jalousie); what
+  it does not get is a device class, so a consumer renders it with whatever
+  generic shape it already uses for `cover_kind(...) is None` and reports
+  *unknown* — which is precisely the "keep the legacy device class"
+  instruction E-70 asks the integration to withdraw. That sentence lives in
+  the integration's repository; nothing here implements its removal [P].
+* **LC-F.12-2** is the open question: does any real project report
+  `animation` 6 (or 3) on a Jalousie, and what device sits behind it? A
+  capture or a document page that names 6 promotes it into the table — one
+  table row plus vectors — and until then it decodes to no class [I —
+  `cover_kind`'s Jalousie table is the single flip point].
+* Vectors: `ctl-sh-016` (the six documented values plus the unknowns) and
+  `ctl-sh-017` (the two retired guesses, each with the merged value in
+  `current`).
 
 ## Window
 
@@ -150,7 +198,8 @@ central is out of modelled scope — consumers drive the members (WP-R §5.6
   0 = idle, missing = unknown [S].
 * **Explicit zero:** a cover command for 0 % open is sent (closed is a
   command, not the absence of one) — the same rule family as N7 [S].
-* **§5.3 pins:** the animation→class tables (both variants), the
+* **§5.3 pins:** the animation→class tables (both variants, and 6 → *no
+  class*), the
   WindowMonitor bit table, and the single inversion functions are
   capability tables — generate or pin; this file quotes the document line
   ranges so a doc test can check both directions.
@@ -162,4 +211,5 @@ central is out of modelled scope — consumers drive the members (WP-R §5.6
   `cover_kind`.
 * **Open flips:** LC-A.10-1 (Gate stop word, Gate position base, lamelle
   jitter), LC-A.10-2 (Window stop mid-travel), LC-A.10-3 (contact code
-  table).
+  table), LC-F.12-2 (does any project report Jalousie animation 6 or 3,
+  and behind what device).

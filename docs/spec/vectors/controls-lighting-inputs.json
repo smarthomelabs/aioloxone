@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Lighting and inputs (WP-R R.2c, corrected by WP-F.10). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README §Numbers, LC-R.2c-2). Builders emit the final escaped segment (README §Command construction) and the documented unspaced hsv(...)/temp(...) separator (LC-R.2c-2 flip point). Cases whose expect differs from the merged library carry \"current\" — prose only, never an expectation (README §Vectors). The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\". Numeric expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md).",
+  "note": "Lighting and inputs (WP-R R.2c, corrected by WP-F.10). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README §Numbers, LC-R.2c-2). Builders emit the final escaped segment (README §Command construction) and the documented unspaced hsv(...)/temp(...) separator (LC-R.2c-2 flip point). Cases whose expect differs from the merged library carry \"current\" — prose only, never an expectation (README §Vectors). The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\". Numeric expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md). Mood-id cases ctl-lt-032…038 follow controls/lighting.md §Mood ids are text tokens: an id is an opaque text, so op lcv2_mood_id applies the single normaliser — `value`→`text` for one id, `values`→`texts` per element — and a null in `texts` means *no information*.",
   "cases": [
     {
       "id": "ctl-lt-001",
@@ -561,7 +561,7 @@
     },
     {
       "id": "ctl-in-004",
-      "source": "[D absence §InfoOnlyAnalog 2933-2947 + S] no generic error sentinel exists: -1.0 and 0.0 are readings; only a missing/non-numeric value is no reading (named-state marker question: LC-F.10-4)",
+      "source": "[D §InfoOnlyAnalog 2933-2947 + S README rules 1-4] every number is a reading: -1.0 is a value, 0.0 is a value, and only an unreadable payload is None (inputs.md §Analog values)",
       "given": {
         "op": "analog_value",
         "values": [
@@ -578,11 +578,12 @@
           12.5,
           null
         ]
-      }
+      },
+      "current": "the merged analog_value maps -1.0 to None through LOXONE_ERROR_VALUE, a constant copied from another client [X]; the merged signature returns object and passes a numeric string through as text"
     },
     {
       "id": "ctl-in-005",
-      "source": "[S] a negative temperature is a fact: decoding -1 to 'no reading' deletes a real frost value — 0 and -1 are values, not absence",
+      "source": "[S inputs.md §Analog values] a negative temperature is a fact: decoding -1 to \"no reading\" deletes a real frost value - 0 and -1 are values, not absence; the decoder yields a float",
       "given": {
         "op": "analog_value",
         "values": [
@@ -592,10 +593,11 @@
       },
       "expect": {
         "results": [
-          -1,
+          -1.0,
           -0.5
         ]
-      }
+      },
+      "current": "the merged analog_value answers None for -1 (its sentinel) and returns -0.5 unchanged; the merged signature returns object, so an int in stays an int out"
     },
     {
       "id": "ctl-in-006",
@@ -690,6 +692,177 @@
           "Küche 21°C"
         ]
       }
+    },
+    {
+      "id": "ctl-in-009",
+      "source": "[S inputs.md §Analog values + README §Value reading rules 1, 2 and 4] a numeric string is the number, a bool is not a number, junk is no information, and the answer is always float | None",
+      "given": {
+        "op": "analog_value",
+        "values": [
+          -1,
+          "-1",
+          " 21.5 ",
+          "",
+          "abc",
+          true,
+          [
+            1
+          ],
+          1.5,
+          "1e3",
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          -1.0,
+          -1.0,
+          21.5,
+          null,
+          null,
+          null,
+          null,
+          1.5,
+          1000.0,
+          null
+        ]
+      },
+      "current": "the merged analog_value returns the input object unchanged for every case except -1.0 and None: '-1' and ' 21.5 ' come back as text, True and [1] pass through, and '1e3' stays a string"
+    },
+    {
+      "id": "ctl-lt-032",
+      "source": "[D §LCV2 4104-4106, 4125-4129 + S] the document spells a mood id as an ID… token: the normaliser returns that text, never None and never an int",
+      "given": {
+        "op": "lcv2_mood_id",
+        "value": "ID12"
+      },
+      "expect": {
+        "text": "ID12"
+      },
+      "current": "the merged lcv2_mood_id answers None (int(\"ID12\".strip()) fails), so parse_mood_list drops every mood of such a project and lcv2_plain_turn_on_command falls to `plus` — E-42"
+    },
+    {
+      "id": "ctl-lt-033",
+      "source": "[S lighting.md §Mood ids are text tokens + README §Value reading rule 4] numbers become their shortest decimal text, a string keeps its exact spelling; nothing coerces through int, so \"007\" keeps its identity",
+      "given": {
+        "op": "lcv2_mood_id",
+        "values": [
+          "7",
+          7,
+          7.0,
+          "  ID8  ",
+          "007",
+          "0"
+        ]
+      },
+      "expect": {
+        "texts": [
+          "7",
+          "7",
+          "7",
+          "ID8",
+          "007",
+          "0"
+        ]
+      },
+      "current": "the merged normaliser answers 7, 7, None, None, 7, 0: 7.0 and the token are no id at all, and \"007\" silently becomes 7"
+    },
+    {
+      "id": "ctl-lt-034",
+      "source": "[S README §Value reading rules 1, 2 and 4] a bool, a container, a blank string, a non-integral float and None stay no information — pinned so the text rule cannot widen",
+      "given": {
+        "op": "lcv2_mood_id",
+        "values": [
+          true,
+          "",
+          "   ",
+          null,
+          [
+            "ID1"
+          ],
+          1.5
+        ]
+      },
+      "expect": {
+        "texts": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "id": "ctl-lt-035",
+      "source": "[S README §Command construction: path arguments are case-sensitive] case is kept, never folded: three distinct tokens",
+      "given": {
+        "op": "lcv2_mood_id",
+        "values": [
+          "ID1",
+          "id1",
+          "Id1"
+        ]
+      },
+      "expect": {
+        "texts": [
+          "ID1",
+          "id1",
+          "Id1"
+        ]
+      },
+      "current": "the merged normaliser answers None for all three"
+    },
+    {
+      "id": "ctl-lt-036",
+      "source": "[D §LCV2 4090-4124 + S] a moodList entry needs a normalisable id and a string name: token ids keep their entry, junk still drops it",
+      "given": {
+        "op": "parse_mood_list",
+        "raw": "[{\"id\":\"ID1\",\"name\":\"Cozy\"},{\"id\":\"ID12\",\"name\":\"Party\"},{\"id\":true,\"name\":\"Junk\"},{\"name\":\"No id\"}]"
+      },
+      "expect": {
+        "ids": [
+          "ID1",
+          "ID12"
+        ]
+      },
+      "current": "the merged parse_mood_list drops all four entries and returns () — the whole mood list of a token-id project is empty"
+    },
+    {
+      "id": "ctl-lt-037",
+      "source": "[S lighting.md §On-state order step 1 + §Mood ids] one element that will not normalise makes the whole activeMoods read no mood information — it never asserts on, and the circuit axis decides",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [
+          "ID1",
+          true
+        ],
+        "master": null,
+        "circuit_levels": [
+          0.0
+        ]
+      },
+      "expect": {
+        "is_on": false
+      },
+      "current": "the merged lcv2_is_on answers True for any element it cannot read (lcv2_mood_is_off(None) is False), so an unreadable token asserts on — and an all-off token list such as [\"ID0\"] would read on too"
+    },
+    {
+      "id": "ctl-lt-038",
+      "source": "[D §LCV2 4159-4160 + S] the builder sends the token back verbatim: changeTo/ID12, the id taken from the block's own mood list",
+      "given": {
+        "op": "command_change_mood",
+        "mood_id": "ID12",
+        "mood_ids": [
+          "ID0",
+          "ID12"
+        ]
+      },
+      "expect": {
+        "action": "changeTo/ID12"
+      },
+      "current": "the merged builder emits the same text but is annotated mood_id: int, and it never consults the mood list, so the enumeration rule (ctl-lt-025) cannot see a token"
     }
   ]
 }

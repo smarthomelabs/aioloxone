@@ -2170,6 +2170,223 @@ after a password change, duplicate-entry abort) and will live in
   file to anyone) is a privacy fact the owner must know.
 - **Result:** open
 
+### LC-F.12-4. Does a Loxone Config deploy push anything on a live socket? — owner, read-only (any project, Config needed)
+
+- **Helper:** `structure_change_push_seen` — the one flag in the
+  live-watch decision of `docs/spec/transport.md` §7.7 (which signal is
+  allowed to trigger the cache-gated re-check while the session is up).
+- **Tests that depend on it:** none in `docs/spec/vectors/` — this is a
+  device behaviour, not a rule with an expected value; what depends on it
+  is §7.7's rule that a Config deploy is noticed at the next pass, and
+  the integration's dynamic add/remove package (`stale-devices`).
+- **The doubt:** [I] — the *Structure File* publishes `modifications`
+  for "structural changes made via API (not via Loxone Config)" [D v17
+  p. 11], which reads as: an app/API change pushes a text event on that
+  uuid and a Config deploy pushes nothing. If so, a consumer that only
+  listens sees a deployed program at the next reconnect pass, not within
+  seconds, and the only way to bound that delay is an opt-in marker poll
+  (contract question CG-F12-11). Whether a Config deploy is genuinely
+  silent on an open, authenticated socket — on `modifications`, on
+  another state, or in a close/reopen — has never been observed here.
+- **Observe first (read-only):** one ordinary authenticated session with
+  the read-only watch open on the `modifications` uuid (its uuid comes
+  from `globalStates`, no credential leaves the log line): note what the
+  socket carries in the minute after a "save to Miniserver" that changes
+  nothing, so a baseline exists for "no event".
+- **Test (owner runs it, write on the *device configuration*, never on
+  an actuator):** with the same session open, add one virtual input in
+  Loxone Config, save to the Miniserver, and record only the *shape* of
+  what arrives (no event / a text push on the `modifications` uuid / a
+  value change on some other uuid / a socket close and reopen) and the
+  seconds until `jdev/sps/LoxAPPversion3` answers a different token.
+- **Pass:** something arrives within a few seconds and identifies the
+  change → set **Result:** with the observed signal, mark §7.7's live
+  rule observed for that generation, and CG-F12-11 stays unneeded.
+- **Fail:** the socket is silent and the new marker only appears at the
+  next pass → settle negative here; §7.7 keeps the next-pass wording, and
+  the owner decides CG-F12-11 (an opt-in `structure_check_interval`,
+  default off) if the integration needs a bounded delay.
+- **Why it matters:** the integration's promise "a new control appears
+  without a reload" is only true within the delay this check measures,
+  and a silent socket plus a library that invents a poll would break the
+  project's no-polling rule for a guess.
+- **Result:** open
+
+### LC-F.12-5. Do device file routes answer an authenticated HTTP GET with the token form? — owner, read-only (one Gen 2, one Gen 1 wanted)
+
+- **Helper:** `file_fetch_url` — the one place `docs/spec/transport.md`
+  §5.7 builds an authenticated URL for `fetch_file`, so the auth form is
+  a local flip and the token never reaches a log line.
+- **Tests that depend on it:** no vector (a route's reachability is not
+  a computable rule); the kit's route table grows the answered route when
+  this settles, and the integration's camera/image package consumes the
+  result shape.
+- **The doubt:** [I] — the documented HTTP token form is
+  `?autht={hash}&user={user}` with the plaintext token accepted since
+  11.2 [D, research 04 §2.5; `docs/spec/transport.md` §3.4], and every
+  route this repository has authenticated is a `/jdev/…` or `/data/…`
+  one. Bell pictures (`camimage/{uuid}/{timestamp}`) and an intercom
+  still are neither: whether they accept that auth, demand the web
+  interface's session, or answer anonymously on the LAN is unobserved —
+  and an answer that "only a cookie works" would put a browser session
+  in a library that must not own one.
+- **Observe first (read-only):** with debug logging on (redacted), fetch
+  one still image through the client once this ships and record only the
+  numeric status and the `Content-Type`; never the URL, never the image.
+- **Test (owner runs it, read-only):** against a device with an intercom,
+  `GET` one `camimage/…` path (a) with the token query form and (b) with
+  no auth, from the LAN address and from the `{ip-with-dashes}…` TLS
+  hostname form; record status codes and content types only. RFC 5737
+  documentation addresses in anything written down; no serial, no
+  project name.
+- **Pass:** the token form answers `200` with an image content type on at
+  least one generation → set **Result:**, `file_fetch_url` keeps that
+  form, and §5.7's `[I]` becomes observed for those generations.
+- **Fail:** `401`/`403`/`404` with the token form where the browser
+  succeeds → record which auth the route wants; if it is a web-interface
+  session, `fetch_file` refuses that route with the unsupported error and
+  the consumer fetches the still itself on its own session (owner
+  decision, recorded here — the library never owns a cookie jar).
+- **Why it matters:** the doorbell "last visitor" image is the
+  most-requested missing feature of the integration; a fetch operation
+  that only looks right in a spec is a camera that never shows a
+  picture, and one that quietly starts a browser session breaks the
+  injected-session rule of `AGENTS.md`.
+- **Result:** open
+
+### LC-F.12-1. Irrigation `select/{zone}`: which id base opens zone 1? — volunteer with an Irrigation block wanted (write on the valve, owner's go)
+
+- **Helper:** `irrigation_select_segment(zone)` — the single place the id
+  base exists (`docs/spec/controls/irrigation.md` §The `select` base); the
+  constants `IRRIGATION_SELECT_OFF`/`IRRIGATION_SELECT_ALL` hold the two
+  specials.
+- **Tests that depend on it:** `docs/spec/vectors/controls-irrigation.json`
+  `ctl-ir-006` (the shift and the specials), `ctl-ir-007`/`ctl-ir-008`
+  (which ids refuse) and `ctl-ir-009` (the duration commands, whose base
+  this check also settles).
+- **The doubt:** [I] — one section contradicts itself. `currentZone`
+  counts zones from **0** ("0 - Zone 1", "8 - All active") while the very
+  next block documents `select/{zone ID}` with **0 - Deactivate all** and
+  **9 - Activate all** [D v17 p. 86-87 §Irrigation 3643-3649 vs
+  3671-3675]. Both cannot be the same zero-based id space: on a 0-based
+  reading `select/0` can never open the first zone. The spec adopts the
+  one reading that addresses all eight zones and keeps both specials
+  usable (`select/{zone+1}`); the alternative is 0-based with an
+  unaddressable zone 1. This entry is the **one** id for the question:
+  the integration's package prompt for the same doubt names the id
+  `LC-B.24-1` in its evidence table (no entry for it exists in either
+  repository's `LIVE-CHECKS.md` yet), so this entry takes the question
+  over: the rule lives in the library
+  (`docs/spec/controls/irrigation.md`) — one question, one id, the
+  integration review's E-44/E-72 complaint about this very pair.
+- **Observe first (read-only):** with the read-only watch on the block's
+  `currentZone` and `zones` states, note the zone list the project
+  reports (`id` values and names — names are project text, do not record
+  them) and confirm `currentZone` is `-1` while nothing runs.
+- **Test (owner runs it — this opens a valve, so a real go and a
+  watering season or a disconnected valve):** from the *unconfigured*
+  state, send `select/1`, wait, and record only the numeric
+  `currentZone`; stop; then send `select/2` and record again. Nothing
+  else: no `setDuration`, no `startForce`.
+- **Pass:** `select/1` makes `currentZone` read `0` and `select/2` makes
+  it read `1` → the one-ahead reading is right, `ctl-ir-006` stands
+  unchanged, and the duration commands keep the documented 0-based `id`.
+- **Fail:** `select/1` reads `currentZone` `1` (the same number back) →
+  the base is 0-based; flip the one line in `irrigation_select_segment`,
+  move `ctl-ir-006`, and record here whether `setDuration` then shares the
+  base or genuinely differs from `select` (the spec keeps both spellings
+  possible only until this is written down).
+- **Why it matters:** a wrong base waters the wrong zone in the right
+  garden, or opens "all" when the user asked for the vegetable bed; and
+  every consumer would otherwise guess its own base, which is how two
+  repositories ended up with two ids for this one question.
+- **Result:** open
+
+### LC-F.12-2. Does any project report Jalousie `animation` 6, and behind what drive? — volunteer project wanted, read-only (structure file only)
+
+- **Helper:** the Jalousie table behind `cover_kind(animation)` — the
+  single place a Jalousie animation becomes a device class
+  (`docs/spec/controls/shading.md` §The animation values the document does
+  not name).
+- **Tests that depend on it:** `docs/spec/vectors/controls-shading-security-intercom.json`
+  `ctl-sh-016` (the documented six plus the unknowns), `ctl-sh-017` (6) and
+  `ctl-sh-018` (3).
+- **The doubt:** [I] over [X] — both *Structure File* exports enumerate six
+  Jalousie animations, `0 = Blinds` … `5 = Curtain Right` with
+  `3 = Not supported`, and stop [D v17 §Jalousie 3694-3701, D v16
+  §Jalousie 3649-3656]; neither export carries a `6` and neither carries
+  the word "awning" anywhere [D absence]. One other client nevertheless
+  maps 6 to an awning and 3 to a shutter [X], and that mapping reached our
+  merged table. Whether any firmware writes `6` into `details.animation`,
+  and what physical drive sits behind it when it does, has never been
+  observed here — and the integration review (E-70) could not produce a
+  page reference for its "6 = awning" either.
+- **Observe first (read-only):** nothing on the wire. From a volunteer
+  project's *redacted* `LoxAPP3.json` (no names, no uuids, no serial, no
+  project/room/user text — the redaction rule of
+  `docs/spec/structure.md` SR-7.6 applies before anything is pasted here),
+  list the **distinct** `details.animation` values of every block that
+  carries the key at all — §Jalousie and §Gate document it, §Window does
+  not [D §Jalousie 3694, §Gate 2834] — with a count per value.
+- **Test:** none — this is a configuration-shape question, and sending an
+  invented `animation` value would mean editing a project, which this check
+  must not do.
+- **Pass:** a capture, or a document page cited by version and section,
+  shows a `6` on a block whose drive the owner can name → add that row to
+  `cover_kind`'s Jalousie table with the capture id, choose the
+  `CoverKind`, move `ctl-sh-017` from `current` to a documented expectation
+  and settle this entry.
+- **Fail:** the surveyed projects carry no `6` (and 3 only where the
+  document calls it "Not supported") → settle negative here, keep "no
+  class, never a guess", and the `CoverKind.AWNING` member stays without a
+  producer until the owner removes it.
+- **Why it matters:** a device class is what the user is offered — offer
+  "blind" with a slat control for a drive that has no slats and the entity
+  invites a command the hardware ignores, while the document itself
+  restricts slats to `animation 0` [D v17 §Jalousie 3717-3719]. One table
+  in the library, one question, one id.
+- **Result:** open
+
+### LC-F.12-3. Does a firmware 17 LightControllerV2 stream mood ids as `ID…` tokens or as bare numbers? — volunteer wanted, read-only
+
+- **Helper:** `lcv2_mood_id` (`docs/spec/controls/lighting.md` §Mood ids
+  are text tokens) — the one normaliser, which accepts both shapes, so no
+  rule in that file waits on this answer.
+- **Tests that depend on it:** `docs/spec/vectors/controls-lighting-inputs.json`
+  `ctl-lt-032…038`. They pass whichever shape the device uses; what this
+  entry settles is which shape the *capture* evidence shows, so the vectors
+  stop being the only proof that the token form exists.
+- **The doubt:** [I] — the document spells mood ids as tokens (`id` … "e.g.
+  **ID1, ID2,..**"; `favoriteMoods [ID1,ID12,ID4,ID5]`) [D v17 §LCV2
+  4104-4106, 4125-4129], yet the same section writes "The moodID **0** is
+  always 'off'" [D §LCV2 4161] and "moodIds **< 8** are linked to the
+  appropriate T5 Input" [D §LCV2 4198-4201], and
+  `setmoodid/{currentID}/{newID}` renumbers them [D §LCV2 4208-4210]. No
+  capture in `tests/fixtures/recorded/` carries a `moodList`, so what a
+  17.x controller streams in `activeMoods` — quoted `ID…` tokens, bare
+  numbers, or a mix — is unobserved here.
+- **Observe first (read-only):** one ordinary authenticated session with
+  the read-only watch on a `LightControllerV2`; for one controller record
+  only (a) whether the `activeMoods` and `moodList` ids arrive quoted as
+  `ID…`-style tokens or as bare numbers, (b) the number of moods, and (c)
+  whether the two order lists use the same spelling. Mood names, uuids and
+  room names are project text — do not record them.
+- **Pass:** tokens in the field → keep the rule, add a redacted capture so
+  `ctl-lt-032`/`ctl-lt-036` carry device evidence, and note the capture id
+  here. Bare numbers → keep the rule unchanged (it accepts both) and record
+  that the document's token spelling is config-app vocabulary.
+- **Fail:** a **mixed** list (tokens and numbers in one `activeMoods`) or a
+  third shape (an object per id) → reopen the drop-the-whole-read rule of
+  §Mood ids are text tokens in a spec commit; a per-element skip would
+  silently drop a mood the user can see.
+- **Why it matters:** if the ids are tokens, the merged int-only decode
+  reads *no* mood of the project — every mood disappears from
+  `parse_mood_list`, the plain turn-on falls to `plus`, and an unreadable
+  id in `activeMoods` currently answers "on" (the integration review's
+  E-42). The rule here is cheap; the user-visible defect it prevents is
+  not.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above
