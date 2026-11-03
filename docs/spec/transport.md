@@ -391,11 +391,19 @@ dispatch point — documented consequence of CG-1, not a defect [P].
 ## 5. The command path
 
 5.1 `command(Command(uuid, action, verify))` encodes through the auth
-builders (io/ios route, escaping per the controls spec and auth §3.5),
-sends it, and awaits the LL reply with a timeout (default per the
-tuning module, §6.3 family); a non-success code raises the contract's
-rejected error carrying the code [P — contract]. Nothing on this path
-is fire-and-forget [P].
+builders (io/ios route per auth §7.6, secured controls riding the auth
+§6 `ios` route with the builder output byte-identical to the plain one)
+and sends it. **Escaping ownership:** *the transport inserts the controls
+builder's action segment verbatim and never re-escapes it; credential
+path segments follow auth §3.5* — the builder returns the final, escaped
+action segment (controls `README.md` §Command construction), and a
+transport-side blanket escaper would double-escape every family escaper
+[**P** — WP-F.10 S-52]. The route is then
+`jdev/sps/io/{uuid}/{action-segment}`, assembled by one builder [P]. The
+command awaits its LL reply with a timeout (default per the tuning
+module, §6.3 family); a non-success code raises the contract's rejected
+error carrying the code [P — contract]. Nothing on this path is
+fire-and-forget [P].
 
 5.2 A write is confirmed only by read-back. With `verify` set
 (`VerifySpec`: state uuid, predicate, timeout — contract), the result's
@@ -444,11 +452,10 @@ cadence default is 30 s. The library's **own** websocket-level ping is
 disabled: Loxone's keepalive is the single liveness channel, and a
 transport ping with a late pong has publicly been reported to kill
 healthy connections of this protocol family with a 1011 and no usable
-diagnostics (external defect-tracker reports #457, #486, #514, read as
-history, not as captures) [P — policy; the open hardware question is
-**F#10** (intermediaries dropping idle sockets); until it runs,
-"no library ping" is marked unverified and the flip is one websocket
-option].
+diagnostics — externally reported, not captured here [P — policy; the
+open hardware question is **F#10** (intermediaries dropping idle
+sockets); until it runs, "no library ping" is marked unverified and the
+flip is one websocket option].
 
 6.3 Watchdog: when **no frame at all** (text or binary, keepalive
 answer included) has arrived for the read-timeout window (default 90
@@ -469,10 +476,11 @@ live in one tuning module that the pump imports; none is written twice
 initial table a large synthetic house is specified to produce
 (protocol §10.4's ≥ 5,000-state target), small enough that a runaway
 stream cannot exhaust memory. A frame over the bound surfaces as a
-connection error and reconnect, never as a silent truncation [P —
-client policy; no observation of an oversized frame exists in this
-repository, so the constant is a decision, tunable, with §10.4 as its
-sizing evidence].
+connection error and reconnect — the websocket then closes with 1009
+(message too big), which §7.2/§7.4 list as a retryable pass end, never
+as a silent truncation and never as a stop [P — client policy; no
+observation of an oversized frame exists in this repository, so the
+constant is a decision, tunable, with §10.4 as its sizing evidence].
 
 ## 7. Reconnection, back-off and the close-code policy
 
@@ -482,13 +490,18 @@ sequence (open → key exchange → auth → `enablebinstatusupdate` →
 listen) [P — contract §"Lifecycle"; consumers never see a raw socket
 error].
 
-7.2 Retryable vs fatal. The retryable set is explicit: network/timeout
-errors, protocol framing errors, close codes and codes listed in the
-table below, and a server-initiated clean close. Anything outside it —
-a programming error surfacing from the dispatch path, the fatal codes
-4003 and 4006, a credentials rejection during password login — ends
-`run()` and propagates the contract error [P — contract §"Errors":
-"the supervisor retries only the documented retryable set"].
+7.2 Retryable vs fatal, and "propagate" means exactly one thing.
+Retryable: network/timeout errors, protocol framing errors, the close
+codes and codes listed in the table below, **any server-sent close code
+not in that table** (the unknown-code row), and a server-initiated clean
+close. "Propagate" is reserved for **exceptions raised by this library's
+own code** — a programming error surfacing from the dispatch path — plus
+the fatal close codes 4003 and 4006 and a credentials rejection during
+password login; only those end `run()` and carry the contract error out
+[P — contract §"Errors": "the supervisor retries only the documented
+retryable set"; an unlisted *remote* code is a fact about the server,
+not a defect in this library, and stopping the supervisor for it would
+need a human reload of the entry].
 
 7.3 Back-off: the unscheduled delay before attempt *n* (0-based) is
 `min(300, 1 · 2ⁿ)` seconds — 1, 2, 4, 8, 16, 32, 64, 128, 256, then
@@ -502,8 +515,10 @@ attempt counter; consecutive failed passes advance it [P].
 
 7.4 The policy table is **one mapping** from every known signal to a
 row `{retry, min_delay, reset_backoff, check_token, password_login,
-event, log_level}`; one test per row; an unknown signal is not in the
-table and therefore falls to "propagate" (7.2) [P]. Close-code meanings
+event, log_level}`; one test per row. A signal the table does not name
+splits two ways (§7.2): a **server-sent close code** falls to the
+unknown-close-code row below (retryable), and only an **exception raised
+by this library's own code** propagates [P]. Close-code meanings
 are [D v16 p. 9, 35] and their auth-layer reading is `auth.md` §8.1;
 the actions are this library's decisions [P], and none of the
 4004/4005/4007/4008 *actions* has been exercised on hardware — they are
@@ -523,7 +538,9 @@ client decisions, not hardware claims (auth §8.1 note). Cases:
 | **LL 401 during the bootstrap auth phase with a stored token** | per auth §4.7 the token is dead: drop (never kill), one password login on this pass [P] |
 | **LL 401 during bootstrap with password credentials** — the booting-Miniserver case | §7.5 bounded window [P] |
 | close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | retryable pass failure: back off, full pass [P] |
-| anything else | propagate (programming error) [P] |
+| close **1009** (message too big — follows §6.5's oversized frame), **1012** (restart), **1013** (try again later) | retryable pass failure: back off, full pass; 1009 logs the frame-size bound once per outage at INFO, because the bound is ours, not the server's [P] |
+| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx) | retryable pass failure: back off, full pass; `ConnectionChanged(RECONNECTING, reason=unknown-close-code)` with `close_code` set; **one INFO line per outage** naming the code (per-attempt detail at DEBUG, §9.1) [P — the supervisor must survive a code invented after this spec; the meanings of unlisted codes are unknown, so no auth action, no token decision and no password login follows] |
+| exception raised by this library's own code | propagate: end `run()`, contract error (§7.2) [P] |
 
 7.5 **Transient 401 escalation window.** A Miniserver that is booting
 answers 401 for a stretch before it is ready; treating those answers as
@@ -602,6 +619,14 @@ source or pinned by a test (WP-R §5.3):
 * the close-code meanings (`auth.md` §8.1) vs the action rows here —
   the policy table is the action source of truth, the meanings are
   cited, never re-derived;
+* the initial-tables completion predicate (§3.5) — one function, one
+  window constant, and the single `CONNECTED` call site; contract
+  ordering guarantee 1's table list must be ruled against it at the
+  contract gate (WP-F.8's S-25 question) or a test fails on the drift;
+* the API-key probe field table (§2.7) — one parse function feeding the
+  typed probe result, the TLS decision (§2.3) and the fake's probe
+  answer (`testing.md` §2), so no second reader of the pseudo-JSON can
+  appear;
 * the back-off schedule and escalation predicate — pure functions with
   vectors, no second copy inside the supervisor loop;
 * the liveness constants (§6.4) — one tuning module;
@@ -627,7 +652,8 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-R.2d-1**,
+  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-2**,
+  **LC-F.8-1**, **LC-R.2d-1**,
   **LC-R.2d-2**); none of them hardens into the public API beyond its
   named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver
