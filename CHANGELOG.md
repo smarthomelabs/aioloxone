@@ -234,6 +234,27 @@ packages (A.3–A.7).
   token reply can therefore no longer be handed to a state subscriber, or
   logged, on the encrypted path.
 
+### Tooling
+
+- The agent guardrails now hold where they previously only looked like they
+  did (WP-F.2, delivered as `docs/provenance/owner-patches/05`–`08` for the
+  owner to apply). A path is judged in the worktree that owns it and a shell
+  command is judged segment by segment, so a session started from a parent
+  directory or a sibling lane worktree is no wider than one started in the
+  checkout; the clean-room rules reach every verb, the lane's own
+  `src`/`tests`/`dist`, another checkout's copy of the same code, git history
+  objects and a package-index fetch; and the read tools (`Read`, `Grep`,
+  `Glob`, OpenCode's `read`/`grep`/`glob`/`list`) reach the path rules at all,
+  which they never did before. Owner-only paths live in one list —
+  `scripts/guard/protected-paths.txt` — that the guards, the `protected-files`
+  hook and a new `.github/CODEOWNERS` all read, so a guard script, an agent
+  config, a CI workflow or the lockfile can no longer be staged and committed
+  untouched, and a `commit-msg` hook enforces AGENTS.md rule 11 on the message
+  itself rather than on the `git commit` command line. Case scripts for all of
+  it are in `docs/provenance/owner-patches/`, and a meta test now fails when the
+  three agent hosts disagree about which tools reach a guard. No library
+  behaviour changes; nothing here applies itself.
+
 ## 0.0.1 - 2026-10-31
 
 Placeholder release that reserves the name; no functionality yet.
