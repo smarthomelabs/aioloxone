@@ -181,7 +181,12 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
   as a single frame; + LC-A.3-1 — estimated headers are unobserved in
   this repository]. A **text** frame under a pending identifier 0 or 1
   is still governed by the text rule below (it completes and, on a
-  length difference, yields `text-length-mismatch`);
+  length difference, yields `text-length-mismatch`) — that combination
+  is a **[P] choice of this library, not [X]**: the web client's size
+  gate compares the estimated length against the payload's binary
+  `byteLength`, which a text frame does not carry, so [X] treats a text
+  frame after an estimated header as an error rather than accepting it;
+  LC-A.3-1 stays the anchor (estimated headers are unobserved here);
 * a **text** message under a pending header with identifier **0 or 1**
   **is the body**: it completes the message regardless of its UTF-8 byte
   length and the decoder returns to `AWAIT_HEADER`. Under identifier 0
@@ -396,9 +401,11 @@ answers `authwithtoken` with this bare-string shape is **[I]**, not [O]:
 the recorded fw-17 LL algebra does not list the shape (research
 document 04 §2.8), the RE notes and live captures do not show it, and
 Loxone's own web client reads the `authwithtoken` reply as an **`LL`
-envelope whose object value carries `tokenRights` and `validUntil`** [X
-`modules/WebSocket.js` `_authWithToken`] — i.e. the *documented/[X]*
-success shape is an `LL` envelope (§6.2 family), not a bare string. R.3
+envelope whose object value carries `tokenRights`** (read into a
+permission in `modules/WebSocket.js` `_authWithToken`) and consumes the
+same object value's `validUntil` field in its token store
+(`modules/TokenHandler.js`) [X] — i.e. the *documented/[X]* success
+shape is an `LL` envelope (§6.2 family), not a bare string. R.3
 keeps `ll_value_shape` able to classify the bare-string shape (it is a
 legal JSON document and must not raise `ll-unparsable`), but the auth
 state machine must be able to consume the `LL`-envelope-with-object
@@ -432,10 +439,12 @@ own web client documents and parses replies whose `control` carries the
 route without the `j` (its reply-handling and manual-recovery examples
 show `dev/sps/version` and `dev/sps/listcmds`) [X,
 `modules/WebSocket.js`], and the reverse-engineering live captures show
-`dev/…` for **every** captured endpoint — the `20261018-transport-auth`
-captures under the `loxone-mac` Config reverse-engineering record that
-WP-R §3 allow-lists carry only `dev/`-prefixed echoes (shapes and counts
-cited, contents not copied here), with no `jdev/` echo among them [R].
+the `dev/` echo and never a `jdev/` one: a recount of the
+`20261018-transport-auth` captures under the `loxone-mac` Config
+reverse-engineering record that WP-R §3 allow-lists finds **8**
+`dev/`-prefixed echoes among the captured responses, **0** `jdev/`
+echoes, with all sent paths carrying `jdev/` (shapes and counts cited,
+contents not copied here) [R].
 This repository's corpus entry `ll-dialects` is **synthetic** — its
 `meta.json` says `"source": "synthetic"`, hand-built — so its `jdev/`
 echo is an unobserved hand-authored spelling, **not** an observation that

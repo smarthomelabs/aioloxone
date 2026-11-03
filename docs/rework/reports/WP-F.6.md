@@ -86,8 +86,9 @@ initial-tables gate.
 **§6.8** rewritten: the echo **drops the leading `j`** [D v16 p. 13
 "the answer will contain 'dev' instead of 'jdev'"], the allow-listed RE
 live captures (`live/20261018-transport-auth/`, shapes and counts
-cited, contents not copied) show `dev/…` for **every** captured
-endpoint with no `jdev/` echo among them [R], and the web client shows
+cited, contents not copied) show **8** `dev/`-prefixed echoes and **0**
+`jdev/` echoes among the captured responses (all sent paths carry
+`jdev/`) [R], and the web client shows
 the same [X `modules/WebSocket.js`]. The corpus entry `ll-dialects` is
 **synthetic** (`"source": "synthetic"`, hand-built — verified in
 `tests/corpus/ll-dialects/meta.json`), so its `jdev/` echo is an
@@ -147,7 +148,8 @@ the recorded fw-17 LL algebra (research 04 §2.8 — verified, it does not
 list the shape), the RE notes and the live captures (verified: no
 `authwithtoken` reply among them) do not support it, and [X
 `modules/WebSocket.js` `_authWithToken`] reads the reply as an **`LL`
-envelope whose object value** carries `tokenRights` and `validUntil`.
+envelope whose object value** carries `tokenRights` (with `validUntil`
+consumed from that object value in `modules/TokenHandler.js`).
 The auth state machine must treat the LL-envelope-with-object shape as
 the expected success. `ll.json` case `bare-json-string-token-reply`
 retagged [I LC-F.6-1] (id kept so F.7/F.8 references hold); the
@@ -199,7 +201,7 @@ or check any expected value). The build commands (each a
   `text-pad-short-keeps-record` — `uuid + icon + struct.pack('<I',5) +
   b"hello" + b"\x00"` → body 42 bytes, full record 44 (`36 + ceil4(5)`),
   text `b"hello"` present, 1 of 3 pad bytes in the body.
-- `timebase.json` (8 new cases): forward `1440 → "24:00"`
+- `timebase.json` (7 new cases): forward `1440 → "24:00"`
   (`f"{1440//60:02d}:{1440%60:02d}"`), `-1` and `1441 →
   {"error":"minutes-out-of-range"}`, reverse `00:00/08:00/23:59/24:00 →
   0/480/1439/1440` (`int(h)*60+int(m)`).
@@ -217,8 +219,8 @@ or check any expected value). The build commands (each a
 bare JSON string or an LL envelope?"), carrying the §6.4 [I] rule. It
 was appended as a contiguous block at the end of the open section,
 immediately above `## Settled`, ending with its own `- **Result:** open`
-line. `git diff --stat LIVE-CHECKS.md` = **45 insertions, 0
-deletions** — a pure append; no other entry, id, or the `## Settled`
+line. `git diff --numstat cdcfdce -- LIVE-CHECKS.md` = **47 insertions,
+0 deletions** — a pure append; no other entry, id, or the `## Settled`
 heading was touched.
 
 ## Follow-up: testing lane (owns `tests/corpus/`)
@@ -274,7 +276,7 @@ human sending it.
 | `grep -n -i 'no header\|no binary header' docs/spec/protocol.md` | exactly one line — the §3.1 tolerance bullet |
 | `python3 -m json.tool` every `docs/spec/vectors/*.json` | all 18 files parse |
 | hand re-decode of all 13 new framing/tables cases + timebase arithmetic (throwaway `python3`, `struct` only) | all match ("ALL OK") |
-| `uv run prek run --all-files` | 16/16 Passed |
+| `uv run prek run --all-files` | 17 hooks declared; first run recompiles the tracked `scripts/__pycache__/sync-agent-files.cpython-314.pyc` (known artifact, restored, not committed); rerun 17/17 Passed |
 | `uv run pytest` | 1774 passed, total coverage 99 % |
 
 Known recurring artifact: the agent-files meta hook recompiles the
@@ -282,5 +284,24 @@ tracked `scripts/__pycache__/sync-agent-files.cpython-314.pyc` on its
 first run; restored before committing and not part of this branch (the
 2026-11-01 night report records the same chore; untracking it belongs to
 A.16).
+
+## Review round 2 (review `ce40fab`, MERGE-CANDIDATE, findings F-1…F-6)
+
+Fixed on this branch: **F-1** (verification table: 17 hooks declared,
+first-run `.pyc` recompile noted as the known artifact, rerun 17/17);
+**F-2** (`timebase.json` new-case count 8 → 7 — forward 3 + reverse 4);
+**F-3** (`tokenRights` cited to `modules/WebSocket.js` `_authWithToken`,
+`validUntil` to `modules/TokenHandler.js`, in §6.4, the LC-F.6-1 entry
+and this report; check subject unchanged); **F-4** (§3.2 bullet 2: a
+text frame after an estimated header completing is now tagged a [P]
+choice of this library with the note that [X] errors on that case — its
+size gate compares the estimate against a binary `byteLength` a text
+frame does not carry — LC-A.3-1 anchor kept); **F-6** (§6.8 and this
+report: the capture count "8 `dev/` echoes, 0 `jdev/` echoes among the
+responses, all sent paths `jdev/`" replaces "every captured endpoint";
+count reproduced in the worktree). **F-5** skipped as optional per the
+review. The LC-F.6-1 edit touched only this package's own appended
+entry; `git diff --numstat cdcfdce -- LIVE-CHECKS.md` stays a pure
+append (47 insertions, 0 deletions).
 
 Do not merge; branch left for review with `docs/rework/queue/REVIEW-template.md`.

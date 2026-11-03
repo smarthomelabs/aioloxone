@@ -1752,9 +1752,11 @@ after a password change, duplicate-entry abort) and will live in
   all, and the only corpus entry that shows it (`ll-dialects`) is
   hand-built `"source": "synthetic"`. Loxone's own web client reads the
   `authwithtoken` reply as an `LL` **envelope whose object value**
-  carries `tokenRights` and `validUntil` (read as behaviour only, not
-  transcribed), so the [X]/documented expectation is an envelope, not a
-  bare string.
+  carries `tokenRights` (`modules/WebSocket.js` `_authWithToken`, which
+  returns the object's `validUntil` alongside it; that field is then
+  consumed in the token store, `modules/TokenHandler.js`) — read as
+  behaviour only, not transcribed — so the [X]/documented expectation
+  is an envelope with an object value, not a bare string.
 - **Observe first (read-only):** none — this is a single reply shape and
   the test itself is the observation. Do not open a token-login session
   against the house device just to see a reply; run the one deliberate
