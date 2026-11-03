@@ -561,7 +561,7 @@
     },
     {
       "id": "ctl-in-004",
-      "source": "[D absence §InfoOnlyAnalog 2933-2947 + S] no generic error sentinel exists: -1.0 and 0.0 are readings; only a missing/non-numeric value is no reading (named-state marker question: LC-F.10-4)",
+      "source": "[D §InfoOnlyAnalog 2933-2947 + S README rules 1-4] every number is a reading: -1.0 is a value, 0.0 is a value, and only an unreadable payload is None (inputs.md §Analog values)",
       "given": {
         "op": "analog_value",
         "values": [
@@ -578,11 +578,12 @@
           12.5,
           null
         ]
-      }
+      },
+      "current": "the merged analog_value maps -1.0 to None through LOXONE_ERROR_VALUE, a constant copied from another client [X]; the merged signature returns object and passes a numeric string through as text"
     },
     {
       "id": "ctl-in-005",
-      "source": "[S] a negative temperature is a fact: decoding -1 to 'no reading' deletes a real frost value — 0 and -1 are values, not absence",
+      "source": "[S inputs.md §Analog values] a negative temperature is a fact: decoding -1 to \"no reading\" deletes a real frost value - 0 and -1 are values, not absence; the decoder yields a float",
       "given": {
         "op": "analog_value",
         "values": [
@@ -592,10 +593,11 @@
       },
       "expect": {
         "results": [
-          -1,
+          -1.0,
           -0.5
         ]
-      }
+      },
+      "current": "the merged analog_value answers None for -1 (its sentinel) and returns -0.5 unchanged; the merged signature returns object, so an int in stays an int out"
     },
     {
       "id": "ctl-in-006",
@@ -690,6 +692,42 @@
           "Küche 21°C"
         ]
       }
+    },
+    {
+      "id": "ctl-in-009",
+      "source": "[S inputs.md §Analog values + README §Value reading rules 1, 2 and 4] a numeric string is the number, a bool is not a number, junk is no information, and the answer is always float | None",
+      "given": {
+        "op": "analog_value",
+        "values": [
+          -1,
+          "-1",
+          " 21.5 ",
+          "",
+          "abc",
+          true,
+          [
+            1
+          ],
+          1.5,
+          "1e3",
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          -1.0,
+          -1.0,
+          21.5,
+          null,
+          null,
+          null,
+          null,
+          1.5,
+          1000.0,
+          null
+        ]
+      },
+      "current": "the merged analog_value returns the input object unchanged for every case except -1.0 and None: '-1' and ' 21.5 ' come back as text, True and [1] pass through, and '1e3' stays a string"
     },
     {
       "id": "ctl-lt-032",

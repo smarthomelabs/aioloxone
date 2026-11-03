@@ -23,14 +23,61 @@ rules: [README](README.md). Anchors: v17 §Switch 5702-5717, §TimedSwitch
 | `"on"` / `"off"` (any case, surrounding space trimmed) | as they say | [O] |
 | empty string, everything else | **None** — no information: the consumer keeps its previous state, unknown before the first value | [S + O: the keep-previous policy is field-learned] |
 
-`analog_value(value) → float | None`: numbers pass — **all** of them,
-negatives included; `None` and non-numeric payloads decode to None.
-There is **no** generic −1.0 "error sentinel": *Structure File* v17
-§InfoOnlyAnalog 2933-2947 defines exactly `format` and `value`, nothing
-else, and a −1.0 °C frost reading is a fact a sentinel rule would
-delete [D absence + S]. Whether *some* named state carries a no-value
-marker is unverified — **LC-F.10-4**; if one is confirmed, the marker
-check belongs to that state's decoder, never to the generic one [I].
+## Analog values — no generic −1 marker
+
+`analog_value(value) → float | None`. README §Value reading rules 1, 2 and
+4 decide the shapes and are not restated here; the outcome is: every number
+passes, including negatives and 0; a string that parses as a number becomes
+that number (the ordinary decimal parse: `" -1 "` → −1.0, and `"1e3"`
+parses because a decimal exponent is a number, not because the library
+invites it); `None`, a boolean, a container and a blank or non-numeric
+string are **None** — no information. The result is a float, so an integer
+input widens: `analog_value(-1)` is `-1.0` [S].
+
+**−1 on an analog value is a reading, not "no reading"**, so the question
+"how is a genuine −1 told apart" never has to be answered here: the generic
+decoder carries no marker for a real value to collide with.
+
+* *Structure File* v17 gives `InfoOnlyAnalog` exactly two things — details
+  `format` and the state `value` [D §InfoOnlyAnalog 2933-2947] — and
+  reserves no number for "no value" [D absence]. Where this protocol *does*
+  want an analog value flagged, it says so in a **second state**:
+  `UpDownLeftRight analog` carries `value` *and* `error`, "indicates an
+  invalid value of the virtual input" [D §UpDownLeftRight analog
+  5864-5867]. A magic number inside `value` is not how the document reports
+  a bad reading [D + S].
+* The merged `LOXONE_ERROR_VALUE = -1.0`, which `analog_value` maps to
+  `None`, is another client's constant [X] — its comment's `[O]` is not an
+  observation, it repeats the same open question this file has. Retagging
+  it [X] retires it: −1.0 °C is a frost reading, and on the outdoor, soil
+  and rain sensors where a negative is ordinary, a marker rule deletes the
+  fact *silently* — a `Code 200` tells you nothing about a state you refuse
+  to decode (AGENTS.md rule 7). So the constant leaves the public surface
+  and `analog_value` special-cases nothing but the unreadable shapes above
+  [S]. The public-API consequence (a `Final` name disappears, and
+  `analog_value`'s merged return type is `object`, not the `float | None`
+  this file has always declared) is listed in
+  `docs/rework/reports/WP-F.12.md`, not decided here.
+* **Named markers belong to their own state — and to no other file.** The
+  −1s a consumer actually meets are per-state, documented tables with one
+  owner each: `deactivationDelay` −1 = permanently on (this file
+  §TimedSwitch), `sequenceColorIdx` −1 = the sequence is inactive
+  ([lighting](lighting.md) §ColorPickerV2), `direction` −1 = closing
+  ([shading](shading.md) §Window), the price and empty-register readings
+  ([energy](energy.md)), `currentZone` −1 = off
+  ([irrigation](irrigation.md) §States). That is the whole of E-31's scope
+  rule, and it cuts both ways: those rows never travel into the generic
+  decoder, and the generic decoder's non-rule never travels out to them —
+  each family file owns its table, this file cites and does not restate
+  [P — WP-R §5.3].
+* Whether *some* named state carries an undocumented no-value marker stays
+  **LC-F.10-4** [I]; a confirmation adds the check to *that* state's
+  decoder and to no other. E-31 asks for "a new LC" on this [I]: it is the
+  same question, so it keeps the id it has rather than minting a second one
+  (one question, one id) [P].
+* Vectors: `ctl-in-004`/`ctl-in-005` (negatives are readings; each now
+  carries the merged value in `current`) and `ctl-in-009` (the numeric
+  string, the blank string and the junk matrix).
 
 ## Switch
 
@@ -162,15 +209,17 @@ the table is data, not control flow [I — **LC-A.9-6**].
   `allOff` "" means the choice does not exist (README rule 4);
   Pushbutton `type` 0/missing stays a push button, never "scene";
   `lockedOn` false is a streamed fact, unknown is the absence [S].
-* **§5.3 pins:** the digital decode table, the escape-character set,
+* **§5.3 pins:** the digital decode table, the analog
+  "no marker" matrix (`ctl-in-009`), the escape-character set,
   the radio 0/reset rule and the Pushbutton `type` map are capability
   tables — pin by test; `TextState`'s documented JSON shape is quoted
   from the structure file, so a doc test can keep both honest.
 * **§5.4 vectors:** `controls-lighting-inputs.json` covers the decode
   matrices (digital, analog without sentinel, TimedSwitch −1), the
-  radio option building and 0/reset rule (`ctl-in-006/007`), and the
+  radio option building and 0/reset rule (`ctl-in-006/007`), the
   TextInput escaping edges — `%2F`, `%25` first-escape,
-  `SET(Ap;Fav;4)` raw, `Küche 21°C` raw (`ctl-in-008`).
+  `SET(Ap;Fav;4)` raw, `Küche 21°C` raw (`ctl-in-008`) — and the
+  analog shape matrix (`ctl-in-009`).
 * **Open flips:** LC-A.9-4 (rocker press spelling / wire type name),
   LC-A.9-5 (escape set), LC-A.9-6 (kind table), LC-A.9-7 (iconAndColor
   contents), LC-F.10-4 (any named analog no-value marker — none is
@@ -183,4 +232,7 @@ the table is data, not control flow [I — **LC-A.9-6**].
   `text_input_command`, `infer_digital_kind`, `text_state_icon_and_color`,
   plus builders `command_on`, `command_off`, `command_pulse`,
   `command_set_value`, `command_select`, `command_reset`, `command_next`,
-  `command_prev`, `command_set_text`, `command_hold`.
+  `command_prev`, `command_set_text`, `command_hold`. The merged
+  `LOXONE_ERROR_VALUE` is deliberately **not** on this list: §Analog values
+  retires it, and the interface snapshot regeneration belongs to whoever
+  implements the flip.
