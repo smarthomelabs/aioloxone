@@ -1,0 +1,393 @@
+From: WP-F.2 (clean-room enforcement that holds)
+Subject: [PATCH 06] guard: deny the derived code a lane deletes, and history reads
+
+    git apply docs/provenance/owner-patches/06-guard-clean-room-derived-code.patch
+
+Finding L-3, second half. Under CLEAN_ROOM=1 an R.3 implementer may not read the
+code its own lane deletes: not in its worktree, not in the shared checkout, not in
+a sibling lane's worktree, not out of git history and not from a package index.
+The block from patch 02a only looked at legacy/, PyLoxone and pyloxone_api, so
+every one of these was allowed:
+
+    git show HEAD~1:src/aioloxone/protocol/ll.py     git show main:src/aioloxone/...
+    git log --patch -- src/aioloxone/protocol/       git diff HEAD~1 -- <dir>
+    git cat-file -p main:src/aioloxone/...           git archive main src/aioloxone | tar -x -O
+    git restore --source=main src/aioloxone/...      cat ~/github/aioloxone/src/...
+    cat ~/github/aioloxone/.wt/main/src/...          cat ~/github/aioloxone/dist/*.whl
+    ls ~/github/aioloxone/src/                       pip download pyloxone-api
+    uvx --from pyloxone-api ...                      uv add pyloxone-api
+
+  * a segment that names another checkout's `src/` or `tests/`, or any `dist/`, is
+    denied whatever the verb is (`ls`, `cp`, `rsync`, `tar`, `python`, `open`, …);
+    the spelling `~/github/wt/aioloxone/src/…` is caught before its symlink
+    resolves, by the name the shared checkout carries;
+  * git object reads are denied — `show`, `cat-file`, `log -p/-u/--patch`, `blame`,
+    `archive`, `format-patch`, `range-diff`, `stash show`, `grep <rev>`,
+    `diff <rev>`, `restore --source=<rev>` and `checkout <rev> -- …` — allowed only
+    for a revision that is HEAD or a descendant of the lane's removal commit, and
+    never for a path listed in `.r3-forbidden`;
+  * fetching the reference from the package index is denied (`pip
+    install|download|wheel`, `uv pip`, `uv add`, `uv tool`, `uvx --from`) when
+    the command names the reference or the imported history — the reference is
+    one `pip download pyloxone-api` away. Denied by name, not by verb (review
+    finding 4): `uv add <package>` the owner approved stays allowed, because
+    WP-F.3's dependency additions run inside the R.3 window this rule guards.
+
+The lane setup gains two files, written by the orchestrator into the lane worktree
+and documented where they are read (_policy.py); WP-F.3 puts them in RUN-R.3:
+
+    .r3-forbidden   one path per line, `#` comments, a trailing / denies the whole
+                   subtree: the bodies this lane replaces.
+    .r3-removal     the removal commit id. Without it every revision read is
+                   denied, so a lane that forgot it fails closed.
+
+Cases: the `.r3-forbidden` / `.r3-removal` block of
+`docs/provenance/owner-patches/guard-clean-room-cases.sh` builds a throw-away
+repository, so the revision arithmetic is measured and not asserted.
+
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index 1c88d61..dc77826 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -141,2 +141,15 @@ def session_cwd() -> Path:
+
++def primary_root() -> Path | None:
++    """Return the shared checkout of this repository — the one that holds the ``.git`` directory."""
++    common = common_dir(session_root())
++    if common is None or common.name != ".git":
++        return None
++    return common.parent
++
++
++def session_worktree() -> Path | None:
++    """Return the checkout the session works in, or None when it is in none at all."""
++    return worktree_root(session_cwd()) or worktree_root(session_root())
++
++
+ def same_repository(target: Path, root: Path) -> bool:
+@@ -311,3 +324,3 @@ def _git_globals(words: list[str], index: int, directory: Path) -> tuple[int, Pa
+
+-def git_command(segment: str) -> tuple[Path, str, list[str]] | None:
++def git_command(segment: str, cwd: Path | None = None) -> tuple[Path, str, list[str]] | None:
+     """Return ``(repository directory, subcommand, arguments)`` for a segment that runs git.
+@@ -328,3 +341,3 @@ def git_command(segment: str) -> tuple[Path, str, list[str]] | None:
+         return None
+-    index, directory, subcommand = _git_globals(words, index + 1, session_cwd())
++    index, directory, subcommand = _git_globals(words, index + 1, cwd or session_cwd())
+     if not subcommand:
+@@ -411,2 +424,293 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
+
++# --------------------------------------------------------------------------
++# clean-room: the derived code the lane itself is rebuilding (finding L-3)
++# --------------------------------------------------------------------------
++
++# The lane must not read the bodies it replaces — not in its own worktree, not in
++# the shared checkout, not in a sibling lane's worktree and not out of git
++# history. The orchestrator writes two files into the lane worktree to say which
++# bodies those are (RUN-R.3 lane setup, WP-F.3):
++#
++#   .r3-forbidden   one path per line, relative to the worktree root or absolute;
++#                   a line ending in `/` denies that whole subtree; `#` starts a
++#                   comment. These are the lane's Ported/Exposed modules and their
++#                   tests. Reading one with any tool, in any checkout or at any
++#                   revision, is denied; deleting, staging, rebuilding and scanning
++#                   them is not.
++#   .r3-removal     one commit id: the lane's `remove derived implementation`
++#                   commit. A git object read is allowed only for a revision that
++#                   is a descendant of it and an ancestor of HEAD, so `git show
++#                   HEAD~1:<path>` — the tree as it was before the removal — is
++#                   denied. Without this file every revision read is denied.
++FORBIDDEN_FILE = ".r3-forbidden"
++REMOVAL_FILE = ".r3-removal"
++DERIVED_DIRS = ("src", "tests")  # foreign checkouts only: the lane rebuilds its own
++ALWAYS_DERIVED = ("dist",)  # a wheel built before the rebuild holds the derived code
++NON_BODY_TOOLS = ("stubgen", "scripts/provenance/", "check_coverage.py")
++GIT_NON_BODY = ("rm", "add", "commit")
++HISTORY_ALWAYS = ("archive", "blame", "format-patch", "range-diff")
++HISTORY_REVISION = (
++    "cat-file",
++    "checkout",
++    "diff",
++    "difftool",
++    "grep",
++    "log",
++    "ls-tree",
++    "restore",
++    "show",
++    "stash",
++)
++PATCH_FLAGS = ("-p", "-u", "--patch", "-pu", "-up")
++REVISH = re.compile(r"^[0-9a-f]{7,40}$|[~^]|@\{", re.IGNORECASE)
++PACKAGE_FETCH = {
++    "pip": ("install", "download", "wheel"),
++    "pip3": ("install", "download", "wheel"),
++    "uv": ("pip", "add", "tool"),
++}
++
++
++def segment_cwd(segment: str, cwd: Path) -> Path:
++    """Return the directory a segment runs in, honouring ``git -C`` as well as ``cd``."""
++    git = git_command(segment, cwd)
++    return git[0] if git is not None else cwd
++
++
++def checkout_top(path: Path) -> tuple[Path, str] | None:
++    """Return ``(checkout root, first component under it)`` for ``path``, or None when it is in no checkout."""
++    own = worktree_root(path)
++    if own is None:
++        return None
++    try:
++        rel = path.relative_to(own)
++    except ValueError:
++        return None
++    if not rel.parts:
++        return None
++    return own, rel.parts[0]
++
++
++def derived_path(path: Path) -> str | None:
++    """Return why ``path`` is derived code this run must not read, or None when it is fair game."""
++    top = checkout_top(path)
++    if top is None:
++        return None
++    own, first = top
++    if first in ALWAYS_DERIVED:
++        return f"{path} is build output: a wheel of the tree before the rebuild holds the derived code"
++    if first not in DERIVED_DIRS:
++        return None
++    session = session_worktree()
++    if session is not None and own == session:
++        return None
++    return f"{path} is the derived code an R.3 lane rebuilds, read from another checkout than its own"
++
++
++def derived_spelling(text: str) -> str | None:
++    """Return why this *spelling* names another checkout's derived tree, before any symlink resolves.
++
++    ``~/github/wt/aioloxone/src/…`` is a symlink to the shared checkout on the
++    owner's host (finding L-3); resolution would only catch it where that link
++    exists, so the name the shared checkout is known by is matched too.
++    """
++    root = primary_root()
++    session = session_worktree()
++    if root is None or session == root:
++        return None
++    if re.search(rf"(^|[\s&;|'\"/]){re.escape(root.name)}/(?:src|tests|dist)/", text):
++        return f"{root} is the shared checkout: its derived tree is not readable in a clean-room run"
++    return None
++
++
++def segment_derived(segment: str, cwd: Path) -> str | None:
++    """Return why one segment reaches another checkout's derived code, or None."""
++    spelling = derived_spelling(segment)
++    if spelling:
++        return spelling
++    base = segment_cwd(segment, cwd)
++    for word in tokens(segment)[1:]:
++        if word.startswith("-"):
++            continue
++        why = derived_path(expand(word.rpartition("=")[2] or word, base))
++        if why:
++            return why
++    return None
++
++
++def forbidden_entries(root: Path) -> list[Path]:
++    """Read the lane's ``.r3-forbidden`` list: one path per line, `#` comments, empty lines skipped."""
++    listing = root / FORBIDDEN_FILE
++    if not listing.is_file():
++        return []
++    entries = []
++    for line in listing.read_text(encoding="utf-8").splitlines():
++        text = line.split("#", 1)[0].strip()
++        if text:
++            entries.append(expand(text, root))
++    return entries
++
++
++def forbidden_path(path: Path, root: Path) -> bool:
++    """Return True when ``path`` is one of the bodies this lane's rebuild replaces."""
++    return any(path == entry or under(path, entry) for entry in forbidden_entries(root))
++
++
++def still_derived_body(directory: Path, path: Path) -> bool:
++    """Return True when a listed path still holds the body the removal commit deleted.
++
++    Before the lane commits the removal there is no anchor and everything listed is
++    derived. Afterwards the same path is only derived while the working copy matches
++    that commit: a file the lane rebuilt from the spec is its own code again, and
++    reading it is ordinary work.
++    """
++    root = worktree_root(directory) or directory
++    anchor = removal_anchor(directory)
++    if anchor is None:
++        return True
++    try:
++        rel = path.relative_to(root).as_posix()
++    except ValueError:
++        return True
++    blob = _git(root, "rev-parse", "--verify", "--quiet", f"{anchor}:{rel}")
++    if blob is None or not path.is_file():
++        return False  # the removal commit deleted that body and nothing has taken its place
++    return _git(root, "hash-object", "--", str(path)) == blob
++
++
++def forbidden_working_copy(path: Path, directory: Path) -> bool:
++    """Return True when ``path`` is listed in `.r3-forbidden` and still holds the derived body."""
++    root = worktree_root(directory) or directory
++    if not forbidden_path(path, root):
++        return False
++    return still_derived_body(directory, path)
++
++
++def segment_forbidden(segment: str, cwd: Path) -> str | None:
++    """Return why one segment reads a `.r3-forbidden` body, or None when it does not."""
++    git = git_command(segment, cwd)
++    if git is not None and git[1] in GIT_NON_BODY:
++        return None  # deleting, staging and committing the body is the lane's job
++    if any(tool in segment for tool in NON_BODY_TOOLS):
++        return None
++    base = segment_cwd(segment, cwd)
++    for word in tokens(segment)[1:]:
++        if word.startswith("-"):
++            continue
++        path = expand(word.rpartition("=")[2] or word, base)
++        if forbidden_working_copy(path, base):
++            return f"{path} is listed in {FORBIDDEN_FILE}: the body this lane rebuilds is not readable"
++    return None
++
++
++def git_paths(args: list[str]) -> list[str]:
++    """Return the paths a git segment names: the list after `--`, plus the path half of `rev:path`."""
++    words = args[args.index("--") + 1 :] if "--" in args else []
++    for word in args:
++        head, sep, tail = word.partition(":")
++        if sep and head and (("/" in tail) or tail.endswith((".py", ".md", ".json", ".txt"))):
++            words.append(tail)  # rev:path — the path half is a path too
++    return words
++
++
++def rev_tokens(directory: Path, args: list[str]) -> list[str]:
++    """Return the revisions a git segment asks for, including `--source=<rev>` and anything rev-ish."""
++    stop = args.index("--") if "--" in args else len(args)
++    candidates = [word.partition("=")[2] for word in args if word.startswith("--source=")]
++    candidates += [word for word in args[:stop] if not word.startswith("-")]
++    found = []
++    for candidate in candidates:
++        rev = candidate.partition(":")[0]  # rev:path — the revision is the head
++        if _git(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}") or REVISH.search(rev):
++            found.append(rev)
++    return found
++
++
++def removal_anchor(directory: Path) -> str | None:
++    """Return the lane's removal commit from `.r3-removal`, or None when the lane never wrote one."""
++    marker = (worktree_root(directory) or directory) / REMOVAL_FILE
++    if not marker.is_file():
++        return None
++    for line in marker.read_text(encoding="utf-8").splitlines():
++        text = line.split("#", 1)[0].strip()
++        if text:
++            return _git(directory, "rev-parse", "--verify", "--quiet", f"{text}^{{commit}}")
++    return None
++
++
++def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
++    """Return True when ``rev`` is HEAD or a commit after the lane removed the derived code."""
++    if anchor is None:
++        return False
++    commit = _git(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
++    if not commit:
++        return False
++    return (
++        _git(directory, "merge-base", "--is-ancestor", commit, "HEAD") is not None
++        and _git(directory, "merge-base", "--is-ancestor", anchor, commit) is not None
++    )
++
++
++def segment_history(segment: str, cwd: Path) -> str | None:
++    """Return why one segment reads file *contents* out of git history, or None when it does not."""
++    git = git_command(segment, cwd)
++    if git is None:
++        return None
++    directory, subcommand, args = git
++    if history_paths_denied(directory, args):
++        return f"a path listed in {FORBIDDEN_FILE} is readable through git history"
++    shape = history_shape_denied(subcommand, args)
++    if shape:
++        return shape
++    if subcommand not in HISTORY_REVISION:
++        return None
++    anchor = removal_anchor(directory)
++    if any(not revision_allowed(directory, rev, anchor) for rev in rev_tokens(directory, args)):
++        return (
++            f"git {subcommand} reaches a revision this lane may not read: only HEAD or a commit after "
++            f"{REMOVAL_FILE}, and never a path listed in {FORBIDDEN_FILE}"
++        )
++    return None
++
++
++def history_paths_denied(directory: Path, args: list[str]) -> bool:
++    """Return True when a git segment hands out a `.r3-forbidden` path in its arguments."""
++    root = worktree_root(directory) or directory
++    return any(forbidden_path(expand(word, directory), root) for word in git_paths(args))
++
++
++def history_shape_denied(subcommand: str, args: list[str]) -> str | None:
++    """Return why this git subcommand reads contents whatever its arguments are, or None."""
++    if subcommand in HISTORY_ALWAYS:
++        return f"git {subcommand} reads file contents or a whole tree out of history (WP-R section 3)"
++    if subcommand == "stash" and "show" in args:
++        return "git stash show prints the body that was stashed away"
++    if subcommand == "log" and any(word in PATCH_FLAGS for word in args):
++        return "git log --patch prints the bodies of every commit it walks, back to the imported history"
++    return None
++
++
++def segment_package(segment: str, _cwd: Path) -> str | None:
++    """Return why one segment would fetch the *reference* out of a package index, or None.
++
++    Denied by name, not by verb (WP-F.2 review, finding 4): a lane that runs with the
++    switch on may still `uv add` a package the owner approved — that is what WP-F.3's
++    dependency additions need, and an approved install is not a reference read. What
++    stays denied is a fetch whose spelling names the reference or the imported history,
++    which is the same test every other clean-room rule makes.
++    """
++    words = tokens(segment)
++    if not words:
++        return None
++    verb = Path(words[0]).name
++    rest = [word for word in words[1:] if not word.startswith("-")]
++    if verb in PACKAGE_FETCH and rest and rest[0] in PACKAGE_FETCH[verb]:
++        pass
++    elif not (verb == "uvx" and "--from" in words):
++        return None
++    operands = " ".join(words[1:])
++    if any(pattern.search(clean_inputs(operands)) for pattern in TAINTED_TEXT):
++        return "installing the reference by name from the package index is not how this lane gets code"
++    return None
++
++
+ # --------------------------------------------------------------------------
+@@ -482,3 +786,3 @@ def mode_path() -> None:
+     if os.environ.get("CLEAN_ROOM") == "1":
+-        why = tainted_path(target)
++        why = tainted_path(target) or derived_path(target)
+         if why:
+@@ -563,2 +867,11 @@ def secrets(rel: str, content: str) -> None:
+
++def segment_blocked(segment: str, cwd: Path) -> str | None:
++    """Return the first reason this command segment is denied under ``CLEAN_ROOM=1``, or None."""
++    for check in (segment_tainted, segment_derived, segment_forbidden, segment_history, segment_package):
++        why = check(segment, cwd)
++        if why:
++            return why
++    return None
++
++
+ def mode_clean_room() -> None:
+@@ -570,3 +883,3 @@ def mode_clean_room() -> None:
+     for segment in split_segments(command):
+-        why = segment_tainted(segment, cwd)
++        why = segment_blocked(segment, cwd)
+         if why:

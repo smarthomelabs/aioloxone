@@ -49,6 +49,36 @@ LOXONE_WRITE_TOOLS = (
     "mcp__loxone__control_gate",
 )
 
+# --- guard hook parity (WP-F.2, finding L-3) -----------------------------------
+# The guards are a convenience layer, but they are the layer an agent notices, and
+# there are three independent descriptions of when they run: Claude's matcher regexes
+# in .claude/settings.json, OpenCode's tool map in .opencode/plugins/guard.ts and
+# Copilot's matcher-less entry in .github/hooks/guard.json. Nothing but this test
+# keeps them in step, and finding L-3 was exactly that drift: OpenCode's map named the
+# shell and edit tools only and Claude's matcher named the four edit tools only, so
+# every read-path rule in scripts/guard/ was edit-only in practice while looking
+# enforced in three places at once.
+#
+# A capability is the set of tool names that mean the same thing in a host. Names
+# differ per host — which is why parity is judged by capability, never by name — and
+# each capability names the guard it is supposed to reach.
+GUARD_CAPABILITIES: dict[str, dict[str, frozenset[str]]] = {
+    "command": {
+        "claude": frozenset({"Bash"}),
+        "opencode": frozenset({"bash", "shell"}),
+    },
+    "write": {
+        "claude": frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"}),
+        "opencode": frozenset({"edit", "write", "patch"}),
+    },
+    "read": {
+        "claude": frozenset({"Read", "Grep", "Glob"}),
+        "opencode": frozenset({"read", "grep", "glob", "list"}),
+    },
+}
+GUARD_FOR_CAPABILITY = {"command": "guard_bash.sh", "write": "guard_paths.sh", "read": "guard_paths.sh"}
+OWNER_PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
+
 
 def _walk(name: str) -> list[Path]:
     found: list[Path] = []
@@ -255,3 +285,255 @@ def test_claude_settings_deny_production_writes_and_wire_existing_guards() -> No
         script = REPO_ROOT / match.group(0)
         assert script.is_file(), f"{script} is missing"
         assert script.stat().st_mode & stat.S_IXUSR, f"{script} is not executable"
+
+
+# --- guard hook parity (WP-F.2, finding L-3) -----------------------------------
+
+
+def _claude_guard_tools(settings_text: str) -> dict[str, set[str]]:
+    """`{guard script: tool names Claude routes to it}` from a settings.json body.
+
+    Only PreToolUse matchers count: they decide which tool calls reach a guard, and
+    a matcher is a regex over the tool name (`"Edit|Write|Read"`), so a tool is
+    covered when the matcher matches its name.
+    """
+    settings = json.loads(settings_text)
+    covered: dict[str, set[str]] = {}
+    for group in settings["hooks"].get("PreToolUse", []):
+        matcher = re.compile(group.get("matcher", ""))
+        for hook in group["hooks"]:
+            found = re.search(r"scripts/guard/([A-Za-z0-9_]+\.sh)", hook["command"])
+            if found is None:
+                continue
+            names = covered.setdefault(found.group(1), set())
+            for capability, per_host in GUARD_CAPABILITIES.items():
+                del capability
+                names.update(name for name in per_host["claude"] if matcher.fullmatch(name))
+    return covered
+
+
+def _opencode_guard_tools(plugin_text: str) -> dict[str, set[str]]:
+    """`{guard script: tool names the OpenCode plugin routes to it}` from guard.ts.
+
+    The plugin holds one literal map, shared by its 1.x and 2.x entry points, so the
+    map *is* the hook configuration for that host.
+    """
+    block = re.search(r"(?s)const GUARDS: Record<string, string> = \{(.*?)\n\}", plugin_text)
+    assert block, ".opencode/plugins/guard.ts must define a GUARDS map"
+    covered: dict[str, set[str]] = {}
+    for tool, script in re.findall(r'(?m)^\s*(\w+):\s*"scripts/guard/([A-Za-z0-9_]+\.sh)"', block.group(1)):
+        covered.setdefault(script, set()).add(tool)
+    return covered
+
+
+def _copilot_covers_all_tools() -> bool:
+    """Copilot's hook file has no matcher: it runs the guards for every tool call.
+
+    That is the one host that cannot drift into an edit-only hole, so the parity
+    rule below is "at least this host covers", never "exactly".
+    """
+    hooks = json.loads((REPO_ROOT / ".github" / "hooks" / "guard.json").read_text(encoding="utf-8"))
+    guards = set()
+    for entry in hooks["hooks"]["preToolUse"]:
+        found = re.search(r"scripts/guard/([A-Za-z0-9_]+\.sh)", entry.get("bash", ""))
+        if found is not None:
+            guards.add(found.group(1))
+    return {GUARD_FOR_CAPABILITY[c] for c in GUARD_CAPABILITIES} <= guards
+
+
+GUARD_TABLE_KEY = {"Claude": "claude", "OpenCode": "opencode"}
+
+
+def _covered(host: str, capability: str, table: dict[str, set[str]]) -> bool:
+    """Whether a host routes at least one of a capability's tools to the guard for it."""
+    names = GUARD_CAPABILITIES[capability][GUARD_TABLE_KEY[host]]
+    return bool(names & table.get(GUARD_FOR_CAPABILITY[capability], set()))
+
+
+def _parity_issues(label: str, settings_text: str, plugin_text: str) -> list[str]:
+    """Every capability one host reaches and the other does not.
+
+    Capability-level, not name-level: the tool names differ per host by design, and a
+    capability neither host wires up (read, until patch 07) is a shared gap rather than
+    a disagreement — the gap is what the second test measures.
+    """
+    tables = {"Claude": _claude_guard_tools(settings_text), "OpenCode": _opencode_guard_tools(plugin_text)}
+    issues: list[str] = []
+    for capability in GUARD_CAPABILITIES:
+        reach = {host: _covered(host, capability, table) for host, table in tables.items()}
+        if reach["Claude"] == reach["OpenCode"]:
+            continue
+        reached = ", ".join(sorted(host for host, on in reach.items() if on))
+        missed = ", ".join(sorted(host for host, on in reach.items() if not on))
+        guard = GUARD_FOR_CAPABILITY[capability]
+        issues.append(f"{label}: {reached} routes the {capability} tools to {guard} and {missed} does not")
+    return issues
+
+
+def _capability_gaps(label: str, settings_text: str, plugin_text: str) -> list[str]:
+    """Capabilities a host does not reach at all — the edit-only hole of finding L-3."""
+    tables = {"Claude": _claude_guard_tools(settings_text), "OpenCode": _opencode_guard_tools(plugin_text)}
+    return [
+        f"{label}: {host} never routes the {capability} tools to {GUARD_FOR_CAPABILITY[capability]}"
+        for capability in GUARD_CAPABILITIES
+        for host, table in tables.items()
+        if not _covered(host, capability, table)
+    ]
+
+
+def _find_lines(lines: list[str], needle: list[str], from_index: int) -> int:
+    """Where `needle` next appears in `lines`, at or after `from_index`; -1 when it does not."""
+    stop = len(lines) - len(needle) + 1
+    return next((i for i in range(from_index, stop) if lines[i : i + len(needle)] == needle), -1)
+
+
+def _hunk_rows(hunk: str) -> list[str]:
+    """The marked rows of one hunk body, in order.
+
+    A hunk row that the repository's trailing-whitespace hook emptied — a blank
+    context line stripped to nothing — is read back as a blank context line, the
+    way `git apply` reads it (WP-F.2 report, section 6).
+    """
+    rows = []
+    for raw in hunk.splitlines(keepends=True):
+        line = f" {raw}" if raw in ("\n", "\r\n") else raw
+        if line[:1] in {" ", "-", "+"}:
+            rows.append(line)
+    return rows
+
+
+def _apply_hunk(
+    lines: list[str], cursor: int, new_start: int, rows: list[str], source: tuple[Path, str]
+) -> tuple[list[str], int]:
+    """One hunk applied to `lines`; returns the file as it now stands and the next new-side cursor.
+
+    `source` is `(patch, relative)`, used only to name the drift. Anchoring is the
+    interesting part. Context is `-U1`, so a hunk's context line
+    is often something every host config repeats (`      {`), and matching on it
+    alone rewrites the wrong group. So a hunk is anchored on its whole old side -
+    its context plus its removed lines, which is unique - and, like `git apply`,
+    it is looked for at the line its `@@` header names before it is looked for
+    anywhere else. When the old side is not there but the new side is, the file
+    already holds this change (the owner applied the patch, or it was generated
+    against exactly this state): applied is applied — move on, do not call it
+    drift.
+    """
+    patch, relative = source
+    old_side = [row[1:] for row in rows if row.startswith((" ", "-"))]
+    new_side = [row[1:] for row in rows if row.startswith((" ", "+"))]
+    if not old_side:  # a brand-new file: nothing to search for, all is added
+        return new_side, 0
+    lead = next((i for i, row in enumerate(rows) if not row.startswith(" ")), len(rows))
+    # `cursor` follows the new-side line numbers, so it stays honest after a
+    # hunk that added lines; `new_start - 1 - lead` is where this hunk starts
+    # in the file as it stands now.
+    want = max(cursor, new_start - 1 - lead)
+    start = _find_lines(lines, old_side, want)
+    if start < 0:
+        start = _find_lines(lines, old_side, 0)
+    if start < 0:
+        applied = _find_lines(lines, new_side, want)
+        if applied < 0:
+            applied = _find_lines(lines, new_side, 0)
+        if applied >= 0:
+            return lines, applied + len(new_side)
+        msg = f"{patch.name}: hunk text {old_side[0]!r} not found in {relative} (the patch drifted)"
+        raise AssertionError(msg) from None
+    at = start + lead  # where the hunk starts changing the file
+    return [*lines[:at], *new_side[lead:], *lines[at + len(old_side) - lead :]], at + len(new_side) - lead
+
+
+def _apply_patch_section(text: str, source: tuple[Path, str], section: str) -> str:
+    """`text` with one patch's section for its file replayed over it, hunk by hunk."""
+    lines = text.splitlines(keepends=True)
+    cursor = 0
+    for _old_start, new_start, hunk in re.findall(
+        r"(?m)^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*?\n((?:(?!^@@ ).*\n?)+)", section
+    ):
+        lines, cursor = _apply_hunk(lines, cursor, int(new_start), _hunk_rows(hunk), source)
+    return "".join(lines)
+
+
+def _patched_text(patch_paths: list[Path], relative: str) -> str | None:
+    """`relative` as the given owner patches would leave it, or None if they do not touch it.
+
+    The patches are the deliverable of this branch: the guard config is only complete
+    once they are applied, and nobody applies them here. Replaying them in memory lets
+    the parity rule judge that state too, so the test can say "the shipped patch closes
+    the gap", not only "the tree is fine today". The replay is byte-identical to
+    `git apply` for every file the patches touch, which section 6 of the WP-F.2
+    report proves; the anchoring rules that make it so live in `_apply_hunk`.
+    """
+    text: str | None = None
+    for patch in patch_paths:
+        body = patch.read_text(encoding="utf-8")
+        section = re.search(
+            rf"(?ms)^diff --git a/{re.escape(relative)} b/{re.escape(relative)}\n(.*?)(?=^diff --git |\Z)", body
+        )
+        if section is None:
+            continue
+        if text is None:
+            origin = REPO_ROOT / relative
+            text = origin.read_text(encoding="utf-8") if origin.is_file() else ""
+        # A later patch looks from the top again: patches are written against each
+        # other's output, but their hunks need not come in the same order.
+        text = _apply_patch_section(text, (patch, relative), section.group(1))
+    return text
+
+
+def _owner_patches() -> list[Path]:
+    if not OWNER_PATCH_DIR.is_dir():
+        return []
+    return sorted(OWNER_PATCH_DIR.glob("0[5-8]-*.patch"))
+
+
+def test_guard_hooks_do_not_disagree_about_their_reach() -> None:
+    """Where Claude and OpenCode both claim a capability, they must claim it wholly.
+
+    Copilot is the floor, not a comparator: its hook file has no matcher, so it runs
+    both guards for every tool call and cannot drift into an edit-only hole.
+
+    Non-vacuous: give the Claude matcher `Edit|Write|MultiEdit|NotebookEdit` and the
+    OpenCode map an extra `read: guard_paths.sh` entry, and this test names the tool
+    Claude is missing. It passes on the committed tree because both hosts are missing
+    the read tools in the same way - a shared gap, not a disagreement - and it is
+    patch 07 that closes the gap, which the next test proves.
+    """
+    settings = (REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
+    plugin = (REPO_ROOT / ".opencode" / "plugins" / "guard.ts").read_text(encoding="utf-8")
+    assert _copilot_covers_all_tools(), (
+        ".github/hooks/guard.json must run both guards (it has no matcher, so it is the parity floor)"
+    )
+    assert _parity_issues("as committed", settings, plugin) == []
+
+
+def test_owner_patches_close_the_read_capability_gap() -> None:
+    """The state the WP-F.2 patches describe must reach the guards for all three capabilities.
+
+    The patches are delivered, not applied — nobody applies them — so they are
+    replayed in memory here (and the replay is byte-identical to `git apply`, which is
+    proved in the WP-F.2 report). Without this test the parity rule above would bless
+    the edit-only config forever.
+
+    Non-vacuous the durable way: delete the `.claude/settings.json` section from patch
+    `07` — or the `guard.ts` section, or the whole patch — and this test names the
+    capability the package then fails to close. It keeps passing once the owner has
+    applied the patches, because the replay treats an already-applied section as
+    applied; a committed-tree-only assertion would have turned this gate red for every
+    run after that first commit (review finding 2).
+    """
+    patches = _owner_patches()
+    if not patches:
+        pytest.skip("no owner patches in docs/provenance/owner-patches/")
+
+    settings = _patched_text(patches, ".claude/settings.json")
+    plugin = _patched_text(patches, ".opencode/plugins/guard.ts")
+    assert settings is not None, "an owner patch must touch .claude/settings.json"
+    assert plugin is not None, "an owner patch must touch .opencode/plugins/guard.ts"
+    assert _capability_gaps("with the owner patches applied", settings, plugin) == []
+    assert _parity_issues("with the owner patches applied", settings, plugin) == []
+    # The patched configs are still the JSON the hooks load, and the guard scripts the
+    # new denies point at still exist.
+    json.loads(settings)
+    for script in set(GUARD_FOR_CAPABILITY.values()):
+        assert (REPO_ROOT / "scripts" / "guard" / script).is_file(), f"scripts/guard/{script} is missing"

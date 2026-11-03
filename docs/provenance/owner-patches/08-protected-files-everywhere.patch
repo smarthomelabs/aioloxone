@@ -1,0 +1,580 @@
+From: WP-F.2 (clean-room enforcement that holds)
+Subject: [PATCH 08] owner-only files: one list, three gates, and a commit-msg hook
+
+    git apply docs/provenance/owner-patches/08-protected-files-everywhere.patch
+
+Finding L-14. `check_protected.sh` said in its own comment that CODEOWNERS covered
+the rest, and knew three policy files, the recorded captures and the released
+CHANGELOG. So a session could stage and commit `scripts/guard/guard_bash.sh`,
+`.claude/settings.json`, `opencode.json`, a CI workflow or `uv.lock` and nothing —
+hook, guard or review — objected, in a repository whose threat model is "an agent
+must not be able to switch off its own guard". Nothing checked a commit message
+either: the guard pattern-matches the `git commit` command line, so
+`git commit -F <file>` wrote `Co-Authored-By: …` and an agent `Signed-off-by:`
+straight into history, against AGENTS.md rule 11.
+
+  * `scripts/guard/protected-paths.txt` is the one owner-only list. A trailing `/`
+    means a subtree; a leading `+` allows a brand-new file under it, which is the
+    recorded-capture rule from AGENTS.md rule 9 (add a capture, never edit one).
+    `.claude/settings.local.json` and `.codex/` are on it although git never shows
+    them (git-ignored / not imported): the write rules refuse them by path, since
+    the staged-tree hook is structurally blind to them (review finding 3).
+  * `_policy.py` gains mode `writes`: `sed -i`, `>`, `>>`, `2>`, `&>`, `rm`,
+    `truncate`, `chmod`, `cp`/`mv`/`rsync` destinations, `tee`, `install`, and the
+    git commands that put another revision's copy in place (`apply` — judged by the
+    `---`/`+++` headers inside the file — `checkout`, `restore`, `reset`, `switch`).
+    Segments and `cd` are tracked the way patch 05 does, so a write after `&&` is
+    judged where it lands. `guard_paths.sh`'s edit rule and `guard_bash.sh`'s new
+    call read the same list, and `check_protected.sh` now reads it too, so a path is
+    owner-only in a tool call, in a shell command and in the staged tree — or it is
+    owner-only nowhere. The call carries `|| exit $?`: with `CLEAN_ROOM=1` set — the
+    state R.3 runs in — the clean-room rule above it is asked first, and it must
+    return, not end the hook, for this one to answer at all (review finding 1).
+  * `scripts/guard/check_commit_msg.sh` + a `commit-msg` stage in
+    `.pre-commit-config.yaml`: no `Co-Authored-By:`/`Assisted-by:` ever, and no
+    `Signed-off-by:` unless the owner exports `HUMAN_DCO=1` in their own shell
+    profile — the same mechanism as the owner-only edit switch, and `guard_bash.sh`
+    now denies both names, which is what makes them human acts rather than switches
+    an agent can set. The new hook keeps `pass_filenames` at its default on purpose:
+    prek 0.5.9 honours `pass_filenames: false` for the commit-msg stage too
+    (j178/prek#1194), so the hook would run on nothing and approve every message.
+    `protected-files-cases.sh` case E4 proves that on a throw-away repository.
+  * `.github/CODEOWNERS`: the review half of the same list, so the owner reviews a
+    guardrail change even when the owner is the one making it. `@OWNER` is a
+    placeholder: a real handle is personal data and does not enter the repository
+    (AGENTS.md rule 2); until it is replaced GitHub resolves no owner and nothing
+    breaks.
+
+CLAUDE.md and the generated `.github/copilot-instructions.md` stay off the list on
+purpose — they are checked by content (`@AGENTS.md`) and by the agent-files hooks,
+which an agent is expected to satisfy by running `scripts/sync-agent-files.py`, not
+by being blocked.
+
+Deliberately not here: `git checkout -- .`, `git reset --hard` with no pathspec, and
+an editor opened on a guard file. The first two are whole-tree operations whose
+targets are only knowable by running them; the third is not a command at all. The
+`pre-commit` hook that re-reads the staged tree catches all three, and that is what
+`check_protected.sh` is — which is why the list lives in a file the hook reads, and
+not only in the guard.
+
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index dbfe6ae..1d361c3 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -43,2 +43,3 @@ from typing import NoReturn
+
++GUARD_DIR = Path(__file__).resolve().parent
+ DENY_JSON = '{"permissionDecision": "deny", "permissionDecisionReason": %s}\n'
+@@ -762,2 +763,194 @@ def segment_package(segment: str, _cwd: Path) -> str | None:
+
++# The one owner-only list, shared with check_protected.sh and .github/CODEOWNERS
++# (finding L-14: the guards, the settings files, opencode.json, a CI workflow, the
++# lockfile and AGENTS.md could be staged and committed untouched, because
++# check_protected.sh only knew about recorded captures, three policy files and the
++# released CHANGELOG).
++PROTECTED_LIST = "protected-paths.txt"
++SHELL_WRITERS = ("rm", "unlink", "truncate", "touch", "chmod", "chown", "tee", "install", "sed", "perl")
++SHELL_MOVERS = ("cp", "mv", "rsync")
++GIT_PATH_WRITERS = ("checkout", "restore", "reset", "switch")
++REDIRECT = re.compile(r">{1,2}&?\s*([^\s;&|<]+)")
++
++
++def protected_entries() -> list[tuple[str, bool]]:
++    """Read the shared owner-only list as ``(path, a new file under it is allowed)`` pairs."""
++    listing = GUARD_DIR / PROTECTED_LIST
++    if not listing.is_file():
++        return []
++    entries: list[tuple[str, bool]] = []
++    for line in listing.read_text(encoding="utf-8").splitlines():
++        text = line.split("#", 1)[0].strip()
++        if text:
++            entries.append((text.removeprefix("+"), text.startswith("+")))
++    return entries
++
++
++def protected_entry(rel: str, *, exists: bool = True) -> str | None:
++    """Return the owner-only entry covering a repository-relative path, or None.
++
++    ``exists`` is False for a path that is not there yet: a line starting with ``+``
++    (``tests/fixtures/recorded/``) then does not match, because a capture folder is
++    added and never edited (AGENTS.md rule 9). Everything else is owner-only whether
++    it exists or not — creating a new file under `scripts/guard/` is exactly how one
++    switches a guard off.
++    """
++    for entry, new_ok in protected_entries():
++        if new_ok and not exists:
++            continue
++        # `scripts/guard/` covers the directory itself too: `mv dir new` rewrites it.
++        covered = rel == entry.rstrip("/") or rel.startswith(entry)
++        if covered:
++            return entry
++    return None
++
++
++def protected_write(path: Path) -> str | None:
++    """Return why ``path`` may not be rewritten by a shell command, or None when it may."""
++    root = worktree_root(path) or session_root()
++    try:
++        rel = path.relative_to(root).as_posix()
++    except ValueError:
++        return None
++    entry = protected_entry(rel, exists=path.exists())
++    if entry:
++        return f"{rel} (owner-only: {entry})"
++    # A file git never sees cannot be caught by the staged-tree hook either, so the
++    # agent-configuration paths are refused here too (review finding 3): an ignored
++    # `.claude/settings.local.json` written by `echo >` reaches Claude's hooks.
++    if rel.startswith(AGENT_CONFIG_DIRS):
++        return f"{rel} (agent configuration: an agent does not write its own rules)"
++    return None
++
++
++def redirect_targets(segment: str) -> list[str]:
++    """Return the files a segment redirects into: `>`, `>>`, `2>` and `&>` all reach a path."""
++    return [target for target in REDIRECT.findall(segment) if not target.startswith("&")]
++
++
++def patch_headers(argument: Path) -> list[str]:
++    """Return the paths a patch file would change, read from its `---`/`+++` headers."""
++    if not argument.is_file():
++        return []
++    found = []
++    for line in argument.read_text(encoding="utf-8", errors="replace").splitlines():
++        if not line.startswith(("+++ ", "--- ")) or "/dev/null" in line:
++            continue
++        header = line.split(None, 2)[1].split("\t", 1)[0]
++        found.append(header[2:] if header.startswith(("a/", "b/")) else header)
++    return found
++
++
++def git_write_denied(directory: Path, subcommand: str, args: list[str]) -> str | None:
++    """Return why this git command puts another revision's copy of an owner-only path in place."""
++    if subcommand == "apply":
++        return patch_write_denied(directory, args)
++    if subcommand not in GIT_PATH_WRITERS:
++        return None
++    root = worktree_root(directory) or directory
++    for word in pathspec_arguments(args):
++        why = protected_write(expand(word, root))
++        if why:
++            return f"git {subcommand} … {word} overwrites {why} with another revision's copy"
++    return None
++
++
++def patch_write_denied(directory: Path, args: list[str]) -> str | None:
++    """Return why `git apply <file>` rewrites an owner-only path: the patch says which one it touches."""
++    root = worktree_root(directory) or directory
++    for word in args:
++        if word.startswith("-"):
++            continue
++        for header in patch_headers(expand(word, directory)):
++            why = protected_write(expand(header, root))
++            if why:
++                return f"git apply {word} rewrites {why}"
++    return None
++
++
++def pathspec_arguments(args: list[str]) -> list[str]:
++    """Return the path arguments of `git checkout`/`restore`/`reset`/`switch`."""
++    if "--" in args:
++        return args[args.index("--") + 1 :]
++    if any(word.startswith("--source") for word in args):  # `git restore --source=main <path>`
++        return [word for word in args if not word.startswith("-")]
++    return []
++
++
++def patcher_denied(segment: str, base: Path, cwd: Path) -> str | None:
++    """Return why this segment feeds a patch to a program that would rewrite an owner-only path.
++
++    `patch -p1 < f` and `git apply f` take the *file names from the patch*, not from
++    the command line, so the words after the verb are where the patch is read from —
++    never a destination. Hence patchers are not treated as writers above, and their
++    headers are read here instead.
++    """
++    words = tokens(segment)
++    if not words:
++        return None
++    verb = Path(words[0]).name
++    if verb != "patch" and not git_command(segment, cwd):
++        return None
++    root = worktree_root(base) or session_root()
++    for word in words[1:]:
++        if word.startswith(("-", "<")):
++            continue
++        for header in patch_headers(expand(word, base)):
++            why = protected_write(expand(header, root))
++            if why:
++                return f"{verb} {word} rewrites {why}"
++    return None
++
++
++def written_paths(segment: str, base: Path) -> list[Path]:
++    """Return the paths this segment's verb writes to — empty when its verb writes nothing."""
++    words = tokens(segment)
++    if not words:
++        return []
++    verb = Path(words[0]).name
++    arguments = [word for word in words[1:] if not word.startswith("-")]
++    if verb in SHELL_MOVERS:
++        arguments = arguments[-1:]  # for cp, mv and rsync the last argument is the destination
++    elif verb not in SHELL_WRITERS:
++        return []
++    elif verb in ("sed", "perl") and not any(word.startswith("-i") for word in words[1:]):
++        return []  # without -i they print the file, they do not rewrite it
++    return [expand(word, base) for word in arguments]
++
++
++def segment_writes(segment: str, cwd: Path) -> str | None:
++    """Return why this segment rewrites an owner-only path, or None when it rewrites nothing of ours."""
++    base = segment_cwd(segment, cwd)
++    for target in redirect_targets(segment):
++        why = protected_write(expand(target, base))
++        if why:
++            return f"a redirection rewrites {why}"
++    git = git_command(segment, cwd)
++    if git is not None:
++        return git_write_denied(*git)
++    why = patcher_denied(segment, base, cwd)
++    if why:
++        return why
++    verb = Path(tokens(segment)[0]).name if tokens(segment) else ""
++    for path in written_paths(segment, base):
++        why = protected_write(path)
++        if why:
++            return f"{verb} rewrites {why}"
++    return None
++
++
++def mode_writes() -> None:
++    """Deny a shell command that rewrites an owner-only path, segment by segment."""
++    command = os.environ.get("GUARD_COMMAND", "")
++    if not command:
++        raise SystemExit(0)
++    cwd = session_cwd()
++    for segment in split_segments(command):
++        why = segment_writes(segment, cwd)
++        if why:
++            deny(f"{why} (AGENTS.md: owner-maintained). Propose the change in your reply; the owner applies it.")
++        cwd = advance_cwd(segment, cwd)
++    raise SystemExit(0)
++
++
+ GENERATED = {
+@@ -776,14 +969,2 @@ AGENT_SHADOWS = ("CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.
+ AGENT_CONFIG_DIRS = (".claude/settings", ".opencode/", ".codex/")
+-OWNER_ONLY = (
+-    "LICENSE",
+-    "NOTICE",
+-    "AI_POLICY.md",
+-    ".pre-commit-config.yaml",
+-    ".gitleaks.toml",
+-    "uv.lock",
+-    ".claude/settings.json",
+-    "opencode.json",
+-    ".github/CODEOWNERS",
+-)
+-OWNER_ONLY_DIRS = (".github/workflows/", ".github/hooks/", "scripts/guard/", ".opencode/plugins/")
+ SECRET_PATTERNS = (
+@@ -916,5 +1097,11 @@ def agent_config(rel: str) -> None:
+ def owner_only(rel: str, target: Path) -> None:
+-    """Refuse an edit to a guardrail, licence, policy or lockfile that already exists."""
+-    if (rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS)) and target.exists():
+-        deny(f"{rel} is owner-maintained (guardrails, licence, policy, lockfile). Propose the change in your reply.")
++    """Refuse an edit to a path on the shared owner-only list that already exists.
++
++    Creating one for the first time is still allowed (repository bootstrap);
++    `check_protected.sh` applies the same list to the staged tree, so the hook is the
++    binding gate and this is the early, friendlier no.
++    """
++    entry = protected_entry(rel, exists=target.exists())
++    if entry:
++        deny(f"{rel} is owner-maintained ({entry}). Propose the change in your reply; the owner applies it.")
+
+@@ -994,3 +1181,3 @@ def mode_clean_room() -> None:
+
+-MODES = {"path": mode_path, "clean-room": mode_clean_room}
++MODES = {"path": mode_path, "clean-room": mode_clean_room, "writes": mode_writes}
+
+diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
+index d502190..b172b1a 100755
+--- a/scripts/guard/guard_bash.sh
++++ b/scripts/guard/guard_bash.sh
+@@ -45,3 +45,8 @@ if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])git[[:space:]]+tag([[:space
+ fi
+-deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG' \
++# The names of the escapes an agent must never reach: the pre-commit skips, the
++# owner-only edit switch (protected-paths.txt) and the DCO signature switch
++# (check_commit_msg.sh). Both owner switches are ordinary environment variables
++# the owner exports or prefixes in their own shell, like LOXONE_PROD_HOST; denying
++# the *name* here is what makes them human acts (AGENTS.md rules 11 and 12).
++deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG|HUMAN_DCO' \
+     "Hook bypasses are not allowed for agents. Fix the failure instead."
+@@ -100,2 +105,12 @@ fi
+
++# Owner-only writes (WP-F.2, finding L-14): the same list check_protected.sh applies
++# to the staged tree, applied to the command line — `sed -i .gitleaks.toml`,
++# `> scripts/guard/guard_bash.sh`, `git apply` of a patch whose headers name a guard,
++# `git checkout main -- opencode.json`. The rules live in _policy.py (mode `writes`),
++# segment by segment, with `cd` tracking, so a write after `&&` is judged where it
++# lands. Not gated on CLEAN_ROOM, and it has to stay reachable when the switch *is*
++# set: R.3 runs with it on, and `|| exit $?` is what keeps the clean-room rule above
++# from ending the hook before this one is asked (review finding 1).
++GUARD_COMMAND="$cmd" guard_policy writes || exit $?
++
+ exit 0
+diff --git a/scripts/guard/check_protected.sh b/scripts/guard/check_protected.sh
+index 9df9a2c..ba39afc 100755
+--- a/scripts/guard/check_protected.sh
++++ b/scripts/guard/check_protected.sh
+@@ -1,10 +1,23 @@
+ #!/usr/bin/env bash
+-# prek/pre-commit hook "protected-files": refuse a commit that edits protected
+-# files. Binding for humans and agents alike; the owner changes these files on
+-# purpose with `ALLOW_PROTECTED_EDIT=1 git commit ...` (agents are denied that
+-# variable by guard_bash.sh), and CODEOWNERS review covers the PR.
++# prek/pre-commit hook "protected-files": refuse a commit that changes an
++# owner-only path (WP-F.2, finding L-14). Binding for humans and agents alike.
++#
++# The list is scripts/guard/protected-paths.txt — one list, three gates: the agent
++# guards (_policy.py) refuse the same paths in a tool call, this hook refuses them
++# in the staged tree, and .github/CODEOWNERS asks the owner to review them in the
++# PR. Before WP-F.2 this script knew three policy files and the recorded captures,
++# so guard scripts, .claude/settings.json, opencode.json, a CI workflow and the
++# lockfile could be staged and committed untouched.
++#
++# The owner commits one of these on purpose with:
++#     ALLOW_PROTECTED_EDIT=1 git commit ...
++# (agents are denied that variable name by guard_bash.sh, which is what makes the
++# switch a human act), and CODEOWNERS review still covers the pull request.
+ set -uo pipefail
+
++repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
++list="$repo_root/scripts/guard/protected-paths.txt"
++
+ [ "${ALLOW_PROTECTED_EDIT:-}" = "1" ] && exit 0
+-git rev-parse --verify --quiet HEAD >/dev/null || exit 0  # first commit
++git rev-parse --verify --quiet HEAD >/dev/null || exit 0 # first commit
+
+@@ -16,18 +29,48 @@ fail() {
+
++# protected_entry <path> <change> — echo why the staged path is owner-only, or
++# nothing. A trailing / in the list means "this directory and everything under
++# it". A line starting with + allows a brand-new file under it (change A):
++# evidence is added and never edited (AGENTS.md rule 9); every other entry is
++# owner-only whether the file exists yet or not, because creating a new file
++# under scripts/guard/ is exactly how one switches a guard off.
++protected_entry() {
++    local path="$1" change="$2" entry line only_new covered
++    [ -f "$list" ] || return 0
++    while IFS= read -r line || [ -n "$line" ]; do
++        line="${line%%#*}"
++        line="${line#"${line%%[![:space:]]*}"}" # ltrim
++        line="${line%"${line##*[![:space:]]}"}" # rtrim
++        [ -n "$line" ] || continue
++        only_new=0
++        if [ "${line:0:1}" = "+" ]; then
++            only_new=1
++            line="${line:1}"
++        fi
++        if [ "${line: -1}" = "/" ]; then
++            # the directory itself is covered too: a rename of it rewrites it
++            [ "$path" = "${line%/}" ] || [ "${path#"$line"}" != "$path" ] || continue
++        else
++            [ "$path" = "$line" ] || continue
++        fi
++        if [ "$only_new" = 1 ]; then
++            [ "$change" = "A" ] && continue
++            echo "$path: owner-only ($line, new files allowed but a change is not; capture folders are immutable, AGENTS.md rule 9)"
++        else
++            echo "$path: owner-only ($line); commit with ALLOW_PROTECTED_EDIT=1 if the owner intends it"
++        fi
++        return 0
++    done <"$list"
++    return 0
++}
++
+ while IFS=$'\t' read -r change path rest; do
+     [ -z "${change:-}" ] && continue
+-    case "$change" in R* | C*) path="$rest" ;; esac
++    case "$change" in
++        R* | C*) path="$rest" ;;
++    esac
++    reason="$(protected_entry "$path" "${change:0:1}")"
++    if [ -n "$reason" ]; then
++        fail "$reason"
++    fi
+     case "$path" in
+-        tests/fixtures/recorded/*)
+-            case "$change" in
+-                A) ;;
+-                *) fail "$path: recorded captures are immutable; add a new capture folder instead ($change)." ;;
+-            esac
+-            ;;
+-        LICENSE | NOTICE | AI_POLICY.md)
+-            case "$change" in
+-                A) ;;  # first creation (repository bootstrap) is allowed
+-                *) fail "$path: licence and policy files change only by the owner." ;;
+-            esac
+-            ;;
+         CLAUDE.md | */CLAUDE.md)
+diff --git a/scripts/guard/check_commit_msg.sh b/scripts/guard/check_commit_msg.sh
+new file mode 100755
+--- /dev/null
++++ b/scripts/guard/check_commit_msg.sh
+@@ -0,0 +1,52 @@
++#!/usr/bin/env bash
++# commit-msg hook (WP-F.2 deliverable 4, finding L-14): AGENTS.md rule 11 — no AI
++# attribution trailer, and no Signed-off-by added by an agent; the human signs the DCO.
++#
++# Until now nothing checked a commit message at all: guard_bash.sh pattern-matches the
++# `git commit` command line, so `git commit -F <file>` wrote `Co-Authored-By: …` and an
++# agent `Signed-off-by:` straight into history, and there was no commit-msg hook and no
++# CODEOWNERS even though check_protected.sh's comment pointed at one.
++#
++# How the human is told apart from the agent: the owner exports HUMAN_DCO=1 in their own
++# shell profile, the same way LOXONE_PROD_HOST is exported, and guard_bash.sh denies the
++# name to an agent. The guard is a convenience layer; the DCO app and branch protection
++# stay the binding gates.
++#
++# Usage: check_commit_msg.sh [message-file…]  — git and prek pass the message file as
++# the only argument; with no readable file argument the message is read on stdin, so the
++# script is also usable by hand (`git log -1 --format=%B | scripts/guard/check_commit_msg.sh`).
++# Anything that is not a readable file is ignored: a hook must not fail because it was
++# handed an unexpected argument, and it must not pass because it was handed nothing.
++set -uo pipefail
++
++files=()
++for arg in "$@"; do
++    [ -f "$arg" ] && files+=("$arg")
++done
++if [ "${#files[@]}" -eq 0 ]; then
++    single="$(mktemp)"
++    trap 'rm -f "$single"' EXIT
++    cat >"$single" # no usable file argument: read the message on stdin
++    files=("$single")
++fi
++
++fail() {
++    printf 'commit-msg: %s\n' "$1" >&2
++    exit 1
++}
++
++for message in "${files[@]}"; do
++    while IFS= read -r line; do
++        case "$line" in
++            '#'*) continue ;;
++        esac
++        if printf '%s' "$line" | grep -Eqi '^[[:space:]]*(Co-Authored-By|Assisted-by|Co-authored-by):'; then
++            fail "no AI attribution trailer (AGENTS.md rule 11): '${line}'. Disclose the AI help in the pull-request description instead."
++        fi
++        if printf '%s' "$line" | grep -Eqi '^[[:space:]]*Signed-off-by:' && [ "${HUMAN_DCO:-0}" != "1" ]; then
++            fail "Signed-off-by is the human's DCO signature (AGENTS.md rule 11); the owner exports HUMAN_DCO=1 in their own shell profile."
++        fi
++    done <"$message"
++done
++
++exit 0
+diff --git a/scripts/guard/protected-paths.txt b/scripts/guard/protected-paths.txt
+new file mode 100644
+--- /dev/null
++++ b/scripts/guard/protected-paths.txt
+@@ -0,0 +1,36 @@
++# Owner-only paths: an agent does not edit these, does not commit them and does not
++# reach them with a shell command. One path per line, relative to the repository
++# root; a trailing / means "this directory and everything under it". A line starting
++# with + also allows a brand-new file under it (evidence: add a capture, never edit
++# one). Blank lines and #-comments are ignored.
++#
++# One list, three gates (WP-F.2, finding L-14):
++#   scripts/guard/_policy.py     what an edit tool may touch (guard_paths.sh) and what
++#                                a shell command may write (guard_bash.sh)
++#   scripts/guard/check_protected.sh
++#                                the binding prek/pre-commit hook on the staged tree
++#   .github/CODEOWNERS           the owner reviews the change when the owner makes one
++#
++# The owner changes one of these with ALLOW_PROTECTED_EDIT=1 git commit ...; agents are
++# denied that variable name by guard_bash.sh, so the switch is a human act.
++# CLAUDE.md and the generated .github/copilot-instructions.md are deliberately not
++# listed: they are checked by content (must stay '@AGENTS.md') and by the agent-files
++# hooks, which an agent is expected to satisfy by running scripts/sync-agent-files.py.
++
+++tests/fixtures/recorded/
++.claude/settings.json
++.claude/settings.local.json
++.codex/
++.github/CODEOWNERS
++.github/hooks/
++.github/workflows/
++.gitleaks.toml
++.opencode/plugins/
++.pre-commit-config.yaml
++AGENTS.md
++AI_POLICY.md
++LICENSE
++NOTICE
++opencode.json
++scripts/guard/
++uv.lock
+diff --git a/.github/CODEOWNERS b/.github/CODEOWNERS
+new file mode 100644
+--- /dev/null
++++ b/.github/CODEOWNERS
+@@ -0,0 +1,25 @@
++# Owner-only paths (WP-F.2, finding L-14). The list itself is
++# scripts/guard/protected-paths.txt, which check_protected.sh and the agent guards
++# read; this file is the review half of it, so a change to a guardrail, a licence or a
++# policy file is the owner's review even when the owner is the one making it.
++#
++# Replace @OWNER with the owner's GitHub handle before this is used. A real handle is
++# personal data and does not belong in the repository (AGENTS.md rule 2); until it is
++# replaced GitHub resolves no owner for these rules, so nothing here blocks a merge
++# and nothing breaks.
++
++/.claude/settings.json @OWNER
++/.github/CODEOWNERS @OWNER
++/.github/hooks/ @OWNER
++/.github/workflows/ @OWNER
++/.gitleaks.toml @OWNER
++/.opencode/plugins/ @OWNER
++/.pre-commit-config.yaml @OWNER
++/AGENTS.md @OWNER
++/AI_POLICY.md @OWNER
++/LICENSE @OWNER
++/NOTICE @OWNER
++/opencode.json @OWNER
++/scripts/guard/ @OWNER
++/tests/fixtures/recorded/ @OWNER
++/uv.lock @OWNER
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+index 2459508..87c1168 100644
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -4,3 +4,9 @@
+ # convenience on top of this.
+-default_install_hook_types: [pre-commit]
++# commit-msg is here because AGENTS.md rule 11 (no AI attribution trailer, no
++# agent Signed-off-by) had no gate at all: guard_bash.sh pattern-matches the
++# `git commit` command line, so `git commit -F <file>` wrote those straight into
++# history (WP-F.2, finding L-14). The `files` patterns name a path no commit ever
++# stages, so `prek run --all-files` — which has no message file — never runs the
++# commit-msg hooks, and a real `git commit` runs them with the message file as $1.
++default_install_hook_types: [pre-commit, commit-msg]
+
+@@ -46,3 +52,3 @@ repos:
+       - id: protected-files
+-        name: protected files (recorded captures, licence, policy, released CHANGELOG)
++        name: protected files (owner-only list, licence, policy, released CHANGELOG)
+         entry: scripts/guard/check_protected.sh
+@@ -52,2 +58,12 @@ repos:
+
++      - id: commit-trailers
++        name: commit message trailers (no AI attribution, human DCO)
++        entry: scripts/guard/check_commit_msg.sh
++        language: script
++        # pass_filenames and always_run keep their defaults, on purpose (proved with
++        # prek 0.5.9): a commit-msg hook is passed the message file as its one argument,
++        # and `pass_filenames: false` suppresses exactly that — the hook then runs on an
++        # empty input and passes every message, which is worse than not running.
++        stages: [commit-msg]
++
+       - id: agent-files
