@@ -283,7 +283,9 @@ string is not in this file.
 `main` moved during the review: WP-F.7 (`49ba471`), WP-F.2 and WP-F.3 merged, so
 `main` is now `a85e084`. This branch merges `main` in (merge commit `8d6916c`,
 no conflicts — the merge-tree prediction held) and applies the six findings in
-one follow-up commit. New base for the merge note: **`main` `a85e084`**.
+the follow-up commits (`a0be0a8` `LIVE-CHECKS.md`, `e971a27` this report,
+`aa7717f` a line-wrap fix so a hyphenated compound survives the markdown
+render). New base for the merge note: **`main` `a85e084`**.
 
 | # | Finding | Disposition in `LIVE-CHECKS.md` |
 |---|---|---|
