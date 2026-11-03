@@ -1736,9 +1736,125 @@ after a password change, duplicate-entry abort) and will live in
   the consumer can explain.
 - **Result:** open
 
+### LC-F.10-4. Analog states: does any named state carry a no-value marker? — volunteer wanted (any analog sensor)
+
+- **Helper:** `analog_value` — the one place a *named* analog state could
+  consult a no-value marker; the generic decode has none by design
+  (`docs/spec/controls/inputs.md` §InfoOnlyAnalog).
+- **Tests that depend on it:** `docs/spec/vectors/controls-lighting-inputs.json`
+  `ctl-in-004`/`ctl-in-005` pin the absence of a generic sentinel — −1.0 and
+  0.0 are readings, only a missing or non-numeric value is no reading.
+- **The doubt:** [I] — the deleted rule read a generic −1.0 on any analog
+  state as "no reading". The *Structure File* §InfoOnlyAnalog defines only
+  `format` and `value`, no sentinel [D absence], and −1.0 °C is a real frost
+  value the rule would delete. Whether some *named* state (a channel not yet
+  connected, a sensor-specific slot) instead reports a marker value has never
+  been observed.
+- **Observe first (read-only):** with one analog channel still unwired or its
+  sensor unplugged, `aioloxone watch --uuid <uuid>` on that state: note
+  whether the value is absent, 0, −1, or another constant, and compare with
+  the same state once the channel reads a real value.
+- **Test (owner runs it):** read-only as above; no command is sent. Record
+  the value the disconnected channel reports, if any.
+- **Pass:** a disconnected/unavailable channel reports the marker (or nothing)
+  distinctly from any plausible real reading → `analog_value` gains the
+  per-state marker and this entry settles with the observed value.
+- **Fail:** the channel reports a value indistinguishable from a real one
+  (typically 0) → no marker exists for that state; the generic decode stays
+  exactly as specced and the entry settles negative.
+- **Why it matters:** a marker treated as data shows a phantom −1 °C or 0 °C
+  sensor for ever; real data treated as a marker silently hides a frost
+  reading the user relies on.
+- **Result:** open
+
+### LC-F.10-5. Daytimer windows: which minute edges are covered — [from, to)? — owner, read-only (any daytimer schedule)
+
+- **Helper:** `entry_covers_minute` — the single comparison where endpoint
+  inclusivity lives (`docs/spec/controls/daytimer.md` §Mode ids and window
+  bounds).
+- **Tests that depend on it:** `docs/spec/vectors/controls-energy-audio-weather-system.json`
+  `ctl-dt-002` pins the half-open reading, `ctl-dt-003` the midnight-wrap
+  companion.
+- **The doubt:** [I] — the document gives `from`/`to` as minutes since
+  midnight and never states which endpoints are covered. The half-open
+  reading `from` inclusive / `to` exclusive is the one that makes consecutive
+  schedule entries tile without overlap or gap; the closed reading gives the
+  boundary minute to both neighbours. (The minutes *domain*, the `24:00`
+  rendering and out-of-domain reporting are protocol.md §9.4 — settled
+  there, not this question.)
+- **Observe first (read-only):** read one app-created daytimer entry (e.g. a
+  window the app shows as 08:00–09:00) from the identifier-4 table — its
+  availability is LC-A.3-2 — and note the stored `from`/`to`.
+- **Test (owner runs it):** read the block's active entry at the boundary
+  minutes: at `from` exactly, one minute before `to`, and at `to` exactly
+  (`aioloxone watch --uuid <daytimer-uuid>`; no command is sent).
+- **Pass:** the entry is active at `from`, inactive at `to` — half-open, as
+  specced; settle here with the observed minutes.
+- **Fail:** still active at `to` → endpoints are inclusive; flip the second
+  comparison in `entry_covers_minute` from `<` to `<=` and move the vector.
+- **Why it matters:** the boundary minute is the only visible difference: a
+  schedule that holds one extra minute at every transition, or two entries
+  both claiming one minute.
+- **Result:** open
+
 ## Settled
 
-None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
+The fork's 2026-09-10 live run settled no `F#` entry from the list above
+(it covered other areas and items 1–4 could not be tested on that
+installation), and no entry above has closed since. The three entries below
+are WP-F.10 restatements: already-settled predecessor-run facts recorded so
+the controls spec can cite its settled runs by id (facts from
+`docs/rework/research/01-current-state-audit.md`, the live-verified rows of
+its semantics table and verification summary; the runs' raw logs are not in
+this repository). When a fresh result comes in, replace **Result:** with the
+dated outcome block (skill `live-check`, `reference/entry-template.md`) and
+move the entry here.
+
+### LC-F.10-1. Alarm arm mapping: `delayedon/0|1` and the mode read back — settled by the 2026-09-13 run (restated by F.10)
+
+- **Helper:** the alarm arm builders and the mode read from states
+  (`docs/spec/controls/access-security.md`; vectors `ctl-se-001/002/016`).
+- **The doubt (before the run):** which `delayedon` argument arms with the
+  motion detector off (home) versus on (away), and whether the armed mode can
+  be read from `armed` and `disabledMove` at all; the earlier test suite had
+  encoded a wrong guess.
+- **Result (2026-09-13, generation and firmware not recorded, run by the
+  owner):** the alarm block was armed with each argument and its states read
+  back: `delayedon/0` left it armed with movement disabled (armed home),
+  `delayedon/1` armed with movement enabled (armed away), and disarm cleared
+  `armed`; reading the mode as armed + `disabledMove` reproduced what the app
+  showed. Confirmed. The separate `dismv/{n}` **argument polarity** stays
+  open — LC-R.2c-1.
+
+### LC-F.10-2. Ventilation: `setMode` is inert; speed travels `setTimer` — settled negative by the 2026-09-13 run (restated by F.10)
+
+- **Helper:** the ventilation command builders (`docs/spec/controls/ventilation.md`;
+  vectors `ctl-cl-025/027`).
+- **The doubt (before the run):** whether `setMode` changes anything on
+  modern firmware (the *Structure File* lists it) or the block only obeys the
+  self-reverting `setTimer` override.
+- **Result (2026-09-13, generation and firmware not recorded, run by the
+  owner):** `setMode` produced no state change on the block — **confirmed
+  negative**; a `setTimer` with speed 50 moved `speed` to 50 with
+  `ventReason` 7, using the manual timer (profile index −1). Speed is
+  therefore written only through `setTimer` and no speed-carrying `setMode`
+  builder exists. The remaining halves — profile-index behaviour beyond
+  −1, what each `modeId` means in a project — stay open under
+  LC-A.11-6.
+
+### LC-F.10-3. Dimmer min/max rescale both ways; small brightness stays non-zero — settled by the 2026-09-10 run (restated by F.10)
+
+- **Helper:** `percent_to_position` / `position_to_percent`
+  (`docs/spec/controls/lighting.md`; vectors `ctl-lt-009…012/026`).
+- **The doubt (before the run):** whether the rescale really spans the
+  circuit's configured min/max in both directions, and whether a small
+  non-zero brightness rounds down to 0 (off).
+- **Result (2026-09-10, generation and firmware not recorded, run by the
+  owner):** on a 50–100 circuit the midpoint of the full consumer scale
+  arrived as position 75 and read back as 50 % — the linear rescale over
+  `[min, max]` holds in both directions; a 1–2 % request does not round
+  to off. Confirmed; the spec's zero-is-never-rescaled and at-or-below-min
+  is-off rules ride on that anchor.None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
 list above (it covered other areas and items 1–4 could not be tested on that
 installation). When a result comes in, replace **Result:** with the dated
 outcome block (skill `live-check`, `reference/entry-template.md`) and move

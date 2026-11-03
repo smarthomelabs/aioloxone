@@ -190,10 +190,13 @@ Rules tagged [S] are this specification's decisions, made visible: they
 choose an intended behaviour where no external source dictates one, and
 they are listed in each family's *Improvements*. Rules tagged [I] with an
 `LC-` id are hardware questions; the named helper is the single flip point.
-Two new live checks came out of writing these specs:
-**LC-R.2c-1** (`dismv/{n}` argument polarity — the document and the merged
-library disagree) and **LC-R.2c-2** (numeric and colour argument format on
-the io command path).
+Four new live checks came out of writing these specs (and their WP-F.10
+corrections): **LC-R.2c-1** (`dismv/{n}` argument polarity — the document
+and the merged library disagree) and **LC-R.2c-2** (numeric and colour
+argument format on the io command path), plus **LC-F.10-4** (does any named
+analog state carry a no-value marker) and **LC-F.10-5** (which minute edges
+a daytimer window covers). Three predecessor runs are restated under
+*Settled* with ids **LC-F.10-1…3** so this spec can cite them.
 
 ## Vectors
 
