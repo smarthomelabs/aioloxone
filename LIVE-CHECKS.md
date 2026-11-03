@@ -62,7 +62,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Helper:** the framing decoder's header-then-body rule
   (`docs/spec/protocol.md` §3; the estimated-header replacement is
   §2.4–2.5), fed by the transport's frame pump
-  (`docs/spec/transport.md` §3.5).
+  (`docs/spec/transport.md` §4.1).
 - **The doubt:** [I] framing does not guess from message length: it reads a
   header frame, then reads body frames until `payload_length`. This assumes
   the Miniserver always sends a header frame followed by body frames,
@@ -1223,7 +1223,8 @@ after a password change, duplicate-entry abort) and will live in
 
 - **Helpers:** the "back to the schedule" preset builder and its two command
   choices — `docs/spec/controls/climate.md` §IRoomControllerV2
-  (`schedule_preset_commands`; the *Trade-off* paragraph names this entry).
+  (`schedule_preset_commands`; the *"Back to the schedule" preset* paragraph
+  names this entry as the open question).
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_schedule_preset_stops_the_timer_while_an_override_runs`,
   `::test_schedule_preset_is_also_the_way_out_of_a_non_timer_override_reason`
   (unverified, LC-A.11-5).
@@ -1536,7 +1537,8 @@ after a password change, duplicate-entry abort) and will live in
   [D §ColorPickerV2 2261-2264, 2203]; the spaced `", "` form seen in older
   field traffic is tolerated **on read** but is unverified as *required*,
   and the separator is one constant
-  (`docs/spec/controls/lighting.md` §Commands; `ctl-lt-013…015`).
+  (`docs/spec/controls/lighting.md` §ColorPickerV2, the `hsv`/`temp` command
+  rows; `ctl-lt-013` pins the unspaced form on a planned turn-on).
 - **Observe first (read-only):** if a capture of the Lox App's own
   commands for these actions exists (recorded frames), that is the
   strongest evidence — check it before writing anything.
