@@ -22,10 +22,14 @@ client's behaviour, read not transcribed; **[I]** inferred — prescriptive
 rules and residual doubts that no allowed source settles, each named for
 R.3 and, where it is a claim about device behaviour, carrying a live-check
 id `LC-R.2b-<n>` (or naming an open entry that already asks the question).
-"[P]" is pending — the claim's only current backing is this repository's own
-test assertion rather than an allowed source (WP-F.9 S-50 named the first
-case); a [P] rule must not be relaxed before the named open live check
-observes it, and it names that existing entry rather than minting a new one.
+"[T]" is test-assertion-backed, pending — the claim's only current
+backing is this repository's own test assertion rather than an allowed
+source; a [T] rule must not be relaxed before the named open live check
+observes it, and it names that existing entry rather than minting a new
+one (WP-F.9 S-50 introduced this sense, first written as "[P]"; review
+round 1 renamed the token to [T] because the protocol spec's legend
+already defines "[P]" as *policy of this library* — the vocabulary fold
+is R.6's and records [T] as a new item there).
 "[contract]" cites the repository's own session contract (`docs/contract.md`)
 and the rework proposal's design rules, which are clean inputs (WP-R §3).
 "[policy]" is a prescriptive decision of this spec — our own choice where
@@ -70,9 +74,10 @@ once"): consumers never handle raw dictionaries afterwards.
   carry more than the document lists — extra `globalStates` names
   (`operatingMode`, `hasInternet`, `plannedTasks`, `pastTasks`,
   `userSettings`, …) [O research note "Structure file essentials"],
-  section shapes the document never draws — `weatherFieldTypes` and
-  `weatherTypeTexts` carry their names since Miniserver 8 but no shape
-  (SR-3.6) [O capture 2026-10-18] — and the document itself grows fields each
+  section shapes the document never draws — `weatherFieldTypes` (printed
+  with an "available since Miniserver 8" line) and `weatherTypeTexts`
+  carry their names but no shape (SR-3.6) [D v17 p. 13, names; O capture
+  2026-10-18] — and the document itself grows fields each
   release (its revision history lists additions up to 17.0, e.g. a new
   category colour-shade "Since V17.0") [D v17 p. 12, cats; p. 155-157,
   Revision History]. A consumer that crashes on an undocumented key breaks
@@ -292,9 +297,11 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   types `states` (the `actual`/`forecast` uuids) and `format` (per-quantity
   printf formats) [D v17 p. 12-13]; `weatherFieldTypes` entries carry
   `{id, name, analog, unit?, format?}` and `weatherTypeTexts` the code →
-  text table: both section **names** are documented — "available since
-  Miniserver 8" [D v17 p. 13, weatherServer section: weatherTypeTexts,
-  weatherFieldTypes] — while neither entry **shape** is, so the shape is
+  text table: both section **names** are documented [D v17 p. 13,
+  weatherServer section], and the "available since Miniserver 8" line is
+  printed under `weatherFieldTypes` only — `weatherTypeTexts` carries no
+  since-line (review round 1, WP-F.9 S-45 wording) — while neither entry
+  **shape** is, so the shape is
   [O capture 2026-10-18, 22 field entries with explicit units, 29 texts]
   (WP-F.9 S-45 corrected the earlier blanket [O]/"undocumented" wording on
   the names). Weather maps by field
@@ -606,8 +613,11 @@ the caller's unit **only when the format carries none**.
 Vectors: `cfmt-render.json`; expected strings were computed with C-printf
 semantics and reproduced with two independent tools — `printf(1)` under
 `LC_ALL=C` and Python's `%`, plus awk for `%d` of a float because the
-shell's `printf` rejects float arguments to `%d` — commands in
-`docs/rework/reports/WP-F.9.md`.
+`%d` handling of a float argument is tool-dialect-dependent: BSD
+`/usr/bin/printf` errors (`7.9: not completely converted`, exit 1) and
+bash's builtin errors (`invalid number`), while the zsh builtin truncates
+like C and prints `7` — awk matches C and is what the rule follows.
+Commands in `docs/rework/reports/WP-F.9.md`.
 
 ### 5.3 Temperature unit decision
 
@@ -783,14 +793,14 @@ LC id.
 One data-driven rule, kept in one place, so a later package extends the
 data without touching logic (WP-R §5.3).
 
-- **SR-7.1 [O + P + I, F#21 + LC-R.2b-6]** *Which states carry
+- **SR-7.1 [O + T + I, F#21 + LC-R.2b-6]** *Which states carry
   credentials*: a table control-type → set of state names whose **values**
   are credentials. Today one row: `NfcCodeTouch` → `lastcode`, `lasttag`,
   `events`, **`nfcLearnResult`**. The
   NFC reader is the credential carrier and its
   `lastcode`/`lasttag` never publishable — but F#21's "confirmed meanwhile"
   half rests on **this repository's own test assertion, not on hardware**,
-  so it is tagged **[P]** (pending the F#21 live observation): the rule is
+  so it is tagged **[T]** (pending the F#21 live observation): the rule is
   kept, never relaxed, until hardware confirms it; the contract already
   forbids the values leaving the library regardless. `events`
   may echo a typed code because an installer can name an action after a
@@ -969,7 +979,7 @@ done / deferred / rejected.
   of the read-only pair behind SR-6.4's side split (SR-6.1/SR-6.4).
 - F#28 — lock wire behaviour, `jLocked` shape, bare-number tolerance
   (SR-6.3/6.4).
-- F#21 — credential-values-are-values half is [P] pending this check
+- F#21 — credential-values-are-values half is [T] pending this check
   (SR-7.1); `events` echo and NFC date formats open.
 - LC-F.9-1 — `nfcLearnResult` streamed shape and the element-wise
   credential redaction of its array (SR-7.1/SR-7.2).
