@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "auth-commands",
-  "note": "Command-string builders, client-identity formatting and reply routing per docs/spec/auth.md sections 1, 2.4a, 4, 6, 7.4 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json). Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"format_client_uuid\": {\"bytes_hex\": \"<32 hex digits>\"}} -> expect the 16 bytes printed in the Loxone 8-4-4-16 form of auth.md 4.1/4.3 (lower-case hex, dashes after groups 1-3, the last group 16 digits with no dash); given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} plus, where the reply is routable, the transport's {\"correlation_key\": ...} (auth.md 7.4/7.4a: strip an optional salt/<hex>/ envelope, then an optional nextSalt/<hex>/<hex>/ envelope, then a leading j; the word is segment 3 of dev/<area>/<word>/... and segment 1 of an un-prefixed command; words are case-insensitive, path arguments are not [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. The correlation key is the word, plus the lower-cased uuid for io and ios, plus FIFO order within one key; the ios hash segment is a secret and never enters the key (auth.md 7.4a, 9.1), and an enc or fenc echo keys no inner command - the transport resolves those FIFO among outstanding encrypted commands.",
+  "note": "Command-string builders, client-identity formatting and reply routing per docs/spec/auth.md sections 1, 2.4a, 4, 6, 7.4 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json). Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"format_client_uuid\": {\"bytes_hex\": \"<32 hex digits>\"}} -> expect the 16 bytes printed in the Loxone 8-4-4-16 form of auth.md 4.1/4.3 (lower-case hex, dashes after groups 1-3, the last group 16 digits with no dash); given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} plus, where the reply is routable, the transport's {\"correlation_key\": ...} (auth.md 7.4/7.4a: strip an optional salt/<hex>/ envelope, then an optional nextSalt/<hex>/<hex>/ envelope, then a leading j; the word is segment 3 of dev/<area>/<word>/... and segment 1 of an un-prefixed command; words are case-insensitive, path arguments are not [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. Builders return the INNER path; the plain/enc/fenc wrapper of auth.md 7.6 (owner decision 2026-11-03: getkey2, getvisusalt and authenticated-socket getkey ride fenc; keyexchange and the pre-auth token-auth getkey are the only plain lines) is applied by the encryption builder, not by the path builders. The correlation key is the word, plus the lower-cased uuid for io and ios, plus FIFO order within one key; the ios hash segment is a secret and never enters the key (auth.md 7.4a, 9.1), and an enc or fenc echo keys no inner command - the transport resolves those FIFO among outstanding encrypted commands.",
   "cases": [
     {
       "id": "keyexchange-plain-line",
@@ -17,7 +17,7 @@
     },
     {
       "id": "getkey2-path-form",
-      "source": "[D Communicating v16.0 p. 29] plain; user is a case-sensitive, percent-encoded path argument [O]",
+      "source": "[D Communicating v16.0 p. 29] the INNER path; the command rides fenc (owner decision 2026-11-03, auth.md 7.6) so the wire line is jdev/sys/fenc/{cipher} of this path encrypted - see encrypted-wire-form-fenc; user is a case-sensitive, percent-encoded path argument [O]",
       "given": { "build": "getkey2", "user": "test%20user" },
       "expect": "jdev/sys/getkey2/test%20user"
     },
@@ -35,6 +35,12 @@
       "expect": "jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone%20client"
     },
     {
+      "id": "getjwt-spaced-user-encoded-path",
+      "source": "[D v16 p. 29-30 + P auth.md 3.5, T-70] the path argument is the PERCENT-ENCODED user (test%20user) while the loginHash input used the RAW 'test user' - crypto.json login-hash-hmac-sha1-spaced-user pins that digest; the pairing this vector exists to pin together",
+      "given": { "build": "getjwt", "hash": "LOGIN-HASH-PLACEHOLDER", "user": "test%20user", "permission": 4, "client_uuid": "098802e1-02b4-603c-ffffeee000d80cfd", "info": "aioloxone%20client" },
+      "expect": "jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test%20user/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone%20client"
+    },
+    {
       "id": "client-uuid-loxone-form-document-example",
       "source": "[D Communicating v16.0 p. 30] the document's own printed example, re-derived from its 16 bytes: 8-4-4-16 with an undashed 16-digit tail, not the RFC 4122 8-4-4-4-12 spelling auth.md previously demanded (WP-F.7 S-12)",
       "given": { "format_client_uuid": { "bytes_hex": "098802e102b4603cffffeee000d80cfd" } },
@@ -48,7 +54,7 @@
     },
     {
       "id": "getkey-plain-line",
-      "source": "[D Communicating v16.0 p. 15, 31-32; X lxcommunicator Commands.GET_KEY] the bare key request that precedes every token-hash command (auth.md 3.1b, 4.4a); plain, no user slot",
+      "source": "[D Communicating v16.0 p. 15, 31-32; X lxcommunicator Commands.GET_KEY] the bare key request that precedes every token-hash command (auth.md 3.1b, 4.4a); no user slot; the line itself is identical whichever wrapper carries it - plain ONLY on the pre-auth token-auth branch, fenc on an authenticated socket (auth.md 7.6 owner decision 2026-11-03)",
       "given": { "build": "getkey" },
       "expect": "jdev/sys/getkey"
     },
@@ -78,7 +84,7 @@
     },
     {
       "id": "getvisusalt-path-form",
-      "source": "[D Communicating v16.0 p. 14] plain, like getkey2",
+      "source": "[D Communicating v16.0 p. 14] the INNER path; rides fenc like getkey2 (owner decision, auth.md 6.1, 7.6)",
       "given": { "build": "getvisusalt", "user": "test-user" },
       "expect": "jdev/sys/getvisusalt/test-user"
     },
@@ -95,6 +101,12 @@
       "expect": "jdev/sps/ios/VISU-HASH-PLACEHOLDER/11223344-5566-7788-99aabbccddee0011/on"
     },
     {
+      "id": "secured-details-path-form",
+      "source": "[D Communicating v16.0 p. 27 + P auth.md 6.6] jdev/sps/io/{uuid}/securedDetails requests intercom/audio stream credentials, so it rides fenc - the response value is encrypted too; the builder returns the INNER path, the cipher wrapper is the encrypted-wire-form-fenc line",
+      "given": { "build": "secured_details", "uuid": "11223344-5566-7788-99aabbccddee0011" },
+      "expect": "jdev/sps/io/11223344-5566-7788-99aabbccddee0011/securedDetails"
+    },
+    {
       "id": "encrypted-plaintext-salt-prefix",
       "source": "[D Communicating v16.0 p. 26 step 4] salt/{salt}/{cmd} is the WHOLE encryption plaintext - nothing is appended before the zero padding (auth.md 7.2, S-11; the terminator is a switch on the builder, off by default)",
       "given": { "build": "encryption_plaintext", "message_salt": "4f3a", "command": "jdev/sps/io/AI1/on" },
@@ -107,8 +119,14 @@
       "expect": "jdev/sys/enc/%2Bo7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D"
     },
     {
+      "id": "encrypted-wire-form-fenc",
+      "source": "[D Communicating v16.0 p. 27 + P auth.md 7.6] jdev/sys/fenc/{percent-encoded base64 ciphertext}: byte-identical to the enc line except the wrapper word, and the Miniserver then also encrypts its response value; every command in the 7.6 fenc row builds through this line",
+      "given": { "build": "encrypted_command", "form": "fenc", "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk+fVtR/U2YU=" },
+      "expect": "jdev/sys/fenc/%2Bo7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D"
+    },
+    {
       "id": "next-salt-rotation-form",
-      "source": "[D Communicating v16.0 p. 9] nextSalt/{prevSalt}/{nextSalt}/{cmd}, sent as the plaintext of the next encrypted command; rotation is a pure decision (auth.md 5.2)",
+      "source": "[D Communicating v16.0 p. 9 + P auth.md 7.2 T-70] nextSalt/{prevSalt}/{nextSalt}/{cmd} REPLACES the salt/{salt}/ prefix - a rotating plaintext never carries both envelopes; this is the WHOLE encryption plaintext of a rotating command, sent as the next encrypted command; rotation is a pure decision (auth.md 5.2)",
       "given": { "build": "next_salt_command", "old_salt": "4f3a", "new_salt": "77aa", "command": "jdev/sps/io/AI1/on" },
       "expect": "nextSalt/4f3a/77aa/jdev/sps/io/AI1/on"
     },
@@ -186,8 +204,8 @@
     },
     {
       "id": "routing-nextsalt-envelope-stripped",
-      "source": "[D v16 p. 9 'Update the {salt}' + P auth.md 7.4 step 1] a rotated command carries BOTH envelopes in the echo; nextSalt and its two hex segments come off before the word is taken, so a rotated command still resolves to its own command",
-      "given": { "command_word_of_control": "salt/4f3a/nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on" },
+      "source": "[D v16 p. 9 'Update the {salt}' + P auth.md 7.4 step 1, 7.2 T-70] a rotating command carries the nextSalt envelope IN PLACE OF the salt envelope (corrected 2026-11-03: the given here used to STACK both envelopes, the shape 7.2 now rules out); nextSalt and its two hex segments come off before the word is taken; step 1 stays envelope-optional, so an echo that does stack envelopes still parses - tolerance, not expectation",
+      "given": { "command_word_of_control": "nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on" },
       "expect": { "command_word": "io", "correlation_key": "io:11223344-5566-7788-99aabbccddee0011" }
     },
     {

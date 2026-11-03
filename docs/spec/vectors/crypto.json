@@ -28,6 +28,12 @@
       "expect": "cc955b0e038858f9d2716c1f5163a49a4b4e6c99"
     },
     {
+      "id": "login-hash-hmac-sha1-spaced-user",
+      "source": "[D Communicating v16.0 p. 15, 30 + P auth.md 3.5] WP-G.11 T-70: the HMAC message carries the RAW user name (test user with the space) while the wire path carries the percent-encoded form (auth-commands.json getjwt-spaced-user-encoded-path pins the pairing). Recomputed twice on 2026-11-03 - (a) python3 -c \"import hmac,hashlib;print(hmac.new(bytes.fromhex('30313233343536373839616263646566'), b'test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55', hashlib.sha1).hexdigest())\" and (b) printf 'test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55' | openssl mac -digest SHA1 -macopt hexkey:30313233343536373839616263646566 HMAC",
+      "given": { "hmac_hex": { "key_hex": "30313233343536373839616263646566", "message": "test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55", "hash_alg": "SHA1" } },
+      "expect": "2564ce982c45788aae342d7c5448f6130f6935d4"
+    },
+    {
       "id": "login-hash-hmac-sha256",
       "source": "[D Communicating v16.0 p. 15, 30] HMAC-SHA256 variant of the login chain",
       "given": {
