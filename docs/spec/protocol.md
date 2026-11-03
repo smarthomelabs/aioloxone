@@ -45,12 +45,15 @@ are always prequeled by a binary message that contains a MessageHeader"
 [D v16 p. 19], and for text messages Loxone added the header
 deliberately, "in order to stay consistent in our application
 protocol" [D v16 p. 21]. Under header identifier 0 a text message is a
-command reply; under identifier 1 a text message is a file with text
-content — the structure file and other JSON/XML files "are sent as
-Text-Messages too", and `data/LoxAPP3.json` is answered "with a
-Message-Header … accordingly" [D v16 p. 21, 24–25]. Loxone's own web
-client treats a text frame that does **not** follow a pending header as
-an error and delivers a text frame under that header's type
+command reply; a text message that is a **file** (the structure file and
+other JSON/XML files, "are sent as Text-Messages too") is commonly read
+as arriving under identifier 1 — but that pairing is **not documented**
+and is a policy reading of this spec (§2.2, [I], **LC-F.8-1**): the
+document's own identifier table names 1 "Binary File" [D v16 p. 20], and
+p. 21/p. 24 read as the *frame type* (text vs binary), not the
+identifier, separating text-content files from binary ones. Loxone's
+own web client treats a text frame that does **not** follow a pending
+header as an error and delivers a text frame under that header's type
 [X `vendor/WebSocketWrapper.js` `onmessage`]. Sections 3, 6 and 7 say
 what each message form then means.
 
@@ -94,7 +97,7 @@ one byte, one byte, uint32 LE).
 | Id | Name | Body follows? |
 |---|---|---|
 | 0 | text message (LL command reply) | yes — the body is the next **text** frame (§3.2); a **binary** frame under this identifier is decoded as text (§3.2, §3.4) [P] |
-| 1 | file (structure file, config, images) | yes — a file whose content is **text** (e.g. `LoxAPP3.json`, an SVG icon) arrives as a **text** frame; a binary file (e.g. a PNG icon) arrives as a **binary** frame; the identifier is 1 either way, and the frame type is how the client tells them apart [D v16 p. 21, 24: "If it's an Text-Message, then it's an SVG … otherwise it's a PNG and the Message-Header will indicate that it's a binary file"] |
+| 1 | file (structure file, config, images) | yes — a **binary** file (e.g. a PNG icon) arrives under this identifier as a binary frame [D v16 p. 20: the table names 1 "Binary File"; D p. 24: the header "will indicate that it's a binary file"]. That a file with **text** content (`LoxAPP3.json`, an SVG) arrives under identifier **1** as a text frame — rather than under identifier 0 like every other text message — is **[I]**, not [D]: p. 21 ("files with text-content … will be delivered as a text-message") and p. 24 ("If it's an Text-Message, then it's an SVG … otherwise it's a PNG and the Message-Header will indicate that it's a binary file") read as the *frame type* telling the two apart while the identifier table keeps 1 for binary files; no allowed source pins the identifier a text file carries. The rule that closes the gap is §3.5's file-answer rule: while a file request is outstanding, a text body under identifier **0 or 1** completes it. Observation anchor: **LC-F.8-1** (which identifier firmware answers `data/LoxAPP3.json` under; unobserved here) |
 | 2 | event table of value states | yes |
 | 3 | event table of text states | yes |
 | 4 | event table of daytimer states | yes |
@@ -231,6 +234,30 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
   resynchronisation policy, not a hardware claim. (A text frame that
   arrives while no body is pending is handled by §3.1.)
 
+3.2.1 **Per-state decision table** (normative; every row is pinned by a
+`vectors/framing.json` case, named in brackets; the earlier prose of
+§3.1/§3.2 stays the *why*, this table is the *what* and is the single
+lookup R.3 implements [P — WP-G.11 T-65/T-68: the decisions previously
+lived partly in prose and partly in a vector note]:
+
+| state | pending header | frame | decision |
+|---|---|---|---|
+| AWAIT_HEADER | – | binary, exactly 8 B, parses | header: id 5/6 emit immediately; exact + `nLen = 0` + id 0–4/7 completes empty in-state; else → AWAIT_BODY [`stream-split-form`, `stream-exact-header-0-empty-text-reply`, `stream-exact-header-1-empty-text-file`, `stream-exact-header-2-empty-value-table`, `stream-exact-header-3-empty-text-table`, `stream-exact-header-4-empty-daytimer-table`, `stream-exact-header-7-empty-weather-table`, `stream-keepalive-no-payload`, `stream-out-of-service-no-payload`] |
+| AWAIT_HEADER | – | binary, > 8 B, first byte `0x03` | logical corpus frame: parse 0–7 as header, rest is initial body [`stream-concat-form-equals-split`] |
+| AWAIT_HEADER | – | binary, exactly 1 B | deliver decoded text reply per §3.4 [`stream-single-byte-frame-latin1`] |
+| AWAIT_HEADER | – | text | deliver as `text_reply` (§3.1 tolerance) [`stream-text-without-header-is-reply`] |
+| AWAIT_HEADER | – | binary, > 8 B, no `0x03` opening, or other | raise `body-without-header` [`stream-body-without-header`] |
+| AWAIT_BODY | estimated | binary ≥ 8 B starting `0x03` | replace pending header; tail = body start [`stream-estimated-header-replaced`, `stream-estimated-header-replaced-by-longer-frame`] |
+| AWAIT_BODY | estimated | frame not header-shaped, length == estimated `nLen` | complete as payload + `estimated-without-exact` [`stream-estimated-without-exact-equal-length`] |
+| AWAIT_BODY | estimated | frame not header-shaped, other length | resync diagnostic, drop pending header [`stream-estimated-without-exact-different-length`] |
+| AWAIT_BODY | id 0 or 1, any flag | **text** | body: completes as `text_reply`/`text_file`; UTF-8 length ≠ `nLen` → `text-length-mismatch`, still delivered [`stream-header-0-text-reply`, `stream-header-1-text-file`, `stream-header-0-text-length-mismatch`, `stream-estimated-id-1-text-file-mismatch`] |
+| AWAIT_BODY | id 0, exact | binary | collect as body; on completion decode per §3.4 [`stream-header-0-binary-body-latin1`] |
+| AWAIT_BODY | exact, `nLen` not yet reached | standalone 8 B parseable header (including when `nLen = 8` — a header-shaped 8-byte frame is a header, never the last body bytes) | replace pending header, abandon partial body, `header-replaced` [`stream-exact-header-replaces-pending-body`, `stream-nlen8-body-interrupted-by-header-shaped-frame`] |
+| AWAIT_BODY | exact | binary > 8 B merely starting `0x03` | body data, append [`stream-body-starting-like-header-is-data`] |
+| AWAIT_BODY | any | binary append reaches `nLen` | complete message → AWAIT_HEADER [`stream-split-body-two-chunks`] |
+| AWAIT_BODY | any | binary append exceeds `nLen` | raise `body-overrun` [`stream-body-overrun`] |
+| AWAIT_BODY | id 2/3/4/7 | text | drop pending body AND frame, resync diagnostic [`stream-text-mid-body-resyncs`] |
+
 3.3 Truncated tables are not framing errors. A *complete* body whose
 table content is shorter than its last record requires is handled by
 section 5's truncation rule, not by the state machine.
@@ -258,6 +285,54 @@ LL parser of section 6 and from there to command correlation; a
 structure-file download and icon downloads live above this layer) —
 never to the LL parser and never to state subscribers [P].
 
+**File-answer rule [I — LC-F.8-1, added by WP-G.11 T-24]:** while a file
+request is outstanding, a text body that the framer completed under
+header identifier **0 or 1** satisfies it — the requester accepts both
+`text_file` and `text_reply` as the file's content. Necessity: §2.2
+shows the document does not pin which identifier a *text-content* file
+carries (p. 20 names 1 "Binary File"; p. 21/24 separate text from binary
+by *frame type*), so a client that insists on identifier 1 hangs if a
+firmware generation answers `data/LoxAPP3.json` under identifier 0, and
+a fake that only ever sends identifier 1 cannot tell that answer apart
+from a guess. The framer itself stays identifier-faithful and emits what
+the header says; only the outstanding file request widens what it
+accepts, and it never parses the body as LL [P]. **LC-F.8-1** observes
+the identifier firmware really uses (its Fail branch is widened
+accordingly); the matching fake knob belongs to the test kit (G.12 owns
+`testing.md`). Framing vectors pin the two framer outputs this rule
+pairs: `stream-header-0-text-reply` (id 0) and
+`stream-header-1-text-file` (id 1).
+
+3.6 **From message to contract event** (normative; pinned by
+`vectors/messages.json`, one case per row — WP-G.11 T-17).
+`messages.to_contract_events(message)` maps each completed message; the
+`Message` carrier names are §3.5's kinds plus `TextFile` (§10.6):
+
+| framer message | contract event(s) | mapping | evidence |
+|---|---|---|---|
+| `value_table` entry | `StateValue(value, ts, confirmed=True)` per entry, in table order | `value` verbatim; `ts` is the transport's receive instant injected by the caller (never vector-pinned); `confirmed=True` because the Miniserver reported it on the event stream (contract guarantee: confirmed is never set from a command reply) | [D v16 p. 21 + P contract v1 `StateValue.confirmed`] |
+| `text_table` entry | `TextStateEvent(uuid, icon_uuid, text)` — **and no parallel `StateValue`** | **decision [P]**: the text stream has no float semantics; fabricating `0.0`/`1.0` would pose as a numeric state, and consumers read text from `TextStateEvent` | [D v16 p. 21–22 + P this package's decision on the open question] |
+| `daytimer_table` record | `DaytimerEvent(uuid, default_value, entries)` | minutes pass through raw (0–1440 domain, §9.4); rendering is the caller's minutes helper | [D v16 p. 22 + P] |
+| `weather_table` record | `WeatherEvent(uuid, last_update, entries)` | the raw `last_update_seconds_2009_utc` integer becomes an **aware UTC `datetime`** via the single 2009-UTC helper (§9); per-entry `timestamp_raw` stays raw (epoch unverified, LC-A.3-3) | [D v16 p. 22 + I LC-A.3-3 + P] |
+| `out_of_service` (id 5) | `OutOfService` | exactly one event; reconnect policy lives above | [D v16 p. 20 + P contract v1] |
+| `text_reply` (id 0) | none | command traffic, §6/§6.9 | [P contract v1] |
+| `text_file` / `binary_file` (id 1) | none | goes to the requester only (§3.5) | [P contract v1] |
+| `keepalive` (id 6) | none | liveness only (§8.2) | [D v16 p. 20, 32 + P] |
+
+**Field-name map (vector key → decoded dataclass field → contract
+event field).** The vectors use wire-shaped keys; the snapshot
+dataclasses and contract events use these names — a lane must not
+invent a third set:
+
+| vector key | decoded dataclass field | contract event field |
+|---|---|---|
+| value entry `value` | `StateEntry.value` | `StateValue.value` |
+| text entry `icon_uuid`, `text` | `TextEntry.icon_uuid`, `.text` | `TextStateEvent.icon_uuid`, `.text` |
+| daytimer record `entries` (the timers list) | `DaytimerTableEntry.timers` | `DaytimerEvent.entries` |
+| weather record `entries` (the forecast list) | `WeatherTableEntry.forecasts` | `WeatherEvent.entries` |
+| weather record `last_update_seconds_2009_utc` (integer, wire shape) | `WeatherTableEntry.last_update` (aware UTC `datetime`) | `WeatherEvent.last_update` |
+| weather entry `timestamp_raw` | kept raw, same name | kept raw, same name |
+
 ## 4. UUIDs on the wire
 
 4.1 Binary wire order [D v16 p. 23]: `Data1` uint32 LE, `Data2` uint16
@@ -270,9 +345,17 @@ case hex digits — the Loxone **8-4-4-16** shape, e.g.
 `89abcdef-2301-6745-89abcdef01234567`. The last group carries **no
 dashes**; it is not the dotted-hex form a generic UUID library's default
 stringifier produces for the tail. Implementers must format the four
-fields explicitly (or, in Python, take the first 23 characters of the
-canonical string and append the last 12 without its dash — never the
-generic "fields" accessor, which byte-swaps `Data4`).
+fields explicitly, or in Python build the value with the **little-endian
+constructor** — `UUID(bytes_le=raw16)` (the wire's `Data1/Data2/Data3`
+are little-endian; the default `UUID(bytes=...)` reads them big-endian
+and misprints them — `Data4` itself is taken raw by both and is *not*
+byte-swapped: the earlier claim that a generic fields accessor swaps
+`Data4` was wrong, corrected by WP-G.11 T-66) — then print the Loxone
+form from the canonical string as `str(u)[:23] + str(u)[24:]` (drop the
+fourth dash). UUID *comparison* is case-insensitive and *printing* is
+lower-case, mirroring the structure spec's SR-4.3 rule for structure-file
+ids (that section is the owner of the rule; this sentence mirrors it so
+the protocol lane needs no second reading) [P].
 `tests/corpus/tables-value-basic` pins the order.
 
 ## 5. Event tables
@@ -393,10 +476,11 @@ object is a bare-JSON result [O].
 
 6.4 **Bare JSON string** — a text message whose entire content is a
 single JSON string (not an `LL` envelope) is a distinct parseable shape:
-the raw string itself. The parser classifies it via a named helper
-`ll_value_shape(text)` so the auth state machine *can* consume a token
-delivered this way, and the string is a secret when it is a token (auth
-spec section on secrecy). **Evidence status:** the claim that firmware
+the raw string itself. `parse_ll` returns it and the named helper
+`ll_value_shape(reply)` — a function **over `parse_ll`'s result**, not a
+second text parser (§10.6) — names the shape so the auth state machine
+*can* consume a token delivered this way, and the string is a secret
+when it is a token (auth spec section on secrecy). **Evidence status:** the claim that firmware
 answers `authwithtoken` with this bare-string shape is **[I]**, not [O]:
 the recorded fw-17 LL algebra does not list the shape (research
 document 04 §2.8), the RE notes and live captures do not show it, and
@@ -414,11 +498,35 @@ success path sits behind the live check **LC-F.6-1**: one redacted
 `authwithtoken` reply, recording only its envelope shape and value type.
 
 6.5 **HTML error page** — an unknown *route* answers HTML containing
-`<errorcode>404</errorcode>` (and siblings). The parser recognises the
-error-code element case-insensitively and reports the number, or 0 when
-the page carries none [O]. Note the algebra: `<errorcode>404` (no `LL`)
-= unknown **route**; `LL Code 404` = known route, unknown **command**
-[O].
+`<errorcode>404</errorcode>` (and siblings). Recognition is one named
+helper, `recognise_html_error(text) -> HtmlError | None` (§10.6): it
+recognises the error-code element case-insensitively and reports the
+number, or 0 when the page carries none [O]. Note the algebra:
+`<errorcode>404` (no `LL`) = unknown **route**; `LL Code 404` = known
+route, unknown **command** [O].
+
+6.5a **The dialect name set** (WP-G.11 T-26). A *dialect* is exactly one
+cell of **key spelling (`Code` | `code`) × value type (string | object)**
+for enveloped replies, plus the three envelope-less shapes. Seven names,
+lower-snake-case, and **this list is the one vocabulary** shared by
+`vectors/ll.json`, `vectors/auth-machine.json` and the LC-F.6-1 text
+(dated note appended there):
+
+| name | cell | section | evidence |
+|---|---|---|---|
+| `upper_code_string` | `Code` + string | §6.1 | [O] |
+| `upper_code_object` | `Code` + object | §6.2 family | token commands answer the object value in this spelling [X + P — shape pinned synthetically, `vectors/ll.json` `upper-code-object-token-auth-shape`] |
+| `lower_code_string` | `code` + string | §6.2 family | never recorded here; pinned synthetically (`vectors/ll.json` `lower-code-string`) [P] |
+| `lower_code_object` | `code` + object | §6.2 | [O] |
+| `bare_json` | envelope-less document | §6.3 | [O] |
+| `bare_json_string` | envelope-less JSON string | §6.4 | classification only, no observation [I] |
+| `html_error` | HTML error page | §6.5 | [O] |
+
+The three spellings the snapshot's `Dialect` lacks are additive enum
+members (§10.6). `Code` arriving as the *string* `"404"` inside an
+otherwise-upper envelope is a value-encoding variation of
+`upper_code_string`, not an eighth dialect — pinned by
+`vectors/ll.json` `upper-code-404-string` [P].
 
 6.6 Raw control characters inside JSON string values must be tolerated
 by the parser: firmware replies of this class are **externally reported,
@@ -426,10 +534,34 @@ not captured in this repository** (an external defect tracker predating
 this project; no capture of one exists here) [P — tolerance policy of
 this library]. The parse must not reject such a reply; it decodes it.
 
-6.7 An undecidable text message — neither an `LL` envelope, nor valid
-bare JSON, nor an HTML error page — is a protocol error
-(`ll-unparsable`) [P]; a reply the library cannot address (no usable
-control field or code) is unparsable too [P].
+6.7 **Decidability is about the content, not the addressability**
+(WP-G.11 T-25 — this section applies to the classification itself;
+routing of what has no `LL` envelope is the rule below). A text message
+that matches **none** of the §6.1–§6.5 shapes is a protocol error
+(`ll-unparsable`) [P; §10.6 rules it a raise of the single protocol error
+type]. Within an `LL` **envelope**, a reply with neither a usable
+`control` nor a code is unparsable too [P]. A bare JSON document, a bare
+JSON string and an HTML error body, by contrast, are *decidable* and
+carry **no control word** — control-word routing can never deliver them,
+and §6.3/§6.4/§6.5 must not be read as requiring one.
+
+**Envelope-less routing [P, built on X].** An envelope-less reply
+resolves the **oldest outstanding command** on the socket — the reply
+belongs to whoever has been waiting longest, because the library only
+ever lets one such command be outstanding at a time. Rationale: Loxone's
+own web client keeps exactly **one** request in flight and hands every
+arriving text body to it (`modules/WebSocket.js` `send`: the first
+command becomes the single current request, every other command queues,
+and the reply resolves that one regardless of its shape — there is no
+control-word lookup on its side at all); a client that **serialises**
+the commands able to produce an envelope-less reply therefore needs no
+invention of a correlation key [X + P]. The auth commands able to answer
+envelope-less (`authwithtoken` is the known member, §6.4) are serialised
+end-to-end — request out, reply in, next — and an HTML error body
+resolves its outstanding command through the §6.5 recogniser rather
+than waiting for the command's timeout [P]. The queue half of this
+sentence is **transport spec §4.2's**, mirrored there by WP-G.12; the
+machine-side half (auth commands never overlap) is auth spec §7.4a's.
 
 6.8 The reply's `control` field echoes the addressed route as a
 **path**, and the echo **drops the leading `j`** of the sent command:
@@ -453,8 +585,11 @@ is a misstatement the testing lane, which owns `tests/corpus/`, should
 correct]. The normative rule is prefix-agnostic: reply routing
 (`command_word_of_control`, auth spec §7.4) never depends on the presence
 or absence of a leading `j`, on the route prefix, or on an optional
-`salt/<hex>/` envelope [P]. Should the spelling ever matter to a
-consumer, that is a new live check, not a folk rule. Command words and
+`salt/<hex>/` envelope [P]. **Outbound the library sends `jdev/` only**
+[P]: `dev/` is the spelling of the deprecated XML interface [D v16
+p. 13], and a `dev/` echo is therefore inbound-only material, never a
+template for what this client writes. Should the spelling ever matter to
+a consumer, that is a new live check, not a folk rule. Command words and
 routes are case-insensitive; path *arguments* are case-sensitive [O].
 
 6.9 **Auth replies never reach subscribers.** Replies whose command word
@@ -508,18 +643,26 @@ on this stream [D unless tagged]:
 
 | Base | Direction | Used by |
 |---|---|---|
-| Seconds since **2009-01-01 00:00 UTC** | both signs legal; pre-2009 instants are negative | token `validUntil` [D v16 p. 30], weather `lastUpdate` [D v16 p. 22] |
+| Seconds since **1.1.2009** — the document does **not** say the base is UTC for the token field; the **UTC reading is [I]** and **LC-G.11-1** settles it | sign not stated by the document for this field; read as the unsigned count of seconds it describes (§9.3) | token `validUntil` [D v16 p. 30 wording, **I** on the timezone] |
+| Seconds since **2009-01-01 00:00 UTC**, **unsigned** | unsigned only — there is no pre-2009 reading of a weather timestamp | weather `lastUpdate` [D v16 p. 22] |
 | Seconds since 2009 in **Miniserver-local** time | both signs | v1-era binary statistics stream — pointer only, and the rule lives where the statistics block is modelled: `structure.md` SR-2.5 and its time-base list ([D Structure File v17 p. 19, BinaryFormat]), not in this file and not in a controls family file |
 | Unix seconds | positive | Alarm `armedAt`, Ventilation `overwriteUntil`, StatisticV2 and other control payloads — *control semantics*, owned by the controls spec |
 | Unix milliseconds | positive | NFC `historyDate`, `codeDate` — controls spec |
 | Seconds since midnight, local | | `globalStates.sunrise` [D, Structure File v17] |
 | **Minutes** since midnight, local (the page says "since midnight"; the local reading is this spec's, as with `sunrise`) | | daytimer entries [D v16 p. 22]; `globalStates.sunset` is documented in minutes and thereby **contradicts** `sunrise`'s seconds [D, inconsistent] — open check `LC-A.8-2` / `LC-A.12-7` |
 
-9.1 The two epoch directions must not be confused: a 2009-based field
-reaches its int32 ceiling at `2009-01-01 + 2^31 s ≈ 2076` if signed, and
-`lastUpdate`'s uint32 at `2145`; a Unix-based int32 field overflows in
-2038. The weather per-entry `timestamp` epoch is unresolved and
-LC-A.3-3 decides it [I, helper `weather_entry_time()`].
+9.1 The two epoch directions must not be confused. A 2009-based field
+read as a **signed** int32 reaches its ceiling at
+`2009-01-01T00:00:00Z + (2^31 − 1) s = 2077-01-19T03:14:07Z` (vector
+`from-2009-int32-ceiling`); `lastUpdate`'s **uint32** at
+`2009-01-01T00:00:00Z + (2^32 − 1) s = 2145-02-07T06:28:15Z` (vector
+`from-2009-uint32-ceiling`); a Unix-based int32 field overflows in 2038.
+The helper therefore accepts the full unsigned range for the 2009 base —
+it does not stop at the int32 line — while the *statistics* base
+(`structure.md` SR-2.5) genuinely has both signs. The weather per-entry
+`timestamp` epoch is unresolved and LC-A.3-3 decides it [I, helper
+`weather_entry_time()`; the vector family `weather-entry-time-*` pins
+the raw value passing through the helper, not an epoch reading].
 
 9.2 Every base gets exactly one named, tested conversion helper per
 consumer (2009-UTC ↔ aware datetime; minutes-since-midnight ↔
@@ -529,12 +672,17 @@ pre-epoch negative value [P].
 
 9.3 `validUntil`-style 2009-second fields arrive as **unsigned or
 signed integers depending on the reply**; parse as the field's declared
-width and let the helper sign-extend only where the base table says
-"both signs" [P].
+width and sign-extend only where the base table above declares the
+direction signed (today: only the statistics-stream base) [P]. The
+2009-UTC helper accepts the whole unsigned range (§9.1) rather than
+rejecting values above the int32 line — a device configured with a far
+future clock must produce a far-future `datetime`, not an error [P].
 
-9.4 The **minutes-since-midnight** helper (daytimer `from`/`to`, §5.3)
-has a **closed domain of 0–1440 inclusive**, where **1440 is the end of
-the day**, not the next day's `00:00` [P — the sibling controls spec
+9.4 The **minutes-since-midnight** helper **pair** — named in §10.6:
+`minutes_to_time_of_day(minutes) -> str` (forward) and
+`time_of_day_to_minutes(text) -> int` (reverse) — owns the daytimer
+`from`/`to` domain (§5.3): a **closed domain of 0–1440 inclusive**, where
+**1440 is the end of the day**, not the next day's `00:00` [P — the sibling controls spec
 delegates the minutes domain to this section (its "Window bounds"
 paragraph in `controls/daytimer.md` points here as the rule instead of
 restating a bound), and that spec's window tiling — `to` exclusive, per
@@ -552,15 +700,16 @@ reverse].
   `HH:MM` back to minutes: `00:00` → `0`, `08:00` → `480`, `23:59` →
   `1439`, and `24:00` → `1440`. Both directions are vector-pinned in
   `vectors/timebase.json` [P].
-* **Out of domain — reported, never wrapped:** a value `< 0` or `> 1440`
-  (e.g. `-1`, `1441`) is **not** wrapped modulo 1440 and **not** clamped;
-  the helper **reports** it — it returns a failure the caller surfaces as
-  a diagnostic / protocol error value naming the offending value
-  (`minutes-out-of-range`), consistent with §10.1 (diagnostics, never
-  logs) and §10.2 (a single error type on the wire path) [P]. Wrapping
-  would silently move a daytimer band to the wrong hour; reporting keeps
-  the bad value visible. `vectors/timebase.json` pins `-1` and `1441` as
-  reported, not rendered.
+* **Out of domain — raised, never wrapped:** a value `< 0` or `> 1440`
+  (e.g. `-1`, `1441`), on either side of the pair, is **not** wrapped
+  modulo 1440 and **not** clamped; the helper **raises the single
+  protocol error type** (§10.2) with reason `minutes-out-of-range`,
+  naming the offending value [P — §10.6 rules it a raise: an out-of
+  domain input yields *no* rendering to carry a diagnostic alongside, so
+  there is nothing to survive; and a caller that passes `-1` has a bug
+  the raise surfaces]. Wrapping would silently move a daytimer band to
+  the wrong hour. `vectors/timebase.json` pins `-1`, `1441` and `24:01`
+  as raising, not rendering.
 
 ## 10. Single sources and error discipline (normative for R.3)
 
@@ -607,6 +756,50 @@ generate from one source or pin by a test (WP-R §5.3):
   authoritative and the spec cites it);
 * the keepalive cadence constants (§8.3 — transport reads them from one
   tuning module).
+
+10.6 **Public surface named by this file** (WP-G.11 T-23). Every name
+below is what the protocol layer exposes *beyond* the interface
+snapshot: each is **additive under CG-5** (WP-G.10's contract-gate list
+carries the gate item; this spec cites the id and changes no contract).
+Modules are named where the symbol will live; the mapping to existing
+snapshot names is stated so a reviewer can see that nothing here renames
+or removes a public symbol.
+
+| Name | Module | What it is | Against the snapshot |
+|---|---|---|---|
+| `ProtocolDiagnostic(reason: str, subject: str, detail: Mapping[str, str \| int])` | `aioloxone/protocol/diagnostics.py` | the structured *value* §10.1 speaks of: what was survived, by which helper (`subject`), with redaction-safe detail — never a log call, never a raised exception | new module, additive; the snapshot has no diagnostic carrier |
+| `TextFile(text: str)` | `aioloxone/protocol/messages.py` | an identifier-1 answer whose body is **text** (§2.2, §3.5) — a file, not a text reply: `TextReply` stays "reply to a text command", `BinaryFile` stays "file whose bytes are not text" | new member of the `Message` union, additive (consumers match the union exhaustively — CG-5's additive-union rule) |
+| `Dialect.BARE_JSON_STRING`, `Dialect.UPPER_CODE_OBJECT`, `Dialect.LOWER_CODE_STRING` | `aioloxone/protocol/ll.py` | the three §6.2 matrix cells the snapshot's four-member `Dialect` lacks (`bare_json_string` = §6.4's token shape; the two cross-product spellings pinned by `vectors/ll.json`) | additive enum members; existing member values keep their wire text |
+| `ll_value_shape(reply: ParsedReply) -> str` | `aioloxone/protocol/ll.py` | the **classifier over `parse_ll`'s result** that names the shape `LC-F.6-1` must observe (e.g. `ll-object`, `bare-json-string`); it classifies and never raises — unparsable text already raised inside `parse_ll` (§6.7) | new function, additive; auth spec §4.5 is its only consumer |
+| `recognise_html_error(text: str) -> HtmlError \| None` | `aioloxone/protocol/ll.py` | the single §6.5 recogniser named there; `parse_ll` calls it, the transport may call it on a resolving body (§6.7) | new function, additive; `HtmlError` itself is in the snapshot |
+| `minutes_to_time_of_day(minutes: int) -> str` / `time_of_day_to_minutes(text: str) -> int` | `aioloxone/protocol/timebase.py` | the §9.4 minutes-since-midnight pair, closed domain 0–1440, `24:00` round trip, raise on out-of-domain | new pair, additive; the 2009 pair of the snapshot keeps its names |
+| `weather_entry_time(seconds: int) -> datetime` | `aioloxone/protocol/timebase.py` | the named [I] helper of §9.1 whose epoch belief **LC-A.3-3** settles; a single switch-point | new function, additive |
+
+**Diagnostic and reason names — the single canonical list** (moved here
+from the vector notes per T-65; vector notes reference this section).
+Each name is ruled **raise** (the single protocol error type of §10.2,
+carrying the `reason` string) or **value** (a `ProtocolDiagnostic` the
+layer survives and returns):
+
+* **Raise:** `header-length`, `header-byte-0`, `header-identifier`,
+  `body-without-header`, `body-overrun` (frame/header discipline — a
+  stream this decoder cannot trust yields no message to carry a value
+  alongside), `ll-unparsable` (§6.7), `minutes-out-of-range` (§9.4, both
+  directions), `unroutable-control` (auth spec §7.4 step 5),
+  `fenc-reply-unusable` (auth spec §7.7).
+* **Value:** `header-replaced`, `mid-body-resync`,
+  `estimated-without-exact`, `text-length-mismatch` (framer survives,
+  §3.2), `truncated-table:value`, `truncated-table:text`,
+  `truncated-table:daytimer`, `truncated-table:weather` (§5 — complete
+  records still arrive), `text-pad-short` (§5.2: a text record whose NUL
+  padding runs short keeps its text — the name this package adds to the
+  list).
+
+The split rule is one sentence: **if the layer can still produce the
+object the frame promised, it is a value; if it cannot, it is a raise**
+[P]. Every name above is pinned by a case in `vectors/framing.json`,
+`vectors/tables.json`, `vectors/ll.json` or `vectors/timebase.json`
+under the same string.
 
 ## Improvements (this layer, WP-R §5)
 
