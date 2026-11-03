@@ -1,27 +1,211 @@
 # Run WP-R.3: clean-room rebuild, one lane per run
 
-Repo `aioloxone` · WP-R phase R.3 (implementation team) · depends on R.2a–d
-merged, owner patch 02b applied, and the session started with `CLEAN_ROOM=1`
-· one run per lane, size M each.
+Repo `aioloxone` · WP-R phase R.3 (implementation team) · one run per lane, size
+M each. Lanes in the same wave are file-disjoint and may run in parallel; wave 2
+starts when wave 1 is merged.
 
-The orchestrator dispatches one fresh runner per lane and fills in `<LANE>`
-from the table. Lanes in the same wave are file-disjoint and may run in
-parallel; wave 2 starts when wave 1 is merged.
+**Before wave 0 the owner checks the list below.** The orchestrator dispatches
+one fresh runner per lane and fills in `<LANE>` from the table; it writes the two
+scratch files the guards read (Lane setup) and starts the host **inside that
+lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
 
-| Wave | Lane | Rebuilds (`src/aioloxone/…`) | Tests | Specs |
+## Owner checklist before wave 0 (nothing dispatches until every line holds)
+
+1. **The shared checkout is not anybody's project dir.** Either
+   `git -C ~/github/aioloxone switch main` (it sat on `wp/A.2-day-wip`, 170
+   commits behind, with guards that predate the clean-room block) or the owner
+   stops starting sessions and reading files in it. No lane host, reviewer host
+   or orchestrator host starts there: a session rooted in the shared checkout
+   cannot edit a lane worktree, and a session rooted in `.wt/main` cannot edit
+   anything (patch 05 judges a path in its own worktree). The orchestrator's own
+   session is the only one that touches the shared checkout, and only with the
+   setup commands below.
+2. **Apply the owner patches, in order, and sync:** `01`, `02a`, `03`, `04`,
+   `05`, `06`, `07`, `08` (`docs/provenance/owner-patches/`), then **`09`** (the
+   three R.3 dev dependencies in `uv.lock`), then `uv sync` and
+   `uv run prek install --hook-type commit-msg`. `02b` is the unconditional
+   variant of `02a` for the R.3 window and is reverted in R.4.
+   Patch `09` arrives with `wp/F.3-r3-runbook-and-queue`: that branch's
+   `pyproject.toml` already names `hypothesis`, `pytest-benchmark` and `mutmut`,
+   so a checkout with the branch and not the lockfile fails `uv sync --locked` —
+   apply `09` with that merge, not later. Without it, step 3 is BLOCKED for
+   every lane.
+3. **Re-run the guard case scripts and the agent-file tests** on the applied
+   tree, all green:
+   `bash docs/provenance/owner-patches/guard-push-cases.sh`,
+   `bash docs/provenance/owner-patches/guard-clean-room-cases.sh`,
+   `bash docs/provenance/owner-patches/protected-files-cases.sh`,
+   `uv run pytest tests/meta -q`.
+4. **Confirm the gate is the lane's gate:** `uv run scripts/provenance/run_gate.sh
+   --help` prints the lane command below, and
+   `uv run python scripts/provenance/interface_snapshot.py --check` says the
+   snapshot is current. If `--check` reports drift, a public signature moved
+   without a contract ruling: fix that first.
+5. Confirm the reference checkout the **gate** reads is present and readable
+   (`AILOXONE_REFERENCE_REPOSITORY`, default `$HOME/github/PyLoxone`). Blocking
+   mode refuses to run without it and says so — that is WP-F.1 finding L-7, and
+   it is deliberate: a scan that could not run must not read as a pass. A lane
+   never reads that checkout itself; the scan script does.
+6. Only then dispatch **wave 0 lane `fixtures`**.
+
+## The lane table
+
+| Wave | Lane | Rebuilds (Ported/Exposed paths it owns) | Tests it owns | Specs, vectors and notes |
 |---|---|---|---|---|
-| 1 | `protocol` | `protocol/framing.py`, `tables.py`, `ll.py`, `timebase.py`, `messages.py`, `const.py`, `protocol/__init__.py` | `tests/protocol/` except auth/crypto/commands | `protocol.md`, vectors `framing`, `tables`, `ll`, `timebase` |
-| 1 | `auth` | `protocol/crypto.py`, `auth.py`, `commands.py` | their tests | `auth.md`, vectors `crypto`, `auth-commands` |
-| 1 | `structure` | `structure/*.py` | `tests/structure/` | `structure.md`, vectors `structure-*`, `cfmt-render` |
-| 1 | `contract` | implementation of `contract.py` (every public signature, dataclass field and name kept — CG-5), new `redaction.py` (CG-3), CG-1, CG-2; restate the reference mentions in `errors.py`, `tests/corpus/*/meta.json`, `tests/fixtures/controls/A.9.json`, `A.11.json` (CG-5: sentences only); top-level `__init__.py` exports | `tests/test_contract.py`, `test_errors.py`, new redaction tests | `docs/contract.md`, `contract-gate.md` "Owner decisions" |
-| 2 | `testing` | `testing/*.py` (fake Miniserver, structures, encoding, corpus, replay, pytest plugin) and the integration harness moved into `aioloxone.testing` (N2) | `tests/testing/`, corpus tests | `testing.md`, `protocol.md`, `auth.md`, `transport.md`, `docs/corpus.md` |
-| 2 | `controls-lighting` | `controls/lighting.py`, `inputs.py`, `_shared.py`, `controls/__init__.py` | `tests/controls/test_lighting*`, `test_inputs*` | `controls/lighting.md`, `inputs.md`, vectors `controls-lighting-inputs` |
-| 2 | `controls-climate` | `controls/climate.py`, `daytimer.py` | their tests | `controls/climate.md`, `ventilation.md`, `daytimer.md`, vectors `controls-climate` |
-| 2 | `controls-shading` | `controls/shading.py`, `security.py`, `intercom.py` | their tests | `controls/shading.md`, `access-security.md`, `intercom.md`, vectors `controls-shading-security-intercom` |
-| 2 | `controls-energy` | `controls/energy.py`, `media.py`, `weather.py`, `system.py` | their tests | `controls/energy.md`, `audio.md`, `weather.md`, `system.md`, vectors `controls-energy-audio-weather-system` |
+| 0 | `fixtures` | `tests/controls/fixtures.py`, `tests/controls/test_structure_mapping.py`, `tests/fixtures/structure/fork-synthetic.json` | its own two files; it **repoints** every user of the deleted fixture | Re-authors the structure fixture as `tests/fixtures/structure/synthetic-house.json` from `docs/spec/structure.md` §3–§4 and the `structure-*` vectors; touches no shipped module. See "Wave 0" below. |
+| 1 | `protocol` | `src/aioloxone/protocol/framing.py`, `src/aioloxone/protocol/tables.py`, `src/aioloxone/protocol/ll.py`, `src/aioloxone/protocol/timebase.py`, `src/aioloxone/protocol/messages.py`, `src/aioloxone/protocol/const.py`, `src/aioloxone/protocol/__init__.py` | `tests/protocol/test_framing.py`, `tests/protocol/test_ll.py`, `tests/protocol/test_messages.py`, `tests/protocol/test_no_io_imports.py`, `tests/protocol/test_tables.py`, `tests/protocol/test_timebase.py` | `protocol.md`, vectors `framing`, `tables`, `ll`, `timebase`. Also: decode from a buffer view without per-entry copies plus the `pytest-benchmark` baseline (§5.5) |
+| 1 | `auth` | `src/aioloxone/protocol/crypto.py`, `src/aioloxone/protocol/auth.py`, `src/aioloxone/protocol/commands.py` | `tests/protocol/test_crypto.py`, `tests/protocol/test_auth.py`, `tests/protocol/test_commands.py` | `auth.md`, vectors `crypto`, `auth-commands` |
+| 1 | `structure` | `src/aioloxone/structure/*.py` | `tests/structure/*` | `structure.md`, vectors `structure-*`, `cfmt-render`. Restates the deleted fixture path in `tests/structure/conftest.py` if wave 0 left one |
+| 1 | `contract` | `src/aioloxone/contract.py` (implementation only: every public signature, dataclass field and name kept — CG-5), `src/aioloxone/redaction.py` (new, CG-3), `src/aioloxone/__init__.py` (exports), CG-1, CG-2 | `tests/test_contract.py`, `tests/test_errors.py`, new redaction tests | `docs/contract.md`, `contract-gate.md` "Owner decisions". Sentences only, no rebuild: `src/aioloxone/errors.py`, `tests/corpus/*/meta.json`, `tests/fixtures/controls/A.9.json`, `tests/fixtures/controls/A.11.json` (CG-5) |
+| 2 | `testing` | `src/aioloxone/testing/*.py` (fake Miniserver, structures, encoding, corpus, replay, pytest plugin) and the integration harness **rebuilt** in `aioloxone.testing` from `docs/spec/testing.md` §8 (N2 — not moved, not copied) | `tests/testing/*` | `testing.md`, `protocol.md`, `auth.md`, `transport.md`, `docs/corpus.md`. `tests/testing/harness.py` is deleted with `git rm` and its replacement is written from the spec: the integration imports it, never copies it |
+| 2 | `controls-lighting` | `src/aioloxone/controls/lighting.py`, `src/aioloxone/controls/inputs.py`, `src/aioloxone/controls/_shared.py`, `src/aioloxone/controls/__init__.py` | `tests/controls/test_lighting.py`, `tests/controls/test_lighting_classes.py`, `tests/controls/test_lighting_structure.py`, `tests/controls/test_inputs.py` | `controls/lighting.md`, `inputs.md`, vectors `controls-lighting-inputs`. N7: an explicit 0 % brightness is sent as 0 % |
+| 2 | `controls-climate` | `src/aioloxone/controls/climate.py`, `src/aioloxone/controls/daytimer.py` | `tests/controls/test_climate.py`, `tests/controls/test_daytimer.py`, `tests/controls/test_ventilation.py` | `controls/climate.md`, `ventilation.md`, `daytimer.md`, vectors `controls-climate` |
+| 2 | `controls-shading` | `src/aioloxone/controls/shading.py`, `src/aioloxone/controls/security.py`, `src/aioloxone/controls/intercom.py` | `tests/controls/test_shading.py`, `tests/controls/test_security.py`, `tests/controls/test_intercom.py` | `controls/shading.md`, `access-security.md`, `intercom.md`, vectors `controls-shading-security-intercom` |
+| 2 | `controls-energy` | `src/aioloxone/controls/energy.py`, `src/aioloxone/controls/media.py`, `src/aioloxone/controls/weather.py`, `src/aioloxone/controls/system.py` | `tests/controls/test_energy.py`, `tests/controls/test_media.py`, `tests/controls/test_weather.py`, `tests/controls/test_system.py` | `controls/energy.md`, `audio.md`, `weather.md`, `system.md`, vectors `controls-energy-audio-weather-system` |
 
-Only files classified **Ported** or **Exposed** in `docs/provenance/AUDIT.md`
-are rebuilt; a **Clean** file in a lane's list stays and is only adapted.
+Only files classified **Ported** or **Exposed** in `docs/provenance/AUDIT.md` are
+rebuilt; a **Clean** file in a lane's list stays and is only adapted. Every
+Ported/Exposed path under `src/` and `tests/` appears in exactly one row —
+`tests/provenance/test_r3_lanes.py` fails otherwise (finding L-4: four of them
+had no owner, which is how two parallel wave-2 lanes ended up sharing
+`tests/controls/fixtures.py`). A lane that needs a file outside its row reports
+**BLOCKED**, it does not take it.
+
+### Wave 0 lane `fixtures`
+
+`docs/provenance/AUDIT.md` leaves three derived test assets unowned and one
+misplaced: `tests/controls/fixtures.py` (Exposed, imported by eight test files
+across two parallel wave-2 lanes), `tests/controls/test_structure_mapping.py`
+(Exposed), the Ported structure fixture `tests/fixtures/structure/fork-synthetic.json`
+(its file name is itself a citation-lint hit) and `tests/testing/harness.py`
+(Exposed, which the `testing` lane "moved" instead of rebuilding). Wave 0 gives
+all four an owner and a rebuild.
+
+- Author `tests/fixtures/structure/synthetic-house.json` from the spec: the
+  section shapes of `docs/spec/structure.md` §3, the uuid/rooms rules of §4, the
+  `cfmt` strings of §5 against the `cfmt-render` and `structure-*` vectors, and
+  the control types named in `docs/spec/controls/*.md`. Invented names and uuids
+  only (AGENTS rule 2). Delete `fork-synthetic.json` with `git rm` — unread.
+- Re-author `tests/controls/fixtures.py` **with a fresh, documented API** (a
+  loader for the new fixture plus one builder that makes a control of a given
+  Loxone type with the fields a test cares about). The old helper's API is not
+  inherited: the lane writes what the spec says a test needs, names it in the
+  docstring, and every user calls that.
+- Repoint every user: `git grep -l 'fork-synthetic'` lists them (names only — a
+  body read is denied and derives). Wave 0 touches a user file **only** where it
+  names the deleted path, one line each; anything a user needs beyond that line
+  belongs to the lane that owns the file.
+- `docs/spec/structure.md` is the floor. If a shape the new fixture needs is not
+  in the spec or the vectors — a section no rule covers, a control type with no
+  documented state — the lane stops with **BLOCKED: spec gap <what>**, names the
+  spec file and section that should carry it, and leaves the old fixture in
+  place. An invented shape is worse than the derived one it replaces.
+
+## Lane setup (orchestrator, before the host starts)
+
+One worktree per lane, cut from `main`, named `.wt/<lane>` under the repository
+root — the same convention every queue file now uses. `.wt/` is git-ignored.
+
+```bash
+R=~/github/aioloxone                      # the shared checkout, on main, orchestrator only
+LANE=<lane>                                # fixtures | protocol | auth | structure | contract | …
+git -C "$R" worktree add "$R/.wt/R.3-$LANE" -b "wp/R.3-$LANE" main
+cd "$R/.wt/R.3-$LANE"
+```
+
+Then, in that worktree, write the two files the guards read (patch 06) and the
+lane's own gate list. None of their content comes from a file body: the paths
+come from `docs/provenance/AUDIT.md` and from the lane's row above.
+
+1. **`.r3-forbidden`** — one path per line, `#` comments, a trailing `/` denies a
+   subtree. It is the list the clean-room guard enforces for **this** worktree,
+   so it holds every Ported/Exposed path under `src/` and `tests/` that still
+   carries derived code — the lane's own first (deleting, staging, rebuilding and
+   scanning a forbidden path stays allowed; reading it is not) and the other
+   lanes' too, because a lane has no reason to read a sibling's derived body and
+   every reason not to. Regenerate it from the audit, do not retype it:
+
+   ```bash
+   PROVENANCE_JSON_DIR="$TMPDIR/gate" uv run scripts/provenance/run_gate.sh
+   uv run python scripts/provenance/audit.py \
+       --similarity "$TMPDIR/gate/similarity.json" \
+       --citations "$TMPDIR/gate/citations.json" \
+       --targets src tests --out "$TMPDIR/AUDIT-scratch.md"   # scratch: the committed audit stays as it is
+   python3 - "$TMPDIR/AUDIT-scratch.md" <<'PY'
+   import pathlib, re, sys
+   rows = re.findall(r"^\| `([^`]+)` \| (Ported|Exposed) \|",
+                     pathlib.Path(sys.argv[1]).read_text(), re.M)
+   paths = sorted({p for p, _ in rows if p.startswith(("src/", "tests/"))})
+   pathlib.Path(".r3-forbidden").write_text("# regenerated from the audit at dispatch: never retype this\n"
+                                            + "\n".join(paths) + "\n")
+   print(len(paths), "forbidden paths written")
+   PY
+   ```
+
+   (The audit is regenerated into scratch because the committed
+   `docs/provenance/AUDIT.md` is the record of a *scan*, and the lane that
+   rebuilds a layer is the one that restates it.)
+
+   Wave 2 writes a fresh list, so the modules wave 1 already rebuilt drop out and
+   the lane can read them as the clean code they now are.
+2. **`.r3-targets`** — the lane's gate list, written after step 1's removal
+   commit (so it lists what the lane rebuilt, not what it deleted):
+   `git ls-files -- <the paths of its row> > .r3-targets`.
+3. **`.r3-removal`** — one commit id, the lane's `remove derived implementation`
+   commit from step 1. **The orchestrator writes it**, from the id the lane
+   reports, and only then may the lane use a git object read: with no
+   `.r3-removal` every revision read is denied, which is the fail-safe default,
+   and a file that widens the guard is not a lane's own to write.
+4. Keep the scratch out of `git status` without touching `.gitignore`: the three
+   names above plus mutmut's output are excluded once for the whole repository
+   (`$R/.git/info/exclude` is shared by every worktree):
+
+   ```bash
+   printf '.r3-forbidden\n.r3-removal\nmutants/\n' >> "$R/.git/info/exclude"
+   ```
+
+   (`.r3-targets` and `.r3-stubs/` are already in the committed `.gitignore`.)
+5. **Start the lane host inside the worktree**, with the switch in *its*
+   environment:
+
+   ```bash
+   cd "$R/.wt/R.3-$LANE" && env CLEAN_ROOM=1 <your-agent-host>
+   ```
+
+   The guard scripts are identical in every worktree and read the variable from
+   the host's own environment, so the switch cannot leak in from a neighbouring
+   lane — and a host started one directory up, or in the shared checkout, or in
+   `.wt/main`, is not the host this runbook assumes. Never dispatch a lane host
+   from another directory, and never have the orchestrator edit a lane file:
+   if the orchestrator must change something in a worktree, it starts a session
+   rooted there.
+
+## Preflight — the lane's first action
+
+Run this before reading a spec or a line of code. Every line must hold; if one
+does not, the whole report is `BLOCKED: guard <which line>` and nothing else
+happens. A lane that works on with a broken guard produces code nobody can
+attribute to the clean room.
+
+```bash
+echo "CLEAN_ROOM=${CLEAN_ROOM:-unset}"                  # must print 1
+git rev-parse --show-toplevel                           # must print the directory your host started in,
+                                                        # i.e. .../.wt/R.3-<LANE> — not the shared
+                                                        # checkout, not .wt/main, not a parent
+grep -c CLEAN_ROOM scripts/guard/guard_bash.sh          # must print >= 1: patch 02a/06 is in the guard you run
+bash docs/provenance/owner-patches/guard-clean-room-cases.sh   # must pass: the guard actually enforces
+uv run python scripts/provenance/interface_snapshot.py --check # must say the snapshot is current
+uv lock --check                                  # must pass: pyproject.toml and uv.lock agree, so no later
+                                                 # `uv run` re-locks the owner's file under you
+uv run python -c 'import hypothesis, pytest_benchmark, mutmut'   # must import: owner patch 09 landed
+test -s .r3-forbidden                                    # must exist: the orchestrator wrote the lane list
+```
+
+Do **not** probe the guard by trying to read `legacy/` or a reference file: if
+the guard is off, that probe has already read derived code into your context.
+The case script is the probe — it builds a throw-away repository and measures.
+
+---
 
 Paste everything below the line into a fresh coding agent, with `<LANE>`
 replaced.
@@ -29,33 +213,33 @@ replaced.
 ---
 
 You are an **implementer** for WP-R phase **R.3, lane `<LANE>`**: rebuild one
-layer of the **aioloxone** library (`~/github/aioloxone`) from its
-specification, without ever seeing the code it replaces. Private remote
-`origin`; you never push, tag or publish. You never contact the owner's live
-Miniserver or Home Assistant, and never use any `mcp__loxone__*` tool.
+layer of the **aioloxone** library from its specification, without ever seeing
+the code it replaces. Your worktree is
+`~/github/aioloxone/.wt/R.3-<LANE>` and your host was started inside it with
+`CLEAN_ROOM=1`; work there, in no other checkout. Private remote `origin`; you
+never push, tag or publish. You never contact the owner's live Miniserver or
+Home Assistant, and never use any `mcp__loxone__*` tool.
 
 **Clean-room rules (WP-R §3, implementation row — binding).** You may read:
 `docs/spec/` (all of it), `docs/contract.md`, `docs/corpus.md`,
-`docs/provenance/contract-gate.md`, `docs/rework/research/` (in-repo copies),
-`schema/`, `tests/corpus/`, `LIVE-CHECKS.md`, the Loxone PDFs in
-`~/Library/Caches/pyloxone/`, the allowed RE notes (WP-R §3), and Loxone's
-`lxcommunicator` as [X] (MIT; read, cite, never transcribe). You must **not**
-open, grep, `git show`, `git log -p`, `git blame` or `git diff` against:
-`legacy/`, `~/github/PyLoxone/`, any installed `pyloxone*` package — **and
-not the current bodies of the files your lane rebuilds, nor their current
-tests** (they are derived code: reading them would carry the derivation into
-your rebuild). The guards enforce part of this (`CLEAN_ROOM=1`, patch 02b);
-the rest is on you, and the gate checks it.
+`docs/provenance/contract-gate.md`, `docs/provenance/interface/` (the committed
+interface snapshot — interface only, never a body),
+`docs/rework/research/` (in-repo copies), `schema/`, `tests/corpus/`,
+`LIVE-CHECKS.md`, the Loxone PDFs in `~/Library/Caches/pyloxone/`, the allowed RE
+notes (WP-R §3), and Loxone's `lxcommunicator` as [X] (MIT; read, cite, never
+transcribe). You must **not** open, grep, `git show`, `git log -p`, `git blame`
+or `git diff` against: `legacy/`, `~/github/PyLoxone/`, any installed
+`pyloxone*` package, **the paths in your worktree's `.r3-forbidden`** (your
+lane's Ported/Exposed modules and their tests, plus your siblings' — you delete
+and rebuild those, you never read them), and any other checkout's `src/` or
+`tests/` or any `dist/`. `legacy/` is guarded, not branch-filtered: your branch
+carries it and you never remove it, `git rm -r legacy` or otherwise — WP-R R.4
+removes it from history (see the note in WP-R §3). The guards enforce all of this
+under `CLEAN_ROOM=1`; the preflight proves they are on, the gate checks what
+they cannot see.
 
-**Lane `<LANE>`:** the row of this table in `docs/rework/queue/RUN-R.3.md`.
-
-**Work in your own worktree:**
-
-```bash
-cd ~/github/aioloxone
-git worktree add .wt/R.3-<LANE> -b wp/R.3-<LANE> main
-cd .wt/R.3-<LANE>
-```
+**Lane `<LANE>`:** the row of the table in `docs/rework/queue/RUN-R.3.md`. Files
+outside that row are **BLOCKED**, not yours.
 
 **Read first:** `AGENTS.md` (rule 4: `protocol/` never logs, it returns
 diagnostics; rule 11: no AI attribution trailers, no `Signed-off-by` added by
@@ -63,18 +247,27 @@ you); `docs/rework/prompts/WP-R-clean-room-rewrite.md` §3, §4 R.3, §5, §7.3;
 `docs/provenance/AUDIT.md` (your lane's rows); the specs of your lane; the
 skills `aioloxone-lib`, `loxone-protocol`, `live-check`.
 
-**Step 1 — interface, not bodies.** For each Ported/Exposed module of your lane,
-capture its public interface **mechanically, without reading the file**:
+**Step 0 — the preflight above.** Nothing else runs first; a failed line is
+`BLOCKED: guard`.
+
+**Step 1 — interface, then removal, in that order.** The interface your lane must
+keep is **committed**, not scratch-generated (finding L-10): read the `.pyi` for
+your modules under `docs/provenance/interface/` and confirm the snapshot is
+current:
 
 ```bash
-uv run stubgen -o .r3-stubs src/aioloxone/<module>.py   # public signatures only: no bodies, docstrings or private helpers
+uv run python scripts/provenance/interface_snapshot.py --check    # drift = BLOCKED: contract moved
 ```
 
-Keep the `.pyi` output out of git (`.r3-stubs/` is scratch). Then delete the
-module bodies and the lane's Ported/Exposed tests with `git rm` — do not open
-them first — and commit that as one `refactor(<layer>): remove derived
-implementation (WP-R R.3)` commit. Other layers import your names, so the
-public interface in the stubs is binding unless a CG ruling changes it.
+`stubgen` into `.r3-stubs/` is **not** your interface witness: it is git-ignored
+scratch a reviewer cannot re-derive, and `similarity.py --mask-interface` masks
+against the committed snapshot, so only the snapshot is the interface the gate
+uses. Then delete the module bodies and the lane's Ported/Exposed tests with
+`git rm` — do not open them first — and commit that as one
+`refactor(<layer>): remove derived implementation (WP-R R.3)` commit. Report its
+id: the orchestrator puts it in `.r3-removal`, and until it does every git object
+read stays denied. Other layers import your names, so the interface snapshot is
+binding unless a CG ruling changes it.
 
 **Step 2 — rebuild from the spec.** Implement every rule of your lane's specs;
 docstrings cite spec sections and Loxone pages, never the old project. Rules
@@ -91,9 +284,18 @@ copies plus a `pytest-benchmark` baseline (protocol); the drift list in WP-R
 `docs/spec/vectors/*.json` becomes a test case (load the JSON; do not retype
 values). Add property-based tests (`hypothesis`) for every encoder/decoder
 pair, and for "arbitrary bytes raise only the protocol error type". Protocol
-and auth lanes: a `mutmut` baseline over the lane's modules, survivors listed
-in the report. Every new test is proven non-vacuous once (reintroduce the
-defect, show the failure) as usual.
+and auth lanes: the `mutmut` baseline — `uv run mutmut run`, whose target set is
+`[tool.mutmut]` in `pyproject.toml`, then `uv run mutmut results`; list the
+survivors of **your** modules and the run's total, and leave the survival budget
+to the owner (WP-R §5.4). Every new test is proven non-vacuous once (reintroduce
+the defect, show the failure) as usual.
+
+**Lanes never change dependencies.** `hypothesis`, `pytest-benchmark` and
+`mutmut` are dev dependencies the owner installed (patch 09). A missing tool, a
+missing extra, a package you think you need: **BLOCKED** in the report. No
+`uv add`, no `pip install`, no vendored copy, and no `uv lock` — `uv.lock` is
+owner-only, and a bare `uv run` re-locks it the moment `pyproject.toml` and the
+lockfile disagree.
 
 **Gate — all must hold before you report:**
 
@@ -103,33 +305,92 @@ uv run mypy
 uv run pytest
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
-uv run python scripts/provenance/citations.py src tests
-uv run scripts/provenance/run_gate.sh                       # vs the reference and the imported history (defaults)
-uv run python scripts/provenance/similarity.py --all-files \
-    --ref "prerewrite=$PWD@7de6aed:src" <your lane's rebuilt files>   # vs the tree before R.3
+git ls-files -- <the paths of your lane's row> > .r3-targets
+uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed
+uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
 ```
 
+The two gate lines are the lane's, fixed by WP-F.1 (`run_gate.sh --help` prints
+the same three lines): the blocking run scans **only your files** against the
+reference **and** against the tree before R.3, and `interface_check.py` fails on
+a removed public name, a changed signature, a changed dataclass field, base or
+enum member, or a dropped `__all__` entry (additions are notes). `7de6aed` is the
+last commit before R.3 began; if the orchestrator dispatched from a different
+base it names the rev in the dispatch note — a lane never picks one.
+`prek run --all-files` still calls the gate **report-only** (that hook always
+exits 0 until WP-F.5 wires the blocking job): the blocking gate above is the one
+that binds you.
+
 Threshold for every file your lane **rebuilt** (Ported/Exposed): 0 % exact and
-≤ 1 % shape after the allow-list, in **both** scans. The `prerewrite` reference
-is the tree before R.3: a rebuild that resembles the derived code it replaced
-fails just like one that resembles the original. Clean files your lane only
-adapted, and other lanes' files, are not measured against `prerewrite`. Run the
-scripts exactly as above — their defaults locate the reference themselves, so
-no reference path ever appears on your command line (the clean-room guard
-denies commands that name it).
+≤ 1 % shape after the allow-list, in **both** similarity scans. The `prerewrite`
+scan masks the committed interface, so keeping a signature is not mistaken for
+copying a body; a rebuild that resembles the derived code it replaced fails just
+like one that resembles the original. Clean files your lane only adapted, and
+other lanes' files, are not measured against `prerewrite`. Run the scripts
+exactly as above — their defaults locate the reference themselves, so no
+reference path ever appears on your command line (the clean-room guard denies
+commands that name it).
+
+**Reading the gate output.** The last lines are the verdict, one per scan:
+
+```
+provenance gate: summary
+  scan similarity: ran, flagged 0
+  scan prerewrite: ran, flagged 0
+  scan citations: ran, flagged 0
+provenance gate: blocking mode, exit 0
+```
+
+- `ran, flagged N` — the scan ran; N is its finding count. Any N > 0 in blocking
+  mode ends with `blocking mode, exit 1`, and the report says which file.
+- `skipped, flagged -` — the scan did not judge anything. Two honest causes: the
+  target list holds no Python file or directory (similarity and prerewrite skip a
+  prose/JSON-only list while citations still scan it — wave 0 sees this), or no
+  reference corpus resolves here. A skip is never a pass: if you did not expect
+  it, stop and report it.
+- `ran, error (exit 2, see above)` — the scan broke (an unreadable target, an
+  unusable corpus): fixable and fatal in blocking mode.
+- Blocking mode also refuses to start when a configured reference is missing, and
+  names it. That is not your problem to route around: `PROVENANCE_ALLOW_MISSING_REFS=1`
+  is the owner's stated opt-out and never a lane's; a lane whose gate cannot read
+  the reference reports **BLOCKED: gate reference**.
+
+**Integration smoke (read-only, at the end).** A rebuilt layer is only done when
+the integration still compiles against it. Nothing in the integration repository
+is a lane's scope and nothing there is written:
+
+```bash
+S=$(mktemp -d)/smoke
+git -C ~/github/ha-loxone-miniserver worktree add --detach "$S" main
+cd "$S" && scripts/link-aioloxone.sh ~/github/aioloxone/.wt/R.3-<LANE> && uv sync && uv run pytest -q -x
+```
+
+`scripts/link-aioloxone.sh` rewrites the editable `aioloxone` path to your
+worktree (WP-B.1); if it is not there yet, `uv run --with-editable
+~/github/aioloxone/.wt/R.3-<LANE> pytest -q -x` from the throw-away worktree
+does the same job. Either way `uv.lock` in the throw-away tree may be rewritten —
+throw the tree away, never commit there. No live Home Assistant, no `hass`
+instance on the network: the integration's suite runs on `aioloxone.testing`.
+List every failure in your report with the test id; **fix nothing there** — the
+failure is either your interface drift (then fix it here, in the library) or a B
+package's problem (then it is a note for that package).
 
 **Out of scope:** files outside your lane's row (except the `__init__.py`
 exports your lane owns, `CHANGELOG.md` under `## Unreleased`, and appended
-`LIVE-CHECKS.md` entries); changing a public signature beyond a CG ruling;
-editing specs (a spec gap is a **BLOCKED** item in your report, not a guess);
-protected files; the integration repository.
+`LIVE-CHECKS.md` entries); `legacy/`; changing a public signature beyond a CG
+ruling; editing specs (a spec gap is a **BLOCKED** item in your report, not a
+guess); protected files (`uv.lock`, the guards, agent config, licences);
+dependencies; the integration repository.
 
 **Report** (`docs/rework/reports/WP-R.3-<LANE>.md`, committed and printed): per
 module — AUDIT class before, inputs read, gate numbers after (vs reference and
-vs pre-rewrite); the §5/Improvements items with their disposition; vectors
-covered vs present; property and mutation results; non-vacuity evidence; spec
-gaps found (BLOCKED items); exact commands with results; a statement that you
-did not open the files listed as forbidden. Do not merge; leave `wp/R.3-<LANE>`
-for review with `queue/REVIEW-template.md` plus the R.3 checks: the gate numbers
-reproduced, the removal commit precedes any new code, no forbidden path appears
-in the session's tool calls the reviewer can see, every vector is loaded.
+vs pre-rewrite), `interface_check.py` result; the §5/Improvements items with
+their disposition; vectors covered vs present; property and mutation results;
+non-vacuity evidence; spec gaps found (BLOCKED items); the integration smoke
+result; the `.r3-removal` commit id; exact commands with results, including the
+gate's summary lines verbatim; a statement that you did not open the files
+`.r3-forbidden` lists. Do not merge; leave `wp/R.3-<LANE>` for review with
+`queue/REVIEW-template.md` plus the R.3 checks: the preflight lines re-run by the
+reviewer, the removal commit precedes any new code, every path `.r3-forbidden`
+listed is absent from the session's visible tool calls, every vector of the lane
+is loaded by a test, `interface_check.py` green, and the gate numbers reproduced.
