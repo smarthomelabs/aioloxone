@@ -910,8 +910,9 @@ after a password change, duplicate-entry abort) and will live in
 - **The doubt:** three coupled guesses. (a) [I] the controller is "on"
   when `activeMoods` holds a mood id outside the off set: mood `0` is
   documented as "always off" [D §LCV2 Commands 4155], while the extra id
-  `778` and the name-based readings ("off"/"uit") come from field traffic
-  and earlier clients [X], not from documentation. (b) [I] a plain turn-on
+  `778` appears in real project mood lists and in no document [I], and the
+  name-based readings ("off"/"uit") are an earlier client's rule [X], not
+  documentation. (b) [I] a plain turn-on
   plays the *all-on*
   mood 777 when present, else the first non-off mood, else `plus` — the
   mood id 99 an earlier client sent is documented nowhere, so it is
