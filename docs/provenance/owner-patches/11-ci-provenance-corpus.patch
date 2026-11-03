@@ -1,0 +1,92 @@
+From: WP-F.5 (CI, release and packaging)
+Subject: [PATCH 11] ci: give the provenance job a corpus to scan
+
+    git apply docs/provenance/owner-patches/11-ci-provenance-corpus.patch
+
+Finding L-7. On a runner the reference repository does not exist, so the
+provenance job compared aioloxone against legacy/ - a different package - and
+went green; once R.4 deletes legacy/ there is no corpus at all.
+
+The job now clones the public reference repository (URL, pinned commit and
+branch as job env, the values scripts/provenance/run_gate.sh documents) with
+--filter=blob:none --no-checkout into ${{ runner.temp }}, fetches its current
+branch too, passes both as PROVENANCE_REFS, and caches the fingerprint
+directory (AILOXONE_PROVENANCE_CACHE) under the resolved commits. Nothing from
+the clone is committed or uploaded. The job stays report-only, with the
+PROVENANCE_GATE line there for R.4 to uncomment, but a run where no corpus
+resolved is a red run: report-only mode turns an unreadable reference into a
+note, so the check lives in the job.
+
+One thing the fetch cannot do is resolve the pinned baseline commit: d266d8e is
+a commit in the fork legacy/README.md names, which is not the public
+repository. The step says so with a workflow warning and scans upstream main
+either way. Publishing that fork, or naming a public commit, is the owner's
+one-time action.
+
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -140,2 +140,11 @@
+     runs-on: ubuntu-latest
++    env:
++      # Finding L-7: with no reference repository on the runner this job
++      # compared aioloxone against legacy/ - a different package - and went
++      # green. These are the values scripts/provenance/run_gate.sh documents;
++      # R.4 uncomments PROVENANCE_GATE once no ported file is left.
++      AILOXONE_REFERENCE_URL: https://github.com/JoDehli/PyLoxone.git
++      AILOXONE_REFERENCE_COMMIT: d266d8e   # the fork commit the port is based on (legacy/README.md)
++      AILOXONE_REFERENCE_BRANCH: master
++      # PROVENANCE_GATE: blocking
+     steps:
+@@ -148,2 +157,45 @@
+       - run: uv sync --group dev
++      # Blobless clone: commits and trees, no blobs; similarity.py pulls the
++      # blobs it fingerprints on demand. Nothing from here is committed, and the
++      # only thing this job uploads is provenance/ (the JSON reports).
++      - name: Fetch the reference corpus
++        id: corpus
++        run: |
++          set -euo pipefail
++          repo="${RUNNER_TEMP}/reference/PyLoxone"
++          git clone --filter=blob:none --no-checkout --quiet "$AILOXONE_REFERENCE_URL" "$repo"
++          git -C "$repo" fetch --no-tags --quiet origin \
++            "+refs/heads/${AILOXONE_REFERENCE_BRANCH}:refs/remotes/origin/${AILOXONE_REFERENCE_BRANCH}"
++          current="$(git -C "$repo" rev-parse "origin/${AILOXONE_REFERENCE_BRANCH}")"
++          refs="reference-current=${repo}@${current}:custom_components/loxone"
++          echo "current=${current}" >>"$GITHUB_OUTPUT"
++          if pinned="$(git -C "$repo" rev-parse --verify "${AILOXONE_REFERENCE_COMMIT}^{commit}" 2>/dev/null)"; then
++            refs="${refs} reference=${repo}@${pinned}:custom_components/loxone"
++            echo "pinned=${pinned}" >>"$GITHUB_OUTPUT"
++          else
++            echo "pinned=unreachable" >>"$GITHUB_OUTPUT"
++            echo "::warning::${AILOXONE_REFERENCE_COMMIT} is not reachable from ${AILOXONE_REFERENCE_URL} - it is the fork commit legacy/README.md names, so the pinned corpus is only compared where that fork exists. Upstream main is scanned either way."
++          fi
++          echo "PROVENANCE_REFS=${refs}" >>"$GITHUB_ENV"
++      # Finding L-7, second half: a run that scanned nothing must not be green.
++      # Report-only mode turns an unreadable reference into a note, so the gate
++      # cannot be the place that decides whether there was a corpus at all.
++      - name: Corpus resolved
++        run: |
++          set -euo pipefail
++          if [ -z "${PROVENANCE_REFS:-}" ]; then
++            echo "::error::no reference corpus resolved: the provenance gate would scan nothing (finding L-7)"
++            exit 1
++          fi
++          echo "corpus refs: ${PROVENANCE_REFS}" | tee -a "$GITHUB_STEP_SUMMARY"
++      # The fingerprint directory: similarity.py takes it from $PROVENANCE_CACHE_DIR
++      # (run_gate.sh forwards it as --cache-dir) or from $AILOXONE_PROVENANCE_CACHE.
++      # The path is spelled out twice on purpose: the `runner` context is not
++      # available in a job-level env, so it cannot be factored out above.
++      - name: Fingerprint cache
++        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
++        with:
++          path: ${{ runner.temp }}/provenance-cache
++          key: provenance-fingerprints-${{ steps.corpus.outputs.pinned }}-${{ steps.corpus.outputs.current }}
++          restore-keys: provenance-fingerprints-
+       - name: Provenance gate (report-only)
+@@ -151,2 +203,6 @@
+           PROVENANCE_JSON_DIR: provenance
++          AILOXONE_PROVENANCE_CACHE: ${{ runner.temp }}/provenance-cache
++          PROVENANCE_CACHE_DIR: ${{ runner.temp }}/provenance-cache
++          # PROVENANCE_ALLOW_MISSING_REFS stays unset: in blocking mode a
++          # reference the job configured but cannot read is an error, not a skip
+         run: uv run --no-sync scripts/provenance/run_gate.sh

@@ -44,6 +44,13 @@
 #   AILOXONE_REFERENCE_CURRENT     the reference's current-main ref, used when it
 #                                  resolves locally (default upstream/master)
 #
+# The scans run with `uv run --no-sync`: a scan is a read, and a plain `uv run`
+# re-locks when pyproject.toml and uv.lock disagree. uv.lock is the owner's file
+# (docs/provenance/owner-patches/), so a hook that rewrote it both dirtied the
+# tree and failed the hook that noticed the dirty tree — which, with the prek
+# hooks installed and the R.3 dev dependencies not yet in the lock, meant no
+# commit could pass. Same convention as the mypy, pytest and agent-file hooks.
+#
 # Nothing here writes to a reference repository, and nothing fetches from a
 # remote: the similarity script reads the refs with local git commands only.
 set -uo pipefail
@@ -238,7 +245,7 @@ if [ "${#REF_ARGS[@]}" -gt 0 ]; then
         note "similarity scan skipped: the target list holds no Python files or directories"
         summary+=("  scan similarity: skipped, flagged -")
     else
-        args=(uv run python scripts/provenance/similarity.py "${REF_ARGS[@]}" --allowlist "$ALLOWLIST")
+        args=(uv run --no-sync python scripts/provenance/similarity.py "${REF_ARGS[@]}" --allowlist "$ALLOWLIST")
         [ -n "${PROVENANCE_CACHE_DIR:-}" ] && args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
         [ -n "${PROVENANCE_JSON_DIR:-}" ] && args+=(--json "${PROVENANCE_JSON_DIR}/similarity.json")
         if [ "$MODE" = "report" ]; then
@@ -261,7 +268,7 @@ if [ -n "$PREREWRITE" ]; then
             note "prerewrite scan skipped: the target list holds no Python files or directories"
             summary+=("  scan prerewrite: skipped, flagged -")
         else
-            pre_args=(uv run python scripts/provenance/similarity.py
+            pre_args=(uv run --no-sync python scripts/provenance/similarity.py
                 --ref "prerewrite=${pre_src}" --ref "prerewrite-tests=${pre_tests}"
                 --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST")
             [ -n "${PROVENANCE_CACHE_DIR:-}" ] && pre_args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
@@ -281,7 +288,7 @@ if [ -n "$PREREWRITE" ]; then
     fi
 fi
 
-citations_args=(uv run python scripts/provenance/citations.py)
+citations_args=(uv run --no-sync python scripts/provenance/citations.py)
 [ -n "${PROVENANCE_JSON_DIR:-}" ] && citations_args+=(--json "${PROVENANCE_JSON_DIR}/citations.json")
 run_scan "citations" citations "${citations_args[@]}" "${TARGET_ARGS[@]}"
 

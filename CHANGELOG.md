@@ -254,6 +254,19 @@ packages (A.3–A.7).
 
 ### Changed
 
+- The source distribution is a library again (F.5). `uv build` used to
+  put the working tree into the sdist — 523 files including the rework
+  paperwork, the owner patches, the guard scripts, the CI workflows, the
+  agent configuration and a fixture the provenance audit classifies as
+  Ported. It now carries the package, its licences, the contract and the
+  specifications, the schemas and the library's own tests: 185 files, so
+  a distribution packager can build and test from the sdist and gets
+  nothing that belongs to this repository's process. The three test
+  modules that read repository tooling (`tests/provenance/`,
+  `tests/meta/`, `tests/test_check_coverage.py`) stay out with the files
+  they read. The wheel is unchanged.
+  `scripts/check_package_contents.py` checks both artefacts and is what
+  CI and the release run, so the contents cannot drift back.
 - Agent instruction files are clean-room safe (F.4): every protocol
   statement in the skills now carries an evidence tag and a
   `docs/spec/` section or `LIVE-CHECKS.md` id instead of naming the

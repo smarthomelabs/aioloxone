@@ -1,0 +1,30 @@
+From: WP-F.5 (CI, release and packaging)
+Subject: [PATCH 13] ci: fail the build job when the artefacts carry repository files
+
+    git apply docs/provenance/owner-patches/13-ci-sdist-contents.patch
+
+Finding L-16. The build job printed twenty entries per artefact and passed what
+it found, while the sdist was "the whole tree except legacy/": measured here,
+523 files, of which this gate flags 273 as belonging to this repository - 198
+under docs/rework, 54 under docs/provenance (including the owner patches), 18
+under .agents, the guard scripts, the CI workflows and a fixture the provenance
+audit calls Ported.
+
+The step now runs scripts/check_package_contents.py, which prints a count per
+top-level entry for both artefacts and exits 1 on a repository-process prefix
+or on a name the citation lint treats as a path hit, and 2 when dist/ holds no
+sdist or no wheel so an empty listing cannot pass. Paired with the packaging
+change on this branch (sdist-include-library): the same tree that builds the
+fixed archive is the tree that runs the gate.
+
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -172,2 +172,8 @@
+       - run: uv build
++      # Finding L-16: the sdist used to be the working tree minus legacy/, and
++      # the step that followed printed twenty names and passed whatever it
++      # found. This lists both artefacts and fails on a path that belongs to
++      # this repository rather than to a library user.
++      - name: sdist and wheel contents
++        run: python3 scripts/check_package_contents.py dist
+       - name: twine check
