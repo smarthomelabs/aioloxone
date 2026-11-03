@@ -408,6 +408,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** a silent no-op (or a surprising write through a
   lock) is exactly the `Code 200` trap (AGENTS.md rule 7).
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointers: the lock parse and the writability rule are owned by `docs/spec/structure.md` §6 (Locks and restrictions), pinned by `docs/spec/vectors/structure-locks.json`; the refusal before sending is named by `docs/spec/transport.md` §5.7 (a locked control raises its error before anything is sent). This note supersedes the Ported-module paths; the doubt and the test stand.
 
 ### LC-A.8-1. Do the `restrictions` read-only bits appear as documented for the integration user? — volunteer wanted
 
@@ -434,6 +435,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   entity the user can drive and a silent no-op.
 - **Result:** open (needs a volunteer project with marked blocks; the
   owner's house has none)
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the restrictions bit map and the writability decision are owned by `docs/spec/structure.md` §6 (Locks and restrictions) and pinned by `docs/spec/vectors/structure-locks.json`; `is_writable` there takes the external/internal side input. This note supersedes the Ported-module paths; the question stands.
 
 ### LC-A.8-2. Sunrise in seconds, sunset in minutes — which is it on the wire? — owned by A.8
 
@@ -456,6 +458,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** anyone showing "sunset in 40 minutes" with the
   wrong base is off by a factor of 60.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the consumer of the *streamed* pair is `docs/spec/controls/system.md` §Sun times — two named unit constants are the flip points, pinned by vectors `ctl-sy-001` and `ctl-sy-003` of `docs/spec/vectors/controls-energy-audio-weather-system.json`. This note supersedes the Ported-module path; the uuid side of the question and this entry's test stand.
 
 ### LC-A.3-1. Which info-bit do firmware 17 gateways set for "estimated"? — owned by A.3 (A.6 feeds it)
 
@@ -539,6 +542,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** the transport (A.6/A.14) exposes forecast times to
   the integration; the wrong epoch shows forecasts dated 1981 or 2065.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the protocol-side flip point and the raw field ownership are named in `docs/spec/protocol.md` §5 (weather table); the consumer side is `ForecastEntry.time` in `docs/spec/controls/weather.md` §Timestamps (LC-A.12-5). This note supersedes the Ported-module path in the Helper line; the question, the test and the Pass/Fail pair stand.
 
 ### LC-A.10-1. Gate stop, gate positions and the lamelle jitter delta — owned by A.10 (blocks B.8 on hardware)
 
@@ -651,6 +655,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   date half and the history-list shape for B.11's sensor and B.16's
   events.
 - **Result:** open (cross-referenced from F#21)
+- **Note (2026-11-04, WP-G.14):** Terminology and evidence correction (finding T-58): the seconds reading belongs to the *history* entry object — the `history` command's JSON array — and the field is `ts`, **not** `events.ts`: `events` is the credential state of F#21 and not the history record's carrier. *Structure File* v17 §NFC 3902-3903 describes `ts` only as "unix timestamp in utc" — **no unit is stated**. The seconds reading is therefore [I] under this entry (owned by `docs/spec/controls/access-security.md` §NfcCodeTouch, one converter with a unit argument); the millisecond readings for `codeDate`/`historyDate` stay [D 3855-3861]. This note retags and renames; the text above stands.
 
 ### LC-A.10-5. Tracker `entries` separator and delivery — owned by A.10
 
@@ -738,6 +743,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** every battery sensor in the integration (B.11) shows
   this number.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the flip point is `storage_percent` named in `docs/spec/controls/energy.md` §Meter, pinned by `ctl-en-001…003` of `docs/spec/vectors/controls-energy-audio-weather-system.json`. This note supersedes the Ported-module path; the question stands.
 
 ### LC-A.12-2. "Bit n" in PowerUnit and LoadManager masks — is bit n `1 << n` or `1 << (n-1)`? — volunteer wanted
 
@@ -758,6 +764,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** wrong bit base names the wrong output in a repair
   issue (B.29).
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer and current default: the decode sites are named in `docs/spec/controls/energy.md` §PowerUnit and §LoadManager and the IRCv2 masks in `docs/spec/controls/climate.md` §IRoomControllerV2 (capabilities row); vectors `ctl-en-005/010` and `ctl-cl-032`. The library default for every 1-based "Bit n"/"N Bit" list with no bit 0 is now `1 << (n − 1)`, following the document's own convention — its worked example counts the custom-temperature flag as the "5th bit" and prints it 0x10 (*Structure File* v17 §IRC Daytimer v2 L2398-2411); `docs/spec/controls/README.md` §Bit bases states the rule. This note supersedes the Ported-module paths; `1 << n` remains the flip reading this entry decides. FURTHER ASK (2026-11-04, WP-G.14): the IRCv2 `capabilities` / `details.possibleCapabilities` masks use the same "N Bit" list form (*Structure File* v17 §IRCv2 3030-3036 and 3196-3201: 1 Bit = Active Heat, 2 Bit = Active Cooling, 3 Bit = Shading, 4 Bit = ventilation). One read-only report from an IRCv2 project settles all four masks at once: the raw `capabilities` value plus which capabilities the app shows (a raw value of 1 with "Active Heat possible" displayed confirms the 1-based default; a raw 2 with the same display confirms `1 << n`). Names and uuids redacted.
 
 ### LC-A.12-3. Does the wire type name read `Wallbox2` or `Wallbox`? — any Wallbox Gen. 2 project
 
@@ -777,6 +784,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** an unregistered type name degrades the wallbox to a
   plain `Control` and the energy sensors (B.11) disappear.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the alias rule (both names registered until one is observed dead) is stated in `docs/spec/controls/energy.md` §Wallbox2 / WallboxManager. This note supersedes the Ported-module reference; the question stands.
 
 ### LC-A.12-4. AudioZoneV2: volumeModes bit reading, TTS encoding, presence bits — HW with a zone wanted
 
@@ -804,6 +812,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** these helpers gate every media write (B.12) and the
   intercom doorbell speech (B.21).
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointers: the flip points are named in `docs/spec/controls/audio.md` — §Volume modes (mask reading and the pulse rule), §Commands (`tts_command` encoding), §Presence permission and §Connection combination (`available`). This note supersedes the Ported-module paths; the four questions stand.
 
 ### LC-A.12-5. Weather forecast entry epoch — consumer side of LC-A.3-3 — owner, read-only
 
@@ -817,6 +826,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   named helper.
 - **Why it matters:** forecast charts (B.23) label their x-axis from this.
 - **Result:** open (tracked in LC-A.3-3)
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the consumer property is `ForecastEntry.time` named in `docs/spec/controls/weather.md` §Timestamps; the protocol-side helper lives in `docs/spec/protocol.md` §5 (weather table). This note supersedes both Ported-module paths; results still go to LC-A.3-3 only.
 
 ### LC-A.12-6. Are the known `/jdev/sys/info` child names complete for current firmware? — owner, read-only
 
@@ -835,6 +845,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** the diagnostics sensor surface (B.29) labels these
   children.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the known child names are now listed in `docs/spec/controls/system.md` §`/jdev/sys/info` (the known set and the keep-unknown rule), pinned by `ctl-sy-009`. This note supersedes the Ported-module paths; the completeness question stands.
 
 ### LC-A.12-7. Sunrise seconds vs sunset minutes in `sun_times()` — owner, read-only
 
@@ -855,6 +866,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** the integration's sun-time sensors (B.11) show
   wall-clock times from these values.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the flip points are the two named unit constants of `docs/spec/controls/system.md` §Sun times; vectors `ctl-sy-001` and `ctl-sy-003`. This note supersedes the Ported-module paths; the question stands (uuid side: LC-A.8-2).
 
 ### LC-A.12-8. Weather condition ids 4-7: device texts vs the knowledge base — owner, read-only
 
@@ -877,6 +889,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** icons and condition strings (B.23) map from these
   names.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper pointer and the promised table: `docs/spec/controls/weather.md` §Condition decoding now carries the full id → (member, English text) table for ids 0-7 and 10-29 with the 8/9 gap; vectors `ctl-we-001` and `ctl-we-002`. This note supersedes the Ported-module path and replaces it with that section. The wording-conflict question (ids 4-7) stands — a device `weatherTypeTexts` dump still settles it.
 
 ### LC-A.12-9. Message Center `getEntries/2`: the `/2` suffix, the severity classes, the timestamps base — owner, read-only
 
@@ -911,6 +924,8 @@ Listed here only because it came over with the same carried-over review list
 Home Assistant question (wrong password rejected in the form, reauth prompt
 after a password change, duplicate-entry abort) and will live in
 `ha-loxone-miniserver/LIVE-CHECKS.md` (created by WP-B.1, fed by B.4).
+
+- **Result:** open (integration repository — the entry is a pointer only; nothing here blocks on it.)
 
 ### LC-A.9-1. LightControllerV2 master semantics: on-state, plain turn-on, masterValue — volunteer wanted
 
@@ -1083,6 +1098,7 @@ after a password change, duplicate-entry abort) and will live in
   parser; it already degrades to an empty mapping.
 - **Why it matters:** B.13 may surface the icon; today a wrong guess
   costs nothing, but the shape should be settled before then.
+- **Result:** open
 
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
 
@@ -1130,6 +1146,7 @@ after a password change, duplicate-entry abort) and will live in
   wrong argument order silently heats to the wrong number, and `Code 200`
   looks like success either way.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** (a) Superseded test pointers: the argument order and the "never a temperature in the `{until}` slot" rule are pinned by `ctl-cl-011`/`ctl-cl-012`, the `activeMode` decode by `ctl-cl-008` and `ctl-cl-029…031` of `docs/spec/vectors/controls-climate.json`; the owning sections are `docs/spec/controls/climate.md` §Commands and §`activeMode` decoding (filler constant `OVERRIDE_UNTIL_OPEN`). This supersedes the Ported test-function paths. (b) The test restated under the flag decode (the "≥ 112" wording in Pass above predates it and is superseded, not deleted): send `override/3/-1/21.5`, read `tempTarget` back at 21.5; while a manual target is active `states.activeMode` carries a value with the document's "5th bit" set (mask 0x10, *Structure File* v17 §IRC Daytimer v2 L2398-2411), the target in the next 16 bits. The size threshold "112" is gone: 16, 48 and 80 are 0 °C custom values the old split read as unknown.
 
 ### LC-A.11-2. AcControl and IRCv2: the mode numbers `setMode`/`setFan`/`setAirDir` expect
 
@@ -1167,6 +1184,7 @@ after a password change, duplicate-entry abort) and will live in
   is heating, and a preset that maps to the wrong number is a comfort bug on
   a device that costs real money.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointers: the v1/IRCv2 command forms are pinned by `ctl-cl-022…024` of `docs/spec/vectors/controls-climate.json`; the owning sections are `docs/spec/controls/climate.md` §AcControl (the two mode tables) and §Commands. This note supersedes the Ported test-function paths; the question stands.
 
 ### LC-A.11-3. IRCv2 override reasons: is our slug wording the one to ship?
 
@@ -1198,6 +1216,7 @@ after a password change, duplicate-entry abort) and will live in
   table; a wrong one misreads *why* the heating is not doing what the user
   asked.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointer: the override-reason code table is the §IRoomControllerV2 override-reason row of `docs/spec/controls/climate.md`; `override_reason(slug wording)` owns the invented English slugs (no vector — wording review only). This note supersedes the Ported test-function path; the review stands.
 
 ### LC-A.11-4. `IRoomController` (v1): the argument syntax of its commands
 
@@ -1230,6 +1249,7 @@ after a password change, duplicate-entry abort) and will live in
   all, and a silent no-op is indistinguishable from success without the
   read-back.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointers: the five [I] slash forms are pinned by `ctl-cl-022…024` of `docs/spec/vectors/controls-climate.json`; owning section `docs/spec/controls/climate.md` §IRoomController (v1). This note supersedes the Ported test-function paths.
 
 ### LC-A.11-5. "Back to the schedule" while an override is running for a non-timer reason
 
@@ -1268,6 +1288,7 @@ after a password change, duplicate-entry abort) and will live in
   back; if it does nothing while a window is open the user thinks the
   integration is broken.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointers: the branch rule is the "Back to the schedule" paragraph of `docs/spec/controls/climate.md` §The set-temperature plan (`schedule_preset_commands`). This note supersedes the Ported test-function paths; the question stands.
 
 ### LC-A.11-6. Ventilation: does `setTimer` really set the speed, and what does `modeId` select? — owned by A.11, owner's house, write
 
@@ -1314,6 +1335,7 @@ after a password change, duplicate-entry abort) and will live in
   does not take effect means the integration cannot control ventilation at all,
   and a speed that never reverts changes how the house breathes.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointers: the builders and their shapes are owned by `docs/spec/controls/ventilation.md` §Commands (`command_timer`, `command_preset`, `command_automatic`) and pinned by `ctl-cl-025/026/027` of `docs/spec/vectors/controls-climate.json`. This note supersedes the Ported test-function paths.
 
 ### LC-A.11-7. IRCv2 Eco+ limits: `setecoplusmintemperature` / `setecoplusmaxtemperature`
 
@@ -1344,6 +1366,7 @@ after a password change, duplicate-entry abort) and will live in
 - **Why it matters:** a silently missing writer means the Eco+ limits in the
   integration look editable and never change.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointer: the Eco+ rows are `docs/spec/controls/climate.md` §Commands (the `setecoplus…` row) and §The set-temperature plan (the Building-protection row). This note supersedes the Ported test-function path; the question — whether any writer exists — stands.
 
 ### LC-A.11-8. Daytimer: which mode id is which weekday, and what type strings do the sub-controls carry?
 
@@ -1383,6 +1406,7 @@ after a password change, duplicate-entry abort) and will live in
   tonight?") and every calendar entity is built from this mapping; an
   off-by-one shows tomorrow's schedule today.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded test pointers: the weekday mapping is owned by `docs/spec/controls/daytimer.md` §Mode ids and window bounds (`daytimer_mode_for_date`, one weekday-base constant) and pinned by `ctl-dt-001` of `docs/spec/vectors/controls-energy-audio-weather-system.json`; the registered type strings are the §Entry values per family table there. This note supersedes the Ported test-function paths.
 
 ### LC-A.11-9. Daytimer: does an entry whose `to` precedes its `from` wrap past midnight?
 
@@ -1409,6 +1433,7 @@ after a password change, duplicate-entry abort) and will live in
   integration shows "no schedule" for the whole night — the one time the user
   cares.
 - **Result:** open
+- **Note (2026-11-04, WP-G.14):** Superseded helper and test pointers: the wrap rule is `docs/spec/controls/daytimer.md` §Window bounds ("Midnight wrap", helper `entry_covers_minute`) and the vectors are `ctl-dt-002` and `ctl-dt-003`. This note supersedes the Ported module and test-function paths; the question stands.
 
 ### LC-R.2a-1. Does an encrypted command's reply carry the `salt/<hex>/` envelope in its control field? — owned by R.2a
 
@@ -1529,6 +1554,7 @@ after a password change, duplicate-entry abort) and will live in
   whether motion is registered; then send the disable word and repeat.
   There is no documented `dismv` *state* — the observation is the
   detector's effect in the app, not the `Code 200` reply.
+- **Note (2026-11-04, WP-G.14):** (a) Superseded helper pointer: the single flip point is the `motion_on`/`motion_off` pair frozen as `alarm_command` / `Alarm.motion_command` in `docs/spec/controls/access-security.md` §Alarm; vectors `ctl-se-005`/`ctl-se-006` pin the documented reading. (b) The "shipped builder" sentence describes the pre-rewrite library; the spec follows the document (`dismv/1` enables) and the rewrite builds the document's reading until this run answers. This note supersedes the Ported-module path; the test stands unchanged.
 - **Pass:** the document's reading holds — `dismv/1` makes motion count,
   `dismv/0` suppresses it — the builder flips inside the one helper and
   the spec stands as written.
@@ -1569,6 +1595,7 @@ after a password change, duplicate-entry abort) and will live in
   `color` / position state back after every send — a `Code 200` with
   `"0"` is also what an unknown command answers, so only the read-back
   decides.
+- **Note (2026-11-04, WP-G.14):** (a) Superseded helper pointer: the flip points are the shared shortest-decimal number rule of `docs/spec/controls/README.md` §Numbers on the wire, the temperature formatter named in `docs/spec/controls/climate.md` (frozen name `format_temperature`), and the colour-command rows of `docs/spec/controls/lighting.md` §ColorPickerV2 (`ctl-lt-013` pins the unspaced form). (b) The spaced form now has a documented witness: *Structure File* v17 §LightsceneRGB L4263 prints the *state* example `hsv(0, 100, 100)` with `", "`, while §Lightsequence L2208 and §ColorPickerV2 print the unspaced grammar — read tolerance is documented behaviour on both spellings, the emitted separator stays one constant. This note supersedes the Ported-module paths; the test stands.
 - **Pass:** every form above lands identically → the spec's shortest-form
   rule stays a cosmetic choice; record the accepted forms here.
 - **Fail:** a form is refused or misread (e.g. a comma-locale project
@@ -2385,6 +2412,55 @@ after a password change, duplicate-entry abort) and will live in
   id in `activeMoods` currently answers "on" (the integration review's
   E-42). The rule here is cheap; the user-visible defect it prevents is
   not.
+- **Result:** open
+- **Note (2026-11-04, WP-G.14):** FURTHER ASK (same single read-only run, WP-G.14): for the same controller also record how the **off** and **all-on** moods are spelled in `moodList`/`activeMoods` — numeric text (`"0"`, `"777"`, `"778"`) or `ID`-prefixed tokens (`"ID0"`, …). Only bare numeric `0` is documented as the off id (§LCV2 "The moodID 0 is always 'off'"); 777/778 and any token spellings are not. The off/all-on tables are now token-aware and hold both the numeric and the `ID`-prefixed spelling of each id — this run is the evidence that decides which entries are real (`docs/spec/controls/lighting.md` §Mood ids are text tokens, §On-state).
+
+### LC-G.14-1. Does a Dimmer position at or below the circuit minimum read as 0 %? — owner, read-only (a Dimmer circuit with min > 0 wanted)
+
+- **Helper:** `position_to_percent` — `docs/spec/controls/lighting.md`
+  §Percent ↔ position rescale (the at-or-below-min branch is the single
+  flip point; vector `ctl-lt-026`).
+- **The doubt:** [S]/[I] the rule "a streamed position at or below the
+  circuit's configured `min` decodes as 0 % (off)" rests on the reading
+  that `min` is the smallest position a circuit reports *while on* — the
+  2026-09-10 run restated as LC-F.10-3 covered the midpoint rescale and
+  the 1-2 % non-rounding, **not** an at-or-below-min reading, so the
+  claim is retagged here; it previously cited that run as its anchor.
+- **Observe first (read-only):** subscribe to a Dimmer circuit whose
+  `min` > 0; watch `position` as the circuit dims to its darkest
+  working level and then switches off.
+- **Test (owner runs it):** report the streamed `position` at the
+  darkest working level and after off (raw values; circuit name
+  redacted).
+- **Pass:** the working minimum is above `min`, and off arrives as 0 —
+  `ctl-lt-026` keeps its expectation with the [S] tag standing.
+- **Fail:** a value at or just above `min` arrives while the consumer
+  shows the light on → replace the at-or-below-min branch with the
+  observed threshold in the one function and move `ctl-lt-026` to that
+  number.
+- **Result:** open
+
+### LC-G.14-2. Which free-form `details.type` strings do real Meters carry? — owner, read-only (one pre-13.01 Meter wanted)
+
+- **Helper:** the Meter type classification named in
+  `docs/spec/controls/energy.md` §Meter (unknown `details.type` string
+  classifies as an old meter; the classification table is the flip
+  point).
+- **The doubt:** [I] the document names three typed values plus one
+  literal that labels *old meter objects*; free-form strings on meters
+  older than 13.01 are asserted from field traffic never captured in
+  this repository. The classification rule itself is [S]; the census of
+  real strings is what is missing.
+- **Observe first (read-only):** one `LoxAPP3.json` containing at least
+  one Meter block: report the `details.type` string of each meter
+  (names, uuids and rooms are project text — do not record them).
+- **Test (owner runs it):** list the observed spellings.
+- **Pass:** every spelling is one of the documented values or classifies
+  as an old meter — the table stands and gains the observed spellings as
+  examples.
+- **Fail:** a spelling that should classify differently (a *new* type
+  masquerading as free text) → add it to the one classification table
+  and note the meaning here.
 - **Result:** open
 
 ## Settled
