@@ -200,3 +200,164 @@ the corpus gate’s five numbers, and the F.8-overlap resolution passing the
 poisoned-env suite and `prek run --all-files`.
 
 Overall assessment: request changes (the two items above); no other red.
+
+---
+
+# Second pass — round 2 (`d8f0f7b`) + rebase resolution + merge surface
+
+Reviewed: `wp/F.5-ci-release-packaging` @ `d8f0f7b` (rebased onto `9a9955c`) from
+`.wt/review-F.5b` (branch `review/F.5-findings-b`). Delta: round-1 finding 1+2 closure
+(commit `d8f0f7b`: patch `12b`, README, reworked `tests/test_gitleaks_allowlist.py`)
+plus the rebase-resolved `tests/provenance/{test_run_gate,test_similarity}.py`
+(F.8 `3706fa8` overlap). Content compared against the first-pass lineage at
+`17d91b2` (shas differ by rebase; file contents diffed directly). Throw-away
+detached worktrees and clones under `$TMPDIR`, all removed after; the shared
+checkout and `.wt/main` were never touched; nothing repaired, nothing pushed.
+
+**Process observation, stated before any verdict.** Local `main` moved twice during
+this review and now **already contains the branch**: merge `17b2097` (committer
+2026-11-03 15:30, parents `9a9955c` + `d8f0f7b`), then `eb44f0a` (the round-1
+report, content-identical to `2386300`), then `73a8774` (night log: “WP-F.5 merge
+and the second `core.bare` repair”). The merge therefore **preceded this second
+pass**; `git merge-base main HEAD` is `d8f0f7b` = the branch tip, so “merge
+simulation” is trivially conflict-free and the four merged-tree suites were
+measured in this worktree (its tree is the merged tree modulo `docs/` only).
+Nothing is pushed — `origin/main` is still `cdcfdce` — so the history is local and
+the owner's to keep or unwind; the verdict below is about the content. No
+`core.bare`-type config anomaly surfaced in this review's worktrees and no worktree
+oddity needed repair; the refs read consistently throughout, though `main` moved
+under the review while it ran (all throw-away copies were pinned to shas).
+
+## Verdicts
+
+**Finding 1 (`02b` table row) — CLOSED.** README row 13 now reads *applied
+(`44b9a80`) … R.4 step is to revert …* and §7-Q8 asks intent, not state.
+Re-verified independently: `git apply -R --check` on `02b` is clean in this
+worktree; `44b9a80` is an ancestor of the branch; `.claude/settings.json:20-25`
+carries the five unconditional denies and `opencode.json:8-12` the `read` deny
+block. README count: “Sixteen patch files” = 16 rows = `ls *.patch | wc -l` = 16
+(main's 11 + `11,12,12b,13,14`).
+
+**Finding 2 (route) — CLOSED.** `git diff main..HEAD -- .gitleaks.toml` is empty
+and `cmp` against `git show main:.gitleaks.toml` is identical (main side held at
+`9a9955c`, `eb44f0a` and `73a8774`). `12b-gitleaks-history-allowlists.patch`
+exists; `git apply --check` clean **alone** on a detached `main` (`73a8774`) and
+**after `12`**; `trailing-whitespace` and `end-of-file-fixer` both Passed on it,
+tree untouched after. Applying it yields the first-pass-audited config
+(`17d91b2:.gitleaks.toml`) **byte-for-byte except exactly one disclosed line**:
+the `b3796a2` description extended with the unreachable-from-main clause —
+verified as the *only* delta by full `diff` (finding 3's fold-in, as declared in
+report §10). Five `[[allowlists]]` entries as audited.
+
+**The reworked test — PASSES both worlds, non-vacuous.** `uv run --no-sync pytest
+tests/test_gitleaks_allowlist.py -q --no-cov` on the unapplied tree: **9 passed**
+(`pending`); in a throw-away single-branch clone with `12b` applied: **9 passed**
+(`applied`). `git status --short` clean after every run; the test writes only temp
+dirs. **All five** disclosed non-vacuity directions re-measured in throw-away
+copies (each re-run against a valid mutated patch where relevant):
+
+| # | defect reintroduced | fails (measured) |
+|---|---|---|
+| NV1 | NFC `[[allowlists]]` entry stripped from the patch (hunk renumbered so it still applies) | exactly `test_synthetic_nfc_values_stay_allowlisted` (1 failed, 8 passed) |
+| NV2 | fixture line changed to an uncovered shape (a digit-shaped seven-digit `lastcode`) | exactly the same test |
+| NV3 | patch `FAKE_*` regex widened to `.*` | `test_a_digit_shaped_nfc_code_is_not_allowlisted` + `test_an_unmarked_key_is_not_allowlisted` |
+| NV4 | `.gitleaks.toml` edited in place (neither state) | all 9 fail, including the named `test_the_allowlist_arrives_as_the_owner_patch` |
+| NV5 | `unreachable from main` clause dropped from the patch | exactly `test_every_allowlisted_path_and_commit_still_exists` (clone without the wip ref) |
+
+**Rebase resolution (the round-1 merge-surface trap) — RESOLVED AS PRESCRIBED.**
+`-c core.hooksPath=/dev/null` survives in both files (`test_run_gate.py:69`,
+`test_similarity.py:82`) alongside `isolated_env()`/`git_identity()` usage;
+no `_GIT_CONTEXT`/`_scrub_git_context`/`_git_env` leftover anywhere in `tests/`
+or `scripts/` except `similarity.py`'s own intentional scrub (`similarity.py:97`,
+`:961`), which stays for the prek path. `uv run --no-sync pytest tests/provenance
+-q --no-cov` plain **and** `GIT_DIR=.`: **129 passed both ways**. F.1 blocking
+contract asserted and green: exit-1 at `test_run_gate.py:112/118/143`, exit-2 at
+`:326`.
+
+**Gitleaks honesty — REPRODUCED.** With the prek gitleaks 8.28.0 binary, `main`'s
+config, single-branch clone of the branch tip: **416 commits / 6.81 MB / 15
+findings** history and **6.37 MB / 15** work tree (README says 416 / 6.80 / 15 and
+6.37 / 15 — byte-count drift only); apply `12b` → **0 / 0**. The branch-new
+findings are exactly the claimed ones and synthetic: `tests/contract/
+test_contract.py` exists only in `b3796a2` (off-trunk, invisible to any
+main/branch single-branch scan — confirmed: not in my 15) and carries the 22-char, single-dot,
+leet-suffix JWT-shaped tripwire value described in round 1 (the first-pass audit call; not quoted here — the
+staged gitleaks hook flags the literal, which is the rule working); `FAKE_AES_KEY` in `tests/test_gitleaks_allowlist.py` is a 32-char counting-hex
+constant built by doubling a 16-char piece. README
+and report §2/§10 state the deliberate uncleanliness with ref sets; the one
+remaining bare “no leaks … on the rebased tip” row in report §8 is explicitly
+demoted (“The scan rows above predate the reroute and are kept as history”) —
+acceptable.
+
+**Everything else unchanged — spot-checks hold.** `uv build` +
+`scripts/check_package_contents.py dist`: exit **0**, sdist **185**, wheel **50**,
+the one named `fork-synthetic.json` exception. Full `uv run --no-sync pytest`:
+**1828 passed** — drift vs the report's 1827 explained: `+1` from the reworked
+allowlist test (round 1 had 8 tests; the pin `test_the_allowlist_arrives_as_the_owner_patch`
+is the 9th). Drift vs `main`'s 1812 = **+16**: 9 (`test_gitleaks_allowlist.py`,
+new) + 3 (`test_git_env.py`, new file) + 4 new tests in `test_package.py`
+(8 now, 4 on `9a9955c`); the “20 collected” figure is those three files including
+`test_package`'s four pre-existing. `UV_FROZEN=1 uv run --no-sync prek run
+--all-files`: **every hook Passed**. Trailer grep on `9a9955c..d8f0f7b` (anchored):
+**empty**. Scope `git diff --name-only 9a9955c..d8f0f7b` = 18 files, **all** inside
+the allowed surface (`pyproject.toml`, `scripts/check_package_contents.py`,
+`scripts/provenance/run_gate.sh` (the same 3 call sites + rationale, unchanged from
+round 1), `tests/provenance/git_env.py` + 3 test files, `tests/test_package.py`,
+`tests/test_gitleaks_allowlist.py`, patches `11–14` + `12b` + README, `CHANGELOG.md`,
+`docs/rework/reports/WP-F.5.md`). **No** `.gitleaks.toml`, `.github/**`,
+`.pre-commit-config.yaml`, `uv.lock` or `release/SKILL.md` in the tree diff — the
+SKILL.md change rides inside patch 14 (grep confirms its hunks there).
+
+**Order claims — honest now.** README “State, honestly” + report §8 replace the
+false “offsets assume `11`” with measured order-independence and the one real
+dependency (`12b` before `12`'s first green history run). Re-measured two shuffles
+on fresh detached `73a8774` worktrees — `12 11 13 14 12b` and `13 14 11 12b 12` —
+all apply, final trees **byte-identical** to each other.
+
+**Report-vs-artifact / disclosed deviations — honest.** §5/§7-Q8 agree on the 02b
+ruling and the corrected row; the ref-set table reproduces (±0.01 MB drift, no
+direction error); §10 states the deviations exactly as done: finding 3 folded into
+the one description string, finding 5 acted on via the README rewrite, findings
+4/6–9 named as untouched follow-ups.
+
+## Merge plan
+
+1. Content is merge-grade. The merge that exists (`17b2097`) is content-correct —
+   **keep it**; unwinding a local, unpushed merge is the owner's call, not a
+   defect I found. If the owner wants review-before-merge as the invariant:
+   `git -C .wt/main revert -m 1 17b2097` before anything is pushed, then re-merge
+   on this verdict. (Not pushed; `origin/main` = `cdcfdce`.)
+2. Owner apply sequence tonight: `05`→`08` numbered, then `09` (unlocks plain
+   `uv run`), `10`, and `11 12 12b 13 14` — order is convention except **`12b`
+   before `12`'s first green history run**. Drop `02b` from any apply list (applied);
+   `07` stays pending for the R.3 window.
+3. F.12 vs F.5: **orthogonal, either order.** F.12's expected surface per
+   `WP-F.12-library-spec-gaps.md` is `docs/spec/**` (`contract.md`,
+   `controls/*.md`, `testing.md`, `transport.md`, `structure.md`); the F.5 diff
+   touches none of it and F.12 touches none of F.5's files.
+4. R.4 carries the `02b` revert decision (owner question 8) and findings 4, 6–9.
+
+## Nits (second pass; none blocking)
+
+- **N1** Report §8 “1827 passed on the rebased branch” is one stale at the tip
+  (`d8f0f7b` adds the ninth allowlist test → 1828). Update the row or mark it as
+  of `ec54e44`.
+- **N2** §10/README call `12b` “`-U1`”: the hunk measures 2 context lines total
+  (0 leading / 2 trailing), so `-U1` is approximate. It applies alone, after `12`,
+  in sequence and in shuffles, is hook-clean and lands byte-exact — cosmetic only.
+- **N3** `12b`'s blank-line `-`/`+` pair means the file's first changed byte is a
+  no-op; harmless, and §4 explains the trick.
+
+## Decision
+
+**MERGE-CANDIDATE** — both round-1 pre-merge items are closed as prescribed and
+independently re-proven (route: config byte-identical to `main`, allowlists as
+owner patch `12b`, five non-vacuity directions re-measured; row: fixed and
+re-verified), the F.8 rebase resolution matches the round-1 prescription and holds
+129/129 in both git contexts, every reproduced number matches with ref sets stated,
+and the scope is exactly the allowed surface. The only outstanding items are the
+three nits above and the owner's rulings already on record (02b intent, `d266d8e`
+publishing, findings 4/6–9). The local merge `17b2097` predates this pass — the
+owner keeps or unwinds it before anything is pushed.
+
+Overall assessment: **accept**.
