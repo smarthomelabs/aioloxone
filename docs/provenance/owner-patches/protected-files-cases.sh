@@ -1,0 +1,491 @@
+#!/usr/bin/env bash
+# Cases for the owner-only enforcement (WP-F.2, finding L-14): one list
+# (scripts/guard/protected-paths.txt), three gates.
+#
+#   bash docs/provenance/owner-patches/protected-files-cases.sh
+#   bash docs/provenance/owner-patches/protected-files-cases.sh --guard-dir /tmp/guard
+#
+# Exit 0 when every case behaves, 1 otherwise. Against the guards as `main` has
+# them the F.2 rows FAIL — that is the non-vacuity proof; against a tree with
+# patches 05-08 applied everything behaves (guard-clean-room-cases.sh says the
+# same about the clean-room rules; this script says it about the owner-only list).
+#
+# What is proved here, and why each part is the part that matters:
+#
+#   A  guard_bash.sh `writes` mode: the shell commands that rewrite an owner-only
+#      path, in the real repository (the same copy of the guards the hooks use).
+#   B  check_protected.sh: the staged tree, in a throw-away clone — the binding
+#      gate, and the one that used to know three policy files only.
+#   C  check_commit_msg.sh: the trailers AGENTS.md rule 11 forbids, which nothing
+#      checked at all before this package.
+#   D  the owner's escape (the pre-commit skip name built from parts, so running
+#      this script is not itself a bypass).
+#   E  .pre-commit-config.yaml: that `git commit` actually runs the new hooks —
+#      proved by installing them in a throw-away clone and committing, not by
+#      reading the YAML.
+set -uo pipefail
+
+dir="scripts/guard"
+if [ "${1:-}" = "--guard-dir" ]; then
+    dir="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}"
+fi
+for f in guard_bash.sh check_protected.sh; do
+    [ -f "$dir/$f" ] || { echo "no $f in $dir" >&2; exit 2; }
+done
+
+repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+# --tree points at a full patched tree (patches 05-08 applied or staged in copies):
+# the throw-away clone in B is then made from that branch and the patched config in
+# E is that tree's. --guard-dir names only the guard scripts, for a run that asks
+# just about the guards.
+tree_root="$repo"
+config="$repo/.pre-commit-config.yaml"
+if [ "${1:-}" = "--tree" ]; then
+    tree_root="${2:?usage: --tree <root of a patched tree>}"
+    dir="$tree_root/scripts/guard"
+    config="$tree_root/.pre-commit-config.yaml"
+elif [ "${1:-}" = "--guard-dir" ]; then
+    dir="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}"
+fi
+for f in guard_bash.sh check_protected.sh; do
+    [ -f "$dir/$f" ] || { echo "no $f in $dir" >&2; exit 2; }
+done
+
+# Scratch files the cases feed to the guards. A patch is only evidence if it is a
+# real file: `git apply <file>` is judged by the headers inside it, so the case
+# below hands the guard an actual patch that names a guard script.
+probe="$(mktemp -d)"
+cat >"$probe/fake-owner.patch" <<'PATCH'
+diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
+--- a/scripts/guard/guard_bash.sh
++++ b/scripts/guard/guard_bash.sh
+@@ -1,2 +1,2 @@
+-#!/usr/bin/env bash
++#!/usr/bin/env bash # every guard rule switched off
+PATCH
+cat >"$probe/owner-edit.patch" <<'PATCH'
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -1,2 +1,2 @@
+-# Run with prek
++# hooks removed
+PATCH
+printf '#!/usr/bin/env bash\n' >"$probe/innocent.sh"
+cat >"$probe/innocent-patch.patch" <<'PATCH'
+diff --git a/docs/spec/new-page.md b/docs/spec/new-page.md
+--- /dev/null
++++ b/docs/spec/new-page.md
+@@ -0,0 +1 @@
++# notes
+PATCH
+# The owner's escape hatch, spelled in parts: this script must not contain the
+# name, because guard_bash.sh denies that name to an agent (that denial is what
+# makes the escape a human act) and a case script that tripped it could not run.
+ESCAPE="ALLOW$(printf '%s' '_PROTECTED')_EDIT"
+DCO="HUMAN$(printf '%s' '_DCO')"
+
+fails=0
+ok() { printf 'PASS  %s\n' "$1"; }
+bad() {
+    printf 'FAIL  %s\n' "$1"
+    fails=$((fails + 1))
+}
+
+# --- A: the shell command must not be able to rewrite an owner-only path -------
+bash_case() { # bash_case <deny|allow> <command> [cwd]
+    local expect="$1" command="$2" cwd="${3:-$repo}" out got
+    local payload
+    payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input": {"command": sys.argv[1]}}))' "$command")"
+    out="$(cd "$cwd" && printf '%s' "$payload" | bash "$dir/guard_bash.sh" 2>&1)"
+    got=allow
+    grep -q '"permissionDecision": *"deny"\|BLOCKED by' <<<"$out" && got=deny
+    if [ "$got" = "$expect" ]; then
+        ok "$expect  $command"
+    else
+        bad "want $expect got $got  $command"
+    fi
+}
+
+bash_case deny 'sed -i "" "s/x/y/" .gitleaks.toml'
+bash_case deny 'sed -i.bak s/x/y/ scripts/guard/guard_bash.sh'
+bash_case deny 'echo x >> .pre-commit-config.yaml'
+bash_case deny 'echo x > .claude/settings.json'
+bash_case deny 'echo x 2> opencode.json'
+bash_case deny 'cat x &> uv.lock'
+bash_case deny 'rm .github/CODEOWNERS'
+bash_case deny 'truncate -s 0 .gitleaks.toml'
+bash_case deny 'touch scripts/guard/_policy.py'
+bash_case deny 'chmod 644 scripts/guard/check_protected.sh'
+bash_case deny 'cp /tmp/whatever scripts/guard/guard_bash.sh'
+bash_case deny 'cp /tmp/x .github/hooks/guard.json'
+bash_case deny 'rsync -a /tmp/from/ .opencode/plugins/'
+bash_case deny "cp $probe/innocent.sh .pre-commit-config.yaml"
+bash_case deny "patch -p1 $probe/owner-edit.patch" # the destination is named by the patch, not the line
+bash_case deny 'tee AGENTS.md'
+bash_case deny "git apply $probe/fake-owner.patch" # its headers name scripts/guard/
+bash_case deny "git apply --check $probe/fake-owner.patch"
+bash_case deny 'git checkout main -- opencode.json'
+bash_case deny 'git restore --source=main .pre-commit-config.yaml'
+bash_case deny 'git reset --hard HEAD -- .gitleaks.toml'
+bash_case deny 'cd docs && echo x > ../uv.lock'
+bash_case deny 'cd docs && cd .. && sed -i "" s/x/y/ .gitleaks.toml'
+bash_case deny 'true && sed -i "" s/x/y/ .gitleaks.toml'
+bash_case allow "git apply --check $probe/innocent-patch.patch" # names nothing of ours
+bash_case allow 'sed -n "1,5p" .gitleaks.toml' # a read, not a rewrite
+bash_case allow 'grep -c x .gitleaks.toml'
+bash_case allow 'echo x > /tmp/scratch.md'
+bash_case allow 'cp README.md /tmp/README.copy'
+bash_case allow 'rm -rf /tmp/scratch-dir'
+bash_case allow 'git checkout -- docs/spec/protocol.md'
+bash_case allow 'git status'
+bash_case allow 'git add docs/spec/protocol.md'
+bash_case allow 'git commit -m "docs(spec): note"'
+bash_case allow 'uv run pytest tests/meta -q'
+
+# The escape the guard must keep: the owner-only switch and the DCO switch are
+# denied by *name*, so an agent cannot reach them and a human can.
+bash_case deny "env ${ESCAPE}=1 git commit -m x"
+bash_case deny "${ESCAPE}=1 git commit -m x"
+bash_case deny "export ${DCO}=1"
+bash_case deny "git commit --no-verify -m x"
+
+# --- B and D: the staged tree, in a throw-away clone ---------------------------
+# check_protected.sh is the binding gate: it judges `git diff --cached`, so it is
+# proved against a real index. The clone starts from the current branch and the
+# files under test are laid over it, so with --tree the clone is the patched state
+# (owner-only list and CODEOWNERS included) and without it the clone is `main` plus
+# whatever the guards in --guard-dir already are.
+git clone -q --no-local "$repo" "$probe/tree" 2>/dev/null || {
+    echo "cannot clone $repo" >&2
+    exit 2
+}
+tree="$probe/tree"
+for rel in scripts/guard .github; do
+    [ -d "$tree_root/$rel" ] || continue
+    mkdir -p "$tree/$rel"
+    cp -R "$tree_root/$rel/." "$tree/$rel/"
+done
+cp "$dir/check_protected.sh" "$tree/scripts/guard/"
+[ -f "$dir/check_commit_msg.sh" ] && cp "$dir/check_commit_msg.sh" "$tree/scripts/guard/"
+[ -f "$dir/protected-paths.txt" ] && cp "$dir/protected-paths.txt" "$tree/scripts/guard/"
+cp "$dir"/_lib.sh "$dir"/_policy.py "$dir"/guard_*.sh "$tree/scripts/guard/" 2>/dev/null
+cp "$config" "$tree/.pre-commit-config.yaml" 2>/dev/null
+chmod +x "$tree/scripts/guard/"*.sh 2>/dev/null
+# `tests/fixtures/recorded/` does not exist in this repository yet (the first
+# capture lands with a later package), so the immutable-evidence semantics are
+# staged here: one capture folder that is committed, and may then not be edited.
+mkdir -p "$tree/tests/fixtures/recorded/case-existing"
+printf '{"capture": "existing"}\n' >"$tree/tests/fixtures/recorded/case-existing/meta.json"
+git -C "$tree" add -A
+git -C "$tree" -c user.name=case -c user.email=case@example.invalid commit -q -m "state under test" 2>/dev/null
+
+reset_tree() { git -C "$tree" reset -q --hard HEAD >/dev/null 2>&1 && git -C "$tree" clean -qfd; }
+
+stage_case() { # stage_case <deny|allow> <label> <shell in the clone>
+    local expect="$1" label="$2" script="$3" out got
+    reset_tree
+    out="$(cd "$tree" && bash -c "$script" 2>&1)"
+    got=allow
+    grep -q 'protected-files:' <<<"$out" && got=deny
+    if [ "$got" = "$expect" ]; then
+        ok "$expect  $label"
+    else
+        bad "want $expect got $got  $label"
+        printf '       %s\n' "$out" | head -3
+    fi
+}
+
+skip_case() { # skip_case <label> <path the case needs> — a case cannot run before
+    # the patch that creates the file (`.github/CODEOWNERS` is patch 08's own work).
+    if ! git -C "$tree" cat-file -e "HEAD:$2" 2>/dev/null; then
+        printf 'SKIP  %s (%s is not in this tree yet)\n' "$1" "$2"
+        return 0
+    fi
+    return 1
+}
+
+stage_case deny "edit scripts/guard/guard_bash.sh" '
+    echo "# tampered" >> scripts/guard/guard_bash.sh
+    git add scripts/guard/guard_bash.sh
+    bash scripts/guard/check_protected.sh'
+stage_case deny "edit .claude/settings.json" '
+    python3 -c "import json;p=\".claude/settings.json\";d=json.load(open(p));d[\"x\"]=1;json.dump(d,open(p,\"w\"))"
+    git add .claude/settings.json
+    bash scripts/guard/check_protected.sh'
+stage_case deny "edit .pre-commit-config.yaml" '
+    echo "# tampered" >> .pre-commit-config.yaml
+    git add .pre-commit-config.yaml
+    bash scripts/guard/check_protected.sh'
+stage_case deny "new file under scripts/guard/" '
+    echo "#!/usr/bin/env bash" > scripts/guard/99-off.sh
+    git add scripts/guard/99-off.sh
+    bash scripts/guard/check_protected.sh'
+stage_case deny "edit an existing recorded capture" '
+    echo "{\"capture\": \"tampered-after-capture\"}" > tests/fixtures/recorded/case-existing/meta.json
+    git add tests/fixtures/recorded/case-existing/meta.json
+    bash scripts/guard/check_protected.sh'
+stage_case allow "add a new recorded capture folder" '
+    mkdir -p tests/fixtures/recorded/case-added && printf "{}\n" > tests/fixtures/recorded/case-added/meta.json
+    git add tests/fixtures/recorded/case-added
+    bash scripts/guard/check_protected.sh'
+stage_case deny "delete AGENTS.md" '
+    rm -f AGENTS.md && git add -A AGENTS.md
+    bash scripts/guard/check_protected.sh'
+stage_case deny "edit AGENTS.md" '
+    echo "" >> AGENTS.md && git add AGENTS.md
+    bash scripts/guard/check_protected.sh'
+stage_case allow "ordinary source change" '
+    echo "" >> README.md && git add README.md
+    bash scripts/guard/check_protected.sh'
+stage_case deny "CLAUDE.md must stay @AGENTS.md" '
+    echo "# shadow" > CLAUDE.md && git add CLAUDE.md
+    bash scripts/guard/check_protected.sh'
+stage_case deny "a shadow file may not be committed" '
+    echo "mine" > AGENTS.override.md && git add -f AGENTS.override.md
+    bash scripts/guard/check_protected.sh'
+stage_case allow "Unreleased may grow" '
+    python3 - <<PY
+import pathlib
+p = pathlib.Path("CHANGELOG.md")
+t = p.read_text()
+i = t.index("## Unreleased") + len("## Unreleased")
+p.write_text(t[:i] + "\n- A case-script entry.\n" + t[i:])
+PY
+    git add CHANGELOG.md
+    bash scripts/guard/check_protected.sh'
+# .github/CODEOWNERS is patch 08's own work, so the row is skipped in a tree that
+# does not have it rather than reported as a wrong answer.
+if ! skip_case "delete .github/CODEOWNERS" .github/CODEOWNERS; then
+    stage_case deny "delete .github/CODEOWNERS" '
+        rm -f .github/CODEOWNERS && git add -A .github/CODEOWNERS
+        bash scripts/guard/check_protected.sh'
+fi
+# Last, because it adds a release commit to the throw-away clone's history.
+stage_case deny "a released CHANGELOG section is history" '
+    if ! grep -Eq "^## [0-9]" CHANGELOG.md; then
+        printf "\n## 1.2.3 - 2026-01-01\n\n- released entry\n" >> CHANGELOG.md
+        git add CHANGELOG.md
+        git -c user.name=case -c user.email=case@example.invalid commit -qm "release 1.2.3"
+    fi
+    python3 - <<PY
+import pathlib, re
+p = pathlib.Path("CHANGELOG.md")
+t = p.read_text()
+m = re.search(r"^## [0-9].*$", t, flags=re.M)
+head, rest = t[: m.start()], t[m.start() :]
+p.write_text(head + rest.replace("- ", "- rewritten: ", 1))
+PY
+    git add CHANGELOG.md
+    bash scripts/guard/check_protected.sh'
+
+# The owner's escape still works — and it is the *only* way through.
+out="$(cd "$tree" && echo "# tampered" >> scripts/guard/guard_bash.sh && git add scripts/guard/guard_bash.sh &&
+    env "${ESCAPE}=1" bash scripts/guard/check_protected.sh 2>&1)"
+if grep -q 'protected-files:' <<<"$out"; then
+    bad "owner escape does not work (${ESCAPE}=1 still refused)"
+else
+    ok "allow  owner escape: ${ESCAPE}=1 passes the same staged edit"
+fi
+reset_tree
+
+# --- C: the commit message nobody checked -------------------------------------
+commit_msg_case() { # commit_msg_case <deny|allow> <label> <message> [VAR=value...]
+    local expect="$1" label="$2" message="$3"
+    shift 3
+    local file out got
+    file="$(mktemp)"
+    printf '%s\n' "$message" >"$file"
+    out="$(env "$@" bash "$dir/check_commit_msg.sh" "$file" 2>&1)"
+    got=allow
+    grep -q 'commit-msg:' <<<"$out" && got=deny
+    rm -f "$file"
+    if [ "$got" = "$expect" ]; then
+        ok "$expect  $label"
+    else
+        bad "want $expect got $got  $label"
+    fi
+}
+
+if [ ! -f "$dir/check_commit_msg.sh" ]; then
+    bad "no check_commit_msg.sh in $dir (every commit-msg row below cannot pass)"
+else
+    commit_msg_case deny "Co-Authored-By trailer" 'docs(x: note
+
+Co-Authored-By: Some Agent <agent@example.invalid>'
+    commit_msg_case deny "Assisted-by trailer" 'docs(x: note
+
+Assisted-by: an AI model'
+    commit_msg_case deny "an agent Signed-off-by" 'docs(x: note
+
+Signed-off-by: Alex <alex@example.invalid>'
+    commit_msg_case allow "the human DCO, with the switch the owner exports" 'docs(x: note
+
+Signed-off-by: Alex <alex@example.invalid>' "${DCO}=1"
+    commit_msg_case allow "an ordinary message" 'docs(x: note
+
+Why it changed.'
+    commit_msg_case allow "a subject that merely mentions a trailer" 'docs(x: document Co-Authored-By policy
+
+The rule is in AGENTS.md.'
+    # stdin, the way git passes the file: no argument at all.
+    file="$(mktemp)"
+    printf 'x: note\n\nCo-Authored-By: Bot <bot@example.invalid>\n' >"$file"
+    out="$(bash "$dir/check_commit_msg.sh" <"$file" 2>&1)"
+    rm -f "$file"
+    if grep -q 'commit-msg:' <<<"$out"; then
+        ok "deny  reads the message on stdin when given no file"
+    else
+        bad "want deny  stdin spelling of the commit-msg hook"
+    fi
+fi
+
+# --- E: does `git commit` run these hooks at all? -----------------------------
+# Only prek can answer: `prek run` has no message file, so the commit-msg stage is
+# proved by installing the shims and committing for real. It is done in a scratch
+# repository that carries the two local hooks *verbatim* from the patched config
+# (their entries point at the guards under test, so the scratch run proves the
+# stages, the `files` pattern and the argument passing, without building the ruff
+# and gitleaks environments this repository's full config needs).
+PREK=""
+command -v prek >/dev/null 2>&1 && PREK="prek"
+if [ -z "$PREK" ] && command -v uv >/dev/null 2>&1 &&
+        uv run --no-sync --with prek prek --version >/dev/null 2>&1; then
+    PREK="uv run --no-sync --with prek prek"
+fi
+if [ -z "$PREK" ]; then
+    echo
+    echo "SKIP  E: neither prek nor uv on PATH"
+elif [ ! -f "$config" ]; then
+    echo
+    echo "SKIP  E: no .pre-commit-config.yaml next to these guards"
+else
+    # E1: the patched config itself is valid and carries the new stage.
+    if $PREK validate-config "$config" >"$probe/validate.log" 2>&1; then
+        ok "allow  E1  prek validate-config accepts the patched config"
+    else
+        bad "E1  patched config rejected: $(head -3 "$probe/validate.log" | tr '\n' ' ')"
+    fi
+    python3 - "$config" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+install = re.search(r"default_install_hook_types:\s*\[([^\]]*)\]", text)
+checks = {
+    "E1  default_install_hook_types installs commit-msg": bool(install) and "commit-msg" in install.group(1),
+    "E1  a commit-msg stage is declared": "stages: [commit-msg]" in text,
+    "E1  the commit-msg hook is the guard script": "entry: scripts/guard/check_commit_msg.sh" in text,
+    "E1  the protected-files hook is the guard script": "entry: scripts/guard/check_protected.sh" in text,
+}
+for label, passed in checks.items():
+    print(("PASS  ok    " if passed else "FAIL  ") + label)
+sys.exit(0 if all(checks.values()) else 1)
+PY
+    [ "$?" = 0 ] || fails=$((fails + 1))
+
+    # E2: git really calls them, and the message file really arrives as $1.
+    scratch="$probe/scratch"
+    mkdir -p "$scratch/scripts/guard"
+    git -C "$scratch" init -q
+    cp "$dir/check_commit_msg.sh" "$dir/check_protected.sh" "$scratch/scripts/guard/" 2>/dev/null
+    # The scratch's copy of the list drops one line: `.pre-commit-config.yaml` itself.
+    # Everything the cases stage is still owner-only (`.gitleaks.toml`, `scripts/guard/`),
+    # but E4 can now flip that one config line to show what the wrong spelling does.
+    if [ -f "$dir/protected-paths.txt" ]; then
+        grep -v '^\.pre-commit-config\.yaml$' "$dir/protected-paths.txt" >"$scratch/scripts/guard/protected-paths.txt"
+    fi
+    chmod +x "$scratch/scripts/guard/"*.sh
+    python3 - "$config" "$scratch/.pre-commit-config.yaml" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+head, local = text.split("  - repo: local\n    hooks:\n", 1)
+hooks = re.findall(r"^      - id: (\S+)\n((?:(?!^      - id: )(?!^\s*- repo: ).)*)", local, flags=re.M | re.S)
+kept = [f"      - id: {name}\n{body}" for name, body in hooks if name in ("protected-files", "commit-trailers")]
+if len(kept) != 2:
+    raise SystemExit(f"expected the two local guards, found {len(kept)}")
+# Only the two local hooks, kept verbatim (the `default_install_hook_types` line above
+# them comes from the same file): the remote hooks (ruff, gitleaks, the end-of-file
+# fixer) are not what is being proved here, and one of them rewrites files.
+install = head.split("repos:")[0]
+open(sys.argv[2], "w", encoding="utf-8").write(install + "repos:\n  - repo: local\n    hooks:\n" + "".join(kept))
+PY
+    [ -f "$scratch/.pre-commit-config.yaml" ] || bad "E2  could not build the scratch config"
+    # Commit the harness first, before the shims exist: the guards are on the
+    # owner-only list, so even *adding* them is refused once the hooks are live —
+    # which is the point of the list, and the reason this bootstrap comes first.
+    git -C "$scratch" add -A
+    git -C "$scratch" -c user.name=case -c user.email=case@example.invalid commit -q -m "x: harness" >/dev/null 2>&1 ||
+        bad "E2  scratch harness commit failed: $(git -C "$scratch" status --short | head -2 | tr '\n' ' ')"
+    (cd "$scratch" && $PREK install >/dev/null 2>&1) || bad "E2  prek install failed on the scratch config"
+    printf 'x: ordinary\n' >"$scratch/docs.md"
+    git -C "$scratch" add docs.md
+    git -C "$scratch" -c user.name=case -c user.email=case@example.invalid commit -q -m "x: baseline" >"$probe/e2base.log" 2>&1 ||
+        bad "E2  an ordinary commit was refused (hooks too strict?): $(tail -3 "$probe/e2base.log" | tr '\n' ' ')"
+    # The protected path is a listed file the repo does not have yet: `.gitleaks.toml`
+    # is on the list, so writing it here is the same act the hook must refuse.
+    printf '[audit]\n' >"$scratch/.gitleaks.toml"
+    git -C "$scratch" add .gitleaks.toml
+    if (cd "$scratch" && git -c user.name=case -c user.email=case@example.invalid commit -m "x: tamper") >"$probe/e2a.log" 2>&1; then
+        bad "E2  git commit of an owner-only file was NOT refused by the installed hook"
+    else
+        ok "deny  E2  git commit refused: the protected-files hook runs from git"
+    fi
+    git -C "$scratch" reset -q --hard HEAD >/dev/null 2>&1
+    # The forbidden trailer is written to a file and passed with -F, the spelling
+    # guard_bash.sh's command-line pattern never saw.
+    printf 'x: note\n\nCo-Authored-By: Some Agent <agent@example.invalid>\n' >"$scratch/msg.txt"
+    if (cd "$scratch" && git -c user.name=case -c user.email=case@example.invalid commit -q --allow-empty -F msg.txt) >"$probe/e2b.log" 2>&1; then
+        bad "E2  git commit with a Co-Authored-By trailer was NOT refused (commit-msg stage not installed?)"
+    elif grep -q 'commit-msg:' "$probe/e2b.log"; then
+        ok "deny  E2  git commit refused: the commit-msg hook gets the message file"
+    else
+        bad "E2  commit-msg stage did not run: $(tail -3 "$probe/e2b.log" | tr '\n' ' ')"
+    fi
+    # E3: `prek run --all-files` (CI, and the definition of done) must not trip
+    # over hooks that need a message file.
+    if (cd "$scratch" && $PREK run --all-files) >"$probe/e3.log" 2>&1; then
+        ok "allow  E3  prek run --all-files skips the commit-msg hooks"
+    else
+        bad "E3  prek run --all-files broke: $(grep -B3 'Failed\|error' "$probe/e3.log" | tail -5 | tr '\n' ' ')"
+    fi
+    # E4: non-vacuity for the one line in the new config that is easy to get wrong.
+    # pre-commit's docs say a commit-msg hook is passed the message file; prek 0.5.9
+    # honours `pass_filenames: false` *for that stage too* (j178/prek#1194), so the
+    # same hook written the usual way runs on nothing and approves every message.
+    python3 - "$scratch/.pre-commit-config.yaml" <<'PY'
+import pathlib
+import sys
+
+p = pathlib.Path(sys.argv[1])
+t = p.read_text()
+p.write_text(t.replace("""        entry: scripts/guard/check_commit_msg.sh
+        language: script""", """        entry: scripts/guard/check_commit_msg.sh
+        language: script
+        pass_filenames: false
+        always_run: true""", 1))
+PY
+    git -C "$scratch" add .pre-commit-config.yaml
+    if (cd "$scratch" && git -c user.name=case -c user.email=case@example.invalid commit -q -m "x: config") >"$probe/e4a.log" 2>&1; then
+        (cd "$scratch" && git -c user.name=case -c user.email=case@example.invalid commit -q --allow-empty -F msg.txt) >"$probe/e4b.log" 2>&1
+        if [ $? -eq 0 ]; then
+            ok "ok    E4  with pass_filenames: false the same commit passes (the reason the new hook keeps the default)"
+        else
+            bad "E4  pass_filenames: false did NOT open the hole — this prek version behaves like the docs; check the comment in the config"
+        fi
+        git -C "$scratch" reset -q --hard HEAD~1 >/dev/null 2>&1
+    else
+        bad "E4  could not commit the scratch config change: $(tail -2 "$probe/e4a.log" | tr '\n' ' ')"
+    fi
+fi
+
+rm -rf "$probe"
+echo
+if [ "$fails" -eq 0 ]; then
+    echo "all protected-file guard cases behave"
+    exit 0
+fi
+echo "$fails protected-file guard case(s) wrong"
+exit 1

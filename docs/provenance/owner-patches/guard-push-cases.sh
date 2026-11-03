@@ -16,6 +16,11 @@ set -uo pipefail
 guard="scripts/guard/guard_bash.sh"
 if [ "${1:-}" = "--guard" ]; then
     guard="${2:?usage: --guard <path to guard_bash.sh>}"
+elif [ "${1:-}" = "--guard-dir" ]; then
+    # WP-F.2: the guard scripts are a set now (guard_bash.sh sources _lib.sh, which
+    # runs _policy.py), so a patched copy is a directory, not one file. Same switch
+    # as guard-clean-room-cases.sh, so the report runs both against the same copy.
+    guard="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}/guard_bash.sh"
 fi
 [ -f "$guard" ] || { echo "no guard at $guard" >&2; exit 2; }
 
