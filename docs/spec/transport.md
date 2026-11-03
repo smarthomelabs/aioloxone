@@ -214,17 +214,17 @@ the same note's live capture `20261018-transport-auth` (`jdev_cfg_apiKey`
 quotes before parsing, `modules/WebSocket.js` `_resolveHost`]. A value
 that is still not parsable after the swap, or that parses to something
 other than a key/value mapping, is the configuration-class connection
-error `probe-reply-unparsable` with the reason word `probe-unparsable`
-carrying no reply bytes [P — the probe gates the whole bootstrap;
-guessing field values from an unparsable reply would pick TLS or plain
-at random]. A JSON `null` in an optional field reads as absent [P].
+error `probe-reply-unparsable` carrying no reply bytes [P — the probe gates
+the whole bootstrap; guessing field values from an unparsable reply
+would pick TLS or plain at random]. A JSON `null` in an optional field
+reads as absent [P].
 
 Fields, and the behaviour when one is absent [R + O + P]:
 
 | Field | Type | Absent means |
 |---|---|---|
-| `snr` | string, **required** | `probe-reply-unparsable` (reason `probe-missing-field`) — nothing downstream can be built without it; the transport forwards it verbatim as the `{snr}` of §2.6 and never rewrites it, and it is a personal field under the redaction rule set (§9.2) [P] |
-| `version` | string, **required** | `probe-reply-unparsable` (reason `probe-missing-field`) — the firmware floor decision (§4.9 of `auth.md`) reads it [P] |
+| `snr` | string, **required** | `probe-reply-unparsable` — nothing downstream can be built without it; the transport forwards it verbatim as the `{snr}` of §2.6 and never rewrites it, and it is a personal field under the redaction rule set (§9.2) [P] |
+| `version` | string, **required** | `probe-reply-unparsable` — the firmware floor decision (§4.9 of `auth.md`) reads it [P] |
 | `key` | string (hex text) | no API key is known; nothing in this library's flow requires it [R — the field is present and hex-encoded on the observed device + P] |
 | `httpsStatus` | integer: `1` TLS available, `2` certificate expired | no TLS information: §2.3's no-information branch applies — this is the ordinary Gen 1 shape [D v16 p. 8 step 1b, p. 10 + R — absent in the Gen 1 capture + O] |
 | `local` | boolean | unknown locality; access-restriction behaviour is not inferred [D v16 p. 8 step 1c — since 12.1] |
@@ -283,7 +283,7 @@ alternative, authenticated HTTP with `?autht={hash}&user={user}` and a
 fresh one-time key per request [D v16 p. 31], stays unspecified here on
 purpose: basic auth is documented as a debugging affordance, not a
 client path [D v16 p. 4], and the HTTP form of these two requests is not
-observed in this repository). `GET jdev/sps/LoxAPPversion3` on the
+observed in this repository). Send `jdev/sps/LoxAPPversion3` on the
 socket first; when the token it answers equals the cached structure's
 `lastModified`, no download happens [D v16 p. 25 + R4 §2.4 step 5 +
 contract §"Lifecycle" — "structure (cached by `lastModified`)"]. The
