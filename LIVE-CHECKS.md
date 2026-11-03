@@ -1803,10 +1803,13 @@ The fork's 2026-09-10 live run settled no `F#` entry from the list above
 (it covered other areas and items 1–4 could not be tested on that
 installation), and no entry above has closed since. The three entries below
 are WP-F.10 restatements: already-settled predecessor-run facts recorded so
-the controls spec can cite its settled runs by id (facts from
-`docs/rework/research/01-current-state-audit.md`, the live-verified rows of
-its semantics table and verification summary; the runs' raw logs are not in
-this repository). When a fresh result comes in, replace **Result:** with the
+the controls spec can cite its settled runs by id. Sources: the
+live-verified rows of `docs/rework/research/01-current-state-audit.md`'s
+semantics table and verification summary, and the open entries those runs
+settled halfway — the ventilation run's readings sit in **LC-A.11-6**
+above, the alarm run's read-back in the [O 2026-09-13] record of
+`docs/spec/controls/access-security.md`. The runs' raw logs are not in
+this repository. When a fresh result comes in, replace **Result:** with the
 dated outcome block (skill `live-check`, `reference/entry-template.md`) and
 move the entry here.
 
@@ -1822,8 +1825,11 @@ move the entry here.
   owner):** the alarm block was armed with each argument and its states read
   back: `delayedon/0` left it armed with movement disabled (armed home),
   `delayedon/1` armed with movement enabled (armed away), and disarm cleared
-  `armed`; reading the mode as armed + `disabledMove` reproduced what the app
-  showed. Confirmed. The separate `dismv/{n}` **argument polarity** stays
+  `armed`; the mode read from `armed` + `disabledMove` reproduced the arming
+  performed. Confirmed — the read-back, the disarm behaviour and the
+  opposite earlier guess are the [O 2026-09-13] record carried by
+  `docs/spec/controls/access-security.md` §Alarm, restated here so the run
+  has an id. The separate `dismv/{n}` **argument polarity** stays
   open — LC-R.2c-1.
 
 ### LC-F.10-2. Ventilation: `setMode` is inert; speed travels `setTimer` — settled negative by the 2026-09-13 run (restated by F.10)
