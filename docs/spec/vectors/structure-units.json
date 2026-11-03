@@ -152,6 +152,36 @@
       "source": "structure.md section 5.3 step 3 (an empty format carries no token)",
       "given": {"temperature": "", "ms_temp_unit": "fahrenheit"},
       "expect": "fahrenheit"
+    },
+    {
+      "id": "T53-10-bare-degree-detected-before-replacement",
+      "source": "structure.md section 5.3 (WP-F.9 S-48: the bare-degree detection runs on the RAW unit text before SR-5.3 replaces it — resolving it to the °C default first would feed the decision its own answer and render this fahrenheit device as celsius; [D v17 p.9 tempUnit=1])",
+      "given": {"temperature": "%d°", "ms_temp_unit": "fahrenheit"},
+      "expect": "fahrenheit"
+    },
+    {
+      "id": "SR55-17-octal-is-integer",
+      "source": "structure.md SR-5.5 (WP-F.9 S-47: the octal conversion joins the integer kinds; no observed literal uses it [R] — C-family analogy)",
+      "given": {"parse": "%o"},
+      "expect": {"unit": "", "precision": null, "kind": "integer"}
+    },
+    {
+      "id": "SR55-18-wide-char-is-text",
+      "source": "structure.md SR-5.5 (WP-F.9 S-47: the wide-char form joins the text kinds, the analogue of c)",
+      "given": {"parse": "%C"},
+      "expect": {"unit": "", "precision": null, "kind": "text"}
+    },
+    {
+      "id": "SR55-19-wide-string-is-text",
+      "source": "structure.md SR-5.5 (WP-F.9 S-47: the wide-string form joins the text kinds, the analogue of s)",
+      "given": {"parse": "%S"},
+      "expect": {"unit": "", "precision": null, "kind": "text"}
+    },
+    {
+      "id": "SR55-20-size-is-integer",
+      "source": "structure.md SR-5.5 (WP-F.9 S-47: the size-type conversion joins the integer kinds)",
+      "given": {"parse": "%Z"},
+      "expect": {"unit": "", "precision": null, "kind": "integer"}
     }
   ]
 }
