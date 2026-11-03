@@ -34,6 +34,45 @@ regex = '''(?i)["']token["']\s*:\s*["'](eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,
 secretGroup = 1
 keywords = ["eyj"]
 
-[allowlist]
+# The redaction placeholders below and every entry after them are matched by
+# the CI history audit (`gitleaks git`) and the work-tree audit (`gitleaks dir`)
+# — see WP-F.5. Each entry is a *verified synthetic value*, not a directory: a
+# real credential anywhere else still reports, including in
+# `tests/fixtures/recorded/**`, which is deliberately *not* allowlisted. A new
+# entry needs the file, the shape and the reason, and a human reads it in
+# review. (`[[allowlists]]`, not `[allowlist]`: gitleaks 8.28 rejects a config
+# that mixes the two.)
+
+[[allowlists]]
 description = "Redaction placeholders used in fixtures and docs"
 regexes = ['''(?i)<redacted[^>]*>''', '''(?i)\*\*redacted\*\*''', '''(?i)REDACTED''']
+
+[[allowlists]]
+description = "Named synthetic key material in unit tests: FAKE_* / OLD_TOK constants are fixtures by naming (AGENTS.md rule 2)"
+regexTarget = "line"
+regexes = [
+    '''\bFAKE_[A-Z][A-Z0-9_]*\b''',
+    '''\bOLD_TOK\b''',
+    # the Loxone auth payload shape used in the crypto tests: a key only counts
+    # as synthetic when the same line carries the matching `salt` field
+    '''"key":\s*"[0-9a-f]{32}",\s*"salt"''',
+]
+
+[[allowlists]]
+description = "Synthetic NFC codes in structure fixtures: Loxone Code Touch values are hex-with-dashes here; a real lastcode/lasttag is a digit string, so that shape still reports"
+regexTarget = "line"
+regexes = [
+    '''(?i)"(?:lastcode|lasttag)"\s*:\s*"[0-9a-f]{8}-(?:[0-9a-f]{4}-){2}[0-9a-f]{16}"''',
+    '''(?i)"(?:lastcode|lasttag)"\s*:\s*"xx[0-9]"''',
+]
+
+[[allowlists]]
+description = "Prose that the generic api-key heuristic reads as a credential: a sentence about an AES key and IV, not a key"
+paths = [
+    '''^\.agents/skills/loxone-protocol/reference/transport-and-auth\.md$''',
+    '''^docs/rework/research/04-loxone-protocol-and-features\.md$''',
+]
+
+[[allowlists]]
+description = "Synthetic JWT-shaped test value in a commit that no longer holds it (22 chars, ends in 'cr3t'); settled by review in WP-F.5, not by rule"
+commits = ["b3796a22a88cd788ff7268410d3a2178e05edfa8"]
