@@ -105,7 +105,7 @@ will ever be.
 | Role | May read | Writes | Must not |
 |---|---|---|---|
 | **Spec team** (one agent per phase R.2) | everything: fork, `legacy/`, Loxone PDFs, RE notes, live checks, research | prose behaviour specs + language-neutral test vectors (JSON) under `docs/spec/` | write Python, quote code, copy identifiers, docstrings or structure from the fork |
-| **Implementation team** (agents in R.3) | `docs/spec/`, `docs/contract.md`, `docs/protocol/`, `docs/controls/`, `docs/rework/research/` (in-repo copies), Loxone PDFs, the RE notes allow-list, live-check documents, `schema/`, `tests/corpus/` | `src/`, `tests/` | open, grep, `git show` or `git log -p` anything under `legacy/`, `~/github/PyLoxone/` (except `docs/rework/research/`), `~/github/wt/*PyLoxone*`, upstream on GitHub, or any installed `pyloxone*` package |
+| **Implementation team** (agents in R.3) | `docs/spec/`, `docs/contract.md`, `docs/protocol/`, `docs/controls/`, `docs/rework/research/` (in-repo copies), Loxone PDFs, the RE notes allow-list, live-check documents, `schema/`, `tests/corpus/` | `src/`, `tests/` | open, grep, `git show` or `git log -p` anything under `legacy/`, `~/github/PyLoxone/` (except `docs/rework/research/`), any worktree of it under `~/github`, upstream on GitHub, or any installed `pyloxone*` package |
 | **Gate** (reviewer, R.1 tooling) | both sides | `docs/provenance/` | merge an implementation that fails the scan |
 
 Clean inputs (allow-list for implementers):

@@ -1,6 +1,6 @@
 # Run WP-A.7: Supervisor, close-code policy, token persistence
 
-Repo `aioloxone` · wave 5 · depends on A.6 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: –
+Repo `aioloxone` · wave 5 · depends on **R.3 lanes protocol, auth, testing, contract** + A.6 · size M · owner marks: –
 
 Paste everything below the line into a fresh coding agent.
 

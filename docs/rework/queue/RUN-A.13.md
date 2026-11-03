@@ -1,6 +1,6 @@
 # Run WP-A.13: Statistics API (StatisticV2 and v1)
 
-Repo `aioloxone` · wave 6 · depends on A.7, A.8 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: HW (live check), post-1.0 consumer
+Repo `aioloxone` · wave 6 · depends on **R.3 lanes protocol, auth, testing, contract** + A.7, A.8 · size M · owner marks: HW (live check), post-1.0 consumer
 
 Paste everything below the line into a fresh coding agent.
 

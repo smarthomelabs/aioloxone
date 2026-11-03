@@ -1,6 +1,6 @@
 # Run WP-A.14: Audioserver module scaffold (listen-only, optional)
 
-Repo `aioloxone` · wave 6 · depends on A.6 + **R.3 lanes protocol, auth, testing, contract** · size S–M · owner marks: HW-Dave, D15
+Repo `aioloxone` · wave 6 · depends on **R.3 lanes protocol, auth, testing, contract** + A.6 · size S–M · owner marks: HW-Dave, D15
 
 Paste everything below the line into a fresh coding agent.
 

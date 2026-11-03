@@ -50,6 +50,16 @@ packages (A.3–A.7).
   every run with one ran-or-skipped line per scan and its flagged count.
   The citation lint no longer lets a `provenance-allow` marker or a
   same-named own module silence it from inside the flagged file.
+- The three tools WP-R R.3 step 3 asks every lane for are declared dev
+  dependencies (WP-F.3): `hypothesis` for the property tests over every
+  encoder/decoder pair, `pytest-benchmark` for the table-decode baseline
+  on a synthetic large house and `mutmut` for the mutation baseline, with
+  `[tool.mutmut]` naming the target set mutmut 3.x reads it from and the
+  files its sandbox needs. Nothing ships because of it: the library still
+  depends on `aiohttp` and `cryptography` alone (D6). `uv.lock` is an
+  owner-only file, so the lockfile half of the change arrives as owner
+  patch `09-uv-lock-r3-dev-deps.patch`; until the owner applies it, a
+  checkout that declares these tools fails `uv sync --locked`.
 - Typed lighting and input controls (`aioloxone.controls.lighting`,
   `aioloxone.controls.inputs`): every LightControllerV2, Dimmer,
   ColorPickerV2, LightsceneRGB, CentralLightController, Switch,

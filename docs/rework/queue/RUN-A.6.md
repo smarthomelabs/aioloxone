@@ -1,6 +1,6 @@
 # Run WP-A.6: Transport on an injected aiohttp session, bootstrap, Remote Connect v17
 
-Repo `aioloxone` · wave 5 · depends on A.5 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: HW (live check, non-blocking)
+Repo `aioloxone` · wave 5 · depends on **R.3 lanes protocol, auth, testing, contract** + A.5 · size M · owner marks: HW (live check, non-blocking)
 
 Paste everything below the line into a fresh coding agent.
 

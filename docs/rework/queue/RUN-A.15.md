@@ -1,6 +1,6 @@
 # Run WP-A.15: CLI, recorder with anonymiser, LoxLIVE discovery
 
-Repo `aioloxone` · wave 6 · depends on A.7, A.8 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: HW (owner records the house corpus)
+Repo `aioloxone` · wave 6 · depends on **R.3 lanes protocol, auth, testing, contract** + A.7, A.8 · size M · owner marks: HW (owner records the house corpus)
 
 Paste everything below the line into a fresh coding agent.
 

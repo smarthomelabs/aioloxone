@@ -30,9 +30,9 @@ AUDIT = REPO_ROOT / "docs" / "provenance" / "AUDIT.md"
 RUNBOOK = REPO_ROOT / "docs" / "rework" / "queue" / "RUN-R.3.md"
 
 #: ``| `path` | Class | package | …`` — the audit's "Every file" table.
-AUDIT_ROW = re.compile(r"^\| `([^`]+)` \| (Ported|Exposed|Clean|Gate) \|", re.M)
+AUDIT_ROW = re.compile(r"^\| `([^`]+)` \| (Ported|Exposed|Clean|Gate) \|", re.MULTILINE)
 #: ``| 1 | `lane` | rebuilds | tests | specs |`` — the runbook's lane table.
-LANE_ROW = re.compile(r"^\|\s*(\d)\s*\|\s*`([a-z0-9-]+)`\s*\|", re.M)
+LANE_ROW = re.compile(r"^\|\s*(\d)\s*\|\s*`([a-z0-9-]+)`\s*\|", re.MULTILINE)
 BACKTICK = re.compile(r"`([^`]+)`")
 
 
@@ -64,10 +64,7 @@ def lane_rows() -> list[tuple[str, list[str], list[str]]]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         lane = cells[1].strip("`")
         owned = [
-            token
-            for cell in cells[2:]
-            for token in BACKTICK.findall(cell)
-            if token.startswith(("src/", "tests/"))
+            token for cell in cells[2:] for token in BACKTICK.findall(cell) if token.startswith(("src/", "tests/"))
         ]
         tests = [token for token in BACKTICK.findall(cells[3]) if token.startswith(("src/", "tests/"))]
         out.append((lane, owned, tests))

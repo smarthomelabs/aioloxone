@@ -1,6 +1,6 @@
 # Run WP-A.16: Conformance suite, soak tests, phase-1 acceptance
 
-Repo `aioloxone` · wave 8 · depends on A.7, A.9–A.12, A.15 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: HW (phase-1 exit run)
+Repo `aioloxone` · wave 8 · depends on **R.3 lanes protocol, auth, testing, contract** + A.7, A.9–A.12, A.15 · size M · owner marks: HW (phase-1 exit run)
 
 Paste everything below the line into a fresh coding agent.
 
