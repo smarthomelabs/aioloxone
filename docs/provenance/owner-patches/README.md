@@ -1,6 +1,6 @@
 # Owner patches: WP-R R.1 and WP-F.2
 
-Nine patch files. **None of them is applied by the branch that carries them**:
+Ten patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
 `AGENTS.md`, `.pre-commit-config.yaml`, `.github/workflows/` — so the packages
 propose and the owner applies. Each carries its own reason at the top.
@@ -16,6 +16,7 @@ propose and the owner applies. Each carries its own reason at the top.
 | `06-guard-clean-room-derived-code.patch` | WP-F.2 L-3: every verb reaches the reference, not just the four readers; the lane's own `src`/`tests`/`dist` and another checkout's; git history objects; `.r3-forbidden`/`.r3-removal`; package-index fetches | for R.3 (with `CLEAN_ROOM=1`) | yes, inert unless the switch is set |
 | `07-agent-config-read-denies.patch` | WP-F.2 L-3: hook `read`/`grep`/`glob`/`list` to the path rules, turn `external_directory` into WP-R §3's allow-list, add the shared-checkout and alias read denies | only for the R.3 window, revert in R.4 | no |
 | `08-protected-files-everywhere.patch` | WP-F.2 L-14: one owner-only list read by the guards, the pre-commit hook and a new `CODEOWNERS`; the shell writes that reach it; a `commit-msg` hook for AGENTS.md rule 11 | now, both repositories | yes |
+| `10-agents-md-map-and-clean-room.patch` | WP-F.4: the AGENTS.md repository map made true, coverage truth, the clean-room pointer (regenerate derived files after applying) | now | yes |
 
 ## State, honestly
 
@@ -28,9 +29,13 @@ the result. `02b` has never been applied: `main` has no unconditional
 `"external_directory": "deny"`.
 
 `05`–`08` are new in WP-F.2 and are **not** applied anywhere: they were verified
-against a throw-away `main` worktree. They must be applied **in order** — each is
-generated against its predecessor's output (`_policy.py` is created by `05` and
-extended by `06`, `07` and `08`):
+against a throw-away `main` worktree. Apply them **in the numbered order**. That
+is how the hunks were generated — each against its predecessor's output — and it
+is the order the report's byte-identity proof replays. The load-bearing facts,
+measured (review finding 7): `05` creates `_policy.py`; `06` extends it; `07`
+and `08` each need the file `05`–`06` leave behind but not each other — `05 08`
+applies on its own, and `05 06 08 07` yields a byte-identical tree — while `07`
+or `08` alone are rejected:
 
 ```bash
 for p in 05-guard-root-and-segments 06-guard-clean-room-derived-code \
