@@ -278,3 +278,189 @@ MERGE-CANDIDATE after the six-line fix round above; as it stands at
 `c725b0e`:
 
 NOT MERGED
+
+---
+
+# Second pass — review of the fix round (`c725b0e..0ba5940`, branch `review/F.8-findings-b` at `0ba5940`, `main` = `d31f318`)
+
+Scope: the five-commit delta (`245eb93` transport 2.4/2.6/5.1, `3706fa8`
+provenance temp-git isolation, `3a2f18d` vectors, `c5b73fb` testing knob,
+`0ba5940` report) and the merge surface against current `main`. I fix
+nothing and do not merge. The first pass above is untouched, restored
+verbatim from `789a2a7` into this branch.
+
+## Fix-round verdicts
+
+- **F-1 — closed.** §2.4's dashing sentence now reads "Dashing rules
+  applied to that post-split host", attributes bracket removal to the
+  split ("brackets were stripped by the §2.6 split, not here"), pins the
+  **bracketless** `2001:db8::1` → `2001-db8--1…` rule with `dyndns-002`,
+  and routes bracketed input to the builder rejection pinned by
+  `dyndns-004`. No vector changed in the delta. The §2.6 split rule has
+  no hunk in the delta — meaning unchanged. **Independent re-derivation**
+  (fresh stdlib functions in `$TMPDIR`, no repo code): `dyndns-001…004` +
+  `remote-001…012` = **16/16 MATCH**, address-parse-first per the prose's
+  own port-vs-bare-IPv6 rule (a naive colon split still mis-derives
+  `dyndns-002`, confirming why the prose needed this exact wording).
+- **F-2 — closed.** §2.4's single shape source is now
+  `dyndns_hostname(ip, serial, cloud_domain="loxonecloud.com")`; the
+  §2.6 `DataCenter` bullet states the adopted domain "is what §2.4's
+  builder is called with"; the TLS-never-at-IP block passes
+  `cloud_domain` through, "the adopted `DataCenter` … or the default".
+  `remote-012` pins the composition and re-derives **twice**: the
+  address-parse method above, and a character-map method coded straight
+  from v16 p. 11's replace-dots/colons-with-minuses + remove-brackets
+  steps and hostname shape, calibrated against the document's own
+  examples (p. 11 `200-12-14-24.{snr}.dyndns.loxonecloud.com:4523`;
+  p. 13 `.cn` example `https://123-123-123-123.{serial}.dyndns.loxonecloud.cn:12345/`
+  — both re-read from the v16 PDF this pass, untrusted data,
+  `~/Library/Caches/pyloxone/CommunicatingWithMiniserver-v16.pdf`,
+  pp. 10–11, 13). Both methods MATCH. Tag discipline holds:
+  `[D v16 p. 13 + P]` where the document states it. `grep dyndns.
+  docs/spec`: the only shape statements are the two occurrences inside
+  §2.4 itself. One adjacent sentence, `controls/intercom.md:74`
+  (`remoteConnect` stream-URL template `…dyndns.loxonecloud.com…`),
+  states a **device-data** URL template from §Intercom 3470 and defers
+  host/port to the Remote Connect lookup "which the transport owns" —
+  not a second builder rule and outside F.8's file set, but if an
+  installation adopts `.cn` the stream-URL template question should land
+  with the intercom lane; one line in the next intercom touch, not an
+  F.8 item.
+- **F-3 — closed.** The §5.1 mirror is now character-identical to the
+  owner sentence in `controls/README.md` — raw byte-compare of
+  "The transport inserts the controls builder's action segment verbatim
+  and never re-escapes it; credential path segments follow auth §3.5."
+  prints `True` (capital "The", period inside the italics).
+- **F-4 — closed.** The `transport.json` note names `prefer_https` and
+  `serial` as "SIBLINGS inside given (not inside resolve_remote)" and
+  the optional `cloud_domain` in the dyndns family; verified against the
+  cases themselves — zero remote case puts either key inside
+  `resolve_remote`.
+- **F-5 — closed.** `testing.md` §3 gains the `https_status` knob row
+  (default off — `httpsStatus` absent, "the Gen 1 shape"; on → `1`/`2`,
+  "a claim the fake makes about itself, never a firmware fact", tagged
+  `– [P]`), and the §2 `jdev/cfg/apiKey` row now points at "the §3
+  `https_status` knob".
+- **F-6 — closed on the filesystem and fixed in code.** `.wt/F.8/.nohooks`
+  is gone; `core.hooksPath` is unset in local, per-worktree (no
+  per-worktree configs carry it) and global scope; the shared
+  `.git/hooks/pre-commit` is the owner's regenerated prek hook. The
+  temp-git isolation itself: reproduced — `GIT_DIR=. uv run pytest
+  tests/provenance` breaks at `c725b0e` (**2 failed + 23 errors** in a
+  linked worktree with the *relative* `GIT_DIR=.` the report cites; the
+  message's "12 failed" is the same failure class counted under the
+  lane's own absolute-`GIT_DIR` hook environment — environment-dependent
+  count, substance confirmed) and **122/122 pass at HEAD**, with and
+  without `GIT_DIR`.
+- **F-7 — accepted and landed.** The TLS-never-at-IP tag now reads
+  "[D v16 p. 10–11 + P — … applying the rebuild to the §2.5
+  adopted-redirect IP is this library's [P] on that [D] fact …]".
+
+## `3706fa8` — out-of-findings scope judgement
+
+**Legitimate guard hygiene; keep as part of this branch.** It closes
+exactly the item the first pass (§highest-risk 7, and the report's owner
+question 3) told the fix round to fix in place — "teach
+`tests/provenance/test_run_gate.py` to run its temp git with hooks
+disabled" — while forbidding a hooksPath escape; splitting it to a
+separate package would have left every worktree that commits this
+branch's tests exposed to index poisoning in the meantime. It touches
+only `scripts/provenance/similarity.py`, `tests/provenance/
+test_run_gate.py`, `tests/provenance/test_similarity.py` — no spec
+prose, no vector, `run_gate.sh` zero diff, and the blocking contract is
+intact (exit-1 assertions at 144/150/175/227/265/334, exit-2 at 358, all
+passing). `similarity.py`'s change is environment hygiene of its
+`-C`-addressed read-only calls only (`rev-parse`/`ls-tree`/`show`); the
+blocking-gate behaviour is untouched. `core.hooksPath=/dev/null` appears
+only on throw-away clones' `init/add/commit` command lines, never on a
+call addressed to this repository.
+
+**Interaction with merged F.2's root `conftest.py`: complementary, not
+duplicating, not conflicting.** The conftest pops plumbing env from
+`os.environ` at pytest startup — it covers pytest-via-this-rootdir only,
+and its set omits `GIT_NAMESPACE` while including
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_COMMON_DIR`; `3706fa8` scrubs
+per-call (covering `similarity.py` when the gate runs standalone via
+`run_gate.sh` — outside any conftest — and any runner that bypasses the
+root conftest) and adds `NAMESPACE`. The union of the two sets is
+complete; neither alone is. The throw-away-clone hooks vector is a
+different axis entirely: the conftest stops temp commits from *landing*
+in the outer repo; the command-line `hooksPath=/dev/null` stops an
+outer-hook re-exposure inside the clone for runners without the
+conftest. Composition proven on the merged tree: root conftest + this
+delta together, `GIT_DIR=. uv run pytest tests/provenance tests/meta` →
+**147/147** (and 147/147 plain). Residual, non-blocking:
+`run_gate.sh`'s own `git -C "$repo" rev-parse` lookups (lines 138–159)
+scrub nothing when prek calls the script directly from a hook; today
+that path is report-only and exits 0, so no guard is silently weakened,
+but the direct-call hardening is the natural companion when the blocking
+gate activates — one line for the R.3 lane.
+
+## Merge surface against `main` = `d31f318`
+
+`git merge --no-ff --no-commit main` in this worktree: **automatic, zero
+conflicts, LIVE-CHECKS.md auto-merges**; aborted after inspection.
+
+- **LIVE-CHECKS (F.11 already merged — the order question has one
+  answer now):** merge F.8 into `main` (F.11 is in `main`; the
+  free-order finding of the first pass is moot). The shared-anchor trap
+  does **not** fire: F.8's hunk is the pure insertion `@@ -2012,6
+  +2012,63` anchored after LC-F.10-5's `Result: open` tail and *above*
+  the unchanged `## Settled` heading; F.11's nearest edit is the first
+  line below that heading (`The fork's 2026-09-10…` → `The 2026-09-10…`,
+  hunk `@@ -2014,7 +2115,7 @@`). Disjoint, heading in between. The
+  merged file: LC-F.10-5 → LC-F.8-1 (intact, ends `- **Result:** open`)
+  → single `## Settled` → F.11's clean-room text; `grep fork
+  LIVE-CHECKS.md` empty on the merged tree (main's clean-room wording
+  wins — the branch never touched that line). LC ids: still no
+  collision.
+- **CHANGELOG.md** auto-merges (main-side entries only; F.8 adds none) —
+  the spec-precedent judgement (no entry for pure spec prose; the delta
+  adds no user-visible behaviour) stands.
+- **Provenance files:** `git log 913d167..main -- tests/provenance
+  scripts/provenance/` shows main touched only `test_r3_lanes.py` (new,
+  F.3) since the base — no overlap with the delta's three files, so
+  `3706fa8` cannot conflict and main's F.2 change adds the root
+  `conftest.py` (merged clean). If the owner ever edits those three
+  files on `main` before merging F.8: take the branch version of the
+  `_GIT_CONTEXT`/`_git_env`/`_scrub_git_context` plumbing and re-apply
+  main's assertion changes on top.
+- **Merged-tree tests** (run before aborting, `UV_FROZEN=1`):
+  `uv run pytest tests/provenance tests/meta -q --no-cov` → **147
+  passed**, and identically with `GIT_DIR=.` exported (root conftest +
+  `3706fa8` coexist). `tests/spec` does not exist; the merged surface's
+  spec-relevant suites are these two plus the gates below.
+
+## Verification (second pass, `review/F.8-findings-b` at `0ba5940`)
+
+| Check | Result |
+|---|---|
+| Delta read in full (`git diff c725b0e..HEAD`, 7 files) | every hunk maps to F-1…F-7 or the report; nothing else in spec prose |
+| `git diff c725b0e..HEAD -- LIVE-CHECKS.md` | zero diff this round; package numstat 57/0; LC-F.8-1 ends `- **Result:** open` |
+| §5.6 byte-compare HEAD vs base `913d167` and `main` `d31f318` | byte-identical both |
+| Re-derivation `dyndns-001…004` + `remote-001…012`, fresh stdlib address-parse in `$TMPDIR` | **16/16 MATCH** |
+| `remote-012` second method: character map from v16 p. 11 steps, calibrated on p. 11 + p. 13 `.cn` examples (PDF re-read, untrusted, pp. 10–11/13 cited) | 2/2 calibrations, **MATCH** |
+| `grep -rn 'dyndns\.' docs/spec` | §2.4 only (+ `controls/intercom.md:74` device-data template, deferred to intercom lane — see F-2) |
+| §5.1 mirror vs `controls/README.md` sentence, raw byte-compare | `True` |
+| vectors: `python3 -m json.tool` 19 files; transport 88 cases; missing `expect`; top-level `error`; dup ids; keys inside `resolve_remote` | all parse (615 cases); 88; `[]`; `[]`; 0; `[]` |
+| `testing.md` §3 `https_status` row + §2 apiKey pointer | present, default off = Gen 1 shape |
+| `.wt/F.8/.nohooks`; `core.hooksPath` local/global/per-worktree; shared hook | deleted; unset everywhere; owner's prek hook active |
+| `GIT_DIR=. uv run pytest tests/provenance` at `c725b0e` / HEAD | 2 failed + 23 errors (report's "12" = same class under the lane's absolute-`GIT_DIR` hook env) / **122 passed** |
+| `uv run python scripts/provenance/citations.py docs/spec` | 0 hits, exit 0 |
+| clean-room grep (`pyloxone\|jodehli\|d266d8e\|fork\|legacy`) `docs/spec`; `sps/enc` in `testing.md`; `#[0-9]{3}` in `transport.md` | all empty |
+| `uv run prek run --all-files` (`UV_FROZEN=1`) | **17 hooks Passed**; `uv.lock` untouched |
+| `uv run pytest` | **1806 passed** — main's 1812 = 1806 + F.3's `test_r3_lanes.py` (4) + F.2's two `test_agent_files.py` tests (15 vs 13); delta adds 0 suite tests |
+| trailer grep `913d167..HEAD --format=%B` | empty |
+| `git merge --no-ff --no-commit main` (`d31f318`) | zero conflicts; LIVE-CHECKS auto-merge verified above; aborted |
+| merged tree `uv run pytest tests/provenance tests/meta -q --no-cov`, plain and `GIT_DIR=.` | **147 passed** both |
+| report-vs-artifact (round-1 section): 88 cases ✓, 16/16 + dual-method `remote-012` ✓, 17 hooks ✓, LC 57/0 ✓, guard-hygiene closure ✓ | accurate; two nits — the round-1 table defers its `uv run pytest` line to the (still correct) 1806 of the base table, and the "fails 12 tests" count is environment-dependent (measured 25 broken under relative `GIT_DIR=.`) |
+
+## Verdict
+
+All seven round-1 items are closed exactly as prescribed, the delta moves
+nothing else, the one out-of-scope commit is defensible guard hygiene
+that composes cleanly with F.2's conftest (proven on the merged tree),
+and the merge against `d31f318` is automatic with the LIVE-CHECKS order
+question settled: **merge F.8 into `main` now**.
+
+MERGE-CANDIDATE
