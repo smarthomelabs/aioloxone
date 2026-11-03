@@ -1,16 +1,16 @@
 # Owner patches: WP-R R.1, WP-F.2 and WP-F.5
 
-Fifteen patch files. **None of them is applied by the branch that carries them**:
+Sixteen patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
-`AGENTS.md`, `uv.lock`, `.pre-commit-config.yaml`, `.github/workflows/`,
-`.agents/skills/release/SKILL.md` — so the packages propose and the owner applies.
-Each carries its own reason at the top.
+`AGENTS.md`, `uv.lock`, `.gitleaks.toml`, `.pre-commit-config.yaml`,
+`.github/workflows/`, `.agents/skills/release/SKILL.md` — so the packages propose
+and the owner applies. Each carries its own reason at the top.
 
 | patch | what it does | when | permanent? |
 |---|---|---|---|
 | `01-guard-push-policy.patch` | catches `/usr/bin/git push`, `command git push`, `env git push`, `\git push`; documents the one-push exception WP-R §7.2 recommends | **landed** (amended form, `main`) | yes |
 | `02a-guard-clean-room-reads.patch` | the WP-R §3 read block in both guard scripts, behind `CLEAN_ROOM=1` | **landed** (amended form, `main`) | yes, inert unless the switch is set |
-| `02b-agent-config-clean-room-denies.patch` | the same denies *unconditionally* in `.claude/settings.json` and `opencode.json` | not applied; only for the R.3 window, revert in R.4 | no |
+| `02b-agent-config-clean-room-denies.patch` | the same denies *unconditionally* in `.claude/settings.json` and `opencode.json` | **applied** (`44b9a80`) — those denies are live in every agent session today, not queued for R.3; the R.4 step is to *revert* them, and until someone does, "the R.3 window" means "now" | no — R.4 reverts it |
 | `03-agents-rule-4-no-logging.patch` | rule 4 reworded for night-report N5: `protocol/` returns diagnostics, the transport logs | **landed** (`main`) | yes |
 | `04-prek-ci-provenance-job.patch` | the provenance gate as a prek hook and a CI job, both report-only | **landed** (`main`) | yes; R.4 flips it to blocking |
 | `05-guard-root-and-segments.patch` | WP-F.2 L-2: judge each path in the worktree that owns it, split a command into segments, track `cd`, normalise `git -C …` spellings | now, both repositories | yes |
@@ -21,6 +21,7 @@ Each carries its own reason at the top.
 | `10-agents-md-map-and-clean-room.patch` | WP-F.4: the AGENTS.md repository map made true, coverage truth, the clean-room pointer (regenerate derived files after applying) | now | yes |
 | `11-ci-provenance-corpus.patch` | WP-F.5 L-7: give the provenance job a corpus — clone the public reference repository `--filter=blob:none --no-checkout` into `runner.temp`, pass upstream `master` (and the pinned baseline, where it resolves) as `PROVENANCE_REFS`, cache the fingerprints under the resolved commits, fail the run when no corpus resolved | now, with the packaging change on the WP-F.5 branch | yes; R.4 uncomments `PROVENANCE_GATE` |
 | `12-ci-gitleaks-history.patch` | WP-F.5 L-15: the `secrets` job runs the pinned gitleaks release binary (version and sha256 in job env) over `--all` history and over the work tree, and greps the `N commits scanned` line so a scan that read nothing fails; the prek hook stays as it is for local commits | now | yes |
+| `12b-gitleaks-history-allowlists.patch` | WP-F.5 L-15, second half: the allowlists that scan needs to be green — five `[[allowlists]]` entries naming the 15 synthetic values the first honest history run reports, one verified shape at a time, never a directory; `src/` and `tests/fixtures/recorded/**` stay fully scanned | **before** `12`'s history job has its first green run, or that job reports those 15 | yes |
 | `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
 | `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision, WP-F.5 report |
 
@@ -40,10 +41,18 @@ carries its `Read(./legacy/**)`, `Read(~/github/PyLoxone/**)`,
 what `07` widens.) That reverse check is the general way to tell a landed patch
 from a rejected one: applied forward a landed patch fails too.
 
-`09`, `10` and `11`–`14` are pending. `11`–`14` (WP-F.5) are `git apply --check`
-clean on `main` and apply in the numbered order; `11`, `12` and `13` edit
-`ci.yaml` — different jobs, but `12`'s hunk offsets assume `11` has landed — and
-`14` edits `release.yaml` and `.agents/skills/release/SKILL.md`.
+`09`, `10`, `11`, `12`, `12b`, `13` and `14` are pending. The WP-F.5 five are
+`git apply --check` clean on `main` alone and in the numbered order; measured, they
+are order-independent (`12` fits pristine `main`, `11` fits after `12`), so the
+numbered order is convention plus one real dependency: **`12b` before patch `12`'s
+history job has its first green run**, or that job reports the synthetic findings
+the allowlists name — 14 of them from a single-branch `main` (407 commits), 14 in
+its work tree. `11`, `12` and `13` edit `ci.yaml`, `14` edits `release.yaml` and
+`.agents/skills/release/SKILL.md`, and `12b` edits `.gitleaks.toml` — which is why
+`12b` exists: that file is in `OWNER_ONLY` (`scripts/guard/guard_paths.sh:51`), so
+WP-F.5 proposes the allowlists rather than editing them on a branch, and
+`tests/test_gitleaks_allowlist.py` pins the config as the patch leaves it and works
+before and after the owner applies it.
 
 `05`–`08` are new in WP-F.2 and are **not** applied anywhere: they were verified
 against a throw-away `main` worktree. Apply them **in the numbered order**. That
@@ -73,30 +82,40 @@ that window a reviewer subagent loses `git show`, and the R.2 spec team cannot
 work in the same checkout. `07` has the same window and the same revert step,
 because R.2 needs the read access back.
 
-## Applying 11–14 (WP-F.5: CI, release and packaging)
+## Applying 11, 12, 12b, 13 and 14 (WP-F.5: CI, release and packaging)
 
-The rows are in the table above. These four need no repository setting beyond the
+The rows are in the table above. These five need no repository setting beyond the
 patches themselves — no GitHub environment, no token, trusted publishing untouched
 — with one exception worth naming before you apply them.
 
-Apply them in the numbered order: `11`, `12` and `13` edit `ci.yaml` (different
-jobs, but `12`'s hunk offsets assume `11` has landed), `14` edits `release.yaml` and
-`.agents/skills/release/SKILL.md`.
+Apply them in the numbered order. It is convention for `11`/`12`/`13` (`ci.yaml`,
+different jobs, measured order-independent) and for `14` (`release.yaml` plus
+`.agents/skills/release/SKILL.md`), and a real dependency for `12b`: the
+history-scanning job patch `12` adds reads `.gitleaks.toml`, so until `12b` is
+applied that job reports the synthetic findings the allowlists name: 14 from a
+single-branch `main` (407 commits), 15 from a single-branch `wp/F.5` (416 — that one
+extra line is `tests/test_gitleaks_allowlist.py` naming a `FAKE_AES_KEY` constant,
+which is the test doing its job), 17 over every ref of the owner's repository (453;
+that last count drifts with the machine's refs, the 17 does not).
+This branch's tree still reports them, with `main`'s config, because the branch
+deliberately does not carry the config change.
 
 One thing `11` cannot do on its own: the pinned baseline `d266d8e` is a commit in
 the fork `legacy/README.md` names, not in the public repository, so the step emits
 a workflow warning and scans upstream `master` either way. Publishing that fork, or
 naming a public commit in `AILOXONE_REFERENCE_COMMIT`, is the owner's one-time
-action; nothing else in these four patches needs a setting.
+action; nothing else in these five patches needs a setting.
 
 ```bash
-git apply --check docs/provenance/owner-patches/11-ci-provenance-corpus.patch  # and 12, 13, 14
+git apply --check docs/provenance/owner-patches/11-ci-provenance-corpus.patch  # and 12, 12b, 13, 14
 git apply docs/provenance/owner-patches/11-ci-provenance-corpus.patch \
           docs/provenance/owner-patches/12-ci-gitleaks-history.patch \
+          docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch \
           docs/provenance/owner-patches/13-ci-sdist-contents.patch \
           docs/provenance/owner-patches/14-release-gates.patch
 actionlint .github/workflows/*.yaml  # release binary: github.com/rhysd/actionlint/releases
 uv build && uv run python scripts/check_package_contents.py dist
+uv run pytest tests/test_gitleaks_allowlist.py -q    # pins the config to the fixtures, both states
 uv run prek run --all-files
 ```
 
@@ -111,6 +130,34 @@ uv run prek install --hook-type commit-msg            # after 08
 uv run prek run --all-files
 uv run pytest tests/meta -q                            # the hook-parity test
 ```
+
+For `12` and `12b`, the scan itself is the check, and the order shows up here: the
+history job is only green once the allowlists are in. With `12` applied and `12b`
+not, it reports the synthetic values the allowlists name; after `12b`, nothing. The
+counts depend on which refs the checkout carries, so they are measured, not guessed,
+and quoted with their ref set (WP-F.5 review finding 7). gitleaks 8.28.0, `main`'s
+config, `--log-opts="--all"`:
+
+| checkout | refs | commits | history | work tree |
+|---|---|---|---|---|
+| `main` @ `9a9955c`, single branch | 2 | 407 | **14** | 6.26 MB, **14** |
+| `wp/F.5`, branch tip, single branch | 2 | 416 | **15** | 6.37 MB, **15** |
+| the owner's repository (every `wp/*` and `review/*` ref) | 56 | 453 | **17** | 6.37 MB, **15** |
+| any of the three, after `12b` | | | **0** | **0** |
+
+```bash
+GITLEAKS_VERSION=v8.28.0   # the same version patch 12 pins, and its sha256
+gitleaks git --config .gitleaks.toml --redact --log-opts="--all"
+gitleaks dir . --config .gitleaks.toml --redact
+uv run pytest tests/test_gitleaks_allowlist.py -q
+    # 9 passed, before and after 12b: it replays the patch to read the effective config
+```
+
+The three history findings beyond `main`'s 14: one in `tests/contract/test_contract.py`
+(that file only appears in another branch's history, so a `main` checkout never reads
+it) and two in `tests/test_gitleaks_allowlist.py`, which names a `FAKE_AES_KEY`
+constant — that file is the pin for these very allowlists, so it trips the generic
+key rule on purpose and `12b` covers it by name.
 
 The three case scripts take a guard directory (or, for `protected-files-cases.sh`,
 a whole patched tree) so they can be run **before** anything in the repository

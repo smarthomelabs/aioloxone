@@ -2,27 +2,32 @@
 
 | | |
 |---|---|
-| Branch | `wp/F.5-ci-release-packaging` (base `main` = `d31f318`; branched at `a85e084` and **rebased** onto `main` when WP-F.2 and WP-F.11 landed — see §9) |
+| Branch | `wp/F.5-ci-release-packaging` (branched at `a85e084`; **rebased twice** — onto `d31f318` when WP-F.2/F.11 landed, then onto `9a9955c` for review round 1; §9 and §10) |
 | Depends on | WP-F.1 — satisfied: `scripts/provenance/run_gate.sh`, `similarity.py --cache-dir`/`$AILOXONE_PROVENANCE_CACHE` and `citations.py` are on `main` |
 | Findings addressed | L-7 (CI side: the provenance job had no corpus), L-15 (the `secrets` job never read a commit), L-16 (the sdist was the repository), L-17 (release published untested, actions on tags) |
-| Protected files | `.github/workflows/ci.yaml`, `.github/workflows/release.yaml`, `.agents/skills/release/SKILL.md` are **untouched on this branch**; they change only as owner patches `11`–`14`. `.gitleaks.toml`, `pyproject.toml`, `scripts/`, `tests/`, `CHANGELOG.md` and `docs/provenance/owner-patches/README.md` carry the rest |
+| Protected files | `.github/workflows/ci.yaml`, `.github/workflows/release.yaml`, `.agents/skills/release/SKILL.md` and — per review round 1 — `.gitleaks.toml` (owner-only in `scripts/guard/guard_paths.sh:51`) are **untouched on this branch**; they change only as owner patches `11`, `12`, `12b`, `13`, `14`. `pyproject.toml`, `scripts/`, `tests/`, `CHANGELOG.md` and `docs/provenance/owner-patches/README.md` carry the rest |
 | Not done (out of scope) | flipping the gate to blocking (R.4), guards (F.2), provenance script logic (F.1), the integration repository's CI |
 
 ## Commits
 
-| commit | what it does |
-|---|---|
-| `311c1e6` `provenance: run the gate scans in a clean git and uv context` | `run_gate.sh` calls `uv run --no-sync` (a re-sync inside a hook can rewrite the protected `uv.lock`), and `tests/provenance/git_env.py` drops every enclosing-repository pointer before a fixture runs `git` — see the proof in §3 and how it relates to `conftest.py` in §9 |
-| `1da6fb5` `packaging: ship a library in the source archive, not the repository` | `[tool.hatch.build.targets.sdist]` include/exclude list, `scripts/check_package_contents.py`, `tests/test_package.py`, CHANGELOG line |
-| `4c5f909` `gitleaks: name the synthetic values the history audit flags` | five precise `[[allowlists]]` entries in `.gitleaks.toml` + `tests/test_gitleaks_allowlist.py`, which pins config ↔ fixtures so neither side drifts alone |
-| `88ff36a` `ci: deliver the scan and packaging gates as owner patches 11-14` | the four patch files |
-| `fa57ba3` `docs: index patches 11-14 in the owner-patch README` | README rows + the corrections to measured counts |
-| `cd18ff9` `docs: report WP-F.5` | this report |
-| `75b571b` `docs: the final scan numbers on the branch tip` | the final gitleaks numbers in §8 |
-| *(this commit)* `docs: rebase the report onto main d31f318 and split the git-context fix` | §9, the README `02b` correction in §5, the `git_env.py` docstring, and the post-rebase numbers |
+Subjects, oldest first — the SHAs move on every rebase, so `git log --oneline
+main..HEAD` is the list of record:
 
-Main moved under this branch while it was being written; §9 records the rebase, the
-two overlapping changes it found, and one correction to `README` state.
+| commit subject | what it does |
+|---|---|
+| `provenance: run the gate scans in a clean git and uv context` | `run_gate.sh` calls `uv run --no-sync` (a re-sync inside a hook can rewrite the protected `uv.lock`), and `tests/provenance/git_env.py` drops every enclosing-repository pointer before a fixture runs `git` — proof in §3, relation to `conftest.py` and F.8 in §9 |
+| `packaging: ship a library in the source archive, not the repository` | `[tool.hatch.build.targets.sdist]` include/exclude list, `scripts/check_package_contents.py`, `tests/test_package.py`, CHANGELOG line |
+| `gitleaks: name the synthetic values the history audit flags` | the five `[[allowlists]]` entries + `tests/test_gitleaks_allowlist.py`, which pins config ↔ fixtures; review round 1 moved the config half of this commit into owner patch `12b` (§10), so only the test remains in the tree |
+| `ci: deliver the scan and packaging gates as owner patches 11-14` | the patch files for `ci.yaml` and `release.yaml` |
+| `docs: index patches 11-14 in the owner-patch README` | README rows + the corrections to measured counts |
+| `docs: report WP-F.5` | this report |
+| `docs: the final scan numbers on the branch tip` | the gitleaks numbers in §8 |
+| `docs: rebase the report onto main d31f318 and split the git-context fix` | §9 and the `git_env.py` docstring |
+| `gitleaks: route the history allowlists as owner patch 12b` | review round 1: `.gitleaks.toml` back to `main`'s bytes, the allowlists as `12b-gitleaks-history-allowlists.patch`, the test rebuilt to read the **effective** config in both states, the README `02b` row, and §10 |
+
+Main moved under this branch twice while it was being written; §9 records the first
+rebase and the two overlapping changes, §10 the review-round fix and the second
+rebase.
 
 ## 1. Packaging: the sdist before and after (L-16)
 
@@ -87,8 +92,16 @@ INF no leaks found            exit 0
 
 The first honest run (`gitleaks git … --log-opts="--all"`, pinned 8.28.0) read
 **400 commits / 6.93 MB and reported 15 findings**; `gitleaks dir .` reported 14.
-Every one is a synthetic test value, and `.gitleaks.toml` now allowlists each
-*shape*, not each directory:
+Those counts are ref-set dependent (review finding 7), so round 1 re-measured them
+on three ref sets (§8 has the table): **14** from a single-branch `main` (407
+commits / 6.68 MB), **15** from a single-branch `wp/F.5` (416 / 6.80 MB) and **17**
+over every ref of the owner's repository (453 / 7.49 MB; that commit count follows the
+machine's refs and moves by one when the branch tip is rewritten — the 17 does not). The three beyond `main`'s
+14 are one in `tests/contract/test_contract.py`, which only exists in another
+branch's history, and two in `tests/test_gitleaks_allowlist.py` — that file names a
+`FAKE_AES_KEY` constant, which is the test leaning on the rule it guards. Every one
+is a synthetic test value, and patch `12b` allowlists each *shape*, not each
+directory:
 
 | entry | covers |
 |---|---|
@@ -96,23 +109,37 @@ Every one is a synthetic test value, and `.gitleaks.toml` now allowlists each
 | named synthetic key material (`regexTarget = "line"`) | `FAKE_*` / `OLD_TOK` constants, and the crypto tests' `"key": <32 hex>, "salt"` pair |
 | synthetic NFC codes | the hex-with-dashes `lastcode`/`lasttag` shape the structure fixtures use, and the `xx0` placeholder — a digit-shaped code still reports |
 | prose the generic heuristic misreads | two named files that discuss an AES key and IV in sentences |
-| one commit | `b3796a2…`, a 22-char synthetic JWT-shaped value in a commit that no longer holds it |
+| one commit | `b3796a2…`, a 22-char synthetic JWT-shaped value in a commit that no longer holds it — and that is **unreachable from `main`** (it lives on the owner's pre-clean-room wip branch), so a CI history scan never reads it; the entry matters only if that branch is ever pushed, and `test_every_allowlisted_path_and_commit_still_exists` requires the config to say so |
 
 `tests/fixtures/recorded/**` and `src/` are deliberately **not** allowlisted. The
 block uses `[[allowlists]]`, not `[allowlist]`: gitleaks 8.28 rejects a config that
 mixes the two, and `[extend] useDefault = true` is kept so the default rules still
 run.
 
-After the allowlists, on a clone of this branch:
+With the allowlists in force (a throw-away clone of this branch tip plus `12b`,
+every ref):
 
 ```
 gitleaks git --config .gitleaks.toml --redact --log-opts="--all"
-  INF 415 commits scanned.
-  INF scanned ~7083843 bytes (7.08 MB) in 286ms
+  INF 453 commits scanned.
+  INF scanned ~7487632 bytes (7.49 MB) in 287ms
   INF no leaks found                      report: 0 findings
 gitleaks dir . --config .gitleaks.toml --redact
-  INF scanned ~5835343 bytes (5.84 MB)    report: 0 findings
+  INF scanned ~6297342 bytes (6.30 MB) in 147ms
+  INF no leaks found                      report: 0 findings
 ```
+
+**Route (review round 1, finding 2).** Those allowlists do **not** sit in this
+branch's `.gitleaks.toml`: the file is owner-only
+(`scripts/guard/guard_paths.sh:51`, `OWNER_ONLY`), so it ships as
+`docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch` and the tree's
+config is `main`'s byte for byte. Measured consequence, stated plainly: this branch's
+tree with `main`'s config reports **15** history findings (416 commits / 6.80 MB from
+a single-branch clone of the branch; 17 / 453 over every ref) and **15** in the work
+tree (6.37 MB), where `main` itself reports 14 and 14 — that is exactly the CI world
+of patch `12` applied and `12b` not yet applied, and it is why the README puts `12b`
+before that job's first green run. §10 has the patch, the revert proof and the
+reworked test.
 
 **Non-vacuity (probe).** Three synthetic values were planted in a throw-away clone:
 a digit-shaped `lastcode`, a JWT-shaped `"token"`, and the same `lastcode` behind a
@@ -198,45 +225,56 @@ and the fixture's `git add -A` stages into the index it was handed. That was the
 original defect: a plain `git commit` died in the pytest hook with the developer's
 index rewritten to two synthetic files.
 
-## 4. Patches 11–14: apply order and what each step was proven with
+## 4. Patches 11, 12, 12b, 13, 14: apply order and what each step was proven with
 
 | patch | files | applies alone on `main` | proven by |
 |---|---|---|---|
 | `11-ci-provenance-corpus.patch` | `ci.yaml` | `git apply --check` clean | the step body was run verbatim with the blobless clone as `AILOXONE_REFERENCE_URL`: `GITHUB_OUTPUT` got `current=026e8b9…` and `pinned=unreachable`, the `::warning::` fired, `GITHUB_ENV` got `PROVENANCE_REFS=reference-current=<repo>@<sha>:custom_components/loxone`; `actions/cache` key is `provenance-fingerprints-<pinned>-<current>`; the gate run in §3 is that env |
 | `12-ci-gitleaks-history.patch` | `ci.yaml` | clean | the pinned `GITLEAKS_SHA256` equals the published `gitleaks_8.28.0_linux_x64.tar.gz` digest in that release's `checksums.txt` (fetched and compared) and the asset name the step builds is in that manifest; the verify-and-extract logic was run against this host's asset — published digest `OK`, one hex char flipped → `FAILED` exit 1, so `set -e` aborts the job; both scan commands run over this repository (0 leaks) and on a probe (3 leaks); the `commits scanned` grep fails on the 0-commit case |
+| `12b-gitleaks-history-allowlists.patch` | `.gitleaks.toml` | clean (and after `12`) | `git apply` in a throw-away detached `main` worktree yields the audited config byte-for-byte (`cmp` clean) and `git apply -R --check` is then clean; with it applied the history scan drops from 15 findings (single-branch) or 17 (all refs) to **0** and the work-tree scan from 15 to **0** (§2); `tests/test_gitleaks_allowlist.py` passes with the patch pending **and** applied |
 | `13-ci-sdist-contents.patch` | `ci.yaml` | clean | `python3 scripts/check_package_contents.py dist` on both artefacts: exit 1 before, exit 0 after, exit 2 on an empty `dist/` |
 | `14-release-gates.patch` | `release.yaml`, `.agents/skills/release/SKILL.md` | clean | tag/artefact match step: passes for `v0.0.1` against the built names, fails for `v9.9.9` listing what `dist/` holds; the corpus-resolved guard fires when `PROVENANCE_REFS` is empty; content gate re-run on the downloaded artefacts |
 
 - Each applies **alone** on a clean clone of `main` with `git apply --check`, with
   `git apply`, and with `patch -p1` — measured on `a85e084` (the base when the
-  patches were generated) **and re-measured on `d31f318`** (current `main`) after the
-  rebase in §9.
-- The set applies in one command and in order `11` → `12` → `13` → `14`: **3 files
-  changed, 193 insertions, 12 deletions**, and the result is byte-identical to the
-  intended edits.
+  patches were generated), on `d31f318`, and on `9a9955c` (current `main`, after the
+  second rebase).
+- The set applies in one command and in the numbered order `11` → `12` → `12b` →
+  `13` → `14`: on `9a9955c` that is **4 files changed, 233 insertions, 13 deletions**
+  (`ci.yaml`, `release.yaml`, `release/SKILL.md`, `.gitleaks.toml`), and the result is
+  byte-identical to the intended edits. Measured order-independence (review finding
+  5, which is right): `12` fits pristine `main`, `11` fits after `12`, `12` fits after
+  `13`, and `12b` fits before or after `12` — so the numbered order is convention, and
+  `12b`-before-first-green-run is the only real dependency, because the job `12` adds
+  reads the config `12b` changes.
 - `actionlint` 1.7.7 on the patched pair: **exit 0** (pristine `main`: 0). It takes
   files, not a directory: `actionlint .github/workflows/*.yaml`.
 - `-U1` hunks with **no blank context line**: `trailing-whitespace` strips the
   single leading space of a blank context line and `git apply` then refuses the
   file, so a blank line is written as a delete-and-re-add pair and each hunk carries
-  the following base line as context. All four patches survive
+  the following base line as context. All five patches — `12b` included, its blank
+  line written the same way — survive
   `prek run trailing-whitespace end-of-file-fixer` unchanged. (`-U0` is not an
   option: it needs `--unidiff-zero`, which is not what `git apply` users type.)
 - `runner` context is not available in a job-level `env`, so patch `11` spells the
   cache path out twice rather than factoring it out.
 
-## 5. README rows for patches 11–14, and one correction there
+## 5. README rows for patches 11–14 and 12b, and two corrections there
 
 `docs/provenance/owner-patches/README.md` keeps the shape `main` gave it (one table
-plus a "State, honestly" section) and gains rows `11`–`14` appended in number order
-— the other packages' rows are untouched — a "Applying 11–14 (WP-F.5)" section with
-the apply order, the one-time action and the verify commands, and a state note that
-`09`, `10` and `11`–`14` are pending. The rows:
+plus a "State, honestly" section) and gains rows `11`, `12`, `12b`, `13`, `14`
+appended in number order — the other packages' rows are untouched — an
+"Applying 11, 12, 12b, 13 and 14 (WP-F.5)" section with the apply order, the
+one-time action and the verify commands (including the scan's numbers before and
+after `12b`), and a state note listing `09`, `10`, `11`, `12`, `12b`, `13` and `14`
+as pending. Counted on the merged tree the directory holds **sixteen** `.patch`
+files, and the README's opening line says sixteen. The WP-F.5 rows:
 
 | patch | what it does | when | permanent? |
 |---|---|---|---|
 | `11-ci-provenance-corpus.patch` | WP-F.5 L-7: give the provenance job a corpus — clone the public reference repository `--filter=blob:none --no-checkout` into `runner.temp`, pass upstream `master` (and the pinned baseline, where it resolves) as `PROVENANCE_REFS`, cache the fingerprints under the resolved commits, fail the run when no corpus resolved | now, with the packaging change on the WP-F.5 branch | yes; R.4 uncomments `PROVENANCE_GATE` |
 | `12-ci-gitleaks-history.patch` | WP-F.5 L-15: the `secrets` job runs the pinned gitleaks release binary (version and sha256 in job env) over `--all` history and over the work tree, and greps the `N commits scanned` line so a scan that read nothing fails; the prek hook stays as it is for local commits | now | yes |
+| `12b-gitleaks-history-allowlists.patch` | WP-F.5 L-15, second half: the allowlists the history scan needs — five `[[allowlists]]` entries naming the synthetic values the first honest run reports, one verified shape at a time, never a directory; `src/` and `tests/fixtures/recorded/**` stay fully scanned | **before** `12`'s history job has its first green run, or that job reports those findings | yes |
 | `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
 | `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision |
 
@@ -254,6 +292,18 @@ and it is patch `07` that turns it into an allow-list. The README now records
 `git apply --check` forward too, so `-R` is how you tell the two apart. If the
 owner meant "`02b` should be reverted before R.3", that is a different statement and
 worth saying in its own line — see owner question 8.
+
+**Round 1 finished that edit (finding 1).** The first pass corrected the state
+section but left the table row saying "not applied; only for the R.3 window" — the
+half an owner reads first, and the wrong half. The row now reads *applied
+(`44b9a80`) — those denies are live in every agent session today, not queued for
+R.3; the R.4 step is to **revert** them, and until someone does, "the R.3 window"
+means "now"*, which is what the tree shows: the five unconditional denies are in
+`.claude/settings.json` and the `read` deny block is in `opencode.json`, so the cost
+the row describes (reviewers lose `git show`/`git blame`) is already being paid. The
+merge instruction "apply 05–08; 02b/07 are the R.3 window" should drop `02b` from the
+apply list — `07` is genuinely unapplied (`external_directory` is still `deny`, and
+`git apply --check 07` passes).
 
 ## 6. CHANGELOG
 
@@ -294,9 +344,11 @@ that keeps it from drifting back.
    are reworded.
 8. **`02b` — applied or to be reverted?** `main`'s README says it was never applied;
    the evidence in §5 says it is applied (`44b9a80`, the entries are in both config
-   files, reverse-apply clean). If the intent was "applied only for the R.3 window,
-   revert in R.4", say so in the `when` column and the state note; if the intent was
-   "never applied", the two config files need a revert patch, not a note.
+   files, reverse-apply clean). Both the state note and the table row now say
+   *applied* (round 1 finding 1), so this is a question of intent, not of state: if
+   the intent was "only for the R.3 window", the R.4 step is a **revert patch** for
+   the two config files — until someone writes it, the denies are live — and if the
+   intent was "should never have been applied", the same revert patch is the fix.
 9. **Two mechanisms for the same defect** (§9): `main` scrubs the inherited git
    plumbing in `conftest.py`; this branch adds the per-fixture `git_env.py` that also
    pins identity, config and `HOME`. Keep both, or fold the two extra variables and
@@ -322,7 +374,32 @@ file** (reproduced: one changed line), so every command below ran with
 | gitleaks history + work-tree scans on the rebased tip | history **428 commits / 7.20 MB / no leaks**; work tree 6.17 MB / no leaks (the §2 figures are the same scans before the rebase) |
 | `uv build` + `scripts/check_package_contents.py dist` after the rebase | exit 0: sdist 185 files, wheel 50, one named exception |
 
-New tests: 19 (`tests/test_package.py` 8, `tests/test_gitleaks_allowlist.py` 8,
+Round 1 re-measured the scans, because the allowlists moved out of the tree, and the
+patch matrix gained `12b`. The scan rows above predate the reroute and are kept as
+history; the current numbers are in the table below and in §2.
+
+| command | result |
+|---|---|
+| `cmp .gitleaks.toml` against `git show main:.gitleaks.toml` | **identical**, exit 0 — the in-place edit is gone |
+| `git apply --check` `12b` alone, and `12b` after `12`, on a detached `main` @ `9a9955c` | clean both ways |
+| numbered order `11` → `12` → `12b` → `13` → `14` on `9a9955c` | lands: **4 files, +233 / −13**; `actionlint` on the result exit 0 |
+| order permutations (`12 11`, `12b 12`, `12 12b`, `13 12`, `12 11 13 14 12b`, reversed) | all clean — order-independent, so `12b`-before-first-green-run is the only real dependency |
+| `uv run --no-sync pytest tests/test_gitleaks_allowlist.py -q --no-cov` on the unapplied tree | **9 passed** (`patch_state()` → `pending`) |
+| same file in a throw-away clone with `12b` applied | **9 passed** (`patch_state()` → `applied`) |
+| non-vacuity: one `[[allowlists]]` entry stripped from the shipped patch | `test_synthetic_nfc_values_stay_allowlisted` **fails** |
+| non-vacuity: a fixture value the config does not cover | same test **fails** (and the `checked >= 4` floor) |
+| non-vacuity: the shipped patch's `FAKE_*` line regex widened to `.*` | `test_a_digit_shaped_nfc_code_is_not_allowlisted` and `test_an_unmarked_key_is_not_allowlisted` **fail** |
+| non-vacuity: `.gitleaks.toml` edited in place (neither pre-patch nor `12b`'s output) | `test_the_allowlist_arrives_as_the_owner_patch` **fails** |
+| non-vacuity: `unreachable from main` dropped from the `commits` entry | `test_every_allowlisted_path_and_commit_still_exists` **fails** |
+| `gitleaks git … --log-opts="--all"` and `gitleaks dir .` with `main`'s config, on the round-1 tree, 8.28.0 | single-branch `main` @ `9a9955c`: 407 commits / 6.68 MB → **14**, work tree 6.26 MB → **14**. Single-branch `wp/F.5`, branch tip: 416 / 6.80 MB → **15**, work tree 6.37 MB → **15**. All 56 refs: 453 / 7.49 MB → **17**. With `12b`: **0 / 0** on every one of them |
+| `uv run --no-sync pytest tests/provenance -q --no-cov`, plain and with `GIT_DIR=.` | **129 passed** both ways (F.8's poisoned-env guarantee survives the rebase) |
+| `uv run --no-sync pytest` on the round-1 tip | **1828 passed**, coverage 99 % total — 1827 before, +1 because the reworked allowlist module holds 9 tests where the old one held 8 |
+| `uv run --no-sync python scripts/check_coverage.py` | OK — all 43 modules above 95.00 % |
+| `uv build` + `scripts/check_package_contents.py dist` after the delta | exit 0: sdist **185** files, wheel **50**, the same single named exception; no `docs/`, `.agents/`, `.github/` or `scripts/guard` path in the archive |
+| `scripts/provenance/run_gate.sh` with patch `11`'s ref spec (blobless `PyLoxone` clone @ `026e8b9…`), after the delta | corpus 43 files / 11 126 fingerprints, 113 files scanned, similarity flagged **12**, citations flagged **902**, exit 0 report-only — the new patch file and the README/report edits move none of §3's counts |
+| `uv run --no-sync prek run --all-files` on the round-1 tip | every hook Passed (gitleaks, protected files, agent files, provenance gate, fast pytest, mypy, ruff) |
+
+New tests: 20 (`tests/test_package.py` 8, `tests/test_gitleaks_allowlist.py` 9,
 `tests/provenance/test_git_env.py` 3), plus the existing 129 provenance tests still
 green under a poisoned git environment. Nothing was pushed, tagged or published; no
 issue or PR was opened; no commit carries an AI attribution or `Signed-off-by`
@@ -361,3 +438,91 @@ scripts and the reports are untouched here. Re-measured after the rebase: the fo
 patches still apply alone and in sequence on `d31f318`, `actionlint` is clean, the
 full suite is 1827 passed, `prek run --all-files` is all-Passed, and the artefact
 gate is still silent on the sdist listing.
+
+## 10. Round 1: the allowlists change route, and the second rebase
+
+Review round 1 (`REVIEW-F.5.md`, verdict NOT MERGED) found two things and this round
+changes only those two plus the rebase.
+
+**Finding 1 — the README contradicted itself.** `02b`'s table row still said "not
+applied" after the state section was corrected; §5 records the rewrite.
+
+**Finding 2 — the delivery route.** `.gitleaks.toml` is in `OWNER_ONLY`
+(`scripts/guard/guard_paths.sh:51`), so the package rule applies: a protected file
+changes **only as a patch**, and a branch that carries them proposes. The content was
+audited clean twice (WP-F.5 built the allowlists one verified shape at a time; the
+reviewer repeated the audit and found nothing in `src/` or the recorded captures, and
+the `b3796a2…` commit entry inert) — so this was purely about the route, and the
+reviewer's option (b) was the one to take: revert the file, ship the allowlists as
+`docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch`.
+
+```
+$ git checkout main -- .gitleaks.toml
+$ git show main:.gitleaks.toml > /tmp/main.toml && cmp .gitleaks.toml /tmp/main.toml
+cmp: IDENTICAL to main:.gitleaks.toml (exit 0)
+```
+
+`12b` is `-U1`, hook-clean (its one blank line is a delete-and-re-add pair, the same
+trick §4 explains) and the applied result is byte-for-byte the audited config, checked
+by `git apply` in a throw-away directory followed by a `cmp` and a clean
+`git apply -R --check`. It applies alone on detached `main` @ `9a9955c`, before `12`
+and after it, and in the numbered sequence `11 12 12b 13 14` (4 files, +233 / −13).
+Sixteen `.patch` files now sit in that directory, and the README's opening line,
+table, state section and apply/verify sections say so.
+
+**The test follows the route.** `tests/test_gitleaks_allowlist.py` no longer reads the
+tree's config as if it were the effective one. `patch_state()` asks `git apply
+--check` (then `-R --check`) against a copy in a temp directory and returns `pending`
+or `applied`; anything else — a config edited in place on a branch — is a failure, not
+a skip. `effective_config_text()` returns the tree's own file when applied, and the
+tree's file with `12b` replayed in a throw-away directory when pending. The real tree
+is never written; `git apply` needs no repository, so no temp `.git` either. It passes
+in both worlds (9 passed each), which is what lets the branch carry the pin without
+carrying the protected file. Non-vacuity, each measured:
+
+| defect reintroduced | fails |
+|---|---|
+| one `[[allowlists]]` entry deleted from the shipped patch | `test_synthetic_nfc_values_stay_allowlisted` |
+| a fixture line the config no longer covers (new NFC shape) | same test, and its `checked >= 4` floor |
+| the `FAKE_*` line regex widened to `.*` | `test_a_digit_shaped_nfc_code_is_not_allowlisted` **and** `test_an_unmarked_key_is_not_allowlisted` |
+| `.gitleaks.toml` edited in place (neither `main`'s bytes nor `12b`'s output) | `test_the_allowlist_arrives_as_the_owner_patch` |
+| `unreachable from main` removed from the `commits` description | `test_every_allowlisted_path_and_commit_still_exists` |
+
+That last row is a deliberate small deviation, flagged for review: the reviewer's
+finding 3 is right that the `b3796a2…` entry is inert for CI, and the honest way to
+keep it is to say where that commit lives. So `12b` extends **one description string**
+beyond the audited text (no regex, path or shape changes) and the test requires the
+clause whenever the commit is not on the trunk — a CI checkout, which has fewer refs
+than the owner's machine, would otherwise read a config that looks load-bearing and
+is not. Findings 4 and 6–9 are untouched; they are follow-ups, not round-1 work.
+
+**The measured consequence of the route, stated plainly** (finding 7's ref-set
+caveat included, gitleaks 8.28.0, `main`'s config). History / work tree:
+
+| checkout | history | work tree |
+|---|---|---|
+| `main` @ `9a9955c`, single branch (407 commits / 6.68 MB) | 14 | 14 (6.26 MB) |
+| `wp/F.5`, branch tip, single branch (416 / 6.80 MB) | 15 | 15 (6.37 MB) |
+| the owner's repository, 56 refs (453 / 7.49 MB) | 17 | 15 |
+| any of the three, after `12b` | **0** | **0** |
+
+The three findings beyond `main`'s 14 are one in `tests/contract/test_contract.py`,
+which a `main` checkout never reads because it only exists in another branch's
+history, and two in `tests/test_gitleaks_allowlist.py` naming a `FAKE_AES_KEY`
+constant — the pin for these allowlists trips the generic key rule on purpose, and
+`12b` covers it by name rather than by directory. So the local history scan is no
+longer clean on this branch, deliberately, and the README's verify section carries
+these numbers with their ref set instead of a bare "clean".
+
+**Second rebase.** `main` moved twice more while round 1 ran (`aeeb121`, WP-F.8
+merged including `3706fa8`'s git isolation; then `9a9955c`). The branch is rebased
+onto `9a9955c`. The two files the reviewer named conflicted, resolved as recommended:
+F.8's `-c core.hooksPath=/dev/null` on throw-away commits is kept (an env scrub does
+not cover clone-local hooks), the branch's `_GIT_CONTEXT` / `_scrub_git_context` /
+`_git_env` are deleted in favour of `git_env.isolated_env()` + `git_identity()`, whose
+scrub is a superset of F.8's, and `similarity.py`'s own scrub stays because that
+script runs under prek outside pytest and cannot import from `tests/`.
+`tests/provenance` is 129 passed plain **and** under `GIT_DIR=.`.
+
+The owner's one-time action is unchanged from §3: publish the fork holding `d266d8e`,
+or name a public `AILOXONE_REFERENCE_COMMIT`.
