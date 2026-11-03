@@ -191,6 +191,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one means either a reauth loop or a dead token that is never replaced.
 - **Result:** open
 
+- **Dated note (2026-11-03, WP-G.11):** 477 stays **another client's
+  vocabulary**: no Loxone document names it - only lxcommunicator's code
+  handles it, which is exactly what this entry doubts. auth.md 4.7 keeps
+  the member marked unverified and routes it to the same dead-token
+  branch as the used-up 401 (rows `token-check.477`,
+  `refreshing.477` + their vectors), and this entry stays the single
+  place to extend or retire that set.
+
 ### LC-A.4-1. Refresh schedule and permission 4 on the house — owned by A.4
 
 - **Helper:** the refresh point (`min(0.9 × remaining, 1 day)`, evaluated on
@@ -516,6 +524,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   record instead of raising.
 - **Result:** open
 
+- **Dated note (2026-11-03, WP-G.11):** the daytimer vectors now pin the
+  v16 read this entry doubts - a 28-byte record header (uuid 16 +
+  float64 default + int32 count) followed by 24-byte entries, with
+  count 0 a LEGAL empty table (`vectors/tables.json`
+  `daytimer-zero-count`, assembled with `struct.pack('<d',0.5) +
+  struct.pack('<i',0)` after the raw 16 uuid bytes and re-read twice).
+  If firmware 17 sends another layout, those vectors and the decoder
+  move together - this entry decides.
+
 ### LC-A.3-3. Which epoch does the weather forecast entry's timestamp use? — owned by A.3
 
 - **Helper:** `weather_entry_time()` in `src/aioloxone/protocol/tables.py`
@@ -539,6 +556,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** the transport (A.6/A.14) exposes forecast times to
   the integration; the wrong epoch shows forecasts dated 1981 or 2065.
 - **Result:** open
+
+- **Dated note (2026-11-03, WP-G.11):** the timebase vectors now pin the
+  per-entry raw pass-through (`weather-entry-time-*`) and the 2009-base
+  ceilings - signed int32 tops out at 2077-01-19T03:14:07Z (2^31 - 1
+  s; earlier prose in this family conflated 10^9 with 2^30 and said
+  "about 2076" - corrected in protocol.md 9.1, T-61), `lastUpdate`'s
+  uint32 at 2145-02-07T06:28:15Z. `weather_entry_time()` stays the one
+  belief switch-point this entry settles.
 
 ### LC-A.10-1. Gate stop, gate positions and the lamelle jitter delta — owned by A.10 (blocks B.8 on hardware)
 
@@ -1613,6 +1638,13 @@ after a password change, duplicate-entry abort) and will live in
   devices forever.
 - **Result:** open (needs volunteers; the owner's house is Gen 1, fw 17)
 
+- **Dated note (2026-11-03, WP-G.11):** the **7.0-floor framing of this
+  entry is withdrawn** - the supported floor is 10.2 and auth.md 4.9 is
+  now tagged [P on D v16 p. 4, 29]: the floor is the library's decision
+  built on documented JWT facts, no library path below 10.2 exists
+  (T-22). The version-shapes half of the entry (reply shapes, the
+  firmware-11-15-reports-8 claim) stays open and keeps this id.
+
 ### LC-R.2b-2. Structure-file key spellings in the wild — read-only survey, any project per generation
 
 - **Helper:** the spelling-tolerance read in the rebuilt parser
@@ -1831,6 +1863,17 @@ after a password change, duplicate-entry abort) and will live in
   layer explains why.
 - **Result:** open
 
+- **Dated note (2026-11-03, WP-G.11, owner q.2 / T-59):** the owner
+  re-confirmed **`nul_terminated=False`**, and this entry's "Observe
+  first" framing gets one correction: the *cost* of the default no
+  longer hangs on this check alone. auth.md 7.2's owner note makes the
+  dependency explicit - a firmware that rejected an aligned plaintext
+  would answer `401` on a token command, the machine retries ONCE with
+  a fresh key and the token is KEPT (auth.md 4.4a, 4.7), so the default
+  can cost a round trip but never a token or a password re-entry. What
+  remains genuinely open here is only which padding shapes firmware 17
+  accepts and sends.
+
 ### LC-R.2d-2. How long does a booting Miniserver actually answer 401? — owned by R.2d (bench device wanted)
 
 - **Helper:** `should_escalate_auth_failure(consecutive, first_failure,
@@ -1913,6 +1956,15 @@ after a password change, duplicate-entry abort) and will live in
   than a shape mismatch.
 - **Result:** open
 
+- **Dated note (2026-11-03, WP-G.11):** the shared vocabulary for reply
+  shapes is now the seven-name dialect matrix of protocol.md 6.5a: this
+  check's two candidate outcomes are **`upper_code_object`** (the
+  document/[X]-backed success shape) and **`bare_json_string`** (the [I]
+  variant) - `vectors/ll.json` (`bare-json-string-token-reply`) and
+  `vectors/auth-machine.json` (`am-token-check.200-auth-envelope`,
+  `am-token-check.200-auth-bare-string`) use exactly these names, and
+  the observation written back here should use them too.
+
 ### LC-F.7-1. How long is a one-time key usable for a token command? — owned by F.7 (auth lane consumes it)
 
 - **Helper:** `TOKEN_KEY_MAX_AGE` — the single constant behind the
@@ -1948,6 +2000,21 @@ after a password change, duplicate-entry abort) and will live in
   login works" and "every long-running install drops a valid token and
   demands the password again" — the exact defect the review found (S-14).
 - **Result:** open
+
+- **Dated note (2026-11-03, WP-G.11, T-28):** the [X] this entry was
+  built on is **dead code**: lxcommunicator's `_handleUnauthorized`
+  (with `HASH_VALID_TIME` = 5 s - 500 ms) is a static handler with **no
+  caller**, and its live token path marks the token invalid on ANY 401
+  (both re-read for behaviour). The age gate is therefore retired along
+  with `TOKEN_KEY_MAX_AGE`, and auth.md 4.4a states a pure [P] policy:
+  the FIRST 401 to a token command - whatever the key's age - retries
+  once with a fresh key; the SECOND 401 drops the token. This entry
+  becomes the observation anchor for that policy: Pass = the retried
+  command with the fresh key is accepted (the policy pays); Fail =
+  firmware 17 answers 401 twice as a rule - then the retry is latency
+  only and flips back to drop-on-first-401. A measured key lifetime, if
+  one ever shows up, is the only thing that could justify re-introducing
+  a documented age gate.
 
 ### LC-F.7-2. Does an encrypted command's reply echo the inner command or only `enc`? — owned by F.7 (transport consumes it)
 
@@ -2170,6 +2237,17 @@ after a password change, duplicate-entry abort) and will live in
   file to anyone) is a privacy fact the owner must know.
 - **Result:** open
 
+- **Dated note (2026-11-03, WP-G.11, T-24):** the Fail branch of this
+  entry is widened: a file request is answered **over text** when the
+  body arrives as text under identifier 0 **or** identifier 1 - the
+  id-1 file reading is [I] now (the v16 wording reads as the header TYPE
+  separating the two, and the [X] client accepts both), and protocol.md
+  3.5 rules that while a file request is outstanding a text body under
+  id 0 or 1 completes it. Fail therefore also fires if the structure
+  download completes under either text spelling; the framing vectors
+  `stream-header-1-text-file` and `stream-estimated-id-1-text-file-mismatch`
+  pin the two header-flag shapes to look for.
+
 ### LC-F.12-4. Does a Loxone Config deploy push anything on a live socket? — owner, read-only (any project, Config needed)
 
 - **Helper:** `structure_change_push_seen` — the one flag in the
@@ -2385,6 +2463,36 @@ after a password change, duplicate-entry abort) and will live in
   id in `activeMoods` currently answers "on" (the integration review's
   E-42). The rule here is cheap; the user-visible defect it prevents is
   not.
+- **Result:** open
+
+### LC-G.11-1. Are token `validUntil` seconds since 2009 **UTC** or since 2009 **local**? — owned by G.11 (auth lane consumes it)
+
+- **Helper:** `loxone_time_from_2009_epoch` / `EPOCH_2009_UTC` in
+  `src/aioloxone/protocol/timebase.py` — the single switch-point; the
+  refresh schedule and every expiry surface read through it.
+- **The doubt:** v16 p. 30 writes `validUntil` as "seconds since
+  1.1.2009" **without** naming a timezone, while the weather section
+  (p. 22) explicitly says "Seconds since 2009, UTC". protocol.md §9
+  separates the two table rows and marks the token field's UTC reading
+  **[I]** (WP-G.11 T-60). A local-seconds reading would shift every
+  computed expiry by the timezone/DST offset.
+- **Observe first (read-only):** nothing beyond ordinary traffic — the
+  number arrives in the `getjwt` reply the library already parses.
+- **Test (owner runs it):** acquire a fresh permission-4 token shortly
+  after a DST boundary or late in the local day; record `validUntil`
+  only (the integer — never the token), convert with the UTC reading,
+  and compare the resulting instant against wall-clock UTC plus the
+  documented weeks-long lifetime.
+- **Pass:** the UTC reading lands within minutes of wall-clock UTC +
+  the permission-4 lifetime.
+- **Fail:** the value is offset by a whole-hour timezone step (or jumps
+  by an hour across a DST boundary) — the token base is
+  Miniserver-local; flip the named helper and the `from-2009-*` /
+  `to-2009-*` vector families follow the helper, not the other way.
+- **Why it matters:** every refresh point, and every "token expires
+  on" surface, is computed from this reading; an hour of error refreshes
+  either early (harmless) or *after* expiry (a reauth that looks exactly
+  like a dead token, and after T-28 hides behind one retry).
 - **Result:** open
 
 ## Settled
