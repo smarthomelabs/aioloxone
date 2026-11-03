@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Parse contract, section models and control typing per docs/spec/structure.md sections 1, 3 and 4 (tolerant parse, spelling tolerance SR-1.9, generation and temperature-unit codes SR-3.1/3.2, control defaults SR-4.1, sub-control shapes SR-4.5). All documents are synthetic: invented 35-character Loxone-shaped ids [O capture shape], invented names, no real project data. Given forms: {\"document\": <parsed JSON object>} or {\"text\": \"<raw JSON text>\"}; expect asserts only the listed projection keys: last_modified, ms_info (listed fields), controls (per-file-key objects with the listed fields, or listed keys only), all_control_keys (sorted keys of the parents-plus-sub-controls index), operating_modes, error (an unsupported-document failure). Generation labels are the documented names [D Structure File v17 p.10].",
+  "note": "Parse contract, section models and control typing per docs/spec/structure.md sections 1, 3 and 4 (tolerant parse, spelling tolerance SR-1.9, generation and temperature-unit codes SR-3.1/3.2, control defaults SR-4.1, sub-control shapes SR-4.5). All documents are synthetic: invented 35-character Loxone-shaped ids [O capture shape], invented names, no real project data. Given forms: {\"document\": <parsed JSON object>} or {\"text\": \"<raw JSON text>\"} (raw text also carries the BOM and duplicate-key cases SP-30/SP-32 per SR-1.11/SR-1.12; SP-31 pins the two-parents rule of SR-4.5); expect asserts only the listed projection keys: last_modified, ms_info (listed fields), controls (per-file-key objects with the listed fields, or listed keys only), all_control_keys (sorted keys of the parents-plus-sub-controls index), operating_modes, error (an unsupported-document failure). Generation labels are the documented names [D Structure File v17 p.10].",
   "cases": [
     {
       "id": "SP-01-lowercase-marker",
@@ -203,6 +203,38 @@
       "expect": {"controls": {
         "11111111-2222-3333-4444555555555555": {"secured": true, "lockable": true},
         "22222222-3333-4444-5555666666666666": {"secured": false, "lockable": false}}}
+    },
+    {
+      "id": "SP-30-leading-bom-stripped",
+      "source": "structure.md SR-1.11 [policy: a leading UTF-8 BOM is stripped before decoding, so a BOM-prefixed file parses instead of hitting the fatal branch; WP-F.9 S-46]",
+      "given": {"text": "\uFEFF{\"lastModified\": \"2026-01-02T03:04:05\", \"controls\": {}}"},
+      "expect": {"last_modified": "2026-01-02T03:04:05"}
+    },
+    {
+      "id": "SP-32-duplicate-key-last-wins",
+      "source": "structure.md SR-1.12 [policy: duplicate JSON keys resolve last-occurrence-wins — the reading Python json, JavaScript JSON.parse and Go encoding/json already share; WP-F.9 S-46]",
+      "given": {"text": "{\"controls\": {\"11111111-2222-3333-4444555555555555\": {\"name\": \"First\", \"type\": \"Switch\", \"name\": \"Second\"}}}"},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Second", "type": "Switch"}}}
+    },
+    {
+      "id": "SP-31-two-parents-same-suffix",
+      "source": "structure.md SR-4.5 [policy: a nested sub-control is identified by the full derived file key <parent>/<key>, so the same suffix under two parents yields two entries, each listed under its own parent; WP-F.9 S-46]",
+      "given": {"document": {"controls": {
+        "aaaaaaaa-1111-2222-3333444444444444": {"name": "Parent A", "type": "PresenceDetector", "subControls": {"aaaaaaaa-1111-2222-3333444444444444/AI1": {"name": "Sub A", "type": "InfoOnlyAnalog"}}},
+        "bbbbbbbb-1111-2222-3333444444444444": {"name": "Parent B", "type": "PresenceDetector", "subControls": {"bbbbbbbb-1111-2222-3333444444444444/AI1": {"name": "Sub B", "type": "InfoOnlyAnalog"}}}
+      }}},
+      "expect": {
+        "all_control_keys": [
+          "aaaaaaaa-1111-2222-3333444444444444",
+          "aaaaaaaa-1111-2222-3333444444444444/AI1",
+          "bbbbbbbb-1111-2222-3333444444444444",
+          "bbbbbbbb-1111-2222-3333444444444444/AI1"
+        ],
+        "controls": {
+          "aaaaaaaa-1111-2222-3333444444444444": {"sub_controls": [{"uuid": "aaaaaaaa-1111-2222-3333444444444444/AI1", "parent": "aaaaaaaa-1111-2222-3333444444444444"}]},
+          "bbbbbbbb-1111-2222-3333444444444444": {"sub_controls": [{"uuid": "bbbbbbbb-1111-2222-3333444444444444/AI1", "parent": "bbbbbbbb-1111-2222-3333444444444444"}]}
+        }
+      }
     }
   ]
 }
