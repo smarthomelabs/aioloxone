@@ -122,7 +122,7 @@
     },
     {
       "id": "ctl-en-009",
-      "source": "[D §PVProductionForecast 4823-4850] getForecasts answers an OBJECT keyed today/tomorrow/after, each a list of hourly {t, v} — t Unix seconds, v kWh; a bare array is not the documented shape and decodes to no forecast",
+      "source": "[D §PVProductionForecast 4823-4850] getForecasts answers an OBJECT keyed today/tomorrow/after, each a list of hourly {t, v} — t Unix seconds, v kWh; the document's prose says “JSON array” one line above its own object example (contradiction noted, energy.md) — the example rules, so a bare array decodes to no forecast",
       "given": {
         "type": "PVProductionForecast",
         "op": "parse_pv_forecasts",

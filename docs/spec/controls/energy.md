@@ -171,7 +171,12 @@ absence: v17 §PVProductionForecast 4778-4850, v16 §table of contents].
 `getForecasts` (a read command) answers a JSON **object**, not a bare
 array — `{"today": [{"t": …, "v": …}, …], "tomorrow": […], "after":
 […]}` with 24 hourly entries per day, **`t` Unix seconds, `v` kWh** [D
-§PV 4823-4850, the document's own reply example]. A reply that is not
+§PV 4823-4850, the document's own reply example]. The document
+contradicts itself here: the prose introducing the reply says "Current
+predictions as JSON **array**" (§PV 4825) while the example printed
+directly beneath it is that day-keyed **object**; the example is the
+stricter, parseable statement, so this spec follows the example [D +
+noted defect]. A reply that is not
 that shape decodes to *no forecast* — no information, never a partial
 guess; unknown day keys are ignored, a known day key with a non-list
 value degrades to that day's empty list [S; `ctl-en-009`].
