@@ -209,6 +209,73 @@
       }
     },
     {
+      "id": "ctl-sh-016",
+      "source": "[D §Jalousie 3694-3701 + S] the six documented animations map to a class and everything the table does not name is *no class* — a numeric string is the number (README rule 4), a non-integral number, a bool, junk and a missing key are not",
+      "given": {
+        "type": "Jalousie",
+        "op": "cover_kind",
+        "animations": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          "4",
+          4.0,
+          4.5,
+          true,
+          null
+        ]
+      },
+      "expect": {
+        "kinds": [
+          "blind",
+          "shutter",
+          "curtain",
+          null,
+          "curtain",
+          "curtain",
+          null,
+          null,
+          "curtain",
+          "curtain",
+          null,
+          null,
+          null
+        ]
+      },
+      "current": "the merged table additionally answers awning for 6 and shutter for 3 — see ctl-sh-017 and ctl-sh-018"
+    },
+    {
+      "id": "ctl-sh-017",
+      "source": "[D absence v16 §Jalousie 3649-3656 + v17 §Jalousie 3694-3701 + S] animation 6 has no page reference in either export and no word awning anywhere, so it is unsupported: no device class, never a guess (E-70)",
+      "given": {
+        "type": "Jalousie",
+        "op": "cover_kind",
+        "animation": 6
+      },
+      "expect": {
+        "kind": null
+      },
+      "current": "the merged table maps 6 → awning, copied from another client's table [X] — the mapping this spec retires"
+    },
+    {
+      "id": "ctl-sh-018",
+      "source": "[D §Jalousie 3699] 3 is printed as \"Not supported\", so it yields no class either",
+      "given": {
+        "type": "Jalousie",
+        "op": "cover_kind",
+        "animation": 3
+      },
+      "expect": {
+        "kind": null
+      },
+      "current": "the merged table maps 3 → shutter, that same client's reading [X]"
+    },
+    {
       "id": "ctl-se-001",
       "source": "[D §Alarm 1118-1123 + O LC-F.10-1 settled] arm home is delayedon/0",
       "given": {
