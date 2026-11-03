@@ -15,9 +15,9 @@ Registered type name: `LightControllerV2` [D].
 
 | Role | Wire key | Decoding | Source |
 |---|---|---|---|
-| active moods | `activeMoods` | JSON array of mood ids → tuple of ints; unparseable → no information | [D §LCV2 4089-4091] |
-| mood list | `moodList` | JSON array of objects `name`, `shortName` (12.4.2.24+), `id`, `t5`, `static`, `used` (bitmask 0/1/2/4/8) → tuple of mood records, array order is the list order | [D §LCV2 4092-4121] |
-| favourite / additional moods | `favoriteMoods`, `additionalMoods` | JSON id arrays → tuples | [D §LCV2 4122-4127] |
+| active moods | `activeMoods` | JSON array of mood ids → tuple of mood-id **texts** in array order (`lcv2_mood_id` per element, §Mood ids are text tokens); one element that will not normalise drops the whole read as no information — never one silently-dropped id, never an id that is not a token [S]; unparseable JSON → no information | [D §LCV2 4088-4089 + §Mood ids] |
+| mood list | `moodList` | JSON array of objects `name`, `shortName` (12.4.2.24+), `id` (mood-id text, §Mood ids are text tokens), `t5`, `static`, `used` (bitmask 0/1/2/4/8) → tuple of mood records, array order is the list order [D §LCV2 4090-4124]; an entry needs a normalisable `id` **and** a string `name`, otherwise it is skipped [S] | [D §LCV2 4090-4124] |
+| favourite / additional moods | `favoriteMoods`, `additionalMoods` | JSON id arrays → tuples of mood-id texts, order preserved (the document prints both as `ID…` token lists) | [D §LCV2 4125-4129 + §Mood ids] |
 | circuit names | `circuitNames` | key-value JSON (11.3.1.26+) | [D §LCV2 4128-4132] |
 | daylight config | `daylightConfig` | JSON object `from`/`until` minutes since midnight, `mode` 0 sunrise-sunset / 1 custom, `type` per-circuit 4 direct / 5 indirect (13.0+) | [D §LCV2 4133-4145] |
 | presence | `presence` | integer bitmask: bit0 allowed by DisP input, bit1 allowed by App setting, bit2 presence used on the control. Presence is allowed **iff both bit0 and bit1 are set** (`ctl-lt-030`) | [D §LCV2 4146-4152] |
@@ -31,19 +31,96 @@ Dimmer, `color` for ColorPickerV2, `active` for Switch) [D + S]; a Switch
 circuit reads as brightness 0 % or 100 %, and Dimmer / ColorPickerV2
 circuits pass their value through [S].
 
+### Mood ids are text tokens
+
+The document spells a mood id as a **token**: the `moodList` entry's `id`
+is "An ID that uniquely identifies this mood (e.g. inside `activeMoods`)
+(e.g. **ID1, ID2,..**)" [D §LCV2 4104-4106], `activeMoods` is "a list of
+mood ids that are currently active (JSON-Array)" [D §LCV2 4088-4089], and
+the two order lists are printed as `favoriteMoods [ID1,ID12,ID4,ID5]` and
+`additionalMoods [ID2,ID3,ID6,ID7,ID8,ID9,ID10,ID11,ID13]` [D §LCV2
+4125-4129]. Where the document means a number it writes one: "The moodID
+**0** is always 'off'" [D §LCV2 4161] and "moodIds **< 8** are linked to
+the appropriate T5 Input" [D §LCV2 4198-4201]. And the id space is not
+even stable: `setmoodid/{currentID}/{newID}` renumbers an existing mood,
+exchanging ids when the target is taken [D §LCV2 4208-4210]. No statement
+in the document says ids are integers [D absence], and the same export
+uses `ID`-style object ids for the circuits of this very block
+(`setcircuitnames` example `{"AI1": "Name circuit 1", …}`) [D §LCV2
+4216-4219]. So the id space mixes a device-chosen token with small
+numbers, and a mood id is an opaque **text token**:
+
+* `lcv2_mood_id(value) → str | None` is the one normaliser — a **type
+  change** from the merged `int | None`, and the fix for the integration
+  review's E-42. A string passes through (surrounding whitespace trimmed,
+  case **kept**); an integer or an integral float becomes its shortest
+  decimal text (`7` and `7.0` → `"7"`, `0` → `"0"`), because the
+  document's own off id is written as a number; a boolean, a container,
+  the empty or blank string, `None` or anything else is **no information**
+  [S — README §Value reading rules 1, 2 and 4: a number is not a bool, a
+  numeric string is the number, unreadable is never guessed]. `"007"`
+  stays `"007"`: nothing coerces through `int`, so a token cannot change
+  identity on the way through the library.
+* Every comparison — the off set, the all-on id, mood-list membership, the
+  enumeration check of README §Arguments out of range — happens on that
+  normalised text, exactly, with no case folding and no int coercion
+  anywhere [S]. So `OFF_MOOD_IDS` is a `frozenset[str]` holding `"0"` (the
+  documented off id [D §LCV2 4161]) and `"778"`, `ALL_ON_MOOD_ID` is
+  `"777"`, `Mood.id` is `str`, `parse_mood_list` keeps an entry whose `id`
+  is `ID1`, and `lcv2_mood_is_off` consults the table, never arithmetic
+  [I for `"778"`/`"777"` — LC-A.9-1; both appear in real project lists and
+  in no document]. An int-only decode does the opposite: it turns `ID1`
+  into nothing, drops every mood of such a project from `parse_mood_list`,
+  and leaves `lcv2_mood_is_off` answering *not off* for a value it failed
+  to read — an unparseable token then reads as **on**.
+* The command builders take the token back **verbatim**: `command_change_mood`
+  and `command_learn` accept `int | str` (the int spelling stays accepted,
+  so existing callers keep working) and emit `changeTo/ID12`,
+  `learn/ID3/Cozy` unchanged (README §Command construction — a builder
+  returns the final segment). A token containing `/` cannot come from the
+  device's own mood list; if one ever appears the builder refuses with
+  `argument_out_of_range` rather than inventing an escaping rule for a
+  value no document shows [S].
+* `learn`'s "moodIds < 8 are linked to the appropriate T5 Input" [D §LCV2
+  4198-4201] is a fact **about the device**. It is evaluated numerically
+  only when the whole token is digits; it is not a client-side refusal and
+  no builder consults it [S].
+* Because `setmoodid` renumbers moods and `learn` / `delete` / the
+  move-commands edit the lists [D §LCV2 4166-4215], a mood id is **not** a
+  durable identity: a consumer's cached id → name map goes stale on a
+  config change, and the structure-changed re-fetch (`transport.md` §7.7)
+  is the refresh — never re-derive an id from a position in the list.
+* Whether a firmware 17 controller quotes the tokens in its JSON text
+  states (`["ID1","ID12"]`) or emits bare numbers has never been recorded
+  here: **LC-F.12-3** [I — `lcv2_mood_id` accepts both, so that check only
+  settles which shape the vectors pin; it cannot break the rule].
+* Vectors: `ctl-lt-032…037`.
+
+The read path therefore changes type (`lcv2_mood_id`, `Mood.id`,
+`OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`) while the command path only widens
+(`int | str`): the interface snapshot regenerates and the CHANGELOG entry
+of the implementing lane says so plainly. `docs/contract.md` names no mood
+API, so this is not a contract-gate item [D absence]; it is recorded as a
+public-API change in `docs/rework/reports/WP-F.12.md`.
+
+
+
 ### On-state — the decision order
 
-* Mood id **0 is "off"** [D §LCV2 Commands 4155: "The moodID 0 is always
-  'off'"]. The id **778** belongs to the off set next to 0, and **777**
-  is the "all on" mood: both ids appear in real project mood lists but
-  in no document [I — LC-A.9-1; helper `mood ids → off/all-on` is one
-  table].
+* Mood id **"0"** (a text, §Mood ids are text tokens) is "off" [D §LCV2
+  4159-4161: "The moodID 0 is always 'off'"]. `"778"` belongs to the off
+  set next to `"0"`, and `"777"` is the "all on" mood: both ids appear in
+  real project mood lists but in no document [I — LC-A.9-1; the tables are
+  `OFF_MOOD_IDS` and `ALL_ON_MOOD_ID`, and they hold texts].
 * The on-state is decided in exactly this order (vectors `ctl-lt-004…
   007`, `ctl-lt-021`), first deciding step wins:
 
   1. **Mood axis** — `activeMoods` supplies a mood id *outside* the off
      set → **on**; a supplied non-empty array holding only off-set ids
-     (0, 778) → **off** [D §LCV2 Commands 4155 + I off-set LC-A.9-1].
+     (`"0"`, `"778"`) → **off**; an array holding a token that will not
+     normalise is *no mood information* and falls through — it is never
+     read as "on" (§Mood ids are text tokens) [D §LCV2 4159-4161 + I
+     off-set LC-A.9-1 + S].
      The **empty array `[]` is *no mood information*, not "all moods
      off"**: the controller reports `[]` after the last mood has
      ended, and circuits can be driven without any mood being active,
@@ -57,21 +134,21 @@ circuits pass their value through [S].
 
 * A plain turn-on (no brightness, no colour requested): the document lists
   no `on` command for this type — moods are its only on/off vocabulary
-  [D absence, §LCV2 Commands]. Intended order: play mood **777** when the
+  [D absence, §LCV2 Commands]. Intended order: play mood `"777"` when the
   mood list holds it, else the first non-off mood of the list, else
   `plus` ("Changes to the next mood") [I order — LC-A.9-1; the `plus`
-  fallback itself is [D]; vectors `ctl-lt-022…024`]. A mood id of 99 is
+  fallback itself is [D]; vectors `ctl-lt-022…024`]. A mood id of `99` is
   documented nowhere and must not be sent.
 
 ### Commands
 
 | Action segment | Arguments | Source |
 |---|---|---|
-| `changeTo/{moodId}` | mood id; deactivates the others | [D §LCV2 4153-4156] |
-| `changeTo/0` | the off command (mood 0) | [D §LCV2 4155] |
-| `plus` / `minus` | next / previous mood | [D §LCV2 4196-4200] |
-| `learn/{moodId}/{moodName}` | learn current outputs; ids < 8 bind to the T5 input; also renames | [D §LCV2 4183-4187] |
-| `presence/on` / `presence/off` | enable/disable presence | [D §LCV2 4229-4231] |
+| `changeTo/{moodId}` | mood id (§Mood ids are text tokens); deactivates the others | [D §LCV2 4159-4160] |
+| `changeTo/0` | the off command (mood id `"0"`) | [D §LCV2 4161] |
+| `plus` / `minus` | next / previous mood | [D §LCV2 4204-4207] |
+| `learn/{moodId}/{moodName}` | learn current outputs; ids < 8 bind to the T5 input; also renames | [D §LCV2 4198-4201] |
+| `presence/on` / `presence/off` | enable/disable presence | [D §LCV2 4227-4228] |
 
 The type's remaining documented mood-editing commands
 (`addMood`, `removeMood`, `move*`, `delete`, `setmood*`,
@@ -243,22 +320,29 @@ modelled scope, WP-R §5.6) [D §Central Objects 1748-1782].
   (request → last known → 100 %) consults "was it provided", not truthiness
   (Dimmer `{pos}` builder, ColorPickerV2 planners, `setBrightness`).
 * **§5.1 truthiness sweep — lighting:** `position` 0.0 (Dimmer — a real
-  "off", never "last position"); mood ids 0 and 778 (falsy/near-zero ids
-  that *are* meaningful); `activeMoods` `[]` vs missing (both are *no
+  "off", never "last position"); mood ids `"0"` and `"778"` (a token that
+  *is* meaningful is not "empty", and `"0"` is a text, not falsiness —
+  §Mood ids are text tokens); `activeMoods` `[]` vs missing (both are *no
   mood information*: the order falls through to circuits, master,
   unknown; neither asserts "all moods off"); `sequenceColorIdx` -1 and 0 (-1 is a sentinel,
   0 is a valid index); brightness 0 on `hsv`/`temp` states; Switch-circuit
   `active` 0; `masterValue` present-but-null treated as absent [O
-  LC-A.9-1]; `moodId` arriving as the string `"7"` decodes as 7 (README
-  rule 4).
-* **§5.3 pins:** the mood tables (off ids {0,778}, all-on 777), circuit
-  level-state map, and kelvin-key fallback order are capability tables —
-  generate or pin them by test so this file and code cannot drift. The
+  LC-A.9-1]; a mood id arriving as `7`, `7.0` or `"7"` is the *same* token
+  `"7"` (§Mood ids are text tokens — README rule 4 normalises the number,
+  it never turns a token into a number).
+* **§5.3 pins:** the mood tables (off ids `{"0", "778"}`, all-on `"777"`),
+  circuit level-state map, and kelvin-key fallback order are capability
+  tables — generate or pin them by test so this file and code cannot
+  drift, and the pin says *texts*. The
   fiction check "`activeScene` is not a ColorPickerV2 state" stays
   regression-tested.
 * **Frozen public names:** class `LightControllerV2` / `Dimmer` /
   `EIBDimmer` / `ColorPickerV2` / `LightsceneRGB` /
-  `CentralLightController` and their shipped command-builder names
+  `CentralLightController`, the shipped mood read path
+  (`lcv2_mood_id`, `lcv2_mood_is_off`, `lcv2_is_on`,
+  `lcv2_plain_turn_on_command`, `Mood`, `parse_mood_list`,
+  `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID` — §Mood ids are text tokens changes
+  their id type to `str`) and their shipped command-builder names
   (`command_turn_on`, `command_turn_off`, `command_change_mood`,
   `command_plus`, `command_minus`, `command_learn`, `command_presence`,
   `command_on`, `command_off`, `command_set_position`, `command_hsv`,
