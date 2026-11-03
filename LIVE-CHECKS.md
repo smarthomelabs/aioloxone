@@ -1,11 +1,18 @@
 # Live checks
 
 A test can only prove the code does what we *believe* the Miniserver wants.
-The entries below are the places where that belief is an assumption, ported
-from the PyLoxone fork's `docs/review/LIVE-MINISERVER-CHECKS.md` (commit
-`d266d8e`). Ported entries keep their fork number (`F#<n>`); new entries are
+The entries below are the places where that belief is an assumption. The
+`F#<n>` entries were carried over from an earlier review list and keep their
+numbers, so a result recorded long ago stays traceable to the question it
+answers; that list's own text is not in this repository, so each entry here
+states its doubt and its recorded result in full. New entries are
 `LC-<WP>-<n>` (see `docs/rework/prompts/README.md` §4.5). Ids are never
-reused.
+reused. Every entry names the design helper and the specification section
+that owns the rule (`docs/spec/…`, or the work package that owns the surface
+when no spec section exists yet). An entry never quotes code, never gives a
+`file:line` position and never describes what an earlier implementation did
+— the firmware behaviour and its evidence tag are the content (WP-R §3: a
+recorded result is a fact; the code that once guessed it is not evidence).
 
 Agents draft entries and never run them. The owner (or a volunteer with the
 named hardware) runs a check and reports the raw, redacted result; it is
@@ -29,15 +36,16 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ## Open
 
-### F#8. Username percent-encoding: UTF-8 vs latin-1 (API-12) — owned by A.4
+### F#8. Username percent-encoding: UTF-8 vs latin-1 — owned by A.4
 
-- **Helper:** `percent_encode_credential` + `user_password_hash` in
-  `src/aioloxone/protocol/` (ported by A.4, 2026-11-01 — still open;
-  both helpers are the single places to flip the encoding). Legacy
-  reference: `legacy/pyloxone_api/connection.py:218`.
+- **Helper:** `percent_encode_credential` and the password-hash input
+  encoding — the two credential-escaping switch-points named in
+  `docs/spec/auth.md` §3.5 (each is the single place to flip the
+  encoding).
 - **The doubt:** [I] usernames are percent-encoded UTF-8 first. The
-  Miniserver may expect latin-1 percent-encoding. Related upstream #506,
-  where the HTTP side had the same class of bug.
+  Miniserver may expect latin-1 percent-encoding. The same class of bug
+  has been reported for an earlier client's plain-HTTP path [X]; that is
+  the reason to ask, not evidence about this one.
 - **Observe first (read-only):** log in and watch the auth exchange in the
   debug log; no write needed.
 - **Test (owner runs it):** authenticate with a username containing a
@@ -49,11 +57,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   up at all, or are told "wrong password" forever.
 - **Result:** open
 
-### F#9. Strict header-to-body frame sequencing (API-18) — owned by A.3
+### F#9. Strict header-to-body frame sequencing — owned by A.3
 
-- **Helper:** the framing reader (fork: `_do_start_listening` in
-  `legacy/pyloxone_api/connection.py`); port target `src/aioloxone/protocol/`
-  (A.3) + transport (A.6).
+- **Helper:** the framing decoder's header-then-body rule
+  (`docs/spec/protocol.md` §3; the estimated-header replacement is
+  §2.4–2.5), fed by the transport's frame pump
+  (`docs/spec/transport.md` §4.1).
 - **The doubt:** [I] framing does not guess from message length: it reads a
   header frame, then reads body frames until `payload_length`. This assumes
   the Miniserver always sends a header frame followed by body frames,
@@ -73,12 +82,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   (A.6) must feed it every received frame verbatim. The hours-long
   subscribed-session observation above still has to run once A.6 lands.
 
-### F#10. Library-level ping disabled (API-06) — owned by A.7
+### F#10. Library-level ping disabled — owned by A.7
 
-- **Helper:** the websocket options of the transport (fork:
-  `websocket_options` in `legacy/pyloxone_api/connection.py`,
-  `ping_interval=None`); port target `src/aioloxone/transport/` (A.6/A.7,
-  aiohttp `heartbeat=None`, `autoping=True`).
+- **Helper:** the websocket option pair that disables the library's own
+  ping, beside the Loxone keepalive cadence — `docs/spec/transport.md`
+  §6.2 (policy) and §6.3 (watchdog); the flip is one option, not a
+  redesign.
 - **The doubt:** [I] the client relies solely on Loxone's own 30 s keepalive
   as the liveness signal. If the server or an intermediary drops idle
   sockets, connections may die quietly.
@@ -91,13 +100,17 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   notices; the watchdog policy itself is what this check pins.
 - **Result:** open
 
-### F#11. Cloud DNS redirect keeps the scheme (API-11) — owned by A.6
+### F#11. Cloud DNS redirect keeps the scheme — owned by A.6
 
-- **Helper:** the bootstrap URL resolution in `src/aioloxone/transport/`
-  (A.6); fork behaviour inside `legacy/pyloxone_api/`.
+- **Helper:** `apply_redirect_target` — the single place the session adopts
+  the final URL's scheme/host/port after redirects
+  (`docs/spec/transport.md` §2.5; address parsing §2.1).
 - **The doubt:** [I] when using `https://dns.loxonecloud.com/<serial>`, the
-  redirect must keep the original scheme. The old bug was `wss://` being
-  used against a plain-HTTP endpoint.
+  redirect must keep the original scheme. The failure this entry guards is
+  dialling `wss://` against a plain-HTTP endpoint after the redirect; which
+  scheme each redirect form really hands back has never been recorded here
+  (Loxone's own client dials the cloud entry point over plain HTTP and
+  switches to `wss` only when the probe reports TLS [X]).
 - **Test (owner runs it):** only if you use the Loxone DNS service:
   configure it, confirm setup completes and the websocket connects.
 - **Pass:** connects with the scheme preserved.
@@ -106,16 +119,17 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** remote-connect users cannot set up at all.
 - **Result:** open
 
-### F#12. `killtoken` form for JWT tokens (API-17) — owned by A.4
+### F#12. `killtoken` form for JWT tokens — owned by A.4
 
-- **Helper:** `commands.killtoken` + `AuthMachine.request_kill` in
-  `src/aioloxone/protocol/auth.py` (ported by A.4, 2026-11-01 — still
-  open; we send the documented HMAC form, the fork sent the raw token at
-  `legacy/pyloxone_api/connection.py:951`). The transport call site on
-  entry removal arrives with A.7.
-- **The doubt:** [I] a token is killed on entry removal using the legacy
-  32-char form. Whether it also cancels SHA256 JSON-web tokens (JWT) is
-  unconfirmed — the Miniserver answers `Code 200` either way, which proves
+- **Helper:** the kill command builder — the one call site of
+  `jdev/sys/killtoken/{tokenHash}/{user}` with `tokenHash = HMAC(key, token)`
+  (`docs/spec/auth.md` §4.8; the hash is mandatory per [D v16 p. 32], and
+  §4.8's never-kill rule is the policy this command must never escape). The
+  transport call site on entry removal arrives with A.7.
+- **The doubt:** [I] a token is killed on entry removal using the documented
+  HMAC form. Whether it also cancels SHA256 JSON-web tokens (JWT) is
+  unconfirmed — an earlier client is recorded as sending the raw token here
+  instead [X], and the Miniserver answers `Code 200` either way, which proves
   nothing.
 - **Test (owner runs it):** remove the integration (or run the kill against
   a dedicated test token the owner created), then open the Miniserver's
@@ -126,13 +140,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one is a credential that keeps working.
 - **Result:** open
 
-### F#20. LoxLIVE broadcast discovery (WP-6.9, CORE-19) — owned by A.15
+### F#20. LoxLIVE broadcast discovery — owned by A.15
 
-- **Helper:** `parse_discovery_response` in
-  `legacy/pyloxone_api/discover.py` (the wire regex, unchanged from the
-  vendored original); port target `src/aioloxone/cli/` discovery (A.15).
+- **Helper:** the discovery-reply parser of the CLI's probe — the single
+  place a UDP 7070 reply line is turned into address and port (work package
+  A.15 owns the discovery surface; no `docs/spec/` section covers discovery,
+  so the reply format below is [X] until a capture lands here).
 - **The doubts:** [X] (1) whether a *current* Miniserver's UDP 7070 reply
-  still matches the vendored format `^LoxLIVE:<version> <ip>:<port> (Mac …)`,
+  still matches the long-known format `^LoxLIVE:<version> <ip>:<port> (Mac …)`,
   including the space after the port; (2) whether the broadcast reaches the
   Miniserver from typical Docker bridge / macvlan / VLAN deployments; (3)
   whether the port in the reply header is always the actual HTTP service
@@ -143,7 +158,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one Miniserver, then with two Miniservers (or a Wi-Fi isolation profile).
 - **Pass:** a real address and port are reported; on a broadcast-free LAN
   the probe comes back empty within ~2 s and remains best-effort.
-- **Fail/adjust:** reply format differs → fix `parse_discovery_response`
+- **Fail/adjust:** reply format differs → fix the reply parser
   (one place); UDP blocked → deployment property, probe stays silent;
   header port turns out to be the discovery port → stop taking the port
   from the reply.
@@ -178,9 +193,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.4-1. Refresh schedule and permission 4 on the house — owned by A.4
 
-- **Helper:** `refresh_delay` and `TOKEN_PERMISSION` in
-  `src/aioloxone/protocol/` (decides when the machine asks
-  `refreshjwt`; requests permission 4 per decision D7).
+- **Helper:** the refresh point (`min(0.9 × remaining, 1 day)`, evaluated on
+  an injected clock) and the fixed requested permission — `docs/spec/auth.md`
+  §4.6 (refresh policy) and §4.2 (permission 4, owner decision D7): the two
+  constants that decide when the machine asks `refreshjwt` and with what
+  permission.
 - **The doubt:** [X] the rule `min(0.9 · remaining, 1 day)` is
   lxcommunicator's shipped behaviour and permission 4 is the owner's
   decision, but neither has been observed from *our* command shapes on
@@ -197,50 +214,54 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   lifetimes are weeks, and every refresh ends in `TokenChanged` without
   a password login.
 - **Fail/adjust:** refreshes fire much earlier (server shortens the
-  validity) or permission 4 silently degrades to hours → retune
-  `refresh_delay`/`TOKEN_PERMISSION`, the two named knobs; nothing else
-  changes. If instead the Miniserver rejects *our* zero-padded
-  commands (401 when a command is sent, not at auth), the padding
-  assumption is wrong — fw 17's reply padding is observed only through
-  the fork's PKCS#7 `Padding.unpad` (`connection.py:763`) [X], never by
-  this library; the switch points are exactly `SessionKey.aes_encrypt`
-  (outgoing zero padding [D p. 26 + X]) and `strip_reply_padding`
-  (reply acceptance [R]).
+  validity) or permission 4 silently degrades to hours → retune the refresh
+  point and the requested permission (`docs/spec/auth.md` §4.6 and §4.2 —
+  the two named knobs; nothing else changes). If instead the Miniserver
+  rejects *our* zero-padded commands (401 when a command is sent, not at
+  auth), the padding assumption is wrong: the reply-side padding shape is
+  [X]-implied only (`docs/spec/auth.md` §7.3 "zeros out, tolerant back"),
+  never observed by this library; the switch points are exactly the
+  client cipher's zero padding (§7.1–7.3, [D p. 26 + X]) and the one
+  reply-padding function (§7.3, [R]).
 - **Why it matters:** the whole D7 promise (weeks-long token, one
   re-auth per install) rests on these two values; a wrong cadence means
   either reconnect storms or tokens that expire under load.
 - **Result:** open
 
-### LC-A.4-2. First connect after an HA restart: `checktoken` then `authwithtoken` — owned by A.4
+### LC-A.4-2. First connect after an HA restart: token reuse without the password — owned by A.4
 
-- **Helper:** `AuthMachine.start` → `_handle_getkey2` →
-  `_handle_checktoken` in `src/aioloxone/protocol/auth.py` [D p. 29/31,
+- **Helper:** the token-auth branch of the auth state machine — the
+  startup pass over a stored token (`docs/spec/auth.md` §1 sequence,
+  §4.4 re-use, §4.7 invalid-token policy, §4.10 state list) [D p. 29/31,
   R4 §5 M11 — check, do not blind-refresh].
 - **The doubt:** [I] we assume a restarted integration reuses the
-  persisted token via `checktoken` + `authwithtoken` instead of logging
-  in with the password again. The fork never sent `checktoken` at all
-  (it blind-refreshed), so this exact sequence is unobserved from a
-  client of our shape.
+  persisted token through the stored-token command (`authwithtoken`)
+  instead of logging in with the password again. No observation record
+  here holds a startup connection log for a client of this shape, so the
+  whole sequence — including which key request precedes each token
+  command — is unobserved.
 - **Observe first (read-only):** with debug logging on, restart Home
   Assistant (or reload the entry) once with a valid stored token.
 - **Test (owner runs it):** read the redacted command log of the first
   connection: expected order `keyexchange`, `getkey`, `authwithtoken`
-  (WP-F.7 S-15 and S-14: `checktoken` is **not** on this path — sent
-  before authentication the Miniserver answers it `400` — and every token
-  command rides its own fresh key request); *no* `getkey2`, no `getjwt`
-  and no password hash on this path. Record how many `getkey` requests
-  precede the `authwithtoken`, never their values.
+  (`docs/spec/auth.md` §4.4 and §4.4a: `checktoken` is **not** on this
+  path — sent before authentication the Miniserver answers it `400` — and
+  every token command rides its own fresh key request); *no* `getkey2`,
+  no `getjwt` and no password hash on this path. Record how many `getkey`
+  requests precede the `authwithtoken`, never their values.
 - **Pass:** that exact order, session reaches authenticated, no
   `TokenChanged` (token unchanged). A `400` or any code other than
   `401`/`477` on `authwithtoken` counts as a **pass of the token rule**
   only if the token is still in the store afterwards: S-15 keeps the token
   on every code except `401`/`477` and fails the pass as retryable
   instead.
-- **Fail:** `checktoken` is answered unexpectedly (error codes other
-  than 401/477, or a hang) → the fallback in `_handle_checktoken`
-  (drop token, one password login) is the single branch to adjust; if
-  `authwithtoken` needs the plain, unencrypted form on some firmware,
-  that is a flag in `AuthMachine`, not a rework.
+- **Fail:** `authwithtoken` is answered unexpectedly (error codes other
+  than 401/477, or a hang) → the one branch that decides what happens to a
+  rejected token — drop it, never kill it, exactly one password login
+  (`docs/spec/auth.md` §4.7) — is the single place to adjust; if
+  `authwithtoken` needs the plain, unencrypted form on some firmware, that
+  is a per-command encryption flag in the token pass (§1.1, §7.2), not a
+  rework.
 - **Why it matters:** every HA restart hits this path; if it silently
   falls back to password login, permissions pile up and users with
   password-less token-only configs (post-10.2 setups) cannot connect.
@@ -248,9 +269,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.5-1. The auth corners the fake has to invent — owned by A.5
 
-- **Helpers:** `FakeMiniserverConfig.auth_deadline`, `.token_ttl`,
-  `.max_token_ttl`, `.enforce_salt_registration`, `.require_visu_challenge`
-  and the synthetic token builder in `src/aioloxone/testing/server.py`.
+- **Helpers:** the fake-server knobs `auth_deadline`, `token_ttl` /
+  `max_token_ttl`, `enforce_salt_registration`, `require_visu_challenge` and
+  the synthetic token builder — `docs/spec/testing.md` §3 (the knobs that
+  deviate from firmware on purpose) and §2 (the rules the fake honours);
+  each doubt below is one knob, never a hidden guess.
 - **The doubts:** the fake must answer in the corners the documents leave
   open, and each one is a config knob rather than a hidden guess. (1) [I] how
   many seconds an unauthenticated socket gets before the `420` and the close
@@ -270,8 +293,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   just issued — the duration, never the token.
 - **Test (owner runs it):** one unauthenticated socket left idle; one login
   with a requested lifetime longer than a day; one `enc` command carrying a
-  salt the device never announced (the fork's captures already show the
-  exchange, so this is a read of a capture, not a write to the house).
+  salt the device never announced (an old capture note already shows the
+  exchange, so this may be a read of a capture rather than a write to the
+  house).
 - **Pass:** the numbers land near the fake's defaults (5 s deadline, 24 h
   issued lifetime, a clamp at 7 days, no salt counter, `500`/`401` for a
   challenge-less visualisation command) — the entry settles and the knobs
@@ -289,17 +313,18 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.5-2. Which tables follow `enablebinstatusupdate`, in what order — owned by A.5
 
-- **Helper:** `FakeMiniserverConfig.initial_tables` (default: value table,
-  then text table) and `_send_initial_tables` in
-  `src/aioloxone/testing/server.py`.
+- **Helper:** the fake's initial-table choice — which tables follow the
+  subscribe command and in what order (`docs/spec/testing.md` §3, the
+  `initial_tables` knob; the frame form is `docs/spec/protocol.md` §5, the
+  acknowledgement `docs/spec/transport.md` §3.5).
 - **The doubt:** [D v16.0 p. 22] lists the status tables; it does not say
   which of them a given Miniserver sends after the subscribe command, in what
   order, whether one it has nothing for is announced empty, or whether the
   `Code 200` acknowledgement is on the wire before the first table frame. All
   four are [I], and A.6 will build its "initial state applied" transition on
   them.
-- **Observe first (read-only):** A.15's `record` against the house, or any
-  fork debug capture that covers the first second after subscribing.
+- **Observe first (read-only):** A.15's `record` against the house, or an
+  old debug capture that covers the first second after subscribing.
 - **Test (owner runs it):** list the header identifiers in arrival order
   after `enablebinstatusupdate`, with the ack's position relative to the
   first header frame, per generation (Gen 1, Gen 2, Go).
@@ -314,20 +339,27 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   confirmed.
 - **Result:** open
 
-### F#21. NfcCodeTouch `codeDate` format and auth-event trigger (WP-6.10, PS-27) — owned by A.10/B.11
+### F#21. NfcCodeTouch `codeDate` format and auth-event trigger — owned by A.10/B.11
 
-- **Helpers:** `credential_state_uuids` / `redact_value` in
-  `src/aioloxone/structure/index.py` (the credential part, ported here by
-  A.8); the `nfc_code_date` parse and the auth-event trigger live in the
-  `NfcCodeTouch` control (port target `src/aioloxone/controls/security.py`,
-  A.10) and the integration's event entity (B.16).
-- **The doubts:** (1) [I] nothing documents the wire format of the
-  reader's `codeDate` state — the fork assumed a Loxone-epoch millisecond
-  counter or a UTC `YYYY-MM-DD HH:MM:SS`/ISO string; (2) [I] "an
-  authentication happened" inferred from a *change* of `codeDate` cannot
-  distinguish the initial state push after (re)connecting; (3) [I] the
-  `events` text may echo the typed code (that is why it is in the
-  credential rule) — never observed unredacted.
+- **Helpers:** the credential-state rule set and its value redaction
+  (`docs/spec/structure.md` §7, SR-7.1/SR-7.2 — one list, shared with the
+  structure layer so the two cannot drift); the timestamp converter and the
+  auth-event trigger of the `NfcCodeTouch` control
+  (`docs/spec/controls/access-security.md` §NfcCodeTouch — one named
+  converter taking the unit as an argument), and the integration's event
+  entity (B.16).
+- **The doubts:** (1) [D] the *Structure File* v17 documents the reader's
+  `codeDate` state as a **Unix-millisecond** timestamp, `0` meaning "nothing
+  yet" (§NFC Code Touch 3855-3861; `historyDate` the same, while a history
+  entry's `ts` is a plain unix timestamp — seconds by contrast, [I]) — as
+  recorded in `docs/spec/controls/access-security.md` §NfcCodeTouch;
+  (1b) [I] whether firmware really writes that form is unobserved: the raw
+  value has never been captured unredacted here, and the converter still
+  accepts an ISO-8601 text stamp as a fallback; (2) [I] "an authentication
+  happened" inferred from a *change* of `codeDate` cannot distinguish the
+  initial state push after (re)connecting; (3) [I] the `events` text may
+  echo the typed code (that is why it is in the credential rule) — never
+  observed unredacted.
 - **Observe first (read-only):** with debug logging on, authenticate at
   the reader and watch the raw `codeDate`/`events` stream (values
   redacted unless the owner opts in locally), once right after connecting
@@ -338,14 +370,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Pass:** the parse yields the authentication instant and exactly one
   event per auth; `lastcode`/`lasttag`/`events` values never appear in a
   log line, event payload or diagnostic.
-- **Fail:** a different date form → fix the one `nfc_code_date` helper
-  (A.10); if `lastid`/`events` is the reliable marker, change the trigger
-  there; if a credential value leaks anywhere, fix `CREDENTIAL_STATE_RULES`
-  or the applier, not the callers.
+- **Fail:** a different date form → fix the one timestamp converter of the
+  control (A.10); if `lastid`/`events` is the reliable marker, change the
+  trigger there; if a credential value leaks anywhere, fix the
+  credential-state rule set or its applier, not the callers.
 - **Confirmed meanwhile:** `lastcode`/`lasttag` are treated as
   credentials and are not published as state, attribute or event payload
-  (PS-27 rule, fork `tests/test_wp610_nfc_lightscene.py`); this repo
-  enforces the rule in `tests/structure/test_index.py`.
+  (the credential half of this entry, carried over as its settled half);
+  this repo enforces the rule in `tests/structure/test_index.py`.
 - **Result:** open (partly confirmed — the credential half holds, the
   date format does not)
 
@@ -427,17 +459,19 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.3-1. Which info-bit do firmware 17 gateways set for "estimated"? — owned by A.3 (A.6 feeds it)
 
-- **Helper:** `ESTIMATED_FLAG_BIT` / `header_is_estimated()` in
-  `src/aioloxone/protocol/framing.py`.
+- **Helper:** the estimated-flag helper and its single bit constant —
+  `header_is_estimated(info)` (`docs/spec/protocol.md` §2.4; replacement of
+  an estimated header by an exact one is §2.5).
 - **The doubt:** [D/I] the published document states “1st Bit: Estimated”
   for the header info byte (*Communicating with the Miniserver* v16.0
-  p. 20) and `aioloxone` follows it (`info & 0x01`). The old fork tested
-  bit 7 instead (`legacy/.../message.py:125`, `ord(...) >> 7 == 1`).
-  Estimated headers are sent by gateway setups, and no captures of one
-  exist here; the v17 PDF could not be fetched during WP-A.3 (the Loxone
-  CDN answered 403 for every v17 URL, both plain and via a proxy — also
-  plausible fallout of the October 2026 cyberattack on loxone.com), so
-  neither the exact v17 wording nor a live observation backs the bit yet.
+  p. 20) and this library follows it (`info & 0x01`); an earlier client is
+  recorded as testing **bit 7** for the same flag [X]. Estimated headers are
+  sent by gateway setups, and no captures of one
+  exist here; the v17 PDF could not be fetched during an earlier spec pass
+  (the Loxone CDN answered 403 for every v17 URL, both plain and via a
+  proxy — also plausible fallout of the October 2026 cyberattack on
+  loxone.com), so neither the exact v17 wording nor a live observation
+  backs the bit yet.
 - **Observe first (read-only):** a Gen 2 cluster or Air project uplink is
   required (the maintainer's Gen 1 is not a gateway). Capture the raw
   binary websocket messages while a bulk status push runs (opening the
@@ -446,35 +480,37 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Test (owner runs it):** record `info` of the first header of a large
   push (a structure download works): `info & 0x01` set on a header that
   is then replaced by an exact header confirms bit 0; `info & 0x80`
-  instead confirms the fork. Redacted log excerpt only (no token, no IP).
+  instead confirms bit 7, the earlier client's reading [X]. Redacted log
+  excerpt only (no token, no IP).
 - **Pass:** bit 0 observed, or the v17 document text quoted verbatim.
-- **Fail:** bit 7 observed — flip `ESTIMATED_FLAG_BIT` (one constant) and
-  note it here.
+- **Fail:** bit 7 observed — flip the estimated-flag constant in
+  `header_is_estimated` (one constant) and note it here.
 - **Why it matters:** a missed estimated header makes the decoder wait for
   the wrong body length; every later frame misparses until reconnect.
 - **Result:** open
 
 ### LC-A.3-2. Does firmware 17 send identifier 4 (daytimer table) in the v16 layout? — owned by A.3
 
-- **Helper:** `decode_daytimer_table()` in `src/aioloxone/protocol/tables.py`.
+- **Helper:** the daytimer-table decoder (`docs/spec/protocol.md` §5.3; the
+  record layout is pinned by `docs/spec/vectors/tables.json`).
 - **The doubt:** [D→O] the layout is documented (uuid, float64 default,
   int32 count, count × 24-byte timers; v16.0 p. 22) and the corpus entry
   `tests/corpus/tables-daytimer` is synthetic — no real capture of
-  identifier 4 exists, and the old fork never implemented the table
-  (`legacy/.../message.py:262` returned `{}`), so nothing has ever
-  observed it on firmware 17 either. R4 §2.7 flags the daytimer push as
-  the least-exercised table.
+  identifier 4 exists and nothing in this repository has ever decoded the
+  table, so nothing has observed it on firmware 17 either. R4 §2.7 flags
+  the daytimer push as the least-exercised table.
 - **Observe first (read-only):** a project with at least one Day Timer
   control; run `aioloxone watch` (or a debug-logged subscribed session)
   across a schedule change and capture the identifier-4 payload hex.
-- **Test (owner runs it):** decode the captured payload with
-  `decode_daytimer_table`; the timer minutes must match what the Lox App
+- **Test (owner runs it):** decode the captured payload with the daytimer
+  decoder; the timer minutes must match what the Lox App
   shows for that control, and the record must consume exactly
   `24 + 24 × count` bytes.
 - **Pass:** uuids, default value and timer minutes decode plausibly and
   the record consumes the whole frame.
 - **Fail:** fields shift — a new leading word or a wider timer record;
-  adjust `_DAYTIMER_ENTRY` in the one struct and note the firmware here.
+  adjust the daytimer record layout in its one struct and note the firmware
+  here.
 - **Why it matters:** a silently misdecoded table shows wrong schedules in
   the integration, and the misparse would end the table at the first bad
   record instead of raising.
@@ -506,17 +542,20 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-1. Gate stop, gate positions and the lamelle jitter delta — owned by A.10 (blocks B.8 on hardware)
 
-- **Helpers:** `gate_stop_command`, `gate_position_command` and
-  `lamelle_command` in `src/aioloxone/controls/shading.py`.
-- **The doubts:** (1) [X fork F#34, `cover.py:75-101`] a Gate answers
-  `stop`, not `FullStop`/`stop`-of-the-Jalousie-table — one reporter's
-  gate, never confirmed here; (2) [I] `manualPosition/{0-100}` on a Gate
-  counts like the Jalousie *without* the open-percent inversion — the
-  Gate section [D SF 2855-2873] documents **no** position command
-  (absence; the string comes from the fork [`cover.py:88-101`, X];
-  `moveToPosition` is the *Window* command [D SF 6192]);
-  (3) [I, fork PC-19] `manualLamelle` deltas are clamped to 0.005 — the
-  fork bound the delta at ≤ 0.009 after a slat ran away; the safe bound
+- **Helpers:** the gate stop builder, the gate position builder and the
+  slat (lamelle) delta builder — `docs/spec/controls/shading.md` §Gate and
+  §Jalousie; each is the single flip point for its command string.
+- **The doubts:** (1) [X, F#34] a Gate answers `stop`, not the
+  `FullStop`-of-the-Jalousie-table spelling — one reporter's gate, reported
+  as another client's behaviour, never confirmed here; (2) [I]
+  `manualPosition/{0-100}` on a Gate counts like the Jalousie *without* the
+  open-percent inversion — the Gate section [D SF 2855-2873] documents **no**
+  position command (absence; the command string is known only from that
+  earlier client's behaviour [X]; `moveToPosition` is the *Window* command
+  [D SF 6192]);
+  (3) [I, prior field note] `manualLamelle` deltas are clamped to
+  0.005 — an earlier client refused to send a delta above 0.009 after a slat
+  ran away; the safe bound
   for this library's default 0.005 is unverified on hardware.
 - **Observe first (read-only):** drive the gate in the app and watch its
   streamed `position` while it opens and closes (which end is 0?).
@@ -538,17 +577,19 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-2. Does a Window need stop, and does stop work mid-move? — owned by A.10
 
-- **Helper:** `window_stop_command` in `src/aioloxone/controls/shading.py`.
-- **The doubts:** [X fork F#501/#502] the fork removed the Window stop
-  for some drives because the command made chain drives *reopen*
-  (stop was answered with the opposite travel on one reporter's window);
-  this library returns `stop` unconditionally: the command itself is
+- **Helper:** the Window stop builder — `docs/spec/controls/shading.md`
+  §Window.
+- **The doubts:** [X, two earlier user reports] some drives *reopen* when
+  sent `stop` mid-travel (stop answered with the opposite travel on one
+  reporter's chain-driven window); an earlier client therefore removed the
+  Window stop for those drives. This library returns `stop` unconditionally:
+  the command itself is
   documented [D SF 6198-6199, "Stop movement", since Miniserver 11.3];
   what stays [I] is that it halts, rather than reverses, every drive.
 - **Observe first (read-only):** none beyond normal push traffic.
 - **Test (owner runs it):** start a window opening and send `stop`
-  mid-travel; read `active`/`position` back; repeat on a drive that the
-  fork thread named (chain drive).
+  mid-travel; read `active`/`position` back; repeat on the drive type those
+  reports named (a chain drive).
 - **Pass:** the slat/chain halts and stays put.
 - **Fail:** travel continues or reverses → hide stop behind a per-drive
   flag in `window_stop_command` (one place) and note the drive type here.
@@ -558,22 +599,25 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-3. WindowMonitor `windowStates` value table — owned by A.10
 
-- **Helpers:** `parse_window_states`, `window_position`,
-  `window_unlocked`, `has_lock_info` and `WindowMonitor.contacts` in
-  `src/aioloxone/controls/shading.py`.
-- **The doubt:** [X fork F#24] the numeric per-contact codes (closed,
-  open, tilted, plus lock variants at 8/16) are one reporter's decoded
-  table; the structure file [D SF 6201-6246] only says the state mirrors
-  the `windows` details list with one value per window.
+- **Helpers:** the `windowStates` decoder and the contact list it indexes —
+  `docs/spec/controls/shading.md` §WindowMonitor (bit table, the
+  position-over-lock precedence, the counters).
+- **The doubt:** [D + I] the code table itself is documented — one integer per
+  contact in `windows` order, `0`/none unknown-or-offline, `1` closed, `2`
+  tilted, `4` open, `8` locked, `16` unlocked [D SF 6227-6240]; what stays a
+  reading is the bare `8`/`16` case (a lock bit with no position bit read as a
+  *closed* lockable door: one reporter's observation, F#24) and whether any
+  field device answers a wider or shifted table at all — never observed here.
 - **Observe first (read-only):** with a WindowMonitor installed, open,
   tilt and lock one monitored window and watch the pushed
   `windowStates` string.
 - **Test (owner runs it):** record the raw string in each physical
-  position and compare against `WindowMonitor.contacts`.
+  position and compare against the decoded contacts.
 - **Pass:** every observed code decodes to the physical position (and
   unknown codes stay `None`, never a guess).
-- **Fail:** shifted or wider code table → extend the `BIT_*` table and
-  `window_position`/`window_unlocked` in one place; report the observed
+- **Fail:** shifted or wider code table → replace the bit table and its two
+  position/lock reads in that one decoder (§WindowMonitor: any other code
+  table observed in the field replaces this one); report the observed
   set here.
 - **Why it matters:** wrong decoding reports an open window as closed —
   a safety-relevant sensor reading.
@@ -581,12 +625,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-4. NfcCodeTouch history/event payloads — owned by A.10/B.11 (cross-check rides on F#21)
 
-- **Helpers:** `nfc_timestamp`, `unix_timestamp`, `nfc_access_events` and
-  `NfcCodeTouch.access_events` in `src/aioloxone/controls/security.py`.
+- **Helpers:** the timestamp converter (unit as argument), the history-list
+  parser and the parsed access record — `docs/spec/controls/access-security.md`
+  §NfcCodeTouch (`nfc_timestamp`, `nfc_access_events`).
 - **The doubts:** [D SF 3855-3861, 3897-3945] the timestamps are Unix
   milliseconds (`codeDate`/`historyDate`) and Unix seconds (`events.ts`)
-  — mixed bases in one control; [X fork F#21] the *raw wire format*
-  (epoch vs ISO string) was never captured unredacted; [I] the `events`
+  — mixed bases in one control; [I] the *raw wire format* (epoch number vs
+  ISO text) has never been captured unredacted — the earliest notes for it
+  come from another client's field use [X], not from an observation here;
+  [I] the `events`
   JSON-array shape on the wire, and whether exactly one entry arrives
   per authentication.
 - **Observe first (read-only):** see F#21 — same reader, same tap; this
@@ -607,13 +654,13 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-5. Tracker `entries` separator and delivery — owned by A.10
 
-- **Helpers:** `tracker_entries` and `Tracker.entries` in
-  `src/aioloxone/controls/security.py`.
+- **Helpers:** the Tracker entry splitter and the parsed entry list —
+  `docs/spec/controls/access-security.md` §Tracker (`tracker_entries`).
 - **The doubts:** [D SF 5811-5820] entries are pipe-separated with
-  `\x14` for newlines inside one entry; [X fork F#17] some firmware
-  delivers a JSON *array* string instead — observed by the fork, not
-  here; both forms are accepted. [I] whether the separator is
-  user-definable in Config (the fork saw a project using `;`).
+  `\x14` for newlines inside one entry; [X, F#17 field report] some firmware
+  delivers a JSON *array* string instead — seen in another client's field
+  traffic, never here; both forms are accepted. [I] whether the separator is
+  user-definable in Config (one project was reported using `;`).
 - **Observe first (read-only):** watch the pushed `entries` value of a
   Tracker with at least one entry.
 - **Test (owner runs it):** add an entry via the app and report the raw
@@ -628,10 +675,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-6. Intercom secured-details reply, v2 stream path, bell edge — owned by A.10 (volunteer with an intercom wanted)
 
-- **Helpers:** `parse_secured_details` (its flat-`streamUrl` guess),
-  `SecuredDetails.resolve_stream_url`,
-  `IntercomV2.stream_url_from_address`, `bell_active` and
-  `parse_last_bell_events` in `src/aioloxone/controls/intercom.py`.
+- **Helpers:** the secured-details reply parser (its flat-`streamUrl`
+  guess), the stream-url resolver, the v2 stream-address builder, the bell
+  predicate and the missed-ring stamp list — `docs/spec/controls/intercom.md`
+  §Secured details and §States (`parse_secured_details`,
+  `resolve_stream_url`, `stream_url_from_address`, `bell_active`,
+  `parse_last_bell_events`).
 - **The doubts:** (1) [I] the wire envelope of the
   `jdev/sps/io/{uuid}/securedDetails` reply has never been captured here
   — the parser's one guess is "top-level `streamUrl` means the payload
@@ -640,8 +689,10 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   in the structure file; (3) [D SF 3510-3513 → I] `lastBellEvents`
   stamps carry no timezone — local wall time is assumed, the library
   deliberately keeps the raw strings, and "oldest first" rests on the
-  document's ascending example alone; (4) [X fork `event.py:45`] the
-  bell threshold 0.5 — values other than 0/1 have never been observed.
+  document's ascending example alone; (4) [I] the bell threshold 0.5 (the
+  one threshold constant, `docs/spec/controls/intercom.md` §States) — the
+  reading comes from another client's field behaviour [X]; values other
+  than 0/1 have never been observed.
 - **Observe first (read-only):** on a project with an Intercom Gen 2,
   read the `address` state and fetch the built stream URL once (owner
   judgment — it leaves the LAN only if Remote Connect is in play).
@@ -656,8 +707,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   the documented `{videoInfo, audioInfo}` envelope parses without the
   guess; with several rings the raw string is oldest first.
 - **Fail:** a different envelope → tighten `parse_secured_details` in
-  one place and delete the guess; a different stream path → fix
-  `V2_STREAM_SUFFIX`; stamps in UTC → say so here and convert in the
+  one place and delete the guess; a different stream path → fix the v2
+  stream suffix inside `stream_url_from_address` (one constant); stamps in
+  UTC → say so here and convert in the
   caller that needs an instant; newest first → fix the docstring of
   `parse_last_bell_events` (it preserves input order, so no code
   change).
@@ -709,10 +761,13 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.12-3. Does the wire type name read `Wallbox2` or `Wallbox`? — any Wallbox Gen. 2 project
 
-- **Helper:** the `Wallbox` alias next to `Wallbox2` in
-  `src/aioloxone/controls/energy.py` (both names are registered).
-- **The doubt:** [D vs X, I] the structure-file document names the type
-  `Wallbox2`; the fork's live captures show `"Wallbox"` in structure files.
+- **Helper:** the `Wallbox` alias registered beside the documented
+  `Wallbox2` — `docs/spec/controls/energy.md` §Wallbox2 / WallboxManager
+  (both names stay until one is observed dead).
+- **The doubt:** [D vs O, I] the structure-file document names the type
+  `Wallbox2` [D]; structure files seen in earlier field traffic carry the
+  short spelling `"Wallbox"` [O — files observed elsewhere, never captured
+  here].
   Which one firmware ≥ 17 writes is unobserved.
 - **Observe first (read-only):** any `LoxAPP3.json` with a wallbox — read
   the `type` field of the wallbox control.
@@ -825,14 +880,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.12-9. Message Center `getEntries/2`: the `/2` suffix, the severity classes, the timestamps base — owner, read-only
 
-- **Helper:** `MESSAGE_CENTER_GET_ENTRIES_COMMAND` (= `getEntries/2`),
-  `Severity.from_entry_value()` and
-  `message_center_entry_timestamp()` in `src/aioloxone/controls/system.py`.
-- **The doubt:** [X, I] all three are ported from the fork
-  (`sensor.py:226`, `sensor.py:384-459`), whose own expected values were
-  hand-derived — the meaning of the `/2` suffix (a version counter?), the
-  raw severity class set (the fork buckets `>3` critical, `>2` error, `>0`
-  warning, else informational, class 0 = informational) and whether
+- **Helper:** the entries-fetch command literal (`getEntries/2`), the
+  severity bucketing and the entry timestamp read —
+  `docs/spec/controls/system.md` §Message Center.
+- **The doubt:** [X, I] all three rest on another client's working literals
+  and its hand-derived expected values, never on a capture here: the
+  meaning of the `/2` suffix (a version counter?), the
+  raw severity class set (the shipped buckets are `>3` critical, `>2` error,
+  `>0` warning, else informational, class 0 = informational) and whether
   `timestamps` are Unix epoch seconds are all unverified on hardware.
 - **Observe first (read-only):** send `getEntries/2` at a Message Center
   control's `uuidAction` on a firmware ≥ 10 device that has at least one
@@ -841,7 +896,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   entries object, and for one known message its severity number, its
   `timestamps` and when the message appeared in the app (redact titles).
 - **Pass:** `1700000000`-magnitude timestamps decode to the visible
-  appearance time and the severity numbers fall inside the fork's buckets.
+  appearance time and the severity numbers fall inside the shipped buckets.
 - **Fail:** drop or change the suffix (one constant), re-bucket
   `from_entry_value`, or pass the true epoch to
   `message_center_entry_timestamp`.
@@ -849,26 +904,33 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   issues by exactly these fields.
 - **Result:** open
 
-### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
+### F#15. Config-flow connection test and reauth — moves to the integration
 
-Listed here only because it was ported from the same fork document. It is a
+Listed here only because it came over with the same carried-over review list
+(its `F#` number is kept for traceability). It is a
 Home Assistant question (wrong password rejected in the form, reauth prompt
 after a password change, duplicate-entry abort) and will live in
 `ha-loxone-miniserver/LIVE-CHECKS.md` (created by WP-B.1, fed by B.4).
 
 ### LC-A.9-1. LightControllerV2 master semantics: on-state, plain turn-on, masterValue — volunteer wanted
 
-- **Helper:** `lcv2_is_on`, `lcv2_plain_turn_on_command`,
-  `LightControllerV2.master_control` / `.typed_details` in
-  `src/aioloxone/controls/lighting.py`.
+- **Helpers:** the on-state decision order, the plain-turn-on rule and the
+  master-control lookup — `docs/spec/controls/lighting.md` §On-state (order
+  pinned by `ctl-lt-004…007`/`ctl-lt-021`, turn-on by `ctl-lt-022…024`) and
+  §States and details; the off/all-on mood ids live in one table.
 - **The doubt:** three coupled guesses. (a) [I] the controller is "on"
-  when `activeMoods` holds any non-off mood id (fork `lightcontroller.py`
-  F#29); the off-mood id set (`0`, plus name-based "off"/"uit") is fork
-  lore, not documentation. (b) [I] a plain turn-on sends the *all-on*
+  when `activeMoods` holds a mood id outside the off set: mood `0` is
+  documented as "always off" [D §LCV2 Commands 4155], while the extra id
+  `778` appears in real project mood lists and in no document [I], and the
+  name-based readings ("off"/"uit") are an earlier client's rule [X], not
+  documentation. (b) [I] a plain turn-on
+  plays the *all-on*
   mood 777 when present, else the first non-off mood, else `plus` — the
-  fork's `changeTo/99` was fiction. (c) [D] says `details.masterValue`
-  "will always be present", but the fork saw it **missing on 13 of 20**
-  controllers [O, fork WP-7.1b] — the document and the field disagree.
+  mood id 99 an earlier client sent is documented nowhere, so it is
+  fiction here [X]. (c) [D] says `details.masterValue`
+  "will always be present", but a field survey saw it **missing on 13 of 20**
+  controllers [O — survey, not a capture in this repo] — the document and
+  the field disagree.
 - **Observe first (read-only):** with the CLI (`aioloxone watch --uuid
   <lcv2-uuid>`), toggle a LightControllerV2 on and off from a visualisa-
   tion button and record how `activeMoods` changes (redact names/uuids),
@@ -887,12 +949,14 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-2. Colour-picker turn-on planning and kelvin range keys — volunteer wanted
 
-- **Helper:** `plan_turn_on`, `plan_temp_turn_on`, `color_temp_range` in
-  `src/aioloxone/controls/lighting.py`.
+- **Helpers:** the turn-on planner, the temperature turn-on planner and the
+  kelvin-range read — `docs/spec/controls/lighting.md` §Turn-on planning
+  (vectors `ctl-lt-013…015`).
 - **The doubt:** [I] turn-on keeps the current colour's coordinate system,
   falls back to `setBrightness` for a brightness-only request, and treats
-  "never reported" as 100 % (fork ported 255/255) [O fork PC-03,
-  F#13+30]. [D/I] the kelvin range lives in `TWMin`/`TWMax` (v17,
+  "never reported" as 100 % (the shipped fallback is 100 %, from field
+  traffic) [O prior field survey, F#13+F#30]. [D/I] the kelvin range lives
+  in `TWMin`/`TWMax` (v17,
   "since 15.0") with `minKelvin`/`maxKelvin` as the v16 spelling — which
   key a given firmware actually writes is unconfirmed, and clamping uses
   whatever we derive.
@@ -912,10 +976,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-3. LightsceneRGB scene command: number or name? — inconclusive, needs a re-run
 
-- **Helper:** `lightscene_scene_command` (documented `{sceneNumber}`) vs
-  `lightscene_scene_command_by_name` (fork `scene/{name}` [X]).
+- **Helpers:** the by-number scene builder (documented) and the by-name
+  fallback builder — `docs/spec/controls/lighting.md` §LightsceneRGB; the
+  second builder exists so a confirmed negative is a one-line switch in the
+  consumer.
 - **The doubt:** [D LightsceneRGB Commands] says the scene number; the
-  fork sent `scene/<name>` and its tests assert that; the 2026-09-10 live
+  by-name spelling `scene/{name}` circulates in other clients, whose tests
+  assert it [X]; the 2026-09-10 live
   run (F#22) did not settle which spelling a 14.x server accepts for a
   LightsceneRGB block.
 - **Observe first (read-only):** export a project containing a
@@ -925,21 +992,22 @@ after a password change, duplicate-entry abort) and will live in
   through `command_scene`, then read `activeScene` back (hard rule 7).
 - **Pass:** `activeScene` moves to the sent number.
 - **Fail:** `"0"` reply with no state change — flip the default to
-  `lightscene_scene_command_by_name` and update B.7 to prefer it.
+  the by-name builder and update B.7 to prefer it.
 - **Why it matters:** scene selection is the block's whole purpose; the
   wrong spelling is a silent no-op (`Code 200` either way).
 - **Result:** open
 
 ### LC-A.9-4. UpDownLeftRight-digital: press spelling and wire type name — volunteer wanted
 
-- **Helper:** `updown_pulse_command` (documented `PulseUp`/`PulseDown`),
-  `updown_hold_command` (`UpOn`/`UpOff`/`DownOn`/`DownOff`) in
-  `src/aioloxone/controls/inputs.py`; registered name `UpDownDigital` /
-  `UpDownAnalog`.
+- **Helpers:** the pulse builders (`PulseUp`/`PulseDown`) and the hold
+  builders (`UpOn`/`UpOff`/`DownOn`/`DownOff`) for the rocker input, plus the
+  registered wire names — `docs/spec/controls/inputs.md`
+  §UpDownDigital / UpDownAnalog.
 - **The doubt:** [D] documents both pulse and hold commands but not
-  which one a UI press should send (the fork pressed with the hold pair,
-  F#18, and saw no press echo, PS-26 [O]). The wire type names
-  `UpDownDigital`/`UpDownAnalog` are the fork's; v17 spells the block
+  which one a UI press should send (an earlier client pressed with the hold
+  pair, F#18, and observed no press echo [O]). The wire type names
+  `UpDownDigital`/`UpDownAnalog` are the shorter spellings seen on the wire;
+  v17 spells the block
   "UpDownLeftRight digital/analog" [D] — an alias question, not a
   semantic one.
 - **Observe first (read-only):** watch a session with an
@@ -956,11 +1024,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-5. TextInput payload: minimal percent-encoding — volunteer wanted
 
-- **Helper:** `text_input_command` in `src/aioloxone/controls/inputs.py`.
+- **Helper:** the TextInput command builder — the single escaping flip point
+  named in `docs/spec/controls/inputs.md` §TextInput (vector `ctl-in-008`).
 - **The doubt:** [I] only `%`, `/`, `?`, `#` are escaped (`%` first);
   everything else — including non-ASCII and `SET(Ap;Fav;4)` — goes out
-  raw, per the fork (F#31) and the README live recipe. Full
-  `urllib.parse.quote()` (which the old library also used in places)
+  raw, the reading carried over from F#31 and the live recipe in the
+  rework README. Full
+  URI encoding (which some other paths of an earlier client did)
   would encode the umlauts; which set the server accepts inside the LL
   text command is unconfirmed [D says only `{text}`].
 - **Observe first (read-only):** none needed.
@@ -975,11 +1045,14 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-6. InfoOnlyDigital inference table — volunteer wanted
 
-- **Helper:** `infer_digital_kind` and `_DIGITAL_TEXT_PHRASES` /
-  `_DIGITAL_CATEGORY_KEYWORDS` in `src/aioloxone/controls/inputs.py`.
+- **Helper:** `infer_digital_kind` and its two tables (on/off text phrases,
+  category keywords) — `docs/spec/controls/inputs.md` §Digital on/off — the
+  shared decode and §InfoOnlyAnalog / InfoOnlyDigital / InfoOnlyText /
+  TextState.
 - **The doubt:** [I] on/off texts ("Open"/"Closed" → opening, "Door",
-  "Window", …) and category keywords map to the neutral `DigitalKind`
-  (fork `binary_sensor.py`, F#16). Both sides are user data in any
+  "Window", …) and category keywords map to the neutral `DigitalKind`,
+  following the table an earlier client keyed device classes on (F#16,
+  restated as behaviour [X]). Both sides are user data in any
   language; the English table is a best guess and everything unknown
   already degrades to `None`.
 - **Observe first (read-only):** on the maintainer's project, list
@@ -995,12 +1068,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-7. TextState `iconAndColor` payload shape — volunteer wanted
 
-- **Helper:** `text_state_icon_and_color` in
-  `src/aioloxone/controls/inputs.py`.
+- **Helper:** `text_state_icon_and_color` —
+  `docs/spec/controls/inputs.md` §InfoOnlyAnalog / InfoOnlyDigital /
+  InfoOnlyText / TextState.
 - **The doubt:** [D TextState States] documents an `iconAndColor` state
-  "since 13.1" but not its JSON; the fork (F#25, `sensor.py:1449`) parses
-  `{"icon": ..., "color": ...}` and that shape was seen live once — one
-  sighting is not a contract [O/I].
+  "since 13.1" and the object shape `{"icon", "color"}`, but not its
+  contents; that shape was field-confirmed
+  once — one sighting is not a contract [O/I, F#25].
 - **Observe first (read-only):** watch a TextState that carries an icon
   and report the raw `iconAndColor` value once (names redacted; the hex
   colour is fine to keep).
@@ -1012,22 +1086,26 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
 
-- **Helper:** `override_command` and `active_state_from_raw` in
-  `src/aioloxone/controls/climate.py`; `OVERRIDE_UNTIL_OPEN`.
+- **Helper:** the override command builder and the `activeMode` read —
+  `docs/spec/controls/climate.md` §Commands (`override_command`) and
+  §`activeMode` decoding (IRCv2); the "no end time" filler value is one
+  constant (`OVERRIDE_UNTIL_OPEN`).
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_override_command_argument_order`,
   `::test_override_command_never_puts_a_temperature_in_the_until_slot`,
   `::test_active_state_at_and_above_112_is_a_custom_temperature` (unverified, LC-A.11-1).
 - **The doubt:** two things. [D] documents
-  `override/{modeId}/[{until}]/[{temp}]`, and the fork sent
+  `override/{modeId}/[{until}]/[{temp}]`; an earlier client is recorded as
+  sending
   `override/{temp*2560+112}/{temp}` instead — a temperature in the `{until}`
-  slot, interpolated as a float [O fork `climate.py:262`]. We build the
+  slot, interpolated as a float [X]. We build the
   documented form; when a caller passes a temperature with no end time we
   fill `{until}` with `-1` [I], because the document names no "no end" value
   for this command (the sibling `startmodetimer` does use `-1` for "always
-  on" [D]). Second: `states.activeMode` is read as a timer mode below 112 and
-  as a packed custom temperature at or above it [D daytimer encoding,
-  X fork], and the split point between 5 and 111 is a reading, not a
-  statement.
+  on" [D]). Second: whether firmware 17 packs `states.activeMode` at all is
+  unobserved — the spec decodes the flag bit (`raw & 0x10` → custom
+  temperature, `docs/spec/controls/climate.md` §`activeMode` decoding) and
+  deletes the older size threshold; which values the app really shows for a
+  manual target is the open half [D 2398 + I].
 - **Volunteer:** anyone with an `IRoomControllerV2`; the maintainer's house
   has none.
 - **Observe first (read-only):** `aioloxone watch --uuid <irc-uuid>` while you
@@ -1044,8 +1122,10 @@ after a password change, duplicate-entry abort) and will live in
   a temperature, so `OVERRIDE_UNTIL_OPEN` becomes `""` and we build
   `override/{modeId}//{temp}`), or a small value ≥ 5 that the app shows as a
   temperature decodes as "unknown" here — then move
-  `CUSTOM_TEMPERATURE_ALL_MODES_FLAG`, the one split constant, to the observed
-  value.
+  the one split constant of the `activeMode` read to the observed
+  value and write the observed numbers here: the spec's current reading is a
+  flag bit (§`activeMode` decoding), so a size threshold seen on hardware
+  replaces that reading rather than tuning it.
 - **Why it matters:** the override is how a user sets a temperature now; a
   wrong argument order silently heats to the wrong number, and `Code 200`
   looks like success either way.
@@ -1053,16 +1133,16 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-2. AcControl and IRCv2: the mode numbers `setMode`/`setFan`/`setAirDir` expect
 
-- **Helper:** `AcControlMode`, `ac_action`, `ac_climate_mode`,
-  `AcControl.command_set_mode`, `AcControl.command_set_fan`,
-  `AcControl.command_set_air_dir` and the IRCv2 twins in
-  `src/aioloxone/controls/climate.py`.
+- **Helpers:** the AcControl action/climate-mode tables and the command
+  builders for mode, fan and airflow, with the IRCv2 pass-throughs of the
+  same commands — `docs/spec/controls/climate.md` §AcControl and §Commands;
+  the mode numbering lives in exactly two tables.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_ac_action_and_mode_numbering_is_one_place`,
   `::test_ac_control_command_builders` (unverified, LC-A.11-2).
 - **The doubt:** [D] documents `states.mode` as "Active mode (1-5)" and never
-  names the five; the reading 1 auto, 2 heat, 3 cool, 4 dry, 5 fan is the
-  fork's [X fork `climate.py:1048-1069`] and is what B.9 shows as
-  "heating"/"cooling". The argument domain of `setFan`/`setAirDir` (and the
+  names the five; the reading 1 auto, 2 heat, 3 cool, 4 dry, 5 fan is
+  another client's [X], the only mapping available, and is what B.9 shows as
+  "heating"/"cooling" (B.9 must not present those names as Loxone's). The argument domain of `setFan`/`setAirDir` (and the
   IRCv2 pass-through of the same commands to the linked unit, since 16.2) is
   also unread: we pass an id from the control's own list rather than a number
   from a table, which cannot be wrong for one project but is untested.
@@ -1090,16 +1170,19 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-3. IRCv2 override reasons: is our slug wording the one to ship?
 
-- **Helper:** `override_reason` and `OVERRIDE_REASONS` in
-  `src/aioloxone/controls/climate.py`.
+- **Helper:** the override-reason read and its code table —
+  `docs/spec/controls/climate.md` §IRoomControllerV2 (the *override reason*
+  row: codes 0-20, anything else `"unknown"`); the slug text is the only
+  part this library invents.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_override_reason_codes`
   (unverified, LC-A.11-3).
 - **The doubt:** the codes 0-20 are documented in v17 (`overrideEntries.reason`)
   [D], so a firmware that adds 21 gets `"unknown"` rather than a made-up slug.
   What is ours is the *slug text* (`"window_open"`, `"load_shedding"`, …),
-  which B.9 turns into a translation key [I]. The fork took 9-20 from an
-  upstream pull request [X fork `sensor.py:110-128`], and this WP found the
-  same table in v17, which is why the codes are no longer a question.
+  which B.9 turns into a translation key [I]. Codes 9-20 reached this
+  project first through an upstream contribution another client mirrored
+  [X]; the v17 document carries the same table [D §IRCv2 3090-3111], which
+  is why the codes are no longer a question.
 - **Observe first (read-only):** watch `overrideReason` while opening a window,
   being detected as present, and letting a central block take over; the numbers
   should be 2, 1 and 8 for those three.
@@ -1116,11 +1199,12 @@ after a password change, duplicate-entry abort) and will live in
   asked.
 - **Result:** open
 
-### LC-A.11-4. Legacy room controller: the argument syntax of its commands
+### LC-A.11-4. `IRoomController` (v1): the argument syntax of its commands
 
-- **Helper:** `IRoomController.command_mode`, `command_service`,
-  `command_start_timer`, `command_stop_timer`, `command_set_temperature` in
-  `src/aioloxone/controls/climate.py`.
+- **Helpers:** the five v1 command builders (mode, service, start timer,
+  stop timer, set temperature) — `docs/spec/controls/climate.md`
+  §IRoomController (v1), whose "slash forms are [I — **LC-A.11-4**]" note
+  points back here.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_legacy_command_builders`,
   `::test_legacy_command_for_mode` (unverified, LC-A.11-4).
 - **The doubt:** [D] names the commands (`mode`, `service`, `starttimer`,
@@ -1128,8 +1212,9 @@ after a password change, duplicate-entry abort) and will live in
   `mode/{n}`, `service/{n}`, `starttimer/{id}/{secs}` and `settemp/{id}/{temp}`
   are [I]. `settemp/0/` … `settemp/7/` exist literally in Loxone Config's
   command table [R], which is the strongest backing available without
-  hardware. The fork's fixture table for this type was fiction (its live check
-  F#4 ended *INCONCLUSIVE*: no v1 controller in the house) [O].
+  hardware. An earlier client's fixture table for this type was invented,
+  and its live check (F#4) ended *INCONCLUSIVE*: no v1 controller in that
+  house [O].
 - **Volunteer:** anyone still running an `IRoomController` (v1).
 - **Observe first (read-only):** watch `mode`, `serviceMode`, `currHeatTempIx`
   and `tempTarget` while changing mode and a temperature from the Lox App.
@@ -1148,19 +1233,22 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-5. "Back to the schedule" while an override is running for a non-timer reason
 
-- **Helper:** `schedule_preset_commands` and
-  `IRoomControllerV2.command_schedule_preset` in `src/aioloxone/controls/climate.py`.
+- **Helpers:** the "back to the schedule" preset builder and its two command
+  choices — `docs/spec/controls/climate.md` §IRoomControllerV2
+  (`schedule_preset_commands`; the *"Back to the schedule" preset* paragraph
+  names this entry as the open question).
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_schedule_preset_stops_the_timer_while_an_override_runs`,
   `::test_schedule_preset_is_also_the_way_out_of_a_non_timer_override_reason`
   (unverified, LC-A.11-5).
 - **The doubt:** [D] says `stopOverride` "stops a currently running override
   timer" and `setOperatingMode/0` is "Automatic, heating and cooling allowed".
   We send the first when `overrideReason` is non-zero and the second otherwise
-  [X fork `climate.py:357-383`], but `overrideReason` also counts reasons that
+  [X — another client's shipped branch, restated as behaviour], but
+  `overrideReason` also counts reasons that
   are not timers (1 presence, 2 window open, 17 load shedding), so what
   `stopOverride` does for those is unknown [I], and the second branch also
   lifts a heat-only or cool-only restriction (1/2) — a deliberate trade-off
-  inherited from the fork. Fork F#32 asked this and stayed open.
+  until hardware answers. F#32 asked this and stayed open.
 - **Volunteer:** anyone with an `IRoomControllerV2`.
 - **Observe first (read-only):** watch `overrideReason`, `operatingMode` and
   `activeMode` while presence (or a window contact) forces a mode, then press
@@ -1183,17 +1271,18 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-6. Ventilation: does `setTimer` really set the speed, and what does `modeId` select? — owned by A.11, owner's house, write
 
-- **Helper:** `ventilation_timer_command`, `ventilation_auto_command`,
-  `Ventilation.command_timer`, `Ventilation.command_preset`,
-  `VentilationMode` in `src/aioloxone/controls/climate.py`; model decision in
-  `docs/decisions/A.11-ventilation-model.md`.
+- **Helpers:** the ventilation timer builder, the preset builder (the block's
+  own `details.timerProfiles`, not a Low/Medium/High table) and the
+  back-to-automatic builder — `docs/spec/controls/ventilation.md` §Commands
+  (`command_timer`, `command_preset`, `command_automatic`) and §The model.
 - **Tests that depend on it:** `tests/controls/test_ventilation.py::test_timer_command_shape`,
   `::test_preset_command_uses_the_profiles_own_numbers`,
   `::test_the_observed_negative_has_no_command_of_its_own` (unverified, LC-A.11-6).
 - **The doubt:** [D] documents `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}`
   and `setTimer/0` = "stops any currently running timer, returns to automatic
   mode", and the 2026-09-13 run already confirmed the negative half (`setMode`
-  does nothing; a timer set `speed` 50 with `ventReason` 7) [O, fork F#2/F#3,
+  does nothing; a timer set `speed` 50 with `ventReason` 7) [O 2026-09-13,
+  restated as **LC-F.10-2**; the earlier field runs F#2/F#3 asked it,
   *CONFIRMED NEGATIVE 2026-09-13*]. Not yet shown: that a *profile* index (not
   `-1`) behaves the same, what happens when a profile says its speed is not
   changeable (`speed.enabled` false) and we still send a speed [I], and which
@@ -1228,17 +1317,19 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-7. IRCv2 Eco+ limits: `setecoplusmintemperature` / `setecoplusmaxtemperature`
 
-- **Helper:** `IRoomControllerV2.command_eco_plus_min_temperature` and
-  `command_eco_plus_max_temperature`, reached through `set_temperature_plan`
-  in the building-protection window, in `src/aioloxone/controls/climate.py`.
+- **Helpers:** the two Eco+ limit builders (building-protection window of the
+  set-temperature plan) — `docs/spec/controls/climate.md` §Commands (the
+  `setecoplus…` row, marked "not in the v17 command list") and §The
+  set-temperature plan.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_plan_building_protection_uses_the_eco_plus_commands`
   (unverified, LC-A.11-7).
 - **The doubt:** [R] these two command strings are in Loxone Config 17.2.8.28's
   command table, but the v17 IRCv2 command list does not mention them (it
   documents `frostProtectTemperature`/`heatProtectTemperature` as *states*
   only) [D], so the spelling, the argument form and whether they take an
-  absolute temperature are all unread [I]. The fork only ever wrote the comfort
-  and absent values, so nothing in it exercised this path.
+  absolute temperature are all unread [I]. Nothing on the shipped writing
+  surface exercised this path — only the comfort and absent temperatures have
+  builders.
 - **Volunteer:** anyone with an IRCv2 whose Building-protection (Eco+) limits
   are editable.
 - **Observe first (read-only):** watch `frostProtectTemperature` and
@@ -1256,8 +1347,10 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-8. Daytimer: which mode id is which weekday, and what type strings do the sub-controls carry?
 
-- **Helper:** `daytimer_mode_for_date` and `DAYTIMER_WEEKDAY_MODE_BASE` in
-  `src/aioloxone/controls/daytimer.py`.
+- **Helper:** the weekday→mode-id mapping and its one base constant —
+  `docs/spec/controls/daytimer.md` §Mode ids and window bounds
+  (`daytimer_mode_for_date`); the registered type strings of the daytimer
+  sub-controls are the second half of this entry.
 - **Tests that depend on it:** `tests/controls/test_daytimer.py::test_weekday_mode_ids_run_from_three_to_nine`,
   `::test_entries_for_a_day_are_the_weekday_plus_what_the_caller_declares`,
   `::test_daytimer_types_registered_and_used_by_the_parser` (unverified, LC-A.11-8).
@@ -1266,7 +1359,8 @@ after a password change, duplicate-entry abort) and will live in
   weekdays from 3-9" and its example names ids 0 and 1 as project-defined
   special days [D hint], but the document never says "3 is Monday". Second
   question in the same file: only the strings `Daytimer` (Config object
-  registry) and `IRCV2Daytimer` (the fork's fixture sub-controls) have been
+  registry) and `IRCV2Daytimer` (seen on sub-controls in field deliveries,
+  not in a capture here) have been
   seen [D, O]; `IRCDaytimer` and `PoolDaytimer` rest on research note R4 §3.3
   [I], so two registered type names may be wrong and would then never match a
   parsed control.
@@ -1281,9 +1375,9 @@ after a password change, duplicate-entry abort) and will live in
 - **Pass:** a Tuesday entry carries mode 4, a Sunday entry 9, and the special
   days use the ids the `modeList` text names; the sub-control type strings are
   exactly `IRCDaytimer` / `IRCV2Daytimer` / `PoolDaytimer`.
-- **Fail:** the weekday base is not 3 (change `DAYTIMER_WEEKDAY_MODE_BASE`, the
-  one constant), or a type string differs (change that one `loxone_type`
-  ClassVar; an unmatched string means the control parses as a plain `Control`
+- **Fail:** the weekday base is not 3 (change the one weekday-base constant of
+  the mapping), or a type string differs (change that one registered type
+  name; an unmatched string means the control parses as a plain `Control`
   and loses its helpers silently).
 - **Why it matters:** every schedule view ("what will the heating do
   tonight?") and every calendar entity is built from this mapping; an
@@ -1344,22 +1438,21 @@ after a password change, duplicate-entry abort) and will live in
   actually arrived.
 - **Result:** open
 
-### LC-R.2a-2. The legacy `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
+### LC-R.2a-2. The pre-JWT `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
 
-- **Helper:** `refreshtoken_legacy` in the command builders (named in
-  `docs/spec/auth.md` §4.9; the vector is pinned in
-  `docs/spec/vectors/auth-commands.json`).
+- **Helper:** the pre-JWT refresh builder, removed with the 10.2 firmware
+  floor (`docs/spec/auth.md` §4.9; see the Withdrawn note below).
 - **The doubt:** [I] the trailing slash of
   `jdev/sys/refreshtoken/{tokenHash}/{user}/` (without which the hash
-  would glue onto the command word) rests on an old-client behaviour
-  note only; the v16 document names the legacy refresh but not this
+  would glue onto the command word) rests on an earlier client's behaviour
+  note only; the v16 document names the pre-JWT refresh command but not this
   detail, and no device below firmware 10.2 has ever been contacted here.
   The house Miniserver (fw 17.2.8.28) cannot answer this — firmware
   ≥ 10.2 takes `refreshjwt` instead.
 - **Observe first (read-only):** needs a volunteer with a pre-10.2
   Miniserver; read-only is not possible for a form question — this entry
   is a *capture* request, not a house test.
-- **Test (volunteer runs it, with the owner's go):** one legacy refresh
+- **Test (volunteer runs it, with the owner's go):** one pre-JWT refresh
   against a dedicated test user on that device; record the command form
   that receives a non-404 `LL` answer.
 - **Pass:** the slashed form is accepted — the entry settles with the
@@ -1372,13 +1465,15 @@ after a password change, duplicate-entry abort) and will live in
   nothing, so it would look like success.
 - **Result:** open
 
-- **Withdrawn (2026-11-03, WP-F.7):** the path this entry asks about is
-  **removed**, so the question can no longer be answered by our code: the
-  supported firmware floor is 10.2 (`docs/spec/auth.md` §4.9), the pre-JWT
-  `refreshtoken` builder and its vector are gone, and Loxone's own client's
-  pre-JWT refresh form carries no trailing slash either. The entry and its
-  id stay here, unedited above, because ids are never reused; nobody needs
-  a pre-10.2 volunteer for us any more.
+- **Withdrawn (2026-11-03, with the 10.2 firmware floor):** the path this
+  entry asks about is **removed**, so the question can no longer be
+  answered by our code: the supported firmware floor is 10.2
+  (`docs/spec/auth.md` §4.9), the pre-JWT `refreshtoken` builder and its
+  vector are gone, and Loxone's own client's pre-JWT refresh form carries
+  no trailing slash either. The entry and its id stay here — the
+  firmware-floor decision removed this path, it did not re-decide the entry
+  above — because ids are never reused; nobody needs a pre-10.2 volunteer
+  for us any more.
 
 ### LC-R.2a-3. Is the plain (unencrypted) `keyexchange` command accepted on firmware 17? — owned by R.2a
 
@@ -1457,8 +1552,14 @@ after a password change, duplicate-entry abort) and will live in
   the separator inside the parentheses matters, whether a dot decimal is
   accepted regardless of the project's locale, and whether a trailing
   `.0` (`manualPosition/70.0`) is always treated as `70`. The specs
-  require the shortest dot form and keep the `, ` colour separator
-  because that is what observed traffic shows working.
+  require the shortest dot form and emit the documented **unspaced**
+  colour separator — `hsv(210,50,80)` — because that is the *Structure
+  File* grammar and the document's own state example (`temp(100,4483)`)
+  [D §ColorPickerV2 2261-2264, 2203]; the spaced `", "` form seen in older
+  field traffic is tolerated **on read** but is unverified as *required*,
+  and the separator is one constant
+  (`docs/spec/controls/lighting.md` §ColorPickerV2, the `hsv`/`temp` command
+  rows; `ctl-lt-013` pins the unspaced form on a planned turn-on).
 - **Observe first (read-only):** if a capture of the Lox App's own
   commands for these actions exists (recorded frames), that is the
   strongest evidence — check it before writing anything.
@@ -1702,7 +1803,7 @@ after a password change, duplicate-entry abort) and will live in
   test proves nothing: with zero padding, a plaintext and that plaintext
   plus one NUL encrypt to the *same* bytes unless the length is a multiple
   of 16 (pinned in `docs/spec/vectors/crypto.json`,
-  `aes-256-cbc-unaligned-nul-same-as-stripped`; WP-F.7 S-11). So: (1) have
+  `aes-256-cbc-unaligned-nul-same-as-stripped`). So: (1) have
   the builder print `len(plaintext)` for the encrypted login command and
   record the **length only** — never the plaintext, never a hash; (2)
   choose the message-salt byte count (the salt generator's length is the
@@ -2014,7 +2115,7 @@ after a password change, duplicate-entry abort) and will live in
 
 ## Settled
 
-The fork's 2026-09-10 live run settled no `F#` entry from the list above
+The 2026-09-10 live run settled no `F#` entry from the list above
 (it covered other areas and items 1–4 could not be tested on that
 installation), and no entry above has closed since. The three entries below
 are WP-F.10 restatements: already-settled predecessor-run facts recorded so
@@ -2050,7 +2151,11 @@ move the entry here.
 ### LC-F.10-2. Ventilation: `setMode` is inert; speed travels `setTimer` — settled negative by the 2026-09-13 run (restated by F.10)
 
 - **Helper:** the ventilation command builders (`docs/spec/controls/ventilation.md`;
-  vectors `ctl-cl-025/027`).
+  vectors `ctl-cl-025/027`). The *manual timer, profile index −1* the result
+  below reports is borne by the same 2026-09-13 record as **LC-A.11-6** —
+  that entry writes the profile-index rule down and keeps every half beyond
+  −1 open; `docs/spec/controls/ventilation.md` §Commands cites this entry for
+  the −1 default.
 - **The doubt (before the run):** whether `setMode` changes anything on
   modern firmware (the *Structure File* lists it) or the block only obeys the
   self-reverting `setTimer` override.
