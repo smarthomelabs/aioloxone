@@ -25,7 +25,7 @@ datetime [S].
 | `value_at(moment)` | the covering entry's value, else the default | [D] |
 | `is_on_at(moment)` | a **digital** daytimer is on while *any* entry covers the moment — "digital daytimers outputs are 'On' as long as an entry exists" | [D §Daytimer 2369-2371] |
 
-## Mode ids and window bounds — the two inferred rules
+## Mode ids and window bounds — the inferred rules
 
 **Weekday ids.** The mode list ends with "all weekdays from 3-9" and its
 example names ids 0 (`Feiertag`, holiday) and 1 (`Urlaub`, vacation) as
@@ -37,13 +37,25 @@ sub-control type strings]. Special-day ids can only come from the caller
 (an `extra_modes` argument) — no library code can know a project's
 holidays [D + S].
 
+**Window bounds.** Times are minutes since local midnight [D
+§Daytimer 2371]. The minutes domain (closed, 0–1440 inclusive), the
+`1440` → `24:00` rendering and reverse, and the reported-not-wrapped
+out-of-domain handling (`minutes-out-of-range`) are the shared
+minutes-since-midnight helper of the protocol layer — the rule is
+**protocol.md §9.4** and this spec does not restate or re-decide it
+[P — cross-lane pointer, WP-F.10]. What is this layer's own and is
+**not in the document**: `from` is **inclusive**, `to` **exclusive**
+— a window covers `[from, to)`, so consecutive windows tile without
+overlap or gap [I — **LC-F.10-5**: one app-created window read from
+the identifier-4 table settles which minute edges are covered;
+`ctl-dt-002`].
+
 **Midnight wrap.** A window whose `to` precedes its `from` covers past
 midnight (the only reading that can express 22:00-06:00); **equal bounds
-cover nothing** (an empty window, not an all-day one). Times are minutes
-since local midnight [D §Daytimer 2371], bounded by 1440. The document
+cover nothing** (an empty window, not an all-day one). The document
 never states the inverted case [I — **LC-A.11-9**: read one app-created
 night window from the identifier-4 table; if the app stored two entries
-instead, the wrap branch is dropped].
+instead, the wrap branch is dropped; `ctl-dt-003`].
 
 ## Entry values per family
 
@@ -106,4 +118,6 @@ redaction material [S].
   `parse_daytimer_mode_list`, `irc_v2_entry_temperature`, constants
   `DAYTIMER_WEEKDAY_MODE_BASE`, `DAYTIMER_MINUTES_PER_DAY`.
 * **Open flips:** LC-A.11-8 (weekday base + type strings), LC-A.11-9
-  (wrap), LC-A.3-2 (the table layout itself — protocol layer).
+  (wrap), LC-F.10-5 (which minute edges a window covers — `from`
+  inclusive / `to` exclusive), LC-A.3-2 (the table layout itself —
+  protocol layer), protocol.md §9.4 (the minutes domain, owned there).
