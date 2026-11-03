@@ -2,9 +2,12 @@
 
 Status: R.2 behaviour specification (WP-R §4 R.2a), companion to
 [`protocol.md`](protocol.md); tag legend and source definitions are
-there. This file specifies the whole authentication surface of the
-websocket protocol: key exchange, credential hashing, the token
-lifecycle, per-message salts, secured (visualisation-password)
+there. Revised by WP-F.7 (review findings S-8, S-10…S-22): the token
+startup path, the per-command key request, the encrypted-form map, the
+routing algorithm and the state machine's transitions are now written
+out instead of implied. This file specifies the whole authentication
+surface of the websocket protocol: key exchange, credential hashing, the
+token lifecycle, per-message salts, secured (visualisation-password)
 commands, command encryption, close-code policy and the authentication
 deadline. Everything is sans-I/O: the machine consumes parsed replies
 and injected clock values and emits *actions* (send this command, emit
@@ -447,15 +450,15 @@ a transport log records the failure at most [P].
 4.9 **Supported firmware floor: 10.2.** Token acquisition over this
 transport exists only as `getjwt`, and JSON Web Tokens arrived in 10.2
 [D v16 p. 4, 29]. The machine therefore has **no pre-JWT path**: `gettoken`
-acquisition is not specified at all, and the legacy `refreshtoken`
-command is **removed** from the builders — its documented trailing-slash
-shape had no source beyond an old-client note, and Loxone's own client's
-legacy refresh form carries no trailing slash [X, `vendor/Commands.js`
-`TOKEN.REFRESH`]. A Miniserver whose bootstrap reports firmware below
-10.2 is reported **unsupported** before the socket opens, carrying the
-firmware string it came from [P — a floor the library states beats a
-token path that cannot work; the bootstrap version field is
-`jdev/cfg/apiKey`, D v16 p. 8 step 1].
+acquisition is not specified at all, and the pre-JWT `refreshtoken`
+command is **removed** from the builders — its trailing-slash shape was
+[I], sourced only from an old-client behaviour note, and Loxone's own
+client's pre-JWT refresh form carries no trailing slash at all [X,
+`vendor/Commands.js` `TOKEN.REFRESH`]. A Miniserver whose bootstrap
+reports firmware below 10.2 is reported **unsupported** before the
+socket opens, carrying the firmware string it came from [P — a floor the
+library states beats a token path that cannot work; the bootstrap
+version field is `jdev/cfg/apiKey`, D v16 p. 8 step 1].
 **Owner decision (default written here):** a lower floor needs a
 specified `gettoken` acquisition (command form, slots, reply shape,
 hashing) — until that exists, 10.2 stands. **LC-R.2a-2** is withdrawn as
@@ -668,52 +671,191 @@ v16 p. 27, websocket steps 1 and 4: encrypt/decrypt with "the key, iv
 and salt negotiated during the websocket connection establishment"]
 [P].
 
-7.2 The encrypted-text command form (websocket) [D v16 p. 27]:
+7.2 **The encrypted-command plaintext — this section is its single
+owner.** [D v16 p. 26 step 4, p. 27 websocket steps 1–3]
 
 ```
 plaintext = "salt/{salt}/{command}"
 cipher    = base64( AES-256-CBC(zeropad(plaintext)) )
-wire      = "jdev/sys/enc/" + percent_encode(cipher)
+wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
 ```
 
-`jdev/sys/fenc/{cipher}` is identical except that the Miniserver
-AES-encrypts its **response value** too [D v16 p. 27]. The HTTP-only
-`?sk=` session-key append variant [D p. 27 steps 10–12] belongs to the
-HTTP layer, not this socket spec. Icons, files and statistics are not
-encryptable commands [D v16 p. 26].
+* **No terminator.** The plaintext is exactly the salted command: no NUL
+  byte, no newline, nothing appended before the zero padding [D v16
+  p. 26–27, whose worked example is `salt/{salt}/{cmd}` with `{cmd}` =
+  `jdev/sps/io/AI1/on` — a bare command; X — `vendor/CryptoAdapter.js`
+  `aesEncrypt` pads with CryptoJS `ZeroPadding`, which appends padding
+  bytes and nothing else]. `transport.md` §5.6 points here and states no
+  rule of its own.
+* **The flip is one line in one helper.** The terminated form stays
+  reachable as a single named switch in the encrypted-command builder
+  (`encrypted_command(..., nul_terminated=False)` — the keyword default
+  is the whole decision, and that builder is the only place the two
+  forms differ), together with **LC-R.2d-1** [P]. *Owner decision:* if
+  the terminated form is to ship, that default becomes `True` and no
+  other rule in this file moves.
+* **Why the live check needs an aligned plaintext:** with zero padding,
+  a plaintext and that plaintext plus one NUL encrypt identically unless
+  the plaintext is a multiple of 16 bytes — pinned by `vectors/
+  crypto.json` (`aes-256-cbc-unaligned-nul-same-as-stripped`,
+  `aes-256-cbc-aligned-plaintext-no-terminator`,
+  `aes-256-cbc-aligned-plaintext-with-nul`) [P].
+* `zeropad` appends zero bytes until the length is a multiple of 16; an
+  already aligned plaintext gains **nothing** (PKCS#7 would add a whole
+  block — the difference the aligned vectors pin) [D p. 26 + X].
+* `jdev/sys/fenc/{cipher}` is identical except that the Miniserver
+  AES-encrypts its **response value** too [D v16 p. 27]; §7.6 decides
+  which commands use which form, §7.7 decrypts the reply.
+* The `enc`/`fenc` cipher is percent-encoded on the way out (§7.2 wire
+  line) [D v16 p. 27 step 2 + X — `getLxAesEncryptedCmd` encodes the
+  base64]; the base64 of the **key exchange** is not (§2.4a).
+* The HTTP-only `?sk=` session-key append variant [D p. 27 steps 10–12]
+  belongs to the HTTP layer, not this socket spec. Icons, files and
+  statistics are not encryptable commands [D v16 p. 26].
 
 7.3 **Padding: zeros out, tolerant back.** Outgoing: zero padding only
 [D p. 26 + X — `vendor/CryptoAdapter.js` uses ZeroPadding for encrypt
-and decrypt]. Incoming: the reply-side acceptance point strips trailing
-NUL bytes and also accepts a well-formed PKCS#7 pad over them — this
-"PKCS#7 over NUL" shape is what Loxone's own client's decrypt path and
-the padding-tolerant shapes of other clients imply [X], never observed
-by this library (**LC-A.4-1** covers observing the reply padding) — so
-it is a *tolerance*, named as one function (`strip_reply_padding`), and
-the encrypt path must never call it [P + R]. Tolerate additionally a
-final block that is short: right-pad the ciphertext with zeros to the
-block size before decrypting — a documented workaround for old
-Miniserver builds [X, `checkBlockSize`, whose comment cites an old-server
-bug].
+and decrypt]. Incoming: the reply-side acceptance point is one named
+function, `strip_reply_padding`, and the encrypt path must never call it
+[P]. What it accepts is **this library's tolerance [P], not another
+client's behaviour**: it removes trailing NUL bytes and a well-formed
+PKCS#7 pad — "PKCS#7 over NUL" included, i.e. a buffer that was
+zero-padded and *then* PKCS#7-padded — so that all three shapes resolve
+to one plaintext. Loxone's own client strips **zero padding only** (its
+decrypt path uses `ZeroPadding`) and pads a short final block: the
+PKCS#7 half of this rule therefore has no [X] behind it, and the earlier
+[X] tag here was an over-claim [P]. The strips run at most twice, so a
+plaintext that legitimately ends in pad-shaped bytes is not eaten twice
+[P].
 
-7.4 **Reply envelope of encrypted commands.** The reply's `control`
-field identifies which command an LL reply answers. For encrypted
-commands the observed shape carries the per-message salt envelope
-`salt/{salt}/{command}` before the command word [I — old capture note
-only; named helper `command_word_of_control(control)` strips an optional
-`salt/<hex>/` prefix, then matches the command word case-insensitively;
-**LC-R.2a-1** records one raw fw-17 reply]. The helper must equally
-accept a bare command-word control field — routing never depends on the
-envelope being present [P], and it never depends on the route behind
-the envelope carrying `dev/...` rather than `jdev/...` — both spellings
-occur in the record and the prefix is not routing material (protocol
-spec §6.8) [P]. `fenc` replies carry plain (not
-percent-encoded) base64 ciphertext in the value position [I — same
-observation, same live check].
+* **Short final block:** right-pad the **ciphertext** with zeros to the
+  AES block size (16 bytes) before decrypting — the old-build workaround
+  Loxone's own client applies [X, `checkBlockSize`, whose comment cites
+  an old-server bug]. That client measures the shortfall in *hex
+  characters*, which pads to 8 bytes; the rule here is the stricter one
+  [X + P].
+* Every accepted shape is pinned by `vectors/crypto.json`
+  (`aes-256-cbc-decrypt-*`), each computed with `openssl` and confirmed
+  by decrypting it back [P]. **LC-A.4-1** remains the check that
+  observes which padding firmware 17 really sends.
+
+7.4 **Extracting the command word — the algorithm.** The reply's
+`control` field is a path echo, and reply routing keys the whole auth
+machine on it. `command_word_of_control(control)` is the single
+extraction point; the transport's correlation key (§7.4a) is built from
+the same call [P]. Steps, applied in order:
+
+1. **Strip envelopes.** Optionally remove a leading `salt/<hex>/`; then,
+   if the next segment is `nextsalt`, remove it **and its two hex
+   segments** (`nextSalt/<prev>/<next>/`) and continue with what follows,
+   because that envelope wraps the real command [D v16 p. 9 "Update the
+   {salt}", p. 26 step 4]. Envelopes are optional: routing never depends
+   on one being present [P].
+2. **Strip a leading `j`** from the remaining path — the document states
+   the answer carries `dev` where the client sent `jdev` [D v16 p. 13],
+   and the repository's corpus sample also shows the `jdev` echo, but
+   that sample is hand-built (`"source": "synthetic"`), so
+   accept-both is [P] while the `dev/` spelling is the documented one
+   [D + P]. Routing never depends on which arrives (protocol spec §6.8).
+3. **`dev/<area>/<word>/…`** (three or more segments): the word is
+   **segment 3**, lower-cased — `getkey2`, `keyexchange`, `enc`, `io`,
+   `ios`, `enablebinstatusupdate`, `loxappversion3`. Segments 1–2 (`dev`
+   and `sys`/`sps`) are never routing material.
+4. **An un-prefixed command** (fewer than three segments, or a first
+   segment that is not `dev`): the word is **segment 1**, lower-cased —
+   `authwithtoken/{hash}/{user}` → `authwithtoken` [D v16 p. 31].
+5. **Nothing usable** (empty, or envelopes only) → error
+   `unroutable-control`: the reply addresses nothing and is handled as
+   transport §4.2's unsolicited-reply diagnostic [P].
+6. Words and routes are case-insensitive, path **arguments** are not
+   [O]; the returned word is always lower-case so one constant set
+   (§7.5) serves every spelling. `getkey` and `getkey2` are **different**
+   words: extraction compares segment text, never a prefix.
+
+7.4a **The correlation key the transport matches on.** Routing on the
+word alone collapses commands that must not collapse, so the key is [P]:
+
+| command | correlation key | note |
+|---|---|---|
+| `io` | `io:<uuid>` | uuid = segment 4, lower-cased (`dev/sps/io/{uuid}/{action}`) |
+| `ios` | `ios:<uuid>` | `dev/sps/ios/{hash}/{uuid}/{action}` — the **hash segment is a secret**: never part of the key, never logged, never returned in an error or a repr (§9.1) |
+| `enc`, `fenc` | `enc`, `fenc` | the outer echo names no inner command — fallback below |
+| every other word | the word alone | `keyexchange`, `getkey`, `getkey2`, `getvisusalt`, `getjwt`, `checktoken`, `authwithtoken`, `refreshjwt`, `killtoken`, `enablebinstatusupdate`, `loxappversion3`, … |
+
+* Two outstanding commands sharing one key resolve **in send order
+  (FIFO)** [P — transport §4.2 owns the queue].
+* **Outer-echo fallback.** If an encrypted command's reply echoes the
+  outer route (`dev/sys/enc/{cipher}`) instead of the inner command, the
+  word is `enc`/`fenc` and identifies nothing: the transport resolves it
+  FIFO among the outstanding **encrypted** commands and classifies it
+  with the request side's knowledge of what it sent (§7.5) [I —
+  unrecorded by this library: **LC-F.7-2**]. A client must never
+  *require* the inner echo [P].
+* Every shape listed under S-13 of the review is pinned by
+  `vectors/auth-commands.json` (`routing-*`, `correlation-*`).
 
 7.5 Auth-command replies (§1 command set + `keyexchange`) are consumed by
 the auth machine and are **never** forwarded to subscribers and never
-logged unredacted [P — contract v1 invariant; protocol spec §6.9].
+logged unredacted [P — contract v1 invariant; protocol spec §6.9]. The
+word set is protocol spec §6.9's, matched against §7.4's extracted word.
+When an encrypted auth command echoes only the outer `enc` route, the
+classification comes from the **outstanding request**, not from the
+echo: the transport knows what it sent under that key, so an encrypted
+`authwithtoken` stays invisible to subscribers whichever echo arrives
+[P — same open check as §7.4a, **LC-F.7-2**].
+
+7.6 **Which command travels in which form.** **Every command whose reply
+carries a secret rides `fenc`, every command whose request carries a
+secret rides at least `enc`, and only `keyexchange`, `getkey`,
+`getkey2` and `getvisusalt` travel plain — over `ws` and over `wss`
+alike.** [P, built on D v16 p. 27 and X]
+
+| form | commands | why |
+|---|---|---|
+| `fenc` (request **and** response value encrypted) | `getjwt`, `refreshjwt`, `checktoken`, `authwithtoken`, `killtoken`, `securedDetails` | their **replies** carry a token, a new token, a token's expiry, or stream/SIP credentials; with `enc` "only the command itself is encrypted" [D v16 p. 27], so those values would leave the Miniserver in clear on a plain `ws` Gen 1 socket [D p. 27 + X — Loxone's own client sends the token commands and the visualisation-salt request with request **and** response encryption, `EncryptionType.REQUEST_RESPONSE_VAL` in `modules/WebSocket.js` / `modules/TokenHandler.js` + P] |
+| `enc` (request only) | `ios`, `checkuservisupwd`, and ordinary commands the transport chooses to encrypt | the secret (the secured-command hash) is in the **request**; the reply is a state value or a code [D v16 p. 14 + X — Loxone's own client's default for ordinary commands is request-only encryption + P] |
+| plain | `keyexchange`, `getkey`, `getkey2`, `getvisusalt` | they must work before any key exists, and none of them carries a secret: the key exchange carries an RSA-encrypted blob, the challenges answer a nonce [D v16 p. 8–9, 14, 26–27 + X + P] |
+
+* `keepalive` and the structure download are not auth commands and stay
+  where the transport spec puts them [P].
+* **Never** encrypt what the document excludes: icons, files,
+  `LoxAPP3.json` (which supports `enc` only) and statistics [D v16
+  p. 26].
+
+7.6a **Policy over TLS (`wss`)**: the same table, unchanged [P]. Reasons:
+Loxone lifted the *mandatory* application-layer encryption for token
+acquisition since 11.2 under TLS [D v16 p. 3, p. 29], but the same
+document family still states that **older firmware (before 11.2.10.22)
+requires application-layer encryption for token commands even when TLS is
+in place** [D v16 p. 14], and the library cannot assume a generation
+before it has talked to it. One table over both transports is also the
+only version that cannot silently downgrade a `wss` session's token
+replies to clear. Cost: one extra AES pass per auth command, which the
+Gen 2 hardware absorbs [P].
+
+7.7 **Decrypting an `fenc` reply value.** [D v16 p. 27 websocket step 4]
+
+1. take the LL reply's `value` as text: **plain base64**, not
+   percent-encoded [I — same observation and same live check as §7.4,
+   **LC-R.2a-1**]; additionally accept a percent-encoded value and decode
+   it first, since mirroring the outbound URI-Component-Encode step
+   inbound is a shape another implementation could produce [P];
+2. base64-decode;
+3. if the final block is short, right-pad the ciphertext with zeros to
+   the block size (§7.3) [P + X];
+4. AES-256-CBC decrypt with the **session key and iv of §2** — there is
+   no per-message iv on this socket [D v16 p. 27 websocket step 1];
+5. `strip_reply_padding` (§7.3); the result is the very value the
+   command would have answered in clear, and it parses under the same
+   rules as a clear reply (protocol spec §6), so an object value stays
+   an object value [P].
+
+A value that is not valid base64, or whose plaintext nothing in §7.3
+accepts, is the protocol error `fenc-reply-unusable`: it never becomes an
+empty success [P]. A `401` *on the request* keeps its documented meaning
+"could not decrypt" [D v16 p. 27 step 14] — which is also why the key
+exchange must be the first thing on the socket (transport §3.2).
+Vectors: `vectors/crypto.json` (`aes-256-cbc-decrypt-*`).
 
 ## 8. Close codes and error codes
 
@@ -737,12 +879,14 @@ this library's decision (recorded verification debt notes that the
 they are client decisions, not hardware claims).
 
 8.2 LL/HTTP codes relevant here [D v16 p. 9, 34]: `400` command before
-auth; `401` unauthorised **or an encrypted request that failed to
-decrypt**; `403` insufficient rights; `404` unknown command; `420`
-authentication timeout (§1.2); `423` user disabled; `429` brute force;
-`500` failed — wrong visualisation password on `ios` (§6.2); `503`
-restarting; `901` connection limit. Extra codes handled by Loxone's own
-client: `477` invalid token (§4.7) [X].
+auth — or, on a token command, "refused, says nothing about the token"
+(§4.7); `401` unauthorised, **an encrypted request that failed to
+decrypt** [D p. 27 step 14], or the one-time key expired (§4.4a); `403`
+insufficient rights; `404` unknown command; `420` authentication timeout
+(§1.2); `423` user disabled; `429` brute force; `500` failed — wrong
+visualisation password on `ios` (§6.2); `503` restarting; `901`
+connection limit. Extra codes handled by Loxone's own client: `477`
+invalid token (§4.7) [X].
 
 8.3 An out-of-service header (protocol spec §2.2, identifier 5) and a
 `503` mean *restarting*: reconnect with backoff, **do not**
@@ -752,13 +896,18 @@ reauthenticate [D v16 p. 20 + P].
 
 9.1 These never appear in a log line, an exception message, a `repr`, a
 diagnostic payload or a subscriber callback: passwords, password/
-visualisation hashes, exchange keys and salts, message salts, tokens
-(`repr` shows `***`), JWT text, and the `getkey2`/`getvisusalt` reply
-contents [P — contract v1 + `LIVE-CHECKS` redaction discipline].
+visualisation hashes, the `ios`/`checkuservisupwd` secured-command hash
+(§7.4a), exchange keys and salts, message salts, tokens (`repr` shows
+`***`), JWT text, the fetched public key (§2.6), and the
+`getkey2`/`getvisusalt` reply contents [P — contract v1 + `LIVE-CHECKS`
+redaction discipline].
 
 9.2 The persisted token object carries the token (persistence needs it),
 `validUntil`, `hashAlg` and the `unsecurePass` flag — and deliberately
-**no password field** [P — contract v1 `TokenData`].
+**no password field** [P — contract v1 `TokenData`]. `hashAlg` is not
+optional decoration: §4.4a needs it to hash a token command with a key
+that arrived without an algorithm. The client identity of §4.3 persists
+beside it, so a restart re-uses both [P].
 
 ## Improvements (this layer, WP-R §5)
 
@@ -768,29 +917,46 @@ contents [P — contract v1 + `LIVE-CHECKS` redaction discipline].
   `vectors/auth-commands.json`, computed only with system `openssl` and
   Python stdlib `hashlib`/`hmac`/`struct` from the documented formulas
   (commands recorded in the R.2a report and in each vector file's
-  `note`). [P]
+  `note`); `vectors/auth-machine.json` adds the transition and
+  pure-decision cases, which need no crypto at all. [P]
 * **Diagnostics over logs** (N5): the auth machine returns actions and
   reasons; it never logs. Kill-best-effort reporting travels as an
   action result [P].
+* **One place per rule (added by WP-F.7).** The encrypted-command
+  plaintext rule lives once, in §7.2, and `transport.md` §5.6 is a
+  pointer; the `enc`/`fenc`/plain choice lives once, in §7.6's table,
+  which the command builders read as one constant map; the token-code
+  reading lives once, in §4.7's table, which §1's diagram and §4.10's
+  transitions restate without adding a rule; `command_word_of_control`
+  (§7.4) is the only extractor, and the transport's correlation key is
+  derived from it rather than parsed a second time [P — WP-R §5.3].
 * **One hash chain, one command grammar**: the hash chain (§3.2) exists
   once (one function per step), the wire grammar (§4, §7.2) exists once
-  (one builder per command); the auth command-word set (§7.5) is shared
-  with the LL parser as a single constant. These are the shapes stated
-  twice in this layer that R.3 must generate or pin [P — WP-R §5.3].
+  (one builder per command, `nul_terminated` as its only switch); the
+  auth command-word set (§7.5) is shared with the LL parser as a single
+  constant. These are the shapes stated twice in this layer that R.3
+  must generate or pin [P — WP-R §5.3].
+* **State table, not folklore**: §4.10 is the machine, and
+  `vectors/auth-machine.json` carries one case per row. A transition
+  that no vector pins is treated as unwritten [P].
 * **Property tests** (WP-R §5.4): for every text under 4 KiB,
   `decrypt(encrypt(t)) == t` under the zero-pad/strip rules; reply
   padding acceptance accepts exactly {NUL, PKCS#7, PKCS#7-over-NUL,
   short-final-block} shapes and raises nothing else; every command
   builder emits a path with the documented slot count for arbitrary
-  credential input (no crashes, no unescaped separators) [P].
-* **No clock, no timers** in this layer: refresh cadence and salt
-  rotation are pure functions of injected values (§4.6, §5.2), so the
-  cadence is testable without time [P].
+  credential input (no crashes, no unescaped separators); the §7.6 map
+  covers every command this file names, so a new command without a form
+  fails a test rather than defaulting to plain [P].
+* **No clock, no timers** in this layer: refresh cadence (§4.6, including
+  the unknown-lifespan minimum) and salt rotation (§5.2) are pure
+  functions of injected values, so the cadence is testable without time
+  [P].
 * **Never-kill invariant made structural**: no code path from the
   refresh or connection-failure branches reaches the kill builder; only
   the explicit entry-removal entry point does (§4.6–§4.8) — a test of
   unreachability, not a comment [P].
 * **Marked unknowns**: every rule above that rests on an unrun check is
   tagged with its id (`LC-A.2-1`, `LC-A.4-1`, `LC-A.4-2`, `LC-A.5-1`,
-  `F#8`, `F#12`, `LC-R.2a-1…3`); R.3 hardens none of them into the
-  public API beyond its named helper.
+  `F#8`, `F#12`, `LC-R.2a-1`, `LC-R.2d-1`, `LC-F.6-1`, `LC-F.7-1…3`;
+  `LC-R.2a-2` is withdrawn, path removed, §4.9); R.3 hardens none of
+  them into the public API beyond its named helper.
