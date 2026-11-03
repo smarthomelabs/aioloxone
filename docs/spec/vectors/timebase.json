@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "timebase",
-  "note": "Timebase conversions per docs/spec/protocol.md section 9. Expected instants computed with Python stdlib datetime (timezone-aware UTC) on 2026-11-01; ISO 8601 UTC strings are the expected printed form. Case families: given {\"from_2009_utc_seconds\": N} -> expect ISO string (N may be negative: values before 2009-01-01 are legal and print before the epoch); given {\"to_2009_utc_seconds\": \"<ISO UTC>\"} -> expect N; given {\"minutes_since_midnight\": N} -> expect \"HH:MM\" (local wall-clock time of day, no date, no zone); given {\"unix_seconds\": N} -> expect ISO string. The weather per-entry conversion is inference on the same 2009-UTC base, unverified until LC-A.3-3 runs; the helper keeps the raw field and the conversion is the named helper weather_entry_time().",
+  "note": "Timebase conversions per docs/spec/protocol.md section 9. Expected instants computed with Python stdlib datetime (timezone-aware UTC) on 2026-11-01; ISO 8601 UTC strings are the expected printed form; minute values of the 9.4 rule checked with plain integer arithmetic on 2026-11-02 (commands in docs/rework/reports/WP-F.6.md). Case families: given {\"from_2009_utc_seconds\": N} -> expect ISO string (N may be negative: values before 2009-01-01 are legal and print before the epoch); given {\"to_2009_utc_seconds\": \"<ISO UTC>\"} -> expect N; given {\"minutes_since_midnight\": N} -> expect \"HH:MM\" (local wall-clock time of day, no date, no zone); given {\"to_minutes_since_midnight\": \"HH:MM\"} -> expect N; given {\"unix_seconds\": N} -> expect ISO string. The minutes helper's domain is 0-1440 inclusive, 1440 being the END of the day and printing as \"24:00\" (protocol.md 9.4); a value outside the domain is reported, not wrapped: expect {\"error\": \"minutes-out-of-range\"}. The weather per-entry conversion is inference on the same 2009-UTC base, unverified until LC-A.3-3 runs; the helper keeps the raw field and the conversion is the named helper weather_entry_time().",
   "cases": [
     {
       "id": "from-2009-epoch-zero",
@@ -62,6 +62,48 @@
       "source": "[D Communicating v16.0 p. 22] base arithmetic",
       "given": { "minutes_since_midnight": 1439 },
       "expect": "23:59"
+    },
+    {
+      "id": "minutes-since-midnight-end-of-day",
+      "source": "[P protocol.md 9.4] 1440 is the END of the day and prints as 24:00, distinct from 00:00; the sibling controls spec bounds daytimer values by 1440",
+      "given": { "minutes_since_midnight": 1440 },
+      "expect": "24:00"
+    },
+    {
+      "id": "minutes-since-midnight-below-domain",
+      "source": "[P protocol.md 9.4] -1 is outside 0-1440: reported, never wrapped modulo 1440 and never clamped",
+      "given": { "minutes_since_midnight": -1 },
+      "expect": { "error": "minutes-out-of-range" }
+    },
+    {
+      "id": "minutes-since-midnight-above-domain",
+      "source": "[P protocol.md 9.4] 1441 is outside 0-1440 (1440 itself is still in the domain): reported, not wrapped to 00:01",
+      "given": { "minutes_since_midnight": 1441 },
+      "expect": { "error": "minutes-out-of-range" }
+    },
+    {
+      "id": "to-minutes-midnight-zero",
+      "source": "[P protocol.md 9.4] reverse direction; checked with plain arithmetic 0*60+0",
+      "given": { "to_minutes_since_midnight": "00:00" },
+      "expect": 0
+    },
+    {
+      "id": "to-minutes-midnight-morning",
+      "source": "[P protocol.md 9.4] reverse direction; the value used by the vectors/tables.json daytimer case; checked with 8*60",
+      "given": { "to_minutes_since_midnight": "08:00" },
+      "expect": 480
+    },
+    {
+      "id": "to-minutes-midnight-last-minute",
+      "source": "[P protocol.md 9.4] reverse direction; checked with 23*60+59",
+      "given": { "to_minutes_since_midnight": "23:59" },
+      "expect": 1439
+    },
+    {
+      "id": "to-minutes-midnight-end-of-day",
+      "source": "[P protocol.md 9.4] reverse direction; 24:00 maps back to the end-of-day bound 1440, not to 0; checked with 24*60",
+      "given": { "to_minutes_since_midnight": "24:00" },
+      "expect": 1440
     },
     {
       "id": "weather-entry-timestamp-helper-belief",

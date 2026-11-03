@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "ll",
-  "note": "LL text-reply dialects per docs/spec/protocol.md section 6. Shapes are the fw-17 dialect set recorded in tests/corpus/ll-dialects (shapes cited, no recorded contents copied); the code-in-string example form is also shown in lxcommunicator modules/WebSocket.js [X]. All strings are synthetic placeholders; no real secret appears anywhere. Given {\"text\": \"<the websocket text message>\"}; expect {\"dialect\": \"upper_code_string\"|\"lower_code_object\"|\"bare_json\"|\"bare_json_string\"|\"html_error\", \"control\": \"<as echoed>\", \"code\": <int>, \"value\": <string or object or null>} — bare_json has no control/code (value is the document), bare_json_string carries \"data\" (a secret string; placeholder here), html_error carries only \"code\" (0 when the page has none). A message in none of these shapes is {\"error\": \"ll-unparsable\"}. In given.text, \"\\u0001\" is the JSON escape for the literal control character the parser must tolerate inside a string value.",
+  "note": "LL text-reply dialects per docs/spec/protocol.md section 6. Shapes are the fw-17 dialect set recorded in tests/corpus/ll-dialects (shapes cited, no recorded contents copied); the code-in-string example form is also shown in lxcommunicator modules/WebSocket.js [X]. All strings are synthetic placeholders; no real secret appears anywhere. Given {\"text\": \"<the websocket text message>\"}; expect {\"dialect\": \"upper_code_string\"|\"lower_code_object\"|\"bare_json\"|\"bare_json_string\"|\"html_error\", \"control\": \"<as echoed>\", \"code\": <int>, \"value\": <string or object or null>} — bare_json has no control/code (value is the document), bare_json_string carries \"data\" (a secret string; placeholder here), html_error carries only \"code\" (0 when the page has none). A message in none of these shapes is {\"error\": \"ll-unparsable\"}. Evidence split: the recorded dialects are upper_code_string, lower_code_object, bare_json and html_error; the bare_json_string dialect is [I] (protocol.md 6.4, LC-F.6-1) — the synthetic corpus entry hand-wrote it, no observation shows it on the wire. In given.text, \"\\u0001\" is the JSON escape for the literal control character the parser must tolerate inside a string value.",
   "cases": [
     {
       "id": "upper-code-string",
@@ -34,7 +34,7 @@
     },
     {
       "id": "bare-json-string-token-reply",
-      "source": "[O] authwithtoken may answer the bare token string (placeholder value here); distinct shape for the auth machine, protocol.md 6.4",
+      "source": "[I LC-F.6-1 protocol.md 6.4] classification shape only: a text message that is one JSON string is a decidable shape the reply-shape classifier (ll_value_shape) must name, not raise on. NO observation in this repository shows authwithtoken answering this way - the documented/[X] token-auth success is an LL envelope with an object value (modules/WebSocket.js _authWithToken); LC-F.6-1 settles the actual reply shape. Placeholder value, never a real token",
       "given": { "text": "\"eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN\"" },
       "expect": { "dialect": "bare_json_string", "data": "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN" }
     },
@@ -52,7 +52,7 @@
     },
     {
       "id": "control-character-in-value-accepted",
-      "source": "[O] real firmware replies carry raw control characters inside JSON strings (public upstream issue #517); tolerance is protocol.md 6.6",
+      "source": "[P protocol.md 6.6] raw control characters inside JSON string values are externally reported, not captured in this repository; tolerating them is a policy of this library",
       "given": { "text": "{\"LL\":{\"control\":\"dev/sps/io/text-state/on\",\"value\":\"line1\u0001line2\",\"Code\":\"200\"}}" },
       "expect": { "dialect": "upper_code_string", "control": "dev/sps/io/text-state/on", "code": 200, "value": "line1\u0001line2" }
     },

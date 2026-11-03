@@ -1736,6 +1736,53 @@ after a password change, duplicate-entry abort) and will live in
   the consumer can explain.
 - **Result:** open
 
+### LC-F.6-1. Does `authwithtoken` answer with a bare JSON string or an LL envelope? — owned by F.6 (auth lane consumes it)
+
+- **Helper:** `ll_value_shape` — the reply-shape classifier named in
+  `docs/spec/protocol.md` §6.4 (one sans-I/O function that names the
+  shape of an LL text reply: `LL` envelope with string value, `LL`
+  envelope with object value, bare JSON document, bare JSON string, HTML
+  error page). The bare-JSON-string branch of the `authwithtoken` reply
+  is the [I] rule this entry carries.
+- **The doubt:** [I] an earlier spec claimed `authwithtoken` answers
+  with a bare JSON *string* (the raw token, not an envelope), tagged as
+  observed. It is not observed anywhere in this repository: the fw-17
+  LL-algebra record does not list that shape, the RE notes and the
+  read-only live captures do not contain an `authwithtoken` reply at
+  all, and the only corpus entry that shows it (`ll-dialects`) is
+  hand-built `"source": "synthetic"`. Loxone's own web client reads the
+  `authwithtoken` reply as an `LL` **envelope whose object value**
+  carries `tokenRights` (`modules/WebSocket.js` `_authWithToken`, which
+  returns the object's `validUntil` alongside it; that field is then
+  consumed in the token store, `modules/TokenHandler.js`) — read as
+  behaviour only, not transcribed — so the [X]/documented expectation
+  is an envelope with an object value, not a bare string.
+- **Observe first (read-only):** none — this is a single reply shape and
+  the test itself is the observation. Do not open a token-login session
+  against the house device just to see a reply; run the one deliberate
+  read-only capture below.
+- **Test (owner runs it):** on any firmware generation with token auth
+  enabled, capture the single `authwithtoken` reply frame and record
+  **only** two things about it (never the token, never a JWT, never a
+  credential): (a) is the reply an `LL` **envelope** or a **bare JSON
+  value**? (b) is its `value` a JSON **string** or a JSON **object**? A
+  one-line classification, `[O] envelope/object` or `[O] bare-string`, is
+  the whole result. Redact the frame; no payload bytes enter the repo.
+- **Pass:** classification recorded → set **Result:** to it and align
+  `protocol.md` §6.4: if `envelope/object`, the [X] shape is confirmed
+  and the bare-string branch stays only as a tolerated *classifier*
+  output; if `bare-string`, promote §6.4's bare-string claim to [O] for
+  the generation tested.
+- **Fail:** reply never arrives (token auth disabled on that unit) →
+  leave this entry open, try a generation where a token exists; do not
+  fall back to the synthetic corpus shape as evidence.
+- **Why it matters:** the auth state machine consumes this reply to
+  finish a token login. Building it to the wrong shape (parsing a bare
+  string when firmware sends an envelope, or vice-versa) breaks token
+  auth on real hardware, and the failure looks like a dead token rather
+  than a shape mismatch.
+- **Result:** open
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the

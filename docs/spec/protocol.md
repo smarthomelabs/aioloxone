@@ -38,10 +38,21 @@ reply.
 ## 1. Message channels
 
 1.1 Every websocket message from the Miniserver is either a **text
-message** or a **binary message** [D v16 p. 18–19]. Binary *events* are
-each preceded by an 8-byte message header (section 2). Text messages
-carry no header; they carry LL command replies, JSON files and other
-text payloads (sections 6–7).
+message** or a **binary message** [D v16 p. 18–19]. **Every message the
+Miniserver sends — binary *or* text — is preceded by its own 8-byte
+binary message header** (section 2): "messages sent by the Miniserver
+are always prequeled by a binary message that contains a MessageHeader"
+[D v16 p. 19], and for text messages Loxone added the header
+deliberately, "in order to stay consistent in our application
+protocol" [D v16 p. 21]. Under header identifier 0 a text message is a
+command reply; under identifier 1 a text message is a file with text
+content — the structure file and other JSON/XML files "are sent as
+Text-Messages too", and `data/LoxAPP3.json` is answered "with a
+Message-Header … accordingly" [D v16 p. 21, 24–25]. Loxone's own web
+client treats a text frame that does **not** follow a pending header as
+an error and delivers a text frame under that header's type
+[X `vendor/WebSocketWrapper.js` `onmessage`]. Sections 3, 6 and 7 say
+what each message form then means.
 
 1.2 **Two frame forms exist; only one is normative on the wire.** On the
 real wire the header arrives as its own binary message and the payload
@@ -82,8 +93,8 @@ one byte, one byte, uint32 LE).
 
 | Id | Name | Body follows? |
 |---|---|---|
-| 0 | text message | yes |
-| 1 | binary file (structure file, config, images) | yes |
+| 0 | text message (LL command reply) | yes — the body is the next **text** frame (§3.2); a **binary** frame under this identifier is decoded as text (§3.2, §3.4) [P] |
+| 1 | file (structure file, config, images) | yes — a file whose content is **text** (e.g. `LoxAPP3.json`, an SVG icon) arrives as a **text** frame; a binary file (e.g. a PNG icon) arrives as a **binary** frame; the identifier is 1 either way, and the frame type is how the client tells them apart [D v16 p. 21, 24: "If it's an Text-Message, then it's an SVG … otherwise it's a PNG and the Message-Header will indicate that it's a binary file"] |
 | 2 | event table of value states | yes |
 | 3 | event table of text states | yes |
 | 4 | event table of daytimer states | yes |
@@ -114,7 +125,9 @@ header (`0x03`, at least 8 bytes) replaces the pending header — with its
 tail as body data if it is longer than 8 bytes, empty body if it is
 exactly 8 [D v16 p. 20: the exact header always follows, so waiting for
 the estimated length would desynchronise]. The replacement applies even
-when the pending estimated length happens to equal 8 [D + P].
+when the pending estimated length happens to equal 8 [D + P]. A frame
+that is **not** header-shaped arriving under an estimated pending header
+means the promised exact header never came — §3.2 gives that rule.
 
 ## 3. The framing state machine
 
@@ -125,14 +138,25 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
 
 * a binary message of exactly 8 bytes that parses (2.3) is a header;
   identifiers 5 and 6 emit their message immediately (no body); others
-  move to `AWAIT_BODY` [D v16 p. 19–20];
+  move to `AWAIT_BODY` [D v16 p. 19–20], **except** that an **exact**
+  header (estimated bit clear) with `nLen = 0` and identifier 0–4 or 7
+  completes immediately as an empty message — an empty text reply, an
+  empty file, an empty table — and the decoder stays in `AWAIT_HEADER`;
+  it never enters `AWAIT_BODY` for a zero-length body [X —
+  `vendor/WebSocketWrapper.js` resolves a zero-length header at once
+  rather than waiting; + P — the alternative strands the decoder until
+  the next header arrives and turns it into a spurious replacement,
+  losing the empty message];
 * a binary message longer than 8 bytes whose first byte is `0x03` is the
   logical corpus frame: parse bytes 0–7 as the header, treat the rest as
   initial body bytes, continue collecting across later binary messages
   until the declared length is reached — this is the **split-body
   concatenation** rule [O corpus + P];
-* a **text message** is an LL reply (section 6) and is delivered as
-  such [O];
+* a **text message** that arrives while no header is pending is
+  delivered as a reply (section 6) [P — tolerance]: on the wire a text
+  message always follows a header (§1.1), so this case exists for the
+  corpus's logical form (§1.2) and for long-run observation tolerance,
+  not as a wire rule;
 * a binary message of exactly **one byte** is handed to subscribers as
   a decoded text reply (3.4) rather than dropped [P, section 3.4];
 * any other binary message — longer than 8 bytes without the `0x03`
@@ -140,8 +164,57 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
   `body-without-header`: the stream position is unknown and the decoder
   refuses to guess [P].
 
-3.2 In `AWAIT_BODY`:
+3.2 In `AWAIT_BODY`, the rules are consulted in this order:
 
+* under an **estimated** pending header, a frame that starts like a
+  header (≥ 8 bytes, opening `0x03`) replaces it, its tail becoming the
+  start of the new body (§2.5) [D + P];
+* under an **estimated** pending header, a frame that is **not**
+  header-shaped means the exact header promised by [D v16 p. 20] never
+  arrived: if the frame's byte length **equals** the estimated length it
+  **is** the payload — the message completes and the decoder emits the
+  diagnostic value `estimated-without-exact`; **any other length**
+  cannot be trusted, so the decoder emits the resync diagnostic value,
+  drops the pending header and re-enters `AWAIT_HEADER` [X —
+  `vendor/WebSocketWrapper.js` accepts a payload directly after an
+  estimated header only when the sizes are exactly equal, and only ever
+  as a single frame; + LC-A.3-1 — estimated headers are unobserved in
+  this repository]. A **text** frame under a pending identifier 0 or 1
+  is still governed by the text rule below (it completes and, on a
+  length difference, yields `text-length-mismatch`) — that combination
+  is a **[P] choice of this library, not [X]**: the web client's size
+  gate compares the estimated length against the payload's binary
+  `byteLength`, which a text frame does not carry, so [X] treats a text
+  frame after an estimated header as an error rather than accepting it;
+  LC-A.3-1 stays the anchor (estimated headers are unobserved here);
+* a **text** message under a pending header with identifier **0 or 1**
+  **is the body**: it completes the message regardless of its UTF-8 byte
+  length and the decoder returns to `AWAIT_HEADER`. Under identifier 0
+  it completes as a text reply (section 6); under identifier 1 as a text
+  file (§1.1, §3.5). When the text's UTF-8 byte length differs from the
+  declared `nLen` the message is still delivered and the decoder emits
+  the diagnostic value `text-length-mismatch` (declared length, actual
+  byte count) — it never raises on the mismatch and never logs in this
+  layer (§10.1) [D v16 p. 21 + X — `vendor/WebSocketWrapper.js`
+  delivers a text frame under the pending header's type (0 → command
+  reply, 1 → file) and checks no length for text frames];
+* under a pending header with identifier **0**, a **binary** frame is
+  body data for a text message: it is collected by the ordinary append
+  rule below and, when the message completes, its bytes are decoded with
+  the §3.4 fallback (UTF-8 when that succeeds, otherwise latin-1) and
+  delivered as a text reply [P — decision of this library, taken because
+  the frame type carries no meaning under identifier 0 and no record
+  shows firmware behaviour here];
+* under an **exact** pending header, a frame longer than 8 bytes that
+  merely *starts* with `0x03` is body data, not a header — only a
+  standalone exact header may interrupt an exact pending body [P];
+* a standalone exact header (exactly 8 bytes, parses) while a body is
+  pending: under an **estimated** header it replaces per 2.5; under an
+  **exact** header it also replaces the pending header, and the decoder
+  must produce a diagnostic value (replaced type, collected/declared
+  byte counts) — never log from inside the protocol layer (N5) [P].
+  A body interrupted this way is abandoned; its partial bytes are
+  dropped;
 * a binary message not starting with `0x03` is appended to the body;
   once the collected length reaches the declared length the message
   completes and the decoder returns to `AWAIT_HEADER`;
@@ -150,26 +223,13 @@ state) and `AWAIT_BODY(header, collected)` [P]. The rules:
   transport must reconnect rather than the decoder silently dropping the
   extra bytes [P, deliberate deviation from the tolerant alternative of
   trimming to length];
-* under an **exact** pending header, a frame longer than 8 bytes that
-  merely *starts* with `0x03` is body data, not a header — only a
-  standalone exact header may interrupt an exact pending body [P];
-  under an **estimated** pending header any header-shaped frame (≥ 8
-  bytes, opening `0x03`) replaces it, its tail becoming the start of the
-  new body (§2.5) [D + P];
-* a standalone exact header (exactly 8 bytes, parses) while a body is
-  pending: under an **estimated** header it replaces per 2.5; under an
-  **exact** header it also replaces the pending header, and the decoder
-  must produce a diagnostic value (replaced type, collected/declared
-  byte counts) — never log from inside the protocol layer (N5) [P].
-  A body interrupted this way is abandoned; its partial bytes are
-  dropped;
-* a **text** message mid-body must not be misread as body content: the
-  decoder drops the pending body **and** the text message, emits the
-  resync diagnostic value and re-enters `AWAIT_HEADER` [P]. Event
-  bodies are binary [O — the fw-17 stream carries no text bodies]; the
-  rule is a resynchronisation policy, not a hardware claim. (A text
-  frame that arrives while no body is pending is a normal LL reply,
-  §3.1.)
+* a **text** message under a pending header with identifier **2, 3, 4
+  or 7** must not be misread as body content: the decoder drops the
+  pending body **and** the text message, emits the resync diagnostic
+  value and re-enters `AWAIT_HEADER` [P]. Event bodies are binary [O —
+  the fw-17 stream carries no text bodies]; the rule is a
+  resynchronisation policy, not a hardware claim. (A text frame that
+  arrives while no body is pending is handled by §3.1.)
 
 3.3 Truncated tables are not framing errors. A *complete* body whose
 table content is shorter than its last record requires is handled by
@@ -181,11 +241,22 @@ does arrive, the decoder must deliver it to subscribers as text, decoded
 UTF-8 when that succeeds and otherwise **latin-1**, which maps every
 byte and therefore never raises. Whether firmware ever sends such frames
 is *not recorded in this repository*: the only public report of
-non-conforming small/text payloads of this class is an external tracker
-issue that predates this project (issue #517: raw control characters
-inside JSON reply strings), and long-run observation of the fw-17 stream
-for framing anomalies — such frames included — is the open **F#9**. The
-helper is one function, `decode_frame_text(bytes | str) -> str`.
+non-conforming small/text payloads of this class is externally reported,
+not captured in this repository (raw control characters inside JSON
+reply strings, reported long before this project existed), and long-run
+observation of the fw-17 stream for framing anomalies — such frames
+included — is the open **F#9**. The helper is one function,
+`decode_frame_text(bytes | str) -> str`.
+
+3.5 **Message kinds out of the framer.** The completed messages the
+decoder yields are `text_reply` (identifier 0), `text_file` and
+`binary_file` (identifier 1, by frame type per §2.2), `value_table`,
+`text_table`, `daytimer_table`, `weather_table`, `keepalive` and
+`out_of_service` [D v16 p. 20 + P naming]. A `text_reply` goes to the
+LL parser of section 6 and from there to command correlation; a
+`text_file` or `binary_file` goes to whoever asked for the file (the
+structure-file download and icon downloads live above this layer) —
+never to the LL parser and never to state subscribers [P].
 
 ## 4. UUIDs on the wire
 
@@ -228,7 +299,16 @@ three lengths (0, 5 and a multi-byte-UTF-8 length of 7) in one frame:
   `textLength = 5` or `7` → 44-byte records (pad to 8);
 * a length already a multiple of 4 gets **no** pad;
 * text bytes are UTF-8; multi-byte sequences count in bytes, not
-  characters.
+  characters;
+* a record whose declared **text bytes are all present** is emitted even
+  when the body ends inside that record's final pad: the decoder emits
+  the complete record, then the diagnostic value `text-pad-short`
+  naming the shortfall, and stops reading further records from that body
+  [X — `modules/BinaryEvent.js` `readTextEvents` keeps the text it has
+  already read when the buffer runs out mid-pad; + P — no evidence shows
+  firmware ever omits the final pad, so this is a robustness rule, not a
+  hardware claim; contrast §5.6, where the *text bytes themselves* are
+  short and the record is dropped].
 
 Cross-check: Loxone's own web client skips exactly
 `ceil4(textLength) − textLength` bytes after the text
@@ -238,13 +318,16 @@ Cross-check: Loxone's own web client skips exactly
 5.3 **Daytimer table** (id 4) [D v16 p. 22]: per record
 `uuid(16) + float64 defaultValue + int32 count`, then `count ×` a
 24-byte entry `{int32 mode, int32 from, int32 to, int32 needActivate,
-float64 value}`. `from`/`to` are **minutes since (local) midnight**
+float64 value}`. `count` (`nrEntries`) is a **signed** int32 [D v16
+p. 22]. `from`/`to` are **minutes since (local) midnight**
 [D v16 p. 22]. A record therefore consumes `28 + 24 × count` bytes from
-its start. Analog daytimers carry a value per entry; digital daytimers
-use entry presence as "on" [D v16 p. 22]. Whether firmware 17 emits
-identifier 4 in exactly this layout is unobserved (no capture of
-id 4 exists anywhere; the table was never decoded by any earlier client
-in this lineage) — **LC-A.3-2** [D→O pending].
+its start — a **negative** `count` is not a record size and must never
+be used to advance the cursor; §5.6's count rule handles it. Analog
+daytimers carry a value per entry; digital daytimers use entry presence
+as "on" [D v16 p. 22]. Whether firmware 17 emits identifier 4 in exactly
+this layout is unobserved (no capture of id 4 exists anywhere; the table
+was never decoded by any earlier client in this lineage) — **LC-A.3-2**
+[D→O pending].
 
 5.4 **Weather table** (id 7) [D v16 p. 22–23]: per record
 `uuid(16) + uint32 lastUpdate + int32 count`, then `count ×` a
@@ -264,23 +347,35 @@ on the assumption of the same 2009-UTC base, the decoder keeps the raw
 field (`timestamp_raw`) beside it, and **LC-A.3-3** decides the base
 against wall time before any consumer surfaces forecast times.
 
-5.6 **Truncated records.** When the body ends inside a record — fewer
-than a full record's bytes, a text body shorter than its declared
-padded length, or a declared `count` the remaining bytes cannot carry —
-the decoder emits every *complete* record before the break, emits one
-truncation diagnostic value naming the table and the shortfall, and does
-**not** raise [P — robustness stance of this library: a partially
-decodable table is still evidence]. Whether firmware ever truncates
-mid-table is not claimed either way; the rule exists so that it cannot
-corrupt the stream. R.3 must keep the diagnostic as a returned value
-(N5), not a log call.
+5.6 **Truncated and negative-count records.** When the body ends inside
+a record — fewer than a full record's bytes, a text body shorter than
+its declared padded length (but see §5.2: a record whose *text* is
+complete with only the pad cut off is kept), or a declared `count` the
+remaining bytes cannot carry — the decoder emits every *complete* record
+before the break, emits one truncation diagnostic value naming the table
+and the shortfall, and does **not** raise [P — robustness stance of this
+library: a partially decodable table is still evidence]. A **negative**
+`count` (`nrEntries` is a signed int32 [D v16 p. 22–23], so one can
+arrive) is treated the same way and never as a record size: the decoder
+emits the complete records before it, emits one truncation diagnostic
+naming the table, stops decoding that body at the offending record, and
+keeps the earlier records — it does **not** wrap, negate or otherwise
+reinterpret a negative count, because a naive `28 + 24 × count` cursor
+arithmetic would misalign every following record [P — signedness is the
+documented fact [D v16 p. 22–23]; treating a negative count as a
+truncation is this library's stated handling]. Whether firmware ever
+truncates mid-table or sends a negative count is not claimed either way;
+the rule exists so that neither can corrupt the stream. R.3 must keep
+the diagnostic as a returned value (N5), not a log call.
 
 ## 6. Text messages: the LL reply dialects
 
-Text messages carry the replies to commands and carry no binary header
-[D v16 p. 21]. One sans-I/O parse function must accept **all** of the
-following and return a typed result [O — fw-17 algebra, shapes pinned by
-the corpus entry `ll-dialects`]:
+Text messages carry the replies to commands. On the wire each such
+message follows an exact header with identifier 0 (§1.1, §3.2); this
+section parses the *content* of a text message, whichever rule of
+section 3 handed it over. One sans-I/O parse function must accept
+**all** of the following and return a typed result [O — fw-17 algebra,
+shapes pinned by the corpus entry `ll-dialects`]:
 
 6.1 **`Code` + string value** — the common dialect:
 `{"LL":{"control":"<route echo>","value":"<string>","Code":"200"}}`.
@@ -296,10 +391,27 @@ payload keys, never on the transport.
 (e.g. `getReadings`): a valid JSON document that is not an envelope
 object is a bare-JSON result [O].
 
-6.4 **Bare JSON string** — `authwithtoken` may answer with a bare JSON
-*string*: the raw token itself, not an envelope [O]. The parser exposes
-this as a distinct shape so the auth state machine can consume it; the
-string is a secret (auth spec section on secrecy).
+6.4 **Bare JSON string** — a text message whose entire content is a
+single JSON string (not an `LL` envelope) is a distinct parseable shape:
+the raw string itself. The parser classifies it via a named helper
+`ll_value_shape(text)` so the auth state machine *can* consume a token
+delivered this way, and the string is a secret when it is a token (auth
+spec section on secrecy). **Evidence status:** the claim that firmware
+answers `authwithtoken` with this bare-string shape is **[I]**, not [O]:
+the recorded fw-17 LL algebra does not list the shape (research
+document 04 §2.8), the RE notes and live captures do not show it, and
+Loxone's own web client reads the `authwithtoken` reply as an **`LL`
+envelope whose object value carries `tokenRights`** (read into a
+permission in `modules/WebSocket.js` `_authWithToken`) and consumes the
+same object value's `validUntil` field in its token store
+(`modules/TokenHandler.js`) [X] — i.e. the *documented/[X]* success
+shape is an `LL` envelope (§6.2 family), not a bare string. R.3
+keeps `ll_value_shape` able to classify the bare-string shape (it is a
+legal JSON document and must not raise `ll-unparsable`), but the auth
+state machine must be able to consume the `LL`-envelope-with-object
+shape as the expected `authwithtoken` success, and the bare-string
+success path sits behind the live check **LC-F.6-1**: one redacted
+`authwithtoken` reply, recording only its envelope shape and value type.
 
 6.5 **HTML error page** — an unknown *route* answers HTML containing
 `<errorcode>404</errorcode>` (and siblings). The parser recognises the
@@ -309,10 +421,10 @@ the page carries none [O]. Note the algebra: `<errorcode>404` (no `LL`)
 [O].
 
 6.6 Raw control characters inside JSON string values must be tolerated
-by the parser: firmware replies of this class are publicly reported
-(issue #517 — an external defect tracker, not a capture recorded here)
-[P — tolerance policy]. The parse must not reject such a reply; it
-decodes it.
+by the parser: firmware replies of this class are **externally reported,
+not captured in this repository** (an external defect tracker predating
+this project; no capture of one exists here) [P — tolerance policy of
+this library]. The parse must not reject such a reply; it decodes it.
 
 6.7 An undecidable text message — neither an `LL` envelope, nor valid
 bare JSON, nor an HTML error page — is a protocol error
@@ -320,21 +432,30 @@ bare JSON, nor an HTML error page — is a protocol error
 control field or code) is unparsable too [P].
 
 6.8 The reply's `control` field echoes the addressed route as a
-**path**, and **both prefix spellings occur in the record**: Loxone's
+**path**, and the echo **drops the leading `j`** of the sent command:
+commands may start with `jdev/` or `dev/`, and the document states the
+answer "will contain 'dev' instead of 'jdev'" [D v16 p. 13]. Loxone's
 own web client documents and parses replies whose `control` carries the
-route *without* the leading `j` of the sent command (its reply-handling
-and manual-recovery examples show `dev/sps/version` and
-`dev/sps/listcmds`) [X, `modules/WebSocket.js`], while this repository's
-corpus entry `ll-dialects` records the echo *with* the `j`
-(`jdev/sys/getkey2/…`) [O]. The corpus therefore **contradicts** the
-earlier belief that the `j` is always absent; nothing observed shows
-that spelling to matter for anything. The normative rule is
-prefix-agnostic: reply routing (`command_word_of_control`, auth spec
-§7.4) never depends on the presence or absence of a leading `j`, on the
-route prefix, or on an optional `salt/<hex>/` envelope. Should the
-spelling ever matter to a consumer, that is a new live check, not a
-folk rule. Command words and routes are case-insensitive; path
-*arguments* are case-sensitive [O].
+route without the `j` (its reply-handling and manual-recovery examples
+show `dev/sps/version` and `dev/sps/listcmds`) [X,
+`modules/WebSocket.js`], and the reverse-engineering live captures show
+the `dev/` echo and never a `jdev/` one: a recount of the
+`20261018-transport-auth` captures under the `loxone-mac` Config
+reverse-engineering record that WP-R §3 allow-lists finds **8**
+`dev/`-prefixed echoes among the captured responses, **0** `jdev/`
+echoes, with all sent paths carrying `jdev/` (shapes and counts cited,
+contents not copied here) [R].
+This repository's corpus entry `ll-dialects` is **synthetic** — its
+`meta.json` says `"source": "synthetic"`, hand-built — so its `jdev/`
+echo is an unobserved hand-authored spelling, **not** an observation that
+contradicts the `dev/` rule [R + D; the corpus entry's `[O]` evidence tag
+is a misstatement the testing lane, which owns `tests/corpus/`, should
+correct]. The normative rule is prefix-agnostic: reply routing
+(`command_word_of_control`, auth spec §7.4) never depends on the presence
+or absence of a leading `j`, on the route prefix, or on an optional
+`salt/<hex>/` envelope [P]. Should the spelling ever matter to a
+consumer, that is a new live check, not a folk rule. Command words and
+routes are case-insensitive; path *arguments* are case-sensitive [O].
 
 6.9 **Auth replies never reach subscribers.** Replies whose command word
 is one of `keyexchange`, `getkey`, `getkey2`, `getvisusalt`, `getjwt`,
@@ -351,8 +472,8 @@ The Miniserver sends on its own initiative only: binary messages per
 section 2, and text replies to client commands. There is no server-push
 text event other than LL replies; everything the consumer sees as
 "live" arrives through the binary tables [D v16 p. 18–20 + O].
-Identifiers 0 (text), 1 (binary file) and 6 (keepalive) are
-transport-level and produce no consumer-facing state events [D + P —
+Identifiers 0 (text reply), 1 (file — text or binary) and 6 (keepalive)
+are transport-level and produce no consumer-facing state events [D + P —
 contract v1].
 
 ## 8. Keepalive: liveness, not state
@@ -411,6 +532,36 @@ signed integers depending on the reply**; parse as the field's declared
 width and let the helper sign-extend only where the base table says
 "both signs" [P].
 
+9.4 The **minutes-since-midnight** helper (daytimer `from`/`to`, §5.3)
+has a **closed domain of 0–1440 inclusive**, where **1440 is the end of
+the day**, not the next day's `00:00` [P — the sibling controls spec
+delegates the minutes domain to this section (its "Window bounds"
+paragraph in `controls/daytimer.md` points here as the rule instead of
+restating a bound), and that spec's window tiling — `to` exclusive, per
+the same paragraph — needs an end-of-day bound that no `00:00` in the
+domain can express; this rule fixes that domain's rendering and its
+reverse].
+
+* **Forward (minutes → time-of-day string):** `0` → `00:00`, `480` →
+  `08:00`, `1439` → `23:59`, and `1440` → **`24:00`** — a distinct
+  printed form from `00:00`, because a `to` bound of 1440 means "up to
+  and including the last instant of this day", which `00:00` would
+  misread as the start of the day [P; the `24:00` rendering is the
+  recommendation this package adopts, ISO-8601's own end-of-day form].
+* **Reverse (time-of-day string → minutes):** the same helper parses
+  `HH:MM` back to minutes: `00:00` → `0`, `08:00` → `480`, `23:59` →
+  `1439`, and `24:00` → `1440`. Both directions are vector-pinned in
+  `vectors/timebase.json` [P].
+* **Out of domain — reported, never wrapped:** a value `< 0` or `> 1440`
+  (e.g. `-1`, `1441`) is **not** wrapped modulo 1440 and **not** clamped;
+  the helper **reports** it — it returns a failure the caller surfaces as
+  a diagnostic / protocol error value naming the offending value
+  (`minutes-out-of-range`), consistent with §10.1 (diagnostics, never
+  logs) and §10.2 (a single error type on the wire path) [P]. Wrapping
+  would silently move a daytimer band to the wrong hour; reporting keeps
+  the bad value visible. `vectors/timebase.json` pins `-1` and `1441` as
+  reported, not rendered.
+
 ## 10. Single sources and error discipline (normative for R.3)
 
 10.1 **Diagnostics, never logs.** The protocol layer returns every
@@ -440,7 +591,12 @@ WP-R §5.5].
 10.5 **Shapes stated twice** in this layer, each of which R.3 must
 generate from one source or pin by a test (WP-R §5.3):
 
-* the identifier 0–7 table (this spec §2.2 vs contract event mapping);
+* the identifier 0–7 table (§2.2) and the framer's message-kind set
+  (§3.5) — one source: the identifier table states each identifier's
+  body type once (including identifier 1's text-vs-binary frame rule and
+  identifier 0's text/binary-as-text rule), and the §3.5 kinds, the §3
+  state machine and the contract event mapping must all be generated
+  from it, never restated;
 * the auth command-word set (§6.9 vs the auth state machine — one
   constant);
 * the UUID printable formatter (§4.2 — one helper, used by every table);
