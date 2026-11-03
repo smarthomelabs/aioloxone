@@ -70,8 +70,42 @@ dev = [
 packages = ["src/aioloxone"]
 
 [tool.hatch.build.targets.sdist]
-# legacy/ is imported porting history, not ours to ship (legacy/README.md).
-exclude = ["/legacy"]
+# Finding L-16: the sdist used to be "everything except legacy/", which shipped
+# the rework paperwork, the owner patches, the agent configuration, the guard
+# scripts, the CI workflows and a fixture the provenance audit classifies as
+# Ported. The sdist is what PyPI shows a downstream packager and what `pip
+# install sdist` builds from, so it lists what a library user needs instead.
+#   src/ + licence + README/CHANGELOG   what is installed
+#   tests/ + schema/ + conftest.py      so a distro can run the suite against
+#       the built package (packagers ask for this)
+#   docs/contract.md + docs/spec/       the API contract the integration codes
+#       against, and the clean-room specifications, both reviewed prose
+# `pyproject.toml` and PKG-INFO are added by the build backend. `legacy/` is
+# imported porting history, not ours to ship (legacy/README.md), and is now
+# unreachable because nothing outside this list is included.
+#
+# What is excluded from `tests/` is the part of the suite that tests this
+# repository rather than the library, and that would fail open for a packager
+# because the files it reads are not shipped: `tests/provenance/` drives
+# `scripts/provenance/` and needs `tests/provenance/golden/` — the synthetic
+# reference corpus the clean-room gate scans against, which must never ship —
+# `tests/meta/` compares the generated agent files, and
+# `tests/test_check_coverage.py` loads `scripts/check_coverage.py`. Everything
+# that exercises the library itself ships.
+include = [
+    "/src",
+    "/tests",
+    "/schema",
+    "/docs/contract.md",
+    "/docs/spec",
+    "/conftest.py",
+    "/pyproject.toml",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+    "/CHANGELOG.md",
+]
+exclude = ["/tests/provenance", "/tests/meta", "/tests/test_check_coverage.py"]
 
 [tool.ruff]
 # py313, not py314, on purpose: with a py314 target ruff-format rewrites
