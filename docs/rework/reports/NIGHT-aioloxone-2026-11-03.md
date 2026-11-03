@@ -63,13 +63,16 @@ findings, park on a second failure. Previous log:
 | ~12:30 | F.8 | dispatched after F.7 merged (transport + test-kit spec). Reported: transport.md (everything but §5.6), testing.md, 87 transport vectors, LC-F.8-1 pure append; disclosed incident: `prek install` wrote the shared `.git/hooks` (broke the run-gate test), a worktree index clobber recovered by `git reset` (nothing lost, verified), and a `core.hooksPath` escape leaked into the **shared** `.git/config` | orchestrator remediation 12:45: leak removed, owner hook re-installed, `rmdir .nohooks` demanded. Review `789a2a7` **NOT MERGED**: F-1 §2.4 contradicts itself on bracketed input (mis-pins `dyndns-002`), F-2 `DataCenter` + TLS rebuild don't compose (builder lacks the cloud domain; v16 p. 13 `.cn` example), F-3 verbatim-mirror capital, F-4 note placement, F-5 unnamed TLS knob, F-6 `.nohooks` deletion. Substance green: 31/31 vectors re-derived independently, v16 quotes exact | re-run dispatched (warm session), in flight |
 | ~12:50 | F.5 | dispatched after F.3 merged (CI + release packaging, owner patches 11–14; README rows for 11–14 go to the report because F.2's lane owns that README tonight) | running |
 | ~13:35 | wave 2/3 | F.12 held until F.8 merges (shared write scope: `transport.md`, `testing.md`) | parked |
+| ~13:40 | repo | F.2's re-run blamed 3 case failures on the shared checkout "momentarily `bare = true`" — **real damage found**: shared `.git/config` carried `core.bare=true` (same hook-env leak class as the F.8 `hooksPath` incident). Reset to `false`, parked checkout verified clean; runners told the rule's fail-open was never the cause | repaired; F.2's second pass re-runs those rows in the healthy environment |
+| ~13:45 | F.2 | re-run reported: 7 commits `bfe1be6..d792a5d` — finding 1 fixed in the patches themselves (`return $?` + `|| exit $?`), 11 new must-deny rows under `CLEAN_ROOM=1`, meta test survives its own success (durable non-vacuity), ignored agent config denied both guards, name-gated index rule (`uv add httpx` allow / `uv add pyloxone-api` deny), replay == `git apply` 12/12, case scripts refuse unknown flags, apply-order claims measured. Disclosed out-of-findings commit: root `conftest.py` (+22) defending scratch git repos from hook-env inheritance. Second-pass review `acf3300` → **MERGE-CANDIDATE**: all 7 findings regression-proofed (81/81 both switch states re-measured; 115/0 clean-room in the repaired checkout; conftest judged legitimate guard hygiene, hazard reproduced both ways); 3 doc-only NITs folded into the merge | **merged** `16013c6` with README corrections (eleven patches, row for 09, 38→47), report rows corrected `ebb1367`, reviews `1862e90`/`cafbfd5`; merge carries main's `.pyc` deletions |
 
 ## Current state (log continues below)
 
-- `main` = `9fb46d9`, clean. Merged tonight: **F.1, F.3, F.4, F.6, F.7, F.9,
-  F.10, F.11** (8 of 12). Post-F.11 full-suite verification in flight.
-- In flight: **F.2** re-run (round 1), **F.5** first run, **F.8** re-run
-  (round 1). Parked: **F.12** (waits for F.8; then F.12 + F.5 reviews).
-- Owner patches waiting on disk, none applied: **05–08** (F.2, pending
-  re-review), **09** (F.3 — apply now, it un-poisons every `uv run`),
-  **10** (F.4), **11–14** (F.5, in flight).
+- `main` = `cafbfd5`, clean. Merged tonight: **F.1, F.2, F.3, F.4, F.6, F.7,
+  F.9, F.10, F.11** (9 of 12). Post-F.2 full-suite verification in flight.
+- In flight: **F.5** first run, **F.8** re-run (round 1). Parked: **F.12**
+  (waits for F.8; then F.12 + F.5 reviews).
+- Owner patches waiting on disk, none applied: **05–08** (F.2 — ready, apply
+  in numbered order in both repositories), **09** (F.3 — apply now, it
+  un-poisons every `uv run`), **10** (F.4), **11–14** (F.5, in flight).
+  README counts eleven patch files; rows for 11–14 land with the F.5 merge.
