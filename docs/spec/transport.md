@@ -103,26 +103,32 @@ https_status)` [P]:
 * with no information, plain HTTP is the default [P].
 
 2.4 TLS hostnames: certificates cover the Loxone dynamic-DNS name
-`{ip-with-dashes}.{serial}.dyndns.loxonecloud.com`, which resolves
-locally as well; an IP-address connection cannot pass certificate
-verification unless a custom certificate covers it [D R4 §2.1]. The
-builder `dyndns_hostname(ip, serial)` is the one place the shape is
-written [P]; a vector pins it (`dyndns-*`). The builder's input is the
-**host alone, never a `host:port` string and never bracketed**: it
-rejects an input carrying a port, brackets, whitespace or a slash rather
-than dash-encoding it [P — §2.6 splits first; a builder that dashes a
-port in produces a hostname no certificate and no resolver can name].
-Port vs bare-IPv6 is decided by parsing the input as an address first:
-an address-shaped input (dotted quad or any IPv6, bracketless included)
-is a host, and only a non-address input whose part after the final colon
-is a decimal port is a `host:port` [P — otherwise `2001:db8::1` would be
-rejected by a naive colon split]. Dashing rules [D v16 p. 11]: IPv4 dots
-become dashes; IPv6 colons become dashes and the surrounding brackets
-are stripped, so the bracketed documentation address `[2001:db8::1]`
-builds `2001-db8--1.{serial}.dyndns.loxonecloud.com` — two consecutive
-dashes where the compressed `::` was [P — mechanical consequence of the
-document's replace-and-strip rule, pinned by `dyndns-002`]. Cases:
-`dyndns-*`.
+`{ip-with-dashes}.{serial}.dyndns.{cloud-domain}`, default domain
+`loxonecloud.com` — the name resolves locally as well; an IP-address
+connection cannot pass certificate verification unless a custom
+certificate covers it [D R4 §2.1]. The builder
+`dyndns_hostname(ip, serial, cloud_domain="loxonecloud.com")` is the one
+place the shape is written [P]; a vector pins it (`dyndns-*`). The
+builder's input is the **host alone, never a `host:port` string and
+never bracketed**: it rejects an input carrying a port, brackets,
+whitespace or a slash rather than dash-encoding it [P — §2.6 splits
+first; a builder that dashes a port in produces a hostname no certificate
+and no resolver can name]. Port vs bare-IPv6 is decided by parsing the
+input as an address first: an address-shaped input (dotted quad or any
+IPv6, bracketless included) is a host, and only a non-address input whose
+part after the final colon is a decimal port is a `host:port` [P —
+otherwise `2001:db8::1` would be rejected by a naive colon split].
+Dashing rules applied to that post-split host [D v16 p. 11]: IPv4 dots
+become dashes; IPv6 colons become dashes (brackets were stripped by the
+§2.6 split, not here), so the documentation address `2001:db8::1` builds
+`2001-db8--1.{serial}.dyndns.{cloud_domain}` — two consecutive dashes
+where the compressed `::` was [P — mechanical consequence of the
+document's replace rule, pinned by `dyndns-002`]; bracketed input is the
+split step's business and rejected by the builder, pinned by
+`dyndns-004`. `cloud_domain` takes a non-default value only from the
+adopted `DataCenter` of §2.6 — never from a caller's free text — so the
+rebuilt host and the certificate always name the same data center [D v16
+p. 13 + P]. Cases: `dyndns-*`.
 
 2.5 **Cloud redirect keeps the session's view of the device.** When the
 API-key probe is served through a Loxone cloud address, the served URL
@@ -176,9 +182,11 @@ step a pure URL decision plus one HTTP GET through the injected session
    * `LastUpdated` is informational (the time of the last IP update
      [D v16 p. 12]) and `DataCenter`, when present, **replaces the cloud
      domain** (`loxonecloud.com` → e.g. `loxonecloud.cn`) for every
-     later cloud request of the installation [D v16 p. 13 + P]; a 405
-     from a data-center endpoint falls back to the base endpoint once
-     [D v16 p. 13].
+     later cloud request of the installation **and for the TLS hostname
+     rebuild below** — the adopted domain is what §2.4's builder is
+     called with, so host and certificate stay in one data center
+     [D v16 p. 13 + P]; a 405 from a data-center endpoint falls back to
+     the base endpoint once [D v16 p. 13].
    When the probe says TLS is available (`IPHTTPS` present, or
    `httpsStatus` = 1 on the redirect path), the *scheme* chosen is
    `https`/`wss` even though the entry point was plain HTTP [X, same
@@ -189,15 +197,18 @@ step a pure URL decision plus one HTTP GET through the injected session
 **A TLS target is never dialled at an IP.** Whatever produced the
 address — CloudDNS `IP`/`IPHTTPS`, a Remote Connect `url` or 307
 `Location`, or the §2.5 adopted redirect — a TLS dial whose host is a
-bare IP is rebuilt as `dyndns_hostname(ip, serial):port` (§2.4) because
-"certificates cannot be created for IP-Addresses" [D v16 p. 10–11; p. 11
-step 2 builds exactly this hostname from the resolved IP and port, and
-p. 11 says the same host works locally with the device's own IP]. A
-plain (non-TLS) dial keeps the IP [D v16 p. 10: plain HTTP/WSS-vs-WS
-needs no hostname]. The serial comes from the configuration or the
-probe (§2.7); without it a TLS dial fails as a configuration error
-rather than an expected certificate failure [P]. A Remote Connect target
-that is already a hostname keeps it [P].
+bare IP is rebuilt as `dyndns_hostname(ip, serial, cloud_domain):port`
+(§2.4), `cloud_domain` the adopted `DataCenter` of the bullet above or
+the default when none was adopted, because "certificates cannot be
+created for IP-Addresses" [D v16 p. 10–11 + P — p. 11 step 2 and p. 13
+step 4a build exactly this hostname, `.cn` included, from the resolved IP
+and port; applying the rebuild to the §2.5 adopted-redirect IP is this
+library's [P] on that [D] fact; p. 11 says the same host works locally
+with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
+p. 10: plain HTTP/WSS-vs-WS needs no hostname]. The serial comes from
+the configuration or the probe (§2.7); without it a TLS dial fails as a
+configuration error rather than an expected certificate failure [P]. A
+Remote Connect target that is already a hostname keeps it [P].
 
 The resolution functions are pure URL-in/URL-out; `vectors/transport.json`
 pins them (`remote-*`, `dyndns-*`) with synthetic serials only.
@@ -398,10 +409,11 @@ dispatch point — documented consequence of CG-1, not a defect [P].
 5.1 `command(Command(uuid, action, verify))` encodes through the auth
 builders (io/ios route per auth §7.6, secured controls riding the auth
 §6 `ios` route with the builder output byte-identical to the plain one)
-and sends it. **Escaping ownership:** *the transport inserts the controls
-builder's action segment verbatim and never re-escapes it; credential
-path segments follow auth §3.5* — the builder returns the final, escaped
-action segment (controls `README.md` §Command construction), and a
+and sends it. **Escaping ownership**, mirrored verbatim from the rule's
+owner (controls `README.md` §Command construction): *The transport
+inserts the controls builder's action segment verbatim and never
+re-escapes it; credential path segments follow auth §3.5.* The builder
+therefore returns the final, escaped action segment, and a
 transport-side blanket escaper would double-escape every family escaper
 [**P** — WP-F.10 S-52]. The route is then
 `jdev/sps/io/{uuid}/{action-segment}`, assembled by one builder [P]. The
