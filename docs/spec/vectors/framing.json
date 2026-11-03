@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "framing",
-  "note": "Expected values derived from the layout in docs/spec/protocol.md sections 1-3 (Communicating with the Miniserver v16.0 p. 19-21, 24-25) and assembled/checked with Python stdlib struct.pack on 2026-11-01 and 2026-11-02 (throwaway commands recorded in docs/rework/reports/WP-R.2a.md and WP-F.6.md). Two case families: given {\"parse_header\": \"<hex>\"} tests the 8-byte header parse alone; given {\"frames\": [...]} feeds a whole websocket frame sequence to the decoder, each frame {\"binary\": \"<hex>\"} or {\"text\": \"<utf8 string>\"}. expect.frames / expect.messages lists the messages completed for that feed sequence, in order; expect.diagnostics lists diagnostic kinds the run must surface (\"header-replaced\", \"mid-body-resync\", \"text-length-mismatch\", \"estimated-without-exact\", or \"truncated-table:<table>\"); errors are {\"error\": \"<reason>\"}. Message objects: {\"message\": \"value_table\"|\"text_table\"|\"daytimer_table\"|\"weather_table\"|\"keepalive\"|\"out_of_service\"|\"text_reply\"|\"text_file\"|\"binary_file\", ...} with table entries exactly as vectors/tables.json defines them, text bodies as {\"text\": \"...\"} and binary-file bodies as {\"bytes\": \"<hex>\"}. Per protocol.md 1.1/3.2 every text message follows an exact header with identifier 0 (command reply -> text_reply) or 1 (text file -> text_file); a text frame under a pending table identifier (2/3/4/7) resyncs. An exact header with nLen = 0 and identifier 0-4 or 7 completes immediately with an empty message (protocol.md 3.1). Bytes are lowercase hex everywhere.",
+  "note": "Expected values derived from the layout in docs/spec/protocol.md sections 1-3 (Communicating with the Miniserver v16.0 p. 19-21, 24-25) and assembled/checked with Python stdlib struct.pack on 2026-11-01 and 2026-11-02 (throwaway commands recorded in docs/rework/reports/WP-R.2a.md and WP-F.6.md). Two case families: given {\"parse_header\": \"<hex>\"} tests the 8-byte header parse alone; given {\"frames\": [...]} feeds a whole websocket frame sequence to the decoder, each frame {\"binary\": \"<hex>\"} or {\"text\": \"<utf8 string>\"}. expect.frames / expect.messages lists the messages completed for that feed sequence, in order; expect.diagnostics lists diagnostic kinds the run must surface (\"header-replaced\", \"mid-body-resync\", \"text-length-mismatch\", \"estimated-without-exact\", or \"truncated-table:<table>\"); errors are {\"error\": \"<reason>\"}. Message objects: {\"message\": \"value_table\"|\"text_table\"|\"daytimer_table\"|\"weather_table\"|\"keepalive\"|\"out_of_service\"|\"text_reply\"|\"text_file\"|\"binary_file\", ...} with table entries exactly as vectors/tables.json defines them, text bodies as {\"text\": \"...\"} and binary-file bodies as {\"bytes\": \"<hex>\"}. Per protocol.md 1.1/3.2 every text message follows an exact header with identifier 0 (command reply -> text_reply) or 1 (text file -> text_file); a text frame under a pending table identifier (2/3/4/7) resyncs. An exact header with nLen = 0 and identifier 0-4 or 7 completes immediately with an empty message (protocol.md 3.1); zero-length cases are pinned for identifiers 0, 1, 2, 3, 4 and 7. Dated correction 2026-11-03 (WP-G.11 T-6): the earlier reserved-byte case gave 0306ff5a00000000, whose cInfo 0xff sets the estimated bit, while expecting estimated false - wrong; the case now gives 030600ff00000000 (cInfo 0x00, reserved 0xff) and two dedicated estimated-flag cases pin 0xfe -> false and 0x01 -> true. Bytes are lowercase hex everywhere.",
   "cases": [
     {
       "id": "parse-header-value-table",
@@ -17,9 +17,21 @@
     },
     {
       "id": "parse-header-reserved-byte-ignored",
-      "source": "[D Communicating v16.0 p. 19] fourth byte reserved, not used right now; policy protocol.md 2.1",
-      "given": { "parse_header": "0306ff5a00000000" },
+      "source": "[D Communicating v16.0 p. 19] fourth byte reserved, not used right now; policy protocol.md 2.1. Given 030600ff00000000: cInfo = 0x00 (bit 0 clear, estimated false), reserved byte = 0xff (must not be validated), nLen = 0. Derived with struct: struct.unpack('<BBBBI', bytes.fromhex('030600ff00000000')) -> (3, 6, 0, 255, 0)",
+      "given": { "parse_header": "030600ff00000000" },
       "expect": { "identifier": 6, "estimated": false, "payload_length": 0 }
+    },
+    {
+      "id": "parse-header-estimated-clear-high-reserved-bits",
+      "source": "[D Communicating v16.0 p. 20] bit 0 = estimated; 0xfe has bits 1-7 set but bit 0 clear, so estimated is false. Derived with struct: struct.unpack('<BBBBI', bytes.fromhex('0306fe0000000000')) -> (3, 6, 254, 0, 0)",
+      "given": { "parse_header": "0306fe0000000000" },
+      "expect": { "identifier": 6, "estimated": false, "payload_length": 0 }
+    },
+    {
+      "id": "parse-header-estimated-set-low-bit-only",
+      "source": "[D Communicating v16.0 p. 20] bit 0 = estimated; 0x01 is bit 0 only. Derived with struct: struct.unpack('<BBBBI', bytes.fromhex('0306010000000000')) -> (3, 6, 1, 0, 0)",
+      "given": { "parse_header": "0306010000000000" },
+      "expect": { "identifier": 6, "estimated": true, "payload_length": 0 }
     },
     {
       "id": "parse-header-bad-first-byte",
@@ -353,6 +365,64 @@
       "source": "[D Communicating v16.0 p. 20] identifier 5, no message follows, socket closes afterwards",
       "given": { "frames": [ { "binary": "0305000000000000" } ] },
       "expect": { "messages": [ { "message": "out_of_service" } ] }
+    },
+    {
+      "id": "stream-text-without-header-is-reply",
+      "source": "[P protocol.md 3.1] tolerance: a text frame that arrives while no header is pending is delivered as a reply (corpus logical form and long-run tolerance, not a wire rule); it does not enter the framer's body state",
+      "given": { "frames": [ { "text": "{\"LL\":{\"control\":\"dev/sps/version\",\"value\":\"1.2.3\",\"Code\":\"200\"}}" } ] },
+      "expect": { "messages": [ { "message": "text_reply", "text": "{\"LL\":{\"control\":\"dev/sps/version\",\"value\":\"1.2.3\",\"Code\":\"200\"}}" } ] }
+    },
+    {
+      "id": "stream-exact-header-1-empty-text-file",
+      "source": "[X WebSocketWrapper.js resolves a 0-length header immediately + P protocol.md 3.1] exact header identifier 1 with nLen = 0 completes at once as an empty text_file; zero-length completion covers identifiers 0-4 and 7 (3 and 4 and 7 pinned by their own cases here)",
+      "given": { "frames": [ { "binary": "0301000000000000" } ] },
+      "expect": { "messages": [ { "message": "text_file", "text": "" } ] }
+    },
+    {
+      "id": "stream-exact-header-3-empty-text-table",
+      "source": "[P protocol.md 3.1] exact header identifier 3 with nLen = 0 completes at once with an empty text_table",
+      "given": { "frames": [ { "binary": "0303000000000000" } ] },
+      "expect": { "messages": [ { "message": "text_table", "entries": [] } ] }
+    },
+    {
+      "id": "stream-exact-header-4-empty-daytimer-table",
+      "source": "[P protocol.md 3.1] exact header identifier 4 with nLen = 0 completes at once with an empty daytimer_table",
+      "given": { "frames": [ { "binary": "0304000000000000" } ] },
+      "expect": { "messages": [ { "message": "daytimer_table", "entries": [] } ] }
+    },
+    {
+      "id": "stream-exact-header-7-empty-weather-table",
+      "source": "[P protocol.md 3.1] exact header identifier 7 with nLen = 0 completes at once with an empty weather_table",
+      "given": { "frames": [ { "binary": "0307000000000000" } ] },
+      "expect": { "messages": [ { "message": "weather_table", "entries": [] } ] }
+    },
+    {
+      "id": "stream-estimated-id-1-text-file-mismatch",
+      "source": "[P protocol.md 3.2, decision WP-G.11 T-24] a TEXT frame completes a pending identifier 1 (file) header even under an ESTIMATED header: the text rule for identifiers 0/1 applies regardless of the estimated bit; the declared 9999 bytes versus a 6-byte text body yield text-length-mismatch, the message is still delivered as text_file (this is the pairing of stream-header-1-text-file under the estimated flag)",
+      "given": {
+        "frames": [
+          { "binary": "030101000f270000" },
+          { "text": "<svg/>" }
+        ]
+      },
+      "expect": {
+        "messages": [ { "message": "text_file", "text": "<svg/>" } ],
+        "diagnostics": [ "text-length-mismatch" ]
+      }
+    },
+    {
+      "id": "stream-nlen8-body-interrupted-by-header-shaped-frame",
+      "source": "[P protocol.md 3.2 + the section 3.2.1 decision table] an exact pending body of nLen = 8 and a standalone 8-byte header-shaped frame: the standalone header REPLACES the pending header even though its byte count would also have completed the body - a header-shaped 8-byte frame is a header, never body data, in AWAIT_BODY under an exact header; the 8-byte body is abandoned and the keepalive emits",
+      "given": {
+        "frames": [
+          { "binary": "0302000008000000" },
+          { "binary": "0306000000000000" }
+        ]
+      },
+      "expect": {
+        "messages": [ { "message": "keepalive" } ],
+        "diagnostics": [ "header-replaced" ]
+      }
     }
   ]
 }
