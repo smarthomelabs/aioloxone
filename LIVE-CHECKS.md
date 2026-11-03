@@ -224,10 +224,18 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Observe first (read-only):** with debug logging on, restart Home
   Assistant (or reload the entry) once with a valid stored token.
 - **Test (owner runs it):** read the redacted command log of the first
-  connection: expected order `keyexchange`, `getkey2`, `checktoken`,
-  `authwithtoken`; *no* `getjwt` and no password hash on this path.
+  connection: expected order `keyexchange`, `getkey`, `authwithtoken`
+  (WP-F.7 S-15 and S-14: `checktoken` is **not** on this path — sent
+  before authentication the Miniserver answers it `400` — and every token
+  command rides its own fresh key request); *no* `getkey2`, no `getjwt`
+  and no password hash on this path. Record how many `getkey` requests
+  precede the `authwithtoken`, never their values.
 - **Pass:** that exact order, session reaches authenticated, no
-  `TokenChanged` (token unchanged).
+  `TokenChanged` (token unchanged). A `400` or any code other than
+  `401`/`477` on `authwithtoken` counts as a **pass of the token rule**
+  only if the token is still in the store afterwards: S-15 keeps the token
+  on every code except `401`/`477` and fails the pass as retryable
+  instead.
 - **Fail:** `checktoken` is answered unexpectedly (error codes other
   than 401/477, or a hang) → the fallback in `_handle_checktoken`
   (drop token, one password login) is the single branch to adjust; if
@@ -1364,6 +1372,14 @@ after a password change, duplicate-entry abort) and will live in
   nothing, so it would look like success.
 - **Result:** open
 
+- **Withdrawn (2026-11-03, WP-F.7):** the path this entry asks about is
+  **removed**, so the question can no longer be answered by our code: the
+  supported firmware floor is 10.2 (`docs/spec/auth.md` §4.9), the pre-JWT
+  `refreshtoken` builder and its vector are gone, and Loxone's own client's
+  pre-JWT refresh form carries no trailing slash either. The entry and its
+  id stay here, unedited above, because ids are never reused; nobody needs
+  a pre-10.2 volunteer for us any more.
+
 ### LC-R.2a-3. Is the plain (unencrypted) `keyexchange` command accepted on firmware 17? — owned by R.2a
 
 - **Helper:** the key-exchange command builder and the start sequence
@@ -1682,11 +1698,24 @@ after a password change, duplicate-entry abort) and will live in
   encrypted path). A decrypt failure surfaces as `401` on an encrypted
   request — if today's sessions log in, the terminated form is at least
   accepted.
-- **Test (owner runs it):** on any firmware generation, one login with
-  the terminator stripped from the builder (a one-line local change,
-  never committed), then one login with it restored. Record only the
-  outcome per attempt (`Code 200` / `401` / transport error) — no
-  payloads.
+- **Test (owner runs it):** the plaintext must be **block-aligned** or the
+  test proves nothing: with zero padding, a plaintext and that plaintext
+  plus one NUL encrypt to the *same* bytes unless the length is a multiple
+  of 16 (pinned in `docs/spec/vectors/crypto.json`,
+  `aes-256-cbc-unaligned-nul-same-as-stripped`; WP-F.7 S-11). So: (1) have
+  the builder print `len(plaintext)` for the encrypted login command and
+  record the **length only** — never the plaintext, never a hash; (2)
+  choose the message-salt byte count (the salt generator's length is the
+  knob: 2–8 random bytes → 4–16 hex characters) so that length is an exact
+  multiple of 16, and note the byte count you used; if no value in that
+  range lands on a multiple of 16 with the user name you must test, run
+  the same comparison on another encrypted command whose plaintext you can
+  lengthen; (3) with the alignment fixed, run one login with the
+  terminator stripped and one with it restored — `nul_terminated` on the
+  single encrypted-command builder (`docs/spec/auth.md` §7.2, default:
+  stripped), a one-line local change, never committed; a fresh session per
+  attempt. (4) Record per attempt only `Code 200` / `401` / transport
+  error, plus the aligned length — no payloads.
 - **Pass:** both forms log in → the terminator is decoration; drop it
   from the builder and settle this entry as "not required". Only the
   terminated form logs in → keep it and settle this entry as [O] for
@@ -1781,6 +1810,110 @@ after a password change, duplicate-entry abort) and will live in
   string when firmware sends an envelope, or vice-versa) breaks token
   auth on real hardware, and the failure looks like a dead token rather
   than a shape mismatch.
+- **Result:** open
+
+### LC-F.7-1. How long is a one-time key usable for a token command? — owned by F.7 (auth lane consumes it)
+
+- **Helper:** `TOKEN_KEY_MAX_AGE` — the single constant behind the
+  `*-stale-key` transitions of `docs/spec/auth.md` §4.10 and the retry rule
+  of §4.4a. One value, one place.
+- **The doubt:** [I] when a token command's hash was made with a key the
+  Miniserver has already forgotten, the reply is `401` — the same code a
+  dead token gets. The spec reads a `401` as "key expired, retry once with
+  a fresh key" when the key is older than a bounded window, and as "token
+  dead" inside it. The window's value, 4.5 s, is another client's shipped
+  number (5 s minus a ping allowance, `modules/WebSocket.js`
+  `HASH_VALID_TIME`), not a documented firmware timeout, and no capture
+  here shows how long firmware really accepts a key.
+- **Observe first (read-only):** run a token session for a day with debug
+  logging on (redacted): one `refreshjwt` that answers `401` and is then
+  answered by a successful retry after a fresh `getkey` is the whole
+  signal. Record the seconds between the key request and the `401`; never
+  the key, never the token.
+- **Test (owner runs it, one dedicated test user):** three deliberate
+  refreshes on an aged key — fetch the key, wait 10 s, 30 s, then 120 s,
+  and send the refresh in the aged form once per wait. Record per attempt
+  only the numeric reply code and whether the follow-up retry with a fresh
+  key succeeded. No payload, no credential, and the token is never
+  written to: the refresh command carries a hash of it.
+- **Pass:** aged attempts fail and the fresh-key retry succeeds → read the
+  boundary off the three waits, set `TOKEN_KEY_MAX_AGE` clearly below it
+  and settle this entry with the observed number.
+- **Fail:** a `401` also arrives on a key fetched seconds before the
+  command → the window is not the explanation; keep exactly one retry per
+  command, keep never marking the token dead from a first `401`, and
+  record that here so the auth lane re-opens §4.4a's reading.
+- **Why it matters:** this is the difference between "refresh hours after
+  login works" and "every long-running install drops a valid token and
+  demands the password again" — the exact defect the review found (S-14).
+- **Result:** open
+
+### LC-F.7-2. Does an encrypted command's reply echo the inner command or only `enc`? — owned by F.7 (transport consumes it)
+
+- **Helper:** `command_word_of_control` (`docs/spec/auth.md` §7.4) plus the
+  FIFO fallback and request-side classification of §7.4a and §7.5. Both
+  shapes already work; this entry decides which one is the rule.
+- **The doubt:** [I] the reply's `control` field is the routing key for the
+  whole auth machine, and for an encrypted command two shapes are possible:
+  the **inner** echo (`salt/<hex>/<command>`, the question of LC-R.2a-1) or
+  the **outer** echo (`dev/sys/enc/{cipher}`), which names no inner command
+  at all. Only the inner shape has ever been noted here, in old capture
+  notes; the outer one is unrecorded by this library. If firmware sends the
+  outer echo, an encrypted `authwithtoken` reply can only be recognised
+  from what the client sent — and if a client guessed wrong, either the
+  auth machine times out or a secret reply reaches a subscriber.
+- **Observe first (read-only):** one ordinary authenticated session with
+  debug logging (redacted), one encrypted command in it. Record **only**
+  which of the three shapes the `control` field carried — inner with salt
+  envelope, inner bare, or outer `enc` — and whether the value was plain
+  base64. Nothing else, no payload bytes.
+- **Test (owner runs it):** no write beyond what the library sends anyway;
+  the one-line shape classification of that single reply is the result.
+- **Pass:** inner echo → the FIFO fallback stays a tolerated branch; outer
+  echo → it becomes the rule, the transport must classify from the
+  outstanding request (as §7.5 already requires), and the correlation key
+  must never contain the cipher text.
+- **Fail:** a third shape (a doubled envelope, a hash segment, a route the
+  extractor cannot walk) → extend `command_word_of_control` in that one
+  function and record the shape here.
+- **Why it matters:** reply routing decides both whether token
+  authentication completes and whether auth replies stay away from
+  subscribers; a shape the extractor cannot walk fails as a dead token or
+  as a secret leak, never as a clear error.
+- **Result:** open
+
+### LC-F.7-3. Does one key serve one token command, and what shape is `getkey`'s reply? — owned by F.7 (auth lane consumes it)
+
+- **Helper:** the single key-request builder (`jdev/sys/getkey`) and the
+  `TOKEN_KEY` state of `docs/spec/auth.md` §4.4a / §4.10 — the rule that
+  every token-hash command is preceded by its own key request.
+- **The doubt:** [D + I] the document says each token command hashes the
+  token "with the result of a getkey-Request", and Loxone's own client does
+  ask again before every token command — but whether firmware *requires* a
+  fresh key per command, or merely tolerates a reused one, is unobserved
+  here, and so is the reply's shape (a bare key string or an object). Both
+  change what the machine must persist: a reused key would make the
+  per-command request a policy choice rather than a requirement, and a bare
+  string reply means `hashAlg` has to come from the token record (§3.1a).
+- **Observe first (read-only):** with debug logging on, one ordinary day of
+  a token session: count `getkey` requests and token commands in the
+  redacted log — **counts only**, never values — and note whether each
+  `getkey` reply was a bare string or an object.
+- **Test (owner runs it, one dedicated test user):** `checktoken` writes
+  nothing, so it is the probe. With one key fetched, send `checktoken`
+  twice in a row; then fetch a fresh key and send it a third time. Record
+  the three reply codes. No token, no key, no user name in the record.
+- **Pass:** the second send on the same key also succeeds → one key is
+  reusable, and §4.4a's per-command request stays as the cheap,
+  timing-proof policy it is claimed to be (keep it, note the observation
+  here). A fresh key always succeeds in every ordering.
+- **Fail:** the second send answers `401` → one key is strictly one-time,
+  the §4.4a rule is a hard firmware requirement, and the only allowed
+  retry is the stale-key retry of §4.4a with its window from LC-F.7-1.
+- **Why it matters:** it decides whether a refresh hours after a login can
+  work at all. Get it wrong and the library throws away valid tokens on
+  reconnect — the failure the review recorded as S-14, where a valid token
+  becomes a "dead" one.
 - **Result:** open
 
 ### LC-F.9-1. `nfcLearnResult`: streamed shape of the NFC learn result — owner, read-only (NFC reader wanted), owned by F.9

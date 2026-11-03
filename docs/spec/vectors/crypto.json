@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "crypto",
-  "note": "Known-answer tests for the deterministic authentication primitives, docs/spec/auth.md sections 3 and 7. Every expected value was computed twice with independent tooling on 2026-11-01 and never inside any earlier project's environment: (a) Python stdlib hashlib/hmac/base64 and (b) system openssl (openssl dgst, openssl enc). Both command lines for each family are recorded in docs/rework/reports/WP-R.2a.md; the AES-256 primitive itself was validated against the FIPS-197 AES-256 known-answer (key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4, plaintext 6bc1bee22e409f96e93d7e117393172a, ciphertext f3eed1bdb5d2a03c064b5a7e3db181f8) with the same openssl build, and each Loxone-shape ciphertext below round-trips through openssl decrypt to the exact padded plaintext. All inputs are synthetic placeholders written for this file (each key_hex is the hex of a printable-ASCII byte string so openssl -hmac can re-derive the HMAC cases independently). No real credential, token, key or salt appears anywhere, and nothing here was produced by a Miniserver. RSA encryption is randomised (PKCS#1 v1.5) and therefore has NO known-answer vector here; its contract is the shape auth.md 2.1-2.3 states. Case families: given {\"password_hash\": {password, salt, hash_alg}} -> expect the UPPER-cased hash hex; given {\"hmac_hex\": {key_hex, message, hash_alg}} -> expect the lowercase hex HMAC of the UTF-8 message under the RAW key bytes from key_hex, case never changed; given {\"aes_encrypt\": {key_hex, iv_hex, plaintext}} -> expect {ciphertext_hex, ciphertext_b64} with zero-byte padding to the 16-byte block (padding sent, auth.md 7.3); given {\"percent_encode\": s} -> expect s with every byte outside unreserved [-._~A-Za-z0-9] percent-encoded (auth.md 3.5, 7.2).",
+  "note": "Known-answer tests for the deterministic authentication primitives, docs/spec/auth.md sections 3 and 7. Every expected value was computed twice with independent tooling on 2026-11-01 and the additions on 2026-11-03, and never inside any earlier project's environment: (a) Python stdlib hashlib/hmac/base64 and (b) system openssl (openssl dgst, openssl enc). Both command lines for each family are recorded in docs/rework/reports/WP-R.2a.md and, for the 2026-11-03 additions, in docs/rework/reports/WP-F.7.md; the AES-256 primitive itself was validated against the FIPS-197 AES-256 known-answer (key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4, plaintext 6bc1bee22e409f96e93d7e117393172a, ciphertext f3eed1bdb5d2a03c064b5a7e3db181f8) with the same openssl build, and each Loxone-shape ciphertext below round-trips through openssl decrypt to the exact padded plaintext. All inputs are synthetic placeholders written for this file (each key_hex is the hex of a printable-ASCII byte string so openssl -hmac can re-derive the HMAC cases independently). No real credential, token, key or salt appears anywhere, and nothing here was produced by a Miniserver. RSA encryption is randomised (PKCS#1 v1.5) and therefore has NO known-answer vector here; its contract is the shape auth.md 2.1-2.3 states. Case families: given {\"password_hash\": {password, salt, hash_alg}} -> expect the UPPER-cased hash hex; given {\"hmac_hex\": {key_hex, message, hash_alg}} -> expect the lowercase hex HMAC of the UTF-8 message under the RAW key bytes from key_hex, case never changed; given {\"aes_encrypt\": {key_hex, iv_hex, plaintext}} -> expect {ciphertext_hex, ciphertext_b64} with zero-byte padding to the 16-byte block (padding sent, auth.md 7.3); given {\"aes_decrypt\": {key_hex, iv_hex, ciphertext_b64}} -> expect the UTF-8 reply plaintext AFTER auth.md 7.3's strip_reply_padding (the reply-value direction an fenc command answers in, auth.md 7.7 - the value is plain base64, never percent-encoded on this socket); given {\"percent_encode\": s} -> expect s with every byte outside unreserved [-._~A-Za-z0-9] percent-encoded (auth.md 3.5, 7.2). The aes-256-cbc-aligned-* and aes-256-cbc-unaligned-nul-* cases pin the NUL-terminator question of auth.md 7.2 and LC-R.2d-1: all four use the same key and iv, and the pair of unaligned cases shows that a plaintext and that plaintext plus one NUL give the SAME ciphertext unless the length is a multiple of 16.",
   "cases": [
     {
       "id": "password-hash-sha1-upper",
@@ -110,6 +110,101 @@
         "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95442db7e935a3382dd94accf73d3b8990",
         "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlUQtt+k1ozgt2UrM9z07iZA="
       }
+    },
+    {
+      "id": "aes-256-cbc-aligned-plaintext-no-terminator",
+      "source": "[D Communicating v16.0 p. 26 ZeroBytePadding + P auth.md 7.2 default: no terminator] 32-byte plaintext is block-aligned, so zero padding appends nothing: 32 bytes in, 32 bytes out",
+      "given": {
+        "aes_encrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "plaintext": "salt/4f3a/jdev/sps/io/AI1/on1234"
+        }
+      },
+      "expect": {
+        "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95442db7e935a3382dd94accf73d3b8990",
+        "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlUQtt+k1ozgt2UrM9z07iZA="
+      }
+    },
+    {
+      "id": "aes-256-cbc-aligned-plaintext-with-nul",
+      "source": "[P auth.md 7.2 the one-line flip, LC-R.2d-1] the SAME 32-byte command plus one NUL terminator: 33 bytes zero-pad to 48, so the ciphertext is 16 bytes longer - this is the pair that tells the two forms apart, and the aligned case above is what LC-R.2d-1 must compare it against",
+      "given": {
+        "aes_encrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "plaintext": "salt/4f3a/jdev/sps/io/AI1/on1234",
+          "nul_terminator": true
+        }
+      },
+      "expect": {
+        "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95442db7e935a3382dd94accf73d3b899027587441ef6dbd93c0c3594305ae4439",
+        "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlUQtt+k1ozgt2UrM9z07iZAnWHRB7229k8DDWUMFrkQ5"
+      }
+    },
+    {
+      "id": "aes-256-cbc-unaligned-nul-same-as-stripped",
+      "source": "[P auth.md 7.3, LC-R.2d-1's non-vacuity] the 28-byte command of aes-256-cbc-zero-pad-encrypt plus one NUL terminator, 29 bytes zero-padded to 32: byte-identical ciphertext to the un-terminated case, which is exactly why the live check has to force an aligned plaintext",
+      "given": {
+        "aes_encrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "plaintext": "salt/4f3a/jdev/sps/io/AI1/on",
+          "nul_terminator": true
+        }
+      },
+      "expect": {
+        "ciphertext_hex": "fa8ef2366cfb2f68e4668a226839dd95798f676ac7f0fb0f93e7d5b51fd4d985",
+        "ciphertext_b64": "+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk+fVtR/U2YU="
+      }
+    },
+    {
+      "id": "aes-256-cbc-decrypt-nul-padded",
+      "source": "[P auth.md 7.3, 7.7] fenc reply value: zero-padded plaintext recovered; the ciphertext is the encrypt of the same bytes, so this case is the round trip of the encrypt family",
+      "given": {
+        "aes_decrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "ciphertext_b64": "/4g+FSxxVurJymcEmpMIkaTIUGBOl7RJ5D948sG8q/M="
+        }
+      },
+      "expect": "{\"value\":\"PLACEHOLDER\"}"
+    },
+    {
+      "id": "aes-256-cbc-decrypt-pkcs7",
+      "source": "[P auth.md 7.3 tolerance, never sent by this library] a standard PKCS#7 pad (9 bytes of 0x09) is stripped as well, so a peer that pads the other way still resolves to the same value",
+      "given": {
+        "aes_decrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "ciphertext_b64": "/4g+FSxxVurJymcEmpMIkT7KRmj7QOHK6CZsGUmGDRY="
+        }
+      },
+      "expect": "{\"value\":\"PLACEHOLDER\"}"
+    },
+    {
+      "id": "aes-256-cbc-decrypt-pkcs7-over-nul",
+      "source": "[P auth.md 7.3, retagged from [X] by WP-F.7 S-21] zero padding applied first and a PKCS#7 pad (6 bytes of 0x06) on top of it: the acceptance point strips pad, then NULs, and stops (at most two strips)",
+      "given": {
+        "aes_decrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "ciphertext_b64": "/4g+FSxxVurJymcEmpMIkfCaHVXJWtcVy+9jgcfwuDc="
+        }
+      },
+      "expect": "{\"value\":\"PLACEHOLDER\"}"
+    },
+    {
+      "id": "aes-256-cbc-decrypt-short-final-block",
+      "source": "[P + X auth.md 7.3 short-final-block tolerance] the ciphertext arrives 31 bytes long: its final block lost a trailing 0x00 byte on the way out (the old-build shape the block-size workaround exists for), so the acceptance point right-pads the CIPHERTEXT to the 16-byte block before decrypting and recovers the full value",
+      "given": {
+        "aes_decrypt": {
+          "key_hex": "3031323334353637383961626364656630313233343536373839414243444546",
+          "iv_hex": "41424344454630313233343536373839",
+          "ciphertext_b64": "/4g+FSxxVurJymcEmpMIkeWQN1t87lZmkksxvo9bhA=="
+        }
+      },
+      "expect": "{\"value\":\"PLACEHOLDER-00000038\"}"
     },
     {
       "id": "percent-encode-base64-cipher",

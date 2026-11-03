@@ -1,0 +1,1625 @@
+{
+  "vectors_version": 1,
+  "layer": "auth-machine",
+  "note": "One case per transition row of docs/spec/auth.md 4.10, plus the pure decisions of 4.6 (refresh delay) and 5.2 (salt rotation) and the hashAlg rule of 3.1a. These are behaviour vectors, not crypto: nothing here had to be computed - every value is a state name, an action or a constant taken from the spec text - and no secret appears (hash and token slots are placeholders, and the times are relative seconds, not a real clock). Vocabulary: given {state, input, ...context} -> expect {next_state, actions, token, ...counters}. input is {request: start|check|kill}, {clock: refresh-due}, {event: timeout|close[, close_code]}, or {reply: <command word>, code, value_shape[, value]}. context carries what the machine remembers: stored_token, the outstanding command word, the purpose of an outstanding key request, key_age_seconds against token_key_max_age_seconds (auth.md 4.4a, LC-F.7-1), stale_key_retry_used, and refresh_failures against token_refresh_max_failures. actions are ordered: {send, encryption: plain|enc|fenc, ...slots}, {emit: TokenChanged|TokenKilled}, {emit_if_token_text_changed} (auth.md 4.5 - a re-authentication on the same token text persists nothing; null means no event), {store_token}, {store_valid_until}, {drop_token} (never kill), {discard_token} (the kill path only), {retry_command_once}, {count_refresh_failure}, {reset_refresh_failures}, {reset_pass_counters}, {report_weak_password}, {record_error}, {diagnostic}, {connection_state} and {fail: {reason, class: connection|auth|fatal}}. token is kept|dropped|replaced|discarded|unchanged. The three paths the review asks to walk by hand: am-idle.start -> am-keyexchange.200-token -> am-token-key.200-token-auth -> am-token-check.200-auth-envelope (token reuse, password never sent); am-token-check.401-stale-key -> am-token-key.200-token-auth -> am-token-check.401-retry-already-used (one stale-key retry, then the token is dead); and am-token-check.400 (a 400 keeps the token and the pass fails retryable).",
+  "cases": [
+    {
+      "id": "am-idle.start",
+      "source": "[P auth.md 4.10 row idle.start]",
+      "given": {
+        "state": "IDLE",
+        "input": {
+          "request": "start",
+          "credentials": "password"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "KEY_EXCHANGE",
+        "actions": [
+          {
+            "send": "keyexchange",
+            "encryption": "plain"
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-keyexchange.200-token",
+      "source": "[P auth.md 4.10 row keyexchange.200-token]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "reply": "keyexchange",
+          "code": 200
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "token-auth"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-keyexchange.200-password",
+      "source": "[P auth.md 4.10 row keyexchange.200-password]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "reply": "keyexchange",
+          "code": 200
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-keyexchange.401",
+      "source": "[P auth.md 4.10 row keyexchange.401]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "reply": "keyexchange",
+          "code": 401
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "public-key-stale",
+              "class": "auth"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-keyexchange.other",
+      "source": "[P auth.md 4.10 row keyexchange.other]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "reply": "keyexchange",
+          "code": 400
+        }
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "keyexchange-rejected",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-keyexchange.timeout",
+      "source": "[P auth.md 4.10 row keyexchange.timeout]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "event": "timeout"
+        }
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "timeout",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-keyexchange.close",
+      "source": "[P auth.md 4.10 row keyexchange.close]",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "event": "close"
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.200-token-auth",
+      "source": "[P auth.md 4.10 row token-key.200-token-auth]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "reply": "getkey",
+          "code": 200
+        },
+        "purpose": "token-auth",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_CHECK",
+        "actions": [
+          {
+            "send": "authwithtoken",
+            "encryption": "fenc",
+            "token_hash": "tokenHash",
+            "user": "test-user"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.200-check",
+      "source": "[P auth.md 4.10 row token-key.200-check]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "reply": "getkey",
+          "code": 200
+        },
+        "purpose": "check",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_CHECK",
+        "actions": [
+          {
+            "send": "checktoken",
+            "encryption": "fenc",
+            "token_hash": "tokenHash",
+            "user": "test-user"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.200-refresh",
+      "source": "[P auth.md 4.10 row token-key.200-refresh]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "reply": "getkey",
+          "code": 200
+        },
+        "purpose": "refresh",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "REFRESHING",
+        "actions": [
+          {
+            "send": "refreshjwt",
+            "encryption": "fenc",
+            "token_hash": "tokenHash",
+            "user": "test-user"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.200-kill",
+      "source": "[P auth.md 4.10 row token-key.200-kill]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "reply": "getkey",
+          "code": 200
+        },
+        "purpose": "kill",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "send": "killtoken",
+            "encryption": "fenc",
+            "token_hash": "tokenHash",
+            "user": "test-user"
+          },
+          {
+            "discard_token": true
+          },
+          {
+            "emit": "TokenKilled"
+          }
+        ],
+        "token": "discarded"
+      }
+    },
+    {
+      "id": "am-token-key.other",
+      "source": "[P auth.md 4.10 row token-key.other]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "reply": "getkey",
+          "code": 401
+        },
+        "purpose": "token-auth",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "key-request-rejected",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.timeout",
+      "source": "[P auth.md 4.10 row token-key.timeout]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "event": "timeout"
+        },
+        "purpose": "refresh",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "timeout",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-key.close",
+      "source": "[P auth.md 4.10 row token-key.close]",
+      "given": {
+        "state": "TOKEN_KEY",
+        "input": {
+          "event": "close"
+        },
+        "purpose": "token-auth",
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.200-check",
+      "source": "[P auth.md 4.10 row token-check.200-check]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "checktoken",
+          "code": 200,
+          "value_shape": "envelope-object"
+        },
+        "stored_token": true,
+        "outstanding": "checktoken"
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "store_valid_until": true
+          },
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "token-auth"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.200-auth-envelope",
+      "source": "[P auth.md 4.10 row token-check.200-auth-envelope]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 200,
+          "value_shape": "envelope-object"
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "store_valid_until": true
+          },
+          {
+            "report_weak_password": true
+          },
+          {
+            "emit_if_token_text_changed": "TokenChanged"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.200-auth-bare-string",
+      "source": "[P auth.md 4.10 row token-check.200-auth-bare-string]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 200,
+          "value_shape": "bare-string"
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "store_valid_until": false
+          },
+          {
+            "emit_if_token_text_changed": null
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.401-stale-key",
+      "source": "[P auth.md 4.10 row token-check.401-stale-key]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 401
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken",
+        "key_age_seconds": 9.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": false
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "token-auth"
+          },
+          {
+            "retry_command_once": "authwithtoken"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.401-fresh-key",
+      "source": "[P auth.md 4.10 row token-check.401-fresh-key]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 401
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken",
+        "key_age_seconds": 1.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": false
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped"
+      }
+    },
+    {
+      "id": "am-token-check.401-retry-already-used",
+      "source": "[P auth.md 4.10 row token-check.401-retry-already-used]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 401
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken",
+        "key_age_seconds": 9.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": true
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped"
+      }
+    },
+    {
+      "id": "am-token-check.477",
+      "source": "[P auth.md 4.10 row token-check.477]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 477
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken",
+        "key_age_seconds": 1.0,
+        "token_key_max_age_seconds": 4.5
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped"
+      }
+    },
+    {
+      "id": "am-token-check.400",
+      "source": "[P auth.md 4.10 row token-check.400]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 400
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "token-command-refused",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.other",
+      "source": "[P auth.md 4.10 row token-check.other]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "checktoken",
+          "code": 503
+        },
+        "stored_token": true,
+        "outstanding": "checktoken"
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "token-command-refused",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.timeout",
+      "source": "[P auth.md 4.10 row token-check.timeout]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "event": "timeout"
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "timeout",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-token-check.close",
+      "source": "[P auth.md 4.10 row token-check.close]",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "event": "close"
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-get-key.200",
+      "source": "[P auth.md 4.10 row get-key.200]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "reply": "getkey2",
+          "code": 200,
+          "value_shape": "envelope-object",
+          "value": {
+            "key": "3031...",
+            "salt": "4f3a",
+            "hashAlg": "SHA256"
+          }
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "ACQUIRING",
+        "actions": [
+          {
+            "hash_chain": {
+              "hash_alg": "SHA256",
+              "pw_hash": "UPPER",
+              "login_hash": "lowercase-hmac"
+            }
+          },
+          {
+            "send": "getjwt",
+            "encryption": "fenc",
+            "hash": "loginHash",
+            "user": "test-user",
+            "permission": 4,
+            "client_uuid": "00112233-4455-6677-8899aabbccddeeff",
+            "info": "aioloxone%20client"
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-get-key.200-hash-alg-missing",
+      "source": "[P auth.md 4.10 row get-key.200-hash-alg-missing]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "reply": "getkey2",
+          "code": 200,
+          "value_shape": "envelope-object",
+          "value": {
+            "key": "3031...",
+            "salt": "4f3a"
+          }
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "ACQUIRING",
+        "actions": [
+          {
+            "hash_chain": {
+              "hash_alg": "SHA1",
+              "reason": "hashAlg missing defaults to SHA1"
+            }
+          },
+          {
+            "send": "getjwt",
+            "encryption": "fenc",
+            "hash": "loginHash",
+            "user": "test-user",
+            "permission": 4,
+            "client_uuid": "00112233-4455-6677-8899aabbccddeeff",
+            "info": "aioloxone%20client"
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-get-key.hash-alg-unknown",
+      "source": "[P auth.md 4.10 row get-key.hash-alg-unknown]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "reply": "getkey2",
+          "code": 200,
+          "value_shape": "envelope-object",
+          "value": {
+            "key": "3031...",
+            "salt": "4f3a",
+            "hashAlg": "MD5"
+          }
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "hash-alg-unsupported",
+              "class": "auth"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-get-key.other",
+      "source": "[P auth.md 4.10 row get-key.other]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "reply": "getkey2",
+          "code": 401
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "key-request-rejected",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-get-key.timeout",
+      "source": "[P auth.md 4.10 row get-key.timeout]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "event": "timeout"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "timeout",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-get-key.close",
+      "source": "[P auth.md 4.10 row get-key.close]",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "event": "close"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.200",
+      "source": "[P auth.md 4.10 row acquire.200]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 200,
+          "value_shape": "envelope-object"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "store_token": true
+          },
+          {
+            "store_valid_until": true
+          },
+          {
+            "report_weak_password": true
+          },
+          {
+            "emit": "TokenChanged"
+          }
+        ],
+        "token": "replaced"
+      }
+    },
+    {
+      "id": "am-acquire.401",
+      "source": "[P auth.md 4.10 row acquire.401]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 401
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "credentials-rejected",
+              "class": "auth"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.400",
+      "source": "[P auth.md 4.10 row acquire.400]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 400
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "token-acquisition-refused",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.403",
+      "source": "[P auth.md 4.10 row acquire.403]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 403
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "token-rights-denied",
+              "class": "auth"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.420",
+      "source": "[P auth.md 4.10 row acquire.420]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 420
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "auth-deadline",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.other",
+      "source": "[P auth.md 4.10 row acquire.other]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "reply": "getjwt",
+          "code": 429
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "token-acquisition-refused",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.timeout",
+      "source": "[P auth.md 4.10 row acquire.timeout]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "event": "timeout"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "timeout",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-acquire.close",
+      "source": "[P auth.md 4.10 row acquire.close]",
+      "given": {
+        "state": "ACQUIRING",
+        "input": {
+          "event": "close"
+        },
+        "stored_token": false
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-authenticated.refresh-due",
+      "source": "[P auth.md 4.10 row authenticated.refresh-due]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "clock": "refresh-due"
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "refresh"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.check-requested",
+      "source": "[P auth.md 4.10 row authenticated.check-requested]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "request": "check"
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "check"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.kill-requested",
+      "source": "[P auth.md 4.10 row authenticated.kill-requested]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "request": "kill"
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "kill"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.close-fatal-4003",
+      "source": "[P auth.md 4.10 row authenticated.close-fatal-4003]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "event": "close",
+          "close_code": 4003
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-blocked",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.close-fatal-4006",
+      "source": "[P auth.md 4.10 row authenticated.close-fatal-4006]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "event": "close",
+          "close_code": 4006
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-disabled",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.close",
+      "source": "[P auth.md 4.10 row authenticated.close]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "event": "close",
+          "close_code": 1006
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-authenticated.stray-reply",
+      "source": "[P auth.md 4.10 row authenticated.stray-reply]",
+      "given": {
+        "state": "AUTHENTICATED",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 200
+        },
+        "stored_token": true,
+        "outstanding": null
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "diagnostic": "reply-in-wrong-state"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-refreshing.200",
+      "source": "[P auth.md 4.10 row refreshing.200]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 200,
+          "value_shape": "envelope-object"
+        },
+        "stored_token": true,
+        "refresh_failures": 1
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "store_token": true
+          },
+          {
+            "store_valid_until": true
+          },
+          {
+            "report_weak_password": true
+          },
+          {
+            "emit": "TokenChanged"
+          },
+          {
+            "reset_refresh_failures": true
+          }
+        ],
+        "token": "replaced",
+        "refresh_failures": 0
+      }
+    },
+    {
+      "id": "am-refreshing.401-stale-key",
+      "source": "[P auth.md 4.10 row refreshing.401-stale-key]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 401
+        },
+        "stored_token": true,
+        "key_age_seconds": 20.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": false,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "TOKEN_KEY",
+        "actions": [
+          {
+            "send": "getkey",
+            "encryption": "plain",
+            "purpose": "refresh"
+          },
+          {
+            "retry_command_once": "refreshjwt"
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 0
+      }
+    },
+    {
+      "id": "am-refreshing.401-fresh-key",
+      "source": "[P auth.md 4.10 row refreshing.401-fresh-key]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 401
+        },
+        "stored_token": true,
+        "key_age_seconds": 0.4,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": false
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped"
+      }
+    },
+    {
+      "id": "am-refreshing.401-retry-already-used",
+      "source": "[P auth.md 4.10 row refreshing.401-fresh-key, read with 4.4a and 4.7 row 2] a second 401 after the stale-key retry is already used IS the dead-token signal: the token is dropped, never killed, and the one password login of 4.7 follows. Refresh-side mirror of am-token-check.401-retry-already-used, and the case 4.6 used to state backwards (review F-1)",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 401
+        },
+        "stored_token": true,
+        "key_age_seconds": 9.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": true,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped",
+        "refresh_failures": 0
+      }
+    },
+    {
+      "id": "am-refreshing.477",
+      "source": "[P auth.md 4.10 row refreshing.477]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 477
+        },
+        "stored_token": true,
+        "key_age_seconds": 0.4,
+        "token_key_max_age_seconds": 4.5
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped"
+      }
+    },
+    {
+      "id": "am-refreshing.fail-reply",
+      "source": "[P auth.md 4.10 row refreshing.fail-reply]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 400
+        },
+        "stored_token": true,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "count_refresh_failure": true
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 1
+      }
+    },
+    {
+      "id": "am-refreshing.fail-timeout",
+      "source": "[P auth.md 4.10 row refreshing.fail-timeout]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "event": "timeout"
+        },
+        "stored_token": true,
+        "refresh_failures": 1
+      },
+      "expect": {
+        "next_state": "AUTHENTICATED",
+        "actions": [
+          {
+            "count_refresh_failure": true
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 2
+      }
+    },
+    {
+      "id": "am-refreshing.fail-close",
+      "source": "[P auth.md 4.10 row refreshing.fail-close]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "event": "close"
+        },
+        "stored_token": true,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "count_refresh_failure": true
+          },
+          {
+            "fail": {
+              "reason": "connection-lost",
+              "class": "connection"
+            }
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 1
+      }
+    },
+    {
+      "id": "am-refreshing.failures-exhausted",
+      "source": "[P auth.md 4.10 row refreshing.failures-exhausted]",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 400
+        },
+        "stored_token": true,
+        "refresh_failures": 2,
+        "token_refresh_max_failures": 3
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "count_refresh_failure": true
+          },
+          {
+            "fail": {
+              "reason": "token-refresh-failed",
+              "class": "connection"
+            }
+          },
+          {
+            "connection_state": "RECONNECTING",
+            "never": "AUTH_REQUIRED"
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 3
+      }
+    },
+    {
+      "id": "am-failed.new-pass",
+      "source": "[P auth.md 4.10 row failed.new-pass]",
+      "given": {
+        "state": "FAILED",
+        "input": {
+          "request": "start",
+          "credentials": "password"
+        },
+        "stored_token": true,
+        "refresh_failures": 3
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "reset_pass_counters": true
+          },
+          {
+            "send": "keyexchange",
+            "encryption": "plain"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-failed.any-other",
+      "source": "[P auth.md 4.10 row failed.any-other]",
+      "given": {
+        "state": "FAILED",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 200
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "diagnostic": "reply-in-wrong-state"
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
+      "id": "am-refresh-delay-normal",
+      "source": "[X lxcommunicator TokenHandler._startKeepAlive delta*0.9 + P auth.md 4.6] remaining 7200 s -> 0.9 * 7200, under the one-day cap",
+      "given": {
+        "refresh_delay": {
+          "valid_until": 500007200,
+          "now": 500000000
+        }
+      },
+      "expect": {
+        "delay_seconds": 6480
+      }
+    },
+    {
+      "id": "am-refresh-delay-cap-one-day",
+      "source": "[X MAX_REFRESH_DELAY = 1 day + P auth.md 4.6] remaining 10 days -> min(0.9 * 864000, 86400) = 86400",
+      "given": {
+        "refresh_delay": {
+          "valid_until": 500864000,
+          "now": 500000000
+        }
+      },
+      "expect": {
+        "delay_seconds": 86400
+      }
+    },
+    {
+      "id": "am-refresh-delay-valid-until-in-the-past",
+      "source": "[X _startKeepAlive delta < 0 -> 500 ms 'try to refresh right away' + P auth.md 4.6] an already passed lifespan refreshes at the named minimum, never at a negative delay",
+      "given": {
+        "refresh_delay": {
+          "valid_until": 499999940,
+          "now": 500000000
+        }
+      },
+      "expect": {
+        "delay_seconds": 0.5
+      }
+    },
+    {
+      "id": "am-refresh-delay-valid-until-missing",
+      "source": "[X _startKeepAlive !validUntil -> 500 ms + P auth.md 4.6] an unknown lifespan is not a reason to never refresh; a bare-string authwithtoken reply leaves it unknown (auth.md 4.5, LC-F.6-1)",
+      "given": {
+        "refresh_delay": {
+          "now": 500000000
+        }
+      },
+      "expect": {
+        "delay_seconds": 0.5
+      }
+    },
+    {
+      "id": "am-rotation-under-the-hour",
+      "source": "[P auth.md 5.2 check 4] under both bounds: no rotation, salt and counters unchanged",
+      "given": {
+        "rotate_now": {
+          "socket_open": true,
+          "salt_age_seconds": 3599,
+          "commands_since_salt": 99
+        }
+      },
+      "expect": {
+        "rotate": false,
+        "salt_changes": false
+      }
+    },
+    {
+      "id": "am-rotation-at-the-hour",
+      "source": "[X lxcommunicator WebSocket._getEncryptedCommand rotates the salt every hour + P auth.md 5.2 check 2] age >= SALT_MAX_AGE rotates even with a low command count",
+      "given": {
+        "rotate_now": {
+          "socket_open": true,
+          "salt_age_seconds": 3600,
+          "commands_since_salt": 5
+        }
+      },
+      "expect": {
+        "rotate": true,
+        "salt_changes": true
+      }
+    },
+    {
+      "id": "am-rotation-at-the-command-limit",
+      "source": "[P auth.md 5.2 check 3] the bounded command count rotates on its own, before the hour",
+      "given": {
+        "rotate_now": {
+          "socket_open": true,
+          "salt_age_seconds": 100,
+          "commands_since_salt": 100
+        }
+      },
+      "expect": {
+        "rotate": true,
+        "salt_changes": true
+      }
+    },
+    {
+      "id": "am-rotation-closed-socket",
+      "source": "[P auth.md 5.2 check 1 + transport 5.5] never rotate on a socket that is not open: deciding first would burn a rotation the server never saw, so salt and counters survive",
+      "given": {
+        "rotate_now": {
+          "socket_open": false,
+          "salt_age_seconds": 7200,
+          "commands_since_salt": 500
+        }
+      },
+      "expect": {
+        "rotate": false,
+        "salt_changes": false
+      }
+    }
+  ]
+}
