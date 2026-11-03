@@ -903,17 +903,22 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-1. LightControllerV2 master semantics: on-state, plain turn-on, masterValue — volunteer wanted
 
-- **Helper:** `lcv2_is_on`, `lcv2_plain_turn_on_command`,
-  `LightControllerV2.master_control` / `.typed_details` in
-  `src/aioloxone/controls/lighting.py`.
+- **Helpers:** the on-state decision order, the plain-turn-on rule and the
+  master-control lookup — `docs/spec/controls/lighting.md` §On-state (order
+  pinned by `ctl-lt-004…007`/`ctl-lt-021`, turn-on by `ctl-lt-022…024`) and
+  §States and details; the off/all-on mood ids live in one table.
 - **The doubt:** three coupled guesses. (a) [I] the controller is "on"
-  when `activeMoods` holds any non-off mood id (fork `lightcontroller.py`
-  F#29); the off-mood id set (`0`, plus name-based "off"/"uit") is fork
-  lore, not documentation. (b) [I] a plain turn-on sends the *all-on*
+  when `activeMoods` holds a mood id outside the off set: mood `0` is
+  documented as "always off" [D §LCV2 Commands 4155], while the extra id
+  `778` and the name-based readings ("off"/"uit") come from field traffic
+  and earlier clients [X], not from documentation. (b) [I] a plain turn-on
+  plays the *all-on*
   mood 777 when present, else the first non-off mood, else `plus` — the
-  fork's `changeTo/99` was fiction. (c) [D] says `details.masterValue`
-  "will always be present", but the fork saw it **missing on 13 of 20**
-  controllers [O, fork WP-7.1b] — the document and the field disagree.
+  mood id 99 an earlier client sent is documented nowhere, so it is
+  fiction here [X]. (c) [D] says `details.masterValue`
+  "will always be present", but a field survey saw it **missing on 13 of 20**
+  controllers [O — survey, not a capture in this repo] — the document and
+  the field disagree.
 - **Observe first (read-only):** with the CLI (`aioloxone watch --uuid
   <lcv2-uuid>`), toggle a LightControllerV2 on and off from a visualisa-
   tion button and record how `activeMoods` changes (redact names/uuids),
@@ -932,12 +937,14 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-2. Colour-picker turn-on planning and kelvin range keys — volunteer wanted
 
-- **Helper:** `plan_turn_on`, `plan_temp_turn_on`, `color_temp_range` in
-  `src/aioloxone/controls/lighting.py`.
+- **Helpers:** the turn-on planner, the temperature turn-on planner and the
+  kelvin-range read — `docs/spec/controls/lighting.md` §Turn-on planning
+  (vectors `ctl-lt-013…015`).
 - **The doubt:** [I] turn-on keeps the current colour's coordinate system,
   falls back to `setBrightness` for a brightness-only request, and treats
-  "never reported" as 100 % (fork ported 255/255) [O fork PC-03,
-  F#13+30]. [D/I] the kelvin range lives in `TWMin`/`TWMax` (v17,
+  "never reported" as 100 % (the shipped fallback is 100 %, from field
+  traffic) [O prior field survey, F#13+F#30]. [D/I] the kelvin range lives
+  in `TWMin`/`TWMax` (v17,
   "since 15.0") with `minKelvin`/`maxKelvin` as the v16 spelling — which
   key a given firmware actually writes is unconfirmed, and clamping uses
   whatever we derive.
@@ -957,10 +964,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-3. LightsceneRGB scene command: number or name? — inconclusive, needs a re-run
 
-- **Helper:** `lightscene_scene_command` (documented `{sceneNumber}`) vs
-  `lightscene_scene_command_by_name` (fork `scene/{name}` [X]).
+- **Helpers:** the by-number scene builder (documented) and the by-name
+  fallback builder — `docs/spec/controls/lighting.md` §LightsceneRGB; the
+  second builder exists so a confirmed negative is a one-line switch in the
+  consumer.
 - **The doubt:** [D LightsceneRGB Commands] says the scene number; the
-  fork sent `scene/<name>` and its tests assert that; the 2026-09-10 live
+  by-name spelling `scene/{name}` circulates in other clients, whose tests
+  assert it [X]; the 2026-09-10 live
   run (F#22) did not settle which spelling a 14.x server accepts for a
   LightsceneRGB block.
 - **Observe first (read-only):** export a project containing a
@@ -970,21 +980,22 @@ after a password change, duplicate-entry abort) and will live in
   through `command_scene`, then read `activeScene` back (hard rule 7).
 - **Pass:** `activeScene` moves to the sent number.
 - **Fail:** `"0"` reply with no state change — flip the default to
-  `lightscene_scene_command_by_name` and update B.7 to prefer it.
+  the by-name builder and update B.7 to prefer it.
 - **Why it matters:** scene selection is the block's whole purpose; the
   wrong spelling is a silent no-op (`Code 200` either way).
 - **Result:** open
 
 ### LC-A.9-4. UpDownLeftRight-digital: press spelling and wire type name — volunteer wanted
 
-- **Helper:** `updown_pulse_command` (documented `PulseUp`/`PulseDown`),
-  `updown_hold_command` (`UpOn`/`UpOff`/`DownOn`/`DownOff`) in
-  `src/aioloxone/controls/inputs.py`; registered name `UpDownDigital` /
-  `UpDownAnalog`.
+- **Helpers:** the pulse builders (`PulseUp`/`PulseDown`) and the hold
+  builders (`UpOn`/`UpOff`/`DownOn`/`DownOff`) for the rocker input, plus the
+  registered wire names — `docs/spec/controls/inputs.md`
+  §UpDownDigital / UpDownAnalog.
 - **The doubt:** [D] documents both pulse and hold commands but not
-  which one a UI press should send (the fork pressed with the hold pair,
-  F#18, and saw no press echo, PS-26 [O]). The wire type names
-  `UpDownDigital`/`UpDownAnalog` are the fork's; v17 spells the block
+  which one a UI press should send (an earlier client pressed with the hold
+  pair, F#18, and observed no press echo [O]). The wire type names
+  `UpDownDigital`/`UpDownAnalog` are the shorter spellings seen on the wire;
+  v17 spells the block
   "UpDownLeftRight digital/analog" [D] — an alias question, not a
   semantic one.
 - **Observe first (read-only):** watch a session with an
@@ -1001,11 +1012,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-5. TextInput payload: minimal percent-encoding — volunteer wanted
 
-- **Helper:** `text_input_command` in `src/aioloxone/controls/inputs.py`.
+- **Helper:** the TextInput command builder — the single escaping flip point
+  named in `docs/spec/controls/inputs.md` §TextInput (vector `ctl-in-008`).
 - **The doubt:** [I] only `%`, `/`, `?`, `#` are escaped (`%` first);
   everything else — including non-ASCII and `SET(Ap;Fav;4)` — goes out
-  raw, per the fork (F#31) and the README live recipe. Full
-  `urllib.parse.quote()` (which the old library also used in places)
+  raw, the reading carried over from F#31 and the live recipe in the
+  rework README. Full
+  URI encoding (which some other paths of an earlier client did)
   would encode the umlauts; which set the server accepts inside the LL
   text command is unconfirmed [D says only `{text}`].
 - **Observe first (read-only):** none needed.
@@ -1020,11 +1033,14 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-6. InfoOnlyDigital inference table — volunteer wanted
 
-- **Helper:** `infer_digital_kind` and `_DIGITAL_TEXT_PHRASES` /
-  `_DIGITAL_CATEGORY_KEYWORDS` in `src/aioloxone/controls/inputs.py`.
+- **Helper:** `infer_digital_kind` and its two tables (on/off text phrases,
+  category keywords) — `docs/spec/controls/inputs.md` §Digital on/off — the
+  shared decode and §InfoOnlyAnalog / InfoOnlyDigital / InfoOnlyText /
+  TextState.
 - **The doubt:** [I] on/off texts ("Open"/"Closed" → opening, "Door",
-  "Window", …) and category keywords map to the neutral `DigitalKind`
-  (fork `binary_sensor.py`, F#16). Both sides are user data in any
+  "Window", …) and category keywords map to the neutral `DigitalKind`,
+  following the table an earlier client keyed device classes on (F#16,
+  restated as behaviour [X]). Both sides are user data in any
   language; the English table is a best guess and everything unknown
   already degrades to `None`.
 - **Observe first (read-only):** on the maintainer's project, list
@@ -1040,12 +1056,13 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.9-7. TextState `iconAndColor` payload shape — volunteer wanted
 
-- **Helper:** `text_state_icon_and_color` in
-  `src/aioloxone/controls/inputs.py`.
+- **Helper:** `text_state_icon_and_color` —
+  `docs/spec/controls/inputs.md` §InfoOnlyAnalog / InfoOnlyDigital /
+  InfoOnlyText / TextState.
 - **The doubt:** [D TextState States] documents an `iconAndColor` state
-  "since 13.1" but not its JSON; the fork (F#25, `sensor.py:1449`) parses
-  `{"icon": ..., "color": ...}` and that shape was seen live once — one
-  sighting is not a contract [O/I].
+  "since 13.1" and the object shape `{"icon", "color"}`, but not its
+  contents; that shape was field-confirmed
+  once — one sighting is not a contract [O/I, F#25].
 - **Observe first (read-only):** watch a TextState that carries an icon
   and report the raw `iconAndColor` value once (names redacted; the hex
   colour is fine to keep).
@@ -1057,22 +1074,26 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
 
-- **Helper:** `override_command` and `active_state_from_raw` in
-  `src/aioloxone/controls/climate.py`; `OVERRIDE_UNTIL_OPEN`.
+- **Helper:** the override command builder and the `activeMode` read —
+  `docs/spec/controls/climate.md` §Commands (`override_command`) and
+  §`activeMode` decoding (IRCv2); the "no end time" filler value is one
+  constant (`OVERRIDE_UNTIL_OPEN`).
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_override_command_argument_order`,
   `::test_override_command_never_puts_a_temperature_in_the_until_slot`,
   `::test_active_state_at_and_above_112_is_a_custom_temperature` (unverified, LC-A.11-1).
 - **The doubt:** two things. [D] documents
-  `override/{modeId}/[{until}]/[{temp}]`, and the fork sent
+  `override/{modeId}/[{until}]/[{temp}]`; an earlier client is recorded as
+  sending
   `override/{temp*2560+112}/{temp}` instead — a temperature in the `{until}`
-  slot, interpolated as a float [O fork `climate.py:262`]. We build the
+  slot, interpolated as a float [X]. We build the
   documented form; when a caller passes a temperature with no end time we
   fill `{until}` with `-1` [I], because the document names no "no end" value
   for this command (the sibling `startmodetimer` does use `-1` for "always
-  on" [D]). Second: `states.activeMode` is read as a timer mode below 112 and
-  as a packed custom temperature at or above it [D daytimer encoding,
-  X fork], and the split point between 5 and 111 is a reading, not a
-  statement.
+  on" [D]). Second: whether firmware 17 packs `states.activeMode` at all is
+  unobserved — the spec decodes the flag bit (`raw & 0x10` → custom
+  temperature, `docs/spec/controls/climate.md` §`activeMode` decoding) and
+  deletes the older size threshold; which values the app really shows for a
+  manual target is the open half [D 2398 + I].
 - **Volunteer:** anyone with an `IRoomControllerV2`; the maintainer's house
   has none.
 - **Observe first (read-only):** `aioloxone watch --uuid <irc-uuid>` while you
@@ -1089,8 +1110,10 @@ after a password change, duplicate-entry abort) and will live in
   a temperature, so `OVERRIDE_UNTIL_OPEN` becomes `""` and we build
   `override/{modeId}//{temp}`), or a small value ≥ 5 that the app shows as a
   temperature decodes as "unknown" here — then move
-  `CUSTOM_TEMPERATURE_ALL_MODES_FLAG`, the one split constant, to the observed
-  value.
+  the one split constant of the `activeMode` read to the observed
+  value and write the observed numbers here: the spec's current reading is a
+  flag bit (§`activeMode` decoding), so a size threshold seen on hardware
+  replaces that reading rather than tuning it.
 - **Why it matters:** the override is how a user sets a temperature now; a
   wrong argument order silently heats to the wrong number, and `Code 200`
   looks like success either way.
@@ -1098,16 +1121,16 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-2. AcControl and IRCv2: the mode numbers `setMode`/`setFan`/`setAirDir` expect
 
-- **Helper:** `AcControlMode`, `ac_action`, `ac_climate_mode`,
-  `AcControl.command_set_mode`, `AcControl.command_set_fan`,
-  `AcControl.command_set_air_dir` and the IRCv2 twins in
-  `src/aioloxone/controls/climate.py`.
+- **Helpers:** the AcControl action/climate-mode tables and the command
+  builders for mode, fan and airflow, with the IRCv2 pass-throughs of the
+  same commands — `docs/spec/controls/climate.md` §AcControl and §Commands;
+  the mode numbering lives in exactly two tables.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_ac_action_and_mode_numbering_is_one_place`,
   `::test_ac_control_command_builders` (unverified, LC-A.11-2).
 - **The doubt:** [D] documents `states.mode` as "Active mode (1-5)" and never
-  names the five; the reading 1 auto, 2 heat, 3 cool, 4 dry, 5 fan is the
-  fork's [X fork `climate.py:1048-1069`] and is what B.9 shows as
-  "heating"/"cooling". The argument domain of `setFan`/`setAirDir` (and the
+  names the five; the reading 1 auto, 2 heat, 3 cool, 4 dry, 5 fan is
+  another client's [X], the only mapping available, and is what B.9 shows as
+  "heating"/"cooling" (B.9 must not present those names as Loxone's). The argument domain of `setFan`/`setAirDir` (and the
   IRCv2 pass-through of the same commands to the linked unit, since 16.2) is
   also unread: we pass an id from the control's own list rather than a number
   from a table, which cannot be wrong for one project but is untested.
@@ -1135,16 +1158,19 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-3. IRCv2 override reasons: is our slug wording the one to ship?
 
-- **Helper:** `override_reason` and `OVERRIDE_REASONS` in
-  `src/aioloxone/controls/climate.py`.
+- **Helper:** the override-reason read and its code table —
+  `docs/spec/controls/climate.md` §IRoomControllerV2 (the *override reason*
+  row: codes 0-20, anything else `"unknown"`); the slug text is the only
+  part this library invents.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_override_reason_codes`
   (unverified, LC-A.11-3).
 - **The doubt:** the codes 0-20 are documented in v17 (`overrideEntries.reason`)
   [D], so a firmware that adds 21 gets `"unknown"` rather than a made-up slug.
   What is ours is the *slug text* (`"window_open"`, `"load_shedding"`, …),
-  which B.9 turns into a translation key [I]. The fork took 9-20 from an
-  upstream pull request [X fork `sensor.py:110-128`], and this WP found the
-  same table in v17, which is why the codes are no longer a question.
+  which B.9 turns into a translation key [I]. Codes 9-20 reached this
+  project first through an upstream contribution another client mirrored
+  [X]; the v17 document carries the same table [D §IRCv2 3090-3111], which
+  is why the codes are no longer a question.
 - **Observe first (read-only):** watch `overrideReason` while opening a window,
   being detected as present, and letting a central block take over; the numbers
   should be 2, 1 and 8 for those three.
@@ -1161,11 +1187,12 @@ after a password change, duplicate-entry abort) and will live in
   asked.
 - **Result:** open
 
-### LC-A.11-4. Legacy room controller: the argument syntax of its commands
+### LC-A.11-4. `IRoomController` (v1): the argument syntax of its commands
 
-- **Helper:** `IRoomController.command_mode`, `command_service`,
-  `command_start_timer`, `command_stop_timer`, `command_set_temperature` in
-  `src/aioloxone/controls/climate.py`.
+- **Helpers:** the five v1 command builders (mode, service, start timer,
+  stop timer, set temperature) — `docs/spec/controls/climate.md`
+  §IRoomController (v1), whose "slash forms are [I — **LC-A.11-4**]" note
+  points back here.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_legacy_command_builders`,
   `::test_legacy_command_for_mode` (unverified, LC-A.11-4).
 - **The doubt:** [D] names the commands (`mode`, `service`, `starttimer`,
@@ -1173,8 +1200,9 @@ after a password change, duplicate-entry abort) and will live in
   `mode/{n}`, `service/{n}`, `starttimer/{id}/{secs}` and `settemp/{id}/{temp}`
   are [I]. `settemp/0/` … `settemp/7/` exist literally in Loxone Config's
   command table [R], which is the strongest backing available without
-  hardware. The fork's fixture table for this type was fiction (its live check
-  F#4 ended *INCONCLUSIVE*: no v1 controller in the house) [O].
+  hardware. An earlier client's fixture table for this type was invented,
+  and its live check (F#4) ended *INCONCLUSIVE*: no v1 controller in that
+  house [O].
 - **Volunteer:** anyone still running an `IRoomController` (v1).
 - **Observe first (read-only):** watch `mode`, `serviceMode`, `currHeatTempIx`
   and `tempTarget` while changing mode and a temperature from the Lox App.
@@ -1193,19 +1221,21 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-5. "Back to the schedule" while an override is running for a non-timer reason
 
-- **Helper:** `schedule_preset_commands` and
-  `IRoomControllerV2.command_schedule_preset` in `src/aioloxone/controls/climate.py`.
+- **Helpers:** the "back to the schedule" preset builder and its two command
+  choices — `docs/spec/controls/climate.md` §IRoomControllerV2
+  (`schedule_preset_commands`; the *Trade-off* paragraph names this entry).
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_schedule_preset_stops_the_timer_while_an_override_runs`,
   `::test_schedule_preset_is_also_the_way_out_of_a_non_timer_override_reason`
   (unverified, LC-A.11-5).
 - **The doubt:** [D] says `stopOverride` "stops a currently running override
   timer" and `setOperatingMode/0` is "Automatic, heating and cooling allowed".
   We send the first when `overrideReason` is non-zero and the second otherwise
-  [X fork `climate.py:357-383`], but `overrideReason` also counts reasons that
+  [X — another client's shipped branch, restated as behaviour], but
+  `overrideReason` also counts reasons that
   are not timers (1 presence, 2 window open, 17 load shedding), so what
   `stopOverride` does for those is unknown [I], and the second branch also
   lifts a heat-only or cool-only restriction (1/2) — a deliberate trade-off
-  inherited from the fork. Fork F#32 asked this and stayed open.
+  until hardware answers. F#32 asked this and stayed open.
 - **Volunteer:** anyone with an `IRoomControllerV2`.
 - **Observe first (read-only):** watch `overrideReason`, `operatingMode` and
   `activeMode` while presence (or a window contact) forces a mode, then press
@@ -1228,17 +1258,18 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-6. Ventilation: does `setTimer` really set the speed, and what does `modeId` select? — owned by A.11, owner's house, write
 
-- **Helper:** `ventilation_timer_command`, `ventilation_auto_command`,
-  `Ventilation.command_timer`, `Ventilation.command_preset`,
-  `VentilationMode` in `src/aioloxone/controls/climate.py`; model decision in
-  `docs/decisions/A.11-ventilation-model.md`.
+- **Helpers:** the ventilation timer builder, the preset builder (the block's
+  own `details.timerProfiles`, not a Low/Medium/High table) and the
+  back-to-automatic builder — `docs/spec/controls/ventilation.md` §Commands
+  (`command_timer`, `command_preset`, `command_automatic`) and §The model.
 - **Tests that depend on it:** `tests/controls/test_ventilation.py::test_timer_command_shape`,
   `::test_preset_command_uses_the_profiles_own_numbers`,
   `::test_the_observed_negative_has_no_command_of_its_own` (unverified, LC-A.11-6).
 - **The doubt:** [D] documents `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}`
   and `setTimer/0` = "stops any currently running timer, returns to automatic
   mode", and the 2026-09-13 run already confirmed the negative half (`setMode`
-  does nothing; a timer set `speed` 50 with `ventReason` 7) [O, fork F#2/F#3,
+  does nothing; a timer set `speed` 50 with `ventReason` 7) [O 2026-09-13,
+  restated as **LC-F.10-2**; the earlier field runs F#2/F#3 asked it,
   *CONFIRMED NEGATIVE 2026-09-13*]. Not yet shown: that a *profile* index (not
   `-1`) behaves the same, what happens when a profile says its speed is not
   changeable (`speed.enabled` false) and we still send a speed [I], and which
@@ -1273,17 +1304,19 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-7. IRCv2 Eco+ limits: `setecoplusmintemperature` / `setecoplusmaxtemperature`
 
-- **Helper:** `IRoomControllerV2.command_eco_plus_min_temperature` and
-  `command_eco_plus_max_temperature`, reached through `set_temperature_plan`
-  in the building-protection window, in `src/aioloxone/controls/climate.py`.
+- **Helpers:** the two Eco+ limit builders (building-protection window of the
+  set-temperature plan) — `docs/spec/controls/climate.md` §Commands (the
+  `setecoplus…` row, marked "not in the v17 command list") and §The
+  set-temperature plan.
 - **Tests that depend on it:** `tests/controls/test_climate.py::test_plan_building_protection_uses_the_eco_plus_commands`
   (unverified, LC-A.11-7).
 - **The doubt:** [R] these two command strings are in Loxone Config 17.2.8.28's
   command table, but the v17 IRCv2 command list does not mention them (it
   documents `frostProtectTemperature`/`heatProtectTemperature` as *states*
   only) [D], so the spelling, the argument form and whether they take an
-  absolute temperature are all unread [I]. The fork only ever wrote the comfort
-  and absent values, so nothing in it exercised this path.
+  absolute temperature are all unread [I]. Nothing on the shipped writing
+  surface exercised this path — only the comfort and absent temperatures have
+  builders.
 - **Volunteer:** anyone with an IRCv2 whose Building-protection (Eco+) limits
   are editable.
 - **Observe first (read-only):** watch `frostProtectTemperature` and
@@ -1301,8 +1334,10 @@ after a password change, duplicate-entry abort) and will live in
 
 ### LC-A.11-8. Daytimer: which mode id is which weekday, and what type strings do the sub-controls carry?
 
-- **Helper:** `daytimer_mode_for_date` and `DAYTIMER_WEEKDAY_MODE_BASE` in
-  `src/aioloxone/controls/daytimer.py`.
+- **Helper:** the weekday→mode-id mapping and its one base constant —
+  `docs/spec/controls/daytimer.md` §Mode ids and window bounds
+  (`daytimer_mode_for_date`); the registered type strings of the daytimer
+  sub-controls are the second half of this entry.
 - **Tests that depend on it:** `tests/controls/test_daytimer.py::test_weekday_mode_ids_run_from_three_to_nine`,
   `::test_entries_for_a_day_are_the_weekday_plus_what_the_caller_declares`,
   `::test_daytimer_types_registered_and_used_by_the_parser` (unverified, LC-A.11-8).
@@ -1311,7 +1346,8 @@ after a password change, duplicate-entry abort) and will live in
   weekdays from 3-9" and its example names ids 0 and 1 as project-defined
   special days [D hint], but the document never says "3 is Monday". Second
   question in the same file: only the strings `Daytimer` (Config object
-  registry) and `IRCV2Daytimer` (the fork's fixture sub-controls) have been
+  registry) and `IRCV2Daytimer` (seen on sub-controls in field deliveries,
+  not in a capture here) have been
   seen [D, O]; `IRCDaytimer` and `PoolDaytimer` rest on research note R4 §3.3
   [I], so two registered type names may be wrong and would then never match a
   parsed control.
@@ -1326,9 +1362,9 @@ after a password change, duplicate-entry abort) and will live in
 - **Pass:** a Tuesday entry carries mode 4, a Sunday entry 9, and the special
   days use the ids the `modeList` text names; the sub-control type strings are
   exactly `IRCDaytimer` / `IRCV2Daytimer` / `PoolDaytimer`.
-- **Fail:** the weekday base is not 3 (change `DAYTIMER_WEEKDAY_MODE_BASE`, the
-  one constant), or a type string differs (change that one `loxone_type`
-  ClassVar; an unmatched string means the control parses as a plain `Control`
+- **Fail:** the weekday base is not 3 (change the one weekday-base constant of
+  the mapping), or a type string differs (change that one registered type
+  name; an unmatched string means the control parses as a plain `Control`
   and loses its helpers silently).
 - **Why it matters:** every schedule view ("what will the heating do
   tonight?") and every calendar entity is built from this mapping; an
