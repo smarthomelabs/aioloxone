@@ -796,7 +796,7 @@ data without touching logic (WP-R §5.3).
 - **SR-7.1 [O + T + I, F#21 + LC-R.2b-6]** *Which states carry
   credentials*: a table control-type → set of state names whose **values**
   are credentials. Today one row: `NfcCodeTouch` → `lastcode`, `lasttag`,
-  `events`, **`nfcLearnResult`**. The
+  `events`, **`nfcLearnResult`**, **`lastid`**. The
   NFC reader is the credential carrier and its
   `lastcode`/`lasttag` never publishable — but F#21's "confirmed meanwhile"
   half rests on **this repository's own test assertion, not on hardware**,
@@ -805,7 +805,18 @@ data without touching logic (WP-R §5.3).
   forbids the values leaving the library regardless. `events`
   may echo a typed code because an installer can name an action after a
   code — inferred, carried by F#21, which also asks whether `events`
-  echoes codes in the clear. **`nfcLearnResult` (WP-F.9 S-39)** is a
+  echoes codes in the clear. **`lastid` (WP-F.12, integration review
+  E-92)** is the raw tag id the reader streams as a runtime state; none of
+  the four runtime names (`lastcode`, `lasttag`, `events`, `lastid`)
+  appears in the *Structure File* [D absence], so the evidence for
+  `lastid` is another client's reader-state list [X] beside this
+  repository's own claim, and `controls/access-security.md` §Credentials
+  ([X]) and `controls/README.md` §Credential-bearing fields ([O]) tag it
+  differently — the controls lane settles that tag; the **row** does not
+  wait for it, because a name in this table costs nothing and a missing
+  name leaks a tag id into every diagnostic [P]. It is a plain text value,
+  so SR-7.2's whole-value marker applies to it — no structural rule.
+  **`nfcLearnResult` (WP-F.9 S-39)** is a
   *state* on the reader, documented as a "json array with nfc objects",
   each with `name`, `id` (**"Tag Id, always given"** — the NFC tag id, i.e.
   the credential itself), `userUuid` and `deviceUuid` [D v17 p. 91]. It is
@@ -851,7 +862,13 @@ data without touching logic (WP-R §5.3).
 - **SR-7.4 [policy, contract]** Auth replies and secured-details results
   never reach state subscribers; secured details are never serialised or
   cached beyond the session [contract]. Cross-referenced so the structure
-  serialiser (SR-1.8) stays lean.
+  serialiser (SR-1.8) stays lean. The same guarantee enumerates the NFC
+  credential states as `lastcode`, `lasttag`, `events` and is one name
+  short of SR-7.1's row: `lastid` belongs in it, and **gate item
+  CG-F12-8** is that additive wording. Until it lands, this row is the
+  source and the contract sentence is its summary — an implementation
+  reading only the contract sentence would ship the leak, which is
+  precisely the defect the integration review found [P].
 - **SR-7.5 [D + policy]** Personal fields *of the structure file*: the
   serial number, Miniserver name, project name, local and remote URLs,
   hostname, location address, latitude/longitude/altitude, currency, the
@@ -860,14 +877,28 @@ data without touching logic (WP-R §5.3).
   are project or personal data. Nothing may put them into fixtures, docs
   or logs [AGENTS rule 2]; synthetic fixtures use invented names, uuids
   and values only.
-- **SR-7.6 [contract, CG-3]** The shareable payload is **one hook**: the
-  model marks the personal fields (SR-7.5) and the credential values
-  (SR-7.1) as redactable, and one function produces a shareable payload
-  from any model object. Intended behaviour, pending the contract gate
-  (contract-gate item CG-3): default output unchanged until a caller asks
-  for the redacted view; the two named consumers are the diagnostics
-  export and the recorder. Recorded here as *intended model behaviour* —
-  this spec does not pre-empt the gate.
+- **SR-7.6 [contract, CG-3 ruled]** The shareable payload is **one
+  hook**, and the owner's CG-3 ruling of 2026-11-01 fixes the names, so
+  this is no longer "pending": module **`aioloxone.redaction`**, the
+  marked-field set **`PERSONAL_FIELDS`**, the payload function
+  **`redacted_payload(obj)`**, and the serialiser keyword
+  **`to_jsonable(obj, *, redact=…)`**, whose default is **off** — general
+  callers keep today's output until they ask for the redacted view. This
+  layer's part is what the model *marks* (SR-7.5 personal fields, SR-7.1
+  credential values); turning a mark into a payload is
+  `aioloxone.redaction`'s, and the no-second-path rule is Improvement 1.
+  `redacted_payload`'s output keeps `to_jsonable`'s shapes and field names
+  (a redacted payload is the same document with markers in it, so a
+  schema-validating consumer sees one shape red or not) [P]. **Always-on
+  consumers** (the ruling's one change to the proposal): the library's
+  recorder and the integration's diagnostics export call the hook with
+  redaction **on** and cannot reach the unredacted path at all — each
+  carries a test that fails when a personal field survives [contract,
+  CG-3]. *Contract text:* `docs/contract.md` §Serialisation still names
+  only `to_jsonable(obj)`; the keyword, the module, `PERSONAL_FIELDS`,
+  `redacted_payload` and the two always-redact consumers are additive
+  wording — **gate item CG-F12-9**. This file states the behaviour; the
+  gate owns the sentence.
 
 ## 8. Structure diff
 
@@ -886,7 +917,12 @@ data without touching logic (WP-R §5.3).
   (SR-8.4).
 - **SR-8.3 [policy]** The diff reports: added keys, removed keys, changed
   keys (each sorted), and whether the reload marker moved; "anything at
-  all moved" is true when any of the four is non-empty.
+  all moved" is true when any of the four is non-empty. The four public
+  member names are **`added`**, **`removed`**, **`changed`** and
+  **`last_modified_changed`** — the marker member is named for the
+  *file-key* it compares (`lastModified`, SR-8.4), not for the event, so a
+  consumer cannot confuse it with the `StructureChanged` payload [P,
+  integration review E-92].
 - **SR-8.4 [D + contract]** The reload marker is `lastModified`
   [D v17 p. 9; D Communicating v16 p. 25 — compare it with
   `jdev/sps/LoxAPPversion3` before re-downloading]. The structure-changed
@@ -939,8 +975,9 @@ Written out as intended behaviour, per the §5 mandate; R.3 reports each
 done / deferred / rejected.
 
 1. **One redaction hook (WP-R §5.2, CG-3).** The model marks personal
-   fields (SR-7.5) and credential values (SR-7.1) and one function produces
-   the shareable payload; the default serialisation keeps today's output
+   fields (SR-7.5) and credential values (SR-7.1) and one function
+   (`aioloxone.redaction`, names: SR-7.6) produces the shareable payload;
+   the default serialisation keeps today's output
    until a caller asks. No second redaction path anywhere (diagnostics,
    recorder, CLI and fixtures all go through it). SR-7.3 exists so the
    fetched history payload joins that hook, not a parallel one; the
