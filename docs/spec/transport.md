@@ -369,9 +369,9 @@ a table count:
   silent CONNECTED on partial state [P];
 * the first `CONNECTED` of the pass is emitted only when the predicate
   holds [P — contract ordering guarantee 1, **pending the owner's
-  contract-gate ruling**: that guarantee currently enumerates value,
-  text, daytimer *and* weather, and this package does not edit
-  `docs/contract.md`; until the ruling lands, the four-table wording is
+  contract-gate ruling (gate item CG-F12-10)**: that guarantee currently
+  enumerates value, text, daytimer *and* weather, and this package does not
+  edit `docs/contract.md`; until the ruling lands, the four-table wording is
   what the contract states and §10's drift item is the pin].
 
 3.6 HTTP replies map to contract errors at the boundary [P — contract
