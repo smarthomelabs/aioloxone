@@ -26,8 +26,9 @@ Commits, oldest first:
 | `a88cc38` | spec(controls): scope the -1 rule, retire the analog sentinel |
 | `d427bf6` | docs(rework): report WP-F.12 - names, gate list, lanes and checks |
 
-One commit follows the table: it names gate item **CG-F12-10** at `transport.md`
-§3.5's pending-ruling marker (§10 already named it) and updates this table.
+Three commits follow the table: it names gate item **CG-F12-10** at
+`transport.md` §3.5's pending-ruling marker (§10 already named it), evidences the
+two report-only cross-lane notes of §7, and updates this table.
 
 ---
 
