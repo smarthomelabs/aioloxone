@@ -1,4 +1,4 @@
-# Worked examples (settled live checks, written generically)
+# Worked examples (live-check outcomes, written generically)
 
 ## 1. Alarm arm-home / arm-away was inverted — RESOLVED
 

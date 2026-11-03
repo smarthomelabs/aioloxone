@@ -92,8 +92,8 @@ failure appears later as a wrong-password 401, which would send a reauth flow af
 is SHA256, the user is unknown [O].
 
 **Transient 401 during a Miniserver reboot** is retried with bounded escalation to reauth;
-an unbounded wait left one installation's entry dead for 10.5 h [O; policy
-`docs/spec/transport.md` §7].
+an unbounded wait once left an installation dead for 10.5 h [I — external incident history,
+no `LC-` id of its own; policy `docs/spec/transport.md` §7].
 
 ## Encryption
 
@@ -115,6 +115,6 @@ an unbounded wait left one installation's entry dead for 10.5 h [O; policy
 | Check only (≥ 16.0) | `jdev/sps/checkuservisupwd/{hash}` validates without acting; use it in a config/options flow | D |
 | Owner | the visualisation password belongs to a *user* (`visupass`); `isSecured` belongs to a *control* | R |
 | Config binary | `jdev/sps/ios` does not appear in Config 17.2.8.28 (absence, not proof; still specified in v17) | R |
-| Queue | secured commands queue their *parameters* and expire after 30 s, so a gate never opens late | P — `docs/spec/transport.md` §5.2–5.3 (`SECURED_COMMAND_TIMEOUT`) + D v16 p. 14 |
+| Queue | secured commands queue their *parameters* and expire after 30 s, so a gate never opens late | P — `docs/spec/transport.md` §5.3 (`SECURED_COMMAND_TIMEOUT`) + D v16 p. 14 |
 | Secured details | `jdev/sps/io/{uuid}/securedDetails`, requested encrypted: intercom `videoInfo` (`streamUrl`, `alertImage`, `user`, `pass`), `audioInfo` (SIP) | D |
 | Credentials in commands | path-segment credentials are percent-encoded **UTF-8** first; the server may expect latin-1 for non-ASCII names — open question **F#8** in `LIVE-CHECKS.md`; `percent_encode_credential` and the password-hash input encoding are the two switch-points | I — `docs/spec/auth.md` §3.5; verification-debt row 12 |

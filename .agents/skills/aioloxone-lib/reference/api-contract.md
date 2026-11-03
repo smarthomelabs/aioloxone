@@ -42,8 +42,8 @@ unsub = client.subscribe_structure_changed(callback)  # callback(old, new) after
 ```
 
 - Callbacks may be sync or `async def`; the library checks with
-  `inspect.iscoroutinefunction` and never awaits a sync callback — awaiting one
-  floods the log and does not run it ([P], `docs/contract.md` §Callback rule).
+  `inspect.iscoroutinefunction` and never awaits a sync callback — awaiting one floods
+  the log ([P], `docs/contract.md` §Callback rule).
 - Callbacks run in the event loop; they must not block. Exceptions in a callback are logged
   (redacted) and do not kill the session.
 - Credential states (NFC `lastcode`, `lasttag`, `events`) and auth replies are never

@@ -19,11 +19,12 @@ Facts about the Miniserver, each with its evidence tag. Treat the tag, not the t
 | **[R]** | Reverse-engineered from Loxone Config 17.2.8.28 | absence in the binary is not proof |
 | **[X]** | Another implementation or community source | lxcommunicator, ioBroker, openHAB, homebridge-loxone-proxy |
 | **[I]** | Inferred, unverified | — |
+| **[P]** | Policy of this library (a decision, not a hardware claim) | `docs/contract.md`, owner decisions, `docs/spec/*` §Evidence tags |
 
 ## Rules (apply to every change)
 
 1. **Tag every protocol statement** you add to code comments, docstrings, docs, test names
-   or PR text with one of the five tags. Never promote [I], [X] or [R] to fact in prose.
+   or PR text with one of the tags below. Never promote [I], [X] or [R] to fact in prose.
 2. **`Code 200` proves nothing.** An unknown io command answers `Code 200` with value `"0"`,
    the same as a real zero [O]. Confirm a write by reading the state back from the event
    stream. `Code 500` shows the command name exists; `LL Code 404` means unknown command.

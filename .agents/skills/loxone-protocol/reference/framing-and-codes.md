@@ -11,8 +11,10 @@
 
 Rules: a header is followed by exactly one payload frame; aiohttp delivers header and
 payload as separate messages [D]. Enforce strict header → body sequencing and surface a
-truncated record as a warning diagnostic rather than raising [O] — `docs/spec/protocol.md`
-§3 (framing state machine) and §5.6 (truncation rule).
+truncated record as a warning diagnostic rather than raising [D + P] — `docs/spec/protocol.md`
+§3 (framing state machine) and §5.6 (truncation rule, a client policy: no firmware-truncation
+claim is made); that the header→body assumption holds on a busy long-run stream is open
+live check **F#9** in `LIVE-CHECKS.md`.
 
 ## Event table layouts (all little-endian) [D]
 

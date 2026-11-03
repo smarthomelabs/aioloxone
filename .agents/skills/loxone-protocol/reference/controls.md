@@ -87,7 +87,7 @@ Log unknown types once at DEBUG and expose nothing.
   modeId (low byte flags 0x10/0x20/0x40, next 16 bits temperature × 10) [D]; the second is
   documented as `{until}` (s since 2009), not a temperature, so any shape that puts a
   temperature in the `{until}` slot is suspect [I] — live check `LC-A.11-1` in
-  `LIVE-CHECKS.md`, spec `docs/spec/controls/climate.md` §IRCv2.
+  `LIVE-CHECKS.md`, spec `docs/spec/controls/climate.md` §IRoomControllerV2 → Commands.
 - Window `stop` is sent unconditionally; Gate `stop` on a moving gate is unverified [I].
 - TextInput: only `/ ? # %` are percent-encoded; other signs in values are an open check [I].
 - UpDownDigital: field reports send `UpOn`; `PulseUp` is the documented pulse [D]
