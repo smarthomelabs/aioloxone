@@ -12,7 +12,8 @@ Family files: [lighting](lighting.md) · [inputs](inputs.md) ·
 [intercom](intercom.md) · [climate](climate.md) ·
 [ventilation](ventilation.md) · [daytimer](daytimer.md) ·
 [energy](energy.md) · [audio](audio.md) · [weather](weather.md) ·
-[system](system.md). Vectors: `docs/spec/vectors/controls*.json`
+[system](system.md) · [irrigation](irrigation.md). Vectors:
+`docs/spec/vectors/controls*.json`
 (one file per group of families, §Vectors).
 
 ## Evidence tags

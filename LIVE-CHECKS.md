@@ -2254,6 +2254,54 @@ after a password change, duplicate-entry abort) and will live in
   injected-session rule of `AGENTS.md`.
 - **Result:** open
 
+### LC-F.12-1. Irrigation `select/{zone}`: which id base opens zone 1? — volunteer with an Irrigation block wanted (write on the valve, owner's go)
+
+- **Helper:** `irrigation_select_segment(zone)` — the single place the id
+  base exists (`docs/spec/controls/irrigation.md` §The `select` base); the
+  constants `IRRIGATION_SELECT_OFF`/`IRRIGATION_SELECT_ALL` hold the two
+  specials.
+- **Tests that depend on it:** `docs/spec/vectors/controls-irrigation.json`
+  `ctl-ir-006` (the shift and the specials), `ctl-ir-007`/`ctl-ir-008`
+  (which ids refuse) and `ctl-ir-009` (the duration commands, whose base
+  this check also settles).
+- **The doubt:** [I] — one section contradicts itself. `currentZone`
+  counts zones from **0** ("0 - Zone 1", "8 - All active") while the very
+  next block documents `select/{zone ID}` with **0 - Deactivate all** and
+  **9 - Activate all** [D v17 p. 86-87 §Irrigation 3643-3649 vs
+  3671-3675]. Both cannot be the same zero-based id space: on a 0-based
+  reading `select/0` can never open the first zone. The spec adopts the
+  one reading that addresses all eight zones and keeps both specials
+  usable (`select/{zone+1}`); the alternative is 0-based with an
+  unaddressable zone 1. This entry is the **one** id for the question:
+  the integration's package prompt for the same doubt names the id
+  `LC-B.24-1` in its evidence table (no entry for it exists in either
+  repository's `LIVE-CHECKS.md` yet), so this entry takes the question
+  over: the rule lives in the library
+  (`docs/spec/controls/irrigation.md`) — one question, one id, the
+  integration review's E-44/E-72 complaint about this very pair.
+- **Observe first (read-only):** with the read-only watch on the block's
+  `currentZone` and `zones` states, note the zone list the project
+  reports (`id` values and names — names are project text, do not record
+  them) and confirm `currentZone` is `-1` while nothing runs.
+- **Test (owner runs it — this opens a valve, so a real go and a
+  watering season or a disconnected valve):** from the *unconfigured*
+  state, send `select/1`, wait, and record only the numeric
+  `currentZone`; stop; then send `select/2` and record again. Nothing
+  else: no `setDuration`, no `startForce`.
+- **Pass:** `select/1` makes `currentZone` read `0` and `select/2` makes
+  it read `1` → the one-ahead reading is right, `ctl-ir-006` stands
+  unchanged, and the duration commands keep the documented 0-based `id`.
+- **Fail:** `select/1` reads `currentZone` `1` (the same number back) →
+  the base is 0-based; flip the one line in `irrigation_select_segment`,
+  move `ctl-ir-006`, and record here whether `setDuration` then shares the
+  base or genuinely differs from `select` (the spec keeps both spellings
+  possible only until this is written down).
+- **Why it matters:** a wrong base waters the wrong zone in the right
+  garden, or opens "all" when the user asked for the vegetable bed; and
+  every consumer would otherwise guess its own base, which is how two
+  repositories ended up with two ids for this one question.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above

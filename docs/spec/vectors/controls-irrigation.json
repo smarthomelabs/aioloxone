@@ -1,0 +1,148 @@
+{
+  "vectors_version": 1,
+  "layer": "controls",
+  "note": "Irrigation family per docs/spec/controls/irrigation.md: the currentZone value table [D v17 3643-3649], the device's own running rule [D v17 3666], the zones JSON shape [D v17 3650-3656], the select command and its specials [D v17 3671-3675] with the id base as the [I] of LC-F.12-1, and the duration segments [D v17 3667-3670] under README's argument classes. Expected values are read off those sentences by hand - no library code was run to produce them. Every zone id is a small integer and every name is invented.",
+  "cases": [
+    {
+      "id": "ctl-ir-001",
+      "source": "[D \u00a7Irrigation 3643-3649 + S] currentZone: -1 off, 0 = zone 1 \u2026 7 = zone 8, 8 = all active; a numeric string is the number (README rule 4); a value outside -1\u20268 is no information and is never mapped onto a name",
+      "given": {"type": "Irrigation", "op": "irrigation_active_zone", "values": [-1, 0, 1, 7, 8, 9, -2, "3", 1.0, null, "on"]},
+      "expect": {"results": [-1, 0, 1, 7, 8, null, null, 3, 1, null, null]}
+    },
+    {
+      "id": "ctl-ir-002",
+      "source": "[D \u00a7Irrigation 3666 + S] running is currentZone not -1, stated by the device itself; a missing state is unknown, not stopped; a numeric string is the number",
+      "given": {"type": "Irrigation", "op": "irrigation_is_running", "values": [-1, 0, 3, 8, "3", 0.0, null, "abc"]},
+      "expect": {"results": [false, true, true, true, true, true, null, null]}
+    },
+    {
+      "id": "ctl-ir-003",
+      "source": "[D \u00a7Irrigation 3643-3649, 3674-3675] the family's five numbers exist in exactly one place each",
+      "given": {"type": "Irrigation", "op": "family_constants"},
+      "expect": {
+        "IRRIGATION_IDLE_ZONE": -1,
+        "IRRIGATION_ALL_ZONES": 8,
+        "IRRIGATION_MAX_ZONES": 8,
+        "IRRIGATION_SELECT_OFF": 0,
+        "IRRIGATION_SELECT_ALL": 9
+      }
+    },
+    {
+      "id": "ctl-ir-004",
+      "source": "[D \u00a7Irrigation 3650-3656] zones is a JSON array of {id, name, duration, setByLogic}; array order is the list order; a missing setByLogic is unknown, not false; names are project text (invented here)",
+      "given": {
+        "type": "Irrigation",
+        "op": "irrigation_zone_records",
+        "raw": "[{\"id\":0,\"name\":\"Front\",\"duration\":600,\"setByLogic\":true},{\"id\":2,\"name\":\"Back\",\"duration\":480}]"
+      },
+      "expect": {
+        "zones": [
+          {"id": 0, "name": "Front", "duration": 600, "set_by_logic": true},
+          {"id": 2, "name": "Back", "duration": 480, "set_by_logic": null}
+        ]
+      }
+    },
+    {
+      "id": "ctl-ir-005",
+      "source": "[README value reading rule 3 + S] zones text that is not an array of objects is no information; a number where a bool is documented stays a number (README rule 2) and is not re-read as logic",
+      "given": {
+        "type": "Irrigation",
+        "op": "irrigation_zone_records",
+        "cases": [
+          {"raw": "not json"},
+          {"raw": "{\"id\":0}"},
+          {"raw": "[{\"id\":1,\"name\":\"Mid\",\"duration\":90,\"setByLogic\":1}]"}
+        ]
+      },
+      "expect": {
+        "results": [null, null, [{"id": 1, "name": "Mid", "duration": 90, "set_by_logic": 1}]]
+      }
+    },
+    {
+      "id": "ctl-ir-006",
+      "source": "[I LC-F.12-1 on [D \u00a7Irrigation 3671-3675]] select runs one ahead of the zero-based zone ids, so zone z travels as select/{z+1}; the document's own specials are 0 = deactivate all and 9 = activate all",
+      "given": {
+        "type": "Irrigation",
+        "cases": [
+          {"op": "command_select", "known_zones": [0, 1, 2], "zone": 0},
+          {"op": "command_select", "known_zones": [0, 1, 2], "zone": 1},
+          {"op": "command_select", "known_zones": [0, 1, 2], "zone": 2},
+          {"op": "command_select", "known_zones": [0, 1, 2], "zone": 7},
+          {"op": "command_select_all"},
+          {"op": "command_select_off"}
+        ]
+      },
+      "expect": {"actions": ["select/1", "select/2", "select/3", "select/8", "select/9", "select/0"]}
+    },
+    {
+      "id": "ctl-ir-007",
+      "source": "[README \u00a7Arguments out of range, enumeration + S] an id outside the eight documented zone slots refuses before the wire; 8 and 9 are select's own specials, not zone arguments",
+      "given": {
+        "type": "Irrigation",
+        "op": "command_select",
+        "known_zones": [0, 1, 2, 3, 4, 5, 6, 7],
+        "values": [-1, 8, 9, 12]
+      },
+      "expect": {"actions": [null, null, null, null]},
+      "errors": ["argument_out_of_range", "argument_out_of_range", "argument_out_of_range", "argument_out_of_range"]
+    },
+    {
+      "id": "ctl-ir-008",
+      "source": "[S] zones is a runtime text state: while it has not arrived only the domain check applies (sending beats refusing a control into uselessness, and the write stays unverified); once it has arrived, an id it does not name refuses",
+      "given": {
+        "type": "Irrigation",
+        "op": "command_select",
+        "cases": [
+          {"known_zones": null, "values": [0, 7]},
+          {"known_zones": [0, 1, 2], "values": [0, 3]}
+        ]
+      },
+      "expect": {
+        "results": [
+          {"actions": ["select/1", "select/8"], "errors": [null, null]},
+          {"actions": ["select/1", null], "errors": [null, "argument_out_of_range"]}
+        ]
+      }
+    },
+    {
+      "id": "ctl-ir-009",
+      "source": "[D \u00a7Irrigation 3667-3668 + S] setDuration/{zone id}={seconds} in the zero-based id space of zones [D 3650-3656]; whole seconds, an explicit 0 travels as a value (README rule 1), and a negative or a fractional duration refuses instead of rounding a watering time",
+      "given": {
+        "type": "Irrigation",
+        "op": "command_set_duration",
+        "known_zones": [0, 1, 2],
+        "cases": [
+          {"zone": 0, "seconds": 600},
+          {"zone": 2, "seconds": 0},
+          {"zone": 1, "seconds": 120},
+          {"zone": 1, "seconds": 30.5},
+          {"zone": 0, "seconds": -5},
+          {"zone": 3, "seconds": 60},
+          {"zone": 9, "seconds": 60}
+        ]
+      },
+      "expect": {
+        "actions": ["setDuration/0=600", "setDuration/2=0", "setDuration/1=120", null, null, null, null],
+        "errors": [null, null, null, "argument_out_of_range", "argument_out_of_range", "argument_out_of_range", "argument_out_of_range"]
+      }
+    },
+    {
+      "id": "ctl-ir-010",
+      "source": "[D \u00a7Irrigation 3669-3670 + S] setDurations joins id=seconds pairs in ascending id order so one call is one byte-identical segment; an empty mapping is no command, never the bare word `setDurations/`; an id the delivered zone list does not name refuses",
+      "given": {
+        "type": "Irrigation",
+        "op": "command_set_durations",
+        "known_zones": [0, 1, 2],
+        "cases": [
+          {"durations": {"2": 480, "0": 600}},
+          {"durations": {}},
+          {"durations": {"0": 60, "5": 60}}
+        ]
+      },
+      "expect": {
+        "actions": ["setDurations/0=600/2=480", null, null],
+        "errors": [null, null, "argument_out_of_range"]
+      }
+    }
+  ]
+}
