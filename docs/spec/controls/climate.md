@@ -64,40 +64,41 @@ all stays open — **LC-A.11-1** keeps that half.
 | Role | Wire key | Decoding | Source |
 |---|---|---|---|
 | active mode | `activeMode` | §`activeMode` decoding | [D + I] |
-| operating / current mode | `operatingMode`, `currentMode` | −1 Off, 0 Auto heat+cool, 1 Auto heat only, 2 Auto cool only, 3 Manual heat+cool, 4 Manual heat, 5 Manual cool | [D §IRCv2 3072-3082, 3177-3181] |
-| override reason | `overrideReason`, and `overrideEntries[].reason` | codes 0-20 per the v17 table (0 none, 1 presence→comfort, 2 window→Eco+, 3 comfort override, 4 Eco override, 5 Eco+ override, 6 prepare heat, 7 prepare cool, 8 overridden by source, 9 cooling forbidden, 10 heating forbidden, 11 manual, 12 no cooling, 13 no heating, 14 low request, 15 pause timer, 16 different mode, 17 load shedding, 18 locked, 19 device offline, 20 different from central); any other code → `"unknown"` — a newer firmware never fabricates a key | [D §IRCv2 3090-3111] |
-| override entries | `overrideEntries` | JSON list: `start`/`end` seconds since 2009, **`end` 0 while still active**, `level`, `severity`, `source` (a display name — personal text), `isTimer`; tolerant decode | [D §IRCv2 3083-3115 + O shape] |
-| temperatures | `tempActual`, `tempTarget`, `comfortTemperature`, `comfortTemperatureCool` (12.1+), `comfortTolerance` (15.1+), `absentMinOffset`, `absentMaxOffset`, `frostProtectTemperature`, `heatProtectTemperature`, `comfortTemperatureOffset` | plain numbers on the project unit | [D §IRCv2 3121-3161] |
-| prepare state | `prepareState` | −1 cooling down, 0 none, 1 heating up | [D §IRCv2 3116-3120] |
-| open window | `openWindow` | digital | [D §IRCv2 3162-3163] |
-| capabilities | `capabilities` (runtime) and `details.possibleCapabilities` | the document names the members "1 Bit = Active Heat possible … 6 Bit = Passive Cooling" [D §IRCv2 3030-3036 (details), 3196-3201 (state)]; the numeric masks follow the shared "N Bit" reading `1 << N` — heat `0x02`, cooling `0x04`, shading `0x08`, ventilation `0x10`, passive cooling `0x40`; the 1-based alternative (`1 << (N−1)`) is the same one-line flip as the PowerUnit/LoadManager masks, one decode site per mask [I — **LC-A.12-2**, shared entry; `ctl-cl-032`]; "range capable" = heat **and** cooling bits | [D names + I base] |
-| single comfort temp | `details.SingleComfortTemperature` (15.1+); both spellings seen | true = one comfort temperature instead of heat/cool pair | [D §IRCv2 3048-3052 + O spelling] |
-| timers | `details.timerModes` | `[{name, id}]`, id is what `activeMode` reports; manual mode 3 exists but is not listed | [D §IRCv2 3013-3018] |
-| ventilation side | `fan`, `ventMode` (16.2+), `co2`, `co2Target` (16.3+), `humidityActual` (15.1+), `shadingHeatTemp`/`shadingCoolTemp` | numbers/enums pass through; modes are ids of the linked unit's own lists | [D §IRCv2 3192-3211] |
+| operating / current mode | `operatingMode`, `currentMode` | −1 Off, 0 Auto heat+cool, 1 Auto heat only, 2 Auto cool only, 3 Manual heat+cool, 4 Manual heat, 5 Manual cool | [D §IRCv2 3064-3078, 3188-3192] |
+| override reason | `overrideReason`, and `overrideEntries[].reason` | codes 0-20 per the v17 table (0 none, 1 presence→comfort, 2 window→Eco+, 3 comfort override, 4 Eco override, 5 Eco+ override, 6 prepare heat, 7 prepare cool, 8 overridden by source, 9 cooling forbidden, 10 heating forbidden, 11 manual, 12 no cooling, 13 no heating, 14 low request, 15 pause timer, 16 different mode, 17 load shedding, 18 locked, 19 device offline, 20 different from central); any other code → `"unknown"` — a newer firmware never fabricates a key | [D §IRCv2 3086-3106] |
+| override entries | `overrideEntries` | JSON list: `start`/`end` seconds since 2009, **`end` 0 while still active**, `level`, `severity`, `source` (a display name — personal text), `isTimer`; tolerant decode | [D §IRCv2 3079-3126 + O shape] |
+| temperatures | `tempActual`, `tempTarget`, `comfortTemperature`, `comfortTemperatureCool` (12.1+), `comfortTolerance` (15.1+), `absentMinOffset`, `absentMaxOffset`, `frostProtectTemperature`, `heatProtectTemperature`, `comfortTemperatureOffset` | plain numbers on the project unit | [D §IRCv2 3135-3162] |
+| prepare state | `prepareState` | −1 cooling down, 0 none, 1 heating up | [D §IRCv2 3127-3131] |
+| open window | `openWindow` | digital | [D §IRCv2 3163-3170] |
+| capabilities | `capabilities` (runtime) and `details.possibleCapabilities` | the document names the members "1 Bit = Active Heat possible … 6 Bit = Passive Cooling" — a 1-based list with no bit 0 [D §IRCv2 3029-3036 (details), 3193-3200 (state)] — so the masks take the README §Bit bases default `1 << (N − 1)`: heat `0x01`, cooling `0x02`, shading `0x04`, ventilation `0x08`, passive cooling `0x20`; the 0-based alternative (`1 << N`) is the same one-line flip as the PowerUnit/LoadManager masks, one decode site per mask [I — **LC-A.12-2**, shared entry; `ctl-cl-032`]; "range capable" = heat **and** cooling bits | [D names + I base] |
+| single comfort temp | `details.SingleComfortTemperature` (15.1+); both spellings seen | true = one comfort temperature instead of heat/cool pair | [D §IRCv2 3040-3043 + O spelling] |
+| timers | `details.timerModes` | `[{name, id}]`, id is what `activeMode` reports; manual mode 3 exists but is not listed | [D §IRCv2 2999-3005] |
+| ventilation side | `fan`, `ventMode` (16.2+), `co2`, `co2Target` (16.3+), `humidityActual` (15.1+), `shadingHeatTemp`/`shadingCoolTemp` | numbers/enums pass through; modes are ids of the linked unit's own lists | [D §IRCv2 3201-3224] |
 
 ### Commands
 
 | Action segment | Domain | Source |
 |---|---|---|
-| `override/{modeId}/[{until}]/[{temp}]` | modeId = a timer-mode id or a packed custom temperature; `until` = seconds since 2009; `temp` only for a manual target. A temperature without an end time fills `{until}` with **`-1`** — the document offers no "no end" value here, and dropping the slot would slide the temperature into `{until}`; the sibling `startmodetimer` uses −1 for "always on" [D §ClimateControllerUS 2031-2036] [I — **LC-A.11-1**] | [D §IRCv2 3198-3207 + I] |
-| `stopOverride` | stop the running override timer | [D §IRCv2 3208-3209] |
-| `setComfortTemperature/{t}`, `setComfortTemperatureCool/{t}` | absolute comfort temperatures (single-value mode: absolute comfort, 15.1+) | [D §IRCv2 3210-3218] |
-| `setComfortTolerance/{x}` | 0.5 … 3.0 enforced client-side [D §IRCv2 3236-3241] |
-| `setAbsentMinTemperature/{off}`, `setAbsentMaxTemperature/{off}` | **offsets**, not temperatures (single-value mode: allowed Eco deviation ±, 15.1+) | [D §IRCv2 3242-3250] |
-| `setManualTemperature/{t}` | manual target | [D §IRCv2 3251-3253] |
-| `setOperatingMode/{n}` | −1 … 5 validated against the state table before sending | [D §IRCv2 3254-3256] |
-| `setComfortModeTemp/{t}` | temporary comfort change, resets at the next scheduled comfort end; the value is the **absolute** target the document's recipe computes (`comfort + offset ± step`) — sending an offset here asks for 0.5 °C instead of 22 °C [D §IRCv2 3257-3266 + X another client's bug report] |
-| `increasetemperature/{amt}` / `decreasetemperature/{amt}` | step the target; the document defaults the amount to 0.5 — builders always pass it explicitly; a **zero delta builds *no command*** (the plan returns nothing; an empty segment is never produced — README §Command construction) [D §IRCv2 3301-3306 + S; `ctl-cl-016`] |
-| `setCoolingBoundary/{t}`, `setHeatingBoundary/{t}`, `setshadingtemperaturecool/{t}`, `setshadingtemperatureheat/{t}` (12.1+) | as named | [D §IRCv2 3268-3285] |
-| `activatePresenceSchedule` | 12.0+ | [D §IRCv2 3295-3296] |
-| `setFan/{id}`, `setAirDir/{id}` (16.2+) | ids from the linked AC unit's own lists (see AcControl) | [D §IRCv2 3297-3300] |
+| `override/{modeId}/[{until}]/[{temp}]` | modeId = a timer-mode id or a packed custom temperature; `until` = seconds since 2009; `temp` only for a manual target. A temperature without an end time fills `{until}` with **`-1`** — the document offers no "no end" value here, and dropping the slot would slide the temperature into `{until}`; the sibling `startmodetimer` uses −1 for "always on" [D §ClimateControllerUS 2031-2036] [I — **LC-A.11-1**] | [D §IRCv2 3226-3234 + I] |
+| `stopOverride` | stop the running override timer | [D §IRCv2 3235-3236] |
+| `setComfortTemperature/{t}`, `setComfortTemperatureCool/{t}` | absolute comfort temperatures (single-value mode: absolute comfort, 15.1+) | [D §IRCv2 3237-3245] |
+| `setComfortTolerance/{x}` | **continuous scale** (README §Arguments out of range): clamped client-side to 0.5 … 3.0 — the document's own "Min = 0.5, max = 3.0" [D §IRCv2 3252-3258]; `ctl-cl-033` pins 0.1 → `setComfortTolerance/0.5` and 5 → `setComfortTolerance/3`; the state read stays validate-don't-coerce (§Truthiness) |
+| `setAbsentMinTemperature/{off}`, `setAbsentMaxTemperature/{off}` | **offsets**, not temperatures (single-value mode: allowed Eco deviation ±, 15.1+) | [D §IRCv2 3258-3271] |
+| `setManualTemperature/{t}` | manual target | [D §IRCv2 3272-3274] |
+| `setOperatingMode/{n}` | −1 … 5 validated against the state table before sending | [D §IRCv2 3275-3277] |
+| `setComfortModeTemp/{t}` | temporary comfort change, resets at the next scheduled comfort end; the value is the **absolute** target the document's recipe computes (`comfort + offset ± step`) — sending an offset here asks for 0.5 °C instead of 22 °C [D §IRCv2 3278-3287 + X another client's bug report] |
+| `increasetemperature/{amt}` / `decreasetemperature/{amt}` | step the target; the document defaults the amount to 0.5 — builders always pass it explicitly; a **zero delta builds *no command*** (the plan returns nothing; an empty segment is never produced — README §Command construction) [D §IRCv2 3304-3310 + S; `ctl-cl-016`] |
+| `setCoolingBoundary/{t}`, `setHeatingBoundary/{t}` | as named | [D §IRCv2 3292-3295] |
+| `setshadingtemperaturecool/{t}`, `setshadingtemperatureheat/{t}` (12.1+) | as named | [D §IRCv2 3246-3251] |
+| `activatePresenceSchedule` | 12.0+ | [D §IRCv2 3296-3297] |
+| `setFan/{id}`, `setAirDir/{id}` (16.2+) | ids from the linked AC unit's own lists (see AcControl) | [D §IRCv2 3298-3303] |
 | `setecoplusmintemperature/{t}`, `setecoplusmaxtemperature/{t}` | **not in the v17 command list** — present in the Config 17.2.8.28 command table; absolute Eco+ limits [R Config command table; **LC-A.11-7** decides whether a writer exists at all] |
 
 **Range classes (README §Arguments out of range):** temperatures
 (absolute targets, comfort values, boundaries, offsets) are
-**continuous scales** — clamped to their documented domains, and the
-comfort-tolerance domain 0.5–3.0 is validated with the explicit floor
-(`setComfortTolerance/{x}`, above); mode numbers, override-reason
+**continuous scales** — clamped to their documented domains, the
+comfort-tolerance domain 0.5–3.0 among them (`setComfortTolerance/{x}`,
+above; `ctl-cl-033`); mode numbers, override-reason
 codes and timer-mode ids are **enumerations** — an id no table admits
 refuses with `argument_out_of_range` (`ctl-cl-019`) [D tables + S].
 
@@ -110,7 +111,7 @@ One target request → the minimal command list. Rules, in order:
 | the active value is a packed custom temperature | `override/{packed}/{until or -1}/{temp}` | [D + I LC-A.11-1] |
 | Manual active mode, a manual operating mode, or single-comfort hardware | `setManualTemperature/{t}` | [D] |
 | range-capable automatic mode, Comfort window | `setComfortTemperature/{low}` + `setComfortTemperatureCool/{high}` | [D] |
-| same, Economy window | `setAbsentMinTemperature/{comfort_heat − low}`, `setAbsentMaxTemperature/{high − comfort_cool}` — offsets, floored at a 0.5 step | [D §IRCv2 3242-3250 offsets + P floor — the floor is this library's own choice: the document's 0.5 step belongs to other commands, not to these offsets] |
+| same, Economy window | `setAbsentMinTemperature/{comfort_heat − low}`, `setAbsentMaxTemperature/{high − comfort_cool}` — offsets, floored at a 0.5 step | [D §IRCv2 3258-3271 offsets + P floor — the floor is this library's own choice: the document's 0.5 step belongs to other commands, not to these offsets] |
 | same, Building-protection window | `setecoplusmintemperature` / `setecoplusmaxtemperature` | [R + LC-A.11-7] |
 | anything else with one number | `setComfortModeTemp/{absolute}` | [D] |
 
@@ -131,26 +132,26 @@ wording review, not a protocol question].
 ## IRoomController (v1)
 
 The Miniserver already converts temperatures to the project unit [D
-§IRC v1 Info 3324-3327]. States: `mode` (0 Automatic, 1 Auto-heating,
+§IRC v1 Info 3321-3323]. States: `mode` (0 Automatic, 1 Auto-heating,
 2 Auto-cooling, 3 Automatic heating, 4 Automatic cooling, 5 manual
 heating, 6 manual cooling), `serviceMode` (0 off, 1 both off, 2 heating
 on, 3 cooling on, 4 both on), `currHeatTempIx`, `currCoolTempIx`,
 `tempActual`, `tempTarget`, `error`, `override`/`overrideTotal` (timer
 seconds), `openWindow`, `manualMode` (0-4), `temperatures` (a **list**
 state — its uuid is read from the raw states map, not a single-value
-role), `stop` (9.0+) [D §IRC v1 3357-3413]. Details: `restrictedToMode`
+role), `stop` (9.0+) [D §IRC v1 3360-3420]. Details: `restrictedToMode`
 (0 both, 1 cooling only, 2 heating only), custom heating/cooling period
 boundaries, `temperatures` id table (0 Economy, 1 Comfort heating,
 2 Comfort cooling, 3 Empty house, 4 Heat protection, 5 Increased heat,
-6 Party, 7 Manual, each `isAbsolute`) [D §IRC v1 3329-3355].
+6 Party, 7 Manual, each `isAbsolute`) [D §IRC v1 3340-3359].
 
 Mode mapping rules: service mode 1 ("heating and cooling off") **wins
 over any mode value**; the 0-6 table maps to the neutral mode vocabulary;
 unknown codes read as off [D tables + S never-guess]; offered modes are
 filtered by `restrictedToMode`, and modes 1/2 are never selectable ("not
-manually selectable … use 3 & 4") [D §IRC v1 3421-3424]. Temperature id
+manually selectable … use 3 & 4") [D §IRC v1 3423-3425]. Temperature id
 selection: modes 2/4/6 (the cooling modes) use `currCoolTempIx`, others
-`currHeatTempIx` [D §IRC v1 temperature ids 3339-3348].
+`currHeatTempIx` [D §IRC v1 temperature ids 3340-3359].
 
 Commands — the document names the words and the value tables but not the
 argument syntax; the slash forms are [I — **LC-A.11-4**]: `mode/{0-6}`,
@@ -224,8 +225,10 @@ ClimateController commands: `resetMaintenance`, `setServiceMode/{active}`
   constant) are both facts; `Override` value 0 = "no override" by
   documentation [D §ACControl 6675-6677]; `comfortTemperatureOffset` 0
   is "no temporary shift"; an empty `overrideEntries` array means
-  "no override", missing means unknown; `comfortTolerance` 0 is invalid,
-  the table floor is 0.5 — validate, don't coerce [D + S].
+  "no override", missing means unknown; `comfortTolerance` 0 is invalid — the
+  **state read** validates and reports no information rather than
+  coercing; the **command path** clamps to 0.5–3.0 (§Commands,
+  `ctl-cl-033`) [D §IRCv2 3252-3258 + S].
 * **Explicit zero (N7 family):** a requested target of 0 (°C project
   freezing guard) is sent as `0` by the temperature formatter; no plan
   branch replaces "falsy" targets with defaults.

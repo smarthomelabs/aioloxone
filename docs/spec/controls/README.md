@@ -188,7 +188,7 @@ worked example — the IRCv2 custom-temperature flag — calls it the
   the LoadManager `lockedLoads`/`statusLoads` ("First Bit → First Load"
   [SF v17 §LoadManager 4292-4322]) and the IRCv2 `capabilities` /
   `possibleCapabilities` ("1 Bit = Active Heat possible" …
-  [SF v17 §IRCv2 3030-3036, 3196-3201]).
+  [SF v17 §IRCv2 3029-3036, 3193-3200]).
 * The reading stays [I] per family until hardware answers — **one
   question, one id: LC-A.12-2**, whose one read-only report from any one
   of the four mask families settles all of them. The alternative
