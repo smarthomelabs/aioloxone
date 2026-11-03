@@ -1,9 +1,10 @@
 # Ventilation control — behaviour spec
 
 Family: `Ventilation`. Shared rules: [README](README.md). Anchor: v17
-§Ventilation 5902-6148. Decision record: `docs/decisions/A.11-ventilation-model.md`
-— the timer-override model is a **confirmed negative on hardware** for the
-alternative, not a style choice [O 2026-09-13].
+§Ventilation 5902-6148. The timer-override model below is a **confirmed
+negative on hardware for the alternative**, not a style choice
+[O **LC-F.10-2** settled: `setMode/{id}` changed no state on the
+maintainer's block, 2026-09-13].
 
 ## The model, in one paragraph
 
