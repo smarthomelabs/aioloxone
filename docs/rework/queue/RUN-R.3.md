@@ -11,6 +11,11 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
 
 ## Owner checklist before wave 0 (nothing dispatches until every line holds)
 
+0. **Exclude the worktree directory, once per clone:** `.wt/` is kept out of
+   `git status` by `.git/info/exclude`, **not** by `.gitignore`, so a fresh
+   clone shows every lane worktree as untracked dirt until this has been run
+   once — and the runbook's checks lean on a clean `git status`:
+   `cd ~/github/aioloxone && grep -qxF '.wt/' .git/info/exclude || echo '.wt/' >> .git/info/exclude`
 1. **The shared checkout is not anybody's project dir.** Either
    `git -C ~/github/aioloxone switch main` (it sat on `wp/A.2-day-wip`, 170
    commits behind, with guards that predate the clean-room block) or the owner
@@ -20,11 +25,21 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
    anything (patch 05 judges a path in its own worktree). The orchestrator's own
    session is the only one that touches the shared checkout, and only with the
    setup commands below.
-2. **Apply the owner patches, in order, and sync:** `01`, `02a`, `03`, `04`,
-   `05`, `06`, `07`, `08` (`docs/provenance/owner-patches/`), then **`09`** (the
-   three R.3 dev dependencies in `uv.lock`), then `uv sync` and
-   `uv run prek install --hook-type commit-msg`. `02b` is the unconditional
-   variant of `02a` for the R.3 window and is reverted in R.4.
+2. **Merge `wp/F.2-clean-room-enforcement` into `main` first** (F-QUEUE marks
+   F.2 *Before R.3?* **yes**, owner applies): patches `05`–`08` and
+   `protected-files-cases.sh` are artefacts of that branch, so until it merges
+   there is no file for step 2 to apply or step 3 to run. Then **apply the
+   owner patches, in order, and sync:** `01`, `02a`, `03`, `04`, `05`, `06`,
+   `07`, `08` (`docs/provenance/owner-patches/`; the order is not free — `05`
+   creates `scripts/guard/_policy.py` and `06`–`08` extend it), then **`09`**
+   (the three R.3 dev dependencies in `uv.lock`), then `10` (the AGENTS.md
+   repository map, which arrives with the already-merged WP-F.4; F-QUEUE marks
+   it *recommended* — run `uv run python scripts/sync-agent-files.py` after it,
+   but it is not a dispatch gate: it changes no guard, no gate and no lockfile),
+   then `uv sync` and `uv run prek install --hook-type commit-msg`.
+   **`02b` and `07` are the R.3-window variants** — `02b` the unconditional
+   form of `02a` in the agent configs, `07` the agent-config read denies —
+   **and both are reverted in R.4**; `05`, `06` and `08` are permanent.
    Patch `09` arrives with `wp/F.3-r3-runbook-and-queue`: that branch's
    `pyproject.toml` already names `hypothesis`, `pytest-benchmark` and `mutmut`,
    so a checkout with the branch and not the lockfile fails `uv sync --locked` —
@@ -111,7 +126,9 @@ the spec; the `testing` row now says the harness is **rebuilt** in
 ## Lane setup (orchestrator, before the host starts)
 
 One worktree per lane, cut from `main`, named `.wt/<lane>` under the repository
-root — the same convention every queue file now uses. `.wt/` is git-ignored.
+root — the same convention every queue file now uses. `.wt/` is excluded through
+`.git/info/exclude`, not `.gitignore`, so checklist step 0 must have run in this
+clone or every `git status` check below shows the lane worktrees as dirt.
 
 ```bash
 R=~/github/aioloxone                      # the shared checkout, on main, orchestrator only
@@ -312,13 +329,15 @@ uv run mypy
 uv run pytest
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
-git ls-files -- <the paths of your lane's row> > .r3-targets
+git ls-files -- <lane paths> > .r3-targets
 uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed
 uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
 ```
 
 This is the lane's gate command, fixed by WP-F.1 — `run_gate.sh --help` prints
-the same three lines: the blocking run scans **only your files** against the
+these same three commands (its first line says `git ls-files -- <lane paths> > .r3-targets`;
+*lane paths* are the paths of your lane's row in the lane table): the blocking
+run scans **only your files** against the
 reference **and** against the tree before R.3, and `interface_check.py` fails on
 a removed public name, a changed signature, a changed dataclass field, base or
 enum member, or a dropped `__all__` entry (additions are notes). `7de6aed` is the

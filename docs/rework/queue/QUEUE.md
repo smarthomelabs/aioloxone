@@ -2,7 +2,9 @@
 
 One `RUN-<WP>.md` per package is a complete, paste-ready prompt. Agents run in
 their own git worktrees (`~/github/<repo>/.wt/<WP>`, cut from `main`; `.wt/` is
-git-ignored and the host starts **inside** it, never in the shared checkout), so
+excluded via `.git/info/exclude` — write it once per clone:
+`grep -qxF '.wt/' .git/info/exclude || echo '.wt/' >> .git/info/exclude` — and
+the host starts **inside** the worktree, never in the shared checkout), so
 several can run at once inside a wave. Dependents need their prerequisites
 **merged on `main`**; the run prompt makes an agent stop with `BLOCKED` if they
 are not. After each run, a reviewer agent (`REVIEW-template.md`) re-verifies and

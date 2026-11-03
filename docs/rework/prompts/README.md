@@ -258,7 +258,9 @@ git -C $R worktree add "$R/.wt/<WP>" -b wp/<WP>-<slug> main
 cd "$R/.wt/<WP>"                # start the agent host HERE
 ```
 
-`.wt/` is git-ignored, so several runs share one clone without stepping on
+`.wt/` is excluded via `.git/info/exclude` (write it once per clone:
+`grep -qxF '.wt/' .git/info/exclude || echo '.wt/' >> .git/info/exclude`), so
+several runs share one clone without stepping on
 each other. Start the host **inside** the worktree and never in the shared
 checkout: the guards judge a path in its own worktree, so a host rooted one
 directory up — or in `.wt/main` — cannot edit the lane it is supposed to be
