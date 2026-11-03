@@ -449,13 +449,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.3-1. Which info-bit do firmware 17 gateways set for "estimated"? — owned by A.3 (A.6 feeds it)
 
-- **Helper:** `ESTIMATED_FLAG_BIT` / `header_is_estimated()` in
-  `src/aioloxone/protocol/framing.py`.
+- **Helper:** the estimated-flag helper and its single bit constant —
+  `header_is_estimated(info)` (`docs/spec/protocol.md` §2.4; replacement of
+  an estimated header by an exact one is §2.5).
 - **The doubt:** [D/I] the published document states “1st Bit: Estimated”
   for the header info byte (*Communicating with the Miniserver* v16.0
-  p. 20) and `aioloxone` follows it (`info & 0x01`). The old fork tested
-  bit 7 instead (`legacy/.../message.py:125`, `ord(...) >> 7 == 1`).
-  Estimated headers are sent by gateway setups, and no captures of one
+  p. 20) and this library follows it (`info & 0x01`); an earlier client is
+  recorded as testing **bit 7** for the same flag [X]. Estimated headers are
+  sent by gateway setups, and no captures of one
   exist here; the v17 PDF could not be fetched during WP-A.3 (the Loxone
   CDN answered 403 for every v17 URL, both plain and via a proxy — also
   plausible fallout of the October 2026 cyberattack on loxone.com), so
@@ -468,35 +469,37 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Test (owner runs it):** record `info` of the first header of a large
   push (a structure download works): `info & 0x01` set on a header that
   is then replaced by an exact header confirms bit 0; `info & 0x80`
-  instead confirms the fork. Redacted log excerpt only (no token, no IP).
+  instead confirms bit 7, the earlier client's reading [X]. Redacted log
+  excerpt only (no token, no IP).
 - **Pass:** bit 0 observed, or the v17 document text quoted verbatim.
-- **Fail:** bit 7 observed — flip `ESTIMATED_FLAG_BIT` (one constant) and
-  note it here.
+- **Fail:** bit 7 observed — flip the estimated-flag constant in
+  `header_is_estimated` (one constant) and note it here.
 - **Why it matters:** a missed estimated header makes the decoder wait for
   the wrong body length; every later frame misparses until reconnect.
 - **Result:** open
 
 ### LC-A.3-2. Does firmware 17 send identifier 4 (daytimer table) in the v16 layout? — owned by A.3
 
-- **Helper:** `decode_daytimer_table()` in `src/aioloxone/protocol/tables.py`.
+- **Helper:** the daytimer-table decoder (`docs/spec/protocol.md` §5.3; the
+  record layout is pinned by `docs/spec/vectors/tables.json`).
 - **The doubt:** [D→O] the layout is documented (uuid, float64 default,
   int32 count, count × 24-byte timers; v16.0 p. 22) and the corpus entry
   `tests/corpus/tables-daytimer` is synthetic — no real capture of
-  identifier 4 exists, and the old fork never implemented the table
-  (`legacy/.../message.py:262` returned `{}`), so nothing has ever
-  observed it on firmware 17 either. R4 §2.7 flags the daytimer push as
-  the least-exercised table.
+  identifier 4 exists and nothing in this repository has ever decoded the
+  table, so nothing has observed it on firmware 17 either. R4 §2.7 flags
+  the daytimer push as the least-exercised table.
 - **Observe first (read-only):** a project with at least one Day Timer
   control; run `aioloxone watch` (or a debug-logged subscribed session)
   across a schedule change and capture the identifier-4 payload hex.
-- **Test (owner runs it):** decode the captured payload with
-  `decode_daytimer_table`; the timer minutes must match what the Lox App
+- **Test (owner runs it):** decode the captured payload with the daytimer
+  decoder; the timer minutes must match what the Lox App
   shows for that control, and the record must consume exactly
   `24 + 24 × count` bytes.
 - **Pass:** uuids, default value and timer minutes decode plausibly and
   the record consumes the whole frame.
 - **Fail:** fields shift — a new leading word or a wider timer record;
-  adjust `_DAYTIMER_ENTRY` in the one struct and note the firmware here.
+  adjust the daytimer record layout in its one struct and note the firmware
+  here.
 - **Why it matters:** a silently misdecoded table shows wrong schedules in
   the integration, and the misparse would end the table at the first bad
   record instead of raising.
@@ -528,17 +531,20 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-1. Gate stop, gate positions and the lamelle jitter delta — owned by A.10 (blocks B.8 on hardware)
 
-- **Helpers:** `gate_stop_command`, `gate_position_command` and
-  `lamelle_command` in `src/aioloxone/controls/shading.py`.
-- **The doubts:** (1) [X fork F#34, `cover.py:75-101`] a Gate answers
-  `stop`, not `FullStop`/`stop`-of-the-Jalousie-table — one reporter's
-  gate, never confirmed here; (2) [I] `manualPosition/{0-100}` on a Gate
-  counts like the Jalousie *without* the open-percent inversion — the
-  Gate section [D SF 2855-2873] documents **no** position command
-  (absence; the string comes from the fork [`cover.py:88-101`, X];
-  `moveToPosition` is the *Window* command [D SF 6192]);
-  (3) [I, fork PC-19] `manualLamelle` deltas are clamped to 0.005 — the
-  fork bound the delta at ≤ 0.009 after a slat ran away; the safe bound
+- **Helpers:** the gate stop builder, the gate position builder and the
+  slat (lamelle) delta builder — `docs/spec/controls/shading.md` §Gate and
+  §Jalousie; each is the single flip point for its command string.
+- **The doubts:** (1) [X, F#34] a Gate answers `stop`, not the
+  `FullStop`-of-the-Jalousie-table spelling — one reporter's gate, reported
+  as another client's behaviour, never confirmed here; (2) [I]
+  `manualPosition/{0-100}` on a Gate counts like the Jalousie *without* the
+  open-percent inversion — the Gate section [D SF 2855-2873] documents **no**
+  position command (absence; the command string is known only from that
+  earlier client's behaviour [X]; `moveToPosition` is the *Window* command
+  [D SF 6192]);
+  (3) [I, prior field note] `manualLamelle` deltas are clamped to
+  0.005 — an earlier client refused to send a delta above 0.009 after a slat
+  ran away; the safe bound
   for this library's default 0.005 is unverified on hardware.
 - **Observe first (read-only):** drive the gate in the app and watch its
   streamed `position` while it opens and closes (which end is 0?).
@@ -560,17 +566,19 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-2. Does a Window need stop, and does stop work mid-move? — owned by A.10
 
-- **Helper:** `window_stop_command` in `src/aioloxone/controls/shading.py`.
-- **The doubts:** [X fork F#501/#502] the fork removed the Window stop
-  for some drives because the command made chain drives *reopen*
-  (stop was answered with the opposite travel on one reporter's window);
-  this library returns `stop` unconditionally: the command itself is
+- **Helper:** the Window stop builder — `docs/spec/controls/shading.md`
+  §Window.
+- **The doubts:** [X, two earlier user reports] some drives *reopen* when
+  sent `stop` mid-travel (stop answered with the opposite travel on one
+  reporter's chain-driven window); an earlier client therefore removed the
+  Window stop for those drives. This library returns `stop` unconditionally:
+  the command itself is
   documented [D SF 6198-6199, "Stop movement", since Miniserver 11.3];
   what stays [I] is that it halts, rather than reverses, every drive.
 - **Observe first (read-only):** none beyond normal push traffic.
 - **Test (owner runs it):** start a window opening and send `stop`
-  mid-travel; read `active`/`position` back; repeat on a drive that the
-  fork thread named (chain drive).
+  mid-travel; read `active`/`position` back; repeat on the drive type those
+  reports named (a chain drive).
 - **Pass:** the slat/chain halts and stays put.
 - **Fail:** travel continues or reverses → hide stop behind a per-drive
   flag in `window_stop_command` (one place) and note the drive type here.
@@ -580,22 +588,25 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-3. WindowMonitor `windowStates` value table — owned by A.10
 
-- **Helpers:** `parse_window_states`, `window_position`,
-  `window_unlocked`, `has_lock_info` and `WindowMonitor.contacts` in
-  `src/aioloxone/controls/shading.py`.
-- **The doubt:** [X fork F#24] the numeric per-contact codes (closed,
-  open, tilted, plus lock variants at 8/16) are one reporter's decoded
-  table; the structure file [D SF 6201-6246] only says the state mirrors
-  the `windows` details list with one value per window.
+- **Helpers:** the `windowStates` decoder and the contact list it indexes —
+  `docs/spec/controls/shading.md` §WindowMonitor (bit table, the
+  position-over-lock precedence, the counters).
+- **The doubt:** [D + I] the code table itself is documented — one integer per
+  contact in `windows` order, `0`/none unknown-or-offline, `1` closed, `2`
+  tilted, `4` open, `8` locked, `16` unlocked [D SF 6227-6240]; what stays a
+  reading is the bare `8`/`16` case (a lock bit with no position bit read as a
+  *closed* lockable door: one reporter's observation, F#24) and whether any
+  field device answers a wider or shifted table at all — never observed here.
 - **Observe first (read-only):** with a WindowMonitor installed, open,
   tilt and lock one monitored window and watch the pushed
   `windowStates` string.
 - **Test (owner runs it):** record the raw string in each physical
-  position and compare against `WindowMonitor.contacts`.
+  position and compare against the decoded contacts.
 - **Pass:** every observed code decodes to the physical position (and
   unknown codes stay `None`, never a guess).
-- **Fail:** shifted or wider code table → extend the `BIT_*` table and
-  `window_position`/`window_unlocked` in one place; report the observed
+- **Fail:** shifted or wider code table → replace the bit table and its two
+  position/lock reads in that one decoder (§WindowMonitor: any other code
+  table observed in the field replaces this one); report the observed
   set here.
 - **Why it matters:** wrong decoding reports an open window as closed —
   a safety-relevant sensor reading.
@@ -603,12 +614,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-4. NfcCodeTouch history/event payloads — owned by A.10/B.11 (cross-check rides on F#21)
 
-- **Helpers:** `nfc_timestamp`, `unix_timestamp`, `nfc_access_events` and
-  `NfcCodeTouch.access_events` in `src/aioloxone/controls/security.py`.
+- **Helpers:** the timestamp converter (unit as argument), the history-list
+  parser and the parsed access record — `docs/spec/controls/access-security.md`
+  §NfcCodeTouch (`nfc_timestamp`, `nfc_access_events`).
 - **The doubts:** [D SF 3855-3861, 3897-3945] the timestamps are Unix
   milliseconds (`codeDate`/`historyDate`) and Unix seconds (`events.ts`)
-  — mixed bases in one control; [X fork F#21] the *raw wire format*
-  (epoch vs ISO string) was never captured unredacted; [I] the `events`
+  — mixed bases in one control; [I] the *raw wire format* (epoch number vs
+  ISO text) has never been captured unredacted — the earliest notes for it
+  come from another client's field use [X], not from an observation here;
+  [I] the `events`
   JSON-array shape on the wire, and whether exactly one entry arrives
   per authentication.
 - **Observe first (read-only):** see F#21 — same reader, same tap; this
@@ -629,13 +643,13 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-5. Tracker `entries` separator and delivery — owned by A.10
 
-- **Helpers:** `tracker_entries` and `Tracker.entries` in
-  `src/aioloxone/controls/security.py`.
+- **Helpers:** the Tracker entry splitter and the parsed entry list —
+  `docs/spec/controls/access-security.md` §Tracker (`tracker_entries`).
 - **The doubts:** [D SF 5811-5820] entries are pipe-separated with
-  `\x14` for newlines inside one entry; [X fork F#17] some firmware
-  delivers a JSON *array* string instead — observed by the fork, not
-  here; both forms are accepted. [I] whether the separator is
-  user-definable in Config (the fork saw a project using `;`).
+  `\x14` for newlines inside one entry; [X, F#17 field report] some firmware
+  delivers a JSON *array* string instead — seen in another client's field
+  traffic, never here; both forms are accepted. [I] whether the separator is
+  user-definable in Config (one project was reported using `;`).
 - **Observe first (read-only):** watch the pushed `entries` value of a
   Tracker with at least one entry.
 - **Test (owner runs it):** add an entry via the app and report the raw
@@ -650,10 +664,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.10-6. Intercom secured-details reply, v2 stream path, bell edge — owned by A.10 (volunteer with an intercom wanted)
 
-- **Helpers:** `parse_secured_details` (its flat-`streamUrl` guess),
-  `SecuredDetails.resolve_stream_url`,
-  `IntercomV2.stream_url_from_address`, `bell_active` and
-  `parse_last_bell_events` in `src/aioloxone/controls/intercom.py`.
+- **Helpers:** the secured-details reply parser (its flat-`streamUrl`
+  guess), the stream-url resolver, the v2 stream-address builder, the bell
+  predicate and the missed-ring stamp list — `docs/spec/controls/intercom.md`
+  §Secured details and §States (`parse_secured_details`,
+  `resolve_stream_url`, `stream_url_from_address`, `bell_active`,
+  `parse_last_bell_events`).
 - **The doubts:** (1) [I] the wire envelope of the
   `jdev/sps/io/{uuid}/securedDetails` reply has never been captured here
   — the parser's one guess is "top-level `streamUrl` means the payload
@@ -662,8 +678,10 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   in the structure file; (3) [D SF 3510-3513 → I] `lastBellEvents`
   stamps carry no timezone — local wall time is assumed, the library
   deliberately keeps the raw strings, and "oldest first" rests on the
-  document's ascending example alone; (4) [X fork `event.py:45`] the
-  bell threshold 0.5 — values other than 0/1 have never been observed.
+  document's ascending example alone; (4) [I] the bell threshold 0.5 (the
+  one threshold constant, `docs/spec/controls/intercom.md` §States) — the
+  reading comes from another client's field behaviour [X]; values other
+  than 0/1 have never been observed.
 - **Observe first (read-only):** on a project with an Intercom Gen 2,
   read the `address` state and fetch the built stream URL once (owner
   judgment — it leaves the LAN only if Remote Connect is in play).
@@ -678,8 +696,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   the documented `{videoInfo, audioInfo}` envelope parses without the
   guess; with several rings the raw string is oldest first.
 - **Fail:** a different envelope → tighten `parse_secured_details` in
-  one place and delete the guess; a different stream path → fix
-  `V2_STREAM_SUFFIX`; stamps in UTC → say so here and convert in the
+  one place and delete the guess; a different stream path → fix the v2
+  stream suffix inside `stream_url_from_address` (one constant); stamps in
+  UTC → say so here and convert in the
   caller that needs an instant; newest first → fix the docstring of
   `parse_last_bell_events` (it preserves input order, so no code
   change).
@@ -731,10 +750,13 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.12-3. Does the wire type name read `Wallbox2` or `Wallbox`? — any Wallbox Gen. 2 project
 
-- **Helper:** the `Wallbox` alias next to `Wallbox2` in
-  `src/aioloxone/controls/energy.py` (both names are registered).
-- **The doubt:** [D vs X, I] the structure-file document names the type
-  `Wallbox2`; the fork's live captures show `"Wallbox"` in structure files.
+- **Helper:** the `Wallbox` alias registered beside the documented
+  `Wallbox2` — `docs/spec/controls/energy.md` §Wallbox2 / WallboxManager
+  (both names stay until one is observed dead).
+- **The doubt:** [D vs O, I] the structure-file document names the type
+  `Wallbox2` [D]; structure files seen in earlier field traffic carry the
+  short spelling `"Wallbox"` [O — files observed elsewhere, never captured
+  here].
   Which one firmware ≥ 17 writes is unobserved.
 - **Observe first (read-only):** any `LoxAPP3.json` with a wallbox — read
   the `type` field of the wallbox control.
@@ -847,14 +869,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.12-9. Message Center `getEntries/2`: the `/2` suffix, the severity classes, the timestamps base — owner, read-only
 
-- **Helper:** `MESSAGE_CENTER_GET_ENTRIES_COMMAND` (= `getEntries/2`),
-  `Severity.from_entry_value()` and
-  `message_center_entry_timestamp()` in `src/aioloxone/controls/system.py`.
-- **The doubt:** [X, I] all three are ported from the fork
-  (`sensor.py:226`, `sensor.py:384-459`), whose own expected values were
-  hand-derived — the meaning of the `/2` suffix (a version counter?), the
-  raw severity class set (the fork buckets `>3` critical, `>2` error, `>0`
-  warning, else informational, class 0 = informational) and whether
+- **Helper:** the entries-fetch command literal (`getEntries/2`), the
+  severity bucketing and the entry timestamp read —
+  `docs/spec/controls/system.md` §Message Center.
+- **The doubt:** [X, I] all three rest on another client's working literals
+  and its hand-derived expected values, never on a capture here: the
+  meaning of the `/2` suffix (a version counter?), the
+  raw severity class set (the shipped buckets are `>3` critical, `>2` error,
+  `>0` warning, else informational, class 0 = informational) and whether
   `timestamps` are Unix epoch seconds are all unverified on hardware.
 - **Observe first (read-only):** send `getEntries/2` at a Message Center
   control's `uuidAction` on a firmware ≥ 10 device that has at least one
@@ -863,7 +885,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   entries object, and for one known message its severity number, its
   `timestamps` and when the message appeared in the app (redact titles).
 - **Pass:** `1700000000`-magnitude timestamps decode to the visible
-  appearance time and the severity numbers fall inside the fork's buckets.
+  appearance time and the severity numbers fall inside the shipped buckets.
 - **Fail:** drop or change the suffix (one constant), re-bucket
   `from_entry_value`, or pass the true epoch to
   `message_center_entry_timestamp`.
@@ -871,9 +893,10 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   issues by exactly these fields.
 - **Result:** open
 
-### F#15. Config-flow connection test and reauth (WP-3.4) — moves to the integration
+### F#15. Config-flow connection test and reauth — moves to the integration
 
-Listed here only because it was ported from the same fork document. It is a
+Listed here only because it came over with the same carried-over review list
+(its `F#` number is kept for traceability). It is a
 Home Assistant question (wrong password rejected in the form, reauth prompt
 after a password change, duplicate-entry abort) and will live in
 `ha-loxone-miniserver/LIVE-CHECKS.md` (created by WP-B.1, fed by B.4).
