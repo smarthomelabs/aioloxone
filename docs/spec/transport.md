@@ -109,15 +109,20 @@ verification unless a custom certificate covers it [D R4 §2.1]. The
 builder `dyndns_hostname(ip, serial)` is the one place the shape is
 written [P]; a vector pins it (`dyndns-*`). The builder's input is the
 **host alone, never a `host:port` string and never bracketed**: it
-rejects an input carrying a colon port, brackets, whitespace or a slash
-rather than dash-encoding it [P — §2.6 splits first; a builder that
-dashes a port in produces a hostname no certificate and no resolver can
-name]. Dashing rules [D v16 p. 11]: IPv4 dots become dashes; IPv6
-colons become dashes and the surrounding brackets are stripped, so the
-bracketed documentation address `[2001:db8::1]` builds
-`2001-db8--1.{serial}.dyndns.loxonecloud.com` — two consecutive dashes
-where the compressed `::` was [P — mechanical consequence of the
-document's replace-and-strip rule, pinned by `dyndns-002`].
+rejects an input carrying a port, brackets, whitespace or a slash rather
+than dash-encoding it [P — §2.6 splits first; a builder that dashes a
+port in produces a hostname no certificate and no resolver can name].
+Port vs bare-IPv6 is decided by parsing the input as an address first:
+an address-shaped input (dotted quad or any IPv6, bracketless included)
+is a host, and only a non-address input whose part after the final colon
+is a decimal port is a `host:port` [P — otherwise `2001:db8::1` would be
+rejected by a naive colon split]. Dashing rules [D v16 p. 11]: IPv4 dots
+become dashes; IPv6 colons become dashes and the surrounding brackets
+are stripped, so the bracketed documentation address `[2001:db8::1]`
+builds `2001-db8--1.{serial}.dyndns.loxonecloud.com` — two consecutive
+dashes where the compressed `::` was [P — mechanical consequence of the
+document's replace-and-strip rule, pinned by `dyndns-002`]. Cases:
+`dyndns-*`.
 
 2.5 **Cloud redirect keeps the session's view of the device.** When the
 API-key probe is served through a Loxone cloud address, the served URL

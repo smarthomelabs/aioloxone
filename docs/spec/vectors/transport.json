@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "transport",
-  "note": "Expected values are derived from the rules of docs/spec/transport.md and docs/spec/auth.md — no captured traffic, no real hosts: addresses come from the RFC 5737 documentation ranges (192.0.2.0/24, 198.51.100.0/24) and every serial/host/user is synthetic (AGENTS rule 2). Case families, keyed by the given object: given {\"parse_url\": \"<str>\"} tests URL parsing, expect {\"scheme\", \"host\", \"port\", \"path\"} (transport.md SS2.1); given {\"build_base\": {\"scheme\",\"host\",\"port\"}} tests base building with the default-port omission rule; given {\"ws_url\": {\"scheme\",\"host\",\"port\"}} expects the dial URL ws{s}://{host}:{port}/ws/rfc6455 (SS2.2, port always explicit); given {\"decide_tls\": {\"use_tls\", \"https_status\"}} expects {\"tls\": bool, \"warn\": bool} (SS2.3); given {\"dyndns\": {\"ip\", \"serial\"}} (SS2.4); given {\"adopt_redirect\": {\"final_url\"}} expects the adopted {\"scheme\",\"host\",\"port\"} of the redirect target, path stripped (SS2.5, F#11); given {\"resolve_remote\": {\"kind\", ...}} with kind getip_json/redirect307/clouddns_json carrying the answer body expects the resolved {\"scheme\",\"host\",\"port\"} or {\"error\": \"remote-status-<n>\"} (SS2.6); given {\"http_status\": <int>} expects the contract error class name (SS3.6); given {\"backoff_attempt\": <int>} expects the unscaled seconds of min(300, 1*2**n) — series [1,2,4,8,16,32,64,128,256,300,300,300] for n=0..11 computed on 2026-11-02 with: python3 -c \"print([min(300, int(1 * 2**n)) for n in range(12)])\" (SS7.3); given {\"jitter_bounds\": <unscaled>} expects [lo, hi] = [0.5*d, 1.0*d] (SS7.3); given {\"escalate\": {\"consecutive\", \"elapsed\"}} expects the predicate of SS7.5 (>= 5 AND >= 300 s); given {\"close_action\": <code>} expects the policy row of SS7.4 {retry, fatal?, min_delay?, check_token?, event?, reason?, error?} — delay values are the row's floor BEFORE jitter scaling; given {\"watchdog_gap\": <seconds>} / {\"keepalive_due\": <seconds>} expect the boundary decisions of SS6.2-6.3 (>= boundary is true); given {\"verify\": {...}} expects CommandResult.verified per SS5.2; given {\"secured_age\": <seconds>} expects release or drop at the 30 s bound (auth.md SS6.4). Errors are {\"error\": \"<machine reason>\"}. Bytes lowercase hex; JSON primitives only.",
+  "note": "Expected values are derived from the rules of docs/spec/transport.md and docs/spec/auth.md — no captured traffic, no real hosts: addresses come from the RFC 5737 documentation ranges (192.0.2.0/24, 198.51.100.0/24) and every serial/host/user is synthetic (AGENTS rule 2). Case families, keyed by the given object: given {\"parse_url\": \"<str>\"} tests URL parsing, expect {\"scheme\", \"host\", \"port\", \"path\"} (transport.md SS2.1); given {\"build_base\": {\"scheme\",\"host\",\"port\"}} tests base building with the default-port omission rule; given {\"ws_url\": {\"scheme\",\"host\",\"port\"}} expects the dial URL ws{s}://{host}:{port}/ws/rfc6455 (SS2.2, port always explicit); given {\"decide_tls\": {\"use_tls\", \"https_status\"}} expects {\"tls\": bool, \"warn\": bool} (SS2.3); given {\"dyndns\": {\"ip\", \"serial\"}} builds the dashed certificate hostname (SS2.4 — host only, never a host:port string or brackets; IPv6 colons become dashes, brackets stripped); given {\"adopt_redirect\": {\"final_url\"}} expects the adopted {\"scheme\",\"host\",\"port\"} of the redirect target, path stripped (SS2.5, F#11); given {\"resolve_remote\": {\"kind\", ...}} with kind getip_json/redirect307/clouddns_json carrying the answer body, optional \"prefer_https\" and \"serial\", expects the resolved {\"scheme\",\"host\",\"port\"} plus \"cloud_domain\" only when the body carries DataCenter, or {\"error\": \"remote-status-<n>\"} | {\"error\": \"remote-port-closed\"} (SS2.6: IP/IPHTTPS are host:port strings that get split, PortOpen/PortOpenHTTPS are flags, a TLS target is rebuilt as the dyndns hostname and needs the serial); given {\"parse_probe\": \"<the LL string value>\"} expects the typed probe result {\"serial\", \"version\", \"https_status\", \"local\", \"in_trust\"} with absent fields null, or {\"error\": \"probe-reply-unparsable\"} (SS2.7: single-quoted pseudo-JSON normalised to double quotes then parsed); given {\"initial\": {\"acked\", \"arrived\": {\"2|3|4|7\": seconds}, \"now\", \"window\"}} expects initial_tables_complete (SS3.5: value (2) AND text (3) since the ack, daytimer/weather never required, ack required, false at or after ack+window); given {\"http_status\": <int>} expects the contract error class name (SS3.6); given {\"backoff_attempt\": <int>} expects the unscaled seconds of min(300, 1*2**n) — series [1,2,4,8,16,32,64,128,256,300,300,300] for n=0..11 computed on 2026-11-02 with: python3 -c \"print([min(300, int(1 * 2**n)) for n in range(12)])\" (SS7.3); given {\"jitter_bounds\": <unscaled>} expects [lo, hi] = [0.5*d, 1.0*d] (SS7.3); given {\"escalate\": {\"consecutive\", \"elapsed\"}} expects the predicate of SS7.5 (>= 5 AND >= 300 s); given {\"close_action\": <code>} expects the policy row of SS7.4 {retry, fatal?, min_delay?, check_token?, event?, reason?, error?} — delay values are the row's floor BEFORE jitter scaling, min_delay 0 means the plain SS7.3 schedule with no floor; an unlisted server-sent close code is retryable with reason \"unknown-close-code\" (SS7.2-7.4: only this library's own exceptions propagate); given {\"watchdog_gap\": <seconds>} / {\"keepalive_due\": <seconds>} expect the boundary decisions of SS6.2-6.3 (>= boundary is true); given {\"verify\": {...}} expects CommandResult.verified per SS5.2; given {\"secured_age\": <seconds>} expects release or drop at the 30 s bound (auth.md SS6.4). EVERY case — refusals included — carries its answer inside \"expect\": {\"error\": \"<machine reason>\"} for a refusal; no case puts \"error\" next to \"given\". Bytes lowercase hex; JSON primitives only.",
   "cases": [
     {
       "id": "url-001",
@@ -31,19 +31,19 @@
       "id": "url-005",
       "source": "[P transport.md 2.1] a non-http scheme is rejected, never downgraded",
       "given": { "parse_url": "ftp://192.0.2.10" },
-      "error": "url-scheme"
+      "expect": { "error": "url-scheme" }
     },
     {
       "id": "url-006",
       "source": "[P transport.md 2.1] empty host is a configuration error",
       "given": { "parse_url": "https://" },
-      "error": "url-host"
+      "expect": { "error": "url-host" }
     },
     {
       "id": "url-007",
       "source": "[P transport.md 2.1] whitespace in the host is a configuration error",
       "given": { "parse_url": "http://bad host" },
-      "error": "url-host"
+      "expect": { "error": "url-host" }
     },
     {
       "id": "url-008",
@@ -65,13 +65,13 @@
     },
     {
       "id": "url-011",
-      "source": "[D v16 p.26-27 + P transport.md 2.2] ws dial URL, explicit port",
+      "source": "[D v16 p.8 step 3 + P transport.md 2.2] ws dial URL, explicit port",
       "given": { "ws_url": { "scheme": "http", "host": "192.0.2.10", "port": 1900 } },
       "expect": "ws://192.0.2.10:1900/ws/rfc6455"
     },
     {
       "id": "url-012",
-      "source": "[D v16 p.26-27 + P transport.md 2.2] https maps to wss",
+      "source": "[D v16 p.8 step 3 + P transport.md 2.2] https maps to wss",
       "given": { "ws_url": { "scheme": "https", "host": "192.0.2.10", "port": 443 } },
       "expect": "wss://192.0.2.10:443/ws/rfc6455"
     },
@@ -112,6 +112,24 @@
       "expect": "192-0-2-10.001122334455.dyndns.loxonecloud.com"
     },
     {
+      "id": "dyndns-002",
+      "source": "[D v16 p.11 step 2bii + P transport.md 2.4] IPv6: colons become dashes, brackets stripped; the compressed '::' leaves two consecutive dashes; RFC 3849 documentation address",
+      "given": { "dyndns": { "ip": "2001:db8::1", "serial": "001122334455" } },
+      "expect": "2001-db8--1.001122334455.dyndns.loxonecloud.com"
+    },
+    {
+      "id": "dyndns-003",
+      "source": "[P transport.md 2.4] the builder takes the host alone — a host:port string is rejected, not dash-encoded (§2.6 splits first)",
+      "given": { "dyndns": { "ip": "192.0.2.10:443", "serial": "001122334455" } },
+      "expect": { "error": "dyndns-host-form" }
+    },
+    {
+      "id": "dyndns-004",
+      "source": "[P transport.md 2.4] brackets belong to the split step, not the builder: a bracketed host is rejected",
+      "given": { "dyndns": { "ip": "[2001:db8::1]", "serial": "001122334455" } },
+      "expect": { "error": "dyndns-host-form" }
+    },
+    {
       "id": "redirect-001",
       "source": "[O F#11, P transport.md 2.5] the redirect target decides scheme/host/port; apiKey path stripped",
       "given": { "adopt_redirect": { "final_url": "https://198.51.100.7:443/jdev/cfg/apiKey" } },
@@ -137,25 +155,27 @@
     },
     {
       "id": "remote-003",
-      "source": "[D R4 2.3 + X WebSocket.js _resolveHost, P transport.md 2.6] CloudDNS answer with IPHTTPS present picks the HTTPS pair",
+      "source": "[D v16 p.11-12 + X WebSocket.js _resolveHost, P transport.md 2.6] CloudDNS HTTPS pair: IPHTTPS is a host:port string that gets split, PortOpenHTTPS=1 is the open flag, prefer_https picks the TLS pair — and the TLS dial takes the dyndns hostname, not the IP (certificates cover no IP)",
       "given": {
         "resolve_remote": {
           "kind": "clouddns_json",
-          "body": { "Code": 200, "IP": "192.0.2.55", "PortOpen": 1900, "IPHTTPS": "192.0.2.55", "PortOpenHTTPS": 443 },
-          "prefer_https": true
-        }
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 1, "IPHTTPS": "192.0.2.55:443", "PortOpenHTTPS": 1 }
+        },
+        "prefer_https": true,
+        "serial": "001122334455"
       },
-      "expect": { "scheme": "https", "host": "192.0.2.55", "port": 443 }
+      "expect": { "scheme": "https", "host": "192-0-2-55.001122334455.dyndns.loxonecloud.com", "port": 443 }
     },
     {
       "id": "remote-004",
-      "source": "[D R4 2.3, P transport.md 2.6] without an HTTPS hint the plain pair is used",
+      "source": "[D v16 p.12 + P transport.md 2.6] without an HTTPS preference the plain pair is used, and a plain dial keeps the IP (no certificate is verified)",
       "given": {
         "resolve_remote": {
           "kind": "clouddns_json",
-          "body": { "Code": 200, "IP": "192.0.2.55", "PortOpen": 1900 },
-          "prefer_https": false
-        }
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 1 }
+        },
+        "prefer_https": false,
+        "serial": "001122334455"
       },
       "expect": { "scheme": "http", "host": "192.0.2.55", "port": 1900 }
     },
@@ -163,13 +183,153 @@
       "id": "remote-005",
       "source": "[D R4 2.3, P transport.md 2.6] a CloudDNS refusal maps to a connection error carrying the status",
       "given": { "resolve_remote": { "kind": "clouddns_json", "body": { "Code": 403 } } },
-      "error": "remote-status-403"
+      "expect": { "error": "remote-status-403" }
     },
     {
       "id": "remote-006",
       "source": "[D R4 2.3, P transport.md 2.6] Remote Connect 404 (unknown serial) maps the same way",
       "given": { "resolve_remote": { "kind": "getip_json", "status": 404 } },
-      "error": "remote-status-404"
+      "expect": { "error": "remote-status-404" }
+    },
+    {
+      "id": "remote-007",
+      "source": "[D v16 p.12 + P transport.md 2.6] PortOpenHTTPS is a flag, not a port: the reported-closed HTTPS port yields the distinct reason word, never a silent dial and never a scheme switch to the plain pair",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 1, "IPHTTPS": "192.0.2.55:443", "PortOpenHTTPS": 0 }
+        },
+        "prefer_https": true,
+        "serial": "001122334455"
+      },
+      "expect": { "error": "remote-port-closed" }
+    },
+    {
+      "id": "remote-008",
+      "source": "[D v16 p.12 + P transport.md 2.6] the plain pair closed is the same distinct reason word (configuration issue on the Miniserver)",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 0 }
+        },
+        "prefer_https": false,
+        "serial": "001122334455"
+      },
+      "expect": { "error": "remote-port-closed" }
+    },
+    {
+      "id": "remote-009",
+      "source": "[D v16 p.11 step 2bii, p.12 + P transport.md 2.6] bracketed IPv6 in IPHTTPS: split at the colon after the closing bracket, colons dashed, brackets gone; RFC 3849 documentation address",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 1, "IPHTTPS": "[2001:db8::1]:443", "PortOpenHTTPS": 1 }
+        },
+        "prefer_https": true,
+        "serial": "001122334455"
+      },
+      "expect": { "scheme": "https", "host": "2001-db8--1.001122334455.dyndns.loxonecloud.com", "port": 443 }
+    },
+    {
+      "id": "remote-010",
+      "source": "[D v16 p.13 + P transport.md 2.6] DataCenter replaces the cloud domain for every later cloud request of the installation",
+      "given": {
+        "resolve_remote": {
+          "kind": "clouddns_json",
+          "body": { "Code": 200, "IP": "192.0.2.55:1900", "PortOpen": 1, "DataCenter": "loxonecloud.cn" }
+        },
+        "prefer_https": false,
+        "serial": "001122334455"
+      },
+      "expect": { "scheme": "http", "host": "192.0.2.55", "port": 1900, "cloud_domain": "loxonecloud.cn" }
+    },
+    {
+      "id": "remote-011",
+      "source": "[D v16 p.11-13 + P transport.md 2.6] a Remote Connect target is an ip:port string too; Remote Connect speaks TLS only, so the dial host is rebuilt as the dyndns hostname (p. 13's example does exactly this)",
+      "given": {
+        "resolve_remote": { "kind": "getip_json", "body": { "url": "https://198.51.100.7:12345" } },
+        "prefer_https": true,
+        "serial": "001122334455"
+      },
+      "expect": { "scheme": "https", "host": "198-51-100-7.001122334455.dyndns.loxonecloud.com", "port": 12345 }
+    },
+    {
+      "id": "probe-001",
+      "source": "[R + X transport.md 2.7] the probe value is single-quoted pseudo-JSON: normalise the quotes, parse; synthetic serial",
+      "given": { "parse_probe": "{'snr': '001122334455', 'version': '17.2.8.28', 'key': '00ff', 'local': false, 'isInTrust': false}" },
+      "expect": { "serial": "001122334455", "version": "17.2.8.28", "https_status": null, "local": false, "in_trust": false }
+    },
+    {
+      "id": "probe-002",
+      "source": "[R + P transport.md 2.7] a real JSON document parses unchanged — the normaliser only swaps unescaped single quotes",
+      "given": { "parse_probe": "{\"snr\": \"001122334455\", \"version\": \"14.0.0.0\", \"httpsStatus\": 1}" },
+      "expect": { "serial": "001122334455", "version": "14.0.0.0", "https_status": 1, "local": null, "in_trust": null }
+    },
+    {
+      "id": "probe-003",
+      "source": "[D v16 p.10 + R transport.md 2.7] the Gen 1 shape: httpsStatus absent means no TLS information, not TLS off-by-expiry",
+      "given": { "parse_probe": "{'snr': '001122334455', 'version': '17.2.8.28'}" },
+      "expect": { "serial": "001122334455", "version": "17.2.8.28", "https_status": null, "local": null, "in_trust": null }
+    },
+    {
+      "id": "probe-004",
+      "source": "[P transport.md 2.7] snr and version are required — a probe without them cannot gate the bootstrap or build a TLS hostname",
+      "given": { "parse_probe": "{'version': '17.2.8.28'}" },
+      "expect": { "error": "probe-reply-unparsable" }
+    },
+    {
+      "id": "probe-005",
+      "source": "[P transport.md 2.7] unparsable after the quote swap is the probe error carrying no reply bytes",
+      "given": { "parse_probe": "Miniserver says hello" },
+      "expect": { "error": "probe-reply-unparsable" }
+    },
+    {
+      "id": "probe-006",
+      "source": "[P transport.md 2.7] a value that parses but is not a key/value mapping (a bare JSON string) is unparsable for the probe",
+      "given": { "parse_probe": "\"just a string\"" },
+      "expect": { "error": "probe-reply-unparsable" }
+    },
+    {
+      "id": "initial-001",
+      "source": "[P transport.md 3.5, order [I] LC-A.5-2] ack, then the value table and the text table inside the window: complete",
+      "given": { "initial": { "acked": true, "arrived": { "2": 0.2, "3": 0.4 }, "now": 0.4, "window": 5 } },
+      "expect": true
+    },
+    {
+      "id": "initial-002",
+      "source": "[P transport.md 3.5] text alone never completes — the value table is required",
+      "given": { "initial": { "acked": true, "arrived": { "3": 0.4 }, "now": 0.4, "window": 5 } },
+      "expect": false
+    },
+    {
+      "id": "initial-003",
+      "source": "[D v16 p.22 + P transport.md 3.5] daytimer and weather are applied when they arrive and are never waited for — their arrival does not complete the predicate, their absence never blocks it",
+      "given": { "initial": { "acked": true, "arrived": { "2": 0.2, "4": 0.3, "7": 0.5 }, "now": 0.5, "window": 5 } },
+      "expect": false
+    },
+    {
+      "id": "initial-004",
+      "source": "[P transport.md 3.5, empty form per protocol.md 3.1] an announced-empty table (exact zero-length header) counts as arrived",
+      "given": { "initial": { "acked": true, "arrived": { "2": 0.1, "3": 0.1 }, "now": 0.1, "window": 5 } },
+      "expect": true
+    },
+    {
+      "id": "initial-005",
+      "source": "[P transport.md 3.5] no acknowledgement means no window and no completion — tables before the ack never count",
+      "given": { "initial": { "acked": false, "arrived": { "2": 0.2, "3": 0.4 }, "now": 0.4, "window": 5 } },
+      "expect": false
+    },
+    {
+      "id": "initial-006",
+      "source": "[P transport.md 3.5] the window expiring with nothing arrived ends the pass: not complete",
+      "given": { "initial": { "acked": true, "arrived": {}, "now": 5.0, "window": 5 } },
+      "expect": false
+    },
+    {
+      "id": "initial-007",
+      "source": "[P transport.md 3.5] the required tables arriving after the window has run out is too late — the pass already ended as retryable, CONNECTED is never emitted on late tables",
+      "given": { "initial": { "acked": true, "arrived": { "2": 6.0, "3": 6.1 }, "now": 6.1, "window": 5 } },
+      "expect": false
     },
     {
       "id": "http-001",
@@ -337,10 +497,28 @@
       "expect": { "retry": true, "reset_backoff": false, "check_token": false, "password_login": false }
     },
     {
+      "id": "close-1009",
+      "source": "[P transport.md 6.5, 7.4] message-too-big after an oversized frame is a retryable pass end, logged once per outage (the bound is ours)",
+      "given": { "close_action": 1009 },
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": false, "check_token": false, "password_login": false, "log_once_per_outage": true }
+    },
+    {
+      "id": "close-1012",
+      "source": "[P transport.md 7.4] service restart: ordinary backed-off reconnect, no auth decision",
+      "given": { "close_action": 1012 },
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": false, "check_token": false, "password_login": false }
+    },
+    {
+      "id": "close-1013",
+      "source": "[P transport.md 7.4] try again later: ordinary backed-off reconnect",
+      "given": { "close_action": 1013 },
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": false, "check_token": false, "password_login": false }
+    },
+    {
       "id": "close-4999",
-      "source": "[P transport.md 7.4] an unlisted close code is not retried blindly: it propagates for triage (7.2 catch-all)",
+      "source": "[P transport.md 7.2, 7.4] an unlisted server-sent close code is a retryable pass end, never a stop: the supervisor survives a code invented after this spec, with one INFO line per outage and no auth or token decision",
       "given": { "close_action": 4999 },
-      "expect": { "retry": false, "propagate": true }
+      "expect": { "retry": true, "min_delay": 0, "reset_backoff": false, "check_token": false, "password_login": false, "event": "connection_changed", "reason": "unknown-close-code", "log_once_per_outage": true }
     },
     {
       "id": "code-477",
