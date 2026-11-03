@@ -191,18 +191,25 @@ flagged_count() { # file kind
 run_scan() { # label kind argv...
     local label="$1" kind="$2"
     shift 2
-    local flag=""
+    local flag="" rc
     echo ""
     echo "-- scan ${label} --"
-    if "$@" | tee "$scan_output"; then
+    "$@" | tee "$scan_output"
+    rc="${PIPESTATUS[0]}"
+    if [ "$rc" -eq 0 ]; then
         flag="$(flagged_count "$scan_output" "$kind")"
-    else
+    elif [ "$rc" -eq 1 ]; then
         status=1
         flag="$(flagged_count "$scan_output" "$kind")"
         [ -z "$flag" ] && flag=1
+    else
+        status=1
+        summary+=("  scan ${label}: ran, error (exit ${rc}, see above)")
+        return 0
     fi
     [ -n "$flag" ] && [ "$flag" != "0" ] && findings=1
     summary+=("  scan ${label}: ran, flagged ${flag:-0}")
+    return 0
 }
 
 if [ "${#missing_refs[@]}" -gt 0 ]; then
