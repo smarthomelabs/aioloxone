@@ -304,8 +304,12 @@ spec package.
   (SR-2.3); its version-shape and 11–15-claim halves stay open. Flagged for
   the rewrite, the entry itself untouched.
 - `/Users/alexandergeeraerts/github/wt/aioloxone-main` (detached `cdcfdce`)
-  exists on this machine; it was **not created by this session** (this
-  package works only in `.wt/F.9`) and was left untouched, per instructions.
+  exists on this machine. This session's own worktree is `.wt/F.9` only; no
+  record exists here of creating that one, and it is completely clean (no
+  modifications, no stashes, no commits of its own), so it was left untouched
+  — the removal command in the tasking is guard-blocked from this session
+  anyway (writes outside the workspace are denied). If the owner wants it
+  gone: `git -C ~/github/aioloxone worktree remove /Users/alexandergeeraerts/github/wt/aioloxone-main`.
 
 Do not merge; branch `wp/F.9-structure-spec` left for review with
 `docs/rework/queue/REVIEW-template.md`.
