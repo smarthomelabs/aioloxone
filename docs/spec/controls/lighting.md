@@ -94,7 +94,7 @@ numbers, and a mood id is an opaque **text token**:
   states (`["ID1","ID12"]`) or emits bare numbers has never been recorded
   here: **LC-F.12-3** [I — `lcv2_mood_id` accepts both, so that check only
   settles which shape the vectors pin; it cannot break the rule].
-* Vectors: `ctl-lt-032…037`.
+* Vectors: `ctl-lt-032…038`.
 
 The read path therefore changes type (`lcv2_mood_id`, `Mood.id`,
 `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`) while the command path only widens
@@ -102,8 +102,6 @@ The read path therefore changes type (`lcv2_mood_id`, `Mood.id`,
 of the implementing lane says so plainly. `docs/contract.md` names no mood
 API, so this is not a contract-gate item [D absence]; it is recorded as a
 public-API change in `docs/rework/reports/WP-F.12.md`.
-
-
 
 ### On-state — the decision order
 

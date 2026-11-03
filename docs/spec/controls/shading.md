@@ -124,7 +124,7 @@ status positively:
   table row plus vectors — and until then it decodes to no class [I —
   `cover_kind`'s Jalousie table is the single flip point].
 * Vectors: `ctl-sh-016` (the six documented values plus the unknowns) and
-  `ctl-sh-017` (the two retired guesses, each with the merged value in
+  `ctl-sh-017`/`ctl-sh-018` (the two retired guesses, each with the merged value in
   `current`).
 
 ## Window

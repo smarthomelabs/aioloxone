@@ -492,7 +492,7 @@ written by the lanes that implement them.
 | citation lint (no reference-project citations in `docs/spec`) | `uv run --no-sync python scripts/provenance/citations.py docs/spec docs/contract.md --report-only` | `0 hit(s)`, exit 0 |
 | every touched vector still parses | each file through `json.tool`/`json.loads` separately (never several files to one `json.tool` call) | all 20 vector files parse; `controls-lighting-inputs.json` 47 cases, `controls-shading-security-intercom.json` 40, `controls-irrigation.json` 10 |
 | full hook suite | `uv run prek run --all-files` | all hooks passed (ruff, ruff-format, mypy strict, gitleaks, protected files, agent-file sync, provenance gate, fast pytest) |
-| suite | `uv run pytest` | **1812 passed** — the same count as `main`; expected, because this package adds no test and removes no behaviour (spec, vectors and live-check entries only) |
+| suite | `uv run pytest` | **1812 passed** — the branch adds no test and removes no behaviour (spec, vectors and live-check entries only), so the count equals the base's; `main` has since advanced to 1828 with WP-F.5's +16 tests, disjoint from this branch (REVIEW-F.12 nit 1) |
 | write scope | `git diff --name-only $(git merge-base main HEAD)..HEAD` | 12 paths, all under `docs/spec/`, `docs/spec/vectors/` and `LIVE-CHECKS.md`, plus this report; no `src/`, no `tests/`, no queue file |
 | contract untouched | `git diff main -- docs/contract.md` | empty |
 | base drift | `git log --oneline $(git merge-base main HEAD)..main` | `main` advanced to `73a8774` (WP-F.5 CI/packaging, 19 files); **zero overlap** with this branch's files, so the merge is clean |
