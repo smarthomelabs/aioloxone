@@ -243,13 +243,16 @@ packages (A.3–A.7).
   directory or a sibling lane worktree is no wider than one started in the
   checkout; the clean-room rules reach every verb, the lane's own
   `src`/`tests`/`dist`, another checkout's copy of the same code, git history
-  objects and a package-index fetch; and the read tools (`Read`, `Grep`,
+  objects and a package-index fetch that names the reference (an
+  owner-approved `uv add` still works); and the read tools (`Read`, `Grep`,
   `Glob`, OpenCode's `read`/`grep`/`glob`/`list`) reach the path rules at all,
   which they never did before. Owner-only paths live in one list —
   `scripts/guard/protected-paths.txt` — that the guards, the `protected-files`
   hook and a new `.github/CODEOWNERS` all read, so a guard script, an agent
   config, a CI workflow or the lockfile can no longer be staged and committed
-  untouched, and a `commit-msg` hook enforces AGENTS.md rule 11 on the message
+  untouched — and neither can the git-ignored `.claude/settings.local.json`,
+  which the guards refuse by path because the staged-tree hook cannot see it —
+  and a `commit-msg` hook enforces AGENTS.md rule 11 on the message
   itself rather than on the `git commit` command line. Case scripts for all of
   it are in `docs/provenance/owner-patches/`, and a meta test now fails when the
   three agent hosts disagree about which tools reach a guard. No library
