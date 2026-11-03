@@ -435,12 +435,21 @@ written by the lanes that implement them.
 
 ## 7. Cross-lane notes (observed, deliberately not edited)
 
-1. `controls/intercom.md` §Stream URLs hardcodes
-   `https://{adoptedip}.{snr}.dyndns.loxonecloud.com:{port}` while
-   `transport.md` §2.6 adopts the `DataCenter` returned by the CloudDNS lookup
-   ("when present, replaces the cloud domain"). The stream host should come from
-   the adopted domain. Owner: `controls-shading` (its row owns `intercom.py`) or
-   an owner patch; this package was told not to edit that file.
+1. **Intercom stream host vs the adopted cloud domain (`.cn`) — NOT touched.**
+   `controls/intercom.md` §Stream URLs builds
+   `https://{adoptedip}.{snr}.dyndns.loxonecloud.com:{port}` with the `.com`
+   domain written into the template, while `transport.md` §2.6 adopts the
+   `DataCenter` field of the CloudDNS reply and says it "replaces the cloud
+   domain (`loxonecloud.com` → e.g. `loxonecloud.cn`) for every" later cloud
+   request *and* for the TLS hostname rebuild (§2.6), and the same section
+   builds `dyndns_hostname(ip, serial, cloud_domain)` with the adopted domain —
+   "build exactly this hostname, `.cn` included" [D v16 p. 13 step 4a]. So a
+   `.cn` project gets a `.com` stream host — the
+   template should take the adopted domain, exactly as
+   `dyndns_hostname(…, cloud_domain=…)` already does in the transport. Owner:
+   `controls-shading` (its row owns `intercom.py`) or an owner patch. **This
+   package edited neither `intercom.md` nor `transport.md`'s §2.6 for it** —
+   recorded only.
 2. E-87's **time-zone** half belongs to `controls/intercom.md`: the offset source
    is `globalStates.miniserverTime`, "the current date, time & UTC-offset of the
    Miniserver … updates only when the time is changed (e.g. shift to/from daylight
@@ -457,7 +466,17 @@ written by the lanes that implement them.
    package touched use the export's numbers, the untouched rows were left alone (the
    README's own rule: "§section names are the stable anchor, line numbers are a
    convenience"). A drift sweep belongs to the controls lanes, not here.
-6. `LC-A.10-4` (a `ts`-seconds over-claim) was left as it is — A.10/B.11 territory.
+6. **LC-A.10-4 / `nfc_timestamp` seconds half needs a retag — NOT touched.**
+   `controls/access-security.md` §NfcCodeTouch and `LIVE-CHECKS.md` LC-A.10-4
+   both tag the mixed time bases `[D §NFC Code Touch 3855-3865]`, and the
+   export supports only half of that: `historyDate` and `codeDate` are
+   "unix timestamp in milliseconds" [D v17 §NFC Code Touch 3853-3858], while the
+   history entry's `ts` is documented as "unix timestamp in utc" with **no unit
+   at all** [D v17 §NFC Code Touch 3902-3903]. So "`ts` values are Unix seconds"
+   is not a [D] fact: it is another client's field reading at best [X], and it
+   belongs on LC-A.10-4's `[I]` list rather than its `[D]` line. The entry, its
+   Result line and the family file were **left exactly as they are** — A.10/B.11
+   own that retag, and this package's rules forbid editing that entry.
 7. `docs/spec/controls/shading.md` §Jalousie's `mode` row and `irrigation.md` agree
    that a `ConfigMode, not documented` field is never decoded; if the shading lane
    ever models `availableModes` [D §Jalousie 3702-3703], that is a new [D] fact, not
