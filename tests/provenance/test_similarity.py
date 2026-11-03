@@ -640,3 +640,212 @@ def test_shape_report_skips_a_file_it_cannot_show(corpus_cache: Path) -> None:
         similarity.shape_report([Path("/nonexistent/gone.py")], result, corpus=corpus, entries=entries, root=None) == ""
     )
     assert similarity.hit_shapes(_golden("renamed_copy.py"), pass_name=similarity.SHAPE, corpus=corpus, entries=entries)
+
+
+# --------------------------------------------------------------------------- #
+# the interface mask (--mask-interface, WP-F.1)
+# --------------------------------------------------------------------------- #
+
+#: What a stubgen snapshot of the golden reference looks like: literals copied,
+#: private names (``_LABEL``, ``_LIMIT``) absent, bodies gone. Hand-written here
+#: so the test does not depend on a stubgen run.
+_MASK_SNAPSHOT = """from __future__ import annotations
+import struct
+
+RECORD_SIZE = 28
+IDENTIFIER_SIZE = 16
+VALUE_OFFSET = 16
+FLAG_OFFSET = 24
+HEADER_SIZE = 8
+COUNT_OFFSET = 4
+MINIMUM_PAYLOAD = 8
+
+def read_records(payload: bytes) -> dict[str, tuple[int, float]]: ...
+def summarise(found: dict[str, tuple[int, float]]) -> str: ...
+"""
+
+#: A rebuild that kept the interface and nothing else: byte-identical public
+#: declarations (what CG-5 obliges) plus new names of its own.
+_INTERFACE_ONLY = """from __future__ import annotations
+import struct
+
+RECORD_SIZE = 28
+IDENTIFIER_SIZE = 16
+VALUE_OFFSET = 16
+FLAG_OFFSET = 24
+HEADER_SIZE = 8
+COUNT_OFFSET = 4
+MINIMUM_PAYLOAD = 8
+VERSION = "1.0"
+
+
+def read_records(payload: bytes) -> dict[str, tuple[int, float]]: ...
+
+
+def summarise(found: dict[str, tuple[int, float]]) -> str: ...
+
+
+def version() -> str:
+    return VERSION
+
+
+def parse_tag(tag: bytes) -> str:
+    parts = tag.split(b"-")
+    cleaned = [part.decode("ascii").strip() for part in parts if part]
+    return ".".join(cleaned)
+"""
+
+#: The interface-only module with the original ``read_records`` body pasted
+#: back: everything CG-5 allows, plus the behaviour R.3 must rebuild.
+_WITH_PASTED_BODY = r"""from __future__ import annotations
+import struct
+
+RECORD_SIZE = 28
+IDENTIFIER_SIZE = 16
+VALUE_OFFSET = 16
+FLAG_OFFSET = 24
+HEADER_SIZE = 8
+COUNT_OFFSET = 4
+MINIMUM_PAYLOAD = 8
+VERSION = "1.0"
+
+
+def read_records(payload: bytes) -> dict[str, tuple[int, float]]:
+    if len(payload) < MINIMUM_PAYLOAD:
+        msg = f"payload too short: {len(payload)} bytes"
+        raise ValueError(msg)
+    count = struct.unpack_from("<I", payload, COUNT_OFFSET)[0]
+    if count > 4096:
+        msg = f"absurd record count: {count}"
+        raise ValueError(msg)
+    body = payload[HEADER_SIZE:]
+    if len(body) < count * RECORD_SIZE:
+        msg = f"truncated: want {count * RECORD_SIZE}, have {len(body)}"
+        raise ValueError(msg)
+    found: dict[str, tuple[int, float]] = {}
+    for index in range(count):
+        start = index * RECORD_SIZE
+        identifier = body[start : start + IDENTIFIER_SIZE].rstrip(b"\x00").decode("ascii")
+        value = struct.unpack_from("<d", body, start + VALUE_OFFSET)[0]
+        flags = struct.unpack_from("<I", body, start + FLAG_OFFSET)[0]
+        found[identifier] = (flags, value)
+    return found
+
+
+def summarise(found: dict[str, tuple[int, float]]) -> str: ...
+
+
+def version() -> str:
+    return VERSION
+
+
+def parse_tag(tag: bytes) -> str:
+    parts = tag.split(b"-")
+    cleaned = [part.decode("ascii").strip() for part in parts if part]
+    return ".".join(cleaned)
+"""
+
+
+def _interface_slice(snapshot_text: str = _MASK_SNAPSHOT) -> Any:
+    return similarity.InterfaceSlice(
+        names=similarity.snapshot_names(snapshot_text),
+        pinned=similarity.pinned_statements(snapshot_text),
+    )
+
+
+def test_statement_key_ignores_quote_style_comments_and_layout() -> None:
+    assert similarity.statement_key("A = 'idle'") == similarity.statement_key('A = "idle"  # state')
+    assert similarity.statement_key("A = (\n  1,\n)") == similarity.statement_key("A = (1,)")
+    assert similarity.statement_key("A = 1") != similarity.statement_key("A = 2")
+
+
+def test_snapshot_pins_statements_but_never_a_signature_body() -> None:
+    pinned = similarity.pinned_statements(_MASK_SNAPSHOT)
+    assert similarity.statement_key("RECORD_SIZE = 28") in pinned
+    assert similarity.statement_key("import struct") in pinned
+    assert not any("def" in text for text in pinned), "signatures are masked by name, not pinned as text"
+
+
+def test_interface_only_rebuild_passes_the_pre_rewrite_scan_with_the_mask() -> None:
+    """The L-1 golden pair, half one: the interface CG-5 forces is not a flag."""
+    corpus = _corpus_from_text()
+    result = similarity.scan_source(
+        _INTERFACE_ONLY, pass_name=similarity.EXACT, corpus=corpus, interface=_interface_slice()
+    )
+    assert result.scannable, "the additions keep the file long enough to compare"
+    assert result.masked > 0, "the mask has to mask something"
+    assert result.hits == 0, "keeping the interface byte-identical is not derivation"
+    assert not result.violated
+
+
+def test_interface_only_rebuild_fails_without_the_mask() -> None:
+    """Non-vacuity of the golden pair, half two: without the mask the same file flags."""
+    corpus = _corpus_from_text()
+    result = similarity.scan_source(_INTERFACE_ONLY, pass_name=similarity.EXACT, corpus=corpus)
+    assert result.violated, "the identical declarations must score above the exact threshold unmasked"
+
+
+def test_mask_cannot_hide_a_pasted_body_even_when_it_reuses_snapshot_names() -> None:
+    """The mask covers declarations; a body built only from snapshot names still counts."""
+    corpus = _corpus_from_text()
+    result = similarity.scan_source(
+        _WITH_PASTED_BODY, pass_name=similarity.EXACT, corpus=corpus, interface=_interface_slice()
+    )
+    assert result.hits > 0, "the pasted body is the flag the mask must not swallow"
+    assert result.violated
+    body_start = next(
+        number for number, line in enumerate(_WITH_PASTED_BODY.splitlines(), 1) if "if len(payload)" in line
+    )
+    assert all(first >= body_start for first, _ in result.lines), "every hit line is inside the pasted body"
+
+
+def test_mask_never_reaches_into_a_function_body() -> None:
+    """A body statement identical to a pinned declaration is still body, not interface."""
+    source = _MASK_SNAPSHOT.replace(
+        "def read_records(payload: bytes) -> dict[str, tuple[int, float]]: ...",
+        "def read_records(payload: bytes) -> dict[str, tuple[int, float]]:\n    RECORD_SIZE = 28\n    return {}",
+    )
+    tokens = similarity.tokenise(source, similarity.EXACT)
+    spans = similarity.interface_spans(source, _interface_slice(), tokens)
+    body_line = next(number for number, line in enumerate(source.splitlines(), 1) if "return {}" in line)
+    masked_lines = {token.line for index, token in enumerate(tokens) if any(a <= index <= b for a, b in spans)}
+    assert body_line not in masked_lines
+
+
+def test_mask_excludes_parameter_defaults() -> None:
+    source = "def f(x: int = 17) -> int: ...\n"
+    tokens = similarity.tokenise(source, similarity.EXACT)
+    spans = similarity.interface_spans(source, _interface_slice(source), tokens)
+    default_index = next(i for i, token in enumerate(tokens) if token.text == "17")
+    assert not any(a <= default_index <= b for a, b in spans), "a default carries logic, not interface"
+
+
+def test_load_interface_mask_maps_paths_by_suffix_and_refuses_empty_dirs(tmp_path: Path) -> None:
+    snapshot = tmp_path / "aioloxone" / "protocol"
+    snapshot.mkdir(parents=True)
+    (snapshot / "framing.pyi").write_text(_MASK_SNAPSHOT, encoding="utf-8")
+    mask = similarity.load_interface_mask(tmp_path)
+    assert mask.interface_for(Path("work/checkout/src/aioloxone/protocol/framing.py")) is not None
+    assert mask.interface_for(Path("tests/provenance/golden/reference_impl.py")) is None
+    with pytest.raises(similarity.ScanError, match="does not exist"):
+        similarity.load_interface_mask(tmp_path / "gone")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(similarity.ScanError, match=r"holds no \.pyi"):
+        similarity.load_interface_mask(empty)
+
+
+def test_main_with_mask_passes_and_without_mask_fails(
+    reference_repository: Path, corpus_cache: Path, tmp_path: Path
+) -> None:
+    """The L-1 acceptance in miniature through the CLI: mask on exits 0, mask off exits 1."""
+    snapshot_dir = tmp_path / "snap"
+    (snapshot_dir / "reference_impl_pkg").mkdir(parents=True)
+    (snapshot_dir / "reference_impl_pkg" / "reference_impl.pyi").write_text(_MASK_SNAPSHOT, encoding="utf-8")
+    target_dir = tmp_path / "lane" / "reference_impl_pkg"
+    target_dir.mkdir(parents=True)
+    target = target_dir / "reference_impl.py"
+    target.write_text(_INTERFACE_ONLY, encoding="utf-8")
+    base = ["--ref", f"golden={reference_repository}@HEAD:reference_impl.py", "--cache-dir", str(corpus_cache)]
+    assert similarity.main([*base, "--mask-interface", str(snapshot_dir), str(target)]) == 0
+    assert similarity.main([*base, str(target)]) == 1, "without the mask the interface itself flags"

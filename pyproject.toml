@@ -73,7 +73,10 @@ exclude = ["/legacy"]
 target-version = "py313"
 line-length = 120
 src = ["src", "tests", "scripts"]
-extend-exclude = ["legacy"] # imported fork history: not our code to format
+extend-exclude = [
+    "legacy",                    # imported fork history: not our code to format
+    "docs/provenance/interface", # stubgen snapshots: byte-compared by interface_snapshot --check
+]
 
 [tool.ruff.lint]
 # The base is HA core's pyproject (as the fork's ruff.toml was), ALL minus a

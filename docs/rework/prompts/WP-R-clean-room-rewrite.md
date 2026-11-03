@@ -450,7 +450,7 @@ that way after its prompt told it to push `main`. Fix in both repositories
 ## 8. Verification (whole WP)
 
 ```
-uv run python scripts/provenance/similarity.py --ref fork=d266d8e --ref upstream=master src tests
+uv run scripts/provenance/run_gate.sh --blocking   # refs: pinned fork commit + the reference's current main + legacy/
 uv run python scripts/provenance/citations.py src tests
 git log --all --oneline -- legacy | wc -l           # 0 after R.4
 git log --all --format=%an | sort -u                 # no PyLoxone contributors after R.4

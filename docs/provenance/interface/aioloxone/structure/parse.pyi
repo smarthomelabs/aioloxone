@@ -1,0 +1,9 @@
+from .model import Structure
+from collections.abc import Mapping
+from typing import Any
+
+__all__ = ['check_and_decode_if_needed', 'clean_up_control', 'parse_structure']
+
+def check_and_decode_if_needed(message: bytes | str) -> str: ...
+def clean_up_control(control: bytes | str) -> str: ...
+def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure: ...

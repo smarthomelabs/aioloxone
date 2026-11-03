@@ -43,12 +43,20 @@ def _run(args: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProces
 
 @pytest.fixture(scope="module")
 def reference_repository(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A repository of one file, so the corpus is small and the run is fast."""
+    """A repository of one file, so the corpus is small and the run is fast.
+
+    The file lives both at the root (for the explicit ``:reference_impl.py``
+    specs) and under ``custom_components/loxone/`` like the real reference
+    project, which the default ``--ref`` layout points at.
+    """
     import os
     import shutil
 
     repo = tmp_path_factory.mktemp("gate-repo")
     shutil.copy(GOLDEN / "reference_impl.py", repo / "reference_impl.py")
+    nested = repo / "custom_components" / "loxone"
+    nested.mkdir(parents=True)
+    shutil.copy(GOLDEN / "reference_impl.py", nested / "reference_impl.py")
     env = {
         **os.environ,
         "GIT_AUTHOR_NAME": "gate",
@@ -113,7 +121,7 @@ def test_environment_switch_selects_blocking(reference_repository: Path, dirty_t
     assert _run(["--report-only"], env).returncode == 0, "the argument still wins over the environment"
 
 
-def test_a_missing_reference_is_skipped_not_fatal(tmp_path: Path, dirty_tree: Path) -> None:
+def test_a_missing_reference_is_a_note_in_report_mode(tmp_path: Path, dirty_tree: Path) -> None:
     env = {
         "PROVENANCE_REFS": f"absent={tmp_path / 'nope'}@HEAD:",
         "PROVENANCE_TARGETS": str(dirty_tree / "src"),
@@ -122,7 +130,186 @@ def test_a_missing_reference_is_skipped_not_fatal(tmp_path: Path, dirty_tree: Pa
     result = _run([], env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "skipping reference" in result.stdout
+    assert "scan similarity: skipped, flagged -" in result.stdout
     assert "citations:" in result.stdout, "the citation lint still runs on its own"
+
+
+def test_a_missing_reference_fails_the_blocking_gate(tmp_path: Path, dirty_tree: Path) -> None:
+    """Finding L-7: a gate that silently scans nothing is not a gate."""
+    env = {
+        "PROVENANCE_REFS": f"absent={tmp_path / 'nope'}@HEAD:",
+        "PROVENANCE_TARGETS": str(dirty_tree / "src"),
+        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+    }
+    result = _run(["--blocking"], env)
+    assert result.returncode == 1, "a blocking run must not pass when its corpus is absent"
+    assert "absent=" in result.stdout, "the failure must name the reference it could not read"
+    assert "PROVENANCE_ALLOW_MISSING_REFS" in result.stdout
+
+
+def test_the_operator_may_allow_missing_refs(reference_repository: Path, tmp_path: Path) -> None:
+    clean = tmp_path / "clean"
+    (clean / "src").mkdir(parents=True)
+    (clean / "src" / "own.py").write_text(
+        (GOLDEN / "independent_impl.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    env = {
+        "PROVENANCE_REFS": f"absent={tmp_path / 'nope'}@HEAD:",
+        "PROVENANCE_TARGETS": str(clean / "src"),
+        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "PROVENANCE_ALLOW_MISSING_REFS": "1",
+    }
+    result = _run(["--blocking"], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "scan similarity: skipped, flagged -" in result.stdout
+
+
+def test_default_references_include_the_current_main_ref(reference_repository: Path, tmp_path: Path) -> None:
+    """Finding L-6: the defaults are the pinned commit, the current main ref when
+    it resolves, and legacy/ while it exists — not just the pinned commit."""
+    clean = tmp_path / "clean"
+    (clean / "src").mkdir(parents=True)
+    (clean / "src" / "own.py").write_text(
+        (GOLDEN / "independent_impl.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    env = {
+        "PROVENANCE_REFS": "",
+        "PROVENANCE_TARGETS": str(clean / "src"),
+        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "AILOXONE_REFERENCE_REPOSITORY": str(reference_repository),
+        "AILOXONE_REFERENCE_COMMIT": "HEAD",
+        "AILOXONE_REFERENCE_CURRENT": "HEAD",
+    }
+    result = _run([], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "reference-current@" in result.stdout, "the current main ref must join the default corpus"
+    assert "history@" in result.stdout, "legacy/ joins the default corpus while it exists"
+
+
+def test_an_unusable_reference_is_an_error_not_a_pass(
+    reference_repository: Path, dirty_tree: Path, tmp_path: Path
+) -> None:
+    """Finding L-7 again: a corpus that yields nothing must never look like success."""
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {
+        "PROVENANCE_REFS": f"empty={reference_repository}@HEAD:empty_dir",
+    }
+    result = _run(["--blocking"], env)
+    assert result.returncode == 1
+    assert "error (exit 2" in result.stdout
+
+
+def test_targets_file_scans_only_the_listed_files(reference_repository: Path, tmp_path: Path) -> None:
+    """Finding L-5: a lane is judged on its own files, not on another lane's."""
+    tree = tmp_path / "lane"
+    (tree / "src").mkdir(parents=True)
+    (tree / "src" / "own.py").write_text((GOLDEN / "independent_impl.py").read_text(encoding="utf-8"), encoding="utf-8")
+    (tree / "src" / "other_lane.py").write_text(
+        (GOLDEN / "renamed_copy.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    targets = tmp_path / "targets"
+    targets.write_text(f"{tree / 'src' / 'own.py'}\n", encoding="utf-8")
+    env = _env(reference_repository, tree, tmp_path / "cache") | {"PROVENANCE_TARGETS": ""}
+    blocking = _run(["--blocking", "--targets-file", str(targets)], env)
+    assert blocking.returncode == 0, blocking.stdout + blocking.stderr
+    assert "FLAG" not in blocking.stdout, "the flagged file outside the list must not be scanned"
+    assert "scan similarity: ran, flagged 0" in blocking.stdout
+
+
+def test_a_prose_target_does_not_stop_similarity_judging_the_python(
+    reference_repository: Path, dirty_tree: Path, tmp_path: Path
+) -> None:
+    """A lane list may hold prose; the similarity passes read Python only.
+
+    ``similarity.py`` keeps an explicitly named file whatever its extension
+    and exits 2 on one it cannot tokenise, so feeding it ``NOTES.md`` used to
+    end the run with ``ran, error (exit 2 …)`` and no verdict on the lane's
+    actual Python. The gate filters the list for the similarity passes; the
+    citation scan still receives the prose.
+    """
+    notes = tmp_path / "NOTES.md"
+    notes.write_text("# Lane notes\n\nNothing in here is code.\n", encoding="utf-8")
+    targets = tmp_path / "targets"
+    targets.write_text(f"{notes}\n{dirty_tree / 'src' / 'copied.py'}\n", encoding="utf-8")
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {"PROVENANCE_TARGETS": ""}
+    result = _run(["--blocking", "--targets-file", str(targets)], env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "error (exit 2" not in result.stdout, "the prose target must not break the similarity scan"
+    assert "scan similarity: ran, flagged 1" in result.stdout, "the Python target must still be judged"
+
+
+def test_a_targets_file_of_only_prose_skips_similarity_with_a_note(
+    reference_repository: Path, dirty_tree: Path, tmp_path: Path
+) -> None:
+    """Nothing Python left to scan is a stated skip, not an error and not a pass-by-silence."""
+    notes = tmp_path / "NOTES.md"
+    notes.write_text("# Lane notes\n", encoding="utf-8")
+    targets = tmp_path / "targets"
+    targets.write_text(f"{notes}\n", encoding="utf-8")
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {"PROVENANCE_TARGETS": ""}
+    result = _run(["--blocking", "--targets-file", str(targets)], env)
+    assert "similarity scan skipped: the target list holds no Python" in result.stdout
+    assert "scan similarity: skipped, flagged -" in result.stdout
+
+
+def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path: Path) -> None:
+    """Finding L-5: rebuilt tests are compared with the deleted tests, too.
+
+    The target is a byte copy of a committed ``tests/`` file, so the
+    ``prerewrite-tests`` corpus must flag it even though the reference-fork
+    corpus sees nothing wrong with it.
+    """
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    blob = subprocess.run(
+        ["git", "show", "HEAD:tests/provenance/golden/independent_impl.py"],  # noqa: S607
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    tree = tmp_path / "lane"
+    (tree / "src").mkdir(parents=True)
+    copied = tree / "src" / "copied_test.py"
+    copied.write_text(blob, encoding="utf-8")
+    targets = tmp_path / "targets"
+    targets.write_text(f"{copied}\n", encoding="utf-8")
+    env = {
+        "PROVENANCE_REFS": "golden=/nonexistent-at-all@HEAD:",
+        "PROVENANCE_TARGETS": "",
+        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "PROVENANCE_ALLOW_MISSING_REFS": "1",
+    }
+    result = _run(["--targets-file", str(targets), "--prerewrite", head], env)
+    assert result.returncode == 0, "report mode stays report mode"
+    assert "scan similarity: skipped, flagged -" in result.stdout
+    assert "scan prerewrite: ran, flagged 1" in result.stdout, "the copied test must trip the prerewrite scan"
+
+
+def test_prerewrite_with_an_unreadable_rev_fails_blocking(reference_repository: Path, tmp_path: Path) -> None:
+    env = {
+        "PROVENANCE_REFS": f"golden={reference_repository}@HEAD:reference_impl.py",
+        "PROVENANCE_TARGETS": "",
+        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+    }
+    targets = tmp_path / "targets"
+    targets.write_text("tests/provenance/test_run_gate.py\n", encoding="utf-8")
+    result = _run(["--blocking", "--targets-file", str(targets), "--prerewrite", "deadbeefdeadbeef"], env)
+    assert result.returncode == 1
+    assert "--prerewrite deadbeefdeadbeef" in result.stdout + result.stderr
+
+
+def test_the_summary_states_every_scan(tmp_path: Path, reference_repository: Path, dirty_tree: Path) -> None:
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache")
+    result = _run(["--prerewrite", "no-such-rev"], env)
+    combined = result.stdout + result.stderr
+    assert "scan similarity: ran, flagged 1" in combined
+    assert "scan prerewrite: skipped, flagged -" in combined
+    assert "scan citations: ran, flagged 0" in combined
 
 
 def test_clean_tree_passes_in_blocking_mode(reference_repository: Path, tmp_path: Path) -> None:

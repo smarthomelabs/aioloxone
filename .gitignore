@@ -31,3 +31,6 @@ coverage.json
 
 # WP-R R.3: interface stubs captured before a lane removes derived code (scratch)
 .r3-stubs/
+
+# WP-R R.3: the lane's own file list for run_gate.sh --targets-file (scratch)
+.r3-targets
