@@ -74,26 +74,75 @@ findings, park on a second failure. Previous log:
 | ~13:40 | repo | F.2's re-run blamed 3 case failures on the shared checkout "momentarily `bare = true`" — **real damage found**: shared `.git/config` carried `core.bare=true` (same hook-env leak class as the F.8 `hooksPath` incident). Reset to `false`, parked checkout verified clean; runners told the rule's fail-open was never the cause | repaired; F.2's second pass re-runs those rows in the healthy environment |
 | ~13:45 | F.2 | re-run reported: 7 commits `bfe1be6..d792a5d` — finding 1 fixed in the patches themselves (`return $?` + `|| exit $?`), 11 new must-deny rows under `CLEAN_ROOM=1`, meta test survives its own success (durable non-vacuity), ignored agent config denied both guards, name-gated index rule (`uv add httpx` allow / `uv add pyloxone-api` deny), replay == `git apply` 12/12, case scripts refuse unknown flags, apply-order claims measured. Disclosed out-of-findings commit: root `conftest.py` (+22) defending scratch git repos from hook-env inheritance. Second-pass review `acf3300` → **MERGE-CANDIDATE**: all 7 findings regression-proofed (81/81 both switch states re-measured; 115/0 clean-room in the repaired checkout; conftest judged legitimate guard hygiene, hazard reproduced both ways); 3 doc-only NITs folded into the merge | **merged** `16013c6` with README corrections (eleven patches, row for 09, 38→47), report rows corrected `ebb1367`, reviews `1862e90`/`cafbfd5`; merge carries main's `.pyc` deletions |
 | ~15:50 | F.12 | reported (base `73d6fca`, 13 commits `7cea66d..abe1e27`): testing.md §8.4 harness names + transport.md §3.7 two-phase `connect()`/`start_updates()` (E-91); §5.7 session reads `fetch_file`/`sys_info`/`https_status`/`token_rights`/firmware check (E-87/E-92); CG-3 redaction names in structure.md SR-7.6; new `controls/irrigation.md` with 10 vectors (E-71); mood ids as opaque text tokens (E-42); animation 6/3 retired → `cover_kind` never yields AWNING (E-70); analog −1 rule scoped, `LOXONE_ERROR_VALUE` retired (E-31). **Contract gate held**: `docs/contract.md` zero diff — all 11 items (CG-F12-1…11) exist only as report §2 proposals with exact text, one pending-ruling marker each; CG-F12-10 (ordering guarantee 1: four tables → value+text, weather [D]-conditional) is the single meaning-change, settled the F.8 S-25 hand-off. 5× `LC-F.12-*` append-only 217/0; `contract.md` untouched; 1812 passed = main (spec-only); gate discipline self-audited. **Surfaced owner bombs**: Q1 no R.3 lane owns `src/aioloxone/transport/`; Q2 Irrigation has no lane; Q3 controls/README §Vectors names 4 files, irrigation.json is the 5th; **merged `MINIMUM_SUPPORTED_FIRMWARE = (7,0,0)` contradicts the [D] floor 10.2** of auth.md §4.9/SR-2.3 | review dispatched (gate discipline, awning-absence + mood-id + irrigation document re-derivations, `current`-key honesty vs merged code, Q1–Q3 truth) |
+| ~16:05 | F.12 | review `f76e106` → main `028b72d`: **MERGE-CANDIDATE** (spec half only; the contract half stays parked as the report's CG-F12 gate list). Zero CRITICAL/PROBLEM: all six load-bearing document claims re-derived independently against both exports (awning absence ×2, mood-id tokens, irrigation self-contradiction, NFC ms-vs-unitless `ts`, `miniserverTime`, `modifications`); 20/20 vector files parse (47/40/10, no dup ids); `current` keys honest against merged modules incl. both report §9 falsifications live-probed; `contract.md` diff empty vs base AND current main; merge sim clean both directions, 150 passed in the simulated state; the `FINDINGS.md` substitution verified honest (file absent in both repos; the integration review file holds all seven E-findings). 1 SUGGESTION + 4 NITs — the three mechanical ones taken in `d55b1e2`, the `push_text`-ownership wording left to the testing lane | **merged** `6bfd5fc`; owner queue confirmed true by the reviewer: Q1/Q2/Q3 + the `(7,0,0)`-vs-10.2 firmware-constant contradiction |
 
-## Current state (log continues below)
+## Final state — the wave is complete
 
-- `main` = `19b58e5`, clean, 1828 passed, all hooks green. Merged tonight:
-  **F.1, F.2, F.3, F.4, F.5, F.6, F.7, F.8, F.9, F.10, F.11** (11 of 12),
-  each with its review passes on main. F.5 merged on the round-1-verified
-  fixes with its second pass confirming afterwards (deviation recorded in the
-  F.5 rows); F.8's and F.2's second passes preceded their merges.
-- In flight: **F.12** review (first package to run after its dependencies —
-  transport/testing/structure read as merged). On MERGE-CANDIDATE the merge
-  covers the **spec half only** — the contract half stays in the report as
-  the CG-F12 gate list until the owner rules.
-- Owner patches waiting on disk, none applied: **05–08** (F.2 — apply in
-  numbered order, both repositories), **09** (F.3 — apply now, it un-poisons
-  every `uv run`), **10** (F.4), **11–14 + 12b** (F.5 — 12b before the
-  history-scanning CI job's first green run). README counts sixteen patch
-  files; `02b` ruled **applied** since `44b9a80` — the R.4 step is to revert
-  it, not to apply it.
-- Owner decisions piling up for the morning: the F.7 `getkey2`-plain
-  divergence; F.12's Q1/Q2/Q3 lane gaps and the 7.0-vs-10.2 firmware-constant
-  contradiction; `test_run_gate.py` hooks fix (F.8's owner question — now
-  landed via `3706fa8` + `git_env.py`); LC-A.10-4 retag (A.10/B.11);
-  intercom `.cn` stream template (controls lane).
+`main` = `d55b1e2` (final verification run there): **1828 passed**,
+all `prek run --all-files` hooks green. All twelve WP-F packages merged,
+each with its review pass(es) on `main`. Nothing pushed — `main` is 196
+commits ahead of `origin/main`; the owner pushes (hard rule 10).
+
+| merged | hash | time | merged | hash | time |
+|---|---|---|---|---|---|
+| F.1 | `f0aa599` | 10:43 | F.7 | `49ba471` | 12:14 |
+| F.6 | `771be87` | 10:53 | F.3 | `7200c43` | 12:21 |
+| F.9 | `1d9796d` | 11:13 | F.11 | `199e468` | 13:32 |
+| F.10 | `c0f723b` | 11:29 | F.2 | `16013c6` | 14:02 |
+| F.4 | `59ac494` | 11:40 | F.8 | `58284fb` | 14:15 |
+| F.5 | `17b2097` | 15:30 | F.12 | `6bfd5fc` | 15:58 |
+
+F.12 merged **spec half only**: `docs/contract.md` is untouched; the eleven
+contract items live as gate list CG-F12-1…11 in `WP-F.12.md` §2 with exact
+proposed text, ready for the owner's ruling.
+
+### Owner patches waiting on disk (sixteen files, none applied here)
+
+Apply order: **09 first** (+ `uv sync` — until then every `uv run`
+re-locks the protected `uv.lock` in every worktree); **05→06→07→08** in
+numbered order in both repositories (per `docs/provenance/owner-patches/
+README.md`, then `prek install --hook-type commit-msg` and the three case
+scripts); **10** recommended (+ `sync-agent-files.py`); **11–14 + 12b** —
+`12b` must land before the history-scanning secrets job's first green run
+(the local scan is honestly unclean until then: 14/15/17 findings by ref
+set, 0/0 after). `02b` is ruled **applied** since `44b9a80` — the R.4 step
+reverts it, nobody applies it. One-time CI action for patch 11: publish the
+fork holding `d266d8e` or name a public `AILOXONE_REFERENCE_COMMIT`.
+
+### Owner decisions raised tonight (none taken — agents do not decide)
+
+- **Contract gate:** CG-F12-1…11 (WP-F.12 report §2). CG-F12-10 is the one
+  meaning-change (ordering guarantee 1: value+text tables waited for,
+  daytimer/weather never — settles F.8's S-25); CG-F12-11 conditional on
+  LC-F.12-4's answer. CG-9/CG-PK-1 public-key trust and the S-11 NUL
+  terminator stay open from earlier waves.
+- **R.3 lane gaps (F.12):** Q1 no lane owns `src/aioloxone/transport/`;
+  Q2 Irrigation has no lane; Q3 `controls/README.md` §Vectors misses the
+  fifth file. Plus the standing firmware-floor decision: merged constant
+  `(7,0,0)` vs the [D] 10.2 floor — pick before the `structure` lane runs.
+- **F.7:** keep the plain-`getkey2` policy or ride `fenc`; follow-ups N-1
+  (`getkey` [X] precision), N-3 (owner-question list), N-4 (vector source).
+- **F.8:** S-26 structure-download-over-websocket defaults as specified
+  until ruled; the `run_gate.sh` direct-call hardening rides with R.3.
+- **LIVE-CHECKS hygiene (flagged, not touched):** LC-A.9-7 missing its
+  `**Result:**` line; LC-A.11-1 "≥112" vs the climate decode; LC-A.5-1
+  5 s vs 10 s; LC-A.10-4 `ts`-seconds retag [I] (A.10/B.11); intercom
+  `.cn` stream-URL template (controls lane).
+- **Testing lane:** `testing.md` §8.4 `push_text` ownership clause wording
+  (REVIEW-F.12 nit 4, the only nit not taken).
+
+### Environment left as-is
+
+Shared checkout untouched on `wp/A.2-day-wip` (b3796a2); worktrees live in
+`.wt/<ID>` (excluded via `.git/info/exclude`) — lane and review worktrees
+left for inspection. Four stale `$TMPDIR` replay worktrees from the F.2
+round-1 review and the probe worktree were removed from the shared registry
+during the 15:30–16:00 lull. Stray pre-existing worktree
+`/Users/alexandergeeraerts/github/wt/aioloxone-main` (clean, detached at
+`cdcfdce`) — leave or `git worktree remove`, owner's call. Shared
+`.git/config` repaired twice tonight
+(`core.bare=true` hook-env leaks, both reset; `core.hooksPath` leak removed
+12:45, owner hook active). `uv.lock` locally dirty after verification runs
+by the known patch-09-window trap — never committed. No real Miniserver or
+Home Assistant contact, no pushes, no guard workarounds; all
+`docs/rework/reports/REVIEW-*.md` and `WP-*.md` are on `main`.
