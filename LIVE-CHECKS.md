@@ -2170,6 +2170,90 @@ after a password change, duplicate-entry abort) and will live in
   file to anyone) is a privacy fact the owner must know.
 - **Result:** open
 
+### LC-F.12-4. Does a Loxone Config deploy push anything on a live socket? — owner, read-only (any project, Config needed)
+
+- **Helper:** `structure_change_push_seen` — the one flag in the
+  live-watch decision of `docs/spec/transport.md` §7.7 (which signal is
+  allowed to trigger the cache-gated re-check while the session is up).
+- **Tests that depend on it:** none in `docs/spec/vectors/` — this is a
+  device behaviour, not a rule with an expected value; what depends on it
+  is §7.7's rule that a Config deploy is noticed at the next pass, and
+  the integration's dynamic add/remove package (`stale-devices`).
+- **The doubt:** [I] — the *Structure File* publishes `modifications`
+  for "structural changes made via API (not via Loxone Config)" [D v17
+  p. 11], which reads as: an app/API change pushes a text event on that
+  uuid and a Config deploy pushes nothing. If so, a consumer that only
+  listens sees a deployed program at the next reconnect pass, not within
+  seconds, and the only way to bound that delay is an opt-in marker poll
+  (contract question CG-F12-11). Whether a Config deploy is genuinely
+  silent on an open, authenticated socket — on `modifications`, on
+  another state, or in a close/reopen — has never been observed here.
+- **Observe first (read-only):** one ordinary authenticated session with
+  the read-only watch open on the `modifications` uuid (its uuid comes
+  from `globalStates`, no credential leaves the log line): note what the
+  socket carries in the minute after a "save to Miniserver" that changes
+  nothing, so a baseline exists for "no event".
+- **Test (owner runs it, write on the *device configuration*, never on
+  an actuator):** with the same session open, add one virtual input in
+  Loxone Config, save to the Miniserver, and record only the *shape* of
+  what arrives (no event / a text push on the `modifications` uuid / a
+  value change on some other uuid / a socket close and reopen) and the
+  seconds until `jdev/sps/LoxAPPversion3` answers a different token.
+- **Pass:** something arrives within a few seconds and identifies the
+  change → set **Result:** with the observed signal, mark §7.7's live
+  rule observed for that generation, and CG-F12-11 stays unneeded.
+- **Fail:** the socket is silent and the new marker only appears at the
+  next pass → settle negative here; §7.7 keeps the next-pass wording, and
+  the owner decides CG-F12-11 (an opt-in `structure_check_interval`,
+  default off) if the integration needs a bounded delay.
+- **Why it matters:** the integration's promise "a new control appears
+  without a reload" is only true within the delay this check measures,
+  and a silent socket plus a library that invents a poll would break the
+  project's no-polling rule for a guess.
+- **Result:** open
+
+### LC-F.12-5. Do device file routes answer an authenticated HTTP GET with the token form? — owner, read-only (one Gen 2, one Gen 1 wanted)
+
+- **Helper:** `file_fetch_url` — the one place `docs/spec/transport.md`
+  §5.7 builds an authenticated URL for `fetch_file`, so the auth form is
+  a local flip and the token never reaches a log line.
+- **Tests that depend on it:** no vector (a route's reachability is not
+  a computable rule); the kit's route table grows the answered route when
+  this settles, and the integration's camera/image package consumes the
+  result shape.
+- **The doubt:** [I] — the documented HTTP token form is
+  `?autht={hash}&user={user}` with the plaintext token accepted since
+  11.2 [D, research 04 §2.5; `docs/spec/transport.md` §3.4], and every
+  route this repository has authenticated is a `/jdev/…` or `/data/…`
+  one. Bell pictures (`camimage/{uuid}/{timestamp}`) and an intercom
+  still are neither: whether they accept that auth, demand the web
+  interface's session, or answer anonymously on the LAN is unobserved —
+  and an answer that "only a cookie works" would put a browser session
+  in a library that must not own one.
+- **Observe first (read-only):** with debug logging on (redacted), fetch
+  one still image through the client once this ships and record only the
+  numeric status and the `Content-Type`; never the URL, never the image.
+- **Test (owner runs it, read-only):** against a device with an intercom,
+  `GET` one `camimage/…` path (a) with the token query form and (b) with
+  no auth, from the LAN address and from the `{ip-with-dashes}…` TLS
+  hostname form; record status codes and content types only. RFC 5737
+  documentation addresses in anything written down; no serial, no
+  project name.
+- **Pass:** the token form answers `200` with an image content type on at
+  least one generation → set **Result:**, `file_fetch_url` keeps that
+  form, and §5.7's `[I]` becomes observed for those generations.
+- **Fail:** `401`/`403`/`404` with the token form where the browser
+  succeeds → record which auth the route wants; if it is a web-interface
+  session, `fetch_file` refuses that route with the unsupported error and
+  the consumer fetches the still itself on its own session (owner
+  decision, recorded here — the library never owns a cookie jar).
+- **Why it matters:** the doorbell "last visitor" image is the
+  most-requested missing feature of the integration; a fetch operation
+  that only looks right in a spec is a camera that never shows a
+  picture, and one that quietly starts a browser session breaks the
+  injected-session rule of `AGENTS.md`.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above
