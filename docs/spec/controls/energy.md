@@ -58,7 +58,7 @@ loop finds nothing on EnergyManager, EnergyManager2, PowerUnit or Wallbox
 seconds; 0 = no trigger) [D §EM 2471-2475]. Its `loads` state is a JSON
 text event `[{id, isActive, isPreparing, activeUntil,
 isWaitingforActivation, isPermanentOn}]` with **`activeUntil` in seconds
-since 2009, 0 meaning "active without end"** [D §EM 2481-2496].
+since 2009, 0 meaning "active without end"** [D §EM 2481-2496; `ctl-en-012`].
 
 `EnergyManager2` details: `MinSocLocked`, `MaxSpwrLocked`, `HasSsoc`,
 `HasSpwr` (booleans telling when a parameter must not be offered for
@@ -89,7 +89,7 @@ end of backup supply, 0 = unknown / not applicable** [D §PowerUnit
 Bit-base rule: the document says "Bit n" everywhere without stating the
 base; the library reads "Bit n" as `1 << n` in `device_info_flags`,
 `fuse_outputs` and the LoadManager masks (below) — one decode site per
-mask, the flip point if hardware says otherwise [I — **LC-A.12-2**].
+mask, the flip point if hardware says otherwise [I — **LC-A.12-2**; `ctl-en-010` pins one reading under this tag]
 
 ## Wallbox2 / WallboxManager
 
@@ -127,7 +127,7 @@ post-1.0 [S].
 Wallbox/Group with **sign conventions** — Grid: `actual` < 0 exporting
 (total accumulated on `totalNeg`), > 0 consuming (`total`); Storage: < 0
 charging, > 0 discharging; Production: > 0 producing; Load: > 0
-consuming [D §EFM 2640-2668]; `title`, `icon`, optional
+consuming [D §EFM 2640-2668; `ctl-en-011`]; `title`, `icon`, optional
 `actualEfmState` (root-level nodes only — children must not be read
 through the parent's state), `ctrlUuid` (missing ⇒ the node's statistics
 come from elsewhere), child `nodes`, `rest`/`restName`/`restIcon` [D
@@ -153,13 +153,28 @@ writes — post-1.0 [S].
 
 ## PVProductionForecast
 
-States: `period` (h), `periodValue` (predicted kWh over the period),
-`today`, `tomorrow`, `dayAfter` (predicted kWh per day), an enabled flag,
-prediction and current-hour timestamps (**seconds since 2009**),
-`errorInfo` bitmask [D §PV 4796-4823]. `getForecasts` replies a JSON
-array of 24 hourly entries per day `{t, v}` — **`t` Unix, `v` kWh** [D
-§PV 4824-4828]; the forecast view groups them into the today / tomorrow /
-day-after day maps [S shape].
+State names follow the *Structure File* exactly. The names
+`periodValue` and `dayAfter` appear in **no** structure-file version (v16
+carries no PVProductionForecast section at all) and must not return [D
+absence: v17 §PVProductionForecast 4778-4850, v16 §table of contents].
+
+| Role | Wire key | Decoding | Source |
+|---|---|---|---|
+| period length | `inputperiod` | the configured period, **hours** | [D §PV 4801-4802] |
+| period production | `period` | predicted production over that period, **kWh** — `period` is the kWh state, not the hours state | [D §PV 4803-4804] |
+| day predictions | `today`, `tomorrow`, `after` | predicted kWh for today, tomorrow, and **the day after tomorrow** — the key is `after` | [D §PV 4805-4810] |
+| ready | `ready` | false when the block is locked by the off input or in error (fetching, weather subscription expired); a real `false` is a fact, §5.1 | [D §PV 4811-4813] |
+| stamps | `timestamp`, `cycleFrom`, `cycleUntil` | **seconds since 2009**: the predictions' moment; start and end of the current prediction hour | [D §PV 4814-4819 + README §Timestamp bases] |
+| errors | `errorInfo` | kept as the raw bitmask — the document sketches it as "xy where x = WeatherServiceError and y = InternetError" but states no bit weights, so no per-flag decode is modelled [D §PV 4820-4822 + S] |
+| details | `periodByLogic`, `hasPeriodAutomation`, `hasTodayAutomation`, `hasTomorrowAutomation`, `hasReadyAutomation`, `maxPower` (kWp) | flags and the theoretical maximum; pass-through | [D §PV 4783-4799] |
+
+`getForecasts` (a read command) answers a JSON **object**, not a bare
+array — `{"today": [{"t": …, "v": …}, …], "tomorrow": […], "after":
+[…]}` with 24 hourly entries per day, **`t` Unix seconds, `v` kWh** [D
+§PV 4823-4850, the document's own reply example]. A reply that is not
+that shape decodes to *no forecast* — no information, never a partial
+guess; unknown day keys are ignored, a known day key with a non-list
+value degrades to that day's empty list [S; `ctl-en-009`].
 
 ## LoadManager
 
@@ -185,7 +200,9 @@ Load"; status of a load is meaningful only when its `hasStatus` is true
   test [D §PowerUnit 6282-6284]; price sentinel −1337 → no price, not
   negative income [D]; `maxPowerExceeded` 0 is a streamed fact; period
   totals absent on old meters → registers missing, not zero [D optional
-  brackets].
+  brackets]; PV `ready` false is a stated fact (locked or in error) while
+  a missing state is unknown, and PV `period`/`today` 0 kWh are real
+  predictions on a windless grey day [D §PV 4803-4813].
 * **§5.3 pins:** state→role/format/unit maps, the sign conventions, the
   view set, the −1337 sentinel, and the register-empty regressions for
   the non-Meter blocks are capability tables — single source + doc test;
