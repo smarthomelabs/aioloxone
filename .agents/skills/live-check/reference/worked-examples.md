@@ -1,4 +1,4 @@
-# Worked examples (from the old fork, written generically)
+# Worked examples (settled live checks, written generically)
 
 ## 1. Alarm arm-home / arm-away was inverted — RESOLVED
 

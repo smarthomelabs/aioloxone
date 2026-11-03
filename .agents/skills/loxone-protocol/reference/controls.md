@@ -14,14 +14,16 @@ a design choice, not a protocol fact. P1 = in most installs, P2 = common, P3 = n
 | **Jalousie:** Loxone `position` 1.0 = closed → HA position 0 | [O] | position inversion helper |
 | **Ventilation:** `setMode/{id}` does nothing; `details.modes` (exhaust/supply/heat exchanger) are not user presets; `activeMode` is an override enum (0 automatic, 6 manual), not the airflow mode; speed is settable only as a self-reverting timed override `setTimer/{s}/{speed}/{mode}/{profile}`; real presets are `timerProfiles` | **[O] 2026-09-13, negative result**; `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}` and `setTimer/0` are [D] v17 | redesign, do not port the old fan |
 | **Case:** routes and command words are case-insensitive (`getPublicKey`/`getpublickey`/`GETPUBLICKEY` byte-identical); user segments are not | [O] 2026-10-18 | keep Structure File spellings |
-| **Temperature unit** from whole unit tokens in the format or `msInfo.tempUnit`, not `"F" in fmt` | [D] + old-fork decision | unit helper |
+| **Temperature unit** from whole unit tokens in the format or `msInfo.tempUnit`, not `"F" in fmt` | [D] whole-token rule; the substring test mis-reads labels and is rejected [X] — `docs/spec/structure.md` §5.3, `docs/spec/controls/climate.md` | unit helper |
 | **LCV2:** moods 0 and 778 are "off"; manual mode follows circuits, master as fallback; plain turn-on prefers mood 777 | derived from a real structure file; behaviour [I], open check | LCV2 helpers |
 | **NFC:** `codeDate`/`historyDate` are Unix ms; `lastcode`/`lasttag`/`events` are credentials and are never exposed | [D] + [O] shapes | redaction rule set |
 | **Locks:** `jLocked` JSON → refuse commands while locked | [D], never observed locked [I] | `parse_control_lock` |
 
-## Fiction both ways (old fork, do not port)
+## Fiction both ways (do not re-derive)
 
-The old fork read states real Miniservers never send and sent commands they do not know:
+These were shipped reading states real Miniservers never send and sending commands they
+do not know; each row cites why the fiction is settled. Do not re-derive them from any
+other integration:
 
 - **AudioZoneV2:** read `active/mute/source/sourceList/favouriteList/metadata` and sent
   `on/off/mute/source/` — none exist [D][R]. Documented: states `serverState`, `clientState`,
@@ -79,12 +81,14 @@ Types Config can create but never seen in a `LoxAPP3.json` [R]: `AudioGroup`,
 `WallDisplayController`, `TouchDisplayController`, `FanController`, `Valve`, `Heatmixer2`.
 Log unknown types once at DEBUG and expose nothing.
 
-## Known command-shape decisions from the old fork
+## Command shapes with open questions
 
 - IRCv2 `override/{temp*2560+112}/{temp}`: the first segment is a packed custom-temperature
   modeId (low byte flags 0x10/0x20/0x40, next 16 bits temperature × 10) [D]; the second is
-  documented as `{until}` (s since 2009), not a temperature, so the old argument order is
-  suspect [I].
+  documented as `{until}` (s since 2009), not a temperature, so any shape that puts a
+  temperature in the `{until}` slot is suspect [I] — live check `LC-A.11-1` in
+  `LIVE-CHECKS.md`, spec `docs/spec/controls/climate.md` §IRCv2.
 - Window `stop` is sent unconditionally; Gate `stop` on a moving gate is unverified [I].
 - TextInput: only `/ ? # %` are percent-encoded; other signs in values are an open check [I].
-- UpDownDigital: old code sent `UpOn`; `PulseUp` is the documented pulse [D].
+- UpDownDigital: field reports send `UpOn`; `PulseUp` is the documented pulse [D]
+  (verification-debt row 7).

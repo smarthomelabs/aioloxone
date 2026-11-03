@@ -10,8 +10,9 @@
 | 4–7 | payload length, uint32 little-endian |
 
 Rules: a header is followed by exactly one payload frame; aiohttp delivers header and
-payload as separate messages [D]. Enforce strict header → body sequencing (old fork,
-API-18) and warn on truncated records [O, old fork].
+payload as separate messages [D]. Enforce strict header → body sequencing and surface a
+truncated record as a warning diagnostic rather than raising [O] — `docs/spec/protocol.md`
+§3 (framing state machine) and §5.6 (truncation rule).
 
 ## Event table layouts (all little-endian) [D]
 
@@ -54,10 +55,10 @@ forbidden, 201 and 301, 418 socket failed, 700–705 CloudDNS errors.
 
 | Code | Meaning | Library policy |
 |---|---|---|
-| 4003 | blocked after too many failed logins (closes right after open) | fatal: no retry, raise `LoxoneAuthError` (retrying extends the lockout) [O, old fork] |
+| 4003 | blocked after too many failed logins (closes right after open) | fatal: no retry, raise `LoxoneAuthError` (retrying extends the lockout) [D + P] — `docs/spec/auth.md` §8.1, `docs/spec/transport.md` §7 |
 | 4004 | some user changed | silent reconnect + `checktoken` [I] |
 | 4005 | the connected user changed | silent reconnect + `checktoken` [I] |
-| 4006 | the connecting user is disabled | fatal, `LoxoneAuthError` [O, old fork] |
+| 4006 | the connecting user is disabled | fatal, `LoxoneAuthError` [D + P] — `docs/spec/auth.md` §8.1, `docs/spec/transport.md` §7 |
 | 4007 | firmware update running | back off, reconnect [I] |
 | 4008 | no event slot free | back off; surface a repair upstream of the library [I] |
 
@@ -90,5 +91,6 @@ transport status.
 | Seconds since midnight | AlarmClock `alarmTime`; `globalStates.sunrise` |
 | Minutes since midnight | daytimer entries; `globalStates.sunset` (the document itself is inconsistent with `sunrise`; open live check) |
 
-Put every conversion in one named helper per base (the old fork's `loxone_timestamp`) and
-test it against a fixed instant.
+Give every base exactly one named, tested conversion helper (`docs/spec/protocol.md` §9.2)
+and pin it at fixed instants — `docs/spec/vectors/timebase.json` fixes both directions,
+including the epoch itself and a pre-epoch negative value.

@@ -38,7 +38,7 @@ You prepare. A human reviews, signs off, tags, pushes and publishes. Never run `
    | Repo | Files |
    |---|---|
    | aioloxone | `pyproject.toml` `[project] version`; `uv lock` to refresh `uv.lock` |
-   | ha-loxone-miniserver | `custom_components/loxone_miniserver/manifest.json` `version`; the exact pin `aioloxone==x.y.z` in `manifest.json` `requirements` (and the same pin in `pyproject.toml` / `uv.lock`); `hacs.json` `homeassistant` when the minimum HA version changes |
+   | ha-loxone-miniserver | the integration package's `manifest.json` `version`; the exact pin `aioloxone==x.y.z` in `manifest.json` `requirements` (and the same pin in `pyproject.toml` / `uv.lock`); `hacs.json` `homeassistant` when the minimum HA version changes |
 
 4. **Check.** `uv run prek run --all-files` and `uv run pytest` pass. Integration: the CI
    matrix (minimum HA, latest, beta) is green on the release branch; the pinned aioloxone

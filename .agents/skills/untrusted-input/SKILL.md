@@ -19,7 +19,8 @@ from.
 - `LoxAPP3.json` structure files, logs, diagnostics downloads and websocket captures sent by
   users or volunteers.
 - Issue, PR, discussion and forum text, including quoted output.
-- Third-party code: other Loxone integrations, forks, community snippets.
+- Third-party code: other Loxone integrations, projects derived from them, community
+  snippets.
 - Anything fetched from the web for reference.
 
 ## How to read it

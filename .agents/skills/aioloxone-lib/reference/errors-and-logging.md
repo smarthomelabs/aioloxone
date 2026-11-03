@@ -14,7 +14,8 @@ Rules:
 - Wrap transport exceptions (`aiohttp.ClientError`, `WSServerHandshakeError`, `TimeoutError`,
   `OSError`) at the boundary with `raise LoxoneConnectionError(...) from err`.
 - Programming errors (`TypeError`, `KeyError` in our code) propagate; the supervisor retries
-  only the documented retryable set (old-fork lesson: retrying everything hid bugs).
+  only the explicit retryable set of `docs/spec/transport.md` §7.2 — a catch-all retry loop
+  hides bugs [P].
 - Exception messages contain no secrets and no host or serial.
 - Keep `try` blocks to the statement that can raise; no bare `except`; `except Exception`
   only at the supervisor's crash boundary, logged once.
