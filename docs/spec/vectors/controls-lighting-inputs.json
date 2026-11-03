@@ -1,11 +1,11 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Lighting and inputs (WP-R R.2c). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README \u00a7Numbers, LC-R.2c-2). Cases whose expect differs from the merged library carry \"current\" \u2014 prose only, never an expectation (README \u00a7Vectors) \u2014 and are listed in docs/rework/reports/WP-R.2c.md. The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\".",
+  "note": "Lighting and inputs (WP-R R.2c, corrected by WP-F.10). Expected values follow docs/spec/controls/README.md; wire strings byte-exact. Shortest-form numbers apply: an integral decimal is sent without a trailing .0 (README §Numbers, LC-R.2c-2). Builders emit the final escaped segment (README §Command construction) and the documented unspaced hsv(...)/temp(...) separator (LC-R.2c-2 flip point). Cases whose expect differs from the merged library carry \"current\" — prose only, never an expectation (README §Vectors). The turn-on cases' last-known-colour input is given as \"last_color\"; no given key is ever named \"current\". Numeric expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md).",
   "cases": [
     {
       "id": "ctl-lt-001",
-      "source": "[D \u00a7ColorPickerV2 2203-2206] hsv state grammar",
+      "source": "[D §ColorPickerV2 2203-2206] hsv state grammar",
       "given": {
         "type": "ColorPickerV2",
         "state": "color",
@@ -20,7 +20,7 @@
     },
     {
       "id": "ctl-lt-002",
-      "source": "[D \u00a7ColorPickerV2 2203-2206] temp state grammar",
+      "source": "[D §ColorPickerV2 2203-2206] temp state grammar",
       "given": {
         "type": "ColorPickerV2",
         "state": "color",
@@ -44,7 +44,7 @@
     },
     {
       "id": "ctl-lt-004",
-      "source": "[D \u00a7LCV2 4140-4160 + S README rule 4] active moods \"0\" are the off mood, not on",
+      "source": "[D §LCV2 4140-4160 + S README rule 4] active moods \"0\" are the off mood, not on",
       "given": {
         "type": "LightControllerV2",
         "active_moods": [
@@ -62,7 +62,7 @@
     },
     {
       "id": "ctl-lt-005",
-      "source": "[D \u00a7LCV2] a non-zero active mood means on",
+      "source": "[D §LCV2] a non-zero active mood means on",
       "given": {
         "type": "LightControllerV2",
         "active_moods": [
@@ -79,7 +79,7 @@
     },
     {
       "id": "ctl-lt-006",
-      "source": "[S N7] no mood but master 0.0 and one circuit level 0.0: on by state, brightness 0 \u2014 0 is a value, not absence",
+      "source": "[S N7 + README §On-state order] no mood information (empty array), circuits [0.0] all zero and master 0.0: the circuits decide — explicit 0.0 is a value meaning off, not absence",
       "given": {
         "type": "LightControllerV2",
         "active_moods": [],
@@ -94,7 +94,7 @@
     },
     {
       "id": "ctl-lt-007",
-      "source": "[S README rule 1] every input missing is no information, not off",
+      "source": "[S README rule 1 + §On-state order] empty activeMoods is *no mood information*, and with every circuit and master missing the decision order reaches 'unknown'",
       "given": {
         "type": "LightControllerV2",
         "active_moods": [],
@@ -109,10 +109,10 @@
     },
     {
       "id": "ctl-lt-008",
-      "source": "[D \u00a7LCV2 4080-4086] a DimmValue circuit level decodes its numeric string as a number",
+      "source": "[D §LCV2 Subcontrols 4229-4245 + README rule 4] a Dimmer circuit level decodes its numeric string as a number",
       "given": {
         "type": "LightControllerV2",
-        "circuit_type": "DimmValue",
+        "circuit_type": "Dimmer",
         "level_text": "37.5"
       },
       "expect": {
@@ -121,7 +121,7 @@
     },
     {
       "id": "ctl-lt-009",
-      "source": "[S N7 + O live-verified 2026-09-10] explicit 0 % brightness stays 0 = off on the rescaled wire value",
+      "source": "[S N7 + O LC-F.10-3 settled] explicit 0 % brightness stays 0 = off on the rescaled wire value (0 is never rescaled into the min dead-band)",
       "given": {
         "op": "percent_to_position",
         "percent": 0,
@@ -134,7 +134,7 @@
     },
     {
       "id": "ctl-lt-010",
-      "source": "[O live-verified 2026-09-10, PC-18] a non-zero request never rounds to 0 = off",
+      "source": "[O LC-F.10-3 settled] a non-zero request never rounds to 0 = off: 1 % of a 0-100 circuit is 1.0",
       "given": {
         "op": "percent_to_position",
         "percent": 1,
@@ -147,7 +147,7 @@
     },
     {
       "id": "ctl-lt-011",
-      "source": "[O live-verified 2026-09-10] the rescale spans the dimmer's min/max",
+      "source": "[O LC-F.10-3 settled] the rescale spans the dimmer's min/max: 50 % of min 10/max 90 is 50.0",
       "given": {
         "op": "percent_to_position",
         "percent": 50,
@@ -160,7 +160,7 @@
     },
     {
       "id": "ctl-lt-012",
-      "source": "[O live-verified 2026-09-10] position back to percent; at/below the min reads 0",
+      "source": "[O LC-F.10-3 settled] position back to percent: 75 on a 50-100 circuit is 50 % (the 2026-09-10 anchor: full consumer scale mapped to the mid position)",
       "given": {
         "op": "position_to_percent",
         "position": 75,
@@ -173,7 +173,7 @@
     },
     {
       "id": "ctl-lt-013",
-      "source": "[D \u00a7ColorPickerV2 2257-2258 + I LC-A.9-2] colour request with no brightness known falls back to 100 %; shortest-form number on the wire",
+      "source": "[D §ColorPickerV2 2261-2262 + I LC-A.9-2] colour request with no brightness known falls back to 100 % — the requested v is replaced by the brightness chain; documented unspaced separator, shortest-form number",
       "given": {
         "op": "plan_turn_on",
         "last_color": null,
@@ -184,9 +184,9 @@
         }
       },
       "expect": {
-        "action": "hsv(10, 20, 100)"
+        "action": "hsv(10,20,100)"
       },
-      "current": "the merged builder formats the fallback as 100.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder formats the fallback as 100.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-lt-014",
@@ -207,25 +207,25 @@
         "request_brightness_pct": 0
       },
       "expect": {
-        "action": "hsv(10, 20, 0)"
+        "action": "hsv(10,20,0)"
       },
-      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) \u2014 regression pin, see report \u00a75.1"
+      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) — regression pin, see report §5.1"
     },
     {
       "id": "ctl-lt-015",
-      "source": "[D \u00a7ColorPickerV2 2259-2260] temperature request keeps its coordinate system",
+      "source": "[D §ColorPickerV2 2259-2260] temperature request keeps its coordinate system",
       "given": {
         "op": "plan_temp_turn_on",
         "request_kelvin": 4000,
         "request_brightness_pct": 65
       },
       "expect": {
-        "action": "temp(65, 4000)"
+        "action": "temp(65,4000)"
       }
     },
     {
       "id": "ctl-lt-016",
-      "source": "[D \u00a7ColorPickerV2 2253-2255 + I LC-A.9-2] brightness-only call emits setBrightness, 100 % when nothing was ever reported",
+      "source": "[D §ColorPickerV2 2253-2255 + I LC-A.9-2] brightness-only call emits setBrightness, 100 % when nothing was ever reported",
       "given": {
         "op": "plan_turn_on",
         "last_color": null,
@@ -237,7 +237,7 @@
     },
     {
       "id": "ctl-lt-017",
-      "source": "[S N7] setBrightness with an explicit 0 % sends 0 % \u2014 the off command \u2014 and does not drop the write",
+      "source": "[S N7] setBrightness with an explicit 0 % sends 0 % and does not drop the write; whether the block reads it as *off* is field behaviour ([I] LC-A.9-2) and does not change the segment",
       "given": {
         "type": "ColorPickerV2",
         "op": "command_set_brightness",
@@ -249,7 +249,7 @@
     },
     {
       "id": "ctl-lt-018",
-      "source": "[D \u00a7LightsceneRGB 4266-4267] the documented scene argument is the bare number",
+      "source": "[D §LightsceneRGB 4266-4267] the documented scene argument is the bare number",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_scene",
@@ -261,7 +261,7 @@
     },
     {
       "id": "ctl-lt-019",
-      "source": "[D \u00a7LightsceneRGB 4268-4270] learn overwrites the scene with the current colour",
+      "source": "[D §LightsceneRGB 4268-4270] learn overwrites the scene with the current colour",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_scene_learn",
@@ -273,13 +273,213 @@
     },
     {
       "id": "ctl-lt-020",
-      "source": "[D \u00a7LightsceneRGB 4262-4263] off is the all-off word, on is all-on",
+      "source": "[D §LightsceneRGB 4262-4263] off is the all-off word, on is all-on",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_off"
       },
       "expect": {
         "action": "off"
+      }
+    },
+    {
+      "id": "ctl-lt-021",
+      "source": "[S README §On-state order step 3] empty activeMoods is no mood information — the circuit axis decides: one level at 30 means on; [] never asserts 'all moods off'",
+      "given": {
+        "type": "LightControllerV2",
+        "active_moods": [],
+        "master": null,
+        "circuit_levels": [
+          0.0,
+          30.0
+        ]
+      },
+      "expect": {
+        "is_on": true
+      }
+    },
+    {
+      "id": "ctl-lt-022",
+      "source": "[I LC-A.9-1] plain turn-on plays the documented all-on mood 777 when the mood list holds it (0 and 778 are the off ids)",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "plan_turn_on_mood",
+        "mood_ids": [
+          0,
+          2,
+          3,
+          777
+        ]
+      },
+      "expect": {
+        "action": "changeTo/777"
+      }
+    },
+    {
+      "id": "ctl-lt-023",
+      "source": "[I LC-A.9-1] without 777 the first non-off mood of the list plays — in list order, skipping 0 and 778",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "plan_turn_on_mood",
+        "mood_ids": [
+          0,
+          778,
+          2,
+          3
+        ]
+      },
+      "expect": {
+        "action": "changeTo/2"
+      }
+    },
+    {
+      "id": "ctl-lt-024",
+      "source": "[I LC-A.9-1 + D §LCV2 plus/minus] no usable mood in the list falls back to the documented plus ('Changes to the next mood')",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "plan_turn_on_mood",
+        "mood_ids": []
+      },
+      "expect": {
+        "action": "plus"
+      }
+    },
+    {
+      "id": "ctl-lt-025",
+      "source": "[S README §Arguments out of range] mood ids are an enumeration: changeTo of an id outside the block's mood list refuses, it is never sent",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "command_change_mood",
+        "mood_id": 99,
+        "mood_ids": [
+          0,
+          2,
+          3
+        ]
+      },
+      "error": "argument_out_of_range"
+    },
+    {
+      "id": "ctl-lt-026",
+      "source": "[O LC-F.10-3 + S] position at or below the block's minimum reads 0 % — off, not a rescaled fraction",
+      "given": {
+        "op": "position_to_percent",
+        "position": 40,
+        "min": 50,
+        "max": 100
+      },
+      "expect": {
+        "percent": 0.0
+      }
+    },
+    {
+      "id": "ctl-lt-027",
+      "source": "[D §ColorPickerV2 2259-2260 clamp + I LC-A.9-2] a 2200-3000 K block never receives 4000: the requested kelvin clamps into the picker's own range",
+      "given": {
+        "op": "plan_temp_turn_on",
+        "request_kelvin": 4000,
+        "request_brightness_pct": 100,
+        "tw_min": 2200,
+        "tw_max": 3000
+      },
+      "expect": {
+        "action": "temp(100,3000)"
+      }
+    },
+    {
+      "id": "ctl-lt-028",
+      "source": "[I LC-A.9-2 default + D clamp] no temperature requested or known: the 4000 K constant, inside the default 2700-6500 range so it is sent unclamped",
+      "given": {
+        "op": "plan_temp_turn_on",
+        "request_kelvin": null,
+        "request_brightness_pct": 80,
+        "tw_min": 2700,
+        "tw_max": 6500
+      },
+      "expect": {
+        "action": "temp(80,4000)"
+      }
+    },
+    {
+      "id": "ctl-lt-029",
+      "source": "[I LC-A.9-2 fallback order] kelvin range keys: TWMin/TWMax first, then the v16 minKelvin/maxKelvin pair, then the documented 2700/6500 defaults (D v17 §ColorPickerV2 2185-2193; which key a firmware writes is the open half)",
+      "given": {
+        "op": "color_temp_range",
+        "details": [
+          {
+            "minKelvin": 2200,
+            "maxKelvin": 3000
+          },
+          {
+            "TWMin": 2700,
+            "TWMax": 5000,
+            "minKelvin": 2200,
+            "maxKelvin": 3000
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "ranges": [
+          [
+            2200,
+            3000
+          ],
+          [
+            2700,
+            5000
+          ],
+          [
+            2700,
+            6500
+          ]
+        ]
+      }
+    },
+    {
+      "id": "ctl-lt-030",
+      "source": "[D §LCV2 presence 4149-4153] presence is allowed iff bit0 (DisP input) AND bit1 (App setting) are set; bit2 (used on the control) does not grant permission; a missing mask is not allowed",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "presence_allowed",
+        "presence": [
+          0,
+          1,
+          2,
+          3,
+          7,
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          false,
+          false,
+          false,
+          true,
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "id": "ctl-lt-031",
+      "source": "[D §ColorPickerV2 2227-2229] sequenceColorIdx: -1 means the sequence is inactive (no index), 0 is a valid first index",
+      "given": {
+        "type": "ColorPickerV2",
+        "state": "sequenceColorIdx",
+        "values": [
+          -1,
+          0,
+          2
+        ]
+      },
+      "expect": {
+        "results": [
+          null,
+          0,
+          2
+        ]
       }
     },
     {
@@ -340,26 +540,28 @@
     },
     {
       "id": "ctl-in-003",
-      "source": "[D \u00a7TimedSwitch states \u2014 only the two delay states are documented] remaining delay > 0 is running; 0 is not; missing is no information",
+      "source": "[D §TimedSwitch 5785-5789 + S] remaining delay > 0 is running; 0 is off; -1 is permanently on (a value, not absence); missing is no information",
       "given": {
         "op": "timed_switch_is_on",
         "values": [
           5000.0,
           0.0,
-          null
+          null,
+          -1.0
         ]
       },
       "expect": {
         "results": [
           true,
           false,
-          null
+          null,
+          true
         ]
       }
     },
     {
       "id": "ctl-in-004",
-      "source": "[O, F-recorded sentinel] the analog error value -1 and a missing value both mean no reading; a real 0.0 passes through",
+      "source": "[D absence §InfoOnlyAnalog 2933-2947 + S] no generic error sentinel exists: -1.0 and 0.0 are readings; only a missing/non-numeric value is no reading (named-state marker question: LC-F.10-4)",
       "given": {
         "op": "analog_value",
         "values": [
@@ -371,7 +573,7 @@
       },
       "expect": {
         "results": [
-          null,
+          -1.0,
           0.0,
           12.5,
           null
@@ -380,7 +582,7 @@
     },
     {
       "id": "ctl-in-005",
-      "source": "[D \u00a7InfoOnlyAnalog] the error sentinel is defined for the analog scale; 0 is a legitimate reading \u2014 never collapse reading and error",
+      "source": "[S] a negative temperature is a fact: decoding -1 to 'no reading' deletes a real frost value — 0 and -1 are values, not absence",
       "given": {
         "op": "analog_value",
         "values": [
@@ -390,8 +592,102 @@
       },
       "expect": {
         "results": [
-          null,
+          -1,
           -0.5
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-006",
+      "source": "[D §Radio 4856-4866] the 'all off' option (id 0) exists only when allOff carries a non-empty label; an empty string means the choice does not exist — no fallback label is invented; ids keep their gaps",
+      "given": {
+        "op": "radio_options",
+        "cases": [
+          {
+            "all_off": "",
+            "outputs": {
+              "1": "a",
+              "2": "b",
+              "5": "c"
+            }
+          },
+          {
+            "all_off": "None",
+            "outputs": {
+              "1": "a",
+              "2": "b",
+              "5": "c"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "ids": [
+          [
+            1,
+            2,
+            5
+          ],
+          [
+            0,
+            1,
+            2,
+            5
+          ]
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-007",
+      "source": "[D §Radio 4868-4876 + S enumeration] select sends the id; 0 cannot be selected and routes to reset; an id absent from details.outputs refuses",
+      "given": {
+        "type": "Radio",
+        "op": "command_select",
+        "outputs": {
+          "1": "a",
+          "2": "b",
+          "5": "c"
+        },
+        "values": [
+          5,
+          0,
+          4
+        ]
+      },
+      "expect": {
+        "actions": [
+          "5",
+          "reset",
+          null
+        ],
+        "errors": [
+          null,
+          null,
+          "argument_out_of_range"
+        ]
+      }
+    },
+    {
+      "id": "ctl-in-008",
+      "source": "[I LC-A.9-5] TextInput escapes exactly % / ? # with % first, everything else raw (spaces, non-ASCII, other punctuation); the output is the final action segment",
+      "given": {
+        "type": "TextInput",
+        "op": "command_set_text",
+        "values": [
+          "a/b",
+          "100% sure",
+          "q?x#y",
+          "SET(Ap;Fav;4)",
+          "Küche 21°C"
+        ]
+      },
+      "expect": {
+        "actions": [
+          "a%2Fb",
+          "100%25 sure",
+          "q%3Fx%23y",
+          "SET(Ap;Fav;4)",
+          "Küche 21°C"
         ]
       }
     }
