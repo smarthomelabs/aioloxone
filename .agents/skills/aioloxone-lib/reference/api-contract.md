@@ -42,8 +42,8 @@ unsub = client.subscribe_structure_changed(callback)  # callback(old, new) after
 ```
 
 - Callbacks may be sync or `async def`; the library checks with
-  `inspect.iscoroutinefunction` and never awaits a sync callback (old-fork bug: a sync
-  callback was awaited and flooded the log).
+  `inspect.iscoroutinefunction` and never awaits a sync callback — awaiting one floods
+  the log ([P], `docs/contract.md` §Callback rule).
 - Callbacks run in the event loop; they must not block. Exceptions in a callback are logged
   (redacted) and do not kill the session.
 - Credential states (NFC `lastcode`, `lasttag`, `events`) and auth replies are never
@@ -66,10 +66,15 @@ unsub = client.subscribe_structure_changed(callback)  # callback(old, new) after
 
 ## aiohttp websocket settings
 
-`session.ws_connect(url, protocols=("remotecontrol",), heartbeat=None, autoping=True,
-compress=0, max_msg_size=<library constant ≥ old fork limit>, ssl=<caller value>,
-timeout=aiohttp.ClientWSTimeout(ws_receive=None, ws_close=…))`. The Loxone keepalive (30 s)
-plus the 90 s read watchdog is the liveness signal; transport pings are off.
+```python
+session.ws_connect(url, protocols=("remotecontrol",), heartbeat=None, autoping=True,
+                   compress=0, max_msg_size=<one named library constant: the 5 MiB bound
+                   of docs/spec/transport.md §6.5>, ssl=<caller value>,
+                   timeout=aiohttp.ClientWSTimeout(ws_receive=None, ws_close=…))
+```
+
+The Loxone keepalive (30 s) plus the 90 s read watchdog is the liveness signal;
+transport pings are off (`docs/spec/transport.md` §6.2).
 
 ## Versioning
 

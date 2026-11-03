@@ -22,16 +22,19 @@ implementation, [I] = inferred.
 | Case | routes and command words case-insensitive; path arguments (usernames) case-sensitive | O |
 
 aiohttp settings that follow from this (library contract): `heartbeat=None` with
-`autoping=True` (the Loxone keepalive is the liveness signal; transport pings caused
-spurious 1011 drops in the old fork [O]), `compress=0`, `max_msg_size` at least the old
-fork's limit (large structures exceed 4 MiB defaults is [I]; openHAB hit 3 MB / 512 KB
-limits [X]).
+`autoping=True` (the Loxone keepalive is the single liveness channel; a websocket-level
+ping with a late pong has publicly been reported to kill healthy connections of this
+protocol family with a 1011 and no usable diagnostics — external defect-tracker reports
+read as history, not as captures [P — `docs/spec/transport.md` §6.2; the open hardware
+question is **F#10** in `LIVE-CHECKS.md`]), `compress=0`, and one named `max_msg_size`
+constant (default 5 MiB — `docs/spec/transport.md` §6.5; large structures exceed 4 MiB
+defaults is [I]; openHAB hit 3 MB / 512 KB limits [X]).
 
 ## Discovery
 
 | Mechanism | Fact | Tag |
 |---|---|---|
-| LoxLIVE broadcast | send `0x00` to UDP 255.255.255.255:7070, listen on 7071 for `LoxLIVE: … ip:port (Mac …)`; Config itself does not use it | O (old fork) / R |
+| LoxLIVE broadcast | send `0x00` to UDP 255.255.255.255:7070, listen on 7071 for `LoxLIVE: … ip:port (Mac …)`; Config itself does not use it | O (older captures) / R — whether current firmware still answers this form is open live check **F#20** in `LIVE-CHECKS.md`; the reply parse sits behind one helper, `parse_discovery_response` |
 | Config's method | ICMP + ARP sweep, then `GET /jdev/sys/searchdata` | R/O |
 | MAC = serial | `msInfo.serialNr` is the MAC without colons; `jdev/cfg/api` `snr` has colons. OUI `50:4F:94` (Gen 2) | O |
 | Gen 1 OUI `EE:E0:00` | | I |
@@ -63,7 +66,8 @@ limits [X]).
 6. `jdev/sps/enablebinstatusupdate` → initial value, text, daytimer and weather tables, then
    deltas [D]. Websocket-only: over HTTP it answers HTML 404 on fw 17 [O].
 7. Keepalive every ≤ 60 s. Library default: 30 s keepalive, socket declared dead after 90 s
-   without any frame [O, old fork, fixed upstream #486/#457/#514].
+   without any frame [O — tuning constants per `docs/spec/transport.md` §6.2–6.4; the
+   no-library-ping policy is §6.2].
 
 ## Authentication
 
@@ -87,15 +91,16 @@ failure appears later as a wrong-password 401, which would send a reauth flow af
 *username* problem. Discriminator: two calls in a row; if the salt changes and `hashAlg`
 is SHA256, the user is unknown [O].
 
-**Transient 401 during a Miniserver reboot** is retried with bounded escalation to reauth
-(old fork incident: an entry was dead for 10.5 h) [O].
+**Transient 401 during a Miniserver reboot** is retried with bounded escalation to reauth;
+an unbounded wait once left an installation dead for 10.5 h [I — external incident history,
+no `LC-` id of its own; policy `docs/spec/transport.md` §7].
 
 ## Encryption
 
 | Item | Fact | Tag |
 |---|---|---|
 | Encrypted command | `jdev/sys/enc/{urlenc(b64(AES-CBC("salt/{salt}/{cmd}")))}`; `fenc` also encrypts the reply | D |
-| Salt rotation | `nextSalt/{old}/{new}/{cmd}`; old fork rotated after 100 uses or 1 h, never on a closed socket | D / O |
+| Salt rotation | `nextSalt/{old}/{new}/{cmd}`; rotate at least once per hour, optionally after a bounded (tunable) command count, never on a closed socket; a reconnect starts a fresh salt | D + P — `docs/spec/auth.md` §5.2 |
 | Cipher | AES-256-CBC, zero-byte padding, 16-byte IV; RSA-ECB-PKCS1 for the key exchange | D |
 | Not for | icons, files, statistics | D |
 | Need | optional over TLS since 11.2; HTTP-only Gen 1 still needs it for `getjwt` | D |
@@ -110,6 +115,6 @@ is SHA256, the user is unknown [O].
 | Check only (≥ 16.0) | `jdev/sps/checkuservisupwd/{hash}` validates without acting; use it in a config/options flow | D |
 | Owner | the visualisation password belongs to a *user* (`visupass`); `isSecured` belongs to a *control* | R |
 | Config binary | `jdev/sps/ios` does not appear in Config 17.2.8.28 (absence, not proof; still specified in v17) | R |
-| Queue | secured commands queue their *parameters* and expire after 30 s, so a gate never opens late | O (old fork design) |
+| Queue | secured commands queue their *parameters* and expire after 30 s, so a gate never opens late | P — `docs/spec/transport.md` §5.3 (`SECURED_COMMAND_TIMEOUT`) + D v16 p. 14 |
 | Secured details | `jdev/sps/io/{uuid}/securedDetails`, requested encrypted: intercom `videoInfo` (`streamUrl`, `alertImage`, `user`, `pass`), `audioInfo` (SIP) | D |
-| Credentials in commands | old fork required latin-1 in the flow but UTF-8 percent-encoding in commands; inconsistent, open live check | I |
+| Credentials in commands | path-segment credentials are percent-encoded **UTF-8** first; the server may expect latin-1 for non-ASCII names — open question **F#8** in `LIVE-CHECKS.md`; `percent_encode_credential` and the password-hash input encoding are the two switch-points | I — `docs/spec/auth.md` §3.5; verification-debt row 12 |

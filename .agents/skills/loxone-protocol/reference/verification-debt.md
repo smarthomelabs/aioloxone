@@ -7,7 +7,7 @@ code path sits behind a named helper and its tests say `unverified (LC-<n>)`.
 |---|---|---|---|
 | 1 | Wallbox Gen 2 wire type: `Wallbox2` or `Wallbox`? | `Wallbox2` | I |
 | 2 | Is `jdev/sps/ios/{hash}/{uuid}/{cmd}` still accepted on fw 17? | yes (v17 PDF), absent from Config's binary | D vs R |
-| 3 | IRCv2 `override` argument order (`{modeId}/{until}/{temp}`) | documented order; old fork sent a temperature in the `{until}` slot | D vs O-code |
+| 3 | IRCv2 `override` argument order (`{modeId}/{until}/{temp}`) | documented order; implementations in the field put a temperature in the `{until}` slot | D vs O — `LC-A.11-1` |
 | 4 | Epoch of the per-entry weather table `timestamp` | not stated | I |
 | 5 | `globalStates.sunset` unit (minutes vs seconds) | minutes per the document, which contradicts `sunrise` | D (inconsistent) |
 | 6 | IntercomV2 stream path | `http://<address>/mjpg/video.mjpg` | X |

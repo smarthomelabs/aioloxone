@@ -10,7 +10,7 @@
 - Flag any protocol claim without an evidence tag ([D]/[O]/[R]/[X]/[I]) or an `LC-<n>` entry.
 - Flag new tests whose PR text has no non-vacuity proof, and tests that mock Home Assistant APIs.
 - Flag secrets, real serials, IPs or NFC `lastcode`/`lasttag` values in code, fixtures, logs or docs.
-- Flag `Signed-off-by:` trailers added by an agent and missing `Assisted-by:`/`Co-Authored-By:` disclosure.
+- Flag any `Co-Authored-By:` or `Assisted-by:` trailer and any `Signed-off-by:` added by an agent.
 - Flag edits to existing files under `tests/fixtures/recorded/`.
 
 The project rules follow verbatim.

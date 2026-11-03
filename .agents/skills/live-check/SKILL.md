@@ -11,9 +11,11 @@ metadata:
 # Live checks
 
 A test can only prove the code does what we *believe* the Miniserver wants. A live check is
-how a belief becomes evidence. The old fork shipped an inverted alarm (arm-home sent
-arm-away) with 707 green tests because the tests encoded the same wrong guess; one live
-check settled it ([reference/worked-examples.md](reference/worked-examples.md)).
+how a belief becomes evidence. An inverted alarm arm direction (arm-home sending the
+arm-away command) once shipped with 707 green tests because the tests encoded the same
+wrong guess; one live check settled it, and the settled rule is
+`docs/spec/controls/access-security.md` §Alarm [O 2026-09-13]
+([reference/worked-examples.md](reference/worked-examples.md)).
 
 ## Hard limits for agents
 

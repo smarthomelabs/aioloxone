@@ -66,7 +66,7 @@ Tick each item that the diff touches. Each failing item is a finding in the outp
 
 ## Home Assistant (integration only)
 
-- [ ] No protocol code in `custom_components/loxone_miniserver/`; no workaround for an
+- [ ] No protocol code in the integration package (`ha-loxone-miniserver`); no workaround for an
       aioloxone bug.
 - [ ] Unique_id formats and device identifiers unchanged, or changed with a migration and a
       migration test (takeover contract, skill `takeover-migration`).
