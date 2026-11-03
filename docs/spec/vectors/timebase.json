@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "timebase",
-  "note": "Timebase conversions per docs/spec/protocol.md section 9. Expected instants computed with Python stdlib datetime (timezone-aware UTC) on 2026-11-01; ISO 8601 UTC strings are the expected printed form; minute values of the 9.4 rule checked with plain integer arithmetic on 2026-11-02 (commands in docs/rework/reports/WP-F.6.md). Case families: given {\"from_2009_utc_seconds\": N} -> expect ISO string (N may be negative: values before 2009-01-01 are legal and print before the epoch); given {\"to_2009_utc_seconds\": \"<ISO UTC>\"} -> expect N; given {\"minutes_since_midnight\": N} -> expect \"HH:MM\" (local wall-clock time of day, no date, no zone); given {\"to_minutes_since_midnight\": \"HH:MM\"} -> expect N; given {\"unix_seconds\": N} -> expect ISO string. The minutes helper's domain is 0-1440 inclusive, 1440 being the END of the day and printing as \"24:00\" (protocol.md 9.4); a value outside the domain is reported, not wrapped: expect {\"error\": \"minutes-out-of-range\"}. The weather per-entry conversion is inference on the same 2009-UTC base, unverified until LC-A.3-3 runs; the helper keeps the raw field and the conversion is the named helper weather_entry_time().",
+  "note": "Timebase conversions per docs/spec/protocol.md section 9. Expected instants computed with Python stdlib datetime (timezone-aware UTC) on 2026-11-01; ISO 8601 UTC strings are the expected printed form; minute values of the 9.4 rule checked with plain integer arithmetic on 2026-11-02 (commands in docs/rework/reports/WP-F.6.md); the 2026-11-03 additions (int32/uint32 ceilings, the weather_entry_time family, the reverse out-of-domain case, the de-duplicated cross-check case) were derived twice - Python datetime and BSD date -u -j -f %s - see each case source. Case families: given {\"from_2009_utc_seconds\": N} -> expect ISO string (N may be negative: values before 2009-01-01 are legal and print before the epoch; a signed int32 field carrying this base tops out at 2077-01-19, the weather lastUpdate's uint32 at 2145 - NOT 'both signs' for the unsigned field, protocol.md 9); given {\"to_2009_utc_seconds\": \"<ISO UTC>\"} -> expect N; given {\"minutes_since_midnight\": N} -> expect \"HH:MM\" (local wall-clock time of day, no date, no zone); given {\"to_minutes_since_midnight\": \"HH:MM\"} -> expect N; given {\"unix_seconds\": N} -> expect ISO string; given {\"weather_entry_time\": N} -> expect ISO string (the named [I] helper over entry.timestamp_raw, LC-A.3-3). The minutes helper's domain is 0-1440 inclusive, 1440 being the END of the day and printing as \"24:00\" (protocol.md 9.4); a value outside the domain is reported, not wrapped, in BOTH directions: expect {\"error\": \"minutes-out-of-range\"} - protocol.md 10.6 rules this the single protocol error type, not a diagnostic value. The weather per-entry conversion is inference on the same 2009-UTC base, unverified until LC-A.3-3 runs; the helper keeps the raw field and the conversion is the named helper weather_entry_time().",
   "cases": [
     {
       "id": "from-2009-epoch-zero",
@@ -17,9 +17,21 @@
     },
     {
       "id": "from-2009-int32-scale",
-      "source": "[D] base arithmetic; documents the 2^30-scale value LC-A.3-3 names for the signed-field ceiling discussion",
+      "source": "[D] base arithmetic; 1000000000 s (1e9, NOT 2^30 - the two are different numbers) is the scale marker LC-A.3-3 names for the forecast-epoch discussion; the signed int32 ceiling is pinned separately by from-2009-int32-ceiling",
       "given": { "from_2009_utc_seconds": 1000000000 },
       "expect": "2040-09-09T01:46:40Z"
+    },
+    {
+      "id": "from-2009-int32-ceiling",
+      "source": "[D width, v16.0 p. 22 weather nrEntries int32; policy protocol.md 9.1] the signed int32 maximum 2147483647 s after 2009-01-01T00:00:00Z is 2077-01-19T03:14:07Z (corrects the earlier '≈ 2076' wording). Derived 2026-11-03 twice: Python datetime(timedelta(seconds=2147483647)) and BSD date -u -j -f %s 3378251647 (Unix anchor 1230768000)",
+      "given": { "from_2009_utc_seconds": 2147483647 },
+      "expect": "2077-01-19T03:14:07Z"
+    },
+    {
+      "id": "from-2009-uint32-ceiling",
+      "source": "[D width, v16.0 p. 22 lastUpdate is unsigned int32] the uint32 maximum 4294967295 s after 2009-01-01T00:00:00Z is 2145-02-07T06:28:15Z. Derived 2026-11-03 twice: Python datetime and BSD date -u -j -f %s 5525735295",
+      "given": { "from_2009_utc_seconds": 4294967295 },
+      "expect": "2145-02-07T06:28:15Z"
     },
     {
       "id": "from-2009-negative-direction",
@@ -35,9 +47,9 @@
     },
     {
       "id": "to-2009-cross-check-unix-offset",
-      "source": "[P] the 2009 epoch starts at Unix 1230768000; unix 1735689600 (2025-01-01) minus that offset",
-      "given": { "to_2009_utc_seconds": "2025-01-01T00:00:00Z" },
-      "expect": 504921600
+      "source": "[P] inverse of a negative forward case (not a duplicate of to-2009-2025-01-01, which this case used to repeat): one day BEFORE the epoch converts back to -86400; the 2009 epoch starts at Unix 1230768000, so 2008-12-31T00:00:00Z is Unix 1230681600, minus that anchor = -86400",
+      "given": { "to_2009_utc_seconds": "2008-12-31T00:00:00Z" },
+      "expect": -86400
     },
     {
       "id": "unix-seconds-base",
@@ -110,6 +122,24 @@
       "source": "[I LC-A.3-3] the named helper weather_entry_time() currently assumes the 2009-UTC base; this vector pins the assumption, it does NOT confirm the epoch",
       "given": { "from_2009_utc_seconds": 315532800 },
       "expect": "2019-01-01T00:00:00Z"
+    },
+    {
+      "id": "weather-entry-time-zero",
+      "source": "[I LC-A.3-3 + P protocol.md 9.1] the weather_entry_time family: given {\"weather_entry_time\": N} calls the NAMED helper (the decoder hands it entry.timestamp_raw), same 2009-UTC assumption; N = 0 is the epoch itself. Derived 2026-11-03 with Python datetime and BSD date -u -j -f %s 1230768000",
+      "given": { "weather_entry_time": 0 },
+      "expect": "2009-01-01T00:00:00Z"
+    },
+    {
+      "id": "weather-entry-time-2019",
+      "source": "[I LC-A.3-3] the named helper at 315532800 s (2019-01-01), the value vectors/tables.json weather entries carry as timestamp_raw. Derived 2026-11-03 with Python datetime and BSD date -u -j -f %s 1546300800",
+      "given": { "weather_entry_time": 315532800 },
+      "expect": "2019-01-01T00:00:00Z"
+    },
+    {
+      "id": "to-minutes-midnight-out-of-domain",
+      "source": "[P protocol.md 9.4] the REVERSE direction also reports, never wraps: 24:01 is outside the domain (24:00 is the last legal string) and maps to no minute count",
+      "given": { "to_minutes_since_midnight": "24:01" },
+      "expect": { "error": "minutes-out-of-range" }
     }
   ]
 }

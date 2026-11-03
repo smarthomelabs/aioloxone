@@ -183,6 +183,45 @@
         ],
         "diagnostics": [ "text-pad-short" ]
       }
+    },
+    {
+      "id": "daytimer-zero-count",
+      "source": "[D Communicating v16.0 p. 22] count 0 is legal: a 28-byte record (uuid16 + float64 default 0.5 + int32 count 0) with no entries. Assembled 2026-11-03 with struct.pack('<d',0.5)+struct.pack('<i',0) after the 16 raw uuid bytes",
+      "given": { "table": "daytimer", "body_hex": "00000000002000002000000000000000000000000000e03f00000000" },
+      "expect": {
+        "entries": [
+          { "uuid": "00000000-2000-0000-2000000000000000", "default_value": 0.5, "entries": [] }
+        ]
+      }
+    },
+    {
+      "id": "weather-truncated-entry-second-record",
+      "source": "[P protocol.md 5.6] second record declares count 1 but carries only 8 of the 68 entry bytes: the complete first record is kept, one truncation diagnostic names the weather table and the body stops. Assembled 2026-11-03 with struct.pack; the kept entry is byte-identical to weather-two-entries' first entry (124-byte body)",
+      "given": { "table": "weather", "body_hex": "010000000200030004000500060007000046c3230100000000a6ce1203000000b4000000fa0000004100000000000000008035406666666666e634406666666666662e4000000000000000003333333333330b400000000000aa8f40efcdab890123456789abcdef012345674046c3230100000000a6ce1203000000" },
+      "expect": {
+        "entries": [
+          {
+            "uuid": "00000001-0002-0003-0400050006000700",
+            "last_update_seconds_2009_utc": 600000000,
+            "entries": [
+              {
+                "timestamp_raw": 315532800,
+                "weather_type": 3,
+                "wind_direction": 180,
+                "solar_radiation": 250,
+                "relative_humidity": 65,
+                "temperature": 21.5,
+                "perceived_temperature": 20.9,
+                "dew_point": 15.2,
+                "precipitation": 0.0,
+                "wind_speed": 3.4,
+                "barometric_pressure": 1013.25
+              }
+            ]
+          }
+        ],
+        "diagnostics": [ "truncated-table:weather" ]
+      }
     }
   ]
 }

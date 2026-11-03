@@ -1,0 +1,163 @@
+{
+  "vectors_version": 1,
+  "layer": "messages",
+  "note": "Message-to-contract-event mapping per docs/spec/protocol.md section 3.6 (WP-G.11 T-17). Given {\"message\": <the completed framer message, shaped exactly as vectors/framing.json message objects>}; expect {\"events\": [<contract event objects in stream order>]}. Event objects: {\"event\": \"StateValue\", \"uuid\": ..., \"value\": <float>, \"confirmed\": true} (delivered to the uuid's subscribers, not the event stream); {\"event\": \"TextStateEvent\", \"uuid\": ..., \"icon_uuid\": ..., \"text\": ...}; {\"event\": \"DaytimerEvent\", \"uuid\": ..., \"default_value\": <float>, \"entries\": [...]} ; {\"event\": \"WeatherEvent\", \"uuid\": ..., \"last_update\": \"<ISO 8601 UTC>\", \"entries\": [...]} (per-entry timestamp_raw stays raw - its epoch is unverified, LC-A.3-3); {\"event\": \"OutOfService\"}. ts on StateValue is the transport's receive instant injected by the caller and is NOT vector-pinned; every other field is. The text table yields TextStateEvent ONLY - no parallel StateValue (protocol.md 3.6 decision, [P]). Field names: these vectors use the same keys as vectors/tables.json (daytimer \"entries\", weather \"entries\" and \"last_update_seconds_2009_utc\" as the RAW integer input); the mapping table in protocol.md 3.6 names the snapshot dataclass fields they land in (DaytimerTableEntry.timers, WeatherTableEntry.forecasts, WeatherTableEntry.last_update as an aware UTC datetime) - the vector keys are the wire-shaped inputs, the snapshot fields are the decoded outputs, and the contract event field is \"entries\" / \"last_update\". The weather conversion 600000000 -> 2028-01-06T10:40:00Z was derived twice on 2026-11-03: Python datetime(2009,1,1,UTC)+timedelta(seconds=600000000) and BSD date -u -j -f %s 1830768000 (Unix anchor 1230768000). Identifiers 0, 1 and 6 produce NO consumer events [D Communicating v16.0 p. 20 + contract v1]. All strings are synthetic placeholders.",
+  "cases": [
+    {
+      "id": "msg-value-table-two-entries",
+      "source": "[P protocol.md 3.6 row value] each value-table entry becomes one confirmed StateValue for its uuid, in table order",
+      "given": {
+        "message": {
+          "message": "value_table",
+          "entries": [
+            { "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5 },
+            { "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25 }
+          ]
+        }
+      },
+      "expect": {
+        "events": [
+          { "event": "StateValue", "uuid": "11223344-5566-7788-99aabbccddee0011", "value": 1.5, "confirmed": true },
+          { "event": "StateValue", "uuid": "89abcdef-2301-6745-89abcdef01234567", "value": -0.25, "confirmed": true }
+        ]
+      }
+    },
+    {
+      "id": "msg-value-table-empty",
+      "source": "[P protocol.md 3.6 row value] an empty value table (the announced-empty form, see vectors/framing.json stream-exact-header-2-empty-value-table) produces no events and no diagnostic",
+      "given": { "message": { "message": "value_table", "entries": [] } },
+      "expect": { "events": [] }
+    },
+    {
+      "id": "msg-text-table-yields-text-event-only",
+      "source": "[P protocol.md 3.6 row text, decision] one TextStateEvent per entry and deliberately NO parallel StateValue - the text stream has no float semantics and a fabricated 0.0/1.0 state would look like a real numeric update",
+      "given": {
+        "message": {
+          "message": "text_table",
+          "entries": [
+            { "uuid": "11223344-5566-7788-99aabbccddee0011", "icon_uuid": "89abcdef-2301-6745-89abcdef01234567", "text": "hello" }
+          ]
+        }
+      },
+      "expect": {
+        "events": [
+          { "event": "TextStateEvent", "uuid": "11223344-5566-7788-99aabbccddee0011", "icon_uuid": "89abcdef-2301-6745-89abcdef01234567", "text": "hello" }
+        ]
+      }
+    },
+    {
+      "id": "msg-daytimer-table",
+      "source": "[D Communicating v16.0 p. 22 payload + P protocol.md 3.6 row daytimer] one DaytimerEvent per record; minutes stay minutes (0-1440 domain, protocol.md 9.4) - the event carries raw minute integers, rendering is the caller's minutes helper",
+      "given": {
+        "message": {
+          "message": "daytimer_table",
+          "entries": [
+            {
+              "uuid": "00000000-2000-0000-2000000000000000",
+              "default_value": 0.5,
+              "entries": [
+                { "mode": 1, "from_minutes": 480, "to_minutes": 1320, "need_activate": 1, "value": 1.0 }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "events": [
+          {
+            "event": "DaytimerEvent",
+            "uuid": "00000000-2000-0000-2000000000000000",
+            "default_value": 0.5,
+            "entries": [
+              { "mode": 1, "from_minutes": 480, "to_minutes": 1320, "need_activate": 1, "value": 1.0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "msg-weather-table-last-update-converted",
+      "source": "[D Communicating v16.0 p. 22 seconds since 2009 UTC + P protocol.md 3.6 row weather] last_update_seconds_2009_utc 600000000 becomes the aware UTC instant 2028-01-06T10:40:00Z; per-entry timestamp_raw passes through RAW (epoch unverified, LC-A.3-3)",
+      "given": {
+        "message": {
+          "message": "weather_table",
+          "entries": [
+            {
+              "uuid": "00000001-0002-0003-0400050006000700",
+              "last_update_seconds_2009_utc": 600000000,
+              "entries": [
+                {
+                  "timestamp_raw": 315532800,
+                  "weather_type": 3,
+                  "wind_direction": 180,
+                  "solar_radiation": 250,
+                  "relative_humidity": 65,
+                  "temperature": 21.5,
+                  "perceived_temperature": 20.9,
+                  "dew_point": 15.2,
+                  "precipitation": 0.0,
+                  "wind_speed": 3.4,
+                  "barometric_pressure": 1013.25
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "events": [
+          {
+            "event": "WeatherEvent",
+            "uuid": "00000001-0002-0003-0400050006000700",
+            "last_update": "2028-01-06T10:40:00Z",
+            "entries": [
+              {
+                "timestamp_raw": 315532800,
+                "weather_type": 3,
+                "wind_direction": 180,
+                "solar_radiation": 250,
+                "relative_humidity": 65,
+                "temperature": 21.5,
+                "perceived_temperature": 20.9,
+                "dew_point": 15.2,
+                "precipitation": 0.0,
+                "wind_speed": 3.4,
+                "barometric_pressure": 1013.25
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "msg-out-of-service",
+      "source": "[D Communicating v16.0 p. 20 identifier 5 + P protocol.md 3.6 row id 5] the out-of-service message becomes exactly one OutOfService event; reconnect/backoff policy lives above this mapping",
+      "given": { "message": { "message": "out_of_service" } },
+      "expect": { "events": [ { "event": "OutOfService" } ] }
+    },
+    {
+      "id": "msg-keepalive-produces-none",
+      "source": "[D Communicating v16.0 p. 20, 32 identifier 6 + P protocol.md 3.6 row id 6] keepalive is liveness only: zero events",
+      "given": { "message": { "message": "keepalive" } },
+      "expect": { "events": [] }
+    },
+    {
+      "id": "msg-text-reply-produces-none",
+      "source": "[P protocol.md 3.6 row id 0] a text_reply goes to LL parsing and command correlation, never to state subscribers (auth replies additionally swallowed by protocol.md 6.9); zero consumer events from this mapping",
+      "given": { "message": { "message": "text_reply", "text": "{\"LL\":{\"control\":\"dev/sps/version\",\"value\":\"1.2.3\",\"Code\":\"200\"}}" } },
+      "expect": { "events": [] }
+    },
+    {
+      "id": "msg-text-file-produces-none",
+      "source": "[P protocol.md 3.5/3.6 row id 1] a text file goes to whoever asked for the file, never to state subscribers: zero events",
+      "given": { "message": { "message": "text_file", "text": "<svg/>" } },
+      "expect": { "events": [] }
+    },
+    {
+      "id": "msg-binary-file-produces-none",
+      "source": "[P protocol.md 3.5/3.6 row id 1] a binary file goes to the requester only: zero events (body elided - bytes are irrelevant to the mapping)",
+      "given": { "message": { "message": "binary_file" } },
+      "expect": { "events": [] }
+    }
+  ]
+}
