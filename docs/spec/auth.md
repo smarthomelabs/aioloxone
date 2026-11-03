@@ -17,27 +17,42 @@ questions are named and keep their single switch-point helper.
 ## 1. Connection sequence (normative order)
 
 ```
-client                                   Miniserver
-  │ jdev/sys/keyexchange/{b64}  ────────▶  (session key RSA-encrypted)
-  │ ◀── LL Code 200 ────────────────────   (connection-level ack)
-  │ jdev/sys/getkey2/{user}     ────────▶  (plain, like the key exchange)
-  │ ◀── {key, salt, hashAlg} ───────────
-  │ stored token? yes:
-  │   jdev/sys/checktoken/{tokenHash}/{user}   (encrypted)
-  │   ├─ success ──▶ authwithtoken/{tokenHash}/{user}  (encrypted)
-  │   │                └─ ok ══▶ AUTHENTICATED
-  │   └─ 401/477/other ─▶ drop token (never kill), one password login:
-  │ no token (or token dead):
-  │   jdev/sys/getjwt/{hash}/{user}/{perm}/{clientUuid}/{info}  (encrypted!)
+client                                    Miniserver
+  │ jdev/sys/keyexchange/{b64}  ────────▶   (RSA-encrypted key+iv, plain)
+  │ ◀── LL Code 200 ────────────────────    (connection-level ack)
+  │ stored token? ── YES ──
+  │   jdev/sys/getkey           ────────▶   (plain; fresh key, this command only)
+  │   authwithtoken/{tokenHash}/{user}      (fenc — request and response value)
+  │     ├─ ok ═══════════════════════▶ AUTHENTICATED
+  │     │      (expiry refreshed from validUntil when the reply carries one, §4.5)
+  │     ├─ 401/477, key still fresh ──▶ drop the token (never kill),
+  │     │                               then exactly one password login
+  │     ├─ 401, key older than TOKEN_KEY_MAX_AGE ──▶ retry this command ONCE
+  │     │                               with a fresh key; the token stays alive
+  │     └─ any other code ──▶ token KEPT, this pass fails as retryable (§4.7)
+  │ stored token? ── NO (or just dropped) ──
+  │   jdev/sys/getkey2/{user}   ────────▶   (plain; key + salt + hashAlg)
+  │   jdev/sys/getjwt/{loginHash}/{user}/{perm}/{clientUuid}/{info}   (fenc)
   │     ◀── {token, validUntil, tokenRights, unsecurePass, key}
   │                                   ══▶ AUTHENTICATED (TokenChanged)
-  ⋮ clock reaches refresh point ──▶ jdev/sys/refreshjwt/{tokenHash}/{user}
+  ⋮ clock reaches the refresh point (§4.6):
+  │   jdev/sys/getkey           ────────▶   (a fresh key again)
+  │   jdev/sys/refreshjwt/{tokenHash}/{user}   (fenc)
 ```
 
-1.1 Only `keyexchange` and `getkey2` travel as plain text commands;
-`getjwt` **must** be encrypted — a plain `getjwt` is answered `400 Bad
-Request` [D v16 p. 30]. `checktoken`, `authwithtoken`, `refreshjwt` and
-`killtoken` ride the encrypted command form (§7) [D v16 p. 31 + P].
+One row of this diagram per step, with every branch, is the transition
+table of §4.10, pinned case by case by `vectors/auth-machine.json`.
+
+1.1 The plain-text set is exactly `keyexchange`, `getkey`, `getkey2`
+and `getvisusalt` (§7.6) [D v16 p. 8–9, 14, 26–27 + X — Loxone's own
+client sends each of these with request encryption disabled]; **every
+other command this file specifies rides the encrypted form of §7**, and
+§7.6 names `enc` or `fenc` for each. `getjwt` **must** be encrypted — a
+plain `getjwt` is answered `400 Bad Request` [D v16 p. 30]. `checktoken`,
+`authwithtoken`, `refreshjwt`, `killtoken` and `securedDetails` ride
+**`fenc`** (§7.6) so that their secret-bearing replies — a token, a new
+token, stream credentials — never travel in clear on a plain `ws`
+connection [D v16 p. 27 + X + P].
 
 1.2 Before authentication, any command other than the
 authentication/token-acquisition set is answered `400`, and if the
@@ -66,12 +81,20 @@ same PKCS#1 v1.5 family via its JavaScript RSA library [X,
 is randomised: **no known-answer vector exists for this step**; vectors
 cover only what is deterministic (§vectors).
 
-2.3 The public key is fetched over HTTP before the socket (`jdev/sys/
-getcertificate` or `jdev/sys/getPublicKey`) [D v16 p. 8–9, 26]. The PEM
-arrives between `CERTIFICATE` begin/end markers; what it wraps is a
-1024-bit RSA **SubjectPublicKeyInfo** (SPKI), sometimes on one line —
-the loader strips markers, decodes base64 and imports SPKI, and rejects
-anything that is not SPKI rather than guessing [O — pinned behaviour].
+2.3 **The endpoint is `jdev/sys/getPublicKey`, fetched over HTTP before
+the socket** — the one endpoint this document names for the key
+(`jdev/sys/getcertificate`, which answers a *certificate chain*, is not
+used: the loader here accepts SPKI only, and a chain would be rejected
+by it; the chain route belongs to trust option (c) of §2.6)
+[D v16 p. 26 step 1 + R live run 2026-10-18 §11]. The reply is a normal
+LL reply with a string value [R live run 2026-10-18 §11], and the value
+is PEM framed between `CERTIFICATE` begin/end markers while actually
+wrapping a **1024-bit RSA SubjectPublicKeyInfo** — on one line, with no
+line breaks at all, on the observed device [R live run 2026-10-18 §12 +
+D v16 p. 26 "X.509 encoded key in ANS.1" + O]. The loader therefore
+strips whatever marker pair is present, decodes the base64 (accepting a
+single-line body) and imports SPKI; it rejects anything that is not SPKI
+rather than guessing [P].
 
 2.4 The key exchange command itself is sent **as plain text** — no
 `enc` wrapper, no salt prefix [D v16 p. 9 step 7 describes the bare
@@ -84,18 +107,83 @@ firmware 17 that a plain `keyexchange` is accepted on the Gen 1 house
 device. The command builder for this line is one named helper
 (`keyexchange(b64) -> str` [P]).
 
+2.4a **The base64 argument is sent raw: no percent-encoding.** The
+document's step for this line names no encoding step (the URI-Component
+Encode step belongs to the encrypted-command cipher and the HTTP `?sk=`
+append, v16 p. 27 steps 8 and 11), and Loxone's own client interpolates
+the base64 into the command without encoding it while it *does* encode
+the encrypted-command cipher [X, `modules/WebSocket.js` `_exchangeKeys`
+versus `vendor/CryptoAdapter.js` `getLxAesEncryptedCmd`] [X]. So
+`+`, `/` and `=` appear verbatim in the path (pinned by
+`vectors/auth-commands.json`). If a future capture shows the server
+percent-decoding path segments, the flip is that one builder.
+
 2.5 The key-exchange reply is a normal LL reply (`Code 200` on success).
-A `401` here means the stored public key is stale — the client must
-re-fetch the certificate, not retry blindly [X — the error path of
-Loxone's own web client, `modules/WebSocket.js`, records this
-diagnosis].
+A `401` here means the public key the client encrypted with is not the
+one the Miniserver expects: **the pass fails with reason
+`public-key-stale`** and no retry of `keyexchange` happens inside the
+pass [X — Loxone's own web client refuses the connection outright on
+this reply ("the public key might have changed! don't allow connection
+→ security!") and closes, `modules/WebSocket.js` `wsOpened`; this
+library's equivalent is the failed pass, and whether the *next* pass
+re-fetches the key is the trust decision of §2.6, not a retry of this
+one]. Whether the reply's value position carries anything usable is not
+specified here: Loxone's own client decrypts it as a one-time key
+[X, `modules/WebSocket.js` `_exchangeKeys`, which AES-decrypts the reply
+value], this library never does and always issues its own key request
+(§4.4a), so the machine does not depend on that shape [P].
+
+2.6 **Trust model for the public-key fetch** [P — owner decision,
+default (a) until ruled]:
+
+* **(a) accept and document** *(the default this spec states)*: the key
+  is fetched over plain HTTP from the configured host on every bootstrap
+  pass, is not pinned and is not verified against any stored value, and
+  the fact is documented for the user. Rationale: the fetch is
+  device-local, the session key it protects is ephemeral, and the threat
+  is a same-LAN man-in-the-middle — which the application-layer
+  encryption of this protocol was never designed to defeat [D v16 p. 3,
+  14: Loxone itself recommends TLS/WSS for real transport security].
+* (b) *pin per config entry*: store the key (or its fingerprint) at
+  first use, refuse a changed key, and surface a repair when it changes.
+  **Proposed contract-gate item (CG-PK-1, owner decides — this package
+  changes no contract):** a key-change event plus a repair flow; it adds
+  an API surface, so it is a proposal, not a rule.
+* (c) `getcertificate` with chain verification against the Loxone root
+  [D v16 p. 8 step 2] — the only option that removes the
+  man-in-the-middle doubt, and the only one that needs certificate
+  storage and a root update policy.
+
+Whatever the ruling, the fetched key never enters a log, a `repr` or a
+diagnostic (§9).
 
 ## 3. Credential hashing (per-exchange)
 
-3.1 Challenge. `jdev/sys/getkey2/{user}` (plain) answers — lowercase
-`code` dialect — a JSON object with `key` (hex), `salt` (hex) and
-`hashAlg` (`"SHA1"` or `"SHA256"`) [D v16 p. 29]. The salt is a **nonce
-for this exchange** [D + O — never cache it across exchanges].
+3.1 Challenge. `jdev/sys/getkey2/{user}` (plain) answers a JSON object
+with `key` (hex), `salt` (hex) and `hashAlg` (`"SHA1"` or `"SHA256"`)
+[D v16 p. 29]. That reply arrives in the **lowercase `code` dialect**
+with an object value — a per-endpoint dialect, protocol §6.2 — but that
+casing is *not* what p. 29 states: it is observed on firmware 17
+[O + R live run 2026-10-18 §11], and the repository's `ll-dialects`
+corpus entry that also shows it is hand-built (`"source": "synthetic"`),
+so the corpus is an illustration, not the evidence [P]. The salt is a
+**nonce for this exchange** [D + O — never cache it across exchanges].
+
+3.1a **`hashAlg` handling.** A missing `hashAlg` means **SHA1** — the
+fallback Loxone's own client applies [X, `modules/TokenHandler.js`
+`_requestUserSalt` defaults a missing value to SHA1] [X + P]. Any value
+other than `SHA1` or `SHA256` **fails the attempt** with reason
+`hash-alg-unsupported` [P — an unknown algorithm is never guessed at];
+the algorithm applies to the whole exchange (§3.2) and is persisted with
+the token (§9.2) so that a later token command can hash with it even
+though `getkey` answers a key and nothing else (§4.4a).
+
+3.1b **`jdev/sys/getkey`** (plain) is the same challenge without the
+user salt: it answers a key only, and that key is a **one-time value for
+the single command that uses it** [D v16 p. 15, 31–32 + X — Loxone's own
+client reads the reply value as the key and requests it again before the
+next token command, `modules/WebSocket.js` `getSaltedHash`]. Whether the
+reply is a bare string or an object is unpinned here: **LC-F.7-3**.
 `hashAlg` is chosen **per response** and applies to the whole exchange;
 if any step of one login mixes algorithms the result is rejected [O].
 
@@ -112,9 +200,10 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 * The `key` is used as **raw hex-decoded bytes**, as hex text would be
   wrong [D v16 p. 15 step 1 — the key "might need to be converted to
   ASCII"; the operation is HMAC over the decoded bytes].
-* `pwHash` is **upper-cased** before it enters the HMAC message; a
-  lower-case `pwHash` is rejected by the server [O — regression
-  behaviour].
+* `pwHash` is **upper-cased** before it enters the HMAC message: the
+  document specifies "the uppercase result of hashing" [D v16 p. 29, and
+  p. 14 step 4 "the uppercase {visuPwHash}"]; that a lower-case `pwHash`
+  is rejected by the server is separately observed [O].
 * The HMAC output keeps the hex case the algorithm produces (lower-case
   for the standard implementations) and must **not** be case-changed
   [D v16 p. 30: "Do not convert the result to upper or lower case"].
@@ -152,7 +241,7 @@ encrypted payloads [X, `getLxAesEncryptedCmd` uses `encodeURIComponent`]].
 | `hash` | the `loginHash` of §3.2 | D p. 30 |
 | `user` | percent-encoded user name | D p. 29–30 |
 | `permission` | integer; this library requests **4** = app permission (§4.2) | D p. 30 + P |
-| `clientUuid` | a stable client identity UUID, printed with dashes in standard 8-4-4-12 form (the document's example `098802e1-02b4-603c-ffffeee000d80cfd`); not the wire-UUID printable form of the protocol spec §4.2 | D p. 30 |
+| `clientUuid` | this client's identity, 16 bytes (§4.3) printed in the **Loxone 8-4-4-16 form**: lower-case hex, dashes after the first three groups, the last group 16 hex digits with no dashes — the document's own example `098802e1-02b4-603c-ffffeee000d80cfd` [D p. 30]. It is *not* the RFC 4122 8-4-4-4-12 spelling, and it is not the byte-swapped field read of a wire UUID (§4.3) | D p. 30 |
 | `info` | URL-encoded free-text client description | D p. 30 |
 
 The reply object carries `token`, `validUntil`, `tokenRights`,
@@ -167,95 +256,302 @@ prominent weak-password warning [D p. 30].
 its weeks-long lifetime with *this* client's command shapes on firmware
 17 is **LC-A.4-1**.
 
-4.3 The client identity is a **freshly generated, then persisted, fixed
-UUID v4** owned by this library — deliberately not inherited from any
-earlier client's identity, because tokens are looked up per client id on
-the Miniserver [D v16 p. 30 + P — decision recorded in the rework plan].
+4.3 **The client identity** is 128 random bits, generated once and then
+persisted for the life of the installation — deliberately not inherited
+from any earlier client's identity, because the Miniserver looks tokens
+up per client id and the document asks for exactly this: derived from the
+device's identity, or generated automatically and stored within the app
+[D v16 p. 30 + P — decision recorded in the rework plan].
 
-4.4 Re-use. With a stored token, the startup path is `checktoken`
-first — "introduced to allow verifying that a token is still valid,
-without renewing it" [D v16 p. 31–32] — then `authwithtoken`
-(`/tokenHash-or-token/{user}`; **no `jdev/sys/` prefix** — the document's
-auth command is literally `authwithtoken/{hash}/{user}` [D v16 p. 31]).
-The hash slot of `authwithtoken` is the `tokenHash` of §3.2; since 11.2
-the plaintext token is also accepted [D v16 p. 31] — this library always
-sends the hashed form [P]. That a restarted client really runs
-`keyexchange → getkey2 → checktoken → authwithtoken` without touching
-the password is unobserved for a client of this shape: **LC-A.4-2** [I;
-helper: the token-check branch of the state machine].
+* **Bits:** any 128 random bits. A UUID v4 is an acceptable generator;
+  its version and variant bits mean nothing to the Miniserver, which
+  treats the value as an opaque text key [D p. 30 + P].
+* **Printing:** the Loxone **8-4-4-16** form of §4.1 — lower-case hex of
+  the 16 bytes, dashes after groups 1–3, the last group 16 digits with no
+  dash [D p. 30]. That is the same *textual shape* as the wire UUID's
+  printable form (protocol spec §4.2) with none of its binary field
+  order: this value never comes off a struct, so no byte-swap and no
+  generic UUID stringifier's tail applies [P].
+* **Persistence:** written once, next to the token record, and re-read on
+  the next start; a fresh id per start piles up one stored token per
+  restart in the Miniserver's token store [D p. 30 + P].
+* The id is not a secret but is not logged either: it identifies this
+  installation (§9.1).
 
-4.5 `authwithtoken` may answer as a bare JSON *string* (the token
-itself) instead of an LL envelope; that counts as success [O — protocol
-spec §6.4; the state machine's token-auth success is `OK`, a `Code 200`
-LL reply, or the bare-string shape].
+4.4 **Re-use — the startup path with a stored token.** The order is
+`keyexchange` → fresh key (§4.4a) → `authwithtoken`, with the password
+never touched [D v16 p. 30–31 + X — Loxone's own client authenticates
+with `authwithtoken` directly on an opened socket and never asks
+`checktoken` there, `modules/WebSocket.js` `wsOpened` → `_authWithToken`]
+[P]. That a restarted client of *this* shape really walks that path is
+**LC-A.4-2** [I; helper: the token-auth branch of the state machine].
+
+* `authwithtoken/{tokenHash}/{user}` — **no `jdev/sys/` prefix**; the
+  document's auth command is literally that string [D v16 p. 31], and it
+  is sent encrypted with request *and* response encryption (§7.6)
+  [D p. 31 "Encrypt and send the {authCmd}" + X + P].
+* The hash slot is the `tokenHash` of §3.2; since 11.2 the plaintext
+  token is also accepted [D v16 p. 31] — this library always sends the
+  hashed form [P].
+* **`checktoken` is not part of the startup path.** It is optional, and
+  the machine sends it **only on an already authenticated socket** as a
+  deliberate "is my token still valid" probe [P — v16 p. 9 answers any
+  command that is not the authenticate-or-acquire-token command with
+  `400` before authentication, and `checktoken` is a verification command,
+  not the authentication command [D p. 9, 31–32]; Loxone's own client
+  keeps `checktoken` inside its token handler on a live socket and uses
+  `authwithtoken` to authenticate [X]]. Sent before authentication it
+  would answer `400` and, with the old drop-on-other rule, throw away a
+  valid token on every restart [P].
+* `checktoken`'s own reply, when the transport does ask for it, carries
+  `validUntil` and `unsecurePass` [D v16 p. 32]; `Code 200` means the
+  token is valid, `401`/`477` means it is not (§4.7), and every other
+  code leaves the token alone (§4.7).
+
+4.4a **A fresh key for every token-hash command.** `checktoken`,
+`authwithtoken`, `refreshjwt` and `killtoken` each hash the token "with
+the result of a getkey-Request" [D v16 p. 31–32], so **each one is
+immediately preceded by its own `jdev/sys/getkey`** (plain, §3.1b) and
+the key is used for that one command only [D p. 31–32 + X — Loxone's own
+client requests `jdev/sys/getkey` inside `getSaltedHash`, which every
+token command calls through `modules/TokenHandler.js` `_sendTokenCommand`]
+[P]. One key never serves two commands, and a key obtained for a refresh
+is never reused for a kill.
+
+* Where `hashAlg` comes from: `getkey` answers a key and nothing else,
+  so the machine hashes with the **persisted `TokenData.hashAlg`** of
+  §9.2, or with the `hashAlg` of a `getkey2` when a password login is in
+  flight (§3.1a) [P].
+* **A `401` on a token command is not automatically a dead token.** If
+  the key used for that hash is older than the constant
+  `TOKEN_KEY_MAX_AGE`, the reply is read as *the key expired, not the
+  token*: the machine issues a fresh `getkey` and retries the same
+  command **once**, and the token is **kept** [X — Loxone's own client
+  treats a `401` that arrives more than ≈ 4.5 s after the key was issued
+  as a stale one-time salt and retries without discarding the token,
+  `modules/WebSocket.js` `_handleUnauthorized` with `HASH_VALID_TIME` =
+  5 s minus 500 ms]. The value 4.5 s is another client's shipped number,
+  not a documented firmware timeout: it is a named constant with its own
+  open check, **LC-F.7-1** [I]. A `401` inside the window, or a second
+  `401` after the retry, is the dead-token signal of §4.7.
+
+4.5 **The success reply of `authwithtoken`.** The expected shape is a
+normal **`LL` envelope with `Code 200` whose object value carries
+`validUntil`, `tokenRights` and `unsecurePass`** — the shape Loxone's own
+client parses [X, `modules/WebSocket.js` `_authWithToken` reads the reply
+value's `tokenRights`, and the token commands ride the object-value
+dialect] and the shape the token commands answer in generally (§3.1)
+[X + P]. Success is therefore: a `Code 200` envelope (object *or* string
+value) **or** the bare-JSON-string shape.
+
+* The **bare JSON string** (the raw token text, no envelope) is an
+  accepted **[I]** variant, not an observation: this repository has never
+  recorded an `authwithtoken` reply, and its only sample is a hand-built
+  corpus entry [P — protocol spec §6.4; **LC-F.6-1** (WP-F.6) is the
+  check that settles the shape]. The classifier of protocol spec §6.4
+  stays tolerant either way; the machine must not *require* it.
+* On success the machine **updates the stored expiry from `validUntil`
+  when the reply carries one** — a token whose remaining lifetime
+  silently shortened must still refresh on time [D v16 p. 31–32 + P] —
+  and emits `TokenChanged` **only when the token text actually changed**
+  (a re-authentication on the same token persists nothing and must not
+  look like a rotation) [P]. `unsecurePass`, when present, refreshes the
+  weak-password flag (§4.1) [D p. 30 + P].
+* A bare-string reply carries no `validUntil`: the stored expiry stands
+  and the next refresh point is computed from it (§4.6) [P].
 
 4.6 **Refresh policy** [P built on D]:
 
-* refresh point = `min(0.9 × remaining_lifetime, 1 day)`, evaluated on
-  injected clock values (no timers live in the protocol layer); the
-  0.9 margin and the one-day cap follow the shipped rule of Loxone's own
-  client (`modules/TokenHandler.js`, `MAX_REFRESH_DELAY` = 1 day,
-  `delta * 0.9`) [X];
-* command: `jdev/sys/refreshjwt/{tokenHash}/{user}` [D v16 p. 31]; a
-  successful refresh yields a new `token`, `validUntil` and
-  `unsecurePass` [D p. 31] and the machine emits `TokenChanged` so the
-  transport persists the new token;
-* a **failed refresh keeps the stored token** and retries at the next
-  tick; after **3** consecutive failures (constant
-  `TOKEN_REFRESH_MAX_FAILURES`) the machine fails the attempt with the
-  token error; it **never** sends `killtoken` after a failed refresh [P
-  — AGENTS/contract invariant "never kill after a refresh failed for
-  connection reasons"; Loxone's own client logs the same rule on
-  connection errors during refresh [X]];
+* **delay** = `min(0.9 × remaining_lifetime, TOKEN_REFRESH_MAX_DELAY)`
+  with `TOKEN_REFRESH_MAX_DELAY` = 1 day, evaluated on injected clock
+  values (no timers live in the protocol layer); the 0.9 margin and the
+  one-day cap follow the shipped rule of Loxone's own client
+  (`modules/TokenHandler.js`, `MAX_REFRESH_DELAY` = 1 day, `delta * 0.9`)
+  [X];
+* **unknown lifespan refreshes now:** a `validUntil` that is missing,
+  already passed or not a number gives the named minimum
+  `TOKEN_REFRESH_MIN_DELAY` (0.5 s) instead — Loxone's own client's
+  "lifespan unknown, try to refresh right away" case [X,
+  `modules/TokenHandler.js` `_startKeepAlive`] [X + P]. The delay is
+  never negative and never a timer in this layer;
+* **one fresh key first:** the refresh command is preceded by its own
+  `getkey` (§4.4a) — a refresh hours after the login on the login's key
+  is the exact case that produced false dead tokens [D v16 p. 31–32 + X];
+* command: `jdev/sys/refreshjwt/{tokenHash}/{user}`, sent on `fenc`
+  (§7.6) [D v16 p. 31 + P]; a successful refresh yields a new `token`,
+  `validUntil` and `unsecurePass` [D p. 31], the machine stores them and
+  emits `TokenChanged` (a successful refresh always changes the token
+  text, so the event is unconditional there) [P + D p. 31];
+* **failures split in two kinds, and only one of them can lose a token:**
+  * an answered `401`/`477` with a still-fresh key → the dead-token
+    branch of §4.7;
+  * everything else — timeout, socket close, `400`, `420`, any other
+    code, and a `401` whose stale-key retry (§4.4a) is already used —
+    **keeps the stored token**, increments `refresh_failures`, and
+    retries at the next computed point. After
+    `TOKEN_REFRESH_MAX_FAILURES` (3) consecutive such failures the
+    machine fails the attempt with reason `token-refresh-failed` and
+    **the token is kept**; the transport reports this as a
+    connection-class failure (`RECONNECTING`) and **never** as
+    `AUTH_REQUIRED`, because no reply in that set says the credentials
+    are wrong (§4.10, row `refreshing.failures-exhausted`) [P];
+* it **never** sends `killtoken` after a failed refresh [P —
+  AGENTS/contract invariant "never kill after a refresh failed for
+  connection reasons"; Loxone's own client states the same rule for
+  connection errors during refresh, although it *does* kill on an
+  answered refresh error [X, `modules/TokenHandler.js`
+  `_handleRefreshFailed`] — this library keeps the token in both cases
+  and lets §4.7 decide on the answered codes] [P];
 * a socket close while a refresh is in flight counts as one failure and
-  returns the machine to idle with the token kept and re-checked on the
-  next start [P];
-* refresh timing on the house (permission 4, cadence, zero-pad
-  commands accepted) is **LC-A.4-1**.
+  returns the machine to `IDLE` with the token kept [P];
+* delay, cap, minimum and failure counter are pure functions of injected
+  values and are pinned by `vectors/auth-machine.json`
+  (`am-refresh-delay-*`);
+* refresh timing on the house (permission 4, cadence, zero-pad commands
+  accepted) is **LC-A.4-1**.
 
-4.7 **Invalid-token policy.** `checktoken`, `authwithtoken` or
-`refreshjwt` answered `401` **or `477`** marks the token dead: the
-stored token is **dropped, never killed**, and exactly one fresh
-password login runs [P]. `477` means "invalid token" in Loxone's own
-client [X]; whether firmware 17 ever sends `477` instead of `401` is
-**LC-A.2-1** — until then the `477` member of the dead-code set is
-marked unverified and the set is the single place to extend. A `401`
-during password login (no token in flight) is rejected credentials:
-the password error, not the token error (§3.4 for the mis-cased-user
-trap).
+4.7 **Invalid-token policy — one rule, one table, identical to the
+diagram of §1.** Applies to `checktoken`, `authwithtoken` and
+`refreshjwt` [P]:
+
+| reply | reading | token | next step |
+|---|---|---|---|
+| `401`, key older than `TOKEN_KEY_MAX_AGE`, retry not yet used | the one-time key expired, not the token (§4.4a) | **kept** | fresh `getkey`, same command retried once |
+| `401` with a still-fresh key, or a second `401` after that retry | token dead | **dropped, never killed** | exactly one password login in this pass (`LoxoneTokenError` recorded, not raised past the machine) |
+| `477` | "invalid token" in Loxone's own client [X]; whether firmware 17 ever sends it is **LC-A.2-1**, so this member stays marked unverified and this table is the single place to extend it | **dropped, never killed** | exactly one password login |
+| any other code (`400`, `403`, `420`, `423`, `429`, `500`, `503`, `901`, …), a timeout or a close | nothing in this set says the token is invalid | **kept** | the pass fails as **retryable** — `token-command-refused`, timeout or connection — and the transport reconnects |
+
+* A `401` during a **password** login (no token in flight) is rejected
+  credentials: the password error, not the token error (§3.4 for the
+  mis-cased-user trap).
+* Dropping is local only. No branch here implies `killtoken` (§4.8) [P].
+* The diagram of §1 and the table of §4.10 restate exactly these four
+  rows; a change lands in all three places, which is why
+  `vectors/auth-machine.json` pins each one (WP-R §5.3, stated twice).
 
 4.8 **Kill policy.** `killtoken` is sent **only** when the user removes
 the integration — never on reload, never on errors, never after failed
 refreshes [P — owner decision D7]. Documented form
 `jdev/sys/killtoken/{tokenHash}/{user}`, `tokenHash = HMAC(key, token)`
-[D v16 p. 32]; if the process lost the exchange key, one `getkey2` runs
-first to re-obtain a key [D p. 32 makes the hash mandatory]. Whether the
-server also requires (or merely tolerates) the raw-token form for JWTs
-is **F#12** — the command builder is the one call site. Any reply code
-completes the kill **on our side** (`Code 200` proves nothing [O]): the
-local token copy is discarded and `TokenKilled` is emitted; kill is
-best-effort and a transport log records the failure at most [P].
+[D v16 p. 32], on `fenc` (§7.6), **immediately preceded by its own
+`getkey`** like every other token command (§4.4a) — the machine never
+reuses the key it authenticated or refreshed with, so the old "if the
+process lost the exchange key, run one `getkey2` first" escape hatch is
+gone [D p. 32 makes the hash mandatory + X + P]. Whether the server also
+requires (or merely tolerates) the raw-token form for JWTs is **F#12** —
+the command builder is the one call site. Any reply code completes the
+kill **on our side** (`Code 200` proves nothing [O]): the local token
+copy is discarded and `TokenKilled` is emitted; kill is best-effort and
+a transport log records the failure at most [P].
 
-4.9 **Pre-10.2 firmware** has no documented token *acquisition* over the
-text socket (the pre-JWT `gettoken` path was never in use for this
-transport [O — nothing in the observation record shows it]). The machine
-therefore only ever acquires via `getjwt` and refreshes via
-`refreshtoken_legacy` (`jdev/sys/refreshtoken/{tokenHash}/{user}/`,
-firmware < 10.2, note the **trailing slash** without which the hash
-glues onto the command word) [I — the trailing-slash shape rests on an
-old-client behaviour note only; helper: that one command builder;
-**LC-R.2a-2** asks a volunteer with pre-10.2 firmware, and if nobody
-ever runs it the command stays behind its builder]. Refreshing a pre-JWT
-token returns a JWT [D v16 p. 29, 31].
+4.9 **Supported firmware floor: 10.2.** Token acquisition over this
+transport exists only as `getjwt`, and JSON Web Tokens arrived in 10.2
+[D v16 p. 4, 29]. The machine therefore has **no pre-JWT path**: `gettoken`
+acquisition is not specified at all, and the legacy `refreshtoken`
+command is **removed** from the builders — its documented trailing-slash
+shape had no source beyond an old-client note, and Loxone's own client's
+legacy refresh form carries no trailing slash [X, `vendor/Commands.js`
+`TOKEN.REFRESH`]. A Miniserver whose bootstrap reports firmware below
+10.2 is reported **unsupported** before the socket opens, carrying the
+firmware string it came from [P — a floor the library states beats a
+token path that cannot work; the bootstrap version field is
+`jdev/cfg/apiKey`, D v16 p. 8 step 1].
+**Owner decision (default written here):** a lower floor needs a
+specified `gettoken` acquisition (command form, slots, reply shape,
+hashing) — until that exists, 10.2 stands. **LC-R.2a-2** is withdrawn as
+"path removed" with a dated note under the entry; its id is never
+reused. The structure floor is `structure.md`'s and takes the same 10.2
+(WP-F.9).
 
-4.10 The state machine is a pure transition function over (state, parsed
-reply, injected now) with action outputs [P]. States: `IDLE` (start or
-socket closed), `KEY_EXCHANGE`, `TOKEN_CHECK` (key exchange accepted and
-a stored token exists), `GET_KEY` (password login, or a dead token
-demoted one), `AUTHENTICATED`, `REFRESHING`, `FAILED` (terminal for this
-connection attempt; retry policy belongs to the transport). Replies are
-routed by the command word inside the reply's `control` field (§7.4), so
-one reply never fires another command's handler [P].
+4.10 **The state machine: transition table.** A pure function over
+(state, input, injected now) with action outputs [P].
+
+* **Inputs** are: a parsed LL reply classified by its command word
+  (§7.4) plus its code, a clock value (the refresh point computed by
+  §4.6), a socket event (`close`, carrying the close code when there is
+  one, §8.1), a `timeout` for the outstanding command, and the two
+  requests the upper layer makes (`start`, `kill`). The machine never
+  reads a clock or a socket [P].
+* **States** (nine): `IDLE` (start or socket closed), `KEY_EXCHANGE`,
+  `TOKEN_KEY` (the fresh `getkey` of §4.4a is outstanding, with its
+  `purpose` and `key_issued_at`), `TOKEN_CHECK` (`checktoken` **or**
+  `authwithtoken` outstanding), `GET_KEY` (`getkey2` for a password
+  login), `ACQUIRING` (`getjwt` outstanding), `AUTHENTICATED`,
+  `REFRESHING`, `FAILED` (terminal for this attempt; retry policy is the
+  transport's). Versus the seven states of the R.2a draft, `TOKEN_KEY`
+  and `ACQUIRING` are new and `TOKEN_CHECK` now covers both token
+  commands [P — S-14 needs a state per key request].
+* **Per-pass counters**, all reset at `start`: `stale_key_retry_used`
+  (per outstanding command, §4.4a), `refresh_failures` (§4.6),
+  `password_logins` (§4.7, at most one).
+* **A reply that is not outstanding is not an input.** A reply whose
+  command word addresses nothing outstanding never reaches the machine
+  (transport §4.2, unsolicited-reply diagnostic); a reply whose word is
+  an auth word but belongs to a *different* state's command is dropped
+  with reason `reply-in-wrong-state` and changes nothing — one reply
+  never fires another command's handler [P].
+* **`close`** returns the machine to `IDLE` with the token kept and a
+  connection-class failure, except the fatal codes 4003/4006 (§8.1),
+  which land in `FAILED` and are never retried [P — AGENTS hard rule].
+
+| id | state | input | next state | actions | reason / class |
+|---|---|---|---|---|---|
+| `idle.start` | IDLE | `start` (token or password) | KEY_EXCHANGE | send `keyexchange` plain | — |
+| `keyexchange.200-token` | KEY_EXCHANGE | `keyexchange` 200, stored token present | TOKEN_KEY | send `getkey` plain, purpose `token-auth` | — |
+| `keyexchange.200-password` | KEY_EXCHANGE | `keyexchange` 200, no token | GET_KEY | send `getkey2/{user}` plain | — |
+| `keyexchange.401` | KEY_EXCHANGE | `keyexchange` 401 | FAILED | fail the pass; no in-pass retry, no re-fetch here (§2.5, §2.6) | `public-key-stale`, auth class |
+| `keyexchange.other` | KEY_EXCHANGE | 400 / 404 / other code | FAILED | fail the pass | `keyexchange-rejected`, connection class |
+| `keyexchange.timeout` | KEY_EXCHANGE | timeout | FAILED | fail the pass | `timeout`, connection class |
+| `keyexchange.close` | KEY_EXCHANGE | close | IDLE | fail the pass, token kept | `connection-lost`, connection class |
+| `token-key.200-token-auth` | TOKEN_KEY | key reply 200, purpose `token-auth` | TOKEN_CHECK | send `authwithtoken` **fenc**; store `key_issued_at = now` | — |
+| `token-key.200-check` | TOKEN_KEY | key reply 200, purpose `check` | TOKEN_CHECK | send `checktoken` **fenc** | — |
+| `token-key.200-refresh` | TOKEN_KEY | key reply 200, purpose `refresh` | REFRESHING | send `refreshjwt` **fenc** | — |
+| `token-key.200-kill` | TOKEN_KEY | key reply 200, purpose `kill` | IDLE | send `killtoken` **fenc**; discard the local token, emit `TokenKilled` | — |
+| `token-key.other` | TOKEN_KEY | 401 / 400 / other code | FAILED | fail the pass, token kept | `key-request-rejected`, connection class |
+| `token-key.timeout` | TOKEN_KEY | timeout | FAILED | fail the pass, token kept | `timeout`, connection class |
+| `token-key.close` | TOKEN_KEY | close | IDLE | fail the pass, token kept | `connection-lost`, connection class |
+| `token-check.200-check` | TOKEN_CHECK | `checktoken` 200 (object value) | TOKEN_KEY | store `validUntil`; send `getkey` purpose `token-auth` | — |
+| `token-check.200-auth-envelope` | TOKEN_CHECK | `authwithtoken` 200, object value | AUTHENTICATED | update expiry from `validUntil`; refresh the weak-password flag; emit `TokenChanged` only if the token text changed (§4.5) | — |
+| `token-check.200-auth-bare-string` | TOKEN_CHECK | `authwithtoken` 200 as a bare JSON string | AUTHENTICATED | accepted **[I]** variant (LC-F.6-1): keep the stored expiry, no `TokenChanged` (same token text) | — |
+| `token-check.401-stale-key` | TOKEN_CHECK | 401, `now − key_issued_at > TOKEN_KEY_MAX_AGE`, retry unused | TOKEN_KEY | fresh `getkey` for the same purpose, retry that command **once**; token kept | §4.4a, LC-F.7-1 |
+| `token-check.401-fresh-key` | TOKEN_CHECK | 401 with a fresh key, or a second 401 | GET_KEY | **drop** the token (never kill), send `getkey2/{user}` — the one password login of §4.7 | `token-invalid`, recorded |
+| `token-check.477` | TOKEN_CHECK | 477 (unverified member, LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
+| `token-check.400` | TOKEN_CHECK | 400 | FAILED | token **kept**, fail retryable | `token-command-refused`, connection class |
+| `token-check.other` | TOKEN_CHECK | 403 / 420 / 423 / 429 / 500 / 503 / 901 / other | FAILED | token **kept**, fail per §8.2 | `token-command-refused`, per §8.2 |
+| `token-check.timeout` | TOKEN_CHECK | timeout | FAILED | token kept | `timeout`, connection class |
+| `token-check.close` | TOKEN_CHECK | close | IDLE | token kept | `connection-lost`, connection class |
+| `get-key.200` | GET_KEY | `getkey2` 200 | ACQUIRING | hash with the reply's `hashAlg` (§3.2); send `getjwt` **fenc** | — |
+| `get-key.hash-alg-unknown` | GET_KEY | 200 with `hashAlg` ∉ {SHA1, SHA256} | FAILED | fail the attempt (§3.1a) | `hash-alg-unsupported`, auth class |
+| `get-key.other` | GET_KEY | 401 / 400 / other code | FAILED | fail the pass | `key-request-rejected`, connection class |
+| `get-key.timeout` | GET_KEY | timeout | FAILED | fail the pass | `timeout`, connection class |
+| `get-key.close` | GET_KEY | close | IDLE | fail the pass | `connection-lost`, connection class |
+| `acquire.200` | ACQUIRING | `getjwt` 200 | AUTHENTICATED | store token, `validUntil`, `hashAlg`, `unsecurePass`; emit `TokenChanged`; weak-password warning when flagged | — |
+| `acquire.401` | ACQUIRING | 401 | FAILED | fail the attempt | `credentials-rejected`, auth class |
+| `acquire.400` | ACQUIRING | 400 | FAILED | fail retryable — the documented cause is an **unencrypted** `getjwt` (§1.1), so this row also means the builder regressed | `token-acquisition-refused`, connection class |
+| `acquire.403` | ACQUIRING | 403 | FAILED | fail the attempt | `token-rights-denied`, auth class |
+| `acquire.420` | ACQUIRING | 420 (auth deadline, §1.2) | FAILED | fail retryable, reconnect | `auth-deadline`, connection class |
+| `acquire.other` | ACQUIRING | any other code | FAILED | fail retryable | `token-acquisition-refused`, connection class |
+| `acquire.timeout` | ACQUIRING | timeout | FAILED | fail retryable | `timeout`, connection class |
+| `acquire.close` | ACQUIRING | close | IDLE | fail the pass | `connection-lost`, connection class |
+| `authenticated.refresh-due` | AUTHENTICATED | clock: refresh point reached (§4.6) | TOKEN_KEY | send `getkey`, purpose `refresh` | — |
+| `authenticated.check-requested` | AUTHENTICATED | upper layer asks for a token check | TOKEN_KEY | send `getkey`, purpose `check` — only ever legal here (§4.4) | — |
+| `authenticated.kill-requested` | AUTHENTICATED | the user removed the integration (§4.8) | TOKEN_KEY | send `getkey`, purpose `kill` | — |
+| `authenticated.close-fatal` | AUTHENTICATED | close 4003 or 4006 | FAILED | never retried (§8.1) | `user-blocked` / `user-disabled`, fatal |
+| `authenticated.close` | AUTHENTICATED | any other close | IDLE | token kept, reconnect | `connection-lost`, connection class |
+| `authenticated.stray-reply` | AUTHENTICATED | any auth reply with nothing outstanding | AUTHENTICATED | diagnostic only (§4.10 rule above) | `reply-in-wrong-state` |
+| `refreshing.200` | REFRESHING | `refreshjwt` 200 | AUTHENTICATED | store new token, `validUntil`, `unsecurePass`; emit `TokenChanged`; `refresh_failures = 0` | — |
+| `refreshing.401-stale-key` | REFRESHING | 401, key older than `TOKEN_KEY_MAX_AGE`, retry unused | TOKEN_KEY | fresh `getkey`, retry the refresh once; token kept | §4.4a, LC-F.7-1 |
+| `refreshing.401-fresh-key` | REFRESHING | 401 with a fresh key, or a second 401 | GET_KEY | drop the token (never kill), one password login (§4.7) | `token-invalid` |
+| `refreshing.477` | REFRESHING | 477 (LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
+| `refreshing.fail-reply` | REFRESHING | 400 / 420 / other code | AUTHENTICATED | token kept, `refresh_failures += 1`, retry at the next point | `token-refresh-failed` (counted) |
+| `refreshing.fail-timeout` | REFRESHING | timeout | AUTHENTICATED | token kept, `refresh_failures += 1` | `timeout`, connection class |
+| `refreshing.fail-close` | REFRESHING | close | IDLE | token kept, `refresh_failures += 1` | `connection-lost`, connection class |
+| `refreshing.failures-exhausted` | REFRESHING | `refresh_failures == TOKEN_REFRESH_MAX_FAILURES` | FAILED | fail the attempt with the token **kept**; the transport reports `RECONNECTING`, **never** `AUTH_REQUIRED` (§4.6) | `token-refresh-failed`, connection class |
+| `failed.new-pass` | FAILED | the transport starts a new pass | IDLE | reset the per-pass counters | — |
+| `failed.any-other` | FAILED | any other input | FAILED | diagnostic only | — |
+
+Every row is a case in `vectors/auth-machine.json` [P — S-19: a state
+machine with no pinned transition is a sketch].
 
 ## 5. Salts (per-message, distinct from the challenge salt)
 
