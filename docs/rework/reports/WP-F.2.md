@@ -197,9 +197,8 @@ released-CHANGELOG rule. The push script is 19/19 because patch 01 already lande
 
 ```
 $ bash …/guard-clean-room-cases.sh --guard-dir <worktree>/scripts/guard
-  PASS 112  FAIL 3  →  the 3 are the environmental rows of section 6 (shared checkout
-                       momentarily unreadable); they fail identically for the
-                       round-0 patches on the same inputs
+  PASS 112  FAIL 3  →  the 3 are the environmental rows of section 6; re-run in a
+                       repaired checkout by the second-pass review: PASS 115, FAIL 0
 $ bash …/guard-push-cases.sh --guard-dir <worktree>/scripts/guard
   PASS 19  FAIL 0   →  "all push guard cases behave"
 $ bash …/protected-files-cases.sh --tree <worktree>
@@ -312,7 +311,7 @@ are the round-1 measurements, and section 8 lists the seven findings and their f
 | `uv run ruff check` / `ruff format --check` / mypy (repo strict config) on `scripts/guard/_policy.py` (patched copy) | all clean |
 | reviewer's three probes (`sed -i uv.lock`, `rm .pre-commit-config.yaml`, `cat x > .gitleaks.toml`) against patched guards | deny with `CLEAN_ROOM` unset **and** with `CLEAN_ROOM=1` (finding 1's regression) |
 | `bash …/guard-clean-room-cases.sh --guard-dir scripts/guard` (guards as this branch/main has them) | 62 behave, 53 wrong — the non-vacuity proof |
-| `bash …/guard-clean-room-cases.sh --guard-dir <patched>` | 112 behave, 3 fail — all three environmental, see below |
+| `bash …/guard-clean-room-cases.sh --guard-dir <patched>` | 112 behave, 3 fail at run time; re-run in the repaired environment: 115 behave, 0 fail — see below |
 | `bash …/guard-push-cases.sh` | 19/19 before and after |
 | `bash …/protected-files-cases.sh --guard-dir scripts/guard` | 27 behave, 49 FAIL lines, "47 wrong", 1 skip (needs the patched hooks) |
 | `bash …/protected-files-cases.sh --tree <patched>` | all behave (81 PASS), with `CLEAN_ROOM` unset **and** with `CLEAN_ROOM=1` |
@@ -327,13 +326,16 @@ are the round-1 measurements, and section 8 lists the seven findings and their f
 
 **Three environmental case failures, not policy gaps**: the 3 fails in the patched
 clean-room round are `read:`/`ocread:` of `$primary/src/aioloxone/protocol/ll.py` and
-an allow-row on `$primary/dist/*.whl`. The owner's shared checkout currently reads as
-`bare = true` in its `.git/config` (owner tooling mid-operation), so
+an allow-row on `$primary/dist/*.whl`. At run time the owner's shared checkout read as
+`bare = true` in its `.git/config` — real damage, not a transient: the orchestrator
+confirmed the shared `.git/config` carried `core.bare=true`, leaked by some lane's
+hook environment, and reset it on 2026-11-03. So
 `git -C $primary rev-parse --show-toplevel` fails and `derived_path` fails open — the
 round-1 guards behave exactly like the committed ones on the same inputs (verified
 side by side). By design the derived-code rule refuses closed: it only denies what it
-can *prove* sits inside a checkout of this repository. Re-run that round once the
-shared checkout is back to normal; three PASS expected, no code change.
+can *prove* sits inside a checkout of this repository. The second-pass review re-ran
+the round in the repaired checkout: **115 PASS, 0 FAIL** — the three rows behave, no
+code change.
 
 **`prek run --all-files` on this base vs on `main`**: the failing `agent-files-test`
 is a base artifact, not branch churn. This branch's base tip `a65dce7` still tracks
@@ -390,14 +392,15 @@ nothing was rewritten or reordered, and the patches remain delivered-not-applied
 | 2 | **Meta test would go red after the owner applies the patches.** The gap test asserted the committed tree still shows the read gap — true only until patch 07 is applied, after which every run of `pytest tests/meta` fails on a green state | Committed-gap assertion and its docstring sentence deleted. Non-vacuity is the durable kind instead: delete patch 07's `.claude/settings.json` section (or `guard.ts`, or the patch) and the test names the capability the package then fails to close; once applied, the replay counts an already-applied section as applied and the test keeps passing | `tests/meta/test_agent_files.py` |
 | 3 | **Git-ignored agent config was a side door.** Claude Code merges `.claude/settings.local.json` (git-ignored) into the hook configuration; it never enters the index, so `check_protected.sh` is structurally blind to it, and no edit rule refused writing it. Editing it back off is exactly how a run would switch this package's denies away | `_policy.py` gained `AGENT_CONFIG_DIRS = (".claude/settings", ".opencode/", ".codex/")` and `agent_config()`, called by the edit rules before `owner_only` — denied by path, whatever the index says; `protected_write()` refuses shell writes to the same prefixes; `.claude/settings.local.json` and `.codex/` added to `protected-paths.txt` for the hooks that *can* see the index. Reads stay allowed (a guard must read its own source). `.agents/skills/` deliberately excluded — maintaining skills is legitimate agent work | patches 05 (rule, present in every stage tree) and 08 (list entries); case rows incl. `echo x > .claude/settings.local.json` deny and `cat .claude/settings.local.json` allow |
 | 4 | **Report §5 claimed a name-gated package rule the code did not have.** `segment_package` denied `uv add`/`pip install`/`uv tool`/`uvx --from` by *verb*, so `uv add httpx` — an owner-approved dependency, which WP-F.3 must add while R.3 runs with the switch on — was BLOCKED | Chose the code fix over the doc fix: the rule now checks the command's operands against the existing `TAINTED_TEXT` patterns after `clean_inputs` blanking, so `uv add pyloxone-api` denies and `uv add httpx` passes — one test, the same the other clean-room rules make. Three must-allow rows added (the non-vacuity pair for the deny rows). See the WP-F.3 hand-off below | patch 06 (`segment_package`); `guard-clean-room-cases.sh`; §5 row corrected |
-| 5 | **In-memory replay was not byte-identical to `git apply` for one file.** The `trailing-whitespace` hook empties a blank context line to an empty line; the replay treated an empty hunk row as noise and dropped it, so `check_commit_msg.sh` (empty-line context) diverged, while §6 claimed "identical for every file" | The replay reads an empty hunk row back as a blank context line (`row in ("\n", "\r\n")` → context). Proved for all 12 touched files, not one; the §6 row now states 12/12 with the proof command in section 6 | `tests/meta/test_agent_files.py` `_patched_text()` |
+| 5 | **In-memory replay was not byte-identical to `git apply` for two files.** The `trailing-whitespace` hook empties a blank context line to an empty line; the replay treated an empty hunk row as noise and dropped it, so `scripts/guard/_policy.py` (patch 07) and `scripts/guard/check_protected.sh` (patch 08) diverged, while §6 claimed "identical for every file" (first-pass N1: `check_commit_msg.sh` is a pure add-hunk and never diverged) | The replay reads an empty hunk row back as a blank context line (`row in ("\n", "\r\n")` → context). Proved for all 12 touched files, not one; the §6 row now states 12/12 with the proof command in section 6 | `tests/meta/test_agent_files.py` `_patched_text()` |
 | 6 | **Case scripts took flags they ignored and broke on a relative directory.** `guard-clean-room-cases.sh` accepted only `--guard-dir` but ignored anything else (a typo'd `--tree` silently ran the *branch's* guards); rows with a `cwd` `cd` first, which repoints a relative guard directory | Both scripts loop over arguments, refuse unknown ones with usage and exit 2 (`--help` exits 0), and resolve the guard/tree directories to absolute before any case runs. `protected-files-cases.sh`'s `bash_case` gained an environment suffix so rows can pin `CLEAN_ROOM=1` | both case scripts |
 | 7 | **README/report overstated the apply order.** Both said 05–08 *must* be applied strictly in order because each is generated against its predecessor; measurement says `05 08` applies without `06`/`07` and `05 06 08 07` yields the identical tree | Both places now state the measured facts: numbered order is the generation order and the proof's replay order; the real dependencies are "06 needs 05; 07 and 08 need 05–06 but not each other; 06/07/08 alone reject" | README "Apply them in the numbered order" paragraph; §3 of this report |
 
 **Round-1 re-verification** (all commands and outputs are the §6 rows, re-run on the
 regenerated patches): 05→08 apply on a65dce7 with 12/12 byte-identity against the
 stage tree the cases run against; clean-room cases 62/53 wrong unpatched → 112
-behave patched (3 environmental, §6); protected-files "47 wrong" → 81/81 both switch
+behave patched (3 environmental, §6; 115/0 in the repaired checkout); protected-files
+"47 wrong" → 81/81 both switch
 states; push 19/19; `pytest tests/meta` 19 passed unpatched and in a patched
 throw-away tree; full `uv run pytest` and `uv run prek run --all-files` as §6 states
 (the only prek failure is the base-only tracked `.pyc`).
