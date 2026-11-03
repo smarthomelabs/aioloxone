@@ -572,10 +572,11 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `failed.new-pass` | FAILED | the transport starts a new pass | IDLE | reset the per-pass counters | — |
 | `failed.any-other` | FAILED | any other input | FAILED | diagnostic only | — |
 
-Every row is a case in `vectors/auth-machine.json`, and four cases pin the
-distinctions the table folds into one row: the two fatal close codes
-separately, the missing-`hashAlg` default of §3.1a, and the used-up stale-key
-retry of §4.4a on the authentication side **and** on the refresh side
+Every row is a case in `vectors/auth-machine.json`, and five cases pin the
+distinctions a single row folds up: the fatal close codes 4003 and 4006
+spelled separately (the table folds them into `authenticated.close-fatal`),
+the missing-`hashAlg` default of §3.1a, and the used-up stale-key retry of
+§4.4a on the authentication side **and** on the refresh side
 (§4.7 row 2 is one rule for both) [P — a §4.6 that contradicts §4.7 here is
 exactly the two-statements-of-one-token-rule defect this section exists to
 remove]. `vectors/auth-machine.json` also carries the pure decisions —

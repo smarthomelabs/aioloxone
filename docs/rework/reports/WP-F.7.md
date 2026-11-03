@@ -24,7 +24,8 @@ the deliverable is the specification the R.3 auth lane will implement.
 - `docs/spec/vectors/crypto.json` — 19 cases (12 existing, 7 added).
 - `docs/spec/vectors/auth-commands.json` — 33 cases (23 existing, 10 added,
   1 deleted, 1 expectation fixed, 6 `source` lines corrected).
-- `docs/spec/vectors/auth-machine.json` — **new**, 64 cases.
+- `docs/spec/vectors/auth-machine.json` — **new**, 64 cases at first
+  submission, 65 after review round 1 (F-1).
 - `docs/spec/transport.md` §5.6 only — now a four-line pointer, no rule.
 - `LIVE-CHECKS.md` — three appended entries (`LC-F.7-1..3`), two amended
   entries (`LC-R.2d-1`, `LC-A.4-2`), one insert-only withdrawal note
@@ -239,7 +240,8 @@ reason/class`) over nine states — `IDLE`, `KEY_EXCHANGE`, `TOKEN_KEY`,
 limit. `vectors/auth-machine.json` has one case per row plus three the table
 folds (the two fatal codes separately, the missing-`hashAlg` default, the
 used-up stale-key retry) and the eight pure-decision cases: **56 + 4 + 4 =
-64**. `hashAlg`: missing → SHA1 **[X]**, unknown → `hash-alg-unsupported`
+64**, i.e. 53 rows + 4 folded + 8 decisions. After review round 1 it is
+**57 + 4 + 4 = 65** (`am-refreshing.401-retry-already-used`). `hashAlg`: missing → SHA1 **[X]**, unknown → `hash-alg-unsupported`
 **[P]**.
 
 ### S-8 (auth part) — the bare-string `authwithtoken` success shape → **fixed**
@@ -248,8 +250,9 @@ used-up stale-key retry) and the eight pure-decision cases: **56 + 4 + 4 =
 **object value** carries `tokenRights`, `validUntil` and `unsecurePass` **[D
 v16 p. 30–31 + X `WebSocket.js` `_authWithToken`]**; the bare JSON string is
 an accepted **[I]** variant with live check **LC-F.6-1** (WP-F.6), classified
-by `ll_value_shape` (protocol spec §6.4 as it will read after both lanes
-merge). The machine's behaviour with `validUntil` is now stated: store it when
+by `ll_value_shape` (protocol spec §6.4, which retags the claim **[I]**;
+WP-F.6 is merged into `main` at `771be87`, and §4.5 now names that helper
+and the `vectors/ll.json` case `bare-json-string-token-reply` — review F-4). The machine's behaviour with `validUntil` is now stated: store it when
 present, leave the expiry unknown when not, and emit `TokenChanged` **only if
 the token text changed** (a re-authentication on the same token persists
 nothing) — pinned by `am-token-check.200-auth-envelope` vs
@@ -283,7 +286,7 @@ the encrypt path never calls it. Four `aes_decrypt` vectors added (§
   minimum** when `validUntil` is missing or already past **[X
   `_startKeepAlive` + P]** — never a negative delay.
 - Rotation (§5.2, `am-rotation-*`): a named pure decision
-  `rotate_now(socket_open, salt_age, commands_since_salt)` with an ordered
+  `rotate_now(salt_age, commands_since_salt, socket_open)` (`auth.md` §5.2) with an ordered
   check list — closed socket never rotates, `SALT_MAX_AGE` = 1 h **[X
   `WebSocket.js` `_getEncryptedCommand`]**, `SALT_MAX_COMMANDS` = 100
   (tunable) **[P]**.
@@ -386,7 +389,7 @@ cases by the three-way check above.
 | `routing-*` (11) | §7.4/§7.4a re-implemented **inside the checker only** (`python3 - <<'PY'` heredoc, never added to the repo); all 20 routing cases PASS, incl. `io:{uuid}` equality across the `dev`/`jdev` spellings and the `ios` key that excludes the hash segment |
 | deleted `refreshtoken-pre102-trailing-slash` | removed with the floor (S-18) |
 
-### auth-machine.json — 64 new cases
+### auth-machine.json — 64 new cases (65 after review round 1)
 
 Behaviour vectors: **nothing had to be computed**. Every value is a state
 name, an action or a named constant taken from the spec text; the only
@@ -395,7 +398,7 @@ full (`0.9 * 7200 = 6480`, `min(0.9 * 864000, 86400) = 86400`, `3599 < 3600`,
 `100 >= 100`). Recomputation is therefore a cross-check against the prose:
 
 ```
-python3 -m json.tool docs/spec/vectors/auth-machine.json | grep -c '"id"'   # 64, all unique
+python3 -m json.tool docs/spec/vectors/auth-machine.json | grep -c '"id"'   # 64 then, 65 now; all unique
 python3 - <<'PY'  # table-vs-case cross-check
 import json, re
 spec = open('docs/spec/auth.md').read()
@@ -461,13 +464,16 @@ than editing.
 - **WP-F.8** (owns the rest of `transport.md`): §5.6 is a pointer, ready to
   point at §7.6's table as well; carry the verbatim S-16 sentence quoted
   above and do not restate the plaintext rule.
-- **WP-F.6**: the branch `wp/F.6-framing-and-text-replies` was read with
-  `git show`, **not** merged, cherry-picked or edited. `auth.md` §4.5 cites
-  protocol spec §6.4 and reuses `LC-F.6-1`, the helper name `ll_value_shape`
-  and the stable case id `bare-json-string-token-reply`; §4.5 says explicitly
-  that §6.4 is meant "as it will exist after both lanes merge". Reviewers
-  should read the two files together. Nothing from F.6's §1.1/§2.2/§3.2 fixes
-  is restated here.
+- **WP-F.6**: while this package was open, the branch
+  `wp/F.6-framing-and-text-replies` was read with `git show` only — never
+  merged, cherry-picked or edited by this lane. It has since been **merged
+  into `main` at `771be87`**, so review round 1 restated `auth.md` §4.5
+  against `git show main:docs/spec/protocol.md` §6.4 as it now reads: the
+  bare-string success shape is **[I]**, the classifier is `ll_value_shape`,
+  the pinned classification-only case is `vectors/ll.json`
+  (`bare-json-string-token-reply`) and the live check is **LC-F.6-1**. The
+  dependency is now visible in `auth.md` itself, not only here. Nothing from
+  F.6's §1.1/§2.2/§3.2 fixes is restated in this file.
 - **WP-F.9**: auth floor **10.2**; `LC-R.2a-2` is withdrawn.
 - **R.3 auth lane**: blocked no longer by S-10…S-13 — every transition,
   routing shape and encryption form has a vector, and the auth word set is
@@ -487,6 +493,112 @@ prints nothing. The three **[R]** citations name their source descriptively
 than by path, because one of those note directories carries a term this
 repository keeps out of files.
 
+## Review round 1 — delta dispositions (`REVIEW-F.7.md`, review `3f06d62`)
+
+Verdict was NOT MERGED: two security-relevant prose findings and four smaller
+ones. All are fixed in the delta commits on top of `ea1beb6`; no earlier commit
+was rewritten. `LIVE-CHECKS.md` is **untouched in the delta** — the diff since
+`ea1beb6` touches `docs/spec/auth.md`, `docs/spec/transport.md` (§5.6 only),
+`docs/spec/vectors/auth-machine.json` and this report, and nothing else.
+
+### F-1 — §4.6 contradicted §4.7 on the already-used stale-key retry (major)
+
+Deleted the wrong clause and moved the case where it belongs, so the token rule
+is stated once again:
+
+- before (§4.6, second bullet): "everything else — timeout, socket close,
+  `400`, `420`, any other code, **and a `401` whose stale-key retry (§4.4a) is
+  already used** — **keeps the stored token**, increments `refresh_failures` …"
+- after: that bullet's members are only the codes that truly keep the token
+  ("timeout, socket close, `400`, `420`, any other code"), and the **first**
+  bullet now reads "an answered `401`/`477` with a still-fresh key, **or a
+  second `401` after the stale-key retry of §4.4a is itself answered `401`**, →
+  the dead-token branch of §4.7".
+
+Added the mirroring vector **`am-refreshing.401-retry-already-used`**
+(`REFRESHING` + `refreshjwt` 401 + `stale_key_retry_used: true` → `GET_KEY`,
+`drop_token`, `token: dropped`), the refresh-side twin of
+`am-token-check.401-retry-already-used`; §4.10's closing sentence now counts the folded cases correctly — **five**
+cases pin a distinction a single row folds up (the two fatal close codes,
+the missing-`hashAlg` default, and the used-up stale-key retry on each side)
+— and names why this one is pinned on both sides. No table row changed (the two folded rows already read "or a second
+401"), and the vector cross-check still covers 53/53 rows.
+
+### F-2 — a mis-described [X] behind the plain-command set (major, security)
+
+The reviewer re-read `loxone/lxcommunicator @ 8cba727`; this lane did **not**
+re-read it (no reference-implementation reads this round) and adopted that
+picture. The corrected evidence, stated for the owner:
+
+| command | what that client really does | our form | tag after the fix |
+|---|---|---|---|
+| `keyexchange` | request encryption disabled (`_exchangeKeys`, `EncryptionType.NONE`) | plain | [D + X] |
+| `getkey` | plain **on the password path** (`_getKeyAndAuthenticate`); request+response on the token path when its full-connection-encryption feature is on | plain | [D + X, path-qualified] |
+| `getkey2` | **never plain** — `TokenHandler._requestUserSalt` uses request **and** response encryption | plain | **[P]** (our decision) |
+| `getvisusalt` | **not sent by that client at all** — the command appears nowhere in that tree | plain | **[D + P]** only |
+
+Changes: §1.1's parenthetical replaced with that accurate description; the
+`fenc` row of §7.6 no longer claims that client sends "the visualisation-salt
+request" encrypted; §7.6's plain row attributes [X] to `keyexchange` and
+`getkey` (password path) only and marks `getkey2`/`getvisusalt` **[P]**; and
+§7.6 gained a named-decision bullet: **Loxone `fenc`s `getkey2` because its
+reply carries the user salt and the one-time key that protect the password
+hash; we keep it plain because that pair is single-use and per-session and the
+login hash built from it rides `fenc`, so the only observer who sees it is
+inside the same session and cannot replay it** — with the flip spelled out
+(one table cell plus §7.7's reply parse) and flagged for the owner below.
+One further citation of the same kind, `auth.md` §6.1's "[D p. 14 + X]" on
+`getvisusalt` being plain, is now "[D p. 14 + P — … no [X] is available,
+because the other client this spec cites never sends that command]": same
+mis-description, so fixed with it rather than left standing.
+
+*New owner question (F-2):* keep `getkey2` plain [P], or match Loxone and ride
+`fenc` (one cell in §7.6's table plus decrypting that reply through §7.7)?
+
+### F-3 — §5.6 still carried a rule fragment (minor)
+
+`transport.md` §5.6 now reads "(the `nul_terminated` switch; its default and
+the open check **LC-R.2d-1** are in `auth.md` §7.2)" — the words "default:
+none" are gone, so `auth.md` §7.2's claim that §5.6 states no rule of its own
+is now literally true. `grep -n NUL docs/spec/transport.md` still prints
+nothing.
+
+### F-4 — the report claimed lines §4.5 did not contain (minor)
+
+Fixed in the **spec**, not only here: §4.5 now names the classifier
+`ll_value_shape(text)`, cites `vectors/ll.json` (`bare-json-string-token-reply`)
+as the classification-only case that claims no observation, states that §6.4
+retags the bare-string success shape **[I]**, and keeps **LC-F.6-1** as the
+check that settles it — all worded against `git show main:docs/spec/protocol.md`
+§6.4 after WP-F.6's merge at `771be87`, so no "after both lanes merge"
+formulation is left anywhere in the file.
+
+### F-5 — `authenticated.stray-reply` was unreachable as written (minor)
+
+§4.10's bullet is scoped: a reply whose word "addresses nothing outstanding
+**and is not an auth word**" never reaches the machine (transport §4.2), while
+a reply whose word **is** an auth word — "whether it belongs to a *different*
+state's command or nothing is outstanding for it at all", marked
+defence-in-depth for a transport that forwards — is dropped with
+`reply-in-wrong-state`. No action column changed.
+
+### F-6 — §4.7's "restates exactly these four rows" was not met by §1 (minor)
+
+The §1 diagram's stale-key branch gained the missing outcome, so the diagram
+now shows all four §4.7 rows: "(a retry answered 401 again is the dead-token
+branch above)".
+
+### F-7 — LC-A.4-2's *Helper*/*Fail* staleness (info, no action)
+
+Left as it was; the deferral note stays in this report under
+"Residual, deliberately not touched (for WP-F.11)" for the reviewer to carry to
+WP-F.11.
+
+### F-8 — report signature order (info, report only)
+
+Corrected to the spec's order: `rotate_now(salt_age, commands_since_salt,
+socket_open)` (`auth.md` §5.2).
+
 ## Verification
 
 | check | result |
@@ -497,7 +609,7 @@ repository keeps out of files.
 | `python3 -c "import base64;print(base64.b64decode('UkVQTEFDRU1FTlQ='))"` | `b'REPLACEMENT'` |
 | re-derive `crypto.json` (openssl + hashlib/hmac/base64) | 19/19 PASS |
 | re-derive `auth-commands.json` builder/format/routing families | 33/33 PASS (20 routing + 2 uuid + 2 keyexchange + builder slot cases) |
-| `auth-machine.json` | 64 cases, unique ids, 53/53 table rows covered |
+| `auth-machine.json` | 65 cases after review round 1 (64 at first submission), unique ids, 53/53 table rows covered — 52 exact-id cases, `authenticated.close-fatal` via its two per-code cases, 5 folded cases, 8 pure-decision cases |
 | `grep -n 'NUL' docs/spec/transport.md` | no match — §5.6 states no plaintext rule |
 | `uv run prek run --all-files` | **all hooks pass**, one caveat below (a tracked `.pyc`, not this package's file) |
 | `uv run pytest` | **1774 passed**, coverage 99 % total, every module at or above the 95 % gate |

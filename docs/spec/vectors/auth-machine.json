@@ -1291,7 +1291,7 @@
     },
     {
       "id": "am-refreshing.401-retry-already-used",
-      "source": "[P auth.md 4.6 + 4.7 row 2 + 4.10 row refreshing.401-fresh-key] a second 401 after the stale-key retry of 4.4a is already used IS the dead-token signal: the token is dropped (never killed) and the one password login follows - this is the refresh-side mirror of am-token-check.401-retry-already-used and the case 4.6 used to state backwards (review F-1)",
+      "source": "[P auth.md 4.10 row refreshing.401-fresh-key, read with 4.4a and 4.7 row 2] a second 401 after the stale-key retry is already used IS the dead-token signal: the token is dropped, never killed, and the one password login of 4.7 follows. Refresh-side mirror of am-token-check.401-retry-already-used, and the case 4.6 used to state backwards (review F-1)",
       "given": {
         "state": "REFRESHING",
         "input": {
