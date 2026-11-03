@@ -10,13 +10,23 @@ Repository `~/github/<REPO>`. Nothing is pushed, tagged or
 published; you never contact the owner's live Miniserver or Home Assistant.
 
 Work in your own worktree of the branch under review, never in the shared
-checkout:
+checkout. A branch is checked out in exactly one worktree at a time and the
+runner's worktree still holds it, so either the runner's worktree is gone
+(`git worktree list` tells you) or you review a detached copy of its tip:
 
 ```bash
-cd ~/github/<REPO>
-git worktree add ~/github/wt/<REPO>-review-<WP> wp/<WP>-<slug>
-cd ~/github/wt/<REPO>-review-<WP>
+R=~/github/<REPO>
+git -C "$R" worktree list                       # what holds what, before you add anything
+git -C "$R" worktree add --detach "$R/.wt/review-<WP>" "wp/<WP>-<slug>"
+cd "$R/.wt/review-<WP>"                          # start your host HERE
 ```
+
+`--detach` is the default because a green review commits nothing to the branch
+under review; only a `NOT MERGED` finding does, and Decision says how. Do **not**
+`git worktree add … main`: `main` is already checked out in `$R/.wt/main` and git
+refuses a second checkout of it. If you are reviewing an R.3 lane, start this
+host with `CLEAN_ROOM=1` too: the derived bodies the lane deleted are exactly
+what you must not read to certify that nobody read them.
 
 Read: `AGENTS.md`, the `review` skill (`.agents/skills/review/`, including
 `reference/checklist.md`), the package `docs/rework/prompts/WP-<WP>-*.md`, and
@@ -30,17 +40,56 @@ claims, scan for secrets and for AI attribution trailers in every commit
 must print nothing), and check evidence tags and `LIVE-CHECKS.md` entries for
 every protocol claim.
 
+Then run the provenance gate over the branch yourself, in the lane-scoped
+blocking form — the report's numbers are the claim, this is the measurement:
+
+```bash
+git ls-files -- <the files this branch touches> > .r3-targets
+uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets
+```
+
+`prek run --all-files` calls the same script report-only (exit 0 by design until
+WP-F.5), so it is never the provenance verdict. Read the summary lines: a
+`skipped, flagged -` means that scan judged nothing and is not a pass.
+
+Extra checks for an **R.3 lane** (`queue/RUN-R.3.md`), each with a command in
+your review file:
+
+- the lane's preflight holds in your worktree: `CLEAN_ROOM=1` was set for its
+  host, and `bash docs/provenance/owner-patches/guard-clean-room-cases.sh`
+  passes on `main`;
+- the `remove derived implementation` commit **precedes** any new code in the
+  branch (`git log --oneline main..HEAD` reads: removal, then rebuild);
+- every path in the lane's `.r3-forbidden` is absent from the session's visible
+  tool calls, and the report states the lane never opened them;
+- every vector of the lane's `docs/spec/vectors/*.json` is loaded by a test
+  (`grep -rn '<vector file>' tests/` names a test, not a fixture loader alone);
+- `uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)`
+  is green, so no public name, signature, dataclass field, base or enum member
+  moved without a CG ruling;
+- the gate numbers in the report are reproduced here, per file, in both scans
+  (reference and `prerewrite`).
+
 Decision:
-- **All green and the package is done:** `git switch main && git merge --no-ff
-  wp/<WP>-<slug>` in the shared checkout ONLY if `git -C ~/github/<REPO> status
-  --short` is empty and `git -C ~/github/<REPO> branch --show-current` prints
-  `main`; otherwise merge inside your worktree via
-  `git worktree add ~/github/wt/<REPO>-main main` and merge there. Write
-  `docs/rework/reports/REVIEW-<WP>.md` (findings, what you re-ran, merge
-  commit) and commit it on `main`.
+- **All green and the package is done:** merge in the repository's **existing**
+  `main` worktree — `git -C ~/github/<REPO>/.wt/main merge --no-ff wp/<WP>-<slug>`
+  — after confirming that worktree is clean (`git -C …/.wt/main status --short`
+  prints nothing). Only if this repository has no `.wt/main` may you merge in the
+  shared checkout, and then only when
+  `git -C ~/github/<REPO> branch --show-current` prints `main` and its
+  `status --short` is empty. Never create a second `main` worktree and never
+  merge into another branch. Write `docs/rework/reports/REVIEW-<WP>.md`
+  (findings, what you re-ran, merge commit) and commit it on `main`.
 - **Anything red, a scope violation, a secret, a trailer, or an unverified
   protocol claim:** do not merge. Write `docs/rework/reports/REVIEW-<WP>.md` on
   the branch with the findings, ranked, each with file:line and a concrete fix,
-  and finish with `NOT MERGED`.
+  and finish with `NOT MERGED`. That commit belongs on the branch, so review a
+  real checkout of it rather than the detached copy: once the runner has
+  reported, `git -C "$R" worktree remove .wt/<WP>` (its work is committed) and
+  `git -C "$R" worktree add "$R/.wt/review-<WP>" "wp/<WP>-<slug>"`.
+
+Remove your review worktree when you are done
+(`git -C ~/github/<REPO> worktree remove .wt/review-<WP>`), so the next reviewer
+of that branch can check the branch out for real.
 
 Never rewrite the agent's commits; fix nothing yourself beyond the review file.

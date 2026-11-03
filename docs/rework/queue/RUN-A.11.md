@@ -22,9 +22,9 @@ Home Assistant, and never use any `mcp__loxone__*` tool.
 working there on other branches):
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-A.11 -b wp/A.11-controls-climate main
-cd ~/github/wt/aioloxone-A.11
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/A.11" -b wp/A.11-controls-climate main
+cd "$R/.wt/A.11"
 ```
 
 **Read first, in this order:**
@@ -43,7 +43,7 @@ cd ~/github/wt/aioloxone-A.11
   `docs/contract.md` and `schema/`, `docs/protocol/` and `docs/controls/`, the
   in-repo `docs/rework/research/` copies, the Loxone PDFs and `LIVE-CHECKS.md`.
   Never open, grep, `git show` or `git log -p` the reference checkout
-  (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an installed
+  (`~/github/PyLoxone` and any worktree of it under `~/github`), `legacy/`, or an installed
   `pyloxone*` package; the reference map in your package prompt is for the R.2
   spec team. A missing spec is `BLOCKED`, not a reason to read code. The guard
   deny rules and `scripts/provenance/run_gate.sh` make it a failed run.

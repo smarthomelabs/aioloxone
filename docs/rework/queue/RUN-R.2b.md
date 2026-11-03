@@ -68,9 +68,9 @@ the RE notes, live-check results, the research documents, the merged
 **Work in your own worktree, never in the shared checkout:**
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-R.2b -b wp/R.2b-structure-spec main
-cd ~/github/wt/aioloxone-R.2b
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/R.2b" -b wp/R.2b-structure-spec main
+cd "$R/.wt/R.2b"
 ```
 
 **Read first, in this order:**
