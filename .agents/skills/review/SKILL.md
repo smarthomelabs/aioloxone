@@ -67,7 +67,7 @@ One line per finding, file and line where possible, then the overall assessment:
 1. [CRITICAL] src/aioloxone/transport/session.py:143 - token hash logged at DEBUG via f-string
 2. [PROBLEM] the integration package, cover entity (line 87) - position set from the command, not read back
 3. [SUGGESTION] tests/test_alarm.py:45 - add the non-vacuity note for the arm-home regression test
-4. [NIT][PRE-EXISTING] const.py:12 - unused constant
+4. [NIT][PRE-EXISTING] src/aioloxone/errors.py:12 - unused constant
 Overall assessment: request changes.
 ```
 
