@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,12 +30,53 @@ BASH = shutil.which("bash") or "/bin/bash"
 GIT = shutil.which("git") or "/usr/bin/git"
 
 
+#: Inherited git context that makes a throw-away repository resolve to the
+#: enclosing one: a pre-commit hook runs pytest with ``GIT_DIR`` (and friends)
+#: set, and an unset ``HOME`` re-exposes the user's global config. Everything
+#: matching is dropped from a temp repo's environment (WP-F.8 review round 1:
+#: without this the fast prek subset poisons the worktree's own index, and has).
+_GIT_CONTEXT = re.compile(r"^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE|PREFIX)$")
+
+
+def _scrub_git_context(**overrides: str) -> dict[str, str]:
+    """The ambient environment minus the inherited git context (see ``_GIT_CONTEXT``)."""
+    env = {k: v for k, v in os.environ.items() if not _GIT_CONTEXT.match(k)}
+    env.update(overrides)
+    return env
+
+
+def _git_env(repo: Path, **overrides: str) -> dict[str, str]:
+    """The environment for a throw-away git call: an isolated identity, no inherited context.
+
+    ``core.hooksPath=/dev/null`` is passed on the command line by callers so a
+    hook installed in *this* repository cannot fire inside the temp repo; only
+    temp calls carry it — real commits in this repository always run the
+    owner's hook.
+    """
+    return _scrub_git_context(
+        GIT_AUTHOR_NAME="gate",
+        GIT_AUTHOR_EMAIL="gate@example.invalid",
+        GIT_COMMITTER_NAME="gate",
+        GIT_COMMITTER_EMAIL="gate@example.invalid",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_SYSTEM=os.devnull,
+        HOME=str(repo),
+        **overrides,
+    )
+
+
 def _run(args: Sequence[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run the gate inside the repository, as prek and CI do, with test overrides."""
+    """Run the gate inside the repository, as prek and CI do, with test overrides.
+
+    The gate resolves reference repositories with ``git -C``; an inherited
+    ``GIT_DIR`` (a pre-commit hook runs pytest with it set) would point those
+    at this repository instead, so the gate starts from a scrubbed environment
+    (WP-F.8 review round 1).
+    """
     return subprocess.run(
         [BASH, str(GATE), *args],
         cwd=REPO_ROOT,
-        env={**os.environ, **env},
+        env=_scrub_git_context(**env),
         capture_output=True,
         text=True,
         check=False,
@@ -49,26 +91,14 @@ def reference_repository(tmp_path_factory: pytest.TempPathFactory) -> Path:
     specs) and under ``custom_components/loxone/`` like the real reference
     project, which the default ``--ref`` layout points at.
     """
-    import os
-    import shutil
-
     repo = tmp_path_factory.mktemp("gate-repo")
     shutil.copy(GOLDEN / "reference_impl.py", repo / "reference_impl.py")
     nested = repo / "custom_components" / "loxone"
     nested.mkdir(parents=True)
     shutil.copy(GOLDEN / "reference_impl.py", nested / "reference_impl.py")
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "gate",
-        "GIT_AUTHOR_EMAIL": "gate@example.invalid",
-        "GIT_COMMITTER_NAME": "gate",
-        "GIT_COMMITTER_EMAIL": "gate@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "HOME": str(repo),
-    }
+    env = _git_env(repo)
     for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "reference"]):
-        subprocess.run([GIT, *command], cwd=repo, env=env, check=True)
+        subprocess.run([GIT, "-c", "core.hooksPath=/dev/null", *command], cwd=repo, env=env, check=True)
     return repo
 
 
@@ -261,6 +291,7 @@ def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path:
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
         cwd=REPO_ROOT,
+        env=_scrub_git_context(),
         capture_output=True,
         text=True,
         check=True,
@@ -268,6 +299,7 @@ def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path:
     blob = subprocess.run(
         ["git", "show", "HEAD:tests/provenance/golden/independent_impl.py"],  # noqa: S607
         cwd=REPO_ROOT,
+        env=_scrub_git_context(),
         capture_output=True,
         text=True,
         check=True,

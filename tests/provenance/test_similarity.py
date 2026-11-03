@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -53,19 +54,37 @@ def _golden(name: str) -> str:
     return (GOLDEN / name).read_text(encoding="utf-8")
 
 
+_GIT_CONTEXT = re.compile(r"^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE|PREFIX)$")
+
+
 def _git(repo: Path, *args: str) -> None:
-    """Run git in *repo* with an identity of its own and no user config."""
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "gate",
-        "GIT_AUTHOR_EMAIL": "gate@example.invalid",
-        "GIT_COMMITTER_NAME": "gate",
-        "GIT_COMMITTER_EMAIL": "gate@example.invalid",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_SYSTEM": os.devnull,
-        "HOME": str(repo),
-    }
-    subprocess.run(["git", *args], cwd=repo, env=env, check=True)  # noqa: S607 - git from PATH
+    """Run git in *repo* with an identity of its own and no user config.
+
+    Inherited git context (``GIT_DIR`` and friends — set when a pre-commit
+    hook runs pytest) is dropped so the throw-away repository cannot resolve
+    to the enclosing worktree, and ``core.hooksPath=/dev/null`` keeps a hook
+    installed in this repository from firing inside the temp repo. Only temp
+    calls carry it; real commits here always run the owner's hook
+    (WP-F.8 review round 1).
+    """
+    env = {k: v for k, v in os.environ.items() if not _GIT_CONTEXT.match(k)}
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "gate",
+            "GIT_AUTHOR_EMAIL": "gate@example.invalid",
+            "GIT_COMMITTER_NAME": "gate",
+            "GIT_COMMITTER_EMAIL": "gate@example.invalid",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "HOME": str(repo),
+        }
+    )
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *args],  # noqa: S607 - git from PATH
+        cwd=repo,
+        env=env,
+        check=True,
+    )
 
 
 def _corpus_from_text(source: str = "", name: str = "reference_impl.py") -> Any:
