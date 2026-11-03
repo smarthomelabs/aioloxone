@@ -86,7 +86,7 @@ from tokenize import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 MODULE = "similarity"
 EXACT = "exact"
@@ -391,6 +391,75 @@ def member_names(node: ast.ClassDef) -> list[str]:
     return _bound_names(node.body)
 
 
+def pinned_statements(source: str) -> frozenset[str]:
+    """Return the canonical keys of statements a snapshot pins verbatim.
+
+    A module-level or class-level assignment, type alias or import that a
+    snapshot carries *in full* — an enum member such as ``TEXT = 0``, a type
+    alias such as ``CommandHandler = Callable[...]``, an import line — is text
+    CG-5 forces an R.3 lane to write character for character. It cannot be
+    evidence of derivation, so the interface mask may hide it whole. What a
+    snapshot reduces to ``X = ...`` is not pinned: only the name is, and the
+    name rules already mask what that justifies.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        message = f"cannot parse interface snapshot: {exc}"
+        raise ScanError(message) from exc
+    return frozenset(
+        key
+        for node in _pinnable_statements(list(tree.body))
+        if (text := ast.get_source_segment(source, node)) is not None
+        for key in (statement_key(text),)
+    )
+
+
+def _pinnable_statements(body: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
+    """Yield the statements whose full text a snapshot can pin: never a body."""
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(node, ast.ClassDef):
+            yield from _pinnable_statements(node.body)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.TypeAlias, ast.Import, ast.ImportFrom)):
+            yield node
+        elif isinstance(node, ast.If):
+            for block in (node.body, node.orelse):
+                yield from _pinnable_statements(block)
+        elif isinstance(node, (ast.Try, ast.TryStar)):
+            for block in (node.body, node.orelse, node.finalbody):
+                yield from _pinnable_statements(block)
+            for handler in node.handlers:
+                yield from _pinnable_statements(handler.body)
+
+
+def statement_key(text: str) -> str:
+    """Return the canonical token text of one statement, for snapshot matching.
+
+    Quotes and layout do not count (stubgen prefers single quotes), and neither
+    do comments: two statements key the same when their significant tokens are
+    the same, string literals compared by value.
+    """
+    parts: list[str] = []
+    for info in generate_tokens(_readline(text)):
+        if info.type in DROP_TOKENS:
+            continue
+        if info.type in STRING_TOKENS:
+            parts.append(_canonical_string(info.string))
+            continue
+        parts.append(info.string)
+    return "\x1f".join(parts)
+
+
+def _canonical_string(text: str) -> str:
+    """Return a string token compared by value, so quote style cannot matter."""
+    try:
+        return repr(ast.literal_eval(text))
+    except (ValueError, SyntaxError):
+        return text
+
+
 def _header_regions(node: ast.stmt) -> list[tuple[Position, Position]]:
     """Return the ``[start, end)`` source regions of one declaration's header.
 
@@ -456,15 +525,25 @@ def _field_region(node: ast.AnnAssign) -> tuple[Position, Position] | None:
     return ((node.lineno, node.col_offset), end)
 
 
-def interface_spans(source: str, names: frozenset[str], tokens: Sequence[Token]) -> list[tuple[int, int]]:
-    """Return the token spans of *source* that belong to an interface in *names*.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InterfaceSlice:
+    """What one snapshot pins for one module: the names, and the verbatim statements."""
+
+    names: frozenset[str]
+    pinned: frozenset[str]
+
+
+def interface_spans(source: str, interface: InterfaceSlice, tokens: Sequence[Token]) -> list[tuple[int, int]]:
+    """Return the token spans of *source* that belong to the pinned interface.
 
     Masked: ``def``/``class`` headers (including the methods of a class the
     snapshot names), class-level and module-level annotated fields, ``type``
-    aliases and ``__all__`` — each only when its name appears in the snapshot.
-    Never masked: bodies, parameter defaults and decorator arguments. The spans
-    are token-index ranges in the same shape the allow-list mask produces, so
-    winnowing drops a window that touches one.
+    aliases and ``__all__`` — each only when its name appears in the snapshot —
+    plus, anywhere at module or class level, any assignment, alias or import
+    whose full text a snapshot carries verbatim. Never masked: bodies,
+    parameter defaults and decorator arguments. The spans are token-index
+    ranges in the same shape the allow-list mask produces, so winnowing drops
+    a window that touches one.
     """
     try:
         tree = ast.parse(source)
@@ -472,10 +551,22 @@ def interface_spans(source: str, names: frozenset[str], tokens: Sequence[Token])
         message = f"cannot parse source for the interface mask: {exc}"
         raise ScanError(message) from exc
 
-    regions = _declaration_regions(list(tree.body), names)
+    body = list(tree.body)
+    regions = _declaration_regions(body, interface.names)
+    regions.extend(_whole(node) for node in _pinnable_statements(body) if _pinned(node, interface, source))
     if not regions:
         return []
     return _runs(tokens, regions)
+
+
+def _pinned(node: ast.stmt, interface: InterfaceSlice, source: str) -> bool:
+    """Return True when *node*'s full text is a statement the snapshot pins verbatim."""
+    if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.TypeAlias, ast.Import, ast.ImportFrom)):
+        return False
+    if not any(name in interface.names for name in _bound_names([node])):
+        return False
+    text = ast.get_source_segment(source, node)
+    return text is not None and statement_key(text) in interface.pinned
 
 
 def _declaration_regions(body: Sequence[ast.stmt], names: frozenset[str]) -> list[tuple[Position, Position]]:
@@ -546,13 +637,13 @@ def _runs(tokens: Sequence[Token], regions: Sequence[tuple[Position, Position]])
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InterfaceMask:
-    """The snapshot names per module, keyed by the path suffix that reaches them."""
+    """The snapshot interface per module, keyed by the path suffix that reaches it."""
 
     directory: Path
-    entries: dict[str, frozenset[str]]
+    entries: dict[str, InterfaceSlice]
 
-    def names_for(self, path: Path) -> frozenset[str] | None:
-        """Return the snapshot names that mask *path*, or ``None`` when unmapped."""
+    def interface_for(self, path: Path) -> InterfaceSlice | None:
+        """Return the snapshot interface that masks *path*, or ``None`` when unmapped."""
         parts = path.parts
         for index in range(len(parts)):
             suffix = Path(*parts[index:]).with_suffix(".py").as_posix()
@@ -572,7 +663,7 @@ def load_interface_mask(directory: Path) -> InterfaceMask:
     if not directory.is_dir():
         message = f"interface snapshot directory {directory} does not exist"
         raise ScanError(message)
-    entries: dict[str, frozenset[str]] = {}
+    entries: dict[str, InterfaceSlice] = {}
     for path in sorted(directory.rglob("*.pyi")):
         try:
             source = path.read_text(encoding="utf-8")
@@ -580,7 +671,7 @@ def load_interface_mask(directory: Path) -> InterfaceMask:
             message = f"cannot read interface snapshot {path}: {exc}"
             raise ScanError(message) from exc
         key = path.relative_to(directory).with_suffix(".py").as_posix()
-        entries[key] = snapshot_names(source)
+        entries[key] = InterfaceSlice(names=snapshot_names(source), pinned=pinned_statements(source))
     if not entries:
         message = f"interface snapshot directory {directory} holds no .pyi file"
         raise ScanError(message)
@@ -1038,7 +1129,7 @@ def scan_source(
     pass_name: str,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
-    interface_names: frozenset[str] | None = None,
+    interface: InterfaceSlice | None = None,
 ) -> PassResult:
     """Run one pass over *source* and report its similarity to *corpus*.
 
@@ -1046,15 +1137,15 @@ def scan_source(
     neither counts towards the denominator nor produces a hit. An entry that
     only names a fingerprint is dropped from the hit set instead.
 
-    *interface_names* (from ``--mask-interface``) additionally masks the
-    declaration headers of every name the interface snapshot declares for this
-    module; see :func:`interface_spans`. Both masks count towards ``masked``.
+    *interface* (from ``--mask-interface``) additionally masks the interface the
+    snapshot pins for this module; see :func:`interface_spans`. Both masks count
+    towards ``masked``.
     """
     tokens = tokenise(source, pass_name)
     sequences = [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)]
     spans = mask_spans(tokens, sequences)
-    if interface_names is not None:
-        spans = [*spans, *interface_spans(source, interface_names, tokens)]
+    if interface is not None:
+        spans = [*spans, *interface_spans(source, interface, tokens)]
     all_grams = grams_for(tokens, pass_name=pass_name)
     grams = drop_masked(all_grams, spans)
     selected = winnow(grams)
@@ -1080,7 +1171,7 @@ def hit_shapes(
     pass_name: str,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
-    interface_names: frozenset[str] | None = None,
+    interface: InterfaceSlice | None = None,
 ) -> list[tuple[tuple[int, int], str, int, str]]:
     """Return ``(line range, token text, fingerprint, corpus file)`` for each hit window.
 
@@ -1090,8 +1181,8 @@ def hit_shapes(
     """
     tokens = tokenise(source, pass_name)
     spans = mask_spans(tokens, [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)])
-    if interface_names is not None:
-        spans = [*spans, *interface_spans(source, interface_names, tokens)]
+    if interface is not None:
+        spans = [*spans, *interface_spans(source, interface, tokens)]
     grams = drop_masked(grams_for(tokens, pass_name=pass_name), spans)
     excused = allowed_fingerprints(entries, pass_name)
     owners = corpus.owners(pass_name)
@@ -1122,11 +1213,11 @@ def shape_report(  # noqa: PLR0913 - the scan context is what callers already ho
         source = path.read_text(encoding="utf-8")
     except OSError:
         return ""
-    names = mask.names_for(path) if mask is not None else None
+    names = mask.interface_for(path) if mask is not None else None
     lines = []
     for pass_name in PASSES:
         for (first, last), text, fp, owner in hit_shapes(
-            source, pass_name=pass_name, corpus=corpus, entries=entries, interface_names=names
+            source, pass_name=pass_name, corpus=corpus, entries=entries, interface=names
         ):
             lines.append(f"      {pass_name} {first}-{last}  {owner}\n        fingerprint {fp}\n        tokens {text}")
     return "\n".join(lines)
@@ -1162,7 +1253,7 @@ def scan_file(
     except OSError as exc:
         message = f"cannot read {path}: {exc}"
         raise ScanError(message) from exc
-    names = mask.names_for(path) if mask is not None else None
+    names = mask.interface_for(path) if mask is not None else None
     return FileResult(
         path=_display(path, root=root),
         passes=tuple(
@@ -1171,7 +1262,7 @@ def scan_file(
                 pass_name=name,
                 corpus=corpus,
                 entries=entries,
-                interface_names=names,
+                interface=names,
             )
             for name in PASSES
         ),
@@ -1335,9 +1426,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         dest="mask_interface",
         default=None,
         metavar="DIR",
-        help="mask the declaration headers of every name in the interface snapshot under DIR, for "
-        "every --ref of this run; meant for the pre-rewrite scan, where keeping the public interface "
-        "is required and is not evidence of derivation",
+        help="mask the interface the snapshot under DIR pins for each scanned module "
+        "(declaration heads, pinned fields/aliases/imports): a byte-identical public "
+        "interface is required by CG-5 and is not evidence of derivation",
     )
     args = parser.parse_args(argv)
 
@@ -1360,7 +1451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "(fingerprint sets live in the user cache dir, never in the repository)"
     )
     if mask is not None:
-        covered = sum(1 for path in files if mask.names_for(path) is not None)
+        covered = sum(1 for path in files if mask.interface_for(path) is not None)
         print(
             f"  interface mask: {args.mask_interface} ({len(mask.entries)} snapshot(s), "
             f"{covered} target file(s) masked)"
