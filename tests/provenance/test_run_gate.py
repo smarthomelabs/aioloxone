@@ -215,6 +215,42 @@ def test_targets_file_scans_only_the_listed_files(reference_repository: Path, tm
     assert "scan similarity: ran, flagged 0" in blocking.stdout
 
 
+def test_a_prose_target_does_not_stop_similarity_judging_the_python(
+    reference_repository: Path, dirty_tree: Path, tmp_path: Path
+) -> None:
+    """A lane list may hold prose; the similarity passes read Python only.
+
+    ``similarity.py`` keeps an explicitly named file whatever its extension
+    and exits 2 on one it cannot tokenise, so feeding it ``NOTES.md`` used to
+    end the run with ``ran, error (exit 2 …)`` and no verdict on the lane's
+    actual Python. The gate filters the list for the similarity passes; the
+    citation scan still receives the prose.
+    """
+    notes = tmp_path / "NOTES.md"
+    notes.write_text("# Lane notes\n\nNothing in here is code.\n", encoding="utf-8")
+    targets = tmp_path / "targets"
+    targets.write_text(f"{notes}\n{dirty_tree / 'src' / 'copied.py'}\n", encoding="utf-8")
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {"PROVENANCE_TARGETS": ""}
+    result = _run(["--blocking", "--targets-file", str(targets)], env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "error (exit 2" not in result.stdout, "the prose target must not break the similarity scan"
+    assert "scan similarity: ran, flagged 1" in result.stdout, "the Python target must still be judged"
+
+
+def test_a_targets_file_of_only_prose_skips_similarity_with_a_note(
+    reference_repository: Path, dirty_tree: Path, tmp_path: Path
+) -> None:
+    """Nothing Python left to scan is a stated skip, not an error and not a pass-by-silence."""
+    notes = tmp_path / "NOTES.md"
+    notes.write_text("# Lane notes\n", encoding="utf-8")
+    targets = tmp_path / "targets"
+    targets.write_text(f"{notes}\n", encoding="utf-8")
+    env = _env(reference_repository, dirty_tree, tmp_path / "cache") | {"PROVENANCE_TARGETS": ""}
+    result = _run(["--blocking", "--targets-file", str(targets)], env)
+    assert "similarity scan skipped: the target list holds no Python" in result.stdout
+    assert "scan similarity: skipped, flagged -" in result.stdout
+
+
 def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path: Path) -> None:
     """Finding L-5: rebuilt tests are compared with the deleted tests, too.
 

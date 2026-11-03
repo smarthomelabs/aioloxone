@@ -105,6 +105,17 @@ if [ "${#TARGET_ARGS[@]}" -eq 0 ]; then
     TARGET_ARGS=(src tests)
 fi
 
+# The similarity passes read Python only: a lane list may hold prose or JSON
+# (docs files the citation lint must see), and similarity exits 2 on a target
+# it cannot tokenise. Keep directories (similarity walks them for .py itself)
+# and .py files; the citation scan below still receives the full list.
+SIM_ARGS=()
+for entry in "${TARGET_ARGS[@]}"; do
+    if [ -d "$entry" ] || [ "${entry##*.}" = "py" ]; then
+        SIM_ARGS+=("$entry")
+    fi
+done
+
 ALLOWLIST="${PROVENANCE_ALLOWLIST:-scripts/provenance/allowlist.toml}"
 REPO="$PWD"
 
@@ -223,13 +234,18 @@ if [ "${#missing_refs[@]}" -gt 0 ]; then
 fi
 
 if [ "${#REF_ARGS[@]}" -gt 0 ]; then
-    args=(uv run python scripts/provenance/similarity.py "${REF_ARGS[@]}" --allowlist "$ALLOWLIST")
-    [ -n "${PROVENANCE_CACHE_DIR:-}" ] && args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
-    [ -n "${PROVENANCE_JSON_DIR:-}" ] && args+=(--json "${PROVENANCE_JSON_DIR}/similarity.json")
-    if [ "$MODE" = "report" ]; then
-        args+=(--report-only)
+    if [ "${#SIM_ARGS[@]}" -eq 0 ]; then
+        note "similarity scan skipped: the target list holds no Python files or directories"
+        summary+=("  scan similarity: skipped, flagged -")
+    else
+        args=(uv run python scripts/provenance/similarity.py "${REF_ARGS[@]}" --allowlist "$ALLOWLIST")
+        [ -n "${PROVENANCE_CACHE_DIR:-}" ] && args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
+        [ -n "${PROVENANCE_JSON_DIR:-}" ] && args+=(--json "${PROVENANCE_JSON_DIR}/similarity.json")
+        if [ "$MODE" = "report" ]; then
+            args+=(--report-only)
+        fi
+        run_scan "similarity" similarity "${args[@]}" "${SIM_ARGS[@]}"
     fi
-    run_scan "similarity" similarity "${args[@]}" "${TARGET_ARGS[@]}"
 else
     note "similarity scan skipped: no reference corpus is available here"
     summary+=("  scan similarity: skipped, flagged -")
@@ -241,15 +257,20 @@ if [ -n "$PREREWRITE" ]; then
     pre_src="${REPO}@${PREREWRITE}:src"
     pre_tests="${REPO}@${PREREWRITE}:tests"
     if ref_is_readable "prerewrite=${pre_src}" && ref_is_readable "prerewrite-tests=${pre_tests}"; then
-        pre_args=(uv run python scripts/provenance/similarity.py
-            --ref "prerewrite=${pre_src}" --ref "prerewrite-tests=${pre_tests}"
-            --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST")
-        [ -n "${PROVENANCE_CACHE_DIR:-}" ] && pre_args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
-        [ -n "${PROVENANCE_JSON_DIR:-}" ] && pre_args+=(--json "${PROVENANCE_JSON_DIR}/prerewrite.json")
-        if [ "$MODE" = "report" ]; then
-            pre_args+=(--report-only)
+        if [ "${#SIM_ARGS[@]}" -eq 0 ]; then
+            note "prerewrite scan skipped: the target list holds no Python files or directories"
+            summary+=("  scan prerewrite: skipped, flagged -")
+        else
+            pre_args=(uv run python scripts/provenance/similarity.py
+                --ref "prerewrite=${pre_src}" --ref "prerewrite-tests=${pre_tests}"
+                --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST")
+            [ -n "${PROVENANCE_CACHE_DIR:-}" ] && pre_args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
+            [ -n "${PROVENANCE_JSON_DIR:-}" ] && pre_args+=(--json "${PROVENANCE_JSON_DIR}/prerewrite.json")
+            if [ "$MODE" = "report" ]; then
+                pre_args+=(--report-only)
+            fi
+            run_scan "prerewrite" similarity "${pre_args[@]}" "${SIM_ARGS[@]}"
         fi
-        run_scan "prerewrite" similarity "${pre_args[@]}" "${TARGET_ARGS[@]}"
     elif [ "$MODE" = "blocking" ] && [ -z "${PROVENANCE_ALLOW_MISSING_REFS:-}" ]; then
         echo ""
         echo "run_gate: --prerewrite ${PREREWRITE}: cannot read ${pre_src} or ${pre_tests} here" >&2
