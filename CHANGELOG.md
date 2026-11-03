@@ -286,6 +286,20 @@ packages (A.3–A.7).
 
 ### Tooling
 
+- The blocking provenance gate can no longer be steered into a pass by the run
+  it is judging (WP-G.4, finding G-11). `--blocking` is sticky — a later
+  `--report-only` is a usage error, not a downgrade — and it requires
+  `--prerewrite`: the rev must equal the new committed pin
+  `docs/provenance/prerewrite-rev` or the rev the dispatch exported as
+  `R3_PREREWRITE`, and a scanned path the pre-rewrite tree does not know must
+  be new work rather than a committed rename. A scan that ran on part of the
+  configured corpus now says `ran (k of n refs)` and names the refs it skipped,
+  honouring `PROVENANCE_ALLOW_MISSING_REFS=1` prints that the opt-out was set,
+  and an unresolvable default `reference-current` fails a blocking run instead
+  of shrinking the corpus in silence. The gate also drops the git plumbing
+  variables a hook exports (`GIT_DIR` and friends) before its first
+  `git` call, so a caller cannot redirect its reference lookups to another
+  repository. Report-only mode — what prek and CI run — is unchanged.
 - The agent guardrails now hold where they previously only looked like they
   did (WP-F.2, delivered as `docs/provenance/owner-patches/05`–`08` for the
   owner to apply). A path is judged in the worktree that owns it and a shell
