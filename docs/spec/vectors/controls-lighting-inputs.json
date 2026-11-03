@@ -209,7 +209,7 @@
       "expect": {
         "action": "hsv(10,20,0)"
       },
-      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) — regression pin, see report §5.1"
+      "current": "the merged builder's or-chain drops the explicit 0 % in favour of the last-known brightness (30 % here; only when no level was ever reported does it reach 100 %) — regression pin; the spec rule is lighting.md §Turn-on planning with README §Value reading rule 1 (owner decision N7)"
     },
     {
       "id": "ctl-lt-015",
