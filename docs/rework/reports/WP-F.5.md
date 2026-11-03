@@ -291,7 +291,7 @@ file** (reproduced: one changed line), so every command below ran with
 | `uv build` + `tar tzf … \| grep -E '^(docs/rework\|docs/provenance\|scripts/guard\|\.agents\|\.claude\|\.gemini\|\.github/workflows\|tests/provenance\|tests/meta\|AGENTS\.md\|…)'` | **no output**; 185 files, wheel 50 |
 | `git apply --check` on `11`, `12`, `13`, `14` (each alone on `a85e084`, then all four in sequence) | clean, then 3 files / +193 / −12 |
 | `actionlint .github/workflows/*.yaml` on the patched pair | exit 0 |
-| gitleaks history + work-tree scans on the final branch | 415 commits / 7.08 MB / no leaks; work tree no leaks |
+| gitleaks history + work-tree scans on the final branch tip | history **426 commits / 7.19 MB / no leaks**; work tree 5.86 MB / no leaks (the §2 figures are the same scans one commit earlier) |
 
 New tests: 19 (`tests/test_package.py` 8, `tests/test_gitleaks_allowlist.py` 8,
 `tests/provenance/test_git_env.py` 3), plus the existing 129 provenance tests still
