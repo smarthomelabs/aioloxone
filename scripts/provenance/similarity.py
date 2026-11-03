@@ -128,10 +128,17 @@ class ScanError(ValueError):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Token:
-    """One significant token: its text for the pass, and its first source line."""
+    """One significant token: its text for the pass, its start position.
+
+    ``pos`` is the ``(line, column)`` the token starts at, in the same units
+    :mod:`ast` reports. The interface mask of ``--mask-interface`` locates
+    declarations with the AST and maps them back onto the token list, so the two
+    views of the source have to speak the same coordinates.
+    """
 
     text: str
     line: int
+    pos: tuple[int, int] = (0, 0)
 
 
 # --------------------------------------------------------------------------- #
@@ -188,7 +195,7 @@ def tokenise(source: str, pass_name: str) -> list[Token]:
             continue
         if info.type in STRING_TOKENS and info.start in docstrings:
             continue
-        tokens.append(Token(text=_token_text(info, pass_name=pass_name), line=info.start[0]))
+        tokens.append(Token(text=_token_text(info, pass_name=pass_name), line=info.start[0], pos=info.start))
     return tokens
 
 
@@ -316,6 +323,268 @@ def mask_spans(tokens: Sequence[Token], sequences: Sequence[Sequence[str]]) -> l
             else:
                 index += 1
     return sorted(spans)
+
+
+# --------------------------------------------------------------------------- #
+# interface mask (``--mask-interface``)
+# --------------------------------------------------------------------------- #
+
+
+Position = tuple[int, int]
+
+
+def snapshot_names(source: str) -> frozenset[str]:
+    """Return the public names a snapshot ``.pyi`` declares.
+
+    A name counts when the snapshot binds it at module level (``def``, ``class``,
+    an assignment, an annotated declaration, an import or ``__all__``) or inside
+    a class body (a method or a class-level field). These are the names an R.3
+    lane must keep — CG-5 — so they are the only ones the interface mask may
+    ever hide.
+
+    Raises :class:`ScanError` when the snapshot does not parse.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        message = f"cannot parse interface snapshot: {exc}"
+        raise ScanError(message) from exc
+
+    names: set[str] = set(_bound_names(tree.body))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names.update(member_names(node))
+    return frozenset(names)
+
+
+def _bound_names(body: Sequence[ast.stmt]) -> list[str]:
+    """Return every name the given statements bind, ``__all__`` entries included."""
+    found: list[str] = []
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found.append(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                found.extend(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
+            if _is_all(node) and isinstance(node.value, (ast.List, ast.Tuple)):
+                found.extend(
+                    element.value
+                    for element in node.value.elts
+                    if isinstance(element, ast.Constant) and isinstance(element.value, str)
+                )
+        elif isinstance(node, ast.AnnAssign):
+            found.extend(name.id for name in ast.walk(node.target) if isinstance(name, ast.Name))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.extend(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.If):
+            found.extend(_bound_names(node.body))
+    return found
+
+
+def _is_all(node: ast.Assign) -> bool:
+    """Return True for the ``__all__ = [...]`` statement."""
+    return any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+
+
+def member_names(node: ast.ClassDef) -> list[str]:
+    """Return the names the class body of a snapshot binds (methods and fields)."""
+    return _bound_names(node.body)
+
+
+def _header_regions(node: ast.stmt) -> list[tuple[Position, Position]]:
+    """Return the ``[start, end)`` source regions of one declaration's header.
+
+    The header is the signature: the ``def``/``class`` keyword through the token
+    before the body starts. Decorators contribute their own name but never their
+    arguments, and no parameter default is included — those carry logic, and the
+    mask exists to hide the interface, not a body.
+    """
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return []
+    start = (node.lineno, node.col_offset)
+    end = (node.body[0].lineno, node.body[0].col_offset)
+    regions: list[tuple[Position, Position]] = [(start, end)]
+    regions.extend(
+        ((decorator.lineno, decorator.col_offset), _head_end(decorator)) for decorator in node.decorator_list
+    )
+    for value in _defaults(node):
+        default = (
+            (value.lineno, value.col_offset),
+            (value.end_lineno or value.lineno, value.end_col_offset or 0),
+        )
+        regions = _subtract(regions, default)
+    return regions
+
+
+def _head_end(decorator: ast.expr) -> Position:
+    """Return where a decorator stops being a name and starts being arguments."""
+    if isinstance(decorator, ast.Call):
+        return (decorator.func.end_lineno or decorator.lineno, decorator.func.end_col_offset or 0)
+    return (decorator.end_lineno or decorator.lineno, decorator.end_col_offset or 0)
+
+
+def _defaults(node: ast.stmt) -> list[ast.expr]:
+    """Return every default-value expression of a function header."""
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    arguments = node.args
+    return [*arguments.defaults, *[value for value in arguments.kw_defaults if value is not None]]
+
+
+def _subtract(
+    regions: Sequence[tuple[Position, Position]], hole: tuple[Position, Position]
+) -> list[tuple[Position, Position]]:
+    """Return *regions* with *hole* cut out, keeping token order."""
+    out: list[tuple[Position, Position]] = []
+    hole_start, hole_end = hole
+    for start, end in regions:
+        if hole_end <= start or hole_start >= end:
+            out.append((start, end))
+            continue
+        if start < hole_start:
+            out.append((start, hole_start))
+        if hole_end < end:
+            out.append((hole_end, end))
+    return out
+
+
+def _field_region(node: ast.AnnAssign) -> tuple[Position, Position] | None:
+    """Return the region of an annotated declaration, its value excluded."""
+    if not isinstance(node.target, ast.Name):
+        return None
+    end = (node.annotation.end_lineno or node.lineno, node.annotation.end_col_offset or 0)
+    return ((node.lineno, node.col_offset), end)
+
+
+def interface_spans(source: str, names: frozenset[str], tokens: Sequence[Token]) -> list[tuple[int, int]]:
+    """Return the token spans of *source* that belong to an interface in *names*.
+
+    Masked: ``def``/``class`` headers (including the methods of a class the
+    snapshot names), class-level and module-level annotated fields, ``type``
+    aliases and ``__all__`` — each only when its name appears in the snapshot.
+    Never masked: bodies, parameter defaults and decorator arguments. The spans
+    are token-index ranges in the same shape the allow-list mask produces, so
+    winnowing drops a window that touches one.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        message = f"cannot parse source for the interface mask: {exc}"
+        raise ScanError(message) from exc
+
+    regions = _declaration_regions(list(tree.body), names)
+    if not regions:
+        return []
+    return _runs(tokens, regions)
+
+
+def _declaration_regions(body: Sequence[ast.stmt], names: frozenset[str]) -> list[tuple[Position, Position]]:
+    """Return the header regions of the declarations of one module or class body.
+
+    Recurses into the body of a class the snapshot names, because a class's
+    method signatures are part of the interface CG-5 keeps. A class the snapshot
+    does not name is not masked at all: it is new, and its every token counts.
+    """
+    regions: list[tuple[Position, Position]] = []
+    for node in body:
+        regions.extend(_masked_declaration(node, names))
+    return regions
+
+
+def _masked_declaration(node: ast.stmt, names: frozenset[str]) -> list[tuple[Position, Position]]:
+    """Return the masked regions contributed by one declaration, if any."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if node.name not in names:
+            return []
+        regions = _header_regions(node)
+        if isinstance(node, ast.ClassDef):
+            regions.extend(_declaration_regions(node.body, names))
+        return regions
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in names:
+        region = _field_region(node)
+        return [region] if region is not None else []
+    if _whole_declaration(node, names):
+        return [_whole(node)]
+    return []
+
+
+def _whole_declaration(node: ast.stmt, names: frozenset[str]) -> bool:
+    """Return True when the whole statement text is interface the snapshot keeps.
+
+    A type alias and the ``__all__`` listing are pure interface: they carry no
+    behaviour, and CG-5 obliges the lane to declare the very same thing.
+    """
+    if isinstance(node, ast.TypeAlias):
+        return isinstance(node.name, ast.Name) and node.name.id in names
+    return bool(isinstance(node, ast.Assign) and _is_all(node) and "__all__" in names)
+
+
+def _whole(node: ast.stmt) -> tuple[Position, Position]:
+    """Return the full source region of a statement."""
+    return ((node.lineno, node.col_offset), (node.end_lineno or node.lineno, node.end_col_offset or 0))
+
+
+def _runs(tokens: Sequence[Token], regions: Sequence[tuple[Position, Position]]) -> list[tuple[int, int]]:
+    """Turn source regions into the token-index spans that fall inside them."""
+
+    def inside(pos: Position) -> bool:
+        return any(start <= pos < end for start, end in regions)
+
+    spans: list[tuple[int, int]] = []
+    run_start: int | None = None
+    for index, token in enumerate(tokens):
+        if inside(token.pos):
+            if run_start is None:
+                run_start = index
+        elif run_start is not None:
+            spans.append((run_start, index - 1))
+            run_start = None
+    if run_start is not None:
+        spans.append((run_start, len(tokens) - 1))
+    return spans
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InterfaceMask:
+    """The snapshot names per module, keyed by the path suffix that reaches them."""
+
+    directory: Path
+    entries: dict[str, frozenset[str]]
+
+    def names_for(self, path: Path) -> frozenset[str] | None:
+        """Return the snapshot names that mask *path*, or ``None`` when unmapped."""
+        parts = path.parts
+        for index in range(len(parts)):
+            suffix = Path(*parts[index:]).with_suffix(".py").as_posix()
+            found = self.entries.get(suffix)
+            if found is not None:
+                return found
+        return None
+
+
+def load_interface_mask(directory: Path) -> InterfaceMask:
+    """Read every ``.pyi`` under *directory* into one :class:`InterfaceMask`.
+
+    Raises :class:`ScanError` when the directory is missing, holds no snapshot,
+    or a snapshot does not parse: a mask that silently covers nothing would
+    quietly turn the pre-rewrite scan back into the L-1 false alarm it replaces.
+    """
+    if not directory.is_dir():
+        message = f"interface snapshot directory {directory} does not exist"
+        raise ScanError(message)
+    entries: dict[str, frozenset[str]] = {}
+    for path in sorted(directory.rglob("*.pyi")):
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            message = f"cannot read interface snapshot {path}: {exc}"
+            raise ScanError(message) from exc
+        key = path.relative_to(directory).with_suffix(".py").as_posix()
+        entries[key] = snapshot_names(source)
+    if not entries:
+        message = f"interface snapshot directory {directory} holds no .pyi file"
+        raise ScanError(message)
+    return InterfaceMask(directory=directory, entries=entries)
 
 
 def drop_masked(grams: Sequence[Gram], spans: Sequence[tuple[int, int]]) -> list[Gram]:
@@ -769,16 +1038,23 @@ def scan_source(
     pass_name: str,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
+    interface_names: frozenset[str] | None = None,
 ) -> PassResult:
     """Run one pass over *source* and report its similarity to *corpus*.
 
     Allow-list sequences are masked before winnowing, so a generic import block
     neither counts towards the denominator nor produces a hit. An entry that
     only names a fingerprint is dropped from the hit set instead.
+
+    *interface_names* (from ``--mask-interface``) additionally masks the
+    declaration headers of every name the interface snapshot declares for this
+    module; see :func:`interface_spans`. Both masks count towards ``masked``.
     """
     tokens = tokenise(source, pass_name)
     sequences = [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)]
     spans = mask_spans(tokens, sequences)
+    if interface_names is not None:
+        spans = [*spans, *interface_spans(source, interface_names, tokens)]
     all_grams = grams_for(tokens, pass_name=pass_name)
     grams = drop_masked(all_grams, spans)
     selected = winnow(grams)
@@ -799,7 +1075,12 @@ def scan_source(
 
 
 def hit_shapes(
-    source: str, *, pass_name: str, corpus: Corpus, entries: Sequence[AllowEntry] = ()
+    source: str,
+    *,
+    pass_name: str,
+    corpus: Corpus,
+    entries: Sequence[AllowEntry] = (),
+    interface_names: frozenset[str] | None = None,
 ) -> list[tuple[tuple[int, int], str, int, str]]:
     """Return ``(line range, token text, fingerprint, corpus file)`` for each hit window.
 
@@ -808,10 +1089,10 @@ def hit_shapes(
     into ``allowlist.toml`` with a reason and a ported-logic hit cannot.
     """
     tokens = tokenise(source, pass_name)
-    grams = drop_masked(
-        grams_for(tokens, pass_name=pass_name),
-        mask_spans(tokens, [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)]),
-    )
+    spans = mask_spans(tokens, [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)])
+    if interface_names is not None:
+        spans = [*spans, *interface_spans(source, interface_names, tokens)]
+    grams = drop_masked(grams_for(tokens, pass_name=pass_name), spans)
     excused = allowed_fingerprints(entries, pass_name)
     owners = corpus.owners(pass_name)
     found: list[tuple[tuple[int, int], str, int, str]] = []
@@ -823,13 +1104,14 @@ def hit_shapes(
     return found
 
 
-def shape_report(
+def shape_report(  # noqa: PLR0913 - the scan context is what callers already hold; a wrapper struct adds noise
     files: Sequence[Path],
     result: FileResult,
     *,
     corpus: Corpus,
     entries: Sequence[AllowEntry],
     root: Path | None,
+    mask: InterfaceMask | None = None,
 ) -> str:
     """Print every hit window of one file, for a reviewer writing an allow-list entry."""
     by_display = {_display(path, root=root): path for path in files}
@@ -840,9 +1122,12 @@ def shape_report(
         source = path.read_text(encoding="utf-8")
     except OSError:
         return ""
+    names = mask.names_for(path) if mask is not None else None
     lines = []
     for pass_name in PASSES:
-        for (first, last), text, fp, owner in hit_shapes(source, pass_name=pass_name, corpus=corpus, entries=entries):
+        for (first, last), text, fp, owner in hit_shapes(
+            source, pass_name=pass_name, corpus=corpus, entries=entries, interface_names=names
+        ):
             lines.append(f"      {pass_name} {first}-{last}  {owner}\n        fingerprint {fp}\n        tokens {text}")
     return "\n".join(lines)
 
@@ -864,17 +1149,32 @@ def target_files(paths: Sequence[Path]) -> list[Path]:
 
 
 def scan_file(
-    path: Path, *, corpus: Corpus, entries: Sequence[AllowEntry] = (), root: Path | None = None
+    path: Path,
+    *,
+    corpus: Corpus,
+    entries: Sequence[AllowEntry] = (),
+    root: Path | None = None,
+    mask: InterfaceMask | None = None,
 ) -> FileResult:
-    """Scan one target file in both passes."""
+    """Scan one target file in both passes, masked by *mask* when it has a snapshot."""
     try:
         source = path.read_text(encoding="utf-8")
     except OSError as exc:
         message = f"cannot read {path}: {exc}"
         raise ScanError(message) from exc
+    names = mask.names_for(path) if mask is not None else None
     return FileResult(
         path=_display(path, root=root),
-        passes=tuple(scan_source(source, pass_name=name, corpus=corpus, entries=entries) for name in PASSES),
+        passes=tuple(
+            scan_source(
+                source,
+                pass_name=name,
+                corpus=corpus,
+                entries=entries,
+                interface_names=names,
+            )
+            for name in PASSES
+        ),
     )
 
 
@@ -1030,14 +1330,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="exit 0 even when a file is flagged (a report job); without this a flag exits 1",
     )
+    parser.add_argument(
+        "--mask-interface",
+        dest="mask_interface",
+        default=None,
+        metavar="DIR",
+        help="mask the declaration headers of every name in the interface snapshot under DIR, for "
+        "every --ref of this run; meant for the pre-rewrite scan, where keeping the public interface "
+        "is required and is not evidence of derivation",
+    )
     args = parser.parse_args(argv)
 
     try:
         specs, entries, paths, directory = _config(args)
+        mask = load_interface_mask(Path(args.mask_interface)) if args.mask_interface else None
         corpus = build_corpus(specs, directory=directory, offline=args.offline)
         files = target_files(paths)
         root = Path(args.root) if args.root else None
-        results = [scan_file(path, corpus=corpus, entries=entries, root=root) for path in files]
+        results = [scan_file(path, corpus=corpus, entries=entries, root=root, mask=mask) for path in files]
     except ScanError as exc:
         print(f"{MODULE}: error: {exc}", file=sys.stderr)
         return 2
@@ -1049,11 +1359,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"  corpus: {len(corpus.files)} file(s), {corpus.size} fingerprint(s) "
         "(fingerprint sets live in the user cache dir, never in the repository)"
     )
+    if mask is not None:
+        covered = sum(1 for path in files if mask.names_for(path) is not None)
+        print(
+            f"  interface mask: {args.mask_interface} ({len(mask.entries)} snapshot(s), "
+            f"{covered} target file(s) masked)"
+        )
     for result in results:
         if args.all_files or result.violated or result.pass_result(EXACT).hits or result.pass_result(SHAPE).hits:
             print(format_result(result))
             if args.show_shapes:
-                print(shape_report(files, result, corpus=corpus, entries=entries, root=root))
+                print(shape_report(files, result, corpus=corpus, entries=entries, root=root, mask=mask))
     print(summary(results))
     if args.json_out:
         Path(args.json_out).write_text(

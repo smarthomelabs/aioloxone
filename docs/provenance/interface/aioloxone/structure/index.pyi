@@ -1,0 +1,23 @@
+from .model import Control
+from _typeshed import Incomplete
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+__all__ = ['REDACTION', 'CREDENTIAL_STATE_RULES', 'structure_ids', 'leading_loxone_id', 'StructureIndex', 'build_index']
+
+REDACTION: Final[str]
+CREDENTIAL_STATE_RULES: Mapping[str, frozenset[str]]
+
+def structure_ids(lox_config: Mapping[str, Any] | None) -> frozenset[str]: ...
+def leading_loxone_id(value: str) -> str | None: ...
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StructureIndex:
+    all_uuids: frozenset[str] = ...
+    credential_state_uuids: frozenset[str] = ...
+    state_owners: Mapping[str, tuple[Control, str]] = field(default_factory=Incomplete)
+    def state_owner(self, state_uuid: str) -> tuple[Control, str] | None: ...
+    def redact_value(self, state_uuid: str, value: object) -> object: ...
+
+def build_index(raw: Mapping[str, Any], controls: Iterable[Control]) -> StructureIndex: ...
