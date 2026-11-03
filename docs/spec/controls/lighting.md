@@ -20,7 +20,7 @@ Registered type name: `LightControllerV2` [D].
 | favourite / additional moods | `favoriteMoods`, `additionalMoods` | JSON id arrays → tuples | [D §LCV2 4122-4127] |
 | circuit names | `circuitNames` | key-value JSON (11.3.1.26+) | [D §LCV2 4128-4132] |
 | daylight config | `daylightConfig` | JSON object `from`/`until` minutes since midnight, `mode` 0 sunrise-sunset / 1 custom, `type` per-circuit 4 direct / 5 indirect (13.0+) | [D §LCV2 4133-4145] |
-| presence | `presence` | integer bitmask: bit0 allowed by DisP input, bit1 allowed by App setting, bit2 presence used on the control. Presence is allowed **iff both bit0 and bit1 are set** | [D §LCV2 4146-4152] |
+| presence | `presence` | integer bitmask: bit0 allowed by DisP input, bit1 allowed by App setting, bit2 presence used on the control. Presence is allowed **iff both bit0 and bit1 are set** (`ctl-lt-030`) | [D §LCV2 4146-4152] |
 | master brightness / colour | `details.masterValue`, `details.masterColor` | uuids of sub-controls. The document says `masterValue` "will always be present"; field reality disagrees — the key was missing on 13 of 20 surveyed controllers [O LC-A.9-1]. Treat both as optional: missing → `None`, never a key error. `masterColor` legitimately appears only when a ColorPickerV2 sub-control exists [D §LCV2 4080-4086] | [D + O] |
 
 Sub-controls: one per light circuit plus optional master brightness
@@ -130,7 +130,7 @@ min-50/max-100 circuit; brightness steps 1–2 must not become off).
 * `position_to_percent(position, min, max)`:
   * `position ≤ min` → `0.0` — at or below the block's minimum the
     circuit reads as *off*: `min` is the smallest position the hardware
-    reports while on [O LC-F.10-3 + S];
+    reports while on (`ctl-lt-026`) [O LC-F.10-3 + S];
   * otherwise `(position − min) × 100 ÷ (max − min)`, clamped to 0–100;
   * `min` or `max` missing → the position passes through unrescaled [S].
 
@@ -152,9 +152,9 @@ sub-control [D §ColorPickerV2 2181-2183].
 |---|---|---|---|
 | colour | `color` | text: `hsv(h,s,v)` → (hue, saturation, value) 0-100 each, or `temp(brightness,kelvin)`; any other text or junk → no information. Spaces around commas are tolerated on read | [D §ColorPickerV2 2203-2206] |
 | sequence | `sequence` | JSON object `colors` (list of colour strings), `interval` (60-3600 s), `type` (0 rgb / 2 daylight, 13.0+), `mode` (4 direct / 5 indirect, daylight only) | [D §ColorPickerV2 2207-2224] |
-| sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` | [D §ColorPickerV2 2225-2229] |
+| sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` (`ctl-lt-031`) | [D §ColorPickerV2 2225-2229] |
 | picker type | `details.pickerType` | `Rgb` / `Lumitech` (colour + temperature) or `TunableWhite` (temperature only) | [D §ColorPickerV2 2194-2199, 2282-2287] |
-| kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults; which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
+| kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults (`ctl-lt-029`); which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
 
 There is **no** `activeScene` state on ColorPickerV2 in v16 or v17 (the
 `activeScene` listings there belong to Lightscene/LightsceneRGB) [D
@@ -192,9 +192,10 @@ axis owns `v` in exactly one place (`ctl-lt-013` pins the 100 %
 substitution, `ctl-lt-014` the explicit 0 %) [I — LC-A.9-2].
 
 Temperature for a `temp(...)` turn-on: the requested kelvin, else the
-current temperature, else the constant **4000 K**, each clamped into the
-picker's own `TWMin`/`TWMax` range — a 2200-3000 K hardware block must
-never receive 4000 [I constant and clamp — LC-A.9-2; clamp itself [D]].
+current temperature, else the constant **4000 K** (`ctl-lt-028`), each clamped
+into the picker's own `TWMin`/`TWMax` range — a 2200-3000 K hardware
+block must never receive 4000 (`ctl-lt-027`) [I constant and clamp —
+LC-A.9-2; clamp itself [D]].
 
 `setFav`, `setFavSequence`, `setSequence`, `daylight`, `daylighttype`
 exist [D §ColorPickerV2 2231-2265] but are out of modelled scope (WP-R §5.6).

@@ -99,7 +99,7 @@ range); with unknown bounds the value is sent unclamped and
 `format`/units are the consumer's view [D + S]. Output ids are
 **enumerations**: a Radio `{id}` not present in `details.outputs` (and
 not 0 — 0 routes to `reset` instead, [D §Radio 4868-4876]) refuses with
-`argument_out_of_range` (`ctl-in-006`) [S].
+`argument_out_of_range` (`ctl-in-007`) [S].
 
 ## Radio
 
@@ -131,8 +131,8 @@ as one — and send everything else raw, including non-ASCII text and
 spaces and punctuation like `SET(Ap;Fav;4)` [I — **LC-A.9-5**; blanket URI
 encoding is the alternative reading — it is what the audio `tts` builder
 deliberately does for the opposite reason (audio.md §Commands), and which
-form the text-command path wants is unconfirmed — the vectors
-`ctl-in-007/008` pin this family's rule]. No truncation happens library-side; a
+form the text-command path wants is unconfirmed — the vector
+`ctl-in-008` pins this family's rule]. No truncation happens library-side; a
 display-length cap another client uses is that client's presentation
 choice [X].
 
@@ -168,9 +168,9 @@ the table is data, not control flow [I — **LC-A.9-6**].
   from the structure file, so a doc test can keep both honest.
 * **§5.4 vectors:** `controls-lighting-inputs.json` covers the decode
   matrices (digital, analog without sentinel, TimedSwitch −1), the
-  radio option building and 0/reset rule (`ctl-in-006`), and the
+  radio option building and 0/reset rule (`ctl-in-006/007`), and the
   TextInput escaping edges — `%2F`, `%25` first-escape,
-  `SET(Ap;Fav;4)` raw, `Küche 21°C` raw (`ctl-in-007/008`).
+  `SET(Ap;Fav;4)` raw, `Küche 21°C` raw (`ctl-in-008`).
 * **Open flips:** LC-A.9-4 (rocker press spelling / wire type name),
   LC-A.9-5 (escape set), LC-A.9-6 (kind table), LC-A.9-7 (iconAndColor
   contents), LC-F.10-4 (any named analog no-value marker — none is
