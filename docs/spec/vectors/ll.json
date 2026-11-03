@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "ll",
-  "note": "LL text-reply dialects per docs/spec/protocol.md section 6 and 10.6. A dialect is KEY SPELLING x VALUE TYPE (protocol.md 6.1/6.2, WP-G.11 T-26): the one name set, shared by this file, auth.md 4.10's value_shape vocabulary and the LC-F.6-1 classification wording, is upper_code_string | upper_code_object | lower_code_string | lower_code_object | bare_json | bare_json_string | html_error. Shapes are the fw-17 dialect set recorded in tests/corpus/ll-dialects (shapes cited, no recorded contents copied); the code-in-string example form is also shown in lxcommunicator modules/WebSocket.js [X]. All strings are synthetic placeholders; no real secret appears anywhere. Given {\"text\": \"<the websocket text message>\"}; expect {\"dialect\": <one of the seven names>, \"control\": \"<as echoed>\", \"code\": <int>, \"value\": <string or object or null>} - bare_json has no control/code (value is the document), bare_json_string carries \"data\" (a secret string; placeholder here), html_error carries only \"code\" (0 when the page has none). A message in none of these shapes is {\"error\": \"ll-unparsable\"}. Evidence split: the recorded dialects are upper_code_string, lower_code_object, bare_json and html_error; upper_code_object is the [X] token-command success shape (modules/WebSocket.js _authWithToken), lower_code_string is matrix completion; the bare_json_string dialect is [I] (protocol.md 6.4, LC-F.6-1) - the synthetic corpus entry hand-wrote it, no observation shows it on the wire. In given.text, \"\\u0001\" is the JSON escape for the literal control character the parser must tolerate inside a string value.",
+  "note": "LL text-reply dialects per docs/spec/protocol.md section 6 and 10.6. A dialect is KEY SPELLING x VALUE TYPE (protocol.md 6.1/6.2, WP-G.11 T-26): the one name set, shared by this file, auth.md 4.10's value_shape vocabulary and the LC-F.6-1 classification wording, is upper_code_string | upper_code_object | lower_code_string | lower_code_object | bare_json | bare_json_string | html_error. Shapes are the fw-17 dialect set recorded in tests/corpus/ll-dialects (shapes cited, no recorded contents copied); the code-in-string example form is also shown in lxcommunicator modules/WebSocket.js [X]. All strings are synthetic placeholders; no real secret appears anywhere. Given {\"text\": \"<the websocket text message>\"}; expect {\"dialect\": <one of the seven names>, \"control\": \"<as echoed>\", \"code\": <int>, \"value\": <string or object or null>} - bare_json has no control/code (value is the document), bare_json_string carries \"data\" (a secret string; placeholder here), html_error carries only \"code\" (0 when the page has none). A message in none of these shapes is {\"error\": \"ll-unparsable\"}. Evidence split: the recorded dialects are upper_code_string, lower_code_object, bare_json and html_error; upper_code_object is the [X] token-command success shape (modules/WebSocket.js _authWithToken), lower_code_string is matrix completion; the bare_json_string dialect is [I] (protocol.md 6.4, LC-F.6-1) - the synthetic corpus entry hand-wrote it, no observation shows it on the wire. In given.text, \"\\u0001\" is the JSON escape for the literal control character the parser must tolerate inside a string value. given {\"is_auth_response\": <parsed reply>} tests the protocol.md 6.9 auth-word blocklist over the EXTRACTED control word and expects {\"is_auth\": true|false}.",
   "cases": [
     {
       "id": "upper-code-string",
@@ -84,6 +84,18 @@
       "source": "[P protocol.md 6.7] neither envelope, nor bare JSON, nor an HTML error page",
       "given": { "text": "this is not json and not html" },
       "expect": { "error": "ll-unparsable" }
+    },
+    {
+      "id": "auth-word-set-dev-echo",
+      "source": "[P protocol.md 6.9, T-68] the auth-reply blocklist reads the EXTRACTED word of the control echo (auth spec 7.4), so a getkey2 reply is auth traffic whichever spelling it arrives under",
+      "given": { "is_auth_response": { "control": "dev/sys/getkey2/test-user", "code": 200, "value": { "key": "00", "salt": "00", "hashAlg": "SHA1" } } },
+      "expect": { "is_auth": true }
+    },
+    {
+      "id": "auth-word-set-io-echo-not-auth",
+      "source": "[P protocol.md 6.9, T-68] the blocklist is the single shared word set (keyexchange getkey getkey2 getvisusalt getjwt gettoken checktoken refreshjwt refreshtoken authwithtoken killtoken), matched case-insensitively against the extracted word; an io echo is ordinary traffic",
+      "given": { "is_auth_response": { "control": "dev/sps/io/11223344-5566-7788-99aabbccddee0011/on", "code": 200, "value": "1" } },
+      "expect": { "is_auth": false }
     }
   ]
 }

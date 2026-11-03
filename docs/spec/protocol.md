@@ -786,7 +786,8 @@ layer survives and returns):
   stream this decoder cannot trust yields no message to carry a value
   alongside), `ll-unparsable` (§6.7), `minutes-out-of-range` (§9.4, both
   directions), `unroutable-control` (auth spec §7.4 step 5),
-  `fenc-reply-unusable` (auth spec §7.7).
+  `fenc-reply-unusable` (auth spec §7.7), `public-key-not-spki`
+  (auth spec §2.3 — the SPKI loader refusing a non-SPKI wrapper).
 * **Value:** `header-replaced`, `mid-body-resync`,
   `estimated-without-exact`, `text-length-mismatch` (framer survives,
   §3.2), `truncated-table:value`, `truncated-table:text`,

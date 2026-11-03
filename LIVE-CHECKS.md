@@ -533,6 +533,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   If firmware 17 sends another layout, those vectors and the decoder
   move together - this entry decides.
 
+- **Dated note 2 (2026-11-03, WP-G.11, T-62):** the record-size formula
+  in the test above, `24 + 24 x count`, understates the header: v16 p.
+  22 gives uuid 16 + float64 default 8 + int32 count 4 = **28** bytes
+  before the 24-byte entries, so a record consumes `28 + 24 x count`.
+  `vectors/tables.json` already uses the corrected sizes.
+
 ### LC-A.3-3. Which epoch does the weather forecast entry's timestamp use? — owned by A.3
 
 - **Helper:** `weather_entry_time()` in `src/aioloxone/protocol/tables.py`
@@ -1873,6 +1879,14 @@ after a password change, duplicate-entry abort) and will live in
   can cost a round trip but never a token or a password re-entry. What
   remains genuinely open here is only which padding shapes firmware 17
   accepts and sends.
+
+- **Dated note 2 (2026-11-03, WP-G.11, T-59):** the entry text above
+  that speaks of a plaintext "terminated with a single NUL" as what
+  ordinary sessions send is **stale**: it describes an earlier project's
+  wire, and the normative default of this spec is the opposite -
+  `nul_terminated=False` with the plaintext exactly `salt/{salt}/{cmd}`
+  (auth.md 7.2). What this entry observes is whether firmware 17
+  *requires* the byte this default does not send, nothing more.
 
 ### LC-R.2d-2. How long does a booting Miniserver actually answer 401? — owned by R.2d (bench device wanted)
 

@@ -128,7 +128,12 @@ line breaks at all, on the observed device [R live run 2026-10-18 §12 +
 D v16 p. 26 "X.509 encoded key in ANS.1" + O]. The loader therefore
 strips whatever marker pair is present, decodes the base64 (accepting a
 single-line body) and imports SPKI; it rejects anything that is not SPKI
-rather than guessing [P].
+rather than guessing — the rejection is a raise of the single protocol
+error type (protocol spec §10.2) with reason **`public-key-not-spki`**
+(§10.6's list; a chain or a PKCS#1 wrapper takes the same door — option
+(c) of §2.6 owns chains). Shapes pinned by `vectors/crypto.json`
+(`publickey-loader-*`), built from a synthetic generated-then-discarded
+key [P].
 
 2.4 The key exchange command itself is sent **as plain text** — no
 `enc` wrapper, no salt prefix [D v16 p. 9 step 7 describes the bare
@@ -238,10 +243,15 @@ though `getkey` answers a key and nothing else (§4.4a).
 
 3.1b **`jdev/sys/getkey`** is the same challenge without the
 user salt — plain on the pre-auth token-auth branch, `fenc` on an
-authenticated socket (§7.6): it answers a key only, and that key is a **one-time value for
-the single command that uses it** [D v16 p. 15, 31–32 + X — Loxone's own
-client reads the reply value as the key and requests it again before the
-next token command, `modules/WebSocket.js` `getSaltedHash`]. Whether the
+authenticated socket (§7.6): it answers a key only, and this library treats
+that key as a **one-time value for the single command that uses it**
+[X + P — Loxone's own client reads the reply value as the key and
+requests it again before the next token command, `modules/WebSocket.js`
+`getSaltedHash`; **correction, WP-G.11 T-69:** v16 p. 15, 31–32 say a token
+command hashes "with the result of a getkey-Request" but document neither
+single use nor an expiry — the one-time treatment is this library's
+policy, and any real lifetime or reuse tolerance is **LC-F.7-1**'s to
+measure]. Whether the
 reply is a bare string or an object is unpinned here: **LC-F.7-3**.
 `hashAlg` is chosen **per response** and applies to the whole exchange;
 if any step of one login mixes algorithms the result is rejected [O].
@@ -509,7 +519,7 @@ diagram of §1.** Applies to `checktoken`, `authwithtoken` and
 | `401`, this command's one retry unused — the key's age decides nothing (§4.4a) | the one-time key expired, not the token | **kept** | fresh `getkey`, same command retried once, `stale_key_retry_used = true` |
 | a **second** `401` — the retry itself answered `401` — or `477` | token dead | **dropped, never killed** | exactly one password login in this pass (`LoxoneTokenError` recorded, not raised past the machine) |
 | `423` | the **requesting user is disabled** [D v16 p. 34] — a user fact, not a token fact | **kept** (dropping helps nobody; kill is §4.8's alone) | **fatal**: `FAILED` with reason `user-disabled`, never retried, exactly like close 4006 (§8.1, §8.4) |
-| `477` | "invalid token" in Loxone's own client [X]; whether firmware 17 ever sends it is **LC-A.2-1**, so this member stays marked unverified and this table is the single place to extend it | **dropped, never killed** | exactly one password login |
+| `477` | "invalid token" in Loxone's own client — which **also emits that code itself** in its own handling, so even the [X] does not evidence the *device* sending it [X, WP-G.11 T-69]; whether firmware 17 ever answers 477 is **LC-A.2-1**, so this member stays marked unverified and this table is the single place to extend it | **dropped, never killed** | exactly one password login |
 | any other code (`400`, `403`, `420`, `429`, `500`, `503`, `901`, …), a timeout or a close (a non-fatal close — §4.10's any-state `any.close-fatal` outranks this row) | nothing in this set says the token is invalid | **kept** | the pass fails as **retryable** — `token-command-refused`, timeout or connection — and the transport reconnects |
 
 * A `401` during a **password** login (no token in flight) is rejected

@@ -338,6 +338,12 @@
       "expect": { "error": "body-without-header" }
     },
     {
+      "id": "stream-single-byte-frame-is-not-a-header",
+      "source": "[P protocol.md 3.2.1 row AWAIT_HEADER, T-68] a 1-byte binary frame is neither an 8-byte header nor a text reply: the stream raises - parse-header-too-short pins parse_header on short input, this pins the stream path",
+      "given": { "frames": [ { "binary": "01" } ] },
+      "expect": { "error": "body-without-header" }
+    },
+    {
       "id": "stream-text-mid-body-resyncs",
       "source": "[P protocol.md 3.2] under a pending TABLE identifier (here id 2) a text frame is not body content: pending body and text dropped, resync diagnostic. (Text under identifier 0/1 is the body instead - see stream-header-0-text-reply)",
       "given": {
