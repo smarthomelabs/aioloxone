@@ -1,6 +1,6 @@
 # Run WP-A.6: Transport on an injected aiohttp session, bootstrap, Remote Connect v17
 
-Repo `aioloxone` · wave 5 · depends on A.5 · size M · owner marks: HW (live check, non-blocking)
+Repo `aioloxone` · wave 5 · depends on A.5 + **R.3 lanes protocol, auth, testing, contract** · size M · owner marks: HW (live check, non-blocking)
 
 Paste everything below the line into a fresh coding agent.
 
@@ -16,15 +16,16 @@ Home Assistant, and never use any `mcp__loxone__*` tool.
 
 **Your package:** WP-A.6, Transport on an injected aiohttp session, bootstrap, Remote Connect v17.
 **Repository:** `~/github/aioloxone`.
-**Prerequisites:** A.5 must already be merged on `main`. Before starting, confirm their deliverables exist on `main` (each package lists them under Deliverables). If any is missing, do not start: write `BLOCKED: <missing>` as your whole report.
+**Prerequisites:** A.5 **and R.3 lanes protocol, auth, testing, contract** must already be merged on `main`. R.3 is owner-held (`RUN-R.3.md`, WP-R §7.3), so check it the way a reviewer does: every one of those four lanes left its report and its review on `main` (`docs/rework/reports/WP-R.3-protocol.md` + `REVIEW-R.3-protocol.md`; `docs/rework/reports/WP-R.3-auth.md` + `REVIEW-R.3-auth.md`; `docs/rework/reports/WP-R.3-testing.md` + `REVIEW-R.3-testing.md`; `docs/rework/reports/WP-R.3-contract.md` + `REVIEW-R.3-contract.md`) — in the worktree you are about to create, which is cut from `main`, `ls docs/rework/reports/WP-R.3-<lane>.md docs/rework/reports/REVIEW-R.3-<lane>.md`: under `CLEAN_ROOM=1` a `git show` of another revision is denied, and it is not needed. Before starting, confirm their deliverables exist on `main` (each package lists them under Deliverables). If any is missing, do not start: write `BLOCKED: <missing>` as your whole report.
 
 **Work in your own worktree, never in the shared checkout** (other agents may be
-working there on other branches):
+working there on other branches, and a host started outside the worktree cannot
+edit it). Start your agent host **inside** the worktree you just created:
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-A.6 -b wp/A.6-transport-and-bootstrap main
-cd ~/github/wt/aioloxone-A.6
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/A.6" -b wp/A.6-transport-and-bootstrap main
+cd "$R/.wt/A.6"
 ```
 
 **Read first, in this order:**
@@ -43,11 +44,14 @@ cd ~/github/wt/aioloxone-A.6
   `docs/contract.md` and `schema/`, `docs/protocol/` and `docs/controls/`, the
   in-repo `docs/rework/research/` copies, the Loxone PDFs and `LIVE-CHECKS.md`.
   Never open, grep, `git show` or `git log -p` the reference checkout
-  (`~/github/PyLoxone`, `~/github/wt/*PyLoxone*`), `legacy/`, or an installed
+  (`~/github/PyLoxone` and any worktree of it under `~/github`), `legacy/`, or an installed
   `pyloxone*` package. Your package prompt's specification sources list
   carries every rule you need. A missing spec is `BLOCKED`, not a reason to
-  read code. The guard
-  deny rules and `scripts/provenance/run_gate.sh` make it a failed run.
+  read code. The guard deny rules stop the reads; the gate judges what they
+  could not see, and it is the **blocking, lane-scoped** form in the verification
+  block below that fails a run carrying derived content. (`prek run --all-files`
+  calls the same script report-only — it always exits 0 until WP-F.5 wires the
+  blocking CI job — so a clean `prek` is never the provenance verdict.)
 
 - Do exactly what the package says; its out-of-scope list is binding. Defects or
   questions outside your scope go in your report, not in your diff.
@@ -74,7 +78,8 @@ uv run mypy
 uv run pytest
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
-scripts/provenance/run_gate.sh
+git ls-files -- <the files this package created or rewrote> > .r3-targets
+uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets
 ```
 
 **Report** (write it to `docs/rework/reports/WP-A.6.md` in your worktree, commit

@@ -130,13 +130,22 @@ Clean inputs (allow-list for implementers):
   after R.1 clears it) and the corpus (`tests/corpus/`, all entries are
   `source: synthetic` from the Loxone PDFs or observations — R.1 verifies).
 
-Enforcement for implementers (not trust): run R.3 on a branch where
-`legacy/` is already absent (R.4 first, or a filtered branch), and add deny
-rules for the paths above to `.claude/settings.json`, `opencode.json`
-(`permission.read`), `scripts/guard/guard_paths.sh` and `guard_bash.sh`
-(deny `PyLoxone/custom_components`, `legacy/`, `pyloxone_api`,
-`git (show|log -p|blame)` on those paths). These edits touch protected
-files: the owner applies them (R.0).
+Enforcement for implementers (not trust) is **the guards, not a filtered
+branch** (decided by WP-F.3, finding L-12, so `queue/RUN-R.3.md` and this
+section say the same thing): R.3 lanes branch off `main`, `main` still carries
+`legacy/`, and R.4 removes it from history — a branch that deleted it first
+could not merge back without rewriting the lane's commits, which is exactly what
+the review rules forbid. Instead, deny rules for the paths above live in
+`.claude/settings.json`, `opencode.json` (`permission.read`),
+`.opencode/plugins/guard.ts`, `scripts/guard/guard_paths.sh` and
+`guard_bash.sh`: `legacy/`, `PyLoxone/custom_components` and `pyloxone_api` are
+denied whatever the verb is, a git object read (`show`, `cat-file`, `log -p`,
+`blame`, `archive`, `diff <rev>`, `restore --source=<rev>`) is allowed only for a
+revision at or after the lane's own removal commit, and the lane's own derived
+bodies — the paths in the worktree's `.r3-forbidden`, in any checkout — are
+denied too. These edits touch protected files: the owner applies them as patches
+02a/02b and 05–08 (R.0), and a lane's first action is the preflight in
+`queue/RUN-R.3.md`, which refuses to work when they are not in force.
 
 ## 4. Phases
 
