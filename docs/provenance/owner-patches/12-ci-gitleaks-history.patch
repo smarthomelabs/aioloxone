@@ -9,7 +9,7 @@ is the pre-commit hook entry `gitleaks git --pre-commit --redact --staged
 bytes" and passes; measured here, 0 of 400 commits. The hook stays for local
 commits - there it is correct - and CI runs the pinned release binary instead:
 `gitleaks git ... --log-opts="--all"` over the history (version and sha256 in
-job env, version equal to the hook's rev) and `gitleaks dir . ` over the work
+job env, version equal to the hook's rev) and `gitleaks dir .` over the work
 tree. The history step greps the "N commits scanned" line out of the log so a
 scan that read nothing fails instead of passing.
 

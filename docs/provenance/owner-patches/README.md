@@ -1,9 +1,10 @@
-# Owner patches: WP-R R.1 and WP-F.2
+# Owner patches: WP-R R.1, WP-F.2 and WP-F.5
 
-Eleven patch files. **None of them is applied by the branch that carries them**:
+Fifteen patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
-`AGENTS.md`, `.pre-commit-config.yaml`, `.github/workflows/` — so the packages
-propose and the owner applies. Each carries its own reason at the top.
+`AGENTS.md`, `uv.lock`, `.pre-commit-config.yaml`, `.github/workflows/`,
+`.agents/skills/release/SKILL.md` — so the packages propose and the owner applies.
+Each carries its own reason at the top.
 
 | patch | what it does | when | permanent? |
 |---|---|---|---|
@@ -18,6 +19,10 @@ propose and the owner applies. Each carries its own reason at the top.
 | `08-protected-files-everywhere.patch` | WP-F.2 L-14: one owner-only list read by the guards, the pre-commit hook and a new `CODEOWNERS`; the shell writes that reach it; a `commit-msg` hook for AGENTS.md rule 11 | now, both repositories | yes |
 | `09-uv-lock-r3-dev-deps.patch` | WP-F.3: the `uv.lock` entries for the three dev tools the R.3 lane prompt asks for (`hypothesis`, `pytest-benchmark`, `mutmut`), dev-group only | now, with the WP-F.3 merge: until it is applied, every `uv run`/`uv sync` re-locks this protected file in your worktree | yes |
 | `10-agents-md-map-and-clean-room.patch` | WP-F.4: the AGENTS.md repository map made true, coverage truth, the clean-room pointer (regenerate derived files after applying) | now | yes |
+| `11-ci-provenance-corpus.patch` | WP-F.5 L-7: give the provenance job a corpus — clone the public reference repository `--filter=blob:none --no-checkout` into `runner.temp`, pass upstream `master` (and the pinned baseline, where it resolves) as `PROVENANCE_REFS`, cache the fingerprints under the resolved commits, fail the run when no corpus resolved | now, with the packaging change on the WP-F.5 branch | yes; R.4 uncomments `PROVENANCE_GATE` |
+| `12-ci-gitleaks-history.patch` | WP-F.5 L-15: the `secrets` job runs the pinned gitleaks release binary (version and sha256 in job env) over `--all` history and over the work tree, and greps the `N commits scanned` line so a scan that read nothing fails; the prek hook stays as it is for local commits | now | yes |
+| `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
+| `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision, WP-F.5 report |
 
 ## State, honestly
 
@@ -25,9 +30,20 @@ propose and the owner applies. Each carries its own reason at the top.
 for them, because the applied text is what changed (the owner's amended form of
 `01`, later edits around `03`'s and `04`'s hunks). Keep the files: they are the
 provenance of what is in the guard today, and the case scripts below still test
-the result. `02b` has never been applied: `main` has no unconditional
-`Read(...loxone-mac...)` denies and `opencode.json` still says
-`"external_directory": "deny"`.
+the result. `02b` **is** applied — measured in WP-F.5, and it contradicts the
+earlier note here: `44b9a80` applied it for the R.3 window, `.claude/settings.json`
+carries its `Read(./legacy/**)`, `Read(~/github/PyLoxone/**)`,
+`Read(~/github/wt/**PyLoxone*)`, `Bash(git log -p:*)` and `Bash(git blame:*)` lines,
+`opencode.json` carries its `"read": { … "deny" }` block, and
+`git apply --check -R` is clean for it on `main`. (`external_directory` is still
+`"deny"` there, but that value predates `02b` and is not part of it — the deny is
+what `07` widens.) That reverse check is the general way to tell a landed patch
+from a rejected one: applied forward a landed patch fails too.
+
+`09`, `10` and `11`–`14` are pending. `11`–`14` (WP-F.5) are `git apply --check`
+clean on `main` and apply in the numbered order; `11`, `12` and `13` edit
+`ci.yaml` — different jobs, but `12`'s hunk offsets assume `11` has landed — and
+`14` edits `release.yaml` and `.agents/skills/release/SKILL.md`.
 
 `05`–`08` are new in WP-F.2 and are **not** applied anywhere: they were verified
 against a throw-away `main` worktree. Apply them **in the numbered order**. That
@@ -56,6 +72,33 @@ where the environment variable can be trusted to be set. Its cost is real — in
 that window a reviewer subagent loses `git show`, and the R.2 spec team cannot
 work in the same checkout. `07` has the same window and the same revert step,
 because R.2 needs the read access back.
+
+## Applying 11–14 (WP-F.5: CI, release and packaging)
+
+The rows are in the table above. These four need no repository setting beyond the
+patches themselves — no GitHub environment, no token, trusted publishing untouched
+— with one exception worth naming before you apply them.
+
+Apply them in the numbered order: `11`, `12` and `13` edit `ci.yaml` (different
+jobs, but `12`'s hunk offsets assume `11` has landed), `14` edits `release.yaml` and
+`.agents/skills/release/SKILL.md`.
+
+One thing `11` cannot do on its own: the pinned baseline `d266d8e` is a commit in
+the fork `legacy/README.md` names, not in the public repository, so the step emits
+a workflow warning and scans upstream `master` either way. Publishing that fork, or
+naming a public commit in `AILOXONE_REFERENCE_COMMIT`, is the owner's one-time
+action; nothing else in these four patches needs a setting.
+
+```bash
+git apply --check docs/provenance/owner-patches/11-ci-provenance-corpus.patch  # and 12, 13, 14
+git apply docs/provenance/owner-patches/11-ci-provenance-corpus.patch \
+          docs/provenance/owner-patches/12-ci-gitleaks-history.patch \
+          docs/provenance/owner-patches/13-ci-sdist-contents.patch \
+          docs/provenance/owner-patches/14-release-gates.patch
+actionlint .github/workflows/*.yaml  # release binary: github.com/rhysd/actionlint/releases
+uv build && uv run python scripts/check_package_contents.py dist
+uv run prek run --all-files
+```
 
 ## Verify after applying
 

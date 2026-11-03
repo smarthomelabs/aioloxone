@@ -5,10 +5,10 @@ Subject: [PATCH 13] ci: fail the build job when the artefacts carry repository f
 
 Finding L-16. The build job printed twenty entries per artefact and passed what
 it found, while the sdist was "the whole tree except legacy/": measured here,
-523 files, of which 274 belong to this repository - 198 under docs/rework, 57
-under docs/provenance (including the owner patches), the guard scripts, the
-agent configuration, the CI workflows and a fixture the provenance audit calls
-Ported.
+523 files, of which this gate flags 273 as belonging to this repository - 198
+under docs/rework, 54 under docs/provenance (including the owner patches), 18
+under .agents, the guard scripts, the CI workflows and a fixture the provenance
+audit calls Ported.
 
 The step now runs scripts/check_package_contents.py, which prints a count per
 top-level entry for both artefacts and exits 1 on a repository-process prefix
