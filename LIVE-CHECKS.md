@@ -1,11 +1,18 @@
 # Live checks
 
 A test can only prove the code does what we *believe* the Miniserver wants.
-The entries below are the places where that belief is an assumption, ported
-from the PyLoxone fork's `docs/review/LIVE-MINISERVER-CHECKS.md` (commit
-`d266d8e`). Ported entries keep their fork number (`F#<n>`); new entries are
+The entries below are the places where that belief is an assumption. The
+`F#<n>` entries were carried over from an earlier review list and keep their
+numbers, so a result recorded long ago stays traceable to the question it
+answers; that list's own text is not in this repository, so each entry here
+states its doubt and its recorded result in full. New entries are
 `LC-<WP>-<n>` (see `docs/rework/prompts/README.md` §4.5). Ids are never
-reused.
+reused. Every entry names the design helper and the specification section
+that owns the rule (`docs/spec/…`, or the work package that owns the surface
+when no spec section exists yet). An entry never quotes code, never gives a
+`file:line` position and never describes what an earlier implementation did
+— the firmware behaviour and its evidence tag are the content (WP-R §3: a
+recorded result is a fact; the code that once guessed it is not evidence).
 
 Agents draft entries and never run them. The owner (or a volunteer with the
 named hardware) runs a check and reports the raw, redacted result; it is
@@ -29,15 +36,16 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ## Open
 
-### F#8. Username percent-encoding: UTF-8 vs latin-1 (API-12) — owned by A.4
+### F#8. Username percent-encoding: UTF-8 vs latin-1 — owned by A.4
 
-- **Helper:** `percent_encode_credential` + `user_password_hash` in
-  `src/aioloxone/protocol/` (ported by A.4, 2026-11-01 — still open;
-  both helpers are the single places to flip the encoding). Legacy
-  reference: `legacy/pyloxone_api/connection.py:218`.
+- **Helper:** `percent_encode_credential` and the password-hash input
+  encoding — the two credential-escaping switch-points named in
+  `docs/spec/auth.md` §3.5 (each is the single place to flip the
+  encoding).
 - **The doubt:** [I] usernames are percent-encoded UTF-8 first. The
-  Miniserver may expect latin-1 percent-encoding. Related upstream #506,
-  where the HTTP side had the same class of bug.
+  Miniserver may expect latin-1 percent-encoding. The same class of bug
+  has been reported for an earlier client's plain-HTTP path [X]; that is
+  the reason to ask, not evidence about this one.
 - **Observe first (read-only):** log in and watch the auth exchange in the
   debug log; no write needed.
 - **Test (owner runs it):** authenticate with a username containing a
@@ -49,11 +57,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   up at all, or are told "wrong password" forever.
 - **Result:** open
 
-### F#9. Strict header-to-body frame sequencing (API-18) — owned by A.3
+### F#9. Strict header-to-body frame sequencing — owned by A.3
 
-- **Helper:** the framing reader (fork: `_do_start_listening` in
-  `legacy/pyloxone_api/connection.py`); port target `src/aioloxone/protocol/`
-  (A.3) + transport (A.6).
+- **Helper:** the framing decoder's header-then-body rule
+  (`docs/spec/protocol.md` §3; the estimated-header replacement is
+  §2.4–2.5), fed by the transport's frame pump
+  (`docs/spec/transport.md` §3.5).
 - **The doubt:** [I] framing does not guess from message length: it reads a
   header frame, then reads body frames until `payload_length`. This assumes
   the Miniserver always sends a header frame followed by body frames,
@@ -73,12 +82,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   (A.6) must feed it every received frame verbatim. The hours-long
   subscribed-session observation above still has to run once A.6 lands.
 
-### F#10. Library-level ping disabled (API-06) — owned by A.7
+### F#10. Library-level ping disabled — owned by A.7
 
-- **Helper:** the websocket options of the transport (fork:
-  `websocket_options` in `legacy/pyloxone_api/connection.py`,
-  `ping_interval=None`); port target `src/aioloxone/transport/` (A.6/A.7,
-  aiohttp `heartbeat=None`, `autoping=True`).
+- **Helper:** the websocket option pair that disables the library's own
+  ping, beside the Loxone keepalive cadence — `docs/spec/transport.md`
+  §6.2 (policy) and §6.3 (watchdog); the flip is one option, not a
+  redesign.
 - **The doubt:** [I] the client relies solely on Loxone's own 30 s keepalive
   as the liveness signal. If the server or an intermediary drops idle
   sockets, connections may die quietly.
@@ -91,13 +100,17 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   notices; the watchdog policy itself is what this check pins.
 - **Result:** open
 
-### F#11. Cloud DNS redirect keeps the scheme (API-11) — owned by A.6
+### F#11. Cloud DNS redirect keeps the scheme — owned by A.6
 
-- **Helper:** the bootstrap URL resolution in `src/aioloxone/transport/`
-  (A.6); fork behaviour inside `legacy/pyloxone_api/`.
+- **Helper:** `apply_redirect_target` — the single place the session adopts
+  the final URL's scheme/host/port after redirects
+  (`docs/spec/transport.md` §2.5; address parsing §2.1).
 - **The doubt:** [I] when using `https://dns.loxonecloud.com/<serial>`, the
-  redirect must keep the original scheme. The old bug was `wss://` being
-  used against a plain-HTTP endpoint.
+  redirect must keep the original scheme. The failure this entry guards is
+  dialling `wss://` against a plain-HTTP endpoint after the redirect; which
+  scheme each redirect form really hands back has never been recorded here
+  (Loxone's own client dials the cloud entry point over plain HTTP and
+  switches to `wss` only when the probe reports TLS [X]).
 - **Test (owner runs it):** only if you use the Loxone DNS service:
   configure it, confirm setup completes and the websocket connects.
 - **Pass:** connects with the scheme preserved.
@@ -106,16 +119,17 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Why it matters:** remote-connect users cannot set up at all.
 - **Result:** open
 
-### F#12. `killtoken` form for JWT tokens (API-17) — owned by A.4
+### F#12. `killtoken` form for JWT tokens — owned by A.4
 
-- **Helper:** `commands.killtoken` + `AuthMachine.request_kill` in
-  `src/aioloxone/protocol/auth.py` (ported by A.4, 2026-11-01 — still
-  open; we send the documented HMAC form, the fork sent the raw token at
-  `legacy/pyloxone_api/connection.py:951`). The transport call site on
-  entry removal arrives with A.7.
-- **The doubt:** [I] a token is killed on entry removal using the legacy
-  32-char form. Whether it also cancels SHA256 JSON-web tokens (JWT) is
-  unconfirmed — the Miniserver answers `Code 200` either way, which proves
+- **Helper:** the kill command builder — the one call site of
+  `jdev/sys/killtoken/{tokenHash}/{user}` with `tokenHash = HMAC(key, token)`
+  (`docs/spec/auth.md` §4.8; the hash is mandatory per [D v16 p. 32], and
+  §4.8's never-kill rule is the policy this command must never escape). The
+  transport call site on entry removal arrives with A.7.
+- **The doubt:** [I] a token is killed on entry removal using the documented
+  HMAC form. Whether it also cancels SHA256 JSON-web tokens (JWT) is
+  unconfirmed — an earlier client is recorded as sending the raw token here
+  instead [X], and the Miniserver answers `Code 200` either way, which proves
   nothing.
 - **Test (owner runs it):** remove the integration (or run the kill against
   a dedicated test token the owner created), then open the Miniserver's
@@ -126,13 +140,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one is a credential that keeps working.
 - **Result:** open
 
-### F#20. LoxLIVE broadcast discovery (WP-6.9, CORE-19) — owned by A.15
+### F#20. LoxLIVE broadcast discovery — owned by A.15
 
-- **Helper:** `parse_discovery_response` in
-  `legacy/pyloxone_api/discover.py` (the wire regex, unchanged from the
-  vendored original); port target `src/aioloxone/cli/` discovery (A.15).
+- **Helper:** the discovery-reply parser of the CLI's probe — the single
+  place a UDP 7070 reply line is turned into address and port (work package
+  A.15 owns the discovery surface; no `docs/spec/` section covers discovery,
+  so the reply format below is [X] until a capture lands here).
 - **The doubts:** [X] (1) whether a *current* Miniserver's UDP 7070 reply
-  still matches the vendored format `^LoxLIVE:<version> <ip>:<port> (Mac …)`,
+  still matches the long-known format `^LoxLIVE:<version> <ip>:<port> (Mac …)`,
   including the space after the port; (2) whether the broadcast reaches the
   Miniserver from typical Docker bridge / macvlan / VLAN deployments; (3)
   whether the port in the reply header is always the actual HTTP service
@@ -143,7 +158,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one Miniserver, then with two Miniservers (or a Wi-Fi isolation profile).
 - **Pass:** a real address and port are reported; on a broadcast-free LAN
   the probe comes back empty within ~2 s and remains best-effort.
-- **Fail/adjust:** reply format differs → fix `parse_discovery_response`
+- **Fail/adjust:** reply format differs → fix the reply parser
   (one place); UDP blocked → deployment property, probe stays silent;
   header port turns out to be the discovery port → stop taking the port
   from the reply.
@@ -178,9 +193,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.4-1. Refresh schedule and permission 4 on the house — owned by A.4
 
-- **Helper:** `refresh_delay` and `TOKEN_PERMISSION` in
-  `src/aioloxone/protocol/` (decides when the machine asks
-  `refreshjwt`; requests permission 4 per decision D7).
+- **Helper:** the refresh point (`min(0.9 × remaining, 1 day)`, evaluated on
+  an injected clock) and the fixed requested permission — `docs/spec/auth.md`
+  §4.6 (refresh policy) and §4.2 (permission 4, owner decision D7): the two
+  constants that decide when the machine asks `refreshjwt` and with what
+  permission.
 - **The doubt:** [X] the rule `min(0.9 · remaining, 1 day)` is
   lxcommunicator's shipped behaviour and permission 4 is the owner's
   decision, but neither has been observed from *our* command shapes on
@@ -197,15 +214,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   lifetimes are weeks, and every refresh ends in `TokenChanged` without
   a password login.
 - **Fail/adjust:** refreshes fire much earlier (server shortens the
-  validity) or permission 4 silently degrades to hours → retune
-  `refresh_delay`/`TOKEN_PERMISSION`, the two named knobs; nothing else
-  changes. If instead the Miniserver rejects *our* zero-padded
-  commands (401 when a command is sent, not at auth), the padding
-  assumption is wrong — fw 17's reply padding is observed only through
-  the fork's PKCS#7 `Padding.unpad` (`connection.py:763`) [X], never by
-  this library; the switch points are exactly `SessionKey.aes_encrypt`
-  (outgoing zero padding [D p. 26 + X]) and `strip_reply_padding`
-  (reply acceptance [R]).
+  validity) or permission 4 silently degrades to hours → retune the refresh
+  point and the requested permission (`docs/spec/auth.md` §4.6 and §4.2 —
+  the two named knobs; nothing else changes). If instead the Miniserver
+  rejects *our* zero-padded commands (401 when a command is sent, not at
+  auth), the padding assumption is wrong: the reply-side padding shape is
+  [X]-implied only (`docs/spec/auth.md` §7.3 "zeros out, tolerant back"),
+  never observed by this library; the switch points are exactly the
+  client cipher's zero padding (§7.1–7.3, [D p. 26 + X]) and the one
+  reply-padding function (§7.3, [R]).
 - **Why it matters:** the whole D7 promise (weeks-long token, one
   re-auth per install) rests on these two values; a wrong cadence means
   either reconnect storms or tokens that expire under load.
@@ -213,14 +230,15 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.4-2. First connect after an HA restart: `checktoken` then `authwithtoken` — owned by A.4
 
-- **Helper:** `AuthMachine.start` → `_handle_getkey2` →
-  `_handle_checktoken` in `src/aioloxone/protocol/auth.py` [D p. 29/31,
-  R4 §5 M11 — check, do not blind-refresh].
+- **Helper:** the token-check branch of the auth state machine — the
+  `TOKEN_CHECK` step of the startup pass, with the re-use rule
+  (`docs/spec/auth.md` §1 sequence, §4.4 re-use, §4.7 invalid-token policy,
+  §4.10 state list) [D p. 29/31, R4 §5 M11 — check, do not blind-refresh].
 - **The doubt:** [I] we assume a restarted integration reuses the
   persisted token via `checktoken` + `authwithtoken` instead of logging
-  in with the password again. The fork never sent `checktoken` at all
-  (it blind-refreshed), so this exact sequence is unobserved from a
-  client of our shape.
+  in with the password again. No observation record here holds a startup
+  connection log for a client of this shape, so the whole sequence —
+  including which key request precedes each token command — is unobserved.
 - **Observe first (read-only):** with debug logging on, restart Home
   Assistant (or reload the entry) once with a valid stored token.
 - **Test (owner runs it):** read the redacted command log of the first
@@ -229,10 +247,12 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Pass:** that exact order, session reaches authenticated, no
   `TokenChanged` (token unchanged).
 - **Fail:** `checktoken` is answered unexpectedly (error codes other
-  than 401/477, or a hang) → the fallback in `_handle_checktoken`
-  (drop token, one password login) is the single branch to adjust; if
-  `authwithtoken` needs the plain, unencrypted form on some firmware,
-  that is a flag in `AuthMachine`, not a rework.
+  than 401/477, or a hang) → the one branch that decides what happens to a
+  rejected token — drop it, never kill it, exactly one password login
+  (`docs/spec/auth.md` §4.7) — is the single place to adjust; if
+  `authwithtoken` needs the plain, unencrypted form on some firmware, that
+  is a per-command encryption flag in the token pass (§1.1, §7.2), not a
+  rework.
 - **Why it matters:** every HA restart hits this path; if it silently
   falls back to password login, permissions pile up and users with
   password-less token-only configs (post-10.2 setups) cannot connect.
@@ -240,9 +260,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.5-1. The auth corners the fake has to invent — owned by A.5
 
-- **Helpers:** `FakeMiniserverConfig.auth_deadline`, `.token_ttl`,
-  `.max_token_ttl`, `.enforce_salt_registration`, `.require_visu_challenge`
-  and the synthetic token builder in `src/aioloxone/testing/server.py`.
+- **Helpers:** the fake-server knobs `auth_deadline`, `token_ttl` /
+  `max_token_ttl`, `enforce_salt_registration`, `require_visu_challenge` and
+  the synthetic token builder — `docs/spec/testing.md` §3 (the knobs that
+  deviate from firmware on purpose) and §2 (the rules the fake honours);
+  each doubt below is one knob, never a hidden guess.
 - **The doubts:** the fake must answer in the corners the documents leave
   open, and each one is a config knob rather than a hidden guess. (1) [I] how
   many seconds an unauthenticated socket gets before the `420` and the close
@@ -262,8 +284,9 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   just issued — the duration, never the token.
 - **Test (owner runs it):** one unauthenticated socket left idle; one login
   with a requested lifetime longer than a day; one `enc` command carrying a
-  salt the device never announced (the fork's captures already show the
-  exchange, so this is a read of a capture, not a write to the house).
+  salt the device never announced (an old capture note already shows the
+  exchange, so this may be a read of a capture rather than a write to the
+  house).
 - **Pass:** the numbers land near the fake's defaults (5 s deadline, 24 h
   issued lifetime, a clamp at 7 days, no salt counter, `500`/`401` for a
   challenge-less visualisation command) — the entry settles and the knobs
@@ -281,17 +304,18 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 
 ### LC-A.5-2. Which tables follow `enablebinstatusupdate`, in what order — owned by A.5
 
-- **Helper:** `FakeMiniserverConfig.initial_tables` (default: value table,
-  then text table) and `_send_initial_tables` in
-  `src/aioloxone/testing/server.py`.
+- **Helper:** the fake's initial-table choice — which tables follow the
+  subscribe command and in what order (`docs/spec/testing.md` §3, the
+  `initial_tables` knob; the frame form is `docs/spec/protocol.md` §5, the
+  acknowledgement `docs/spec/transport.md` §3.5).
 - **The doubt:** [D v16.0 p. 22] lists the status tables; it does not say
   which of them a given Miniserver sends after the subscribe command, in what
   order, whether one it has nothing for is announced empty, or whether the
   `Code 200` acknowledgement is on the wire before the first table frame. All
   four are [I], and A.6 will build its "initial state applied" transition on
   them.
-- **Observe first (read-only):** A.15's `record` against the house, or any
-  fork debug capture that covers the first second after subscribing.
+- **Observe first (read-only):** A.15's `record` against the house, or an
+  old debug capture that covers the first second after subscribing.
 - **Test (owner runs it):** list the header identifiers in arrival order
   after `enablebinstatusupdate`, with the ack's position relative to the
   first header frame, per generation (Gen 1, Gen 2, Go).
@@ -306,20 +330,26 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   confirmed.
 - **Result:** open
 
-### F#21. NfcCodeTouch `codeDate` format and auth-event trigger (WP-6.10, PS-27) — owned by A.10/B.11
+### F#21. NfcCodeTouch `codeDate` format and auth-event trigger — owned by A.10/B.11
 
-- **Helpers:** `credential_state_uuids` / `redact_value` in
-  `src/aioloxone/structure/index.py` (the credential part, ported here by
-  A.8); the `nfc_code_date` parse and the auth-event trigger live in the
-  `NfcCodeTouch` control (port target `src/aioloxone/controls/security.py`,
-  A.10) and the integration's event entity (B.16).
-- **The doubts:** (1) [I] nothing documents the wire format of the
-  reader's `codeDate` state — the fork assumed a Loxone-epoch millisecond
-  counter or a UTC `YYYY-MM-DD HH:MM:SS`/ISO string; (2) [I] "an
-  authentication happened" inferred from a *change* of `codeDate` cannot
-  distinguish the initial state push after (re)connecting; (3) [I] the
-  `events` text may echo the typed code (that is why it is in the
-  credential rule) — never observed unredacted.
+- **Helpers:** the credential-state rule set and its value redaction
+  (`docs/spec/structure.md` §7, SR-7.1/SR-7.2 — one list, shared with the
+  structure layer so the two cannot drift); the timestamp converter and the
+  auth-event trigger of the `NfcCodeTouch` control
+  (`docs/spec/controls/access-security.md` §NfcCodeTouch — one named
+  converter taking the unit as an argument), and the integration's event
+  entity (B.16).
+- **The doubts:** (1) [D] the *Structure File* v17 documents the reader's
+  `codeDate` state as a **Unix-millisecond** timestamp, `0` meaning "nothing
+  yet" (§NFC Code Touch 3855-3861; `historyDate` the same, while a history
+  entry's `ts` is Unix **seconds**) — as recorded in
+  `docs/spec/controls/access-security.md` §NfcCodeTouch; (1b) [I] whether
+  firmware really writes that form is unobserved: the raw value has never
+  been captured unredacted here, and the converter still accepts an ISO-8601
+  text stamp as a fallback; (2) [I] "an authentication happened" inferred
+  from a *change* of `codeDate` cannot distinguish the initial state push
+  after (re)connecting; (3) [I] the `events` text may echo the typed code
+  (that is why it is in the credential rule) — never observed unredacted.
 - **Observe first (read-only):** with debug logging on, authenticate at
   the reader and watch the raw `codeDate`/`events` stream (values
   redacted unless the owner opts in locally), once right after connecting
@@ -330,14 +360,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Pass:** the parse yields the authentication instant and exactly one
   event per auth; `lastcode`/`lasttag`/`events` values never appear in a
   log line, event payload or diagnostic.
-- **Fail:** a different date form → fix the one `nfc_code_date` helper
-  (A.10); if `lastid`/`events` is the reliable marker, change the trigger
-  there; if a credential value leaks anywhere, fix `CREDENTIAL_STATE_RULES`
-  or the applier, not the callers.
+- **Fail:** a different date form → fix the one timestamp converter of the
+  control (A.10); if `lastid`/`events` is the reliable marker, change the
+  trigger there; if a credential value leaks anywhere, fix the
+  credential-state rule set or its applier, not the callers.
 - **Confirmed meanwhile:** `lastcode`/`lasttag` are treated as
   credentials and are not published as state, attribute or event payload
-  (PS-27 rule, fork `tests/test_wp610_nfc_lightscene.py`); this repo
-  enforces the rule in `tests/structure/test_index.py`.
+  (the credential half of this entry, carried over as its settled half);
+  this repo enforces the rule in `tests/structure/test_index.py`.
 - **Result:** open (partly confirmed — the credential half holds, the
   date format does not)
 
