@@ -263,6 +263,8 @@ synthetic serials and documentation address ranges only.
   with hooks disabled (`core.hooksPath=/dev/null` or
   `PREK_ALLOW_NO_CONFIG=1` in its env), otherwise any worktree that
   installs hooks poisons the suite for every other worktree.
+  *(Round 1 closed this: the `.nohooks` escape is deleted, and the
+  temp-git isolation landed on this branch — see “Review round 1”.)*
 - No `__pycache__/*.pyc` staged or modified; `coverage.json` is
   untracked+ignored (F.4's hygiene) and was left out of every commit.
 
@@ -282,3 +284,84 @@ uv run pytest                                             → 1806 passed, cover
 
 Not merged; branch `wp/F.8-transport-and-test-kit` left for review with
 `docs/rework/queue/REVIEW-template.md`.
+
+## Review round 1 (review commit `789a2a7`, `REVIEW-F.8.md`)
+
+Verdict was NOT MERGED with six fix items (+ optional F-7); all fixed as
+delta commits on top of `c725b0e`. Nothing else changed — except the
+test-side half of F-6 (guard hygiene), which required the provenance
+tests' temp-git isolation described under F-6 below; no spec prose or
+vector is touched by it.
+
+- **F-1 (medium) — fixed.** §2.4's dashing sentence now states its input
+  is the **post-split host**: "IPv6 colons become dashes (brackets were
+  stripped by the §2.6 split, not here)" and builds
+  `2001-db8--1.{serial}.dyndns.{cloud_domain}` pinned by `dyndns-002`,
+  with bracketed input rejected by the builder, pinned by `dyndns-004`.
+  No vector changed. (The reviewer's mis-pin arose from a naive
+  colon-split in an early check; the prose's address-parse-first rule —
+  kept and re-verified — is what `dyndns-002/004` agree with.)
+- **F-2 (medium) — fixed.** §2.4's single shape-source is now
+  `dyndns_hostname(ip, serial, cloud_domain="loxonecloud.com")`; the
+  §2.6 `DataCenter` bullet says the adopted domain is what the builder
+  is called with, and the TLS-rebuild block passes it. New vector
+  `remote-012` (clouddns_json, `IPHTTPS`, `PortOpenHTTPS: 1`,
+  `DataCenter: "loxonecloud.cn"`, `prefer_https` → host under
+  `…dyndns.loxonecloud.cn`, `cloud_domain` echoed). Re-derived twice
+  independently (address-parse method; character-map method calibrated
+  on the document's own p. 13 `.cn` example). All `[D]`, no owner gate.
+- **F-3 (minor) — fixed.** The §5.1 mirror is now character-identical
+  to the owner sentence in `controls/README.md` — capitalized "The" and
+  the sentence-final period inside the italics; byte-compare against
+  that file prints `byte-identical: True`.
+- **F-4 (minor) — fixed.** The `transport.json` note now describes
+  `prefer_https` and `serial` as **siblings** of `resolve_remote` inside
+  `given` (and mentions the optional `cloud_domain` in the dyndns
+  note); every case already had them there.
+- **F-5 (minor) — fixed by adding the knob.** `testing.md` §3 gains a
+  `https_status` knob row (default off = the Gen 1 shape, `httpsStatus`
+  absent — wording parallel to the `http_auth` row), and the §2
+  `jdev/cfg/apiKey` row names "the §3 `https_status` knob".
+- **F-6 (guard hygiene) — closed.** The orphan `.wt/F.8/.nohooks`
+  directory is deleted (`rmdir`, it was empty) and this worktree's local
+  `core.hooksPath` is unset — verified nothing hooksPath-related remains
+  in the shared config or any worktree config. Commits from here run the
+  owner's hook again; no escape was re-created. The environment note
+  above stands as history, **but its blocking item is now fixed rather
+  than deferred**: with the owner hook active, the fast pytest subset
+  inherits the hook's `GIT_DIR`, and the run-gate/similarity tests'
+  throw-away git calls then targeted this worktree (it poisoned the
+  index twice during this round — both recovered, no commit lost). The
+  fix is on this branch (`tests(provenance): isolate throw-away git
+  calls…`): temp git calls drop the inherited `GIT_DIR`/friends, and
+  only the throw-away clones' commits carry
+  `-c core.hooksPath=/dev/null` — never a call on this repository.
+  Non-vacuous: `GIT_DIR=. uv run pytest tests/provenance` fails 12
+  tests before that commit, all 122 after. The owner hook then passed on
+  every remaining commit of this round with the worktree index intact.
+- **F-7 (optional) — accepted.** The TLS-never-at-IP block's tag now
+  reads "[D v16 p. 10–11 + P — … applying the rebuild to the §2.5
+  adopted-redirect IP is this library's [P] on that [D] fact …]".
+
+**Corrected vector count: 88** (`transport.json`; round 1 said 87 —
+`remote-012` added). Still 0 top-level `error` keys; `expect` uniformity
+holds as before.
+
+### Verification (round 1, re-run in full after the fixes)
+
+```
+uv run python scripts/provenance/citations.py docs/spec   → 0 hit(s); exit 0
+clean-room grep (pyloxone|jodehli|d266d8e|fork|legacy) docs/spec → empty; exit 1
+sps/enc in testing.md; #[0-9]{3} in transport.md          → empty
+python3 -m json.tool on all 19 docs/spec/vectors/*.json   → all parse (615 cases)
+transport.json expect-uniformity                          → [] ; 88 cases; 0 top-level error
+re-derivation, dyndns-* + remote-* (address-parse, stdlib ipaddress)      → 16/16 MATCH
+re-derivation, remote-012 (character map, calibrated on the v16 p.13 .cn
+example 123-123-123-123.{serial}.dyndns.loxonecloud.cn:12345)             → MATCH
+git diff 913d167 -- transport.md hunk map                 → 14 hunks, none in 5.6 (base 296-301)
+5.6 bytes vs base 913d167 and vs main tip                 → byte-identical
+5.1 mirror vs controls/README.md sentence                 → byte-identical: True
+GIT_DIR=. uv run pytest tests/provenance                  → 122 passed (12 failed before the fix)
+uv run prek run --all-files                               → all hooks Passed
+uv run pytest                                             → see final report line
+```
