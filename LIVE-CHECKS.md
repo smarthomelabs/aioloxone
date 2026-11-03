@@ -1470,10 +1470,10 @@ after a password change, duplicate-entry abort) and will live in
   answered by our code: the supported firmware floor is 10.2
   (`docs/spec/auth.md` §4.9), the pre-JWT `refreshtoken` builder and its
   vector are gone, and Loxone's own client's pre-JWT refresh form carries
-  no trailing slash either. The entry and its id stay here — the firmware-
-  floor decision removed this path, it did not re-decide the entry above —
-  because ids are never reused; nobody needs a pre-10.2 volunteer for us
-  any more.
+  no trailing slash either. The entry and its id stay here — the
+  firmware-floor decision removed this path, it did not re-decide the entry
+  above — because ids are never reused; nobody needs a pre-10.2 volunteer
+  for us any more.
 
 ### LC-R.2a-3. Is the plain (unencrypted) `keyexchange` command accepted on firmware 17? — owned by R.2a
 
