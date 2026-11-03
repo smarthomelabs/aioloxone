@@ -233,7 +233,7 @@ committed `uv.lock` not yet holding them (that is patch 09's job), a plain
 | `uv run --no-sync mypy` | Success: no issues found in 116 source files |
 | `uv run --no-sync pytest` | **1808 passed** (1804 on `main` + 4 new), per-module coverage gate held |
 | `uv run --no-sync python scripts/check_coverage.py` | `check_coverage: OK - all 43 modules are above 95.00 %` |
-| `uv run --no-sync prek run --all-files` | every hook **Passed except one**, exit 1 — pre-existing, see below |
+| `uv run --no-sync prek run --all-files` | exit 1: **two** hooks fail on this branch in a fresh worktree (reviewer reproduced both) — `agent files meta test` (the tracked `.pyc`) and `provenance gate` (its inner `uv run` re-locks `uv.lock` while patch 09 is unapplied) — neither is a defect of the deliverables, see below |
 | `git apply --check docs/provenance/owner-patches/09-uv-lock-r3-dev-deps.patch` | clean in this worktree **and** in a throw-away `git worktree add --detach $(mktemp -d) main` |
 | patch 09 applied there: `uv sync --frozen --python 3.13` then `import hypothesis, pytest_benchmark, mutmut` | 6.170.14 / 5.3.1 / 3.8.1 on CPython 3.13.16 (the CI floor), exit 0 |
 | patch 09 + this branch's `pyproject.toml`: `uv run --no-sync pytest -q` in that throw-away worktree | **1804 passed**, exit 0 — the new dev plugins break no existing test |
@@ -242,14 +242,20 @@ committed `uv.lock` not yet holding them (that is patch 09's job), a plain
 | gate block, run for real (`--blocking --targets-file … --prerewrite 7de6aed`, two structure modules) | summary printed as documented: `scan similarity: ran, flagged 2`, `scan prerewrite: ran, flagged 2`, `scan citations: ran, flagged 31`, `blocking mode, exit 1` |
 | `git grep`/`read` of any Ported/Exposed body, `legacy/`, or the reference checkout | none; only paths and AUDIT rows were used. `git status --short` clean apart from the deliverables; scratch worktrees removed |
 
-**`prek run --all-files` exit 1 is pre-existing on `main`, not from this branch.**
-Reproduced in a third throw-away worktree with **no changes at all** on `main`
-(`526baea`): `agent files meta test … Failed — files were modified by this hook`,
-`prek exit=1`, leaving `scripts/__pycache__/sync-agent-files.cpython-314.pyc`
-modified. The same tracked-`.pyc` defect WP-F.2's report records; on my branch it
-surfaces on the `pytest-fast` hook instead, one hook, same cause. The one-line
-remedy (`git rm --cached scripts/__pycache__/sync-agent-files.cpython-314.pyc`)
-belongs to WP-F.4, which owns that churn; I left the file alone and unstaged.
+**`prek run --all-files` exit 1 is two states, neither a defect of the
+deliverables (review round 1 corrected this note: an earlier version said
+"every hook Passed except one" — a fresh worktree on this branch fails two).**
+(a) The tracked `scripts/__pycache__/sync-agent-files.cpython-314.pyc`: a pytest
+hook recompiles it, so the `agent files meta test` hook fails "files were
+modified by this hook" — reproduced with **no changes at all** on `main`
+`526baea`, the same tracked-`.pyc` defect WP-F.2's report records. WP-F.4 has
+since untracked it, so on current `main` this failure is already gone.
+(b) While patch 09 is unapplied, this branch's `pyproject.toml` names the three
+dev tools and `uv.lock` does not hold them, so any hook that shells through
+`uv run` — the `provenance gate` hook among them — re-locks the protected
+`uv.lock` and fails as "files were modified by this hook". The merge of F.4's
+untracking clears (a); the merge plus patch 09 clears (b). Both states are why
+the lane preflight runs `uv lock --check` before anything else.
 
 ## Owner patch 09 — what the owner does
 
@@ -297,12 +303,20 @@ file this wave), so the row above is for whoever reconciles it.
    says the orchestrator writes it; I made that explicit and gave the reason: it
    is the file that *widens* the guard (without it every revision read is
    denied), so a lane must not be able to write its own permission.
-3. **WP-F.2's branch will revert part of WP-F.1 if merged blindly.**
-   `wp/F.2-clean-room-enforcement` branches at `cdcfdce` and its `WP-R §8` hunk
-   restores `similarity.py --ref fork=d266d8e`, the form F.1 replaced
-   (`run_gate.sh --blocking`), because the parser rejects `fork=d266d8e`. Drop
-   that hunk at merge; F.2's guard patches are unaffected. Also note its branch
-   does not carry the `.r3-targets` line in `.gitignore` (it predates F.1).
+3. **WP-F.2's branch *shows* pre-F.1 text; the merge keeps `main`.** (Corrected
+   in review round 1 — the first version of this note claimed F.2 carried a
+   `WP-R §8` hunk that would revert WP-F.1's gate-command fix at merge. That
+   claim was false, and an owner following it would hunt a hunk that does not
+   exist.) `git merge-base main wp/F.2-clean-room-enforcement` is `cdcfdce`,
+   which predates F.1, and F.2 **changes no WP-R file**: its tree merely still
+   *shows* the old §8 `similarity.py --ref <pinned-fork-commit>` line because
+   the branch was cut before F.1 rewrote it to `run_gate.sh --blocking`. A
+   three-way merge keeps `main`'s §8; nothing must be dropped and there is
+   nothing to do at merge time. The companion observation — the branch tree
+   lacks the `.r3-targets` line in `.gitignore` — is likewise true of the tree
+   and harmless at merge: F.2 changes no `.gitignore` either. Verified with
+   `git diff --name-only $(git merge-base main wp/F.2-clean-room-enforcement)
+   wp/F.2-clean-room-enforcement` — eleven files, no WP-R file, no `.gitignore`.
 4. **Gate wiring still report-only in prek** (WP-F.1's hand-off): the runbook and
    the A-run files now say so in three places, so nobody reads a green `prek` as
    a provenance verdict. The blocking lane job and the R.4 flip are WP-F.5's.
@@ -323,6 +337,25 @@ file this wave), so the row above is for whoever reconciles it.
    lane as well.
 8. `scripts/__pycache__/sync-agent-files.cpython-314.pyc` shows as modified
    whenever the suite runs (WP-F.4's, left unstaged and uncommitted).
+
+## Review round 1
+
+Verdict `NOT MERGED` (`REVIEW-F.3.md`, review commit `91f8cea`): hard gates all
+reproduced green; six prose findings, no code, `pyproject.toml`, patch 09 or
+merge-surface changes. Dispositions:
+
+| # | finding | disposition |
+|---|---|---|
+| 1 | MAJOR — note 3 claimed WP-F.2 carries a `WP-R §8` hunk that reverts WP-F.1 at merge | **Accepted, claim withdrawn.** The merge-base is `cdcfdce` and F.2 changes no WP-R file (verified: `git diff --name-only` over the merge-base, 11 files); the branch merely *shows* pre-F.1 text and the three-way merge keeps `main`. Note rewritten, including the `.gitignore`/`.r3-targets` companion sentence (true of the tree, harmless at merge). |
+| 2 | MAJOR — checklist ordered owner patches `05`–`08` and `protected-files-cases.sh` that exist only on the unmerged F.2 branch, so the runbook broke at its own step 2 | **Accepted.** Item 2 now opens "Merge `wp/F.2-clean-room-enforcement` into `main` first" with the F-QUEUE *Before R.3? yes* mark; `10` (AGENTS.md map, from merged WP-F.4) is named in the same checklist with its `sync-agent-files.py` follow-up and a one-line reason it is not a dispatch gate. |
+| 3 | MINOR — window-scope note covered `02b` only | **Accepted.** Now "`02b` and `07` are the R.3-window variants … both are reverted in R.4; `05`, `06` and `08` are permanent", matching WP-F.2's report. |
+| 4 | MINOR — "`.wt/` is git-ignored" is true only via `.git/info/exclude` | **Accepted without editing `.gitignore`** (not this package's file; per note 1 it belongs with WP-F.2's guard patches). Both sentences (`RUN-R.3.md` lane setup, `QUEUE.md` header) now say *excluded via `.git/info/exclude`* with the guarded one-time write, and the owner checklist gained **step 0** running exactly that guarded write. The three duplicate `.wt/` lines in this clone's exclude file were collapsed to one. |
+| 5 | MINOR — "`prek` … every hook Passed except one" understated: a fresh worktree on this branch fails two hooks | **Accepted.** Verification row and explanation rewritten: (a) the tracked-`.pyc` meta test (pre-existing on `526baea`, gone on current `main` via F.4's untracking) and (b) the provenance-gate hook whose inner `uv run` re-locks `uv.lock` pre-patch-09; merge + patch 09 clear both. |
+| 6 | NIT — "`--help` prints the same three lines" vs a differing first-line placeholder | **Accepted.** The gate block now echoes the help verbatim (`git ls-files -- <lane paths> > .r3-targets`) and the sentence glosses *lane paths* as the paths of the lane's row. |
+
+Round-1 commits: `queue: wait for F.2 to merge, cover the whole patch window,
+say what really excludes .wt/` and `docs(rework): correct the F.2 merge note
+and the prek count; record review round 1`.
 
 ## Commits
 
