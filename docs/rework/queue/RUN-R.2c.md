@@ -72,9 +72,9 @@ data only:
 **Work in your own worktree, never in the shared checkout:**
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-R.2c -b wp/R.2c-controls-spec main
-cd ~/github/wt/aioloxone-R.2c
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/R.2c" -b wp/R.2c-controls-spec main
+cd "$R/.wt/R.2c"
 ```
 
 **Read first, in this order:**

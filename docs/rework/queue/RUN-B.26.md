@@ -22,9 +22,9 @@ Home Assistant, and never use any `mcp__loxone__*` tool.
 working there on other branches):
 
 ```bash
-cd ~/github/ha-loxone-miniserver
-git worktree add ~/github/wt/ha-loxone-miniserver-B.26 -b wp/B.26-unsupported-selective-import main
-cd ~/github/wt/ha-loxone-miniserver-B.26
+R=~/github/ha-loxone-miniserver
+git -C "$R" worktree add "$R/.wt/B.26" -b wp/B.26-unsupported-selective-import main
+cd "$R/.wt/B.26"
 ```
 
 **Read first, in this order:**

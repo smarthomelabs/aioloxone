@@ -24,9 +24,9 @@ This package changes the OLD fork, not the new integration. Its checkout is `~/g
 working there on other branches):
 
 ```bash
-cd ~/github/PyLoxone
-git worktree add ~/github/wt/PyLoxone-C.8 -b wp/C.8-fork-bridge-1.2.0 master
-cd ~/github/wt/PyLoxone-C.8
+R=~/github/PyLoxone
+git -C "$R" worktree add "$R/.wt/C.8" -b wp/C.8-fork-bridge-1.2.0 master
+cd "$R/.wt/C.8"
 ```
 
 **Read first, in this order:**

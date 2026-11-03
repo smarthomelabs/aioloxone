@@ -63,9 +63,9 @@ is prose and JSON data only:
 **Work in your own worktree, never in the shared checkout:**
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-R.2a -b wp/R.2a-protocol-auth-spec main
-cd ~/github/wt/aioloxone-R.2a
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/R.2a" -b wp/R.2a-protocol-auth-spec main
+cd "$R/.wt/R.2a"
 ```
 
 **Read first, in this order:**

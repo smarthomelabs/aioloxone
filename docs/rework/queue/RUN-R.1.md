@@ -23,9 +23,9 @@ corpus and to classify files. You do **not** write or rewrite any code in
 **Work in your own worktree, never in the shared checkout:**
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-R.1 -b wp/R.1-provenance-gate main
-cd ~/github/wt/aioloxone-R.1
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/R.1" -b wp/R.1-provenance-gate main
+cd "$R/.wt/R.1"
 ```
 
 **Read first, in this order:**

@@ -22,9 +22,9 @@ Home Assistant, and never use any `mcp__loxone__*` tool.
 working there on other branches):
 
 ```bash
-cd ~/github/ha-loxone-miniserver
-git worktree add ~/github/wt/ha-loxone-miniserver-B.20 -b wp/B.20-alarm-control-panel main
-cd ~/github/wt/ha-loxone-miniserver-B.20
+R=~/github/ha-loxone-miniserver
+git -C "$R" worktree add "$R/.wt/B.20" -b wp/B.20-alarm-control-panel main
+cd "$R/.wt/B.20"
 ```
 
 **Read first, in this order:**

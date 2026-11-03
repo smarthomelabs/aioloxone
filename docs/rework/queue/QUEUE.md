@@ -1,13 +1,29 @@
 # Night queue: run order for the work packages
 
 One `RUN-<WP>.md` per package is a complete, paste-ready prompt. Agents run in
-their own git worktrees (`~/github/wt/<repo>-<WP>`), so several can run at
-once inside a wave. Dependents need their prerequisites **merged on `main`**;
-the run prompt makes an agent stop with `BLOCKED` if they are not. After each
-run, a reviewer agent (`REVIEW-template.md`) re-verifies and merges, or leaves
-`NOT MERGED` findings. Marks: `HW` needs the owner's hardware (the agent
-prepares and stops), `D<n>` an owner decision (defaults are used if
-unanswered), `MANUAL` is not for unattended runs.
+their own git worktrees (`~/github/<repo>/.wt/<WP>`, cut from `main`; `.wt/` is
+excluded via `.git/info/exclude` — write it once per clone:
+`grep -qxF '.wt/' .git/info/exclude || echo '.wt/' >> .git/info/exclude` — and
+the host starts **inside** the worktree, never in the shared checkout), so
+several can run at once inside a wave. Dependents need their prerequisites
+**merged on `main`**; the run prompt makes an agent stop with `BLOCKED` if they
+are not. After each run, a reviewer agent (`REVIEW-template.md`) re-verifies and
+merges, or leaves `NOT MERGED` findings. Marks: `HW` needs the owner's hardware
+(the agent prepares and stops), `D<n>` an owner decision (defaults are used if
+unanswered), `MANUAL` is not for unattended runs. `R.3` in a Depends-on cell is
+the shorthand defined next: **R.3 lanes protocol, auth, testing, contract
+merged on `main`**.
+
+**The R.3 gate (owner-held).** WP-R phase R.3 — the clean-room rebuild — is not
+in this queue and no orchestrator starts it: see `RUN-R.3.md` and WP-R §4. Its
+lanes are a prerequisite of the library's transport layer, so the rows below say
+so: **A.6, A.7 and A.13–A.16 depend on "R.3 lanes protocol, auth, testing,
+contract merged"** (WP-R §7.3: the A.5 owner gate opens for A.6 only once those
+are on `main`, and A.7/A.13–A.16 hang off A.6). A run that cannot find
+`docs/rework/reports/WP-R.3-<lane>.md` and `docs/rework/reports/REVIEW-R.3-<lane>.md`
+on `main` for each of those four lanes reports `BLOCKED: R.3 lane <lane>` and
+stops — the clean-room rules in those prompts assume the derived code they
+replace is already gone.
 
 ## Loop for an unattended night
 
@@ -35,15 +51,15 @@ Waves 0 and the `HW`/`MANUAL` items stop at the owner; everything else runs.
 | 3 | A.4 | Crypto, command builders and the auth/token state machine | aioloxone | A.3 | M | D6, D7 | [RUN-A.4.md](RUN-A.4.md) |
 | 3 | A.9 | Controls: lighting, switching and inputs | aioloxone | A.8 | M | – | [RUN-A.9.md](RUN-A.9.md) |
 | 4 | A.5 | Fake Miniserver test kit | aioloxone | A.3, A.4 | M | – | [RUN-A.5.md](RUN-A.5.md) |
-| 5 | A.6 | Transport on an injected aiohttp session, bootstrap, Remote Connect v17 | aioloxone | A.5 | M | HW (live check, non-blocking) | [RUN-A.6.md](RUN-A.6.md) |
-| 5 | A.7 | Supervisor, close-code policy, token persistence | aioloxone | A.6 | M | – | [RUN-A.7.md](RUN-A.7.md) |
-| 6 | A.13 | Statistics API (StatisticV2 and v1) | aioloxone | A.7, A.8 | M | HW (live check), post-1.0 consumer | [RUN-A.13.md](RUN-A.13.md) |
-| 6 | A.14 | Audioserver module scaffold (listen-only, optional) | aioloxone | A.6 | S–M | HW-Dave, D15 | [RUN-A.14.md](RUN-A.14.md) |
-| 6 | A.15 | CLI, recorder with anonymiser, LoxLIVE discovery | aioloxone | A.7, A.8 | M | HW (owner records the house corpus) | [RUN-A.15.md](RUN-A.15.md) |
+| 5 | A.6 | Transport on an injected aiohttp session, bootstrap, Remote Connect v17 | aioloxone | A.5, **R.3** | M | HW (live check, non-blocking) | [RUN-A.6.md](RUN-A.6.md) |
+| 5 | A.7 | Supervisor, close-code policy, token persistence | aioloxone | A.6, **R.3** | M | – | [RUN-A.7.md](RUN-A.7.md) |
+| 6 | A.13 | Statistics API (StatisticV2 and v1) | aioloxone | A.7, A.8, **R.3** | M | HW (live check), post-1.0 consumer | [RUN-A.13.md](RUN-A.13.md) |
+| 6 | A.14 | Audioserver module scaffold (listen-only, optional) | aioloxone | A.6, **R.3** | S–M | HW-Dave, D15 | [RUN-A.14.md](RUN-A.14.md) |
+| 6 | A.15 | CLI, recorder with anonymiser, LoxLIVE discovery | aioloxone | A.7, A.8, **R.3** | M | HW (owner records the house corpus) | [RUN-A.15.md](RUN-A.15.md) |
 | 6 | B.3 | entry.py, typed runtime_data, hub device, availability, test harness | ha-loxone-miniserver | B.1, A.7, A.8 | M | – | [RUN-B.3.md](RUN-B.3.md) |
 | 7 | B.4 | Config flow: user, DHCP, reauth, reconfigure, options (100 %) | ha-loxone-miniserver | B.3, A.6, A.15 | M | – | [RUN-B.4.md](RUN-B.4.md) |
 | 7 | B.5 | Control registry, generic entity, command path, parity scaffold | ha-loxone-miniserver | B.3 | M | D13, D16 | [RUN-B.5.md](RUN-B.5.md) |
-| 8 | A.16 | Conformance suite, soak tests, phase-1 acceptance | aioloxone | A.7, A.9–A.12, A.15 | M | HW (phase-1 exit run) | [RUN-A.16.md](RUN-A.16.md) |
+| 8 | A.16 | Conformance suite, soak tests, phase-1 acceptance | aioloxone | A.7, A.9–A.12, A.15, **R.3** | M | HW (phase-1 exit run) | [RUN-A.16.md](RUN-A.16.md) |
 | 8 | B.10 | fan (Ventilation) | ha-loxone-miniserver | B.5, A.11 | M | HW (live check, write) | [RUN-B.10.md](RUN-B.10.md) |
 | 8 | B.11 | sensor: core | ha-loxone-miniserver | B.5, A.9, A.12 | M | – | [RUN-B.11.md](RUN-B.11.md) |
 | 8 | B.12 | sensor: energy model | ha-loxone-miniserver | B.5, A.12 | M | HW (live check, read-only) | [RUN-B.12.md](RUN-B.12.md) |
@@ -87,6 +103,10 @@ Gates between waves (from README §3):
 - after wave 2: –
 - after wave 3: –
 - after wave 4: fake Miniserver passes key exchange and replay
+- before wave 5 (A.6, A.7) and every A-run behind them: **WP-R R.3 lanes
+  `protocol`, `auth`, `testing` and `contract` are merged on `main`** —
+  `docs/rework/reports/WP-R.3-<lane>.md` and `REVIEW-R.3-<lane>.md` exist for each
+  (owner-held phase, `RUN-R.3.md`; WP-R §7.3)
 - after wave 5: library connects to the fake end to end
 - after wave 6: owner records the house corpus with A.15 (read-only)
 - after wave 7: parity scaffold green (pending lists in place)
