@@ -47,7 +47,7 @@ index d1874b5..2a3653f 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -141,2 +141,15 @@ def session_cwd() -> Path:
- 
+
 +def primary_root() -> Path | None:
 +    """Return the shared checkout of this repository — the one that holds the ``.git`` directory."""
 +    common = common_dir(session_root())
@@ -63,7 +63,7 @@ index d1874b5..2a3653f 100755
 +
  def same_repository(target: Path, root: Path) -> bool:
 @@ -311,3 +324,3 @@ def _git_globals(words: list[str], index: int, directory: Path) -> tuple[int, Pa
- 
+
 -def git_command(segment: str) -> tuple[Path, str, list[str]] | None:
 +def git_command(segment: str, cwd: Path | None = None) -> tuple[Path, str, list[str]] | None:
      """Return ``(repository directory, subcommand, arguments)`` for a segment that runs git.
@@ -73,7 +73,7 @@ index d1874b5..2a3653f 100755
 +    index, directory, subcommand = _git_globals(words, index + 1, cwd or session_cwd())
      if not subcommand:
 @@ -411,2 +424,283 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
- 
+
 +# --------------------------------------------------------------------------
 +# clean-room: the derived code the lane itself is rebuilding (finding L-3)
 +# --------------------------------------------------------------------------
@@ -362,7 +362,7 @@ index d1874b5..2a3653f 100755
 +        why = tainted_path(target) or derived_path(target)
          if why:
 @@ -538,2 +832,11 @@ def secrets(rel: str, content: str) -> None:
- 
+
 +def segment_blocked(segment: str, cwd: Path) -> str | None:
 +    """Return the first reason this command segment is denied under ``CLEAN_ROOM=1``, or None."""
 +    for check in (segment_tainted, segment_derived, segment_forbidden, segment_history, segment_package):

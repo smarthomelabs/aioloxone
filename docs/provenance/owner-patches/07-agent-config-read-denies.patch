@@ -54,7 +54,7 @@ index 2a3653f..0bae366 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -90,2 +90,30 @@ def _first(args: dict[str, object], *keys: str) -> str:
- 
+
 +def _strings(args: dict[str, object], *keys: str) -> list[str]:
 +    """Return every non-empty string value under ``keys`` (a search tool carries a pattern and a path)."""
 +    found = []
@@ -107,7 +107,7 @@ index 2a3653f..0bae366 100755
 +    """
      if path.name in EXCLUDED_NOTES:
 @@ -410,2 +446,9 @@ def tainted_path(path: Path) -> str | None:
- 
+
 +def allowed_input(path: Path) -> bool:
 +    """Return True when ``path`` is one of WP-R 3's clean inputs (cached PDFs, allowed RE notes)."""
 +    if path.name in EXCLUDED_NOTES:
@@ -152,7 +152,7 @@ index 2a3653f..0bae366 100755
 -    target = (target if target.is_absolute() else root / target).resolve()
 +    path = Path(raw)
 +    return (path if path.is_absolute() else root / path).resolve()
- 
+
 +
 +def inside_repository(target: Path) -> str:
 +    """Return ``target`` relative to the checkout that owns it, or deny: it is not this repository's.
@@ -173,7 +173,7 @@ index 2a3653f..0bae366 100755
 +        deny(f"{target} is outside the repository; agents edit only inside this repository's checkouts.")
 +    return target.relative_to(own).as_posix()
 +
- 
+
 +def edit_rules(rel: str, target: Path) -> None:
 +    """Apply the rules that hold only when the tool rewrites the file instead of looking at it."""
 +    name = Path(rel).name
@@ -188,7 +188,7 @@ index 2a3653f..0bae366 100755
 -        deny("Credential files are off limits.")
      owner_only(rel, target)
 @@ -779,2 +854,28 @@ def mode_path() -> None:
- 
+
 +def clean_room_path(target: Path, *, reads: bool) -> None:
 +    """Apply the WP-R 3 path rules to one target: reference first, then derived code."""
 +    why = tainted_path(target) or derived_path(target)
@@ -240,7 +240,7 @@ index ed9fe5a..4eb6814 100755
 +# search pattern is allowed here and judged by guard_bash.sh instead.
  set -uo pipefail
 @@ -13,5 +18,2 @@ source "$(dirname "$0")/_lib.sh"
- 
+
 -path="$(guard_field path)"
 -[ -z "$path" ] && exit 0
 -

@@ -57,11 +57,11 @@ index 0bae366..1fb9f28 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -43,2 +43,3 @@ from typing import NoReturn
- 
+
 +GUARD_DIR = Path(__file__).resolve().parent
  DENY_JSON = '{"permissionDecision": "deny", "permissionDecisionReason": %s}\n'
 @@ -752,2 +753,187 @@ def segment_package(segment: str, _cwd: Path) -> str | None:
- 
+
 +# The one owner-only list, shared with check_protected.sh and .github/CODEOWNERS
 +# (finding L-14: the guards, the settings files, opencode.json, a CI workflow, the
 +# lockfile and AGENTS.md could be staged and committed untouched, because
@@ -277,12 +277,12 @@ index 0bae366..1fb9f28 100755
 +    entry = protected_entry(rel, exists=target.exists())
 +    if entry:
 +        deny(f"{rel} is owner-maintained ({entry}). Propose the change in your reply; the owner applies it.")
- 
+
 @@ -959,3 +1139,3 @@ def mode_clean_room() -> None:
- 
+
 -MODES = {"path": mode_path, "clean-room": mode_clean_room}
 +MODES = {"path": mode_path, "clean-room": mode_clean_room, "writes": mode_writes}
- 
+
 diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
 index ff80978..33ff7fc 100755
 --- a/scripts/guard/guard_bash.sh
@@ -298,7 +298,7 @@ index ff80978..33ff7fc 100755
 +deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG|HUMAN_DCO' \
      "Hook bypasses are not allowed for agents. Fix the failure instead."
 @@ -99,2 +104,10 @@ fi
- 
+
 +# Owner-only writes (WP-F.2, finding L-14): the same list check_protected.sh applies
 +# to the staged tree, applied to the command line — `sed -i .gitleaks.toml`,
 +# `> scripts/guard/guard_bash.sh`, `git apply` of a patch whose headers name a guard,
@@ -333,16 +333,16 @@ index 9df9a2c..ba39afc 100755
 +# (agents are denied that variable name by guard_bash.sh, which is what makes the
 +# switch a human act), and CODEOWNERS review still covers the pull request.
  set -uo pipefail
- 
+
 +repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 +list="$repo_root/scripts/guard/protected-paths.txt"
 +
  [ "${ALLOW_PROTECTED_EDIT:-}" = "1" ] && exit 0
 -git rev-parse --verify --quiet HEAD >/dev/null || exit 0  # first commit
 +git rev-parse --verify --quiet HEAD >/dev/null || exit 0 # first commit
- 
+
 @@ -16,18 +29,48 @@ fail() {
- 
+
 +# protected_entry <path> <change> — echo why the staged path is owner-only, or
 +# nothing. A trailing / in the list means "this directory and everything under
 +# it". A line starting with + allows a brand-new file under it (change A):
@@ -543,14 +543,14 @@ index 2459508..87c1168 100644
 +# stages, so `prek run --all-files` — which has no message file — never runs the
 +# commit-msg hooks, and a real `git commit` runs them with the message file as $1.
 +default_install_hook_types: [pre-commit, commit-msg]
- 
+
 @@ -46,3 +52,3 @@ repos:
        - id: protected-files
 -        name: protected files (recorded captures, licence, policy, released CHANGELOG)
 +        name: protected files (owner-only list, licence, policy, released CHANGELOG)
          entry: scripts/guard/check_protected.sh
 @@ -52,2 +58,12 @@ repos:
- 
+
 +      - id: commit-trailers
 +        name: commit message trailers (no AI attribution, human DCO)
 +        entry: scripts/guard/check_commit_msg.sh
