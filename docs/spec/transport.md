@@ -267,16 +267,21 @@ WS    enablebinstatusupdate           initial tables complete (§3.5)
 ```
 
 3.2 The HTTP phase and the websocket phase are separate operations
-[P]. A caller (the integration) may complete the HTTP bootstrap, then
-set up its platform layer, then ask for the websocket. The rule that
-forces the split: the Miniserver closes a socket that has not
+[P], and the public two-phase shape is §3.7's [P]. The rule that
+forces a split at all: the Miniserver closes a socket that has not
 authenticated within the first seconds (auth §1.2 [D v16 p. 9]); a
 socket opened *before* the caller is ready would sit unauthenticated
 past that deadline — the external tracker's "websocket opened too
 early" outage is the public report of exactly this failure class
 [O-class: externally reported, restated; design response is [P]].
-Consequence, normative: **the key exchange runs as the first act on the
-socket, immediately at open**, never before it [P + D v16 p. 9 step 7].
+Because §3.4 put the structure download on the authenticated socket,
+the phase a caller may finish first is **not** "everything HTTP" —
+there is no route to the structure file that skips authentication
+(§3.4) — so the caller-facing break sits after authentication and the
+structure, at §3.7's step 2, and the caller never holds a socket that
+the deadline could bite [P]. Consequence, normative: **the key exchange
+runs as the first act on the socket, immediately at open**, never before
+it [P + D v16 p. 9 step 7].
 
 3.3 Every bootstrap GET is bounded: per-request timeout, then at most
 two retries (three tries total) with an exponential base of 1 s
@@ -369,6 +374,60 @@ route) → unsupported; transport failures → connection error; timeouts
 → timeout error. `POST` is answered 501 by firmware [O R4 §2.1] and
 the library never POSTs [P]. Cases: `vectors/transport.json`
 (`http-*`).
+
+3.7 **The two-phase public shape: `connect()` then `start_updates()`.**
+§3.1 is one order; it is exposed as **two** operations so a consumer can
+build what the structure implies before any device traffic arrives — the
+split §3.2 already requires, now named [P; the integration's setup order
+is the consumer this shape exists for]. The one order, in the public
+names:
+
+1. `await session.connect()` — §3.1's steps **up to and including the
+   structure phase**: probe, public key, websocket open, key exchange as
+   the first act on the socket (§3.2), authentication, the version token
+   and the structure download (§3.4). It returns once the structure is
+   parsed; from that moment `session.structure` is readable. It sends no
+   `enablebinstatusupdate` [P].
+2. *The caller* builds its own view from `session.structure` (its
+   platform layer, its subscriptions, its caches) — the library knows
+   nothing about this step and waits [P].
+3. `await session.start_updates()` — `enablebinstatusupdate`, returning
+   when §3.5's predicate holds. The pass's first
+   `ConnectionChanged(CONNECTED)` follows it, exactly as §3.5 states
+   [P — contract ordering guarantee 1].
+
+Normative consequences:
+
+* **Nothing is delivered to a subscriber before step 3.** No state value,
+  no text/daytimer/weather table entry and no `CONNECTED` reaches a
+  callback before `start_updates()` was called. Before step 3 there is no
+  status traffic to deliver — the initial tables are the answer to
+  `enablebinstatusupdate` (§3.5) — and the library invents none; if a
+  device pushes a frame early anyway, the pump (§4.1) decodes and applies
+  it (per-uuid ordering stays contract guarantee 2) and still emits no
+  `CONNECTED`, which is the one thing consumers wait for [P].
+* `start_updates()` is **idempotent and latching**: a second call on a
+  live session is a no-op, and once it has been called every later pass
+  (§7.1) includes the `enablebinstatusupdate` step without the caller
+  doing anything, so ordering guarantee 1 holds for every later
+  `CONNECTED` and no reconnect needs the caller to re-arm updates [P].
+* `snapshot()` keeps the meaning contract §"Ordering guarantees" gives it
+  (`None` until the first `CONNECTED`). The window between steps 1 and 3
+  is read through `session.structure`, never through a partial snapshot —
+  this rule changes no reading of that guarantee, it is why the split is
+  safe [P].
+* Failure semantics of step 1 are §3.1/§3.3/§3.6's: when `connect()`
+  raises, nothing keeps running (contract §"Lifecycle"). A caller that
+  never reaches step 3 (its own setup failed after `connect()`) gets no
+  `CONNECTED` and no pushes; `close()` on a half-bootstrapped session is
+  legal and ends the pass (§7.6) [P].
+* **A consumer with no platform split makes one call**: the supervisor
+  entry point `run()` (§7.1) runs both phases in this order, so the
+  single-call behaviour the contract describes still exists and the split
+  is opt-in by calling the two operations directly [P].
+* The public names, adding `start_updates()` to the contract's operation
+  list and the "nothing before step 3" sentence are additive: **contract
+  pending gate item CG-F12-1** [P].
 
 ## 4. The receive pump and reply routing
 
@@ -636,10 +695,14 @@ source or pinned by a test (WP-R §5.3):
 * the close-code meanings (`auth.md` §8.1) vs the action rows here —
   the policy table is the action source of truth, the meanings are
   cited, never re-derived;
+* the bootstrap order (§3.1) — the step list exists once, and §3.7 names
+  the public operations that expose it without stating a step of its own
+  (WP-R §5.3);
 * the initial-tables completion predicate (§3.5) — one function, one
   window constant, and the single `CONNECTED` call site; contract
   ordering guarantee 1's table list must be ruled against it at the
-  contract gate (WP-F.8's S-25 question) or a test fails on the drift;
+  contract gate (WP-F.8's S-25 question, carried as gate item
+  **CG-F12-10** by WP-F.12) or a test fails on the drift;
 * the API-key probe field table (§2.7) — one parse function feeding the
   typed probe result, the TLS decision (§2.3) and the fake's probe
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
