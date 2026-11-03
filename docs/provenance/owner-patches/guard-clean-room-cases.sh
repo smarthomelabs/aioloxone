@@ -29,10 +29,33 @@
 # judge path strings, and so do these cases.
 set -uo pipefail
 
+usage() {
+    printf 'usage: %s [--guard-dir <directory holding _lib.sh and the guards>]\n' "$0" >&2
+}
 dir="scripts/guard"
-if [ "${1:-}" = "--guard-dir" ]; then
-    dir="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}"
-fi
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --guard-dir)
+            dir="${2:?}"
+            shift 2
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'unknown argument: %s\n' "$1" >&2
+            usage
+            exit 2
+            ;;
+    esac
+done
+# Absolute, because rows with a cwd run `cd "$cwd"` first: a relative --guard-dir
+# would then point at the *case's* tree, not the guards the caller named.
+dir="$(cd -- "$dir" 2>/dev/null && pwd)" || {
+    printf 'no such guard directory: %s\n' "${dir}" >&2
+    exit 2
+}
 [ -f "$dir/guard_bash.sh" ] || { echo "no guard_bash.sh in $dir" >&2; exit 2; }
 
 repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -147,6 +170,14 @@ check deny on guard_bash.sh 'command:pip install pyloxone-api'
 check deny on guard_bash.sh 'command:uv pip install pyloxone-api'
 check deny on guard_bash.sh 'command:uv add pyloxone-api'
 check deny on guard_bash.sh 'command:uv tool install pyloxone-api'
+
+# --- F.2 review finding 4: the index rule is name-gated, not verb-gated --------
+# WP-F.3 adds approved dev dependencies while R.3 runs with the switch on, so an
+# install that names nothing of the reference's must pass. The non-vacuity pair
+# for every deny row above: remove the name gate and these three FAIL.
+check allow on guard_bash.sh 'command:uv add httpx'
+check allow on guard_bash.sh 'command:uv add --dev hypothesis'
+check allow on guard_bash.sh 'command:pip install --no-deps -t /tmp/scratch attrs'
 
 # --- F.2: the derived code the lane deletes, out of history (L-3) --------------
 check deny on guard_bash.sh 'command:git show HEAD~1:src/aioloxone/protocol/ll.py'

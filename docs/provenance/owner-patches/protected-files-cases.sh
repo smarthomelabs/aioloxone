@@ -25,28 +25,50 @@
 #      reading the YAML.
 set -uo pipefail
 
-dir="scripts/guard"
-if [ "${1:-}" = "--guard-dir" ]; then
-    dir="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}"
-fi
-for f in guard_bash.sh check_protected.sh; do
-    [ -f "$dir/$f" ] || { echo "no $f in $dir" >&2; exit 2; }
-done
-
 repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 # --tree points at a full patched tree (patches 05-08 applied or staged in copies):
 # the throw-away clone in B is then made from that branch and the patched config in
 # E is that tree's. --guard-dir names only the guard scripts, for a run that asks
-# just about the guards.
+# just about the guards. Any other flag is refused rather than silently ignored.
+usage() {
+    printf 'usage: %s [--tree <root of a patched tree> | --guard-dir <dir holding the guards>]\n' "$0" >&2
+}
 tree_root="$repo"
 config="$repo/.pre-commit-config.yaml"
-if [ "${1:-}" = "--tree" ]; then
-    tree_root="${2:?usage: --tree <root of a patched tree>}"
-    dir="$tree_root/scripts/guard"
-    config="$tree_root/.pre-commit-config.yaml"
-elif [ "${1:-}" = "--guard-dir" ]; then
-    dir="${2:?usage: --guard-dir <directory holding _lib.sh and the guards>}"
-fi
+dir="scripts/guard"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --tree)
+            tree_root="${2:?}"
+            dir="$tree_root/scripts/guard"
+            config="$tree_root/.pre-commit-config.yaml"
+            shift 2
+            ;;
+        --guard-dir)
+            dir="${2:?}"
+            shift 2
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'unknown argument: %s\n' "$1" >&2
+            usage
+            exit 2
+            ;;
+    esac
+done
+# Absolute: B's clone and the scratch repo change directory before running the
+# guards, and a relative --guard-dir would then point at the wrong tree.
+dir="$(cd -- "$dir" 2>/dev/null && pwd)" || {
+    printf 'no such guard directory: %s\n' "$dir" >&2
+    exit 2
+}
+tree_root="$(cd -- "$tree_root" 2>/dev/null && pwd)" || {
+    printf 'no such tree: %s\n' "$tree_root" >&2
+    exit 2
+}
 for f in guard_bash.sh check_protected.sh; do
     [ -f "$dir/$f" ] || { echo "no $f in $dir" >&2; exit 2; }
 done
@@ -93,17 +115,19 @@ bad() {
 }
 
 # --- A: the shell command must not be able to rewrite an owner-only path -------
-bash_case() { # bash_case <deny|allow> <command> [cwd]
+bash_case() { # bash_case <deny|allow> <command> [cwd] [VAR=value…]
     local expect="$1" command="$2" cwd="${3:-$repo}" out got
-    local payload
+    shift
+    [ "$#" -gt 1 ] && shift 2 || shift
+    local envs=("$@") payload
     payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input": {"command": sys.argv[1]}}))' "$command")"
-    out="$(cd "$cwd" && printf '%s' "$payload" | bash "$dir/guard_bash.sh" 2>&1)"
+    out="$(cd "$cwd" && printf '%s' "$payload" | env "${envs[@]+"${envs[@]}"}" bash "$dir/guard_bash.sh" 2>&1)"
     got=allow
     grep -q '"permissionDecision": *"deny"\|BLOCKED by' <<<"$out" && got=deny
     if [ "$got" = "$expect" ]; then
-        ok "$expect  $command"
+        ok "$expect  ${envs[*]+${envs[*]} }$command"
     else
-        bad "want $expect got $got  $command"
+        bad "want $expect got $got  ${envs[*]+${envs[*]} }$command"
     fi
 }
 
@@ -131,6 +155,28 @@ bash_case deny 'git reset --hard HEAD -- .gitleaks.toml'
 bash_case deny 'cd docs && echo x > ../uv.lock'
 bash_case deny 'cd docs && cd .. && sed -i "" s/x/y/ .gitleaks.toml'
 bash_case deny 'true && sed -i "" s/x/y/ .gitleaks.toml'
+
+# Review finding 1 (CRITICAL): `guard_policy` used to `exit`, so the clean-room
+# call ran first under CLEAN_ROOM=1 and the writes rule never answered — exactly
+# the state R.3 runs in. These are the reviewer's three probes, asked with the
+# switch set; `guard_policy` returning and the call sites carrying `|| exit $?`
+# is what makes them deny. Without that fix every row here reports `allow`.
+bash_case deny 'sed -i "" s/x/y/ uv.lock' "$repo" CLEAN_ROOM=1
+bash_case deny 'rm .pre-commit-config.yaml' "$repo" CLEAN_ROOM=1
+bash_case deny 'cat x > .gitleaks.toml' "$repo" CLEAN_ROOM=1
+bash_case deny 'cd docs && rm ../uv.lock' "$repo" CLEAN_ROOM=1
+# and the clean-room rule itself still bites with the switch set, before and after:
+bash_case deny 'cat legacy/README.md' "$repo" CLEAN_ROOM=1
+
+# Review finding 3: git-ignored agent configuration is a side door to the hook
+# config — `.claude/settings.local.json` is merged into Claude Code's hooks and
+# never appears in the staged tree, so the guards must refuse it by path.
+bash_case deny 'echo x > .claude/settings.local.json'
+bash_case deny 'sed -i "" s/x/y/ .claude/settings.local.json'
+bash_case deny 'rm .claude/settings.local.json'
+bash_case deny 'echo x > .codex/config.toml'
+bash_case deny 'echo x > .opencode/agents/override.md'
+bash_case allow 'cat .claude/settings.local.json' # a read: judge by what it points at, not its name
 bash_case allow "git apply --check $probe/innocent-patch.patch" # names nothing of ours
 bash_case allow 'sed -n "1,5p" .gitleaks.toml' # a read, not a rewrite
 bash_case allow 'grep -c x .gitleaks.toml'
