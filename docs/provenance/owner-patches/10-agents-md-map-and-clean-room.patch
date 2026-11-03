@@ -1,0 +1,99 @@
+From: WP-F.4 (agent instructions hygiene)
+Subject: [PATCH 10] AGENTS.md: true repository map, coverage line, clean-room pointer
+
+    git apply docs/provenance/owner-patches/10-agents-md-map-and-clean-room.patch
+    uv run python scripts/sync-agent-files.py       # regenerate derived files
+    uv run python scripts/sync-agent-files.py --check   # must be silent
+
+Review findings L-20 and WP-F.4: the repository map lists statistics.py,
+redaction.py, tests/conformance/ and tests/transport/ (none exist), and omits
+docs/spec/, scripts/provenance/, tests/corpus/, tests/testing/ and
+tests/provenance/. The coverage line credits `uv run pytest` although only
+scripts/check_coverage.py enforces the per-module 95 % gate (WP-R holds R.3
+lanes to 100 %). Nothing pointed at the clean-room rules (WP-R §3), the spec
+or the provenance gate, although the R.3 lanes must obey them.
+
+The map is brought true, the coverage line names the enforcing script and the
+R.3 target, and a Deeper-docs row states the clean-room rule. The regenerated
+.github/copilot-instructions.md hunk is included because Copilot embeds
+AGENTS.md verbatim: apply the patch, then run `uv run python
+scripts/sync-agent-files.py --check`; if you apply this patch only after
+WP-F.4 has merged, run the generator once without --check first so the new
+review preamble lands too. AGENTS.md stays under the 10 KiB meta-test limit
+(9169 bytes after applying). The commit that applies this patch carries only
+the human's Signed-off-by.
+
+diff --git a/.github/copilot-instructions.md b/.github/copilot-instructions.md
+index 6a1dd7c..53fc11e 100644
+--- a/.github/copilot-instructions.md
++++ b/.github/copilot-instructions.md
+@@ -56,11 +56,15 @@ src/aioloxone/structure/    typed structure file (LoxAPP3) model
+ src/aioloxone/controls/     typed Control types and the semantics helpers
+-src/aioloxone/statistics.py statistics API; src/aioloxone/audioserver/ optional listener
++src/aioloxone/contract.py   session contract types; src/aioloxone/errors.py the error hierarchy
+ src/aioloxone/testing/      FakeMiniserver + recorded-frame replayer (shipped, used by the integration)
+-src/aioloxone/redaction.py  the single redaction rule set (logs, CLI, fixtures)
+ src/aioloxone/cli/          read-only `aioloxone` CLI (`aioloxone watch --uuid <uuid>`)
+-tests/{protocol,structure,controls,transport}/  unit tests per layer
+-tests/conformance/          fake-Miniserver suite: keepalive, framing, tables, token refresh, reconnect
+-tests/meta/                 agent-file sync test
+-tests/fixtures/recorded/    redacted captures: meta.json, LoxAPP3.json, frames.jsonl (immutable)
+-LIVE-CHECKS.md              open and settled hardware questions (LC-<n>)
++docs/spec/                  clean-room behaviour specs + JSON vectors — the implementation's source of truth
++docs/provenance/            AUDIT.md, gate records, owner patches (AGENTS.md and guard edits land here)
++scripts/provenance/         provenance gate: citations, similarity, audit, run_gate.sh
++scripts/check_coverage.py   the per-module coverage gate (95 %; R.3 lanes: 100 %)
++tests/{protocol,structure,controls,testing}/  unit tests per layer
++tests/corpus/               schema-checked behaviour corpus (source: synthetic or observed)
++tests/provenance/           provenance-gate tests (exempt from the citation lint; they name what they hunt)
++tests/meta/                 agent-file sync and repository-hygiene tests
++tests/fixtures/             fixtures; recorded captures go under tests/fixtures/recorded/ (immutable evidence)
++LIVE-CHECKS.md              open and settled hardware questions (LC-<n>, F-<n>)
+ .agents/skills/             skills (canonical); .claude/skills is a symlink to it
+@@ -93,3 +97,4 @@ target and do not write the unparenthesised form here.
+   it fail. Write in the PR: `Non-vacuous: reverting <change> fails <test id>`.
+-- Coverage stays above 95 % for every module (`uv run pytest` enforces it).
++- Coverage stays above 95 % for every module; `scripts/check_coverage.py` enforces it
++  (prek and CI run it; `uv run pytest` only measures). The WP-R R.3 lanes hold 100 %.
+ - New protocol behaviour has a recorded capture or a [D] citation (document,
+@@ -143,2 +148,3 @@ context quoted in a comment goes in a quote block and is disclosed.
+ |---|---|
++| Clean-room rules for implementation runs | WP-R §3 (`docs/rework/prompts/WP-R-clean-room-rewrite.md`): read `docs/spec/`, never the reference or derived code; the provenance gate (`scripts/provenance/run_gate.sh`) is part of done |
+ | Library design, API contract, tests | `.agents/skills/aioloxone-lib/` |
+diff --git a/AGENTS.md b/AGENTS.md
+index 22d7473..c724cc4 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -39,11 +39,15 @@ src/aioloxone/structure/    typed structure file (LoxAPP3) model
+ src/aioloxone/controls/     typed Control types and the semantics helpers
+-src/aioloxone/statistics.py statistics API; src/aioloxone/audioserver/ optional listener
++src/aioloxone/contract.py   session contract types; src/aioloxone/errors.py the error hierarchy
+ src/aioloxone/testing/      FakeMiniserver + recorded-frame replayer (shipped, used by the integration)
+-src/aioloxone/redaction.py  the single redaction rule set (logs, CLI, fixtures)
+ src/aioloxone/cli/          read-only `aioloxone` CLI (`aioloxone watch --uuid <uuid>`)
+-tests/{protocol,structure,controls,transport}/  unit tests per layer
+-tests/conformance/          fake-Miniserver suite: keepalive, framing, tables, token refresh, reconnect
+-tests/meta/                 agent-file sync test
+-tests/fixtures/recorded/    redacted captures: meta.json, LoxAPP3.json, frames.jsonl (immutable)
+-LIVE-CHECKS.md              open and settled hardware questions (LC-<n>)
++docs/spec/                  clean-room behaviour specs + JSON vectors — the implementation's source of truth
++docs/provenance/            AUDIT.md, gate records, owner patches (AGENTS.md and guard edits land here)
++scripts/provenance/         provenance gate: citations, similarity, audit, run_gate.sh
++scripts/check_coverage.py   the per-module coverage gate (95 %; R.3 lanes: 100 %)
++tests/{protocol,structure,controls,testing}/  unit tests per layer
++tests/corpus/               schema-checked behaviour corpus (source: synthetic or observed)
++tests/provenance/           provenance-gate tests (exempt from the citation lint; they name what they hunt)
++tests/meta/                 agent-file sync and repository-hygiene tests
++tests/fixtures/             fixtures; recorded captures go under tests/fixtures/recorded/ (immutable evidence)
++LIVE-CHECKS.md              open and settled hardware questions (LC-<n>, F-<n>)
+ .agents/skills/             skills (canonical); .claude/skills is a symlink to it
+@@ -76,3 +80,4 @@ target and do not write the unparenthesised form here.
+   it fail. Write in the PR: `Non-vacuous: reverting <change> fails <test id>`.
+-- Coverage stays above 95 % for every module (`uv run pytest` enforces it).
++- Coverage stays above 95 % for every module; `scripts/check_coverage.py` enforces it
++  (prek and CI run it; `uv run pytest` only measures). The WP-R R.3 lanes hold 100 %.
+ - New protocol behaviour has a recorded capture or a [D] citation (document,
+@@ -126,2 +131,3 @@ context quoted in a comment goes in a quote block and is disclosed.
+ |---|---|
++| Clean-room rules for implementation runs | WP-R §3 (`docs/rework/prompts/WP-R-clean-room-rewrite.md`): read `docs/spec/`, never the reference or derived code; the provenance gate (`scripts/provenance/run_gate.sh`) is part of done |
+ | Library design, API contract, tests | `.agents/skills/aioloxone-lib/` |
