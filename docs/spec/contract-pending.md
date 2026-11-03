@@ -638,26 +638,41 @@ missed.
 
 **Supersedes** the previous round's token-rights proposal **with the type
 corrected** (its draft said `str | None`; the reply's `tokenRights` is a
-bitmap number) — see the Old-id map. **Finding** T-10. **Spec owner:** `auth.md` §4.1; `structure.md` SR-3.1 (a different field).
+bitmap number) — see the Old-id map. **Findings** T-10, T-32. **Spec owner:**
+`auth.md` §4.1, §4.10's acquire/refresh rows; `structure.md` SR-3.1 (a
+different field, `userRights`).
+
+**Conflict.** The spec sentence "no document names the bits" overstates: the
+document names `tokenRights` as a bitmap and lists permission bit-flags
+[D v16 p. 16-17, p. 30], and the draft contract wording typed the value as a
+`str` while the value on the wire is a number. The state machine's
+`acquire.200` row also never stores the value, so a consumer that asks for it
+gets `None` for a token that has rights.
 
 **Proposed contract text** (appends to §"`TokenData`"):
 
 ```
 `token_rights: int | None = None` carries the raw `tokenRights` value of the
-`getjwt` reply [D v16 p. 16-17, p. 30 — a permission bitmap], **undecoded**:
-no document names the bits the way the structure document names its
-restriction bits, so no rule in the library keys on them and none is
-invented. `to_mapping()` / `from_mapping()` round-trip it when present and
-tolerate its absence, so a token store written before the field exists keeps
-working and never gains a guessed value. `MiniserverSession.token_rights:
-int | None` is the current token's value, `None` before the first token.
+`getjwt` reply [D v16 p. 16-17 "List of permission bit-flags", p. 30
+"{tokenRights} holds a bitmap"], **undecoded**: the document names the bits
+that gate *access*, but nothing names a bit the library would need to branch
+on, so no rule in the library keys on them and none is invented.
+`to_mapping()` / `from_mapping()` round-trip it when present and tolerate its
+absence, so a token store written before the field exists keeps working and
+never gains a guessed value. `MiniserverSession.token_rights: int | None` is
+the current token's value, `None` before the first token.
 ```
 
 **Interim rule (binding today).** `TokenData.token_rights: int | None = None`
 and `session.token_rights: int | None`. Raw, undecoded, never defaulted to a
-guessed value, absent in an old store round-trips as `None`. **No helper that
-interprets a bit** is added by a lane: interpreting the bitmap needs a document
-or a live check, and inventing one is out of scope for R.3.
+guessed value, absent in an old store round-trips as `None`. The machine
+**stores** the value on every path that issues a token — `acquire.200` and
+`refreshing.200` — so the session's read is the current token's value and not
+perpetually `None`. **No helper that interprets a bit** is added by a lane:
+interpreting the bitmap needs a document or a live check, and inventing one is
+out of scope for R.3. The spec-side wording ("no document names the bits") and
+the two §4.10 rows belong to `auth.md`, i.e. to WP-G.11 — see the hand-off in
+the WP-G.10 report.
 
 **Implements in.** `contract` (the field, property and schema property),
 `auth` (the parse of the reply's field into the value — its row owns
@@ -677,9 +692,13 @@ the 8-4-4-16 Loxone spelling), §4.3.
 
 **Conflict.** The identity is built from the module constant `CLIENT_UUID`
 (`protocol/const.py`), so every installation of the library presents one
-client identity to the Miniserver, and `TokenData` has no field to carry the
-identity a token was issued for. `docs/contract.md` §"`TokenData`" says
-nothing about it.
+client identity to the Miniserver. `TokenData` has no field to carry the
+identity a token was issued for and `schema/contract-v1.json` keeps
+`additionalProperties: false`, so there is nowhere to put it; `TokenChanged`
+is the only persistence path, and a store that reloads a token without its
+identity cannot prove the next `refreshjwt` belongs to the same client.
+`docs/contract.md` §"`TokenData`" says nothing about it, while `auth.md` says
+the identity is "persisted next to the token record".
 
 **Proposed contract text** (appends to §"`TokenData`"):
 
@@ -806,9 +825,11 @@ still image): a frozen, log-safe record
             cloud_domain: str | None   # the adopted DataCenter domain, None for a local target
 
 It is refreshed per pass, carries **no credential and no token**, and is the
-only way a consumer learns the adopted cloud domain. Building a device URL
-from anything else — a hard-coded domain, the constructor's host string, a
-journalled address — is a defect.
+only way a consumer learns the adopted cloud domain. Its members are personal
+data (`structure.md` SR-7.5: addresses and the serial), so the record is safe
+to *hold* and to pass to a hostname builder but never safe to log or
+serialise unredacted. Building a device URL from anything else — a hard-coded
+domain, the constructor's host string, a journalled address — is a defect.
 ```
 
 **Interim rule (binding today).**
