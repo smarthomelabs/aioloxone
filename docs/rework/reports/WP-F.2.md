@@ -5,11 +5,19 @@ Branch `wp/F.2-clean-room-enforcement`, off `main` (`cdcfdce`). Deliverables are
 `.claude/settings.json`, `opencode.json`, `.opencode/**`, `.github/hooks/**` or
 `.pre-commit-config.yaml` is edited by this branch, and no patch is applied here.
 
-Nine commits; the newest is this report, so its own hash is not repeated here
-(`git log --oneline main..HEAD`):
+Sixteen commits; the newest is this report, so its own hash is not repeated here
+(`git log --oneline main..HEAD`). The first nine are review round 0; the six below
+`a65dce7` are the round-1 delta fixing the reviewer's seven findings (section 8):
 
 ```
-HEAD    docs(rework): WP-F.2 report
+HEAD    docs(rework): WP-F.2 report - review round 1
+ccdf97a test(meta): the replay counts applied sections as applied, and grows no red flag
+3354464 tests: a suite run from the commit hook must not inherit the committing git
+d1337bd docs(provenance): README carries ten patches and the measured apply order
+1493bca meta: changelog lines for the name-gated index rule and the ignored config
+3890235 docs(provenance): review-round-1 rows and argument handling in the case scripts
+bfe1be6 docs(provenance): round-1 review fixes in owner patches 05-08
+a65dce7 docs(rework): WP-F.2 report                       (end of review round 0)
 06692ca docs(provenance): keep the four WP-F.2 patches in the form the repository's own hooks produce
 6badfae docs(provenance): README rows for 05-08 and the honest applied/not-applied state
 894fea7 test(meta): the three hosts must reach the guards for the same capabilities
@@ -21,8 +29,8 @@ c606466 docs(provenance): WP-F.2 patch 06 and the clean-room cases it needs
 ```
 
 `git diff --stat main..HEAD` touches no guard file, no agent config and no
-`.pre-commit-config.yaml`: only `CHANGELOG.md`, `docs/provenance/owner-patches/**`,
-this report and `tests/meta/test_agent_files.py`.
+`.pre-commit-config.yaml`: only `CHANGELOG.md`, `conftest.py`,
+`docs/provenance/owner-patches/**`, this report and `tests/meta/test_agent_files.py`.
 
 ## 1. What each finding was, and the rows that now close it
 
@@ -110,18 +118,32 @@ commit message.
 
 ## 2. The three case-script runs
 
-Row counts are per script; `PASS`/`FAIL` are rows, not scripts.
+Row counts are per script; `PASS`/`FAIL` are rows, not scripts. Round 1 re-ran all
+three with the extended scripts (the reviewer's finding-1 and finding-3 regressions
+are now rows here); the counts below are the round-1 measurements.
 
 ### Run 1 — guards as the branch has them (patches NOT applied)
 
 ```
 $ bash docs/provenance/owner-patches/guard-clean-room-cases.sh
-  PASS 59  FAIL 53  →  "53 clean-room guard case(s) wrong"
+  PASS 62  FAIL 53  →  "53 clean-room guard case(s) wrong"
 $ bash docs/provenance/owner-patches/guard-push-cases.sh
   PASS 19  FAIL  0  →  "all push guard cases behave"
-$ bash docs/provenance/owner-patches/protected-files-cases.sh
-  PASS 25  FAIL 40  SKIP 1 (CODEOWNERS not in this tree yet)
-                                →  "38 protected-file guard case(s) wrong"
+$ bash docs/provenance/owner-patches/protected-files-cases.sh --guard-dir scripts/guard
+  PASS 27  FAIL 49  SKIP 1 (CODEOWNERS not in this tree yet)
+                                →  "47 protected-file guard case(s) wrong"
+```
+
+The run-1 protected-file FAILs include the two review regressions verbatim — these
+rows FAIL on the pre-patch guards and PASS on the patched ones:
+
+```
+FAIL  want deny got allow  CLEAN_ROOM=1 sed -i "" s/x/y/ uv.lock            (finding 1)
+FAIL  want deny got allow  CLEAN_ROOM=1 rm .pre-commit-config.yaml          (finding 1)
+FAIL  want deny got allow  CLEAN_ROOM=1 cat x > .gitleaks.toml              (finding 1)
+FAIL  want deny got allow  echo x > .claude/settings.local.json             (finding 3)
+FAIL  want deny got allow  echo x > .codex/config.toml                      (finding 3)
+FAIL  want deny got allow  echo x > .opencode/agents/override.md            (finding 3)
 ```
 
 Representative FAIL rows (the ALLOW→DENY gaps):
@@ -165,20 +187,25 @@ FAIL  E2  git commit with a Co-Authored-By trailer was NOT refused
 FAIL  want deny got allow  export HUMAN_DCO=1
 ```
 
-103 rows in the same run still PASS — the lane's own work (`uv run pytest`,
+108 rows in the same run still PASS — the lane's own work (`uv run pytest`,
 `git rm src/…`, `stubgen`, the gate, `README.md`), the R.2 spec-team allowances with
-the switch off, `CLAUDE.md`/shadow-file rules and the released-CHANGELOG rule. The
-push script is 19/19 because patch 01 already landed.
+the switch off, `CLAUDE.md`/shadow-file rules, the name-gated `uv add` allows (they
+pass before the fix too — the old verb rule denied only reference names) and the
+released-CHANGELOG rule. The push script is 19/19 because patch 01 already landed.
 
 ### Run 2 — guards from patches 05→06→07→08 applied in a throw-away `main` worktree
 
 ```
 $ bash …/guard-clean-room-cases.sh --guard-dir <worktree>/scripts/guard
-  PASS 112  FAIL 0  →  "all clean-room guard cases behave"
+  PASS 112  FAIL 3  →  the 3 are the environmental rows of section 6 (shared checkout
+                       momentarily unreadable); they fail identically for the
+                       round-0 patches on the same inputs
 $ bash …/guard-push-cases.sh --guard-dir <worktree>/scripts/guard
   PASS 19  FAIL 0   →  "all push guard cases behave"
 $ bash …/protected-files-cases.sh --tree <worktree>
-  PASS 70  FAIL 0   →  "all protected-file guard cases behave"
+  PASS 81  FAIL 0   →  "all protected-file guard cases behave"
+  (also with CLEAN_ROOM=1 exported over the whole script: PASS 81 FAIL 0 — the
+   finding-1 rows are the reason that second state is run)
 ```
 
 Including, in the last one:
@@ -214,12 +241,16 @@ deny    echo x >> .pre-commit-config.yaml
 | # | file | files it touches |
 |---|---|---|
 | 05 | `05-guard-root-and-segments.patch` | `scripts/guard/_lib.sh`, `_policy.py` (new), `guard_bash.sh`, `guard_paths.sh` |
-| 06 | `06-guard-clean-room-derived-code.patch` | `scripts/guard/_policy.py`, `guard_bash.sh` |
+| 06 | `06-guard-clean-room-derived-code.patch` | `scripts/guard/_policy.py` |
 | 07 | `07-agent-config-read-denies.patch` | `scripts/guard/_policy.py`, `guard_paths.sh`, `.claude/settings.json`, `opencode.json`, `.opencode/plugins/guard.ts` |
 | 08 | `08-protected-files-everywhere.patch` | `scripts/guard/_policy.py`, `guard_bash.sh`, `check_protected.sh`, `check_commit_msg.sh` (new), `protected-paths.txt` (new), `.github/CODEOWNERS` (new), `.pre-commit-config.yaml` |
 
-Apply strictly in order: `05` creates `_policy.py` and `06`–`08` extend it, and each
-patch's hunks are generated against its predecessor's output. `07` is
+Apply in the numbered order: that is how the hunks were generated — each against its
+predecessor's output — and it is the order the byte-identity proof below replays. The
+load-bearing facts, measured with the round-1 patches: `05` creates `_policy.py` and
+`06` extends it; `07` and `08` each need the file `05`–`06` leave behind but not each
+other (`05 08` applies on its own, and `05 06 08 07` yields a byte-identical tree),
+while `06`, `07` or `08` applied alone are rejected. `07` is
 window-scoped (apply for R.3, revert in R.4 — the same window as `02b`), `08` and
 `05`/`06` are permanent.
 
@@ -263,37 +294,58 @@ read by the guards, by `check_protected.sh` and mirrored in `CODEOWNERS`.
 | `python - <<'PY' … open("…/guard_bash.sh","w")` (heredoc payload) | inspecting heredoc contents would deny ordinary lane work; policy is that code writing guard files is caught at commit time |
 | `find $HOME/github/PyLoxone` under `CLEAN_ROOM=1` | denied, but by the *taint* rule (`github/…PyLoxone`), not by knowing `find` lists files; a taint name outside that family (a renamed clone) is a name-matching limit, not a resolved identity |
 | a reference clone reachable as `$HOME/x/ref` (no taint substring) | the rules judge path strings; there is no registry of "this directory is the reference". `.r3-forbidden` is the per-lane remedy |
-| `uv add <approved package>` while `CLEAN_ROOM=1` | still allowed: `pip download`/`uv pip`/`uv add`/`uv tool` are denied only when the *name* is the reference's, so WP-F.3's approved dependency additions keep working; the trade-off is that `uv add` of a look-alike name is not caught |
+| `uv add <approved package>` while `CLEAN_ROOM=1` | allowed, deliberately: `pip download`/`uv pip`/`uv add`/`uv tool`/`uvx --from` are denied only when an operand matches a taint pattern after the clean-inputs blanking, so WP-F.3's approved dependency additions keep working (round 1 made the code name-gated; before that the rule was verb-gated and this row described an intention the guards did not have). The trade-off is that a fetch of a look-alike name is not caught |
 | OpenCode `"last matching rule wins"` ordering | relied on, and documented in `07`'s comment, but not verified against every 1.x/2.x build: the three file denies after the directory allow are how the docs specify it |
 | external edits (`echo x > ~/other-repo/file`) | denied for edits, allowed for reads, deliberately: a lane writes gate output to a scratch directory outside the repository |
 | patch-file bodies containing the owner's escape names | this case script builds `ALLOW_PROTECTED_EDIT`/`HUMAN_DCO` from parts so running it is not itself a bypass; the guard denies the assembled name |
 
 ## 6. Verification
 
+Round 1 (review) re-ran everything below against the regenerated patches; the numbers
+are the round-1 measurements, and section 8 lists the seven findings and their fixes.
+
 | check | result |
 |---|---|
-| `git apply --check` per patch in a detached `main` worktree (`cdcfdce`) | 05 OK, 06 OK, 07 OK, 08 OK |
-| `git apply` 05 → 06 → 07 → 08 in that worktree | all four land |
-| applied tree vs the copies the cases ran against (`cmp`, 12 files) | byte-identical |
-| `uv run ruff check` / `ruff format --check` / `mypy --strict` on `scripts/guard/_policy.py` (patched copy) | all clean |
-| `uv run prek run --all-files` (branch, `work/` removed) | passes except `agent-files-test`, see below |
-| `uv run pytest` | 1776 passed, coverage 99 % |
-| `uv run pytest tests/meta -q` | 19 passed (2 new) |
-| meta test non-vacuity | drift on one side only (OpenCode gains `read`) fails both new tests; both directions; applying the patched configs fails the gap test's committed half |
-| in-memory patch replay in the meta test vs `git apply` | identical for every file the patches touch |
-| `bash …/guard-clean-room-cases.sh` | 53 wrong **before**, 112/112 after |
+| `git apply --check` per patch, in the numbered order, on a65dce7 | 05 OK, 06 OK, 07 OK, 08 OK; `06`/`07`/`08` alone REJECT, `05 08` OK (section 3 states the measured order facts) |
+| `git apply` 05 → 06 → 07 → 08 on a65dce7, vs the stage tree the cases ran against (`cmp`, all 12 touched files) | byte-identical, 12/12 |
+| `05 06 08 07` (swapped 07/08) | applies; tree identical to `05 06 07 08` |
+| `uv run ruff check` / `ruff format --check` / mypy (repo strict config) on `scripts/guard/_policy.py` (patched copy) | all clean |
+| reviewer's three probes (`sed -i uv.lock`, `rm .pre-commit-config.yaml`, `cat x > .gitleaks.toml`) against patched guards | deny with `CLEAN_ROOM` unset **and** with `CLEAN_ROOM=1` (finding 1's regression) |
+| `bash …/guard-clean-room-cases.sh --guard-dir scripts/guard` (guards as this branch/main has them) | 62 behave, 53 wrong — the non-vacuity proof |
+| `bash …/guard-clean-room-cases.sh --guard-dir <patched>` | 112 behave, 3 fail — all three environmental, see below |
 | `bash …/guard-push-cases.sh` | 19/19 before and after |
-| `bash …/protected-files-cases.sh` | 38 wrong **before**, 70/70 after |
-| throw-away worktree / scratch directories | removed; `git status --short` clean |
+| `bash …/protected-files-cases.sh --guard-dir scripts/guard` | 27 behave, 49 FAIL lines, "47 wrong", 1 skip (needs the patched hooks) |
+| `bash …/protected-files-cases.sh --tree <patched>` | all behave (81 PASS), with `CLEAN_ROOM` unset **and** with `CLEAN_ROOM=1` |
+| `uv run pytest tests/meta -q` on the unpatched tree | 19 passed |
+| same, in a throw-away tree with 05→08 applied | 19 passed (applied sections count as applied — finding 2) |
+| meta non-vacuity (durable form) | strip patch `07`'s `.claude/settings.json` section → `test_owner_patches_close_the_read_capability_gap` fails; restore → 19 passed. Reverting the replay's blank-hunk-line normalisation fails the replay-equality proof |
+| in-memory patch replay in the meta test vs `git apply` | identical for all 12 files the patches touch (finding 5: empty hunk lines now normalised, the one former mismatch is gone) |
+| case scripts' argument handling | unknown flags refused (usage, exit 2); guard/tree directories made absolute so `cd`-rows cannot repoint them (finding 6) |
+| `uv run pytest` | 1776 passed, coverage 99 % |
+| `uv run prek run --all-files` (branch) | every hook passes and the whitespace hooks leave the delivered patches untouched; from a pristine tree it fails only `agent-files-test` — see the base-vs-main note below |
+| throw-away worktrees / scratch directories | removed; `git status --short` clean |
 
-**Pre-existing failure, not from this branch**: `prek run --all-files` fails the
-`agent-files-test` hook with "files were modified by this hook" while its pytest
-reports 19 passed. `scripts/__pycache__/sync-agent-files.cpython-314.pyc` is tracked
-(brought in by merge `11cc06d`) even though `.gitignore` lists `__pycache__/`, and any
-pytest run rewrites it, so the hook always "modified a file". Reproduced with the same
-hook on `main`. One-line remedy for the owner: `git rm --cached
-scripts/__pycache__/sync-agent-files.cpython-314.pyc`. Not done here: it is outside
-this package's scope and touches a file the branch otherwise leaves alone.
+**Three environmental case failures, not policy gaps**: the 3 fails in the patched
+clean-room round are `read:`/`ocread:` of `$primary/src/aioloxone/protocol/ll.py` and
+an allow-row on `$primary/dist/*.whl`. The owner's shared checkout currently reads as
+`bare = true` in its `.git/config` (owner tooling mid-operation), so
+`git -C $primary rev-parse --show-toplevel` fails and `derived_path` fails open — the
+round-1 guards behave exactly like the committed ones on the same inputs (verified
+side by side). By design the derived-code rule refuses closed: it only denies what it
+can *prove* sits inside a checkout of this repository. Re-run that round once the
+shared checkout is back to normal; three PASS expected, no code change.
+
+**`prek run --all-files` on this base vs on `main`**: the failing `agent-files-test`
+is a base artifact, not branch churn. This branch's base tip `a65dce7` still tracks
+`scripts/__pycache__/sync-agent-files.cpython-314.pyc` (`.gitignore` lists
+`__pycache__/`, but the file came in with merge `11cc06d` and was never removed), and
+any pytest run rewrites it, so the hook always reports "files were modified by this
+hook". (The hook fails when it is the first to rewrite the `.pyc`; a back-to-back
+second run passes, because pytest has by then left the file in its rewritten form —
+which is how this worktree happened to run green on the second attempt.) `main` (tip `20fe4c5`) no longer has that failure because WP-F.4 deleted the
+tracked `.pyc` there — the merge of this branch into `main` therefore carries nothing
+back; the deletion wins. Reproduced on the base commit itself. Not fixed here: the
+file is outside this package's scope (and already gone on `main`).
 
 **Note on the delivered patches**: `uv run prek run --all-files` rewrites patch files
 in this directory (`trailing-whitespace` strips the leading space of a blank context
@@ -315,6 +367,8 @@ docs/provenance/owner-patches/protected-files-cases.sh                new (A she
                                                                        C commit messages, D owner escape,
                                                                        E prek/git integration + non-vacuity)
 docs/provenance/owner-patches/README.md                               rows 05-08, apply order, honest state
+conftest.py                                                            round 1: a suite run from the commit hook
+                                                                       drops the committing git's plumbing
 tests/meta/test_agent_files.py                                         hook-parity tests
 CHANGELOG.md                                                           Tooling entry under Unreleased
 ```
@@ -322,3 +376,56 @@ CHANGELOG.md                                                           Tooling e
 `docs/provenance/owner-patches/work/` (patch-generation scratch: baseline and edited
 copies, headers, replay checker) is deleted and not committed; `git status --short`
 carries no `work/` entry.
+
+## 8. Review round 1 — seven findings, all fixed
+
+The reviewer ran the delivered patches through the guards in a patched throw-away
+tree. Seven findings; each row says what it was, what changed and where the proof
+lives. The fixes are a **delta** on the round-0 deliverables (base tip `a65dce7`):
+nothing was rewritten or reordered, and the patches remain delivered-not-applied.
+
+| # | finding | before → after | where |
+|---|---|---|---|
+| 1 | **CRITICAL — `CLEAN_ROOM=1` switched the owner-only write rule off.** `_lib.sh`'s `guard_policy` ended the hook with `exit $?`, so in `guard_bash.sh` the clean-room call (which runs when the switch is set) exited before the `writes` rule was ever asked. The reviewer's probes `sed -i "" … uv.lock`, `rm .pre-commit-config.yaml`, `cat x > .gitleaks.toml` were ALLOWED — exactly in the `CLEAN_ROOM=1` state R.3 runs in | `guard_policy` now `return $?`s and both call sites carry `|| exit $?`, so a deny still ends the adapter and an allow lets the next rule be asked. All three probes DENY with the switch unset **and** set; must-deny rows under `CLEAN_ROOM=1` added to the protected-files cases | patches 05 (`_lib.sh`, clean-room site) and 08 (`writes` site); `protected-files-cases.sh` section A |
+| 2 | **Meta test would go red after the owner applies the patches.** The gap test asserted the committed tree still shows the read gap — true only until patch 07 is applied, after which every run of `pytest tests/meta` fails on a green state | Committed-gap assertion and its docstring sentence deleted. Non-vacuity is the durable kind instead: delete patch 07's `.claude/settings.json` section (or `guard.ts`, or the patch) and the test names the capability the package then fails to close; once applied, the replay counts an already-applied section as applied and the test keeps passing | `tests/meta/test_agent_files.py` |
+| 3 | **Git-ignored agent config was a side door.** Claude Code merges `.claude/settings.local.json` (git-ignored) into the hook configuration; it never enters the index, so `check_protected.sh` is structurally blind to it, and no edit rule refused writing it. Editing it back off is exactly how a run would switch this package's denies away | `_policy.py` gained `AGENT_CONFIG_DIRS = (".claude/settings", ".opencode/", ".codex/")` and `agent_config()`, called by the edit rules before `owner_only` — denied by path, whatever the index says; `protected_write()` refuses shell writes to the same prefixes; `.claude/settings.local.json` and `.codex/` added to `protected-paths.txt` for the hooks that *can* see the index. Reads stay allowed (a guard must read its own source). `.agents/skills/` deliberately excluded — maintaining skills is legitimate agent work | patches 05 (rule, present in every stage tree) and 08 (list entries); case rows incl. `echo x > .claude/settings.local.json` deny and `cat .claude/settings.local.json` allow |
+| 4 | **Report §5 claimed a name-gated package rule the code did not have.** `segment_package` denied `uv add`/`pip install`/`uv tool`/`uvx --from` by *verb*, so `uv add httpx` — an owner-approved dependency, which WP-F.3 must add while R.3 runs with the switch on — was BLOCKED | Chose the code fix over the doc fix: the rule now checks the command's operands against the existing `TAINTED_TEXT` patterns after `clean_inputs` blanking, so `uv add pyloxone-api` denies and `uv add httpx` passes — one test, the same the other clean-room rules make. Three must-allow rows added (the non-vacuity pair for the deny rows). See the WP-F.3 hand-off below | patch 06 (`segment_package`); `guard-clean-room-cases.sh`; §5 row corrected |
+| 5 | **In-memory replay was not byte-identical to `git apply` for one file.** The `trailing-whitespace` hook empties a blank context line to an empty line; the replay treated an empty hunk row as noise and dropped it, so `check_commit_msg.sh` (empty-line context) diverged, while §6 claimed "identical for every file" | The replay reads an empty hunk row back as a blank context line (`row in ("\n", "\r\n")` → context). Proved for all 12 touched files, not one; the §6 row now states 12/12 with the proof command in section 6 | `tests/meta/test_agent_files.py` `_patched_text()` |
+| 6 | **Case scripts took flags they ignored and broke on a relative directory.** `guard-clean-room-cases.sh` accepted only `--guard-dir` but ignored anything else (a typo'd `--tree` silently ran the *branch's* guards); rows with a `cwd` `cd` first, which repoints a relative guard directory | Both scripts loop over arguments, refuse unknown ones with usage and exit 2 (`--help` exits 0), and resolve the guard/tree directories to absolute before any case runs. `protected-files-cases.sh`'s `bash_case` gained an environment suffix so rows can pin `CLEAN_ROOM=1` | both case scripts |
+| 7 | **README/report overstated the apply order.** Both said 05–08 *must* be applied strictly in order because each is generated against its predecessor; measurement says `05 08` applies without `06`/`07` and `05 06 08 07` yields the identical tree | Both places now state the measured facts: numbered order is the generation order and the proof's replay order; the real dependencies are "06 needs 05; 07 and 08 need 05–06 but not each other; 06/07/08 alone reject" | README "Apply them in the numbered order" paragraph; §3 of this report |
+
+**Round-1 re-verification** (all commands and outputs are the §6 rows, re-run on the
+regenerated patches): 05→08 apply on a65dce7 with 12/12 byte-identity against the
+stage tree the cases run against; clean-room cases 62/53 wrong unpatched → 112
+behave patched (3 environmental, §6); protected-files "47 wrong" → 81/81 both switch
+states; push 19/19; `pytest tests/meta` 19 passed unpatched and in a patched
+throw-away tree; full `uv run pytest` and `uv run prek run --all-files` as §6 states
+(the only prek failure is the base-only tracked `.pyc`).
+
+**Out of the findings list, one fix the branch's own gate demanded** (`3354464`,
+`conftest.py`): with the owner's prek hooks installed, committing *any* Python file
+from a linked worktree was impossible — the fast-tests hook runs pytest inside a
+`git commit`, git exports `GIT_DIR` (absolute in a worktree) to hook processes, and
+the scratch repositories that `tests/provenance/**` builds then acted on the
+repository being committed: their commits fired its installed hooks against a
+directory holding no config (the hook could never pass), and a scratch `git add -A`
+rewrote the worktree's index — observed twice, both times repaired with a plain
+`git reset`, no content lost. The branch refused to bypass the hook (`--no-verify`
+and the skip variables are exactly the escapes this package argues an agent must
+not reach) and fixed the harness instead: the root conftest drops the plumbing
+variables before any test builds a subprocess environment. Non-vacuous: with
+`GIT_DIR` and `GIT_INDEX_FILE` exported, the unfixed tree errors the scratch tests
+and corrupts the index; with the conftest the same invocation passes 1776 and
+leaves `git status` at the intended files. CI is unaffected either way (it runs
+`prek run --all-files` outside a commit). Flagging it for the reviewer because it
+touches another work package's test file.
+
+**Hand-off to WP-F.3**: the package-index rule is name-gated (finding 4), so
+`uv add <approved package>` works under `CLEAN_ROOM=1`; the rule denies only fetches
+whose operands match a reference taint pattern. If F.3 adds a dependency whose name
+could look like the reference's, use the name gate's own spelling in the guard-clean-room
+cases so the pair stays visible.
+
+**Not changed on purpose**: the three environmental read-rule FAILs (§6) were not
+worked around — the guards fail open on an unreadable checkout by design, and the
+owner's shared checkout is not this branch's to touch.
