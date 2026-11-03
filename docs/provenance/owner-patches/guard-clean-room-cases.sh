@@ -184,6 +184,9 @@ check deny on guard_paths.sh 'read:.env'
 check deny on guard_paths.sh "ocread:$primary/src/aioloxone/protocol/ll.py"
 check deny on guard_paths.sh 'grep:PyLoxone%legacy'
 check deny on guard_paths.sh 'glob:**/pyloxone_api/**%.'
+check deny on guard_paths.sh 'glob:**/pyloxone_api/**%'
+check deny on guard_paths.sh 'grep:PyLoxone%'
+check allow on guard_paths.sh 'read:/tmp/gate-output.json'
 check deny on guard_paths.sh "read:$notes/HANDOFF.md"
 
 # --- the switch must not swallow the lane's own work --------------------------
