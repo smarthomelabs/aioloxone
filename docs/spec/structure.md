@@ -376,7 +376,12 @@ capture shapes]. Rules:
   is not observable in every language, so every implementation must
   pick the same owner [policy]. Index (a) answers "does this uuid come
   from this Miniserver" for both command-addressable and streamed
-  uuids. Vectors: `structure-index.json`.
+  uuids, and counts **literal string values of the document only**: the
+  SR-4.1 file-key default is a property of the typed control, never
+  injected into the index, so a control whose `uuidAction` is defaulted
+  contributes its literal strings and not its key (WP-F.9 S-43; the
+  classification of that defaulted key nevertheless says *command* —
+  SR-4.4; vectors `SI-08` and `SI-21`). Vectors: `structure-index.json`.
 - **SR-4.3 [D + O + policy]** Loxone object id, printable form. Real
   files deliver 35-character lowercase ids shaped `8-4-4-16` (four hex
   groups, the last 16 digits undivided) — all ids in the captured device
@@ -431,13 +436,23 @@ capture shapes]. Rules:
   strings some command paths accept instead of uuids — belongs to the
   command-builder/transport layer of a later package and is *not* decided
   here.
-- **SR-4.5 [O]** Flat `<parent>/<suffix>` keys join the parent's
+- **SR-4.5 [O + policy]** Flat `<parent>/<suffix>` keys join the parent's
   sub-control list, deduplicated on the file key against the nested
   `subControls` object (nested first). Orphan flat keys (no parent in the
   section) stay top-level entries instead of vanishing. The all-controls
   index is parents plus sub-controls — a captured real project holds 36
   top-level controls and 84 in total, so ignoring sub-controls under-counts
   by more than half [O capture 2026-10-18 shapes].
+  **Two-parent rule (WP-F.9 S-46).** A nested sub-control's identity is its
+  **full derived file key** `<parent file key>/<key inside subControls>`.
+  Two different parents carrying the same suffix (the classic `AI1`)
+  therefore yield two *distinct* entries, each listed under its own parent
+  and each its own `all_controls` key — there is no cross-parent collision
+  to resolve, and implementations must not key sub-controls on the bare
+  suffix. A flat key names its parent by prefix, so a flat key and a nested
+  entry with the *same derived key* are the SR-4.5 dedup case (nested
+  first), never a two-parent case. Vectors: `structure-parse.json`
+  (`SP-31`).
 
 ## 5. Units and `cfmt` formats
 
@@ -645,6 +660,13 @@ command ranges and results in Unix **UTC** seconds [D v17 p. 21-24]; the
 `<v.u>` template formats seconds-since-2009 as a date [R]; observed
 Config literals add `%dms` and `%dus` [R]; pause timers in seconds
 [D v17, ACControl `pauseTime`].
+
+The minutes-since-midnight **domain** (0–1440 inclusive), the `1440` →
+`24:00` end-of-day rendering and the never-wrap "report out-of-domain"
+discipline are fixed by the protocol spec, `protocol.md` §9.4 (WP-F.6) —
+cited there, not restated here; this layer converts neither daytimer
+entries nor the sunrise/sunset global states (SR-3.3), so it only names
+the base and points at the owner of the conversion.
 
 - **SR-5.6 [D]** Statistic block (v1): frequency code (table above,
   delivered raw) and outputs `{id 0-6, name, format, uuid, visuType}` with
@@ -906,7 +928,8 @@ done / deferred / rejected.
    the shareable payload; the default serialisation keeps today's output
    until a caller asks. No second redaction path anywhere (diagnostics,
    recorder, CLI and fixtures all go through it). SR-7.3 exists so the
-   history/learn payloads join that hook, not a parallel one.
+   fetched history payload joins that hook, not a parallel one; the
+   streamed learn result joins through SR-7.1/SR-7.2 (WP-F.9 S-39).
 2. **Single-source tables (WP-R §5.3).** The unit-category table (§5.4
    above), the credential-state rule (SR-7.1) and the restriction bit map
    (SR-6.1) are
@@ -935,14 +958,21 @@ done / deferred / rejected.
 ## Open items this spec hands on
 
 - LC-A.8-2 / LC-A.12-7 — sunrise/sunset base (SR-3.3: no conversion
-  until settled).
-- LC-A.8-1 — restriction bits in the wild (SR-6.1).
+  until settled; minutes-domain rendering per base owned by
+  `protocol.md` §9.4).
+- LC-A.8-1 — restriction bits in the wild, and the per-side enforcement
+  of the read-only pair behind SR-6.4's side split (SR-6.1/SR-6.4).
 - F#28 — lock wire behaviour, `jLocked` shape, bare-number tolerance
   (SR-6.3/6.4).
-- F#21 — credential-values-are-values half confirmed; `events` echo and
-  NFC date formats open (SR-7.1).
-- LC-R.2b-1 — firmware version shapes, the 7.0 floor, and the
-  firmware-11-15-reports-8 claim (SR-2).
+- F#21 — credential-values-are-values half is [P] pending this check
+  (SR-7.1); `events` echo and NFC date formats open.
+- LC-F.9-1 — `nfcLearnResult` streamed shape and the element-wise
+  credential redaction of its array (SR-7.1/SR-7.2).
+- LC-R.2b-1 — firmware version shapes and the firmware-11-15-reports-8
+  claim (SR-2.1/2.2/2.4). The **floor** half this entry also carried is
+  now settled by documentation at 10.2 [D Communicating v16 p. 4, 14, 26,
+  29] (SR-2.3, WP-F.9 S-35) — the entry's floor question needs no
+  volunteer; F.11's rewrite may fold that in.
 - LC-R.2b-2 — key-spelling survey (SR-1.9).
 - LC-R.2b-3 — unit-suffix census pinning the [I] rows of §5.4.
 - LC-R.2b-4 — cover-lock ("manual / automatic / all") reachability over
