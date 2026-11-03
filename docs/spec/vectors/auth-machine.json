@@ -1290,6 +1290,41 @@
       }
     },
     {
+      "id": "am-refreshing.401-retry-already-used",
+      "source": "[P auth.md 4.6 + 4.7 row 2 + 4.10 row refreshing.401-fresh-key] a second 401 after the stale-key retry of 4.4a is already used IS the dead-token signal: the token is dropped (never killed) and the one password login follows - this is the refresh-side mirror of am-token-check.401-retry-already-used and the case 4.6 used to state backwards (review F-1)",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 401
+        },
+        "stored_token": true,
+        "key_age_seconds": 9.0,
+        "token_key_max_age_seconds": 4.5,
+        "stale_key_retry_used": true,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "GET_KEY",
+        "actions": [
+          {
+            "drop_token": true
+          },
+          {
+            "record_error": "LoxoneTokenError",
+            "reason": "token-invalid"
+          },
+          {
+            "send": "getkey2",
+            "encryption": "plain",
+            "user": "test-user"
+          }
+        ],
+        "token": "dropped",
+        "refresh_failures": 0
+      }
+    },
+    {
       "id": "am-refreshing.477",
       "source": "[P auth.md 4.10 row refreshing.477]",
       "given": {

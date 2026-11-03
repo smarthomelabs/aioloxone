@@ -296,7 +296,8 @@ never saw].
 5.6 The encrypted-command **plaintext** is owned by `auth.md` §7.2 —
 this section states no rule of its own, and the single
 encrypted-command builder there is the one place the terminator exists
-(`nul_terminated`, default: none, open check **LC-R.2d-1**) [P].
+(the `nul_terminated` switch; its default and the open check
+**LC-R.2d-1** are in `auth.md` §7.2) [P].
 
 ## 6. Liveness
 

@@ -32,6 +32,10 @@ client                                    Miniserver
   │     │                               then exactly one password login
   │     ├─ 401, key older than TOKEN_KEY_MAX_AGE ──▶ retry this command ONCE
   │     │                               with a fresh key; the token stays alive
+  │     │                               (a retry answered 401 again is the
+  │     │                               dead-token branch above)
+  │     │                               (retry answered 401 again → the
+  │     │                               dead-token branch above, §4.7)
   │     └─ any other code ──▶ token KEPT, this pass fails as retryable (§4.7)
   │ stored token? ── NO (or just dropped) ──
   │   jdev/sys/getkey2/{user}   ────────▶   (plain; key + salt + hashAlg)
@@ -47,8 +51,17 @@ One row of this diagram per step, with every branch, is the transition
 table of §4.10, pinned case by case by `vectors/auth-machine.json`.
 
 1.1 The plain-text set is exactly `keyexchange`, `getkey`, `getkey2`
-and `getvisusalt` (§7.6) [D v16 p. 8–9, 14, 26–27 + X — Loxone's own
-client sends each of these with request encryption disabled]; **every
+and `getvisusalt` (§7.6) [D v16 p. 8–9, 14, 26–27]. Loxone's own client
+backs only two of the four: it sends `keyexchange` with request encryption
+disabled [X `_exchangeKeys`, `EncryptionType.NONE`] and sends `getkey`
+plain **on the password path** only [X `_getKeyAndAuthenticate`; the same
+client asks for `getkey` with request **and** response encryption on the
+token path when its full-connection-encryption feature is enabled]. It
+never sends `getkey2` in the clear — `TokenHandler._requestUserSalt` uses
+request and response encryption — and `getvisusalt` appears nowhere in that
+client, so nothing about that command's encryption form is [X]. Keeping
+`getkey2` and `getvisusalt` plain is therefore **this library's policy
+[P]**, and §7.6 states the trade-off as a named decision. **every
 other command this file specifies rides the encrypted form of §7**, and
 §7.6 names `enc` or `fenc` for each. `getjwt` **must** be encrypted — a
 plain `getjwt` is answered `400 Bad Request` [D v16 p. 30]. `checktoken`,
@@ -349,10 +362,14 @@ value) **or** the bare-JSON-string shape.
 
 * The **bare JSON string** (the raw token text, no envelope) is an
   accepted **[I]** variant, not an observation: this repository has never
-  recorded an `authwithtoken` reply, and its only sample is a hand-built
-  corpus entry [P — protocol spec §6.4; **LC-F.6-1** (WP-F.6) is the
-  check that settles the shape]. The classifier of protocol spec §6.4
-  stays tolerant either way; the machine must not *require* it.
+  recorded an `authwithtoken` reply [P — protocol spec §6.4 retags the
+  claim **[I]** on the same grounds, and **LC-F.6-1** (WP-F.6, now on
+  `main`) is the check that settles the shape]. The classifier named there,
+  `ll_value_shape(text)`, must *name* this shape rather than raise
+  `ll-unparsable` on it — pinned by `vectors/ll.json`
+  (`bare-json-string-token-reply`), which is a classification shape only
+  and claims no observation [I protocol.md §6.4]; the machine consumes it
+  but must not *require* it.
 * On success the machine **updates the stored expiry from `validUntil`
   when the reply carries one** — a token whose remaining lifetime
   silently shortened must still refresh on time [D v16 p. 31–32 + P] —
@@ -386,11 +403,11 @@ value) **or** the bare-JSON-string shape.
   emits `TokenChanged` (a successful refresh always changes the token
   text, so the event is unconditional there) [P + D p. 31];
 * **failures split in two kinds, and only one of them can lose a token:**
-  * an answered `401`/`477` with a still-fresh key → the dead-token
-    branch of §4.7;
+  * an answered `401`/`477` with a still-fresh key, **or a second `401`
+    after the stale-key retry of §4.4a is itself answered `401`**, → the
+    dead-token branch of §4.7;
   * everything else — timeout, socket close, `400`, `420`, any other
-    code, and a `401` whose stale-key retry (§4.4a) is already used —
-    **keeps the stored token**, increments `refresh_failures`, and
+    code — **keeps the stored token**, increments `refresh_failures`, and
     retries at the next computed point. After
     `TOKEN_REFRESH_MAX_FAILURES` (3) consecutive such failures the
     machine fails the attempt with reason `token-refresh-failed` and
@@ -488,11 +505,13 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
   (per outstanding command, §4.4a), `refresh_failures` (§4.6),
   `password_logins` (§4.7, at most one).
 * **A reply that is not outstanding is not an input.** A reply whose
-  command word addresses nothing outstanding never reaches the machine
-  (transport §4.2, unsolicited-reply diagnostic); a reply whose word is
-  an auth word but belongs to a *different* state's command is dropped
-  with reason `reply-in-wrong-state` and changes nothing — one reply
-  never fires another command's handler [P].
+  command word addresses nothing outstanding **and is not an auth word**
+  never reaches the machine (transport §4.2, unsolicited-reply
+  diagnostic); a reply whose word **is** an auth word — whether it belongs
+  to a *different* state's command or nothing is outstanding for it at all
+  (§4.10 row `authenticated.stray-reply`, defence-in-depth for a transport
+  that forwards) — is dropped with reason `reply-in-wrong-state` and
+  changes nothing — one reply never fires another command's handler [P].
 * **`close`** returns the machine to `IDLE` with the token kept and a
   connection-class failure, except the fatal codes 4003/4006 (§8.1),
   which land in `FAILED` and are never retried [P — AGENTS hard rule].
@@ -553,10 +572,13 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `failed.new-pass` | FAILED | the transport starts a new pass | IDLE | reset the per-pass counters | — |
 | `failed.any-other` | FAILED | any other input | FAILED | diagnostic only | — |
 
-Every row is a case in `vectors/auth-machine.json`, and three cases pin the
+Every row is a case in `vectors/auth-machine.json`, and four cases pin the
 distinctions the table folds into one row: the two fatal close codes
 separately, the missing-`hashAlg` default of §3.1a, and the used-up stale-key
-retry of §4.4a. `vectors/auth-machine.json` also carries the pure decisions —
+retry of §4.4a on the authentication side **and** on the refresh side
+(§4.7 row 2 is one rule for both) [P — a §4.6 that contradicts §4.7 here is
+exactly the two-statements-of-one-token-rule defect this section exists to
+remove]. `vectors/auth-machine.json` also carries the pure decisions —
 `am-refresh-delay-*` (§4.6) and `am-rotation-*` (§5.2) [P — S-19: a state
 machine with no pinned transition is a sketch].
 
@@ -613,7 +635,9 @@ here is the bare `visuHash`, not `user:hash` [D p. 14]. The `ios`
 command rides **`enc`**, not `fenc` (§7.6): the secret is the hash in the
 request, and the reply value is the control's state, not a credential
 [D p. 14 + X + P]. `jdev/sys/getvisusalt` is one of the four plain
-commands (§1.1) [D p. 14 + X].
+commands (§1.1) [D p. 14 + P — the document's sequence sends it before any
+session key exists; no [X] is available, because the other client this
+spec cites never sends that command].
 
 6.2 `Code 200` means the password was right and the command executed;
 **`Code 500` means the visualisation password was wrong** — the machine
@@ -816,9 +840,28 @@ alike.** [P, built on D v16 p. 27 and X]
 
 | form | commands | why |
 |---|---|---|
-| `fenc` (request **and** response value encrypted) | `getjwt`, `refreshjwt`, `checktoken`, `authwithtoken`, `killtoken`, `securedDetails` | their **replies** carry a token, a new token, a token's expiry, or stream/SIP credentials; with `enc` "only the command itself is encrypted" [D v16 p. 27], so those values would leave the Miniserver in clear on a plain `ws` Gen 1 socket [D p. 27 + X — Loxone's own client sends the token commands and the visualisation-salt request with request **and** response encryption, `EncryptionType.REQUEST_RESPONSE_VAL` in `modules/WebSocket.js` / `modules/TokenHandler.js` + P] |
+| `fenc` (request **and** response value encrypted) | `getjwt`, `refreshjwt`, `checktoken`, `authwithtoken`, `killtoken`, `securedDetails` | their **replies** carry a token, a new token, a token's expiry, or stream/SIP credentials; with `enc` "only the command itself is encrypted" [D v16 p. 27], so those values would leave the Miniserver in clear on a plain `ws` Gen 1 socket [D p. 27 + X — Loxone's own client sends the token commands with request **and** response encryption, `EncryptionType.REQUEST_RESPONSE_VAL` in `modules/WebSocket.js` / `modules/TokenHandler.js` + P] |
 | `enc` (request only) | `ios`, `checkuservisupwd`, and ordinary commands the transport chooses to encrypt | the secret (the secured-command hash) is in the **request**; the reply is a state value or a code [D v16 p. 14 + X — Loxone's own client's default for ordinary commands is request-only encryption + P] |
-| plain | `keyexchange`, `getkey`, `getkey2`, `getvisusalt` | they must work before any key exists, and none of them carries a secret: the key exchange carries an RSA-encrypted blob, the challenges answer a nonce [D v16 p. 8–9, 14, 26–27 + X + P] |
+| plain | `keyexchange`, `getkey`, `getkey2`, `getvisusalt` | they must work before any key exists, and none of them carries a credential of its own: the key exchange carries an RSA-encrypted blob and the two challenge commands answer a nonce [D v16 p. 8–9, 14, 26–27 + X `keyexchange` and `getkey` on the password path + **P** `getkey2` and `getvisusalt` — see the bullet below] |
+
+* **`getkey2` in the clear is a named decision of this library [P], not
+  Loxone's practice, and it is the one place this table deliberately
+  differs from that client.** Loxone encrypts `getkey2` with request **and**
+  response value (`TokenHandler._requestUserSalt`), because that reply
+  carries the user salt and the one-time key that together protect the
+  password hash from anyone reading the socket. We do not follow, for two
+  stated reasons: that pair is **single-use and per-session** — a captured
+  `getkey2` reply lets nobody log in later, because the next session asks
+  for a fresh key and salt — and the value an attacker would actually want,
+  the login hash built from it, rides `fenc` and never appears in clear [P].
+  The residual exposure is an observer **inside the same session**, who sees
+  nonce material that is spent by the time the session ends. *Owner flag:*
+  if Loxone's posture is preferred, `getkey2` moves to the `fenc` row of
+  this table and its reply is decrypted by §7.7 — one cell plus that parse
+  step; no other rule in this file moves.
+* `getvisusalt` is plain because the document's own visualisation-login
+  sequence sends it before any session key exists [D v16 p. 14]; that client
+  never sends the command, so its form here is [D] and [P] only, never [X].
 
 * `keepalive` and the structure download are not auth commands and stay
   where the transport spec puts them [P].
