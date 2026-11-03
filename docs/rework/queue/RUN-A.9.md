@@ -22,9 +22,9 @@ Home Assistant, and never use any `mcp__loxone__*` tool.
 working there on other branches):
 
 ```bash
-cd ~/github/aioloxone
-git worktree add ~/github/wt/aioloxone-A.9 -b wp/A.9-controls-lighting-inputs main
-cd ~/github/wt/aioloxone-A.9
+R=~/github/aioloxone
+git -C "$R" worktree add "$R/.wt/A.9" -b wp/A.9-controls-lighting-inputs main
+cd "$R/.wt/A.9"
 ```
 
 **Read first, in this order:**

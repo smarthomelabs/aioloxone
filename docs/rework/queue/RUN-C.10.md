@@ -24,9 +24,9 @@ This package spans all three repositories and ends in human-only steps (release,
 working there on other branches):
 
 ```bash
-cd ~/github/ha-loxone-miniserver
-git worktree add ~/github/wt/ha-loxone-miniserver-C.10 -b wp/C.10-release-and-announcements main
-cd ~/github/wt/ha-loxone-miniserver-C.10
+R=~/github/ha-loxone-miniserver
+git -C "$R" worktree add "$R/.wt/C.10" -b wp/C.10-release-and-announcements main
+cd "$R/.wt/C.10"
 ```
 
 **Read first, in this order:**
