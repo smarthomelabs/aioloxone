@@ -4,8 +4,10 @@ Family: Message Center blocks, push notifications, sun times,
 `/jdev/sys/info`, `/jdev/cfg/api` — sections and endpoints, not control
 types: nothing registers in the area registry. Shared rules:
 [README](README.md). Anchors: v17 §globalStates 309-345, §Message Center
-section 470-478; observed shapes: R4 §2.9 and §2.12 as recorded in
-`LIVE-CHECKS.md`.
+section 470-478; observed endpoint shapes: the RE endpoint walkthrough
+[live/README.md §11 (`/jdev/cfg/api`) and §13 (`/jdev/sys/info`)] and the
+field readings recorded under `LIVE-CHECKS.md` LC-A.12-6 / LC-A.12-7 /
+LC-A.8-2.
 
 ## Message Center
 
@@ -70,7 +72,7 @@ which is deliberately **not** a problem-level entry [X comment, I].
 
 `globalStates.sunrise` is documented in **seconds** since local
 midnight, `globalStates.sunset` in **minutes** — the asymmetry is in the
-document [D §globalStates 309-345; R4 §2.9]. The spec applies exactly
+document [D §globalStates 309-345; field reading: LC-A.12-7]. The spec applies exactly
 that reading, via **two named unit constants** so a hardware answer
 flips one line each [I]. Out-of-range values (negative, or landing at
 or beyond the next midnight after conversion) decode `None` — a clock
@@ -79,10 +81,10 @@ the *state stream* actually carries (the uuids differ from the section's
 and may carry a different base) is open: **LC-A.12-7**, with the uuid
 side under LC-A.8-2 [I].
 
-## `/jdev/sys/info` — undocumented diagnostics [O R4 §2.12]
+## `/jdev/sys/info` — undocumented diagnostics [R live/README.md §13]
 
 The endpoint is not in the *Structure File*; everything below is
-observed behaviour of a firmware-17 device [O]:
+observed behaviour of a firmware-17 device [R live/README.md §13]:
 
 * the reply is UTF-8 XML **prefixed by a BOM** — strip before parsing;
 * refuse anything above **1 MiB** before the parser sees it [S, memory
@@ -93,30 +95,39 @@ observed behaviour of a firmware-17 device [O]:
   `Boot`, `Load`, `IP`, `Name` — lifted to named fields; **all**
   attributes stay on the raw mapping;
 * child elements are counters/diagnostics, grouped by tag, each with
-  its attribute map and text; the **known child names** (watchdog,
-  reboot reason, carrier/SD/socket/DNS/NTP/mail/… error counters,
-  `MaxHeap`, `RdPerf`, `WrPerf`, `Link`, `LAN`, … — the full set in the
-  frozen constant) are separated from unknown ones, but **unknown
-  children are kept, never dropped** — the set is firmware-specific and
-  its completeness is unverified: **LC-A.12-6** [O + I];
+  its attribute map and text; the **known child names** are
+  `WatchdogWarnings`, `RebootReason`, `CrashedPicoC`, `CarrierErrors`,
+  `SdUsage`, `Suspicious`, `AuthErrors`, `SocketErrors`, `ResolvErrors`,
+  `MissingFileErrors`, `BootAreaErrors`, `TooLessMemoryErrors`,
+  `WeatherErrors`, `FilesystemErrors`, `ProtocolErrors`, `NTPErrors`,
+  `MailErrors`, `SiaErrors`, `LastTimeChanged`, `SDerrors`, `SDlocks`,
+  `MaxHeap`, `RdPerf`, `WrPerf`, `Link`, `LAN` — the frozen
+  `KNOWN_SYS_INFO_CHILDREN` set [R live/README.md §13 + research/04
+  §2.12]; the error-counters carry their count in the attribute `n`, and
+  the NTP one is exposed as **`ntp_errors_n`** (that spelling only: the
+  earlier `npe_errors_n` is a typo that must not return; `ctl-sy-009`)
+  [R + S]; unknown children are **kept, never dropped** — the set is
+  firmware-specific and its completeness is unverified: **LC-A.12-6**
+  [R + I];
 * `ContentVersion` is a **counter**, not a schema version — never cache
-  parsed trees on it [O];
+  parsed trees on it [R live/README.md §13];
 * `IP` and `Name` are personal data: redact before logging [S,
   `AGENTS.md` rule 2].
 
-## `/jdev/cfg/api` — firmware and capability flags [D/O R4 §2.12]
+## `/jdev/cfg/api` — firmware and capability flags [R live/README.md §11]
 
 The reply text is **either** plain JSON **or** a Python-repr-style
-object literal carrying JS tokens (`true`/`false`/`null`) [O live
-capture]. Parse order is fixed: plain JSON first; on failure swap the
+object literal carrying JS tokens (`true`/`false`/`null`) [R
+live/README.md §11]. Parse order is fixed: plain JSON first; on failure swap the
 three tokens for their Python spellings and read as a literal; anything
 that is still not an object is a protocol error [O + S]. The LL
 envelope (`{"LL": {"value": …}}`) is unwrapped at either depth. Fields:
 `snr` (device serial — **secret**, redaction material, never logged),
 `version` (firmware string), `hasEventSlots`, `isInTrust`, `local`
 (coerced to booleans; their meaning belongs to the auth layer's
-spec, not here) [D/O + S]. Key spellings stay the documented camel-case
-even though routes and command words are case-insensitive [O].
+spec, not here) [R live/README.md §11 + S]. Key spellings stay the
+documented camel-case even though routes are case-insensitive
+(`docs/spec/protocol.md` §5).
 
 ## Improvements (WP-R §5)
 
