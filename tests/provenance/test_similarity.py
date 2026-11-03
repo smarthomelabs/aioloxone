@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
-import re
 import struct
 import subprocess
 import sys
@@ -26,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from git_env import GIT_REPO_ENV, git_identity, isolated_env
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -50,35 +49,35 @@ def _load_script() -> ModuleType:
 similarity = _load_script()
 
 
+@pytest.fixture(autouse=True)
+def _without_the_callers_git_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the fixture corpus from the fixture repository, not the caller's.
+
+    ``similarity.build_corpus`` shells out to ``git ls-tree``/``git show`` and
+    inherits this process's environment. A hook manager exports ``GIT_DIR``, so
+    without the scrub those reads resolve against the repository that is
+    committing — an empty corpus and a red suite, and a corpus that is silently
+    the wrong tree.
+    """
+    for name in GIT_REPO_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 def _golden(name: str) -> str:
     return (GOLDEN / name).read_text(encoding="utf-8")
-
-
-_GIT_CONTEXT = re.compile(r"^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE|PREFIX)$")
 
 
 def _git(repo: Path, *args: str) -> None:
     """Run git in *repo* with an identity of its own and no user config.
 
-    Inherited git context (``GIT_DIR`` and friends — set when a pre-commit
-    hook runs pytest) is dropped so the throw-away repository cannot resolve
-    to the enclosing worktree, and ``core.hooksPath=/dev/null`` keeps a hook
-    installed in this repository from firing inside the temp repo. Only temp
-    calls carry it; real commits here always run the owner's hook
+    No enclosing-repository pointer is inherited (``git_env``): the hook that
+    runs this suite exports ``GIT_DIR``, and ``git add`` would otherwise stage
+    this fixture into the caller's index. ``core.hooksPath=/dev/null`` keeps a
+    hook installed in this repository from firing inside the temp repo; only
+    temp calls carry it, real commits here always run the owner's hook
     (WP-F.8 review round 1).
     """
-    env = {k: v for k, v in os.environ.items() if not _GIT_CONTEXT.match(k)}
-    env.update(
-        {
-            "GIT_AUTHOR_NAME": "gate",
-            "GIT_AUTHOR_EMAIL": "gate@example.invalid",
-            "GIT_COMMITTER_NAME": "gate",
-            "GIT_COMMITTER_EMAIL": "gate@example.invalid",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-            "HOME": str(repo),
-        }
-    )
+    env = isolated_env(**git_identity(repo))
     subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", *args],  # noqa: S607 - git from PATH
         cwd=repo,
