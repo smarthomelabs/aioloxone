@@ -1,11 +1,11 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Shading, access/security and intercom (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README \u00a7Numbers, LC-R.2c-2). Cases carrying \"current\" record a merged-library value that differs from the spec \u2014 each is pinned in docs/rework/reports/WP-R.2c.md.",
+  "note": "Shading, access/security and intercom (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README §Numbers, LC-R.2c-2). Cases carrying \"current\" record a merged-library value that differs from the spec — each is pinned in docs/rework/reports/WP-R.2c.md. WP-F.10: uuids carry the Loxone 8-4-4-16 printable form; settled runs are cited by their restated LC ids; expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md).",
   "cases": [
     {
       "id": "ctl-sh-001",
-      "source": "[D \u00a7Jalousie 3789-3793] position counts 0 = upper/open \u2026 100 = closed; the consumer asks in open-percent and the builder inverts once",
+      "source": "[D §Jalousie 3789-3793] position counts 0 = upper/open … 100 = closed; the consumer asks in open-percent and the builder inverts once",
       "given": {
         "type": "Jalousie",
         "op": "command_position",
@@ -14,11 +14,11 @@
       "expect": {
         "action": "manualPosition/70"
       },
-      "current": "the merged builder sends manualPosition/70.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder sends manualPosition/70.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-sh-002",
-      "source": "[D \u00a7Jalousie 3789-3793] inversion edges: fully open \u2192 100, fully closed \u2192 0",
+      "source": "[D §Jalousie 3789-3793] inversion edges: fully open → 100, fully closed → 0",
       "given": {
         "type": "Jalousie",
         "op": "command_position",
@@ -27,11 +27,11 @@
       "expect": {
         "action": "manualPosition/100"
       },
-      "current": "the merged builder sends manualPosition/100.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder sends manualPosition/100.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-sh-003",
-      "source": "[D \u00a7Jalousie 3789-3793 + S ranges] open_percent 100 (closed) inverts to 0; out-of-range is clamped before inversion",
+      "source": "[D §Jalousie 3789-3793 + S ranges] open_percent 100 (closed) inverts to 0; out-of-range is clamped before inversion",
       "given": {
         "type": "Jalousie",
         "op": "command_position",
@@ -40,11 +40,11 @@
       "expect": {
         "action": "manualPosition/0"
       },
-      "current": "the merged builder sends manualPosition/0.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder sends manualPosition/0.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-sh-004",
-      "source": "[D \u00a7Jalousie 3794-3797 + I LC-A.10-1] lamelle target carries the sub-percent jitter, default 0.005, three wire decimals",
+      "source": "[D §Jalousie 3794-3797 + I LC-A.10-1] lamelle target carries the sub-percent jitter, default 0.005, three wire decimals",
       "given": {
         "type": "Jalousie",
         "op": "command_lamelle",
@@ -56,7 +56,7 @@
     },
     {
       "id": "ctl-sh-005",
-      "source": "[D \u00a7Jalousie 3785-3790] automation words are auto and NoAuto \u2014 not autoOn/autoOff",
+      "source": "[D §Jalousie 3785-3790] automation words are auto and NoAuto — not autoOn/autoOff",
       "given": {
         "type": "Jalousie",
         "op": "command_auto",
@@ -68,7 +68,7 @@
     },
     {
       "id": "ctl-sh-006",
-      "source": "[D \u00a7Jalousie 3785-3790]",
+      "source": "[D §Jalousie 3785-3790]",
       "given": {
         "type": "Jalousie",
         "op": "command_auto",
@@ -80,7 +80,7 @@
     },
     {
       "id": "ctl-sh-007",
-      "source": "[I \u00a7Gate absence of a position command + LC-A.10-1] the offered Gate position uses the Jalousie word but NO inversion: 100 = open [D \u00a7Gate 2841-2842 orientation]",
+      "source": "[I §Gate absence of a position command + LC-A.10-1] the offered Gate position uses the Jalousie word but NO inversion: 100 = open [D §Gate 2841-2842 orientation]",
       "given": {
         "type": "Gate",
         "op": "command_position",
@@ -89,11 +89,11 @@
       "expect": {
         "action": "manualPosition/40"
       },
-      "current": "the merged builder sends manualPosition/40.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder sends manualPosition/40.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-sh-008",
-      "source": "[D \u00a7Gate 2861-2862] the documented stop word for a moving Gate is stop",
+      "source": "[D §Gate 2861-2862] the documented stop word for a moving Gate is stop",
       "given": {
         "type": "Gate",
         "op": "command_stop"
@@ -104,7 +104,7 @@
     },
     {
       "id": "ctl-sh-009",
-      "source": "[D \u00a7Window 6197-6199] Window stop, documented since 11.3 (whether every chain drive halts rather than reverses: LC-A.10-2)",
+      "source": "[D §Window 6197-6199] Window stop, documented since 11.3 (whether every chain drive halts rather than reverses: LC-A.10-2)",
       "given": {
         "type": "Window",
         "op": "command_stop"
@@ -115,7 +115,7 @@
     },
     {
       "id": "ctl-sh-010",
-      "source": "[D \u00a7Window 6190-6192] moveToPosition counts 0 = closed \u2026 100 = open, no inversion; out-of-range clamps",
+      "source": "[D §Window 6190-6192] moveToPosition counts 0 = closed … 100 = open, no inversion; out-of-range clamps",
       "given": {
         "type": "Window",
         "op": "command_position",
@@ -124,11 +124,11 @@
       "expect": {
         "action": "moveToPosition/100"
       },
-      "current": "the merged builder sends moveToPosition/100.0 \u2014 trailing .0, LC-R.2c-2 family"
+      "current": "the merged builder sends moveToPosition/100.0 — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-sh-011",
-      "source": "[D \u00a7Window 6178-6181] jog pairs: open/on starts, close/off stops the close jog",
+      "source": "[D §Window 6178-6181] jog pairs: open/on starts, close/off stops the close jog",
       "given": {
         "type": "Window",
         "op": "jog",
@@ -141,7 +141,7 @@
     },
     {
       "id": "ctl-sh-012",
-      "source": "[D \u00a7Window 6194-6195]",
+      "source": "[D §Window 6194-6195]",
       "given": {
         "type": "Window",
         "op": "command_slightly_open"
@@ -152,7 +152,7 @@
     },
     {
       "id": "ctl-sh-013",
-      "source": "[D \u00a7WindowMonitor 6225-6235] windowStates is one integer bitmask per contact, position i \u2194 details.windows[i]; an empty field is 0",
+      "source": "[D §WindowMonitor 6225-6235] windowStates is one integer bitmask per contact, position i ↔ details.windows[i]; an empty field is 0",
       "given": {
         "type": "WindowMonitor",
         "state": "windowStates",
@@ -167,7 +167,7 @@
     },
     {
       "id": "ctl-sh-014",
-      "source": "[D \u00a7WindowMonitor 6225-6235 + S README rule 3] an unreadable field decodes to no-code for that contact, never to 0",
+      "source": "[D §WindowMonitor 6225-6235 + S README rule 3] an unreadable field decodes to no-code for that contact, never to 0",
       "given": {
         "type": "WindowMonitor",
         "state": "windowStates",
@@ -180,8 +180,37 @@
       }
     },
     {
+      "id": "ctl-sh-015",
+      "source": "[D §WindowMonitor 6227-6240 + I LC-A.10-3 for the bare 8/16 reading] windowStates bits: open/tilt bits decide the position (4 open, 2 tilted, 1 closed); lock info only with bit 8 or 16; a bare 8/16 reads as a closed lockable door; 0 is unknown; an unreadable field is no-information for that contact",
+      "given": {
+        "type": "WindowMonitor",
+        "state": "windowStates",
+        "text": "4,2,1,8,16,0,x"
+      },
+      "expect": {
+        "position": [
+          "open",
+          "tilted",
+          "closed",
+          "closed",
+          "closed",
+          "unknown",
+          null
+        ],
+        "lock": [
+          null,
+          null,
+          null,
+          "locked",
+          "unlocked",
+          null,
+          null
+        ]
+      }
+    },
+    {
       "id": "ctl-se-001",
-      "source": "[D \u00a7Alarm 1118-1123 + O verified 2026-09-13] arm home is delayedon/0",
+      "source": "[D §Alarm 1118-1123 + O LC-F.10-1 settled] arm home is delayedon/0",
       "given": {
         "type": "Alarm",
         "op": "command_arm",
@@ -193,7 +222,7 @@
     },
     {
       "id": "ctl-se-002",
-      "source": "[D \u00a7Alarm 1118-1123 + O verified 2026-09-13] arm away is delayedon/1",
+      "source": "[D §Alarm 1118-1123 + O LC-F.10-1 settled] arm away is delayedon/1",
       "given": {
         "type": "Alarm",
         "op": "command_arm",
@@ -205,7 +234,7 @@
     },
     {
       "id": "ctl-se-003",
-      "source": "[D \u00a7Alarm 1118-1121] disarm is off",
+      "source": "[D §Alarm 1118-1121] disarm is off",
       "given": {
         "type": "Alarm",
         "op": "command_disarm"
@@ -216,7 +245,7 @@
     },
     {
       "id": "ctl-se-004",
-      "source": "[D \u00a7Alarm 1122-1123] acknowledging the alarm is quit",
+      "source": "[D §Alarm 1122-1123] acknowledging the alarm is quit",
       "given": {
         "type": "Alarm",
         "op": "command_acknowledge"
@@ -227,7 +256,7 @@
     },
     {
       "id": "ctl-se-005",
-      "source": "[D \u00a7Alarm 1124-1128] dismv argument: 0 = disable movement, 1 = enable movement \u2014 enabling the motion detector sends 1; the document and the merged library contradict here, LC-R.2c-1 decides",
+      "source": "[D §Alarm 1124-1128] dismv argument: 0 = disable movement, 1 = enable movement — enabling the motion detector sends 1; the document and the merged library contradict here, LC-R.2c-1 decides",
       "given": {
         "type": "Alarm",
         "op": "command_motion",
@@ -236,11 +265,11 @@
       "expect": {
         "action": "dismv/1"
       },
-      "current": "the merged builder sends dismv/0 for enabled=true \u2014 flip point is the single motion builder, see LC-R.2c-1"
+      "current": "the merged builder sends dismv/0 for enabled=true — flip point is the single motion builder, see LC-R.2c-1"
     },
     {
       "id": "ctl-se-006",
-      "source": "[D \u00a7Alarm 1124-1128] disabling the motion detector sends 0",
+      "source": "[D §Alarm 1124-1128] disabling the motion detector sends 0",
       "given": {
         "type": "Alarm",
         "op": "command_motion",
@@ -249,11 +278,11 @@
       "expect": {
         "action": "dismv/0"
       },
-      "current": "the merged builder sends dismv/1 for enabled=false \u2014 same flip point as ctl-se-005"
+      "current": "the merged builder sends dismv/1 for enabled=false — same flip point as ctl-se-005"
     },
     {
       "id": "ctl-se-007",
-      "source": "[D \u00a7SmokeAlarm 5288-5290] the drill command word is startDrill \u2014 not drill",
+      "source": "[D §SmokeAlarm 5288-5290] the drill command word is startDrill — not drill",
       "given": {
         "type": "SmokeAlarm",
         "op": "command_drill"
@@ -276,7 +305,7 @@
     },
     {
       "id": "ctl-se-009",
-      "source": "[D \u00a7NFC 3909-3929] history type ids decode; type 0 is a code entry; ts is Unix seconds",
+      "source": "[D §NFC 3901-3933] history type ids decode; type 0 is a code entry; ts is Unix seconds",
       "given": {
         "type": "NfcCodeTouch",
         "op": "parse_history",
@@ -302,7 +331,7 @@
     },
     {
       "id": "ctl-se-010",
-      "source": "[S policy] an unknown history type id keeps type = no-information rather than guessing; a mapping without usable fields degrades to defaults, a non-object entry is skipped",
+      "source": "[D §NFC 3905-3915 + README rule 1] an unknown history type keeps type = no-information rather than guessing; a mapping without usable fields degrades: a missing output is null — defaulting it to 0 would fabricate the documented 'first factor of two factor authentication' — and a non-object entry is skipped",
       "given": {
         "type": "NfcCodeTouch",
         "op": "parse_history",
@@ -317,7 +346,7 @@
         "events": [
           {
             "user": null,
-            "output": 0,
+            "output": null,
             "type": null,
             "timestamp": null
           }
@@ -326,7 +355,7 @@
     },
     {
       "id": "ctl-se-011",
-      "source": "[D \u00a7NFC Code Touch 3855-3861] codeDate/historyDate are Unix milliseconds",
+      "source": "[D §NFC Code Touch 3855-3861] codeDate/historyDate are Unix milliseconds",
       "given": {
         "op": "nfc_timestamp",
         "ms": 1735689600000
@@ -337,7 +366,7 @@
     },
     {
       "id": "ctl-se-012",
-      "source": "[D \u00a7NFC Code Touch 3855-3861] a non-numeric timestamp is no information",
+      "source": "[D §NFC Code Touch 3855-3861] a non-numeric timestamp is no information",
       "given": {
         "op": "nfc_timestamp",
         "ms": "soon"
@@ -347,8 +376,120 @@
       }
     },
     {
+      "id": "ctl-se-013",
+      "source": "[D §Controls mandatory fields 497-498 + auth §6] a secured alarm demands the visualisation password: requires_code is true and the command may only go out on the secured route — the builder's action segment is identical to the unsecured one (README §Secured controls)",
+      "given": {
+        "type": "Alarm",
+        "op": "requires_code",
+        "is_secured": true
+      },
+      "expect": {
+        "requires_code": true
+      }
+    },
+    {
+      "id": "ctl-se-014",
+      "source": "[D §NFC 3916-3931 + S] NFC history allow/deny set: 0-6 and 10 are allowed forms, 7-9 and 11-13 denials; an unknown type counts as DENIED — permission is never assumed",
+      "given": {
+        "type": "NfcCodeTouch",
+        "op": "nfc_history_allowed",
+        "types": [
+          0,
+          6,
+          10,
+          7,
+          9,
+          11,
+          12,
+          13,
+          99
+        ]
+      },
+      "expect": {
+        "allowed": [
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "id": "ctl-se-015",
+      "source": "[D §NFC 3905-3915] output values round-trip without collapsing: -1 is the documented denied-access marker and 0 the documented 2FA first factor — neither may be defaulted or merged",
+      "given": {
+        "type": "NfcCodeTouch",
+        "op": "parse_history",
+        "json": [
+          {
+            "ts": 1735689600,
+            "output": -1,
+            "type": 7
+          },
+          {
+            "ts": 1735689600,
+            "output": 0,
+            "type": 2
+          }
+        ]
+      },
+      "expect": {
+        "events": [
+          {
+            "output": -1,
+            "type": "denied_code",
+            "timestamp": "2025-01-01T00:00:00+00:00"
+          },
+          {
+            "output": 0,
+            "type": "code_ambiguous",
+            "timestamp": "2025-01-01T00:00:00+00:00"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ctl-se-016",
+      "source": "[D §Alarm 1056-1057, 1114-1115 + O LC-F.10-1 settled] mode is read, never assumed: disarmed when armed off; armed_home when armed and movement disabled; armed_away when armed and movement enabled; a missing armed state is unknown",
+      "given": {
+        "type": "Alarm",
+        "op": "alarm_mode_from_states",
+        "cases": [
+          {
+            "armed": 0,
+            "disabledMove": 0
+          },
+          {
+            "armed": 1,
+            "disabledMove": 1
+          },
+          {
+            "armed": "1",
+            "disabledMove": "0"
+          },
+          {
+            "armed": null,
+            "disabledMove": null
+          }
+        ]
+      },
+      "expect": {
+        "modes": [
+          "disarmed",
+          "armed_home",
+          "armed_away",
+          null
+        ]
+      }
+    },
+    {
       "id": "ctl-ic-001",
-      "source": "[D \u00a7Intercom 3519-3520] deactivate the bell on the intercom control",
+      "source": "[D §Intercom 3519-3520] deactivate the bell on the intercom control",
       "given": {
         "type": "Intercom",
         "op": "command_answer"
@@ -359,7 +500,7 @@
     },
     {
       "id": "ctl-ic-002",
-      "source": "[D \u00a7IntercomV2 3609-3610] mute words on the v2 control block",
+      "source": "[D §IntercomV2 3609-3610] mute words on the v2 control block",
       "given": {
         "type": "IntercomV2",
         "op": "command_mute",
@@ -371,7 +512,7 @@
     },
     {
       "id": "ctl-ic-003",
-      "source": "[D \u00a7IntercomV2 3606-3608] play answer text number idx",
+      "source": "[D §IntercomV2 3606-3608] play answer text number idx",
       "given": {
         "type": "IntercomV2",
         "op": "command_tts",
@@ -383,7 +524,7 @@
     },
     {
       "id": "ctl-ic-004",
-      "source": "[D \u00a7Intercom 3526] the door strike gets one impulse \u2014 pulse, never a held on that energises the strike",
+      "source": "[D §Intercom 3526] the door strike gets one impulse — pulse, never a held on that energises the strike",
       "given": {
         "type": "Intercom",
         "op": "output_pulse"
@@ -394,18 +535,18 @@
     },
     {
       "id": "ctl-ic-005",
-      "source": "[D \u00a7Secured Details 929-935 + \u00a7Intercom 3461] the secured-details fetch is one fixed action word at the control address, on the encrypted path",
+      "source": "[D §Secured Details 929-935 + §Intercom 3461] the secured-details fetch is one fixed action word at the control address, on the encrypted path",
       "given": {
         "op": "secured_details_request",
-        "uuid_action": "00000000-0000-0000-0000-000000000001"
+        "uuid_action": "00000000-0000-0000-0000000000000001"
       },
       "expect": {
-        "request": "jdev/sps/io/00000000-0000-0000-0000-000000000001/securedDetails"
+        "request": "jdev/sps/io/00000000-0000-0000-0000000000000001/securedDetails"
       }
     },
     {
       "id": "ctl-ic-006",
-      "source": "[D \u00a7Intercom bell + I LC-A.10] bell state: 0 idle, any other readable value ringing, junk no-information",
+      "source": "[D §Intercom 3496-3497, §IntercomV2 3577 + I LC-A.10-6] bell state: 0 idle; the predicate rings at ≥ 0.5 (one threshold constant — values other than 0/1 have never been observed); junk and missing are no-information",
       "given": {
         "op": "bell_active",
         "values": [
@@ -413,6 +554,7 @@
           0,
           1,
           0.5,
+          0.3,
           "x",
           null
         ]
@@ -423,6 +565,7 @@
           false,
           true,
           true,
+          false,
           null,
           null
         ]
