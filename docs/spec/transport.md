@@ -293,16 +293,10 @@ never on a socket that is not open [P — auth §5.2 + the ordering note
 that deciding before the socket check would burn a rotation the server
 never saw].
 
-5.6 The encrypted-command **plaintext** carries a terminator this
-repository cannot source outside the earlier client's field history:
-the plaintext `salt/{salt}/{command}` is terminated with a single NUL
-byte before encryption [I — restated from old-code-only behaviour;
-named helper: the single encrypted-command builder of the auth layer
-(`encrypted_command`), which is the one place to drop or keep the
-terminator; open check **LC-R.2d-1**]. Every documented example omits
-it (auth §7.2 [D v16 p. 27]); the earlier client sent it for years and
-worked, so shipping it is the conservative default and stripping it is
-a one-line flip.
+5.6 The encrypted-command **plaintext** is owned by `auth.md` §7.2 —
+this section states no rule of its own, and the single
+encrypted-command builder there is the one place the terminator exists
+(`nul_terminated`, default: none, open check **LC-R.2d-1**) [P].
 
 ## 6. Liveness
 
