@@ -74,8 +74,6 @@ def lane_modules(root: Path = REPO_ROOT) -> tuple[str, ...]:
         relative = path.relative_to(package)
         if relative.parts[0] in NOT_A_LANE:
             continue
-        if relative.parts[0] == "__init__.py" and len(relative.parts) > 1:
-            continue
         found.append(path.relative_to(root / PACKAGE_ROOT).as_posix())
     for name in LANE_ROOT_MODULES:
         candidate = package / name
