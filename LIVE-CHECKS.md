@@ -1425,22 +1425,22 @@ after a password change, duplicate-entry abort) and will live in
   actually arrived.
 - **Result:** open
 
-### LC-R.2a-2. The legacy `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
+### LC-R.2a-2. The pre-JWT `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
 
 - **Helper:** `refreshtoken_legacy` in the command builders (named in
   `docs/spec/auth.md` §4.9; the vector is pinned in
   `docs/spec/vectors/auth-commands.json`).
 - **The doubt:** [I] the trailing slash of
   `jdev/sys/refreshtoken/{tokenHash}/{user}/` (without which the hash
-  would glue onto the command word) rests on an old-client behaviour
-  note only; the v16 document names the legacy refresh but not this
+  would glue onto the command word) rests on an earlier client's behaviour
+  note only; the v16 document names the pre-JWT refresh command but not this
   detail, and no device below firmware 10.2 has ever been contacted here.
   The house Miniserver (fw 17.2.8.28) cannot answer this — firmware
   ≥ 10.2 takes `refreshjwt` instead.
 - **Observe first (read-only):** needs a volunteer with a pre-10.2
   Miniserver; read-only is not possible for a form question — this entry
   is a *capture* request, not a house test.
-- **Test (volunteer runs it, with the owner's go):** one legacy refresh
+- **Test (volunteer runs it, with the owner's go):** one pre-JWT refresh
   against a dedicated test user on that device; record the command form
   that receives a non-404 `LL` answer.
 - **Pass:** the slashed form is accepted — the entry settles with the
@@ -1530,8 +1530,13 @@ after a password change, duplicate-entry abort) and will live in
   the separator inside the parentheses matters, whether a dot decimal is
   accepted regardless of the project's locale, and whether a trailing
   `.0` (`manualPosition/70.0`) is always treated as `70`. The specs
-  require the shortest dot form and keep the `, ` colour separator
-  because that is what observed traffic shows working.
+  require the shortest dot form and emit the documented **unspaced**
+  colour separator — `hsv(210,50,80)` — because that is the *Structure
+  File* grammar and the document's own state example (`temp(100,4483)`)
+  [D §ColorPickerV2 2261-2264, 2203]; the spaced `", "` form seen in older
+  field traffic is tolerated **on read** but is unverified as *required*,
+  and the separator is one constant
+  (`docs/spec/controls/lighting.md` §Commands; `ctl-lt-013…015`).
 - **Observe first (read-only):** if a capture of the Lox App's own
   commands for these actions exists (recorded frames), that is the
   strongest evidence — check it before writing anything.
@@ -1970,7 +1975,7 @@ after a password change, duplicate-entry abort) and will live in
 
 ## Settled
 
-The fork's 2026-09-10 live run settled no `F#` entry from the list above
+The 2026-09-10 live run settled no `F#` entry from the list above
 (it covered other areas and items 1–4 could not be tested on that
 installation), and no entry above has closed since. The three entries below
 are WP-F.10 restatements: already-settled predecessor-run facts recorded so
@@ -2006,7 +2011,11 @@ move the entry here.
 ### LC-F.10-2. Ventilation: `setMode` is inert; speed travels `setTimer` — settled negative by the 2026-09-13 run (restated by F.10)
 
 - **Helper:** the ventilation command builders (`docs/spec/controls/ventilation.md`;
-  vectors `ctl-cl-025/027`).
+  vectors `ctl-cl-025/027`). The *manual timer, profile index −1* the result
+  below reports is borne by the same 2026-09-13 record as **LC-A.11-6** —
+  that entry writes the profile-index rule down and keeps every half beyond
+  −1 open; `docs/spec/controls/ventilation.md` §Commands cites this entry for
+  the −1 default.
 - **The doubt (before the run):** whether `setMode` changes anything on
   modern firmware (the *Structure File* lists it) or the block only obeys the
   self-reverting `setTimer` override.
