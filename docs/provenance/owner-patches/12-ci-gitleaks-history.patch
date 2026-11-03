@@ -1,0 +1,75 @@
+From: WP-F.5 (CI, release and packaging)
+Subject: [PATCH 12] ci: scan the history with gitleaks, not the pre-commit hook
+
+    git apply docs/provenance/owner-patches/12-ci-gitleaks-history.patch
+
+Finding L-15. The job named "secrets" ran `prek run gitleaks --all-files`, which
+is the pre-commit hook entry `gitleaks git --pre-commit --redact --staged
+--verbose`. On a clean checkout that logs "0 commits scanned." and "scanned ~0
+bytes" and passes; measured here, 0 of 400 commits. The hook stays for local
+commits - there it is correct - and CI runs the pinned release binary instead:
+`gitleaks git ... --log-opts="--all"` over the history (version and sha256 in
+job env, version equal to the hook's rev) and `gitleaks dir . ` over the work
+tree. The history step greps the "N commits scanned" line out of the log so a
+scan that read nothing fails instead of passing.
+
+First real run of that history scan reported 15 findings; all of them are
+synthetic test values, and .gitleaks.toml now allowlists each one precisely -
+named FAKE_* constants, the hex-with-dashes shape the NFC structure fixtures
+use, two prose lines the generic heuristic misreads, and one synthetic
+JWT-shaped value in a commit that no longer holds it. tests/fixtures/recorded/**
+is deliberately not allowlisted. A probe secret still reports in both modes.
+
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -118,3 +118,4 @@
+   # ---------------------------------------------------------------------------
+-  # secrets: gitleaks over the whole history with the Loxone rules.
++  # secrets: gitleaks over the whole history and the work tree, with the Loxone
++  # rules and the same pinned version as the prek hook.
+   # ---------------------------------------------------------------------------
+@@ -122,2 +123,7 @@
+     runs-on: ubuntu-latest
++    env:
++      # keep equal to the gitleaks `rev` in .pre-commit-config.yaml; the digest
++      # is the linux_x64 release archive's sha256 from that release's checksums
++      GITLEAKS_VERSION: v8.28.0
++      GITLEAKS_SHA256: a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+     steps:
+@@ -126,9 +132,30 @@
+           fetch-depth: 0
+-      - uses: astral-sh/setup-uv@v7
+-        with:
+-          python-version: ${{ env.DEFAULT_PYTHON }}
+-      - run: uv sync --group dev
++      # Finding L-15: this step used to be `prek run gitleaks --all-files`, i.e.
++      # the pre-commit hook entry `gitleaks git --pre-commit --redact --staged
++      # --verbose`. On a clean CI checkout that logs "0 commits scanned." and
++      # "scanned ~0 bytes" and then passes: the job named secrets had never read
++      # a single commit. That entry is correct for a local commit and wrong for
++      # an audit, so CI runs the pinned binary itself. --redact is kept: a
++      # finding is reported without repeating the secret.
++      - name: Install gitleaks (pinned release binary, sha256 verified)
++        run: |
++          set -euo pipefail
++          asset="gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
++          curl -sSfL -o "/tmp/$asset" \
++            "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/${asset}"
++          echo "${GITLEAKS_SHA256}  /tmp/$asset" | sha256sum -c -
++          tar -xzf "/tmp/$asset" -C /tmp gitleaks
++          echo /tmp >>"$GITHUB_PATH"
+       - name: gitleaks (history)
+-        run: uv run --no-sync prek run gitleaks --all-files
++        run: |
++          set -euo pipefail
++          gitleaks git --config .gitleaks.toml --redact --log-opts="--all" 2>&1 \
++            | tee /tmp/gitleaks-history.log
++          # the log line is the proof of work: a scan that read no commits is a
++          # failure here, not a pass
++          sed 's/\x1b\[[0-9;]*m//g' /tmp/gitleaks-history.log \
++            | grep -E '[1-9][0-9]* commits scanned'
++      - name: gitleaks (work tree)
++        run: gitleaks dir . --config .gitleaks.toml --redact
+-
++
+   # ---------------------------------------------------------------------------

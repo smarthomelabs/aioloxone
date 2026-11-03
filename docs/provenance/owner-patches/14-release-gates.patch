@@ -1,0 +1,153 @@
+From: WP-F.5 (CI, release and packaging)
+Subject: [PATCH 14] release: run the CI gates before publishing, pin the actions
+
+    git apply docs/provenance/owner-patches/14-release-gates.patch
+
+Finding L-17. release.yaml built and published on a published release with
+none of the checks ci.yaml runs, and its third-party actions were tags.
+
+A `quality` job now re-runs pytest, the per-module coverage gate and the
+provenance gate (with a reference corpus, the same way ci.yaml fetches it) on
+the tagged commit; `build` needs it, gains the artefact content gate, and
+`publish` needs both, re-runs the content gate on the downloaded artefacts and
+refuses a tag whose version does not match the file names it is about to
+upload. Every third-party action in this workflow carries a full commit SHA
+with the tag in a comment, because a tag ref in a publish path is a moving
+target.
+
+The duplication of ci.yaml's checks is deliberate: a release must not depend on
+another workflow having happened to run on the same commit. Making ci.yaml
+reusable (workflow_call) and deleting the duplicate is the cleaner shape, but
+that is a ci.yaml change beyond the four patches this package delivers - it is
+in the WP-F.5 report as an owner question.
+
+--- a/.github/workflows/release.yaml
++++ b/.github/workflows/release.yaml
+@@ -20,7 +20,72 @@
+ jobs:
++  # ---------------------------------------------------------------------------
++  # quality: the checks a release may not skip. Finding L-17: publishing used to
++  # depend on nothing but a build. These are ci.yaml's test, coverage and
++  # provenance gates re-run on the exact commit the tag points at; the release
++  # must not trust that another workflow happened to run on it. (R.4 should make
++  # ci.yaml reusable and delete this duplication - owner decision, WP-F.5
++  # report.) Third-party actions here are pinned by full commit SHA because this
++  # workflow runs unreviewed code on a tag: the tag is in the comment.
++  # ---------------------------------------------------------------------------
++  quality:
++    name: tests, coverage and provenance on the release commit
++    runs-on: ubuntu-latest
++    env:
++      # the same values ci.yaml's provenance job uses
++      AILOXONE_REFERENCE_URL: https://github.com/JoDehli/PyLoxone.git
++      AILOXONE_REFERENCE_COMMIT: d266d8e   # the fork commit the port is based on (legacy/README.md)
++      AILOXONE_REFERENCE_BRANCH: master
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
++        with:
++          fetch-depth: 0            # the imported history under legacy/ is a corpus
++      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
++        with:
++          python-version: "3.13"    # the supported floor, the supported release check
++      - run: uv sync --group dev
++      - name: pytest (coverage.json comes from the pyproject addopts)
++        run: uv run --no-sync pytest
++      - name: Coverage gate (every module above 95 %)
++        run: uv run --no-sync python scripts/check_coverage.py
++      - name: Fetch the reference corpus
++        id: corpus
++        run: |
++          set -euo pipefail
++          repo="${RUNNER_TEMP}/reference/PyLoxone"
++          git clone --filter=blob:none --no-checkout --quiet "$AILOXONE_REFERENCE_URL" "$repo"
++          git -C "$repo" fetch --no-tags --quiet origin \
++            "+refs/heads/${AILOXONE_REFERENCE_BRANCH}:refs/remotes/origin/${AILOXONE_REFERENCE_BRANCH}"
++          current="$(git -C "$repo" rev-parse "origin/${AILOXONE_REFERENCE_BRANCH}")"
++          refs="reference-current=${repo}@${current}:custom_components/loxone"
++          if git -C "$repo" rev-parse --verify "${AILOXONE_REFERENCE_COMMIT}^{commit}" >/dev/null 2>&1; then
++            refs="${refs} reference=${repo}@${AILOXONE_REFERENCE_COMMIT}:custom_components/loxone"
++          else
++            echo "::warning::${AILOXONE_REFERENCE_COMMIT} is not reachable from ${AILOXONE_REFERENCE_URL}; only upstream main is compared"
++          fi
++          echo "PROVENANCE_REFS=${refs}" >>"$GITHUB_ENV"
++      - name: Corpus resolved
++        run: |
++          set -euo pipefail
++          if [ -z "${PROVENANCE_REFS:-}" ]; then
++            echo "::error::no reference corpus resolved: the provenance gate would scan nothing (finding L-7)"
++            exit 1
++          fi
++          echo "corpus refs: ${PROVENANCE_REFS}"
++      - name: Provenance gate (report-only)
++        env:
++          PROVENANCE_JSON_DIR: provenance
++        run: uv run --no-sync scripts/provenance/run_gate.sh
++      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v5.0.0
++        if: always()
++        with:
++          name: provenance-reports
++          path: provenance/
++          if-no-files-found: warn
++
+   build:
++    needs: quality
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v7
+-      - uses: astral-sh/setup-uv@v7
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
++      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
+         with:
+@@ -37,3 +102,7 @@
+         run: uvx twine check dist/*
+-      - uses: actions/upload-artifact@v5
++      # Finding L-16: the sdist used to be the whole working tree minus legacy/,
++      # and nothing looked at what it carried. Same gate as ci.yaml's build job.
++      - name: sdist and wheel contents
++        run: python3 scripts/check_package_contents.py dist
++      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v5.0.0
+         with:
+@@ -43,3 +112,3 @@
+   publish:
+-    needs: build
++    needs: [quality, build]
+     runs-on: ubuntu-latest
+@@ -51,3 +120,3 @@
+     steps:
+-      - uses: actions/download-artifact@v5
++      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5.0.0
+         with:
+@@ -55,4 +124,22 @@
+           path: dist
++      # The gate runs again on what was downloaded, not on the build job's copy:
++      # this is the last moment before the archive is public.
++      - name: sdist and wheel contents
++        run: python3 scripts/check_package_contents.py dist
++      # A v<x> release must publish aioloxone-<x>, not whatever the queue held.
++      - name: Release tag matches the artefact names
++        run: |
++          set -euo pipefail
++          version="${GITHUB_REF_NAME#v}"
++          cd dist
++          for artefact in "aioloxone-${version}.tar.gz" "aioloxone-${version}-py3-none-any.whl"; do
++            if [ ! -f "$artefact" ]; then
++              echo "tag ${GITHUB_REF_NAME} wants ${artefact}; the artefact holds:" >&2
++              ls -1 >&2
++              exit 1
++            fi
++            echo "${artefact} matches ${GITHUB_REF_NAME}"
++          done
+       - name: Publish to PyPI (trusted publishing, no tokens)
+-        uses: pypa/gh-action-pypi-publish@v1.14.3
++        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+         with:
+--- a/.agents/skills/release/SKILL.md
++++ b/.agents/skills/release/SKILL.md
+@@ -45,2 +45,7 @@
+    version exists on PyPI (a human confirms); `manifest.json` `version` equals the planned tag.
++   Then run the release gates locally, before the tag, exactly as `release.yaml` runs them after
++   it: `uv build && uv run python scripts/check_package_contents.py dist` (it prints what each
++   artefact carries and fails on repository-process files — finding L-16 was a 523-file sdist),
++   and for tag `v<x>` the pair `dist/aioloxone-<x>.tar.gz` and `dist/aioloxone-<x>-py3-none-any.whl`
++   must exist. A gate that only runs after the tag reports too late to be a gate.
+ 5. **Hand over** a message to the human containing: the branch name, the commands they run
