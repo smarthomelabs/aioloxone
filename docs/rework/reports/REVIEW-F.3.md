@@ -138,3 +138,142 @@ which touches the test, `pyproject.toml`, patch 09 or the merge surface, all of
 which re-verified green — this is one small docs commit away from merging.
 
 NOT MERGED
+
+---
+
+# Second pass — the round-1 delta
+
+Reviewed at `232781a` on `review/F.3-findings-b` (branched from the WP tip
+`abc87d2`). Delta under review: `abc87d2..232781a` = `4294f77` + `232781a`,
+four files: `RUN-R.3.md`, `QUEUE.md`, `prompts/README.md`, `WP-F.3.md`. Merge
+surface re-tested against the actual current `main`, still `20fe4c5`. Scope:
+the delta and the merge surface only; the first pass above stands as written.
+
+## Finding verdicts
+
+**1. MAJOR — closed, and the corrected note is itself true.** Re-ran the
+command the note now cites: merge-base of `main` and
+`wp/F.2-clean-room-enforcement` is `cdcfdce`, and
+`git diff --name-only cdcfdce..wp/F.2-clean-room-enforcement` lists exactly
+**eleven** files — the four owner patches `05`–`08`, the owner-patches
+`README.md`, the three case scripts, `WP-F.2.md`, `tests/meta/test_agent_files.py`
+and `CHANGELOG.md`. No WP-R file, no `.gitignore`, so the merge cannot touch
+§8 and nothing must be dropped. `grep -n 'Drop that hunk\|fork=d266d8e'` on
+the report prints nothing. Residue sweep: `grep -rn 'fork=d266d8e'` over the
+worktree hits only `WP-F.1.md:100`, which is **main's** own record of
+F.1 replacing that form — not on this branch's diff; the count over lines this
+branch adds is zero. One note on the rewritten note 3: it quotes the old §8
+line as `similarity.py --ref <pinned-fork-commit>` rather than the literal
+`fork=d266d8e`, which is why the residue grep is clean; the literal still sits
+in F.2's own tree (`WP-R-clean-room-rewrite.md:453`), where F.2's merge leaves
+it untouched because main already won that change.
+
+**2. MAJOR — closed; no new breakage, no circular gate.** Item 2 now opens
+"Merge `wp/F.2-clean-room-enforcement` into `main` first", cites the F-QUEUE
+mark (verified: `F-QUEUE.md:14`, *Before R.3?* **yes** (owner applies)), names
+the artefacts that make it a precondition (`05`–`08`,
+`protected-files-cases.sh` — both absent from `main`'s `owner-patches/`
+listing, present in F.2's), fixes the order with the reason (`05` creates
+`scripts/guard/_policy.py`, `06`–`08` extend it — checked against the patches'
+own `---/+++` headers), and names `10` with its disposition (on `main` via the
+merged WP-F.4, F-QUEUE *recommended*, `sync-agent-files.py` after it, not a
+dispatch gate). Re-judging L-4 standalone-ness: an owner holding only this
+file can run step 0 (self-contained), step 1 (self-contained) and step 2
+(the merge is named by branch, and F.2 depends on nothing in F-QUEUE, so the
+gate does not circle back to R.3). Step 3's scripts all exist once steps 0–2
+have run. No new file-not-found was introduced. Wording nit, not a finding:
+"there is no file for step 2 to apply" reads as self-reference inside step 2
+itself, and `guard-push-cases.sh`/`guard-clean-room-cases.sh` in step 3 are on
+`main` — the missing one is only `protected-files-cases.sh`. The sense is
+clear from the sentence's subject.
+
+**3. MINOR — closed, and matching the source.** The runbook now says `02b`
+and `07` are the window variants, both reverted in R.4, `05`, `06`, `08`
+permanent. That is F.2's own wording: `WP-F.2.md` "Apply strictly in order:
+`05` creates `_policy.py` and `06`–`08` extend it … `07` is window-scoped
+(apply for R.3, revert in R.4 — the same window as `02b`), `08` and `05`/`06`
+are permanent."
+
+**4. MINOR — closed without touching `.gitignore`** (an accepted option: the
+first pass allowed either the `.gitignore` line or the softened sentence).
+All three sentences now name `.git/info/exclude` and carry the guarded
+one-time write — `RUN-R.3.md` checklist step 0 and lane setup, `QUEUE.md`
+header — and the `.gitignore` claim is now true: `grep '\.wt' .gitignore`
+finds nothing, `.wt/` sits at line 7 of this clone's `info/exclude`, **once**
+(the round-1 collapse holds; note that `git worktree` shares that one file,
+so a lane worktree reads the same rule). Step 0 runs exactly the guarded
+write the two prose sentences quote. The extra at `prompts/README.md:261` is
+legitimate: same false claim, file already on this branch's allowed list
+(`040331c` touched it), one hunk, no new mechanism. Residual "git-ignored"
+phrases elsewhere in the tree are about `.r3-stubs/`/`.r3-targets`, which *are*
+in `.gitignore` (lines 33 and 36) — unrelated and correct.
+
+**5. MINOR — closed, both causes reproduced independently.** `prek
+run --all-files` on this delta: exit 1, two `Failed` —
+`agent files meta test` (tracked `sync-agent-files.cpython-314.pyc`,
+9326 → 9333 bytes) and `provenance gate (report-only until WP-R R.3)`. Run in
+isolation, the gate hook prints "report-only, so this run succeeds" and *still*
+exits 1, with `uv.lock` rewritten by 395 insertions / 1 deletion — the exact
+figure the report now carries, so the failure is the file modification and not
+the findings. `git ls-tree main scripts/__pycache__/` is empty, so cause (a)
+is indeed already gone on `main` and cause (b) ends with patch 09. The
+report's row and its two-paragraph explanation are accurate as written.
+
+**6. NIT — closed to the byte.** Diffed the runbook's fenced block against
+the merged `run_gate.sh --help` "Lane command" block: **character-identical**,
+`<lane paths>` placeholder included, both before and inside the simulated
+merge.
+
+## What I re-ran
+
+| check | result |
+|---|---|
+| `uv sync` | dirty `uv.lock` as foretold; `git checkout -- uv.lock` before every status/commit check, never committed |
+| `uv run pytest tests/provenance/test_r3_lanes.py -q --no-cov` | 4 passed |
+| `uv run pytest` | **1808 passed**, coverage gate held |
+| `ruff check .` / `ruff format --check .` | passed (117 files) |
+| `uv run mypy` | success, 116 source files |
+| `uv run prek run --all-files` | exit 1, two Failed hooks — finding 5 |
+| `git apply --check` patch 09, throw-away `worktree add --detach $(mktemp -d) dba8649` | clean; worktree removed |
+| `citations.py docs/rework` | 0 hits, exit 0 |
+| trailer grep over `dba8649..HEAD` | empty |
+| gate block vs merged `run_gate.sh --help` | character-identical, pre-merge and in the merge state |
+| merge surface at `main` = `20fe4c5` | `git merge --no-commit --no-ff main`: clean, zero conflicts, `CHANGELOG.md` auto-merged (one `### Added` / `### Changed` / `### Fixed` each, F.3's dev-deps entry under Added, F.4's under Changed) |
+| merged state, `test_r3_lanes.py` + `tests/meta` | **23 passed** |
+| merged tree's `RUN-R.3.md` gate block vs merged `run_gate.sh --help` | identical; `git diff --cached HEAD -- scripts/provenance/run_gate.sh` empty, so no lane moved that help text |
+| merged tree, `ls-files scripts/__pycache__` | empty — F.4's `.pyc` untracking survives the merge, so the merged branch does not resurrect it |
+
+Two environment traps confirmed live, both mine to handle and neither a
+finding against the branch: `uv run` re-locks the protected `uv.lock` while
+patch 09 is unapplied (395 lines per invocation), and the base `dba8649` still
+tracks `scripts/__pycache__/*.pyc`, which the suite recompiles on every run.
+
+## Merge instructions for the owner
+
+1. `git merge --no-ff wp/F.3-r3-runbook-and-queue` — no conflicts expected at
+   `20fe4c5`; nothing to hand-edit, and **no WP-R §8 hunk to drop** (finding 1
+   round 1 was itself the false alarm).
+2. With that merge, apply `09-uv-lock-r3-dev-deps.patch` and `uv sync`. Until
+   `uv.lock` and `pyproject.toml` agree, every `uv run`/`prek` invocation
+   re-locks the protected lockfile — that is the gate hook's `Failed`.
+3. `scripts/__pycache__/*.pyc` is untracked on current `main`; the merge keeps
+   it untracked, so nothing to remove by hand.
+4. Before wave 0, run `RUN-R.3.md` checklist steps 0–6 in order. Step 2 is now
+   the gate that matters: **F.2 must be merged first**, because patches
+   `05`–`08` and `protected-files-cases.sh` are its artefacts and the runbook
+   has no other way to get them. F-QUEUE marks F.2 *Before R.3? yes*
+   (owner applies); patch `10` is already on `main` and is *recommended*, not a
+   dispatch gate.
+
+## Verdict
+
+All six findings closed, the disclosed `prompts/README.md` extra legitimate,
+the delta confined to the four prose files, code/`pyproject.toml`/patch 09
+untouched, and the merge at `20fe4c5` clean with the lane test and `tests/meta`
+green inside the merged tree. One correction to hold the runner to, cosmetic:
+the report's `## Commits` block still lists only the eight pre-review commits
+and does not name `4294f77` or `232781a` — fold them in or say "plus the two
+round-1 commits". It is prose in a report, not a claim about behaviour, so it
+does not gate the merge.
+
+MERGE-CANDIDATE
