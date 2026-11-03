@@ -286,7 +286,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         keys = lane_files(args.paths, interface_dir=args.interface_dir)
-        verdicts = check_modules(keys, interface_dir=args.interface_dir)
+        verdicts = check_modules(keys, interface_dir=args.interface_dir, root=REPO_ROOT)
     except CheckError as exc:
         print(f"{MODULE}: error: {exc}", file=sys.stderr)
         return 2
