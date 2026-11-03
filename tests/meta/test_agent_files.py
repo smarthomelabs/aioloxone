@@ -387,19 +387,82 @@ def _find_lines(lines: list[str], needle: list[str], from_index: int) -> int:
     return next((i for i in range(from_index, stop) if lines[i : i + len(needle)] == needle), -1)
 
 
+def _hunk_rows(hunk: str) -> list[str]:
+    """The marked rows of one hunk body, in order.
+
+    A hunk row that the repository's trailing-whitespace hook emptied — a blank
+    context line stripped to nothing — is read back as a blank context line, the
+    way `git apply` reads it (WP-F.2 report, section 6).
+    """
+    rows = []
+    for raw in hunk.splitlines(keepends=True):
+        line = f" {raw}" if raw in ("\n", "\r\n") else raw
+        if line[:1] in {" ", "-", "+"}:
+            rows.append(line)
+    return rows
+
+
+def _apply_hunk(
+    lines: list[str], cursor: int, new_start: int, rows: list[str], source: tuple[Path, str]
+) -> tuple[list[str], int]:
+    """One hunk applied to `lines`; returns the file as it now stands and the next new-side cursor.
+
+    `source` is `(patch, relative)`, used only to name the drift. Anchoring is the
+    interesting part. Context is `-U1`, so a hunk's context line
+    is often something every host config repeats (`      {`), and matching on it
+    alone rewrites the wrong group. So a hunk is anchored on its whole old side -
+    its context plus its removed lines, which is unique - and, like `git apply`,
+    it is looked for at the line its `@@` header names before it is looked for
+    anywhere else. When the old side is not there but the new side is, the file
+    already holds this change (the owner applied the patch, or it was generated
+    against exactly this state): applied is applied — move on, do not call it
+    drift.
+    """
+    patch, relative = source
+    old_side = [row[1:] for row in rows if row.startswith((" ", "-"))]
+    new_side = [row[1:] for row in rows if row.startswith((" ", "+"))]
+    if not old_side:  # a brand-new file: nothing to search for, all is added
+        return new_side, 0
+    lead = next((i for i, row in enumerate(rows) if not row.startswith(" ")), len(rows))
+    # `cursor` follows the new-side line numbers, so it stays honest after a
+    # hunk that added lines; `new_start - 1 - lead` is where this hunk starts
+    # in the file as it stands now.
+    want = max(cursor, new_start - 1 - lead)
+    start = _find_lines(lines, old_side, want)
+    if start < 0:
+        start = _find_lines(lines, old_side, 0)
+    if start < 0:
+        applied = _find_lines(lines, new_side, want)
+        if applied < 0:
+            applied = _find_lines(lines, new_side, 0)
+        if applied >= 0:
+            return lines, applied + len(new_side)
+        msg = f"{patch.name}: hunk text {old_side[0]!r} not found in {relative} (the patch drifted)"
+        raise AssertionError(msg) from None
+    at = start + lead  # where the hunk starts changing the file
+    return [*lines[:at], *new_side[lead:], *lines[at + len(old_side) - lead :]], at + len(new_side) - lead
+
+
+def _apply_patch_section(text: str, source: tuple[Path, str], section: str) -> str:
+    """`text` with one patch's section for its file replayed over it, hunk by hunk."""
+    lines = text.splitlines(keepends=True)
+    cursor = 0
+    for _old_start, new_start, hunk in re.findall(
+        r"(?m)^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*?\n((?:(?!^@@ ).*\n?)+)", section
+    ):
+        lines, cursor = _apply_hunk(lines, cursor, int(new_start), _hunk_rows(hunk), source)
+    return "".join(lines)
+
+
 def _patched_text(patch_paths: list[Path], relative: str) -> str | None:
     """`relative` as the given owner patches would leave it, or None if they do not touch it.
 
     The patches are the deliverable of this branch: the guard config is only complete
     once they are applied, and nobody applies them here. Replaying them in memory lets
     the parity rule judge that state too, so the test can say "the shipped patch closes
-    the gap", not only "the tree is fine today".
-
-    Anchoring is the interesting part. Context is `-U1`, so a hunk's context line is
-    often something every host config repeats (`      {`), and matching on it alone
-    rewrites the wrong group. So a hunk is anchored on its whole old side - its context
-    plus its removed lines, which is unique - and, like `git apply`, it is looked for at
-    the line its `@@` header names before it is looked for anywhere else.
+    the gap", not only "the tree is fine today". The replay is byte-identical to
+    `git apply` for every file the patches touch, which section 6 of the WP-F.2
+    report proves; the anchoring rules that make it so live in `_apply_hunk`.
     """
     text: str | None = None
     for patch in patch_paths:
@@ -414,32 +477,7 @@ def _patched_text(patch_paths: list[Path], relative: str) -> str | None:
             text = origin.read_text(encoding="utf-8") if origin.is_file() else ""
         # A later patch looks from the top again: patches are written against each
         # other's output, but their hunks need not come in the same order.
-        lines = text.splitlines(keepends=True)
-        cursor = 0
-        for _old_start, new_start, hunk in re.findall(
-            r"(?m)^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*?\n((?:(?!^@@ ).*\n?)+)", section.group(1)
-        ):
-            rows = [row for row in hunk.splitlines(keepends=True) if row[:1] in {" ", "-", "+"}]
-            old_side = [row[1:] for row in rows if row.startswith((" ", "-"))]
-            new_side = [row[1:] for row in rows if row.startswith((" ", "+"))]
-            if not old_side:  # a brand-new file: nothing to search for, all is added
-                lines, cursor = new_side, 0
-                continue
-            lead = next((i for i, row in enumerate(rows) if not row.startswith(" ")), len(rows))
-            # `cursor` follows the new-side line numbers, so it stays honest after a
-            # hunk that added lines; `int(new_start) - 1 - lead` is where this hunk
-            # starts in the file as it stands now.
-            want = max(cursor, int(new_start) - 1 - lead)
-            start = _find_lines(lines, old_side, want)
-            if start < 0:
-                start = _find_lines(lines, old_side, 0)
-            if start < 0:
-                msg = f"{patch.name}: hunk text {old_side[0]!r} not found in {relative} (the patch drifted)"
-                raise AssertionError(msg) from None
-            at = start + lead  # where the hunk starts changing the file
-            lines = [*lines[:at], *new_side[lead:], *lines[at + len(old_side) - lead :]]
-            cursor = at + len(new_side) - lead
-        text = "".join(lines)
+        text = _apply_patch_section(text, (patch, relative), section.group(1))
     return text
 
 
@@ -477,16 +515,16 @@ def test_owner_patches_close_the_read_capability_gap() -> None:
     proved in the WP-F.2 report). Without this test the parity rule above would bless
     the edit-only config forever.
 
-    Non-vacuous: it fails on the committed tree, where neither host routes a read tool
-    to guard_paths.sh; that is the gap this package exists to close.
+    Non-vacuous the durable way: delete the `.claude/settings.json` section from patch
+    `07` — or the `guard.ts` section, or the whole patch — and this test names the
+    capability the package then fails to close. It keeps passing once the owner has
+    applied the patches, because the replay treats an already-applied section as
+    applied; a committed-tree-only assertion would have turned this gate red for every
+    run after that first commit (review finding 2).
     """
     patches = _owner_patches()
     if not patches:
         pytest.skip("no owner patches in docs/provenance/owner-patches/")
-    committed_settings = (REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
-    committed_plugin = (REPO_ROOT / ".opencode" / "plugins" / "guard.ts").read_text(encoding="utf-8")
-    gaps = _capability_gaps("as committed", committed_settings, committed_plugin)
-    assert any("read" in gap for gap in gaps), f"the committed tree must still show the read gap, got {gaps}"
 
     settings = _patched_text(patches, ".claude/settings.json")
     plugin = _patched_text(patches, ".opencode/plugins/guard.ts")
