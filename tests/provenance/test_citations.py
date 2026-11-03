@@ -2,9 +2,10 @@
 
 Two directions again, and they are the two ways this lint can be wrong: it must
 find the citations a porter actually writes, and it must not find our own
-vocabulary. The second direction matters more than the first here: a lint that
-flags ``const.py:12`` as a reference to a file of the same name somewhere else
-gets ignored within a week.
+vocabulary. A name our package shares with the reference tree is evidence
+unless the same line names our own path — the line then cites our module; a
+marker typed into the flagged line silences nothing outside the exempt
+directories (finding L-8).
 """
 
 from __future__ import annotations
@@ -113,28 +114,28 @@ def test_one_hit_per_term_per_line() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_our_own_module_names_are_not_reference_citations() -> None:
-    """``const.py:12`` in our package points at our own module."""
+def test_a_shared_module_name_is_a_citation_until_our_own_path_is_named() -> None:
+    """``const.py:12`` is evidence again (finding L-8): only naming our own path vouches."""
     pattern = _pattern()
-    for line in ("const.py:12", "climate.py:40-60", "intercom.py:8", "redaction.py:1", "__init__.py:3"):
-        assert citations.scan_text(line, path="src/aioloxone/x.py", pattern=pattern) == [], line
+    for line in ("const.py:12", "climate.py:40-60", "intercom.py:8", "redaction.py:1", "connection.py:120"):
+        assert citations.scan_text(line, path="src/aioloxone/x.py", pattern=pattern), line
+    assert citations.scan_text("see aioloxone/protocol/const.py:12", path="src/aioloxone/x.py", pattern=pattern) == []
+    assert citations.scan_text("__init__.py:3", path="src/aioloxone/x.py", pattern=pattern) == []
 
 
-def test_a_new_module_name_makes_its_own_reference_name_ambiguous(tmp_path: Path) -> None:
-    """Once we ship a module named like a reference one, ``name.py:`` stops being evidence."""
-    package = tmp_path / "src" / "aioloxone"
+def test_shipping_a_module_named_like_a_reference_file_does_not_blind_the_lint(tmp_path: Path) -> None:
+    """Creating ``src/aioloxone/transport/connection.py`` must not silence ``connection.py:120``.
+
+    The old lint subtracted every ``src/`` module name from the reference file
+    list at run time, so a real citation vanished the moment a lane grew a
+    module of that name (finding L-8). The file-name list is fixed; only the
+    line that also names our own path is suppressed.
+    """
+    package = tmp_path / "src" / "aioloxone" / "transport"
     package.mkdir(parents=True)
-    (package / "sensor.py").write_text("VALUE = 1\n", encoding="utf-8")
-    assert "sensor.py" in citations.own_module_names(tmp_path / "src")
-    assert (
-        citations.scan_text(
-            "sensor.py:12",
-            path="a.py",
-            pattern=citations.citation_pattern(citations.own_module_names(tmp_path / "src")),
-        )
-        == []
-    )
-    assert citations.own_module_names(tmp_path / "absent") == set()
+    (package / "connection.py").write_text("VALUE = 1\n", encoding="utf-8")
+    hits = citations.scan_text("# retry rules, see connection.py:120", path="src/aioloxone/x.py", pattern=_pattern())
+    assert [hit.term for hit in hits] == ["connection.py"]
 
 
 #: Ordinary library text: names that read like the reference project's world
@@ -159,10 +160,19 @@ def test_library_words_are_not_hits() -> None:
     assert citations.scan_text(clean, path="src/aioloxone/errors.py", pattern=_pattern()) == []
 
 
-def test_a_reviewed_mention_may_stay() -> None:
+def test_a_reviewed_mention_may_stay_only_where_the_lint_is_exempt() -> None:
+    """``provenance-allow`` silences nothing in shipped code (finding L-8).
+
+    Outside the self-exempt directories, an author could otherwise type the
+    marker into the very line that is flagged. Inside them the marker still
+    works: the lint's own tests need example citations.
+    """
     line = f"ported from the {REF} at {COMMIT}"
     assert citations.scan_text(f"# {line}", path="a.py")
-    assert citations.scan_text(f"# {line}  # provenance-allow", path="a.py") == []
+    assert citations.scan_text(f"# {line}  # provenance-allow", path="src/aioloxone/x.py"), (
+        "the marker must not silence a flagged line outside the exempt directories"
+    )
+    assert citations.scan_text(f"# {line}  # provenance-allow", path="tests/provenance/test_citations.py") == []
 
 
 # --------------------------------------------------------------------------- #
@@ -293,7 +303,6 @@ def test_reference_file_list_is_a_closed_set() -> None:
     assert len(set(citations.REFERENCE_FILES)) == len(citations.REFERENCE_FILES)
     assert all(name.endswith(".py") for name in citations.REFERENCE_FILES)
     assert "__init__.py" not in citations.REFERENCE_FILES
-    assert set(citations.AMBIGUOUS_FILES) <= set(citations.REFERENCE_FILES)
 
 
 def test_empty_hit_list_renders_as_clean() -> None:

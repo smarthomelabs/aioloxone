@@ -8,7 +8,8 @@ finds nothing, and it keeps sending a reader to a file they must not open. This
 script fails on those citations. Its own directory and test directory are exempt
 (see ``SELF_EXEMPT``): they have to name what they hunt.
 
-What it looks for, in the paths you pass (``src tests`` by default):
+What it looks for, in the paths you pass (``src``, ``tests`` and
+``.agents/skills``, whichever exist, by default):
 
 ``TERMS``
     ``fork``, ``pyloxone`` (so ``PyLoxone`` and ``pyloxone_api`` too),
@@ -29,12 +30,12 @@ What it looks for, in the paths you pass (``src tests`` by default):
     * the citation must carry a line-number signature — ``name.py:``,
       ``name.py 123``, ``name.py#L12`` — because a bare file name in prose is
       not a citation;
-    * a reference file name that our own package also uses is skipped
-      (``const.py``, ``climate.py``, ``intercom.py``, ``redaction.py``,
-      ``__init__.py`` and any other ``src/`` module name found at run time):
-      that would flag a self-reference to our own module. A citation spelling
-      out the reference project's path is still caught by the
-      ``custom_components`` and ``pyloxone_api`` terms.
+    * a hit is suppressed when the same line also names our own path
+      (``aioloxone/<...>/name.py``): that line cites our module, not the
+      reference file of the same name. There is no other exclusion — in
+      particular, no run-time subtraction of ``src/`` module names (finding
+      L-8: naming ``src/aioloxone/transport/connection.py`` used to blind the
+      lint to every ``connection.py:120`` citation).
 Paths
     A file or directory whose own name contains a term (a fixture named after
     the reference project) is a *path* hit, because renaming the file is what
@@ -47,8 +48,9 @@ directories ``scripts/provenance/`` and ``tests/provenance/`` are exempt: they
 have to name the terms they hunt, and an invented citation is how the lint is
 shown to work. ``docs/provenance/AUDIT.md`` lists those files with their counts,
 so the exemption hides nothing.
-A line carrying the marker ``provenance-allow`` is skipped, for a mention a
-reviewer has agreed to keep (a test of this lint, for instance).
+A line carrying the marker ``provenance-allow`` is skipped **only inside the
+self-exempt directories**: outside them it would be a way to silence any
+citation by typing a word into the flagged line itself (finding L-8).
 
 Exit codes: ``0`` clean (or with ``--report-only``), ``1`` at least one hit,
 ``2`` a usage error (a path that does not exist).
@@ -120,12 +122,9 @@ REFERENCE_FILES: tuple[str, ...] = (
     "window_monitor.py",
 )
 
-#: Names known to collide with ours even before ``src/`` is read: our package
-#: uses them too, so ``const.py:12`` in a comment is a self-reference, not a
-#: citation. ``__init__.py`` is left out of the reference list entirely.
-AMBIGUOUS_FILES: tuple[str, ...] = ("climate.py", "const.py", "intercom.py", "redaction.py")
-
-#: A line with this marker is a mention a reviewer agreed to keep.
+#: A line with this marker is a mention a reviewer agreed to keep — but only
+#: where the lint is exempt anyway (``SELF_EXEMPT``). Nowhere else: a marker
+#: on the flagged line cannot be allowed to silence the flag (finding L-8).
 IGNORE_MARKER = "provenance-allow"
 #: Only this prefix of ``docs/`` must be citation-free (WP-R §3, R.2 output).
 SPEC_PREFIX = "docs/spec/"
@@ -138,10 +137,15 @@ SUFFIXES = frozenset({".py", ".pyi", ".json", ".toml", ".txt", ".md", ".cfg", ".
 SKIP_DIRS = frozenset(
     {".git", ".venv", "venv", "node_modules", ".mypy_cache", ".ruff_cache", ".pytest_cache", "__pycache__"}
 )
-#: Package directory whose module names may not be flagged as reference citations.
-SOURCE_DIR = "src"
+#: Default scan targets: shipped code, tests and the skills (report-only there
+#: until WP-F.4 cleans them); targets that do not exist are dropped, so a
+#: sparse checkout still scans what it has.
+DEFAULT_TARGETS: tuple[str, ...] = ("src", "tests", ".agents/skills")
 
 TERMS_PATTERN = re.compile("|".join(re.escape(term) for term in TERMS), re.IGNORECASE)
+#: Our own package path on the same line vouches for a file name: the line
+#: cites ``aioloxone/<...>/name.py``, not the reference file of that name.
+OWN_PATH_TEMPLATE = r"aioloxone/[\w./+-]*/{name}\b"
 
 
 class CitationError(ValueError):
@@ -164,33 +168,16 @@ class Hit:
         return f"{location}: {self.kind} hit on {self.term!r}  |  {self.excerpt}"
 
 
-def own_module_names(source_dir: Path = Path(SOURCE_DIR)) -> frozenset[str]:
-    """Return the ``.py`` basenames under *source_dir*, which may never be citations.
-
-    A reference file name that our package also uses cannot be told apart from a
-    self-reference, so it is dropped from the file-name pattern. Missing
-    directories yield an empty set: the lint still runs with the term list.
-    """
-    if not source_dir.is_dir():
-        return frozenset()
-    names: set[str] = set()
-    for _, dirnames, filenames in os.walk(source_dir):
-        dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
-        names.update(name for name in filenames if name.endswith(".py"))
-    return frozenset(names)
-
-
-def citation_pattern(excluded: frozenset[str] = frozenset()) -> re.Pattern[str]:
+def citation_pattern() -> re.Pattern[str]:
     """Build the ``name.py`` plus line-signature pattern for the reference files.
 
-    *excluded* (typically :func:`own_module_names` plus
-    :data:`AMBIGUOUS_FILES`) drops the names our package also uses.
+    The list is the fixed ``REFERENCE_FILES`` record (minus ``__init__.py``,
+    which our package uses on every line): no run-time narrowing. A name our
+    own package shares is disambiguated per line, not by dropping it — see
+    :func:`scan_text` (finding L-8).
     """
-    drop = set(excluded) | set(AMBIGUOUS_FILES) | {"__init__.py"}
-    names = [name for name in REFERENCE_FILES if name not in drop]
-    if not names:
-        return re.compile(r"(?!x)x")
-    return re.compile(r"\b(?:" + "|".join(re.escape(name) for name in names) + r")\s*(?::|#L|\d)", re.IGNORECASE)
+    names = [name for name in REFERENCE_FILES if name != "__init__.py"]
+    return re.compile(r"\b(?P<name>" + "|".join(re.escape(name) for name in names) + r")\s*(?::|#L|\d)", re.IGNORECASE)
 
 
 def is_scanned(path: Path, root: Path | None = None) -> bool:
@@ -225,16 +212,25 @@ def _relative(path: Path, root: Path | None = None) -> Path:
 def scan_text(text: str, *, path: str, pattern: re.Pattern[str] | None = None) -> list[Hit]:
     """Return every citation hit in *text*; at most one hit per term per line.
 
-    A line carrying ``provenance-allow`` is skipped.
+    Two line-level rules: a ``provenance-allow`` marker counts only inside the
+    self-exempt directories, and a ``name.py:<line>`` hit is suppressed when
+    the same line names our own ``aioloxone/<...>/name.py`` — the line then
+    cites our module, not the reference file that shares the name.
     """
+    exempt = _under(path, SELF_EXEMPT)
     hits: list[Hit] = []
     for number, line in enumerate(text.splitlines(), start=1):
-        if IGNORE_MARKER in line:
+        if exempt and IGNORE_MARKER in line:
             continue
         hits.extend(_line_hits(path, number, line, TERMS_PATTERN, "term"))
         if pattern is not None:
-            hits.extend(_line_hits(path, number, line, pattern, "file"))
+            hits.extend(h for h in _line_hits(path, number, line, pattern, "file") if not _own_path_vouches(line, h))
     return hits
+
+
+def _own_path_vouches(line: str, hit: Hit) -> bool:
+    """Return True when *line* also names our own path that *hit*'s file name stands for."""
+    return re.search(OWN_PATH_TEMPLATE.format(name=re.escape(hit.term)), line, re.IGNORECASE) is not None
 
 
 def _line_hits(path: str, number: int, line: str, pattern: re.Pattern[str], kind: str) -> list[Hit]:
@@ -242,7 +238,7 @@ def _line_hits(path: str, number: int, line: str, pattern: re.Pattern[str], kind
     hits: list[Hit] = []
     seen: set[str] = set()
     for match in pattern.finditer(line):
-        term = match.group(0).lower()
+        term = (match.groupdict().get("name") or match.group(0)).lower()
         if term in seen:
             continue
         seen.add(term)
@@ -250,13 +246,13 @@ def _line_hits(path: str, number: int, line: str, pattern: re.Pattern[str], kind
     return hits
 
 
-def scan_files(paths: Sequence[Path], *, root: Path | None = None, source_dir: Path = Path(SOURCE_DIR)) -> list[Hit]:
+def scan_files(paths: Sequence[Path], *, root: Path | None = None) -> list[Hit]:
     """Return the line hits of every scanned text file under *paths*.
 
     Files that are not valid UTF-8 (a compiled fixture, a ``.pyc``) are skipped:
     a citation has to be readable to be fixed.
     """
-    pattern = citation_pattern(own_module_names(source_dir))
+    pattern = citation_pattern()
     hits: list[Hit] = []
     for path in _walk(paths):
         if not is_scanned(path, root=root):
@@ -351,7 +347,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Scan the given paths for reference-project citations; see the module docstring."""
     parser = argparse.ArgumentParser(description="Citation lint for the provenance gate (WP-R).")
     parser.add_argument(
-        "paths", nargs="*", default=["src", "tests"], help="files or directories to scan (default: src tests)"
+        "paths",
+        nargs="*",
+        default=None,
+        help="files or directories to scan (default: src, tests and .agents/skills, whichever exist)",
     )
     parser.add_argument(
         "--root", default=None, help="report paths relative to this directory (default: the current directory)"
@@ -374,7 +373,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     root = Path(args.root) if args.root else None
-    paths = [Path(text) for text in args.paths]
+    names = list(args.paths) if args.paths is not None else [t for t in DEFAULT_TARGETS if Path(t).exists()]
+    paths = [Path(text) for text in names]
     try:
         hits = [*scan_files(paths, root=root), *scan_path_citations(paths, root=root)]
     except CitationError as exc:
