@@ -157,10 +157,12 @@ Only `changed` stays [D v17 p. 14-15]; uuid/name/`uuidAction`/states map are
 [O capture 2026-10-18 shapes].
 
 ### S-45 — weather fields were documented — FIXED (retag)
-SF v17 p. 13 lists `weatherTypeTexts` and `weatherFieldTypes` ("available
-since Miniserver 8"), names only, no shape. SR-1.3's premise list no longer
-calls them undocumented; SR-3.6 splits the tag: names [D v17 p. 13], entry
-shape [O capture 2026-10-18].
+SF v17 p. 13 lists `weatherTypeTexts` and `weatherFieldTypes`, names only, no
+shape. SR-1.3's premise list no longer calls them undocumented; SR-3.6 splits
+the tag: names [D v17 p. 13], entry shape [O capture 2026-10-18]. Review
+round 1 scoped the "available since Miniserver 8" line to `weatherFieldTypes`
+only — v17 p. 13 prints it under that heading alone; `weatherTypeTexts`
+carries no since-line.
 
 ### S-46 — BOM, duplicate keys, two parents — FIXED (SR-1.11, SR-1.12, SR-4.5)
 New [policy] rules, each with a vector: **SP-30** leading UTF-8 BOM stripped
@@ -190,13 +192,14 @@ render is pinned platform-neutral: integer → plain base-10 text
 (SR21-08 `2.5`→`""`, SR21-09 `true`→`""`) — a boolean is never a version
 (SR-2.2) and float text is locale/rounding dependent.
 
-### S-50 — "F#21 confirmed" was a test assertion — FIXED ([P])
-SR-7.1's credential-carrier claim is retagged **[P]** (the vocabulary line
-now defines it): the backing is this repository's own test assertion, not
-hardware; F#21 stays the check that settles it and the rule is never relaxed
-before it. The contract already forbids the values leaving the library either
-way, so no behaviour depends on the retag. No new check (it names the existing
-F#21).
+### S-50 — "F#21 confirmed" was a test assertion — FIXED (token `[T]`, see Review round 1)
+SR-7.1's credential-carrier claim is demoted from [O] to the new
+test-assertion-backed-pending token **[T]** (the vocabulary line defines it):
+the backing is this repository's own test assertion, not hardware; F#21 stays
+the check that settles it and the rule is never relaxed before it. The
+contract already forbids the values leaving the library either way, so no
+behaviour depends on the retag. No new check (it names the existing F#21).
+*Originally written as `[P]`; renamed to `[T]` in review round 1 — see below.*
 
 ### S-51 — fixture path pointer — FIXED; file named for the owner here only
 SR-4.3's `tests/fixtures/structure/` pointer is gone (`grep -n
@@ -205,6 +208,43 @@ the **shape** only. The offending fixture file, for the owner to rename
 outside this package's scope: **`tests/fixtures/structure/fork-synthetic.json`**
 (the word marking the predecessor project is in the file name, not the
 content; renaming it touches `tests/`, out of scope for a spec package).
+
+## Review round 1 (review commit `c573376` on `review/F.9-findings`)
+
+Verdict NOT MERGED: one PROBLEM, three cheap items; findings 5 and 6 need no
+action. Dispositions, all on top of the reviewed commits (nothing rewritten):
+
+1. **[P] homonym (PROBLEM) — orchestrator ruling taken.** This file's legend
+   defined `[P]` as *pending on a test assertion*, colliding with the
+   protocol spec's `[P] = policy of this library` (`protocol.md:28`, used
+   ~100× across protocol/auth/transport/testing specs and `timebase.json`).
+   The pending sense now has a **non-colliding token `[T]` (test-assertion-
+   backed, pending the named live check)**, defined in this file's legend and
+   applied at the legend itself, SR-7.1's tag (`[O + T + I, …]`) and body, and
+   the F#21 open item — the four places that used the pending meaning. No
+   other spec's vocabulary was touched; the legend's own false claim that
+   S-50 "named the first case" is gone. **New item for the R.6 vocabulary
+   fold list: `[T]`** (test-assertion-backed pending) alongside R.6's
+   `[P]`/`[policy]`/`[contract]`/`[S]` fold — recorded here, folded there.
+   Everything else in S-50 survives unchanged (rule kept, [O] demoted to [T],
+   never relaxed before F#21 observes it).
+2. **"available since Miniserver 8" over-attached (NIT) — FIXED.** SF v17
+   p. 13 prints that line under `weatherFieldTypes` only. SR-1.3 and SR-3.6
+   now scope the since-line to `weatherFieldTypes` and leave
+   `weatherTypeTexts` as a documented name without a since-line; the S-45
+   correction (names [D], shapes [O]) stands.
+3. **SP-23 vs deferred public field (SUGGESTION) — FIXED.** The
+   `structure-parse.json` note now states that SP-23 pins the **parsed model
+   view** (SR-4.1 "kept internally") and that the public `Control.rating`
+   field is the deferred contract-gate proposal, not asserted by the vectors.
+4. **"the shell printf rejects float arguments to %d" (NIT) — FIXED.**
+   Tool-dependent wording replaced by per-tool fact, verified on this machine:
+   BSD `/usr/bin/printf '%d' 7.9` → error `7.9: not completely converted`
+   (exit 1); bash builtin → `invalid number` (exit 1); zsh builtin → prints
+   `7` (truncates like C). The spec §5.2 note, `cfmt-render.json`'s note and
+   CR-24's source line, and this report's re-derivation list now name the
+   tools; **no expected value changed** (awk and Python `%d`, which the rule
+   follows, are unaffected).
 
 ## New LIVE-CHECKS entries (exact ids appended)
 
@@ -234,10 +274,12 @@ content; renaming it touches `tests/`, out of scope for a spec package).
   `nan`/`inf`/`-inf` (all under `LC_ALL=C`); Python: `'%.0f' % 2.5` → `'2'`,
   `'%.1f' % 0.35` → `'0.3'`, `'%.0f' % -0.4` → `'-0'`, `'%d' % 7.9` → `'7'`,
   `'%d' % -2.9` → `'-2'`, `'nan'/'inf'/'-inf'` likewise. `%d` of a float via
-  `awk 'BEGIN{printf "%d\n", 7.9}'` → `7` and `-2.9` → `-2`, because the
-  shell `printf '%d' 7.9` **rejects** float arguments ("invalid number") —
-  recorded rather than hidden; the library rule is C's cast, matching awk and
-  Python.
+  `awk 'BEGIN{printf "%d\n", 7.9}'` → `7` and `-2.9` → `-2`. The shell
+  `%d`-of-float behaviour is tool-dialect-dependent and was recorded per tool
+  (review round 1): BSD `/usr/bin/printf '%d' 7.9` errors `7.9: not completely
+  converted` (exit 1), bash's builtin errors `invalid number`, the zsh builtin
+  truncates like C and prints `7`; awk matches C, and awk/Python are what the
+  rule's expectation follows — recorded rather than hidden.
 - Floor cases (S-35): integer-tuple comparison by hand against `(10,2,0)`
   (e.g. `10.1.255` → `1 < 2` → below; `9.3.0` → below; `10.2` zero-padded →
   equal).
