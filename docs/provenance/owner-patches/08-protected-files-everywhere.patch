@@ -16,6 +16,9 @@ straight into history, against AGENTS.md rule 11.
   * `scripts/guard/protected-paths.txt` is the one owner-only list. A trailing `/`
     means a subtree; a leading `+` allows a brand-new file under it, which is the
     recorded-capture rule from AGENTS.md rule 9 (add a capture, never edit one).
+    `.claude/settings.local.json` and `.codex/` are on it although git never shows
+    them (git-ignored / not imported): the write rules refuse them by path, since
+    the staged-tree hook is structurally blind to them (review finding 3).
   * `_policy.py` gains mode `writes`: `sed -i`, `>`, `>>`, `2>`, `&>`, `rm`,
     `truncate`, `chmod`, `cp`/`mv`/`rsync` destinations, `tee`, `install`, and the
     git commands that put another revision's copy in place (`apply` — judged by the
@@ -24,7 +27,9 @@ straight into history, against AGENTS.md rule 11.
     judged where it lands. `guard_paths.sh`'s edit rule and `guard_bash.sh`'s new
     call read the same list, and `check_protected.sh` now reads it too, so a path is
     owner-only in a tool call, in a shell command and in the staged tree — or it is
-    owner-only nowhere.
+    owner-only nowhere. The call carries `|| exit $?`: with `CLEAN_ROOM=1` set — the
+    state R.3 runs in — the clean-room rule above it is asked first, and it must
+    return, not end the hook, for this one to answer at all (review finding 1).
   * `scripts/guard/check_commit_msg.sh` + a `commit-msg` stage in
     `.pre-commit-config.yaml`: no `Co-Authored-By:`/`Assisted-by:` ever, and no
     `Signed-off-by:` unless the owner exports `HUMAN_DCO=1` in their own shell
@@ -53,14 +58,14 @@ targets are only knowable by running them; the third is not a command at all. Th
 not only in the guard.
 
 diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
-index 0bae366..1fb9f28 100755
+index dbfe6ae..1d361c3 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -43,2 +43,3 @@ from typing import NoReturn
 
 +GUARD_DIR = Path(__file__).resolve().parent
  DENY_JSON = '{"permissionDecision": "deny", "permissionDecisionReason": %s}\n'
-@@ -752,2 +753,187 @@ def segment_package(segment: str, _cwd: Path) -> str | None:
+@@ -762,2 +763,194 @@ def segment_package(segment: str, _cwd: Path) -> str | None:
 
 +# The one owner-only list, shared with check_protected.sh and .github/CODEOWNERS
 +# (finding L-14: the guards, the settings files, opencode.json, a CI workflow, the
@@ -114,7 +119,14 @@ index 0bae366..1fb9f28 100755
 +    except ValueError:
 +        return None
 +    entry = protected_entry(rel, exists=path.exists())
-+    return f"{rel} (owner-only: {entry})" if entry else None
++    if entry:
++        return f"{rel} (owner-only: {entry})"
++    # A file git never sees cannot be caught by the staged-tree hook either, so the
++    # agent-configuration paths are refused here too (review finding 3): an ignored
++    # `.claude/settings.local.json` written by `echo >` reaches Claude's hooks.
++    if rel.startswith(AGENT_CONFIG_DIRS):
++        return f"{rel} (agent configuration: an agent does not write its own rules)"
++    return None
 +
 +
 +def redirect_targets(segment: str) -> list[str]:
@@ -248,8 +260,8 @@ index 0bae366..1fb9f28 100755
 +
 +
  GENERATED = {
-@@ -758,14 +944,2 @@ GENERATED = {
- AGENT_SHADOWS = ("CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.md")
+@@ -776,14 +969,2 @@ AGENT_SHADOWS = ("CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.
+ AGENT_CONFIG_DIRS = (".claude/settings", ".opencode/", ".codex/")
 -OWNER_ONLY = (
 -    "LICENSE",
 -    "NOTICE",
@@ -263,7 +275,7 @@ index 0bae366..1fb9f28 100755
 -)
 -OWNER_ONLY_DIRS = (".github/workflows/", ".github/hooks/", "scripts/guard/", ".opencode/plugins/")
  SECRET_PATTERNS = (
-@@ -881,5 +1055,11 @@ def search_patterns_denied(patterns: list[str]) -> None:
+@@ -916,5 +1097,11 @@ def agent_config(rel: str) -> None:
  def owner_only(rel: str, target: Path) -> None:
 -    """Refuse an edit to a guardrail, licence, policy or lockfile that already exists."""
 -    if (rel in OWNER_ONLY or rel.startswith(OWNER_ONLY_DIRS)) and target.exists():
@@ -278,13 +290,13 @@ index 0bae366..1fb9f28 100755
 +    if entry:
 +        deny(f"{rel} is owner-maintained ({entry}). Propose the change in your reply; the owner applies it.")
 
-@@ -959,3 +1139,3 @@ def mode_clean_room() -> None:
+@@ -994,3 +1181,3 @@ def mode_clean_room() -> None:
 
 -MODES = {"path": mode_path, "clean-room": mode_clean_room}
 +MODES = {"path": mode_path, "clean-room": mode_clean_room, "writes": mode_writes}
 
 diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
-index ff80978..33ff7fc 100755
+index d502190..b172b1a 100755
 --- a/scripts/guard/guard_bash.sh
 +++ b/scripts/guard/guard_bash.sh
 @@ -45,3 +45,8 @@ if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])git[[:space:]]+tag([[:space
@@ -297,15 +309,17 @@ index ff80978..33ff7fc 100755
 +# the *name* here is what makes them human acts (AGENTS.md rules 11 and 12).
 +deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG|HUMAN_DCO' \
      "Hook bypasses are not allowed for agents. Fix the failure instead."
-@@ -99,2 +104,10 @@ fi
+@@ -100,2 +105,12 @@ fi
 
 +# Owner-only writes (WP-F.2, finding L-14): the same list check_protected.sh applies
 +# to the staged tree, applied to the command line — `sed -i .gitleaks.toml`,
 +# `> scripts/guard/guard_bash.sh`, `git apply` of a patch whose headers name a guard,
 +# `git checkout main -- opencode.json`. The rules live in _policy.py (mode `writes`),
 +# segment by segment, with `cd` tracking, so a write after `&&` is judged where it
-+# lands. Not gated on CLEAN_ROOM: the guard files are owner-only in every run.
-+GUARD_COMMAND="$cmd" guard_policy writes
++# lands. Not gated on CLEAN_ROOM, and it has to stay reachable when the switch *is*
++# set: R.3 runs with it on, and `|| exit $?` is what keeps the clean-room rule above
++# from ending the hook before this one is asked (review finding 1).
++GUARD_COMMAND="$cmd" guard_policy writes || exit $?
 +
  exit 0
 diff --git a/scripts/guard/check_protected.sh b/scripts/guard/check_protected.sh
@@ -464,7 +478,7 @@ diff --git a/scripts/guard/protected-paths.txt b/scripts/guard/protected-paths.t
 new file mode 100644
 --- /dev/null
 +++ b/scripts/guard/protected-paths.txt
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,36 @@
 +# Owner-only paths: an agent does not edit these, does not commit them and does not
 +# reach them with a shell command. One path per line, relative to the repository
 +# root; a trailing / means "this directory and everything under it". A line starting
@@ -486,6 +500,8 @@ new file mode 100644
 +
 ++tests/fixtures/recorded/
 +.claude/settings.json
++.claude/settings.local.json
++.codex/
 +.github/CODEOWNERS
 +.github/hooks/
 +.github/workflows/

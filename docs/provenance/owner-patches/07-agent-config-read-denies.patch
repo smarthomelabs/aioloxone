@@ -50,7 +50,7 @@ deny would also stop a lane from adding a dev dependency the owner approved (WP-
 is exactly that).
 
 diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
-index 2a3653f..0bae366 100755
+index dc77826..dbfe6ae 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -90,2 +90,30 @@ def _first(args: dict[str, object], *keys: str) -> str:
@@ -116,7 +116,7 @@ index 2a3653f..0bae366 100755
 +
 +
  def segment_tainted(segment: str, cwd: Path) -> str | None:
-@@ -746,17 +789,55 @@ CREDENTIAL_PATTERN = (
+@@ -764,17 +807,55 @@ CREDENTIAL_PATTERN = (
  def mode_path() -> None:
 -    """Judge one file path from a tool call, relative to the checkout that owns it."""
 +    """Judge one file path (or search pattern) from a tool call, in the checkout that owns it."""
@@ -178,7 +178,7 @@ index 2a3653f..0bae366 100755
 +    """Apply the rules that hold only when the tool rewrites the file instead of looking at it."""
 +    name = Path(rel).name
      if name in AGENT_SHADOWS:
-@@ -767,8 +848,2 @@ def mode_path() -> None:
+@@ -785,8 +866,2 @@ def mode_path() -> None:
          deny("CLAUDE.md is exactly '@AGENTS.md'. Put rules in AGENTS.md.")
 -    if os.environ.get("CLEAN_ROOM") == "1":
 -        why = tainted_path(target) or derived_path(target)
@@ -186,8 +186,8 @@ index 2a3653f..0bae366 100755
 -            deny(f"clean-room run: {why} (WP-R section 3). Read docs/spec/ instead.")
 -    if name.startswith(".env") or "/.lox/" in f"/{rel}/":
 -        deny("Credential files are off limits.")
-     owner_only(rel, target)
-@@ -779,2 +854,28 @@ def mode_path() -> None:
+     agent_config(rel)
+@@ -798,2 +873,28 @@ def mode_path() -> None:
 
 +def clean_room_path(target: Path, *, reads: bool) -> None:
 +    """Apply the WP-R 3 path rules to one target: reference first, then derived code."""
@@ -215,7 +215,7 @@ index 2a3653f..0bae366 100755
 +            )
 +
 +
- def owner_only(rel: str, target: Path) -> None:
+ def agent_config(rel: str) -> None:
 diff --git a/scripts/guard/guard_paths.sh b/scripts/guard/guard_paths.sh
 index ed9fe5a..4eb6814 100755
 --- a/scripts/guard/guard_paths.sh

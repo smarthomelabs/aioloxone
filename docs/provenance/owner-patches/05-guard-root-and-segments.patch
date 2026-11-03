@@ -15,9 +15,16 @@ looked at (finding L-3).
     to its own checkout (`git -C <dir> rev-parse --show-toplevel`) and belongs to
     the session when the two checkouts share a git common directory, so a lane
     worktree, the shared checkout and `.wt/main` all enforce the same rules while
-    a checkout of a *different* repository is still refused.
+    a checkout of a *different* repository is still refused. Agent configuration
+    (`.claude/settings*.json`, `.opencode/**`, `.codex/**`) is refused to edit
+    tools by path, whatever the index says: the git-ignored member is merged into
+    Claude Code's hook configuration and never reaches a staged-tree hook
+    (review finding 3).
   * `_lib.sh` gained `guard_policy`, `GUARD_CWD` and `GUARD_TOOL`; the rules moved
     out of the two adapters, so both repositories keep one copy of them.
+    `guard_policy` returns its exit code rather than exiting the hook — a hook has
+    more than one rule to ask, and the first one that answers `allow` must not end
+    it (review finding 1; the call sites carry the `|| exit $?`).
   * `guard_bash.sh` hands the command to the module, which splits it on `;`,
     `&&`, `||`, `|`, newlines, `$( )` and backticks, tracks `cd` inside the
     command and resolves every path token. Git's global options (`-C`,
@@ -38,10 +45,10 @@ non-vacuity proof that the patch closes a real gap.
 blank context line, which truncates a wider hunk.
 
 diff --git a/scripts/guard/_lib.sh b/scripts/guard/_lib.sh
-index 69bd568..5d9d19e 100644
+index 69bd568..f7287c2 100644
 --- a/scripts/guard/_lib.sh
 +++ b/scripts/guard/_lib.sh
-@@ -18,2 +18,20 @@ export GUARD_ROOT
+@@ -18,2 +18,26 @@ export GUARD_ROOT
 
 +# Where the shell of the hook runs: the policy module resolves a relative path
 +# against this, the way the shell would.
@@ -54,11 +61,17 @@ index 69bd568..5d9d19e 100644
 +GUARD_POLICY="$(dirname "$0")/_policy.py"
 +export GUARD_POLICY
 +
-+# guard_policy <path|clean-room|writes> — run the module; it answers with the deny
-+# JSON and exits 2 itself, and anything else lets the tool call through.
++# guard_policy <path|clean-room|writes> — run the module and pass its verdict on:
++# exit code 2 with the deny JSON means deny, anything else lets the call through.
++# It *returns* rather than exits (WP-F.2 review, finding 1) because a hook has more
++# than one rule to ask: a guard that denies still ends the adapter, through
++# `|| exit $?` at the call site, but a guard that allows must let the rest run.
++# With `exit` here, `CLEAN_ROOM=1` ended guard_bash.sh at the clean-room rule and
++# the owner-only write rules below it never ran — the switch that armed one half
++# disarmed the other.
 +guard_policy() {
 +    GUARD_TOOL="$(guard_field tool)" python3 "$GUARD_POLICY" "$1"
-+    exit $?
++    return $?
 +}
 +
  # guard_field tool|command|path|content|old|stop_active
@@ -66,7 +79,7 @@ diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
 new file mode 100755
 --- /dev/null
 +++ b/scripts/guard/_policy.py
-@@ -0,0 +1,570 @@
+@@ -0,0 +1,595 @@
 +#!/usr/bin/env python3
 +"""Path and command policy shared by the agent guards (WP-F.2).
 +
@@ -488,6 +501,14 @@ new file mode 100755
 +    ),
 +}
 +AGENT_SHADOWS = ("CLAUDE.local.md", "AGENTS.override.md", ".hermes.md", "HERMES.md")
++# Agent configuration an edit tool may not write, beyond the owner-only list
++# (WP-F.2 review, finding 3): Claude Code merges `.claude/settings.local.json` —
++# git-ignored, so never staged, so invisible to `check_protected.sh` — into the hook
++# configuration, which is exactly how a run would switch this package's denies back
++# off, and `.opencode/` / `.codex/` hold the other hosts' per-project configuration.
++# A path an agent can add its own rules to is a guard the agent wrote. Skill and
++# instruction folders an agent is expected to maintain (`.agents/skills/`) stay out.
++AGENT_CONFIG_DIRS = (".claude/settings", ".opencode/", ".codex/")
 +OWNER_ONLY = (
 +    "LICENSE",
 +    "NOTICE",
@@ -546,10 +567,27 @@ new file mode 100755
 +            deny(f"clean-room run: {why} (WP-R section 3). Read docs/spec/ instead.")
 +    if name.startswith(".env") or "/.lox/" in f"/{rel}/":
 +        deny("Credential files are off limits.")
++    agent_config(rel)
 +    owner_only(rel, target)
 +    recorded(rel, target)
 +    changelog(rel, target)
 +    secrets(rel, os.environ.get("GUARD_CONTENT", ""))
++
++
++def agent_config(rel: str) -> None:
++    """Deny an edit to agent configuration, tracked or ignored.
++
++    The owner-only list is judged against the index, so it cannot reach a file git
++    never sees: `.claude/settings.local.json` is git-ignored, and Claude Code merges
++    it into the hook configuration. Deny by path, whatever the index says. Reads
++    stay allowed — a guard must be able to read its own source.
++    """
++    if rel.startswith(AGENT_CONFIG_DIRS):
++        deny(
++            f"{rel} is agent configuration: an agent does not write its own rules, and the git-ignored "
++            "member (.claude/settings.local.json) is merged into the hook configuration without ever "
++            "reaching the staged-tree hook."
++        )
 +
 +
 +def owner_only(rel: str, target: Path) -> None:
@@ -638,10 +676,10 @@ new file mode 100755
 +if __name__ == "__main__":
 +    raise SystemExit(main(sys.argv))
 diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
-index c3bbf91..ff80978 100755
+index c3bbf91..d502190 100755
 --- a/scripts/guard/guard_bash.sh
 +++ b/scripts/guard/guard_bash.sh
-@@ -88,18 +88,11 @@ fi
+@@ -88,18 +88,12 @@ fi
 
 -# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
 -# with CLEAN_ROOM=1 so the reference implementation is not readable from
@@ -653,8 +691,9 @@ index c3bbf91..ff80978 100755
 +# not readable from the shell; R.2 spec runs leave it unset. The rules live in
 +# _policy.py, which splits the command into segments (`;`, `&&`, `||`, `|`,
 +# newlines, `$( )`, backticks), tracks `cd` inside it and resolves every path
-+# token, so a reader after `&&` or a relative path is judged where it lands. It
-+# sits last, before the exit, so every rule above it still wins.
++# token, so a reader after `&&` or a relative path is judged where it lands. Every
++# rule above it still wins; `|| exit $?` passes its own verdict on, because the
++# helper returns rather than exits and a later rule may still have to be asked.
  if [ "${CLEAN_ROOM:-0}" = "1" ]; then
 -    TAINTED='(~/github/PyLoxone|\$HOME/github/PyLoxone|/Users/[^/[:space:]]+/github/PyLoxone|~/github/wt/[^ &;|]*PyLoxone|[[:space:]:;"]legacy/|pyloxone_api|pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md)'
 -    if printf '%s' "$cmd" | grep -Eiq "^[^|;&]*(grep|rg|ag|cat|head|tail|less|more|bat|sed|awk|open|code)[^|;&]*${TAINTED}"; then
@@ -666,7 +705,7 @@ index c3bbf91..ff80978 100755
 -    if printf '%s' "$cmd" | grep -Eiq "(ls-tree[[:space:]]+-[a-z]*r|find[[:space:]]+[^|;&]*-name|(uv|python)[^|;&]*(pip|import)[[:space:]]+[^|;&]*pyloxone)"; then
 -        guard_deny "Clean-room run: no listing of the reference tree and no import of an installed pyloxone package (WP-R section 3)."
 -    fi
-+    GUARD_COMMAND="$cmd" guard_policy clean-room
++    GUARD_COMMAND="$cmd" guard_policy clean-room || exit $?
  fi
 diff --git a/scripts/guard/guard_paths.sh b/scripts/guard/guard_paths.sh
 index 0652862..ed9fe5a 100755

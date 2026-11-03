@@ -26,9 +26,12 @@ every one of these was allowed:
     `diff <rev>`, `restore --source=<rev>` and `checkout <rev> -- …` — allowed only
     for a revision that is HEAD or a descendant of the lane's removal commit, and
     never for a path listed in `.r3-forbidden`;
-  * fetching from the package index is denied (`pip install|download|wheel`,
-    `uv pip`, `uv add`, `uv tool`, `uvx --from`): the reference is one
-    `pip download pyloxone-api` away.
+  * fetching the reference from the package index is denied (`pip
+    install|download|wheel`, `uv pip`, `uv add`, `uv tool`, `uvx --from`) when
+    the command names the reference or the imported history — the reference is
+    one `pip download pyloxone-api` away. Denied by name, not by verb (review
+    finding 4): `uv add <package>` the owner approved stays allowed, because
+    WP-F.3's dependency additions run inside the R.3 window this rule guards.
 
 The lane setup gains two files, written by the orchestrator into the lane worktree
 and documented where they are read (_policy.py); WP-F.3 puts them in RUN-R.3:
@@ -43,7 +46,7 @@ Cases: the `.r3-forbidden` / `.r3-removal` block of
 repository, so the revision arithmetic is measured and not asserted.
 
 diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
-index d1874b5..2a3653f 100755
+index 1c88d61..dc77826 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -141,2 +141,15 @@ def session_cwd() -> Path:
@@ -72,7 +75,7 @@ index d1874b5..2a3653f 100755
 -    index, directory, subcommand = _git_globals(words, index + 1, session_cwd())
 +    index, directory, subcommand = _git_globals(words, index + 1, cwd or session_cwd())
      if not subcommand:
-@@ -411,2 +424,283 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
+@@ -411,2 +424,293 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
 
 +# --------------------------------------------------------------------------
 +# clean-room: the derived code the lane itself is rebuilding (finding L-3)
@@ -342,26 +345,36 @@ index d1874b5..2a3653f 100755
 +
 +
 +def segment_package(segment: str, _cwd: Path) -> str | None:
-+    """Return why one segment would pull a package out of an index, or None when it does not."""
++    """Return why one segment would fetch the *reference* out of a package index, or None.
++
++    Denied by name, not by verb (WP-F.2 review, finding 4): a lane that runs with the
++    switch on may still `uv add` a package the owner approved — that is what WP-F.3's
++    dependency additions need, and an approved install is not a reference read. What
++    stays denied is a fetch whose spelling names the reference or the imported history,
++    which is the same test every other clean-room rule makes.
++    """
 +    words = tokens(segment)
 +    if not words:
 +        return None
 +    verb = Path(words[0]).name
 +    rest = [word for word in words[1:] if not word.startswith("-")]
 +    if verb in PACKAGE_FETCH and rest and rest[0] in PACKAGE_FETCH[verb]:
-+        return "installing from the package index is not how this lane gets code (AGENTS.md: no new dependency)"
-+    if verb == "uvx" and "--from" in words:
-+        return "uvx --from runs a package fetched from the index, which may be the reference implementation"
++        pass
++    elif not (verb == "uvx" and "--from" in words):
++        return None
++    operands = " ".join(words[1:])
++    if any(pattern.search(clean_inputs(operands)) for pattern in TAINTED_TEXT):
++        return "installing the reference by name from the package index is not how this lane gets code"
 +    return None
 +
 +
  # --------------------------------------------------------------------------
-@@ -474,3 +768,3 @@ def mode_path() -> None:
+@@ -482,3 +786,3 @@ def mode_path() -> None:
      if os.environ.get("CLEAN_ROOM") == "1":
 -        why = tainted_path(target)
 +        why = tainted_path(target) or derived_path(target)
          if why:
-@@ -538,2 +832,11 @@ def secrets(rel: str, content: str) -> None:
+@@ -563,2 +867,11 @@ def secrets(rel: str, content: str) -> None:
 
 +def segment_blocked(segment: str, cwd: Path) -> str | None:
 +    """Return the first reason this command segment is denied under ``CLEAN_ROOM=1``, or None."""
@@ -373,7 +386,7 @@ index d1874b5..2a3653f 100755
 +
 +
  def mode_clean_room() -> None:
-@@ -545,3 +848,3 @@ def mode_clean_room() -> None:
+@@ -570,3 +883,3 @@ def mode_clean_room() -> None:
      for segment in split_segments(command):
 -        why = segment_tainted(segment, cwd)
 +        why = segment_blocked(segment, cwd)
