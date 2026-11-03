@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/F.11-live-checks-clean-room`, branched off `main` `2c666d2`, rebased onto `main` `20fe4c5` (WP-F.4 merged while this package ran; the merge touches skills and agent files only, no `LIVE-CHECKS.md` and no `docs/spec/` — the rebase was clean) |
+| Branch | `wp/F.11-live-checks-clean-room`, branched off `main` `2c666d2`, rebased onto `main` `20fe4c5` (WP-F.4 merged while this package ran; the merge touches skills and agent files only, no `LIVE-CHECKS.md` and no `docs/spec/` — the rebase was clean); round 1 merges `main` `a85e084` (WP-F.7, WP-F.2, WP-F.3) — see *Review round 1* at the end |
 | Kind | spec team — prose only (`LIVE-CHECKS.md`) + this report |
 | Finding | S-77 (major, clean room), `docs/rework/reports/REVIEW-2026-11-02-lib-spec.md` |
 | Files touched | `LIVE-CHECKS.md` (in place), this report — nothing else |
@@ -139,6 +139,13 @@ ruling, so this entry will not conflict when F.7 merges, and `docs/spec/auth.md`
 §4.4's "[I] … unobserved for a client of this shape: **LC-A.4-2**" stays true
 whichever command order firmware turns out to want.
 
+> **Superseded by *Review round 1* (below).** WP-F.7 merged into `main` while
+> this was being written, so the ruling it carried is now the merged one and
+> "correct under either ruling" no longer holds: this entry's title, Helper,
+> doubt and Fail were realigned with the merged *Test*/*Pass* and merged
+> `auth.md` §4.4. The paragraph above is kept as the reasoning of the first
+> pass, not as the state of the branch.
+
 **2. LC-R.2c-2 (WP-F.10 cross-lane note 2) — closed.** The doubt said the specs
 "keep the `, ` colour separator because that is what observed traffic shows
 working". The merged `docs/spec/controls/lighting.md` §ColorPickerV2 emits the
@@ -259,7 +266,7 @@ the full hook set is green with a clean work tree.
 ## Not done here, by design
 
 No entry added or removed, no result changed, no date changed, no pass/fail
-criterion changed beyond wording (the six flagged ones above are reported
+criterion changed beyond wording (the seven flagged ones above are reported
 instead), no `docs/spec/` or `docs/decisions/` edit, no code, no protected file,
 no push. The branch is left for review with `docs/rework/queue/REVIEW-template.md`.
 
@@ -270,3 +277,53 @@ contacted; `tests/fixtures/recorded/**` values were not used anywhere in this
 pass. The three deferred items the orchestrator carried in (LC-A.4-2, LC-R.2c-2,
 nits 5a/5b) are closed as described, with 5a explicitly refused because the
 string is not in this file.
+
+## Review round 1 (`REVIEW-F.11.md`, verdict NOT MERGED: one PROBLEM, five nits)
+
+`main` moved during the review: WP-F.7 (`49ba471`), WP-F.2 and WP-F.3 merged, so
+`main` is now `a85e084`. This branch merges `main` in (merge commit `8d6916c`,
+no conflicts — the merge-tree prediction held) and applies the six findings in
+one follow-up commit. New base for the merge note: **`main` `a85e084`**.
+
+| # | Finding | Disposition in `LIVE-CHECKS.md` |
+|---|---|---|
+| 1 | **PROBLEM** — LC-A.4-2's title/Helper/doubt/Fail still encoded the pre-F.7 startup sequence its merged *Test* denies | Title → "First connect after an HA restart: token reuse without the password" (id untouched). Helper → "the token-auth branch of the auth state machine — the startup pass over a stored token" + the same four `auth.md` pointers, matching merged §4.4's own "helper: the token-auth branch". Doubt premise → "reuses the persisted token through the stored-token command (`authwithtoken`) instead of logging in with the password again"; the rest of the bullet and `**Result:** open` verbatim. Fail first clause → "`authwithtoken` is answered unexpectedly (error codes other than 401/477, or a hang) → …", §4.7 sentence and the plain-form second clause (§1.1, §7.2) unchanged. The entry now reads coherently against the merged *Test*/*Pass*. |
+| 2 | LC-R.2a-2 Helper pointed at a removed builder and a deleted vector (pre-existing, from the F.7 merge) | Helper → "the pre-JWT refresh builder, removed with the 10.2 firmware floor (`docs/spec/auth.md` §4.9; see the Withdrawn note below)". |
+| 3 | F.7's merged additions stale: the Withdrawn note's "unedited above", three `WP-F.7`-coded mentions | Withdrawn note rewritten to address the reader: heading "Withdrawn (2026-11-03, with the 10.2 firmware floor)", and "the firmware-floor decision removed this path, it did not re-decide the entry above". LC-A.4-2's Test parenthetical now cites `docs/spec/auth.md` §4.4/§4.4a instead of `WP-F.7 S-15 and S-14`; LC-R.2d-1's block-alignment pin keeps the vector id and drops `WP-F.7 S-11`. **Kept on purpose** (provenance, not steering, and resolvable in `docs/rework/reports/REVIEW-2026-11-02-lib-spec.md`): the bare review-finding codes inside F.7's own merged bullets — LC-A.4-2 *Pass* "S-15 keeps the token …", LC-F.7-1 "the exact defect the review found (S-14)", LC-F.7-3 "the failure the review recorded as S-14". Those three lines are *criteria* text owned by the auth lane, which this package does not re-word. |
+| 4 | F#21 doubt (1) presented `ts` = Unix seconds inside the [D] cite | Now "(… while a history entry's `ts` is a plain unix timestamp — seconds by contrast, [I])": the [D] covers `codeDate`/`historyDate` milliseconds only, the seconds reading is [I] by contrast. |
+| 5 | LC-A.3-2 named this repo's own work-package code (`WP-A.3`) | "could not be fetched during an earlier spec pass". |
+| 6 | Report said "the six flagged ones" over a 1–7 list | Corrected to **seven** (`## Not done here, by design`). |
+
+**Auth-lane ack needed at merge.** Finding 1's *Fail*-bullet realignment moves
+the criterion from `checktoken` to `authwithtoken`, which is where F.7's merged
+*Pass* already sits; it is the reviewer's own wording, but it touches the
+criterion the auth lane owns (`auth.md` §4.7's drop-branch). The merge note
+should carry that ack rather than opening a second round.
+
+Two residuals, reported and deliberately **not** changed (findings 1–6 only):
+
+1. **LC-A.10-4** carries the same unit contrast as F#21 inside its `[D SF
+   3855-3861, 3897-3945]` tag ("Unix seconds (`events.ts`)"). v17 says only
+   "unix timestamp in utc" for `ts`, so the seconds half is [I] there too. The
+   A.10/B.11 lane owns that tag; finding 4 was scoped to F#21.
+2. `uv sync` on the merged base **rewrote the owner-only `uv.lock`** (main's
+   lock predates WP-F.3's dev-dependency additions, which arrive as owner patch
+   `docs/provenance/owner-patches/09-uv-lock-r3-dev-deps.patch`). It was restored
+   with `git checkout --` and never staged; the owner still has patch 09 to apply.
+
+### Verification after the merge (round 1)
+
+```
+awk '/^### /{h=$0} /legacy\/|_api\/|[Ff]ork/{print h}' LIVE-CHECKS.md | sort -u   # empty
+git grep -nE '\.py:[0-9]+|legacy/|_api/|[Ff]ork' -- LIVE-CHECKS.md                # empty
+RUN-R.2a gate grep (pyloxone|jodehli|d266d8e|\bfork\b|\blegacy\b)                 # empty
+dropped-identifier sweep (API-/PS-/PC-/CORE-/WP-n.n/#nnn/the old project/vendored) # empty
+grep -n 'None yet' LIVE-CHECKS.md                                                  # empty
+uv run python scripts/provenance/citations.py LIVE-CHECKS.md    # "citations: 0 hit(s) …"
+entry-id list vs main (74 headings incl. F.7's three new entries)  # identical
+**Result:** blocks vs main (69)                                     # 0 differ
+grep -c 'docs/spec/' LIVE-CHECKS.md                                # 84 (main: 34)
+uv run pytest                                                      # 1810 passed
+uv run prek run --all-files                                        # every hook Passed
+git diff --name-only main..HEAD                                    # LIVE-CHECKS.md + this report
+```
