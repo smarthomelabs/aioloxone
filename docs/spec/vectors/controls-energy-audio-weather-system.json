@@ -1,242 +1,814 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Energy, audio, weather, system and daytimer (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README §Numbers). Timestamp conversions use UTC ISO strings; bases per README §Timestamp bases. Cases carrying \"current\" record a merged-library value that differs from the spec — prose only, never an expectation (README §Vectors).",
+  "note": "Energy, audio, weather, system and daytimer (WP-R R.2c). Expected values follow docs/spec/controls/README.md and the family specs; wire strings byte-exact; shortest-form numbers (README §Numbers). Timestamp conversions use UTC ISO strings; bases per README §Timestamp bases. Cases carrying \"current\" record a merged-library value that differs from the spec — prose only, never an expectation (README §Vectors). WP-F.10: uuids carry the Loxone 8-4-4-16 printable form; PV expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md).",
   "cases": [
     {
       "id": "ctl-en-001",
       "source": "[D §Meter 4383-4385] storage percent is storage / storageMax — a storageMax of 100 is a normal scale giving 100 % at the top",
-      "given": {"op": "storage_percent", "storage": 3, "storage_max": 4},
-      "expect": {"percent": 75.0}
+      "given": {
+        "op": "storage_percent",
+        "storage": 3,
+        "storage_max": 4
+      },
+      "expect": {
+        "percent": 75.0
+      }
     },
     {
       "id": "ctl-en-002",
       "source": "[D §Meter 4383-4385] storageMax = 100 is not a sentinel: 50/100 is 50 %",
-      "given": {"op": "storage_percent", "storage": 50, "storage_max": 100},
-      "expect": {"percent": 50.0}
+      "given": {
+        "op": "storage_percent",
+        "storage": 50,
+        "storage_max": 100
+      },
+      "expect": {
+        "percent": 50.0
+      }
     },
     {
       "id": "ctl-en-003",
       "source": "[S README rule 3] a zero or missing storageMax makes the percentage undefined, not 0 % or 100 %",
-      "given": {"op": "storage_percent", "values": [[2, 0], [null, 4]]},
-      "expect": {"results": [null, null]}
+      "given": {
+        "op": "storage_percent",
+        "values": [
+          [
+            2,
+            0
+          ],
+          [
+            null,
+            4
+          ]
+        ]
+      },
+      "expect": {
+        "results": [
+          null,
+          null
+        ]
+      }
     },
     {
       "id": "ctl-en-004",
       "source": "[D Wallbox2 session, price sentinel since 15.1] -1337 means no price identifier — the price stays no-information, not a negative number",
-      "given": {"type": "Wallbox2", "state": "session", "json": {"connect": 1735689600, "price": -1337, "energy": 2.5}},
-      "expect": {"connect": "2025-01-01T00:00:00+00:00", "price": null, "energy": 2.5}
+      "given": {
+        "type": "Wallbox2",
+        "state": "session",
+        "json": {
+          "connect": 1735689600,
+          "price": -1337,
+          "energy": 2.5
+        }
+      },
+      "expect": {
+        "connect": "2025-01-01T00:00:00+00:00",
+        "price": null,
+        "energy": 2.5
+      }
     },
     {
       "id": "ctl-en-005",
       "source": "[D §LoadManager 4274-4355 wording + I bit base LC-A.12-2] a mask decodes to load indices, first bit ↔ first load",
-      "given": {"op": "load_manager_mask", "mask": 5},
-      "expect": {"indices": [0, 2]}
+      "given": {
+        "op": "load_manager_mask",
+        "mask": 5
+      },
+      "expect": {
+        "indices": [
+          0,
+          2
+        ]
+      }
     },
     {
       "id": "ctl-en-006",
       "source": "[D §EnergyFlowMonitor getNodeValue] view word, then the node uuids semicolon-joined",
-      "given": {"type": "EnergyFlowMonitor", "op": "command_node_values", "view": "day", "node_uuids": ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"]},
-      "expect": {"action": "getNodeValue/day/00000000-0000-0000-0000-000000000001;00000000-0000-0000-0000-000000000002"}
+      "given": {
+        "type": "EnergyFlowMonitor",
+        "op": "command_node_values",
+        "view": "day",
+        "node_uuids": [
+          "00000000-0000-0000-0000000000000001",
+          "00000000-0000-0000-0000000000000002"
+        ]
+      },
+      "expect": {
+        "action": "getNodeValue/day/00000000-0000-0000-0000000000000001;00000000-0000-0000-0000000000000002"
+      }
     },
     {
       "id": "ctl-en-007",
       "source": "[D §EnergyFlowMonitor get] totals for a documented view",
-      "given": {"type": "EnergyFlowMonitor", "op": "command_totals", "view": "lifetime"},
-      "expect": {"action": "get/lifetime"}
+      "given": {
+        "type": "EnergyFlowMonitor",
+        "op": "command_totals",
+        "view": "lifetime"
+      },
+      "expect": {
+        "action": "get/lifetime"
+      }
     },
     {
       "id": "ctl-en-008",
       "source": "[S command construction] a view outside the documented set {actual, day, week, month, year, lifetime} is refused before sending",
-      "given": {"type": "EnergyFlowMonitor", "op": "command_totals", "view": "hour"},
+      "given": {
+        "type": "EnergyFlowMonitor",
+        "op": "command_totals",
+        "view": "hour"
+      },
       "error": "argument_out_of_range"
+    },
+    {
+      "id": "ctl-en-009",
+      "source": "[D §PVProductionForecast 4823-4850] getForecasts answers an OBJECT keyed today/tomorrow/after, each a list of hourly {t, v} — t Unix seconds, v kWh; a bare array is not the documented shape and decodes to no forecast",
+      "given": {
+        "type": "PVProductionForecast",
+        "op": "parse_pv_forecasts",
+        "json": {
+          "today": [
+            {
+              "t": 1756072800,
+              "v": 1.5
+            },
+            {
+              "t": 1756076400,
+              "v": 2.0
+            }
+          ],
+          "tomorrow": [],
+          "after": []
+        }
+      },
+      "expect": {
+        "days": {
+          "today": [
+            {
+              "time": "2025-08-24T22:00:00+00:00",
+              "kwh": 1.5
+            },
+            {
+              "time": "2025-08-24T23:00:00+00:00",
+              "kwh": 2.0
+            }
+          ],
+          "tomorrow": [],
+          "after": []
+        }
+      }
+    },
+    {
+      "id": "ctl-en-010",
+      "source": "[I LC-A.12-2 + D §PowerUnit 6278-6296] Bitmask reading 'Bit n' = 1<<n: deviceInfo 0x02 is bit 1 = backup-mode active, 0x01 names NO documented flag under this reading (the flip point is the shared base); fuse 0x0A = outputs 1 and 3",
+      "given": {
+        "type": "PowerUnit",
+        "op": [
+          "device_info_flags",
+          "fuse_outputs"
+        ],
+        "masks": [
+          2,
+          1,
+          10
+        ]
+      },
+      "expect": {
+        "device_info": {
+          "backup_mode": true,
+          "named_bits": [
+            1
+          ]
+        },
+        "no_named_flag_for_mask_1": true,
+        "fuse_outputs": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "id": "ctl-en-011",
+      "source": "[D §EnergyFlowMonitor 2640-2668] node-type sign conventions: Grid < 0 exporting / > 0 consuming; Storage < 0 charging / > 0 discharging; Production > 0 producing; Load > 0 consuming",
+      "given": {
+        "type": "EnergyFlowMonitor",
+        "op": "flow_kind",
+        "cases": [
+          {
+            "node_type": "grid",
+            "actual": -2.5
+          },
+          {
+            "node_type": "grid",
+            "actual": 2.5
+          },
+          {
+            "node_type": "storage",
+            "actual": -1.0
+          },
+          {
+            "node_type": "storage",
+            "actual": 1.0
+          },
+          {
+            "node_type": "production",
+            "actual": 3.0
+          },
+          {
+            "node_type": "load",
+            "actual": 2.0
+          }
+        ]
+      },
+      "expect": {
+        "kinds": [
+          "exporting",
+          "consuming",
+          "charging",
+          "discharging",
+          "producing",
+          "consuming"
+        ]
+      }
+    },
+    {
+      "id": "ctl-en-012",
+      "source": "[D §EnergyManager 2481-2496 + README rule 1] loads state activeUntil is seconds since 2009 with 0 = active WITHOUT end — read as open-ended, not expired; 100 = 2009-01-01T00:01:40Z",
+      "given": {
+        "type": "EnergyManager",
+        "op": "parse_energy_manager_loads",
+        "json": [
+          {
+            "id": 0,
+            "isActive": true,
+            "isPreparing": false,
+            "activeUntil": 0,
+            "isWaitingforActivation": false,
+            "isPermanentOn": false
+          },
+          {
+            "id": 1,
+            "isActive": true,
+            "isPreparing": false,
+            "activeUntil": 100,
+            "isWaitingforActivation": false,
+            "isPermanentOn": false
+          }
+        ]
+      },
+      "expect": {
+        "loads": [
+          {
+            "id": 0,
+            "active": true,
+            "active_until": null,
+            "active_without_end": true
+          },
+          {
+            "id": 1,
+            "active": true,
+            "active_until": "2009-01-01T00:01:40+00:00",
+            "active_without_end": false
+          }
+        ]
+      }
     },
     {
       "id": "ctl-au-001",
       "source": "[D §AudioZoneV2 1653-1656 + I LC-A.12-4] the text is a URL path segment: RFC 3986 unreserved only, space to %20, UTF-8",
-      "given": {"type": "AudioZoneV2", "op": "command_tts", "text": "a b&c"},
-      "expect": {"action": "tts/a%20b%26c"}
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "command_tts",
+        "text": "a b&c"
+      },
+      "expect": {
+        "action": "tts/a%20b%26c"
+      }
     },
     {
       "id": "ctl-au-002",
       "source": "[D §AudioZoneV2 1653-1656] the volume segment is optional; when given it is the shortest decimal (a / in the text must not split the path — it percent-encodes to %2F)",
-      "given": {"type": "AudioZoneV2", "op": "command_tts", "text": "Front / Back", "volume": 55.0},
-      "expect": {"action": "tts/Front%20%2F%20Back/55"},
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "command_tts",
+        "text": "Front / Back",
+        "volume": 55.0
+      },
+      "expect": {
+        "action": "tts/Front%20%2F%20Back/55"
+      },
       "current": "the merged builder interpolates the float volume raw (55.0) — trailing .0, LC-R.2c-2 family"
     },
     {
       "id": "ctl-au-003",
       "source": "[D §AudioZoneV2 1610-1614 + S README rule 2] playState matrix: -1 unknown, 0 stopped (a fact), 1 paused, 2 playing; unknown numbers and booleans decode as unknown, never as stopped and never as a crash",
-      "given": {"op": "play_state", "values": [-1, 0, 1, 2, 5, true]},
-      "expect": {"results": ["unknown", "stopped", "paused", "playing", "unknown", "unknown"]}
+      "given": {
+        "op": "play_state",
+        "values": [
+          -1,
+          0,
+          1,
+          2,
+          5,
+          true
+        ]
+      },
+      "expect": {
+        "results": [
+          "unknown",
+          "stopped",
+          "paused",
+          "playing",
+          "unknown",
+          "unknown"
+        ]
+      }
     },
     {
       "id": "ctl-au-004",
       "source": "[D §AudioZoneV2 1595-1601] presence is allowed only when BOTH bits (DisP input, App setting) are set — one bit alone is denied",
-      "given": {"type": "AudioZoneV2", "op": "presence_allowed", "details_presence": [1, 2, 3, null]},
-      "expect": {"results": [false, false, true, false]}
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "presence_allowed",
+        "details_presence": [
+          1,
+          2,
+          3,
+          null
+        ]
+      },
+      "expect": {
+        "results": [
+          false,
+          false,
+          true,
+          false
+        ]
+      }
     },
     {
       "id": "ctl-au-005",
       "source": "[D §AudioZoneV2 1561-1568 attached to mode 2 + I bit reading LC-A.12-4] a pulse-only zone must be driven with volUp/volDown; absolute volume requires the External-Absolute bit when the pulses bit is set; a mask without the pulses bit accepts absolute values",
-      "given": {"op": "accepts_absolute_volume", "masks": [0, 4, 5, 6, 7]},
-      "expect": {"results": [true, false, false, true, true]}
+      "given": {
+        "op": "accepts_absolute_volume",
+        "masks": [
+          0,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      "expect": {
+        "results": [
+          true,
+          false,
+          false,
+          true,
+          true
+        ]
+      }
     },
     {
       "id": "ctl-au-006",
       "source": "[D §AudioZoneV2 1602-1621 + S] availability needs both states online; a missing or non-numeric value decodes to unknown (-1 server) / the offline-most (-2 client), never a crash",
-      "given": {"op": "availability", "server_state": "garbage", "client_state": null},
-      "expect": {"server_state": -1, "client_state": -2, "available": false}
+      "given": {
+        "op": "availability",
+        "server_state": "garbage",
+        "client_state": null
+      },
+      "expect": {
+        "server_state": -1,
+        "client_state": -2,
+        "available": false
+      }
     },
     {
       "id": "ctl-au-007",
       "source": "[D §AudioZoneV2 1662-1663] play is the transport word — it also turns the client on if needed; there is no power write",
-      "given": {"type": "AudioZoneV2", "op": "command_play"},
-      "expect": {"action": "play"}
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "command_play"
+      },
+      "expect": {
+        "action": "play"
+      }
     },
     {
       "id": "ctl-au-008",
       "source": "[D absence §AudioZoneV2 command list 1649-1675 + O settled by live probing] no mute/on/off/source builder exists for this family — a consumer asking for one must be refused, not silently mapped to pause",
-      "given": {"type": "AudioZoneV2", "op": "command_mute"},
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "command_mute"
+      },
       "error": "no_such_command"
     },
     {
       "id": "ctl-au-009",
       "source": "[D §AudioZoneV2 1673-1674] presence enable/disable words",
-      "given": {"type": "AudioZoneV2", "op": "command_presence", "enabled": false},
-      "expect": {"action": "presence/off"}
+      "given": {
+        "type": "AudioZoneV2",
+        "op": "command_presence",
+        "enabled": false
+      },
+      "expect": {
+        "action": "presence/off"
+      }
     },
     {
       "id": "ctl-we-001",
       "source": "[O firmware-17 weatherTypeTexts + D ids] condition comes from the numeric weatherType id; ids 8 and 9 are documented not-in-use and every id outside the table decodes as unknown — never a guess",
-      "given": {"op": "weather_condition", "ids": [1, 3, 8, 9, 99]},
-      "expect": {"conditions": ["CLEAR_SKY", "PARTLY_CLOUDY", "UNKNOWN", "UNKNOWN", "UNKNOWN"]}
+      "given": {
+        "op": "weather_condition",
+        "ids": [
+          1,
+          3,
+          8,
+          9,
+          99
+        ]
+      },
+      "expect": {
+        "conditions": [
+          "CLEAR_SKY",
+          "PARTLY_CLOUDY",
+          "UNKNOWN",
+          "UNKNOWN",
+          "UNKNOWN"
+        ]
+      }
     },
     {
       "id": "ctl-we-002",
       "source": "[S README rule 2] a boolean is not a number: it is not a condition id",
-      "given": {"op": "weather_condition", "ids": [true]},
-      "expect": {"conditions": ["UNKNOWN"]}
+      "given": {
+        "op": "weather_condition",
+        "ids": [
+          true
+        ]
+      },
+      "expect": {
+        "conditions": [
+          "UNKNOWN"
+        ]
+      }
     },
     {
       "id": "ctl-we-003",
       "source": "[D §weatherServer 415-417 + S] weatherFieldTypes keep no JSON object order — the consumer-visible order is sorted by id; entries without an integer id are skipped",
-      "given": {"op": "weather_fields", "raw": {"7": {"id": 7, "name": "f7"}, "3": {"id": 3, "name": "f3"}, "x": {"name": "broken"}}},
-      "expect": {"ids": [3, 7]}
+      "given": {
+        "op": "weather_fields",
+        "raw": {
+          "7": {
+            "id": 7,
+            "name": "f7"
+          },
+          "3": {
+            "id": 3,
+            "name": "f3"
+          },
+          "x": {
+            "name": "broken"
+          }
+        }
+      },
+      "expect": {
+        "ids": [
+          3,
+          7
+        ]
+      }
     },
     {
       "id": "ctl-we-004",
       "source": "[D §weatherServer 389-404] no weatherServer section is a normal configuration (no cloud weather configured): the typed view is absent, not empty-and-broken",
-      "given": {"op": "weather_server", "section": null},
-      "expect": {"server": null}
+      "given": {
+        "op": "weather_server",
+        "section": null
+      },
+      "expect": {
+        "server": null
+      }
     },
     {
       "id": "ctl-sy-001",
       "source": "[D §globalStates 309-345, inconsistent in the document itself] sunrise is seconds since midnight, sunset is minutes — 23400 s is 06:30, 1110 min is 18:30",
-      "given": {"op": "sun_times", "sunrise": 23400, "sunset": 1110},
-      "expect": {"sunrise": "06:30:00", "sunset": "18:30:00"}
+      "given": {
+        "op": "sun_times",
+        "sunrise": 23400,
+        "sunset": 1110
+      },
+      "expect": {
+        "sunrise": "06:30:00",
+        "sunset": "18:30:00"
+      }
     },
     {
       "id": "ctl-sy-002",
       "source": "[S] 0 is a valid sun value and means midnight — a value, not absence",
-      "given": {"op": "sun_times", "sunrise": 0, "sunset": 0},
-      "expect": {"sunrise": "00:00:00", "sunset": "00:00:00"}
+      "given": {
+        "op": "sun_times",
+        "sunrise": 0,
+        "sunset": 0
+      },
+      "expect": {
+        "sunrise": "00:00:00",
+        "sunset": "00:00:00"
+      }
     },
     {
       "id": "ctl-sy-003",
       "source": "[S] out-of-range after conversion decodes to no-information — a clock has no 25th hour; the unit constants are the LC-A.12-7 flip point",
-      "given": {"op": "sun_times", "sunrise": 90000, "sunset": 1441},
-      "expect": {"sunrise": null, "sunset": null}
+      "given": {
+        "op": "sun_times",
+        "sunrise": 90000,
+        "sunset": 1441
+      },
+      "expect": {
+        "sunrise": null,
+        "sunset": null
+      }
     },
     {
       "id": "ctl-sy-004",
       "source": "[X another client's working boundaries, kept; class set open — LC-A.12-9] message-center severity buckets: >3 critical, >2 error, >0 warning, else info; junk coerces to 0 so a corrupt entry cannot escalate",
-      "given": {"op": "severity_class", "values": [0, 1, 2, 3, 4, "2", "x", null]},
-      "expect": {"classes": ["info", "warning", "warning", "error", "critical", "warning", "info", "info"]}
+      "given": {
+        "op": "severity_class",
+        "values": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          "2",
+          "x",
+          null
+        ]
+      },
+      "expect": {
+        "classes": [
+          "info",
+          "warning",
+          "warning",
+          "error",
+          "critical",
+          "warning",
+          "info",
+          "info"
+        ]
+      }
     },
     {
       "id": "ctl-sy-005",
       "source": "[D §globalStates 322-337] notifications payload shape: ts is Unix seconds, data.lvl 2 is error",
-      "given": {"op": "parse_notification", "payload": {"uid": "u1", "ts": 1735689600, "type": 10, "title": "t", "message": "m", "data": {"lvl": 2}}},
-      "expect": {"uid": "u1", "timestamp": "2025-01-01T00:00:00+00:00", "level": "error", "type": 10}
+      "given": {
+        "op": "parse_notification",
+        "payload": {
+          "uid": "u1",
+          "ts": 1735689600,
+          "type": 10,
+          "title": "t",
+          "message": "m",
+          "data": {
+            "lvl": 2
+          }
+        }
+      },
+      "expect": {
+        "uid": "u1",
+        "timestamp": "2025-01-01T00:00:00+00:00",
+        "level": "error",
+        "type": 10
+      }
     },
     {
       "id": "ctl-sy-006",
       "source": "[O the state sometimes carries plain text + S] plain text is not the documented object: the decoder yields no notification rather than failing — the consumer decides what to show",
-      "given": {"op": "parse_notification", "payload": "doorbell text payload"},
-      "expect": {"notification": null}
+      "given": {
+        "op": "parse_notification",
+        "payload": "doorbell text payload"
+      },
+      "expect": {
+        "notification": null
+      }
     },
     {
       "id": "ctl-sy-007",
       "source": "[D §globalStates 322-337 + S] an out-of-contract lvl is no level — not info, not an error; the notification itself survives; a missing uid means the object is not the documented shape",
-      "given": {"op": "parse_notification", "values": [{"payload": {"uid": "u2", "data": {"lvl": 9}}}, {"payload": {"data": {"lvl": 1}}}]},
-      "expect": {"levels": [null, null], "survived": [true, false]}
+      "given": {
+        "op": "parse_notification",
+        "values": [
+          {
+            "payload": {
+              "uid": "u2",
+              "data": {
+                "lvl": 9
+              }
+            }
+          },
+          {
+            "payload": {
+              "data": {
+                "lvl": 1
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "levels": [
+          null,
+          null
+        ],
+        "survived": [
+          true,
+          false
+        ]
+      }
     },
     {
       "id": "ctl-sy-008",
       "source": "[S policy] entries without a usable entryUuid are skipped — one corrupt entry never aborts the sync; historic entries are kept but never counted",
-      "given": {"op": "message_center_summary", "entries": [{"entryUuid": "e1", "severity": 4, "timestamps": [1735689600], "isHistoric": false}, {"severity": 3}, {"entryUuid": "e2", "severity": 2, "isHistoric": true}]},
-      "expect": {"parsed": 2, "total_active": 1, "counts": {"critical": 1}, "max_severity": "critical", "occurred_at": "2025-01-01T00:00:00+00:00"}
+      "given": {
+        "op": "message_center_summary",
+        "entries": [
+          {
+            "entryUuid": "e1",
+            "severity": 4,
+            "timestamps": [
+              1735689600
+            ],
+            "isHistoric": false
+          },
+          {
+            "severity": 3
+          },
+          {
+            "entryUuid": "e2",
+            "severity": 2,
+            "isHistoric": true
+          }
+        ]
+      },
+      "expect": {
+        "parsed": 2,
+        "total_active": 1,
+        "counts": {
+          "critical": 1
+        },
+        "max_severity": "critical",
+        "occurred_at": "2025-01-01T00:00:00+00:00"
+      }
     },
     {
       "id": "ctl-sy-009",
       "source": "[O R4 §2.12 live capture] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
-      "given": {"op": "parse_sys_info", "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"192.0.2.1\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"},
-      "expect": {"version": "17.0.7.14", "npe_errors_n": 3, "known_children": ["NTPErrors"], "unknown_children": ["BrandX"]}
+      "given": {
+        "op": "parse_sys_info",
+        "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"192.0.2.1\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"
+      },
+      "expect": {
+        "version": "17.0.7.14",
+        "npe_errors_n": 3,
+        "known_children": [
+          "NTPErrors"
+        ],
+        "unknown_children": [
+          "BrandX"
+        ]
+      }
     },
     {
       "id": "ctl-sy-010",
       "source": "[S] a reply the XML parser cannot read means the peer is not answering like a Miniserver — protocol error, not empty diagnostics",
-      "given": {"op": "parse_sys_info", "text": "not xml at all {{{"},
+      "given": {
+        "op": "parse_sys_info",
+        "text": "not xml at all {{{"
+      },
       "error": "not_xml"
     },
     {
       "id": "ctl-sy-011",
       "source": "[O live capture] /jdev/cfg/api may arrive as a Python-repr-style literal with JS tokens: try plain JSON first, then swap true/false/null; the LL envelope unwraps at either depth",
-      "given": {"op": "parse_cfg_api", "text": "{'snr': 'abc', 'version': '17.0.7', 'hasEventSlots': true, 'isInTrust': false, 'local': true}"},
-      "expect": {"snr": "abc", "version": "17.0.7", "has_event_slots": true, "is_in_trust": false, "local": true}
+      "given": {
+        "op": "parse_cfg_api",
+        "text": "{'snr': 'abc', 'version': '17.0.7', 'hasEventSlots': true, 'isInTrust': false, 'local': true}"
+      },
+      "expect": {
+        "snr": "abc",
+        "version": "17.0.7",
+        "has_event_slots": true,
+        "is_in_trust": false,
+        "local": true
+      }
     },
     {
       "id": "ctl-sy-012",
       "source": "[S] a cfg/api value that is not a readable object after both readings is a protocol error",
-      "given": {"op": "parse_cfg_api", "text": "definitely not an object"},
+      "given": {
+        "op": "parse_cfg_api",
+        "text": "definitely not an object"
+      },
       "error": "not_an_object"
     },
     {
       "id": "ctl-sy-013",
       "source": "[X another client's literal] the Message Center entries fetch is the fixed word getEntries/2 — the meaning of the /2 argument is undocumented; do not vary it (LC-A.12-9)",
-      "given": {"op": "get_entries_command", "uuid_action": "00000000-0000-0000-0000-000000000009"},
-      "expect": {"request": "jdev/sps/io/00000000-0000-0000-0000-000000000009/getEntries/2"}
+      "given": {
+        "op": "get_entries_command",
+        "uuid_action": "00000000-0000-0000-0000000000000009"
+      },
+      "expect": {
+        "request": "jdev/sps/io/00000000-0000-0000-0000000000000009/getEntries/2"
+      }
     },
     {
       "id": "ctl-dt-001",
       "source": "[D §Daytimer 2372-2382 weekdays 3-9 + I LC-A.11-8] weekday mode ids start at 3 on Monday: Wednesday 2025-01-01 is mode 5",
-      "given": {"op": "daytimer_mode_for_date", "date": "2025-01-01"},
-      "expect": {"mode": 5}
+      "given": {
+        "op": "daytimer_mode_for_date",
+        "date": "2025-01-01"
+      },
+      "expect": {
+        "mode": 5
+      }
     },
     {
       "id": "ctl-dt-002",
-      "source": "[D §Daytimer entries] an entry covers from (inclusive) to (exclusive) minutes of the day",
-      "given": {"op": "entry_covers_minute", "from_minutes": 60, "to_minutes": 120, "minutes": [59, 60, 120]},
-      "expect": {"results": [false, true, false]}
+      "source": "[I LC-F.10-5] an entry covers [from, to): from inclusive, to exclusive — the document never states it; the reading that makes consecutive windows tile",
+      "given": {
+        "op": "entry_covers_minute",
+        "from_minutes": 60,
+        "to_minutes": 120,
+        "minutes": [
+          59,
+          60,
+          120
+        ]
+      },
+      "expect": {
+        "results": [
+          false,
+          true,
+          false
+        ]
+      }
     },
     {
       "id": "ctl-dt-003",
-      "source": "[D §Daytimer entries] an entry with from > to spans midnight: it covers 0 but not the gap between to and from",
-      "given": {"op": "entry_covers_minute", "from_minutes": 1380, "to_minutes": 120, "minutes": [0, 130, 700]},
-      "expect": {"results": [true, false, false]}
+      "source": "[I LC-A.11-9] from > to spans midnight: it covers minute 0 but not the gap between to and from — the only reading that can express 23:00-02:00",
+      "given": {
+        "op": "entry_covers_minute",
+        "from_minutes": 1380,
+        "to_minutes": 120,
+        "minutes": [
+          0,
+          130,
+          700
+        ]
+      },
+      "expect": {
+        "results": [
+          true,
+          false,
+          false
+        ]
+      }
     },
     {
       "id": "ctl-dt-004",
       "source": "[D §IRC Daytimer v2 2386-2415] an IRCV2 daytimer entry value is the same packed custom temperature as the IRCv2 override",
-      "given": {"op": "irc_v2_entry_temperature", "value": 57648},
-      "expect": {"temperature": 22.5, "heating_allowed": true, "cooling_allowed": false}
+      "given": {
+        "op": "irc_v2_entry_temperature",
+        "value": 57648
+      },
+      "expect": {
+        "temperature": 22.5,
+        "heating_allowed": true,
+        "cooling_allowed": false
+      }
     },
     {
       "id": "ctl-dt-005",
       "source": "[D §Daytimer 2372-2382 modeList] extra-day records parse as slot:mode pairs with quoted names",
-      "given": {"op": "parse_daytimer_mode_list", "text": "0:mode=0;name=\"Holiday\",1:mode=1;name=\"Vacation\""},
-      "expect": {"modes": [{"slot": 0, "mode": 0, "name": "Holiday"}, {"slot": 1, "mode": 1, "name": "Vacation"}]}
+      "given": {
+        "op": "parse_daytimer_mode_list",
+        "text": "0:mode=0;name=\"Holiday\",1:mode=1;name=\"Vacation\""
+      },
+      "expect": {
+        "modes": [
+          {
+            "slot": 0,
+            "mode": 0,
+            "name": "Holiday"
+          },
+          {
+            "slot": 1,
+            "mode": 1,
+            "name": "Vacation"
+          }
+        ]
+      }
     }
   ]
 }
