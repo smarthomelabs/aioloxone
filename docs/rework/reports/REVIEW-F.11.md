@@ -222,3 +222,183 @@ byte-exactly, every pointer and gate resolves, and the flagged-criteria discipli
 Do not merge as-is; merge `main` into `wp/F.11`, apply the LC-A.4-2 fix, merge into `main`.
 
 NOT MERGED
+---
+
+# Second pass — delta review (`8d6916c..HEAD`), round 1 fixes
+
+| | |
+|---|---|
+| Delta reviewed | `8d6916c..HEAD` on `wp/F.11-live-checks-clean-room`: merge `main` `a85e084` (`8d6916c`), `a0be0a8` (LC-A.4-2 realign), `e971a27` (report round-1 section), `aa7717f` (line-wrap fix), `1b55182` (report commit-shaping). Two files: `LIVE-CHECKS.md`, `docs/rework/reports/WP-F.11.md` |
+| Base used | merge-base `a85e084` (= `main` tip, verified `git rev-parse main`) |
+| Worktree | `.wt/review-F.11b`, branch `review/F.11-findings-b`. First pass above untouched, restored verbatim from `95469c8` |
+| Verdict | **MERGE-CANDIDATE** — findings 1–6 all closed; residuals accepted with named owners; both merge orders against `wp/F.8` verified clean |
+
+## Verdicts on the six findings
+
+**1. [PROBLEM] LC-A.4-2 / F.7 collision — CLOSED.** The merged entry was read end to
+end and byte-diffed against `a85e084:LIVE-CHECKS.md`:
+
+- Title → "First connect after an HA restart: token reuse without the password —
+  owned by A.4", exactly the instructed string; id untouched.
+- Helper → "the token-auth branch of the auth state machine — the startup pass over
+  a stored token" with all four pointers `auth.md` §1/§4.4/§4.7/§4.10; wording
+  matches merged §4.4's own "helper: the token-auth branch".
+- Doubt premise → authwithtoken-only ("reuses the persisted token through the
+  stored-token command (`authwithtoken`)"); the fork sentence is gone and the rest
+  of the bullet is sequence-agnostic.
+- **Pass bullet: byte-identical to `a85e084`'s** (absent from the entry diff —
+  verified with a per-bullet diff, not eyeballed).
+- Test: the only change inside the bullet is the reviewer-approved code→spec swap in
+  the parenthetical (`WP-F.7 S-15 and S-14` → `docs/spec/auth.md §4.4 and §4.4a`);
+  the rest is byte-identical to main's F.7 text.
+- Fail: authwithtoken-first clause as instructed, §4.7 sentence added, plain-form
+  second clause kept with its §1.1/§7.2 pointers as the first pass directed.
+- `checktoken` survives in the entry exactly once — the Test bullet's correctly
+  negated "`checktoken` is **not** on this path". No steering use anywhere else.
+- `**Result:** open` intact.
+- **Cross-read against the merged spec, not just F.7's bullets:** merged §4.4
+  ("checktoken is not part of the startup path … sent before authentication it
+  would answer `400`"), §4.4a (fresh key per token command), §4.7 (drop-never-kill
+  on 401/477 + one password login; any other code keeps the token, pass retryable),
+  §4.10 (state list incl. `TOKEN_CHECK` covering both token commands) and the §1
+  diagram (`keyexchange → getkey → authwithtoken`, no `checktoken`) all back the
+  entry's claims one by one. The entry agrees with the spec itself.
+
+**2. LC-R.2a-2 Helper — CLOSED.** Helper now reads "the pre-JWT refresh builder,
+removed with the 10.2 firmware floor (`docs/spec/auth.md` §4.9; see the Withdrawn
+note below)". Merged §4.9 really records this: the pre-JWT `refreshtoken` command
+"removed from the builders", its trailing-slash shape "[I], sourced only from an
+old-client behaviour note", Loxone's own client's form "carries no trailing slash at
+all [X]", and "LC-R.2a-2 is withdrawn as 'path removed' with a dated note under the
+entry; its id is never reused". Dangling pointers gone: `refreshtoken_legacy` is
+named nowhere in `LIVE-CHECKS.md`; `auth-commands.json` has zero `refreshtoken`
+entries (the Helper no longer claims it does).
+
+**3. F.7's merged additions (Withdrawn note + three `WP-F.7` mentions) — CLOSED.**
+Withdrawn note heading "Withdrawn (2026-11-03, with the 10.2 firmware floor)" is
+dated as §4.9 requires, and the falsifiable "unedited above" is replaced by "the
+firmware-floor decision removed this path, it did not re-decide the entry above" —
+accurate, because the branch's own edits above the note are terminology only
+(legacy→pre-JWT, old-client→earlier-client) and re-decide nothing. The three
+`WP-F.7` mentions on main (Test parenthetical, Withdrawn heading, LC-R.2d-1 pin):
+the first now points at §4.4/§4.4a, the second is the rewritten heading (the note
+body carries the §4.9 pointer), the third is dropped — and the dropped one's claim
+("a plaintext and that plaintext plus one NUL encrypt to the same bytes unless the
+length is a multiple of 16") is pinned by the retained vector id
+`aes-256-cbc-unaligned-nul-same-as-stripped`, which exists in merged
+`vectors/crypto.json`. Zero `WP-F.7` strings remain in the file.
+
+*The three KEPT bare `S-nn` mentions* (LC-A.4-2 *Pass* "S-15 keeps the token …"
+:255, LC-F.7-1 "the exact defect the review found (S-14)" :1949, LC-F.7-3 "the
+failure the review recorded as S-14" :2016): judged **provenance, not steering** —
+the LC-A.4-2 rule is stated inline and completely ("keeps the token on every code
+except 401/477 and fails the pass as retryable") with S-15 only naming its origin,
+and the two others sit in *Why it matters*, which steers no step of any test. All
+three resolve in `REVIEW-2026-11-02-lib-spec.md` (S-11 :21, S-14 :24, S-15 :25).
+None of the three leaves the operator unable to run the check. **Kept: correct.**
+Queue nit, not for this package: the *Pass* bullet could one day cite §4.7 (the
+authority) instead of S-15 — the auth lane's text, their call.
+
+**4. F#21 doubt (1) — CLOSED.** Now "(… while a history entry's `ts` is a plain
+unix timestamp — seconds by contrast, [I])": the [D] covers the millisecond
+`codeDate`/`historyDate` reading; the seconds attribution is tagged [I] and marked
+as by-contrast, exactly the suggested shape. (1b) untouched, Result unchanged.
+
+**5. LC-A.3-2 — CLOSED.** "could not be fetched during an earlier spec pass"; the
+403/CDN facts and the cyberattack parenthetical survive unchanged.
+
+**6. Report six→seven — CLOSED.** "the seven flagged ones above" over a list that
+numbers 1–7 (verified: the list in *Criteria flagged for their owning package* has
+exactly seven items).
+
+## The LC-A.10-4 residual — ACCEPTED, with a merge-note action
+
+`LC-A.10-4` still states "Unix seconds (`events.ts`)" inside its
+`[D SF 3855-3861, 3897-3945]` tag — the identical defect class finding 4 fixed in
+F#21. Accepting the runner's refusal to touch it is **right**: F#21 was this
+package's own deliverable 4, LC-A.10-4 was never flagged, and the package's own
+contract ("criteria changed beyond wording are reported, not changed") plus the
+scope discipline of this workflow forbid re-tagging another lane's evidence block
+mid-delta — the first pass itself left findings it found in other lanes' text.
+The asymmetry with the F#21 twin is mandate, not inconsistency. Two conditions:
+(i) the residual is disclosed with owner and rationale (it is, in the report's
+*Two residuals*); (ii) **the merge note carries an A.10/B.11 action to re-tag the
+seconds half as [I]** (v17 says only "unix timestamp in utc" for `ts`) the same way
+it carries the auth-lane ack. Non-blocking.
+
+## Nothing else moved
+
+`git diff 8d6916c..HEAD` read in full: every hunk maps to findings 1–6. The
+`aa7717f` wrap fix is a pure line-break move — with **all whitespace stripped the
+two file versions are byte-identical** (`cmp` clean). Its rendered effect is the
+one disclosed improvement: "firmware- floor" (soft wrap after the hyphen) renders
+"firmware-floor"; that single hyphen join is the fix's whole point, so the
+rendered text is unchanged everywhere else and improved exactly where the commit
+message says. Report round-1 section: six disposition rows match the live text;
+auth-lane-ack note present; base `a85e084` correct; every gate number in its
+verification block reproduced by me (below). One trivia: the sentence naming the
+follow-up commits lists `a0be0a8`/`e971a27`/`aa7717f` but not itself (`1b55182`
+edits the same sentence) — self-reference trivia, not a false claim.
+
+**Observation, inherited, not a delta finding:** the Withdrawn note's "builder …
+are gone" mirrors merged §4.9's normative "removed from the builders"; the legacy
+`refreshtoken_legacy` still ships in `src/aioloxone/protocol/commands.py` until the
+code lane removes the pre-rework modules (F.7 merged spec + vectors only). The
+claim is the auth lane's wording verbatim; when R.4 lands it becomes true of the
+code too. Nothing for F.11 here.
+
+## Merge surface — `main` `a85e084`, and the `wp/F.8` interaction
+
+- `git merge-base main HEAD` = `a85e084` = `main` tip: `main` is already inside the
+  branch, so the merge is a clean **fast-forwardable** `--no-ff` merge;
+  `git merge-tree --write-tree main HEAD` → exit 0, tree `9d6862d`, no conflicts.
+- **`wp/F.8` (unmerged) is disjoint:** its `LIVE-CHECKS.md` diff vs main is a
+  **single pure insertion** — one hunk `@@ -2012,6 +2012,63 @@`, zero removed lines —
+  placing LC-F.8-1 between LC-F.10-5's `- **Result:** open` anchor and `## Settled`.
+  It amends no entry; F.11's amendments (LC-A.4-2, LC-R.2a-2, LC-F.10-2 Helper,
+  F#21, LC-A.3-2, LC-R.2d-1 pin) are nowhere in it. The closest approach is real
+  but benign: F.11 rewrites the Settled intro's "The fork's 2026-09-10 live run"
+  two lines below F.8's insertion point. Changed-line intervals are disjoint.
+- **Shared-anchor trap (`- **Result:** open`):** checked specifically — the anchor
+  line itself is unchanged by F.11 and F.8's insertion is pure addition, so no
+  order can collide there. Both orders simulated to a tree: F.11→F.8 and F.8→F.11
+  each `merge-tree` exit 0, no conflict lines. **Either order merges clean;
+  recommended: F.11 first, then F.8** — F.11's merge note is the one that carries
+  the auth-lane ack and the A.10/B.11 retag action, and landing the file-wide
+  rewrite first gives F.8's entry insertion its final stable context.
+
+## Commands re-run by the second-pass reviewer
+
+| Command | Result |
+|---|---|
+| `git diff 8d6916c..HEAD` (full read) | two files, all hunks map to findings 1–6 + the disclosed wrap fix |
+| LC-A.4-2 per-bullet diff vs `a85e084` | Pass byte-identical; Test differs only in the approved parenthetical; Fail per instruction |
+| merged `auth.md` §1/§4.4/§4.4a/§4.7/§4.9/§4.10/§7.2 read against the entry | every claim backed; entry agrees with the spec, not only F.7's bullets |
+| `refreshtoken_legacy` grep (`LIVE-CHECKS.md`, `docs/spec/`) | absent (legacy `src/` hit is pre-rework code, R-lane scope) |
+| `refreshtoken` in `docs/spec/vectors/auth-commands.json` | 0 occurrences; `aes-256-cbc-unaligned-nul-same-as-stripped` in `crypto.json` | 1 (exists) |
+| `grep 'WP-F.7' LIVE-CHECKS.md` | empty; bare `S-nn` only at :255/:1949/:2016 (the three kept, judged provenance) |
+| `S-11`/`S-14`/`S-15` resolvable | `REVIEW-2026-11-02-lib-spec.md:21,24,25` |
+| `aa7717f` all-whitespace-stripped `cmp` | identical (pure line-break move) |
+| Result-block machine diff vs `a85e084` (strict, heading-scoped) | **69 / 69, 0 differ** |
+| entry-id list vs `a85e084` | identical, **74** headings |
+| `grep -n 'None yet' LIVE-CHECKS.md` | empty |
+| file end | LC-F.10-3's anchor sentence ("…is-off rules ride on that anchor.") |
+| awk legacy grep / `git grep -nE '\.py:[0-9]+\|legacy/\|_api/\|[Ff]ork'` / RUN-R.2a grep / dropped-identifier sweep | all **0 hits** |
+| `uv run python scripts/provenance/citations.py LIVE-CHECKS.md` | 0 hits |
+| `grep -c 'docs/spec/' LIVE-CHECKS.md` | 84 (main: 34) — matches report |
+| `git merge-tree --write-tree main HEAD` | exit 0, clean, tree `9d6862d` |
+| merge order simulations (both directions vs `wp/F.8`) | exit 0, no conflicts, both orders |
+| `uv run pytest` (branch tip) | **1810 passed**, coverage gate held |
+| `uv run prek run --all-files` | **17 hooks, every one Passed** (uv.lock rewritten by the run, restored with `git checkout --`, never staged) |
+| trailer grep `20fe4c5..HEAD` (`co-authored-by\|assisted-by\|signed-off-by\|generated with\|…`) | 0 hits; 39 commits since `20fe4c5` |
+| `git status --short` after restores | clean; `git diff --name-only main..HEAD` = `LIVE-CHECKS.md` + `docs/rework/reports/WP-F.11.md` |
+
+## Verdict
+
+**MERGE-CANDIDATE.** Findings 1–6 closed; the LC-A.10-4 residual accepted with a
+merge-note action for the A.10/B.11 lane; the auth-lane ack for the Fail-bullet
+realignment rides the merge note as the first pass directed. Merge `wp/F.11` into
+`main` with `--no-ff`; then `wp/F.8` (either order is clean, F.11 first
+recommended).
+
+MERGE-CANDIDATE
