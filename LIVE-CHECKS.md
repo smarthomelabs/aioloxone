@@ -1854,8 +1854,4 @@ move the entry here.
   arrived as position 75 and read back as 50 % — the linear rescale over
   `[min, max]` holds in both directions; a 1–2 % request does not round
   to off. Confirmed; the spec's zero-is-never-rescaled and at-or-below-min
-  is-off rules ride on that anchor.None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
-list above (it covered other areas and items 1–4 could not be tested on that
-installation). When a result comes in, replace **Result:** with the dated
-outcome block (skill `live-check`, `reference/entry-template.md`) and move
-the entry here.
+  is-off rules ride on that anchor.
