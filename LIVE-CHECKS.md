@@ -2302,6 +2302,91 @@ after a password change, duplicate-entry abort) and will live in
   repositories ended up with two ids for this one question.
 - **Result:** open
 
+### LC-F.12-2. Does any project report Jalousie `animation` 6, and behind what drive? — volunteer project wanted, read-only (structure file only)
+
+- **Helper:** the Jalousie table behind `cover_kind(animation)` — the
+  single place a Jalousie animation becomes a device class
+  (`docs/spec/controls/shading.md` §The animation values the document does
+  not name).
+- **Tests that depend on it:** `docs/spec/vectors/controls-shading-security-intercom.json`
+  `ctl-sh-016` (the documented six plus the unknowns), `ctl-sh-017` (6) and
+  `ctl-sh-018` (3).
+- **The doubt:** [I] over [X] — both *Structure File* exports enumerate six
+  Jalousie animations, `0 = Blinds` … `5 = Curtain Right` with
+  `3 = Not supported`, and stop [D v17 §Jalousie 3694-3701, D v16
+  §Jalousie 3649-3656]; neither export carries a `6` and neither carries
+  the word "awning" anywhere [D absence]. One other client nevertheless
+  maps 6 to an awning and 3 to a shutter [X], and that mapping reached our
+  merged table. Whether any firmware writes `6` into `details.animation`,
+  and what physical drive sits behind it when it does, has never been
+  observed here — and the integration review (E-70) could not produce a
+  page reference for its "6 = awning" either.
+- **Observe first (read-only):** nothing on the wire. From a volunteer
+  project's *redacted* `LoxAPP3.json` (no names, no uuids, no serial, no
+  project/room/user text — the redaction rule of
+  `docs/spec/structure.md` SR-7.6 applies before anything is pasted here),
+  list the **distinct** `details.animation` values of every block that
+  carries the key at all — §Jalousie and §Gate document it, §Window does
+  not [D §Jalousie 3694, §Gate 2834] — with a count per value.
+- **Test:** none — this is a configuration-shape question, and sending an
+  invented `animation` value would mean editing a project, which this check
+  must not do.
+- **Pass:** a capture, or a document page cited by version and section,
+  shows a `6` on a block whose drive the owner can name → add that row to
+  `cover_kind`'s Jalousie table with the capture id, choose the
+  `CoverKind`, move `ctl-sh-017` from `current` to a documented expectation
+  and settle this entry.
+- **Fail:** the surveyed projects carry no `6` (and 3 only where the
+  document calls it "Not supported") → settle negative here, keep "no
+  class, never a guess", and the `CoverKind.AWNING` member stays without a
+  producer until the owner removes it.
+- **Why it matters:** a device class is what the user is offered — offer
+  "blind" with a slat control for a drive that has no slats and the entity
+  invites a command the hardware ignores, while the document itself
+  restricts slats to `animation 0` [D v17 §Jalousie 3717-3719]. One table
+  in the library, one question, one id.
+- **Result:** open
+
+### LC-F.12-3. Does a firmware 17 LightControllerV2 stream mood ids as `ID…` tokens or as bare numbers? — volunteer wanted, read-only
+
+- **Helper:** `lcv2_mood_id` (`docs/spec/controls/lighting.md` §Mood ids
+  are text tokens) — the one normaliser, which accepts both shapes, so no
+  rule in that file waits on this answer.
+- **Tests that depend on it:** `docs/spec/vectors/controls-lighting-inputs.json`
+  `ctl-lt-032…038`. They pass whichever shape the device uses; what this
+  entry settles is which shape the *capture* evidence shows, so the vectors
+  stop being the only proof that the token form exists.
+- **The doubt:** [I] — the document spells mood ids as tokens (`id` … "e.g.
+  **ID1, ID2,..**"; `favoriteMoods [ID1,ID12,ID4,ID5]`) [D v17 §LCV2
+  4104-4106, 4125-4129], yet the same section writes "The moodID **0** is
+  always 'off'" [D §LCV2 4161] and "moodIds **< 8** are linked to the
+  appropriate T5 Input" [D §LCV2 4198-4201], and
+  `setmoodid/{currentID}/{newID}` renumbers them [D §LCV2 4208-4210]. No
+  capture in `tests/fixtures/recorded/` carries a `moodList`, so what a
+  17.x controller streams in `activeMoods` — quoted `ID…` tokens, bare
+  numbers, or a mix — is unobserved here.
+- **Observe first (read-only):** one ordinary authenticated session with
+  the read-only watch on a `LightControllerV2`; for one controller record
+  only (a) whether the `activeMoods` and `moodList` ids arrive quoted as
+  `ID…`-style tokens or as bare numbers, (b) the number of moods, and (c)
+  whether the two order lists use the same spelling. Mood names, uuids and
+  room names are project text — do not record them.
+- **Pass:** tokens in the field → keep the rule, add a redacted capture so
+  `ctl-lt-032`/`ctl-lt-036` carry device evidence, and note the capture id
+  here. Bare numbers → keep the rule unchanged (it accepts both) and record
+  that the document's token spelling is config-app vocabulary.
+- **Fail:** a **mixed** list (tokens and numbers in one `activeMoods`) or a
+  third shape (an object per id) → reopen the drop-the-whole-read rule of
+  §Mood ids are text tokens in a spec commit; a per-element skip would
+  silently drop a mood the user can see.
+- **Why it matters:** if the ids are tokens, the merged int-only decode
+  reads *no* mood of the project — every mood disappears from
+  `parse_mood_list`, the plain turn-on falls to `plus`, and an unreadable
+  id in `activeMoods` currently answers "on" (the integration review's
+  E-42). The rule here is cheap; the user-visible defect it prevents is
+  not.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above
