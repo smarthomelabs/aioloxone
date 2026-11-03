@@ -564,13 +564,26 @@ is **not** the `getkey2`/`getvisusalt` challenge salt [D v16 p. 26 step
 
 5.2 Rotation uses the in-plaintext re-salt command
 `nextSalt/{prevSalt}/{nextSalt}/{cmd}` [D v16 p. 9, "Update the {salt}"].
-Rotation is a **pure decision** on connection state — "rotate now?" —
-never a side effect [P]. The client must rotate at least once per hour
-[the salt-change rule of Loxone's own client, `modules/WebSocket.js`
-[X]] and may additionally rotate after a bounded command count [P —
-client policy; earlier clients used 100, keep the constant tunable]; it
-never rotates on a closed socket, and a reconnect starts a fresh salt
-counter with the fresh key exchange [P].
+Rotation is a **pure decision** on connection state — `rotate_now(salt_age,
+commands_since_salt, socket_open) → bool` — never a side effect [P]. The
+named constants and the order of the checks are:
+
+1. `socket_open` is false → **never rotate**; the salt and its counters
+   stay exactly as they are (deciding before the socket check would burn
+   a rotation the server never saw — transport §5.5) [P];
+2. `salt_age >= SALT_MAX_AGE` (1 h) → rotate. The hour is the
+   salt-change rule of Loxone's own client, `modules/WebSocket.js`
+   `_getEncryptedCommand` [X];
+3. `commands_since_salt >= SALT_MAX_COMMANDS` (100, tunable) → rotate
+   [P — client policy, the count is an additional bound, not the
+   primary one];
+4. otherwise → do not rotate.
+
+A rotation is consumed only when the command that carries it is
+actually built, and a reconnect starts a fresh salt and fresh counters
+with the fresh key exchange [P]. `vectors/auth-machine.json`
+(`am-rotation-*`) pins the four cases: under the hour, at the hour, at
+the count limit, and a closed socket.
 
 5.3 The salt, like every auth artefact, never appears in a log line, an
 exception message or a repr [P — redaction rules are the shared
@@ -584,12 +597,16 @@ redaction module's, referenced here].
 jdev/sys/getvisusalt/{user}          (plain; answers {key, salt, hashAlg})
 visuHash = UPPER( hashAlg("{visuPassword}:{salt}") )
 secHash  = hex( HMAC-{hashAlg}(key = bytes.fromhex(key), msg = visuHash) )
-jdev/sps/ios/{secHash}/{uuid}/{action}     (encrypted command)
+jdev/sps/ios/{secHash}/{uuid}/{action}     (encrypted command, §7.6)
 ```
 
 [D v16 p. 14 — the document's own five steps]. Note the chain has **two
 HMAC inputs of different shape than the login chain**: the HMAC message
-here is the bare `visuHash`, not `user:hash` [D p. 14].
+here is the bare `visuHash`, not `user:hash` [D p. 14]. The `ios`
+command rides **`enc`**, not `fenc` (§7.6): the secret is the hash in the
+request, and the reply value is the control's state, not a credential
+[D p. 14 + X + P]. `jdev/sys/getvisusalt` is one of the four plain
+commands (§1.1) [D p. 14 + X].
 
 6.2 `Code 200` means the password was right and the command executed;
 **`Code 500` means the visualisation password was wrong** — the machine
@@ -599,7 +616,10 @@ actuator state — read back [O].
 
 6.3 `jdev/sps/checkuservisupwd/{hash}` validates a password **without
 acting** (firmware ≥ 16.0) [D v16 p. 14 + revision history 16.0]; the
-auth machine itself never sends it — configuration flows do [P].
+auth machine itself never sends it — configuration flows do [P]. It
+embeds a hash derived from the visualisation password, so it rides
+**`enc`** like `ios` (§7.6) [P — the hash must not travel in clear; the
+reply is a code, so response encryption buys nothing].
 
 6.4 **The secured-command queue** (owned jointly with the transport:
 the queue's *rules* are protocol behaviour and are specified here) [P]:
@@ -631,10 +651,12 @@ authority and this paragraph exists so corpus authors learn the rule
 here [P].
 
 6.6 **Secured details** (`jdev/sps/io/{uuid}/securedDetails`, requested
-encrypted) return stream credentials for intercoms/audio zones; the
-result is never logged, serialised or cached beyond the session (owner
-contract decision 1) [D + P — consumed by the session layer, builder
-lives here].
+encrypted — **`fenc`**, §7.6) return stream credentials for intercoms
+and audio zones, which is exactly why the response value is encrypted
+too: with plain `enc` the credentials would leave the Miniserver in clear
+on a Gen 1 socket [D v16 p. 27 + P]; the result is never logged,
+serialised or cached beyond the session (owner contract decision 1)
+[D + P — consumed by the session layer, builder lives here].
 
 ## 7. Command encryption
 
