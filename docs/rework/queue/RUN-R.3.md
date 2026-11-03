@@ -29,7 +29,11 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
    `pyproject.toml` already names `hypothesis`, `pytest-benchmark` and `mutmut`,
    so a checkout with the branch and not the lockfile fails `uv sync --locked` —
    apply `09` with that merge, not later. Without it, step 3 is BLOCKED for
-   every lane.
+   every lane, and worse: `run_gate.sh` calls `uv run python …` for its own
+   scans, so on a tree where those two files disagree a plain `prek run
+   --all-files` re-locks `uv.lock` by itself (measured on this branch: 395 lines
+   of a protected file rewritten by one `prek` run). The lane preflight's
+   `uv lock --check` is what catches that state before a lane touches anything.
 3. **Re-run the guard case scripts and the agent-file tests** on the applied
    tree, all green:
    `bash docs/provenance/owner-patches/guard-push-cases.sh`,
@@ -73,13 +77,16 @@ had no owner, which is how two parallel wave-2 lanes ended up sharing
 
 ### Wave 0 lane `fixtures`
 
-`docs/provenance/AUDIT.md` leaves three derived test assets unowned and one
-misplaced: `tests/controls/fixtures.py` (Exposed, imported by eight test files
-across two parallel wave-2 lanes), `tests/controls/test_structure_mapping.py`
-(Exposed), the Ported structure fixture `tests/fixtures/structure/fork-synthetic.json`
-(its file name is itself a citation-lint hit) and `tests/testing/harness.py`
-(Exposed, which the `testing` lane "moved" instead of rebuilding). Wave 0 gives
-all four an owner and a rebuild.
+Four derived test assets sat outside every lane (finding L-4): three with no
+owner at all — `tests/controls/fixtures.py` (Exposed, imported by eight test
+files across two parallel wave-2 lanes),
+`tests/controls/test_structure_mapping.py` (Exposed) and the Ported structure
+fixture `tests/fixtures/structure/fork-synthetic.json`, whose file name is itself
+a citation-lint hit — and one the `testing` lane described as "moved" rather than
+rebuilt (`tests/testing/harness.py`, Exposed: reading it would carry the
+derivation into the rebuild). Wave 0 owns the first three and rebuilds them from
+the spec; the `testing` row now says the harness is **rebuilt** in
+`aioloxone.testing`.
 
 - Author `tests/fixtures/structure/synthetic-house.json` from the spec: the
   section shapes of `docs/spec/structure.md` §3, the uuid/rooms rules of §4, the
@@ -310,8 +317,8 @@ uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --pr
 uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
 ```
 
-The two gate lines are the lane's, fixed by WP-F.1 (`run_gate.sh --help` prints
-the same three lines): the blocking run scans **only your files** against the
+This is the lane's gate command, fixed by WP-F.1 — `run_gate.sh --help` prints
+the same three lines: the blocking run scans **only your files** against the
 reference **and** against the tree before R.3, and `interface_check.py` fails on
 a removed public name, a changed signature, a changed dataclass field, base or
 enum member, or a dropped `__all__` entry (additions are notes). `7de6aed` is the
@@ -345,9 +352,9 @@ provenance gate: blocking mode, exit 0
   mode ends with `blocking mode, exit 1`, and the report says which file.
 - `skipped, flagged -` — the scan did not judge anything. Two honest causes: the
   target list holds no Python file or directory (similarity and prerewrite skip a
-  prose/JSON-only list while citations still scan it — wave 0 sees this), or no
-  reference corpus resolves here. A skip is never a pass: if you did not expect
-  it, stop and report it.
+  prose/JSON-only list while citations still scan it — a sentence-only CG-5 list
+  looks like this), or no reference corpus resolves here. A skip is never a pass:
+  if you did not expect it, stop and report it.
 - `ran, error (exit 2, see above)` — the scan broke (an unreadable target, an
   unusable corpus): fixable and fatal in blocking mode.
 - Blocking mode also refuses to start when a configured reference is missing, and
