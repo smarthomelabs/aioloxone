@@ -20,7 +20,7 @@ Registered type name: `LightControllerV2` [D].
 | favourite / additional moods | `favoriteMoods`, `additionalMoods` | JSON id arrays → tuples | [D §LCV2 4122-4127] |
 | circuit names | `circuitNames` | key-value JSON (11.3.1.26+) | [D §LCV2 4128-4132] |
 | daylight config | `daylightConfig` | JSON object `from`/`until` minutes since midnight, `mode` 0 sunrise-sunset / 1 custom, `type` per-circuit 4 direct / 5 indirect (13.0+) | [D §LCV2 4133-4145] |
-| presence | `presence` | integer bitmask: bit0 allowed by DisP input, bit1 allowed by App setting, bit2 presence used on the control. Presence is allowed **iff both bit0 and bit1 are set** | [D §LCV2 4146-4152] |
+| presence | `presence` | integer bitmask: bit0 allowed by DisP input, bit1 allowed by App setting, bit2 presence used on the control. Presence is allowed **iff both bit0 and bit1 are set** (`ctl-lt-030`) | [D §LCV2 4146-4152] |
 | master brightness / colour | `details.masterValue`, `details.masterColor` | uuids of sub-controls. The document says `masterValue` "will always be present"; field reality disagrees — the key was missing on 13 of 20 surveyed controllers [O LC-A.9-1]. Treat both as optional: missing → `None`, never a key error. `masterColor` legitimately appears only when a ColorPickerV2 sub-control exists [D §LCV2 4080-4086] | [D + O] |
 
 Sub-controls: one per light circuit plus optional master brightness
@@ -31,24 +31,37 @@ Dimmer, `color` for ColorPickerV2, `active` for Switch) [D + S]; a Switch
 circuit reads as brightness 0 % or 100 %, and Dimmer / ColorPickerV2
 circuits pass their value through [S].
 
-### On-state and plain turn-on
+### On-state — the decision order
 
 * Mood id **0 is "off"** [D §LCV2 Commands 4155: "The moodID 0 is always
-  'off'"]. The controller is *on* when `activeMoods` contains any id
-  outside the off set; the on-state of a control whose circuits are known
-  may also be taken from the circuits (any level > 0), falling back to the
-  master level, and is unknown (no information) before the first value
-  [I — off-id set and fallback order: LC-A.9-1].
-* The id **778** belongs to the off set next to 0, and **777** is the
-  "all on" mood: both ids appear in real project mood lists but in no
-  document [I — LC-A.9-1; helper `mood ids → off/all-on` is one table].
+  'off'"]. The id **778** belongs to the off set next to 0, and **777**
+  is the "all on" mood: both ids appear in real project mood lists but
+  in no document [I — LC-A.9-1; helper `mood ids → off/all-on` is one
+  table].
+* The on-state is decided in exactly this order (vectors `ctl-lt-004…
+  007`, `ctl-lt-021`), first deciding step wins:
+
+  1. **Mood axis** — `activeMoods` supplies a mood id *outside* the off
+     set → **on**; a supplied non-empty array holding only off-set ids
+     (0, 778) → **off** [D §LCV2 Commands 4155 + I off-set LC-A.9-1].
+     The **empty array `[]` is *no mood information*, not "all moods
+     off"**: the controller reports `[]` after the last mood has
+     ended, and circuits can be driven without any mood being active,
+     so `[]` decides nothing and the order falls through — the same
+     fact as a missing state [S; pinned by `ctl-lt-006`/`ctl-lt-007`].
+  2. **Circuit levels** — any known circuit level > 0 → **on**; at
+     least one known level and all known levels 0 → **off** (an
+     explicit 0.0 is a value that decides, §Value reading rule 1).
+  3. **Master level** — same rule as the circuits.
+  4. Nothing reported → **unknown** (no information).
+
 * A plain turn-on (no brightness, no colour requested): the document lists
   no `on` command for this type — moods are its only on/off vocabulary
   [D absence, §LCV2 Commands]. Intended order: play mood **777** when the
   mood list holds it, else the first non-off mood of the list, else
   `plus` ("Changes to the next mood") [I order — LC-A.9-1; the `plus`
-  fallback itself is [D]]. A mood id of 99 is documented nowhere and must
-  not be sent.
+  fallback itself is [D]; vectors `ctl-lt-022…024`]. A mood id of 99 is
+  documented nowhere and must not be sent.
 
 ### Commands
 
@@ -64,6 +77,13 @@ The type's remaining documented mood-editing commands
 (`addMood`, `removeMood`, `move*`, `delete`, `setmood*`,
 `setcircuitnames`, `setdaylightconfig`) are out of modelled scope
 (WP-R §5.6): the library models moods, on/off, learn and presence only.
+
+**Range classes (README §Arguments out of range):** `changeTo/{moodId}`
+is an **enumeration** — an id outside the block's mood list is refused
+with `argument_out_of_range`, never sent (`ctl-lt-025`). All colour and
+brightness builders are **continuous scales** and clamp: percent and
+brightness to 0–100, kelvin into the picker's `TWMin`/`TWMax`
+(§Turn-on planning).
 
 ## Dimmer
 
@@ -84,11 +104,39 @@ Commands:
   level or a default) [D §Dimmer 2456-2459 + S].
 
 The server clamps out-of-range positions ("over max → max, under min →
-min") [D §Dimmer 2460-2464]; the library still clamps to its own
-min/max view before building the command and never rounds a non-zero
-request down to 0 [O live run 2026-09-10: consumer-scale 128 mapped to
-Loxone 75 on a min-50/max-100 circuit; brightness steps 1–2 must not
-become off].
+min") [D §Dimmer 2460-2464]; the library clamps first (percent is a
+continuous scale, README §Arguments out of range) and never rounds a
+non-zero request down to 0 [O LC-F.10-3, the 2026-09-10 run restated].
+
+### Percent ↔ position rescale
+
+Consumers drive a Dimmer circuit in **percent (0–100)** while the block
+reports and accepts `position` on its own `min`/`max` scale [D §Dimmer
+2440-2464 — `position`, `min`, `max`, `step` states]. Two named
+functions do the rescale, in exact arithmetic: **no rounding in either
+direction** — the shared shortest-form number rule (README §Numbers) is
+the only formatting step and rounding is the consumer's display concern
+[S]; both directions are pinned by `ctl-lt-009…012`, whose live anchor is
+**LC-F.10-3** (consumer full-scale mapped to the mid position of a
+min-50/max-100 circuit; brightness steps 1–2 must not become off).
+
+* `percent_to_position(percent, min, max)`:
+  * `percent == 0` → `0.0` — **zero is off and is never rescaled**, so a
+    0 % request can never land inside the min dead-band (owner decision
+    N7) [S + O LC-F.10-3];
+  * otherwise `min + percent × (max − min) ÷ 100`, percent clamped to
+    0–100 first;
+  * `min` or `max` missing → the percent passes through unrescaled [S].
+* `position_to_percent(position, min, max)`:
+  * `position ≤ min` → `0.0` — at or below the block's minimum the
+    circuit reads as *off*: `min` is the smallest position the hardware
+    reports while on (`ctl-lt-026`) [O LC-F.10-3 + S];
+  * otherwise `(position − min) × 100 ÷ (max − min)`, clamped to 0–100;
+  * `min` or `max` missing → the position passes through unrescaled [S].
+
+The `position` scale itself is the block's own units — the same domain
+as `min`/`max`, documented as the current position value, not a 0–1
+fraction [D §Dimmer 2450-2451 + O LC-F.10-3].
 
 `EIBDimmer` behaves exactly like `Dimmer` — same states, same commands
 [O field-observed]; the name is absent from both structure-file documents
@@ -104,9 +152,9 @@ sub-control [D §ColorPickerV2 2181-2183].
 |---|---|---|---|
 | colour | `color` | text: `hsv(h,s,v)` → (hue, saturation, value) 0-100 each, or `temp(brightness,kelvin)`; any other text or junk → no information. Spaces around commas are tolerated on read | [D §ColorPickerV2 2203-2206] |
 | sequence | `sequence` | JSON object `colors` (list of colour strings), `interval` (60-3600 s), `type` (0 rgb / 2 daylight, 13.0+), `mode` (4 direct / 5 indirect, daylight only) | [D §ColorPickerV2 2207-2224] |
-| sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` | [D §ColorPickerV2 2225-2229] |
+| sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` (`ctl-lt-031`) | [D §ColorPickerV2 2225-2229] |
 | picker type | `details.pickerType` | `Rgb` / `Lumitech` (colour + temperature) or `TunableWhite` (temperature only) | [D §ColorPickerV2 2194-2199, 2282-2287] |
-| kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults; which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
+| kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults (`ctl-lt-029`); which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
 
 There is **no** `activeScene` state on ColorPickerV2 in v16 or v17 (the
 `activeScene` listings there belong to Lightscene/LightsceneRGB) [D
@@ -117,9 +165,9 @@ Commands:
 
 | Action segment | Arguments | Source |
 |---|---|---|
-| `hsv({h}, {s}, {v})` | each 0-100 | [D §ColorPickerV2 2257-2258 documents `hsv({hue},{saturation},{value})`; the `, ` separator on the wire is the form field traffic uses — LC-R.2c-2 settles it] |
-| `temp({brightness}, {kelvin})` | brightness 0-100, kelvin clamped to the picker range above | [D §ColorPickerV2 2259-2260 + same note] |
-| `setBrightness/{v}` | 0-100; `setBrightness/0` is the off command | [D §ColorPickerV2 2253-2255 + O field traffic] |
+| `hsv({h},{s},{v})` | each 0-100 | [D §ColorPickerV2 2261-2262 documents `hsv({hue},{saturation},{value})`; the builder emits that documented, unspaced form — older field traffic with `", "` is unverified as *required*, and the separator constant is the one-line flip under **LC-R.2c-2**. Reads tolerate spaces around commas either way] |
+| `temp({brightness},{kelvin})` | brightness 0-100, kelvin clamped to the picker range above | [D §ColorPickerV2 2263-2264 + the document's own unspaced state example `temp(100,4483)` 2203; same separator note] |
+| `setBrightness/{v}` | 0-100 | [D §ColorPickerV2 2259-2260 documents only "updates the sequencers brightness" — treating `setBrightness/0` as this type's off command is field behaviour, **not** [D] [I — **LC-A.9-2**; the builder emits the segment either way] |
 
 There is **no** `on` command for this type [D absence]; an unknown command
 would still answer `Code 200` [O], so turning on never sends `on` —
@@ -137,12 +185,17 @@ never emits nothing [I order — LC-A.9-2].
 Brightness for the command: the explicitly requested percent first —
 **an explicit 0 % is kept and sent as 0** (owner decision N7; truthiness
 must not skip it) — else the last known brightness, else 100 % when
-nothing was ever reported [I default — LC-A.9-2].
+nothing was ever reported [I default — LC-A.9-2]. This brightness is
+what the command's `v` component carries: **the requested colour's own
+`v` is replaced by it**, never consulted as a fallback — the brightness
+axis owns `v` in exactly one place (`ctl-lt-013` pins the 100 %
+substitution, `ctl-lt-014` the explicit 0 %) [I — LC-A.9-2].
 
 Temperature for a `temp(...)` turn-on: the requested kelvin, else the
-current temperature, else the constant **4000 K**, each clamped into the
-picker's own `TWMin`/`TWMax` range — a 2200-3000 K hardware block must
-never receive 4000 [I constant and clamp — LC-A.9-2; clamp itself [D]].
+current temperature, else the constant **4000 K** (`ctl-lt-028`), each clamped
+into the picker's own `TWMin`/`TWMax` range — a 2200-3000 K hardware
+block must never receive 4000 (`ctl-lt-027`) [I constant and clamp —
+LC-A.9-2; clamp itself [D]].
 
 `setFav`, `setFavSequence`, `setSequence`, `daylight`, `daylighttype`
 exist [D §ColorPickerV2 2231-2265] but are out of modelled scope (WP-R §5.6).
@@ -191,8 +244,9 @@ modelled scope, WP-R §5.6) [D §Central Objects 1748-1782].
   (Dimmer `{pos}` builder, ColorPickerV2 planners, `setBrightness`).
 * **§5.1 truthiness sweep — lighting:** `position` 0.0 (Dimmer — a real
   "off", never "last position"); mood ids 0 and 778 (falsy/near-zero ids
-  that *are* meaningful); `activeMoods` `[]` vs missing (empty = all
-  moods off, not unknown); `sequenceColorIdx` -1 and 0 (-1 is a sentinel,
+  that *are* meaningful); `activeMoods` `[]` vs missing (both are *no
+  mood information*: the order falls through to circuits, master,
+  unknown; neither asserts "all moods off"); `sequenceColorIdx` -1 and 0 (-1 is a sentinel,
   0 is a valid index); brightness 0 on `hsv`/`temp` states; Switch-circuit
   `active` 0; `masterValue` present-but-null treated as absent [O
   LC-A.9-1]; `moodId` arriving as the string `"7"` decodes as 7 (README

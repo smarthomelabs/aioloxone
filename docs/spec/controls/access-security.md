@@ -23,22 +23,22 @@ nothing [O], so every command spec names the state to read back.
 Arm direction — the argument of `on/{n}` and `delayedon/{n}` is the
 **movement** flag, `0` = (delayed) arm *without* movement, `1` = *with*
 movement [D §Alarm 1097-1112], which settles the mode mapping on the
-maintainer's alarm [O verified 2026-09-13, read back from `armed` +
+maintainer's alarm [O **LC-F.10-1** settled, read back from `armed` +
 `disabledMove`; a larger suite had previously encoded the opposite
 guess]:
 
 | Desired mode | Command | Source |
 |---|---|---|
-| armed home | `delayedon/0` | [O 2026-09-13 + D argument table] |
-| armed away | `delayedon/1` | [O 2026-09-13 + D] |
+| armed home | `delayedon/0` | [O LC-F.10-1 + D argument table] |
+| armed away | `delayedon/1` | [O LC-F.10-1 + D] |
 | disarm | `off` | [D §Alarm 1119-1120] |
 | acknowledge | `quit` | [D §Alarm 1121-1122] |
 
 Mode is **read, never assumed**: `disarmed` when `armed` is off;
 `armed_home` when armed and movement is disabled; `armed_away` when armed
-and movement is enabled [O 2026-09-13]. `delayedon` runs the exit-delay
+and movement is enabled [O LC-F.10-1]. `delayedon` runs the exit-delay
 countdown before `armed` flips; `on` arms immediately; `off` disarms from
-either [O 2026-09-13].
+either [O LC-F.10-1].
 
 Movement enable — the document reads `dismv/{n}`: **`0` = disable
 movement, `1` = enable movement** [D §Alarm 1124-1128]. One named helper
@@ -55,9 +55,14 @@ presence input is wired); `alert` is unused [D §Alarm 1049-1054].
 
 **Secured alarms.** `isSecured` on the control marks that the
 visualisation password is required [D §Controls mandatory fields
-505-508]; `requires_code` reads that flag [D]. The secured command path
-(authenticated per command) belongs to the transport layer; night/
-vacation alarm modes are consumer concepts, not protocol [S].
+497-498]; `requires_code` reads that flag [D]. Every command to such a
+control goes **only** through the secured path — route and rules in
+`auth.md` §6, shared rule in [README](README.md) §Secured controls: the
+builder output is identical, the route carries the password hash
+(`jdev/sps/ios/{secHash}/{uuid}/{action}`, `jdev/sps/io/...` would be
+the unsecured route and is refused for a secured control) [D v16 p. 14
++ P]. Vectors `ctl-se-008` (unsecured) and `ctl-se-013` (secured).
+Night/vacation alarm modes are consumer concepts, not protocol [S].
 
 ## SmokeAlarm
 
@@ -125,17 +130,23 @@ output, type, user?, description?, extMedium?, extAuthority?}`;
 nfc, via app, allowed external), 7-9 and 11-13 are denials (denied code,
 denied nfc, denied app, denied external, keycode disabled, nfc disabled),
 `output` −1 marks denied access; **an unknown type code counts as denied**
-(never assume permission) [D §NFC 3950-3975 + S]. An entry without a
+(never assume permission) [D §NFC history entry structure 3905-3931 + S]. **A missing `output`
+decodes to `null`, never to `0`** — the document reserves `output` 0 for
+"first factor of two factor authentication", so defaulting an absent
+field to 0 would fabricate a real 2FA factor that the entry never
+carried [D §NFC 3907 + README §Value reading rule 1; `ctl-se-010`]
+[S]. An entry without a
 `user` is not automatically a denial — the type code alone decides
 [S; user-less allowed forms (2, 5, ambiguous codes) are documented
-[D §NFC 3954-3959]]. A user-less entry produced under the older reading
+[D §NFC 3932-3933]]. A user-less entry produced under the older reading
 "no user ⇒ denial" mislabels ambiguous-code hits; this spec corrects it
 [S].
 
 **Credentials.** `lastcode`, `lasttag`, `events` (observed states, not
 documented ones) and the raw tag id `lastid` are credential material:
 their values never leave the library, and the parsed access record keeps
-**no** text fields at all — `description` may echo a typed code (PS-27)
+**no** text fields at all — a `description` may echo a typed code, so the
+parsed record carries none as a defensive policy
 [F#21 settled half, O; `lastid` [X]] — and its repr is safe to log [S].
 The credential-state rule set is one list shared with the structure
 layer; a test pins that the two lists cannot drift [S, §5.3].

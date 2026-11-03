@@ -91,11 +91,18 @@ at all* [D 1650-1652].
 | `command_next()` | `next` | | [D 1660-1661] |
 | `command_volume(v)` | `volume/{v}` | only when the volume-mode rule above permits it | [D 1652] |
 | `command_volume_step(up)` | `volUp` / `volDown` | the fallback every zone accepts | [D 1650-1651] |
-| `command_tts(text, volume=None)` | `tts/{text}[/{volume}]` | the text is a URL path segment: percent-encode every character outside the RFC 3986 unreserved set (UTF-8, space → `%20`) so a `/` inside the text cannot split the path — [I], **LC-A.12-4**, the encoding helper is the flip point | [D 1653-1656 + I] |
+| `command_tts(text, volume=None)` | `tts/{text}[/{volume}]` | the text is a URL path segment: percent-encode every character outside the RFC 3986 unreserved set (UTF-8, space → `%20`) so a `/` inside the text cannot split the path. The builder's output is the **final** escaped segment (README §Command construction); this escaper differs deliberately from the TextInput one, each with its own reading and live check ([inputs.md] §TextInput, **LC-A.9-5** vs here, **LC-A.12-4**) — [I], **LC-A.12-4**, the encoding helper is the flip point | [D 1653-1656 + I] |
 | `command_favourite(id)` | `playZoneFav/{id}` | zone favourite, the list itself is project data not a state | [D 1657] |
 | `command_bluetooth(enabled)` | `bluetooth/1` / `bluetooth/0` | V15.0+; errors when the parameter is set by logic — check `bluetooth` first | [D 1665-1669] |
 | `command_reset_bluetooth_pairings()` | `resetbluetoothpairings` | V15.0+; wipes pairings — UI confirmation is the consumer's job [S] | [D 1670-1672] |
 | `command_presence(enabled)` | `presence/on` / `presence/off` | enable/disable the presence feature on this zone | [D 1673-1674] |
+
+**Range classes (README §Arguments out of range):** `volume/{v}` takes a
+**continuous scale** — clamp to the block's 0–100 domain before
+formatting; the volume-step, favourite, bluetooth and presence words
+carry no open numeric argument (`playZoneFav/{id}` passes the id
+textually — the favourite list is project data with no state to
+validate against [D 1657 + S]).
 
 ## Presence permission [D 1595-1601, since V15.3]
 

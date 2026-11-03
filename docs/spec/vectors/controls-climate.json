@@ -1,175 +1,481 @@
 {
   "vectors_version": 1,
   "layer": "controls",
-  "note": "Climate and ventilation (WP-R R.2c). Expected values follow docs/spec/controls/README.md and docs/spec/controls/climate.md; wire strings byte-exact; shortest-form decimal arguments (README §Numbers, LC-R.2c-2). IRCv2 packed custom temperatures use the documented UINT32 layout: low byte flags (0x10 custom, 0x20 heating, 0x40 cooling), next 16 bits temperature x10 as signed int16.",
+  "note": "Climate and ventilation (WP-R R.2c). Expected values follow docs/spec/controls/README.md and docs/spec/controls/climate.md; wire strings byte-exact; shortest-form decimal arguments (README §Numbers, LC-R.2c-2). IRCv2 packed custom temperatures use the documented UINT32 layout: low byte flags (0x10 custom, 0x20 heating, 0x40 cooling), next 16 bits temperature x10 as signed int16. WP-F.10: activeMode decodes on the 0x10 flag, not a size threshold; expectations recomputed with stdlib python3 (commands in docs/rework/reports/WP-F.10.md).",
   "cases": [
     {
       "id": "ctl-cl-001",
       "source": "[D §IRC Daytimer v2 2386-2415] the document's own worked example: 22.5 °C heating only packs to 57648",
-      "given": {"op": "packed_custom_temperature", "temperature": 22.5, "heating": true, "cooling": false},
-      "expect": {"value": 57648}
+      "given": {
+        "op": "packed_custom_temperature",
+        "temperature": 22.5,
+        "heating": true,
+        "cooling": false
+      },
+      "expect": {
+        "value": 57648
+      }
     },
     {
       "id": "ctl-cl-002",
       "source": "[D §IRC Daytimer v2 2410-2414] heating and cooling allowed: flag byte 0x70",
-      "given": {"op": "packed_custom_temperature", "temperature": 22.5, "heating": true, "cooling": true},
-      "expect": {"value": 57712}
+      "given": {
+        "op": "packed_custom_temperature",
+        "temperature": 22.5,
+        "heating": true,
+        "cooling": true
+      },
+      "expect": {
+        "value": 57712
+      }
     },
     {
       "id": "ctl-cl-003",
       "source": "[D §IRC Daytimer v2 2404-2415] negative temperature (a Fahrenheit project) round-trips through the int16 cast: -50 → 65486 in the 16-bit field",
-      "given": {"op": "packed_custom_temperature", "temperature": -5.0, "heating": false, "cooling": true},
-      "expect": {"value": 16764496}
+      "given": {
+        "op": "packed_custom_temperature",
+        "temperature": -5.0,
+        "heating": false,
+        "cooling": true
+      },
+      "expect": {
+        "value": 16764496
+      }
     },
     {
       "id": "ctl-cl-004",
       "source": "[D §IRC Daytimer v2] 0 °C with both permissions is just the flag byte — 0 is a value, not absence",
-      "given": {"op": "packed_custom_temperature", "temperature": 0.0, "heating": true, "cooling": true},
-      "expect": {"value": 112}
+      "given": {
+        "op": "packed_custom_temperature",
+        "temperature": 0.0,
+        "heating": true,
+        "cooling": true
+      },
+      "expect": {
+        "value": 112
+      }
     },
     {
       "id": "ctl-cl-005",
       "source": "[D §IRC Daytimer v2 2396-2399] the custom flag alone (no permission bits) is still a custom temperature",
-      "given": {"op": "packed_custom_temperature", "temperature": 20.0, "heating": false, "cooling": false},
-      "expect": {"value": 51216}
+      "given": {
+        "op": "packed_custom_temperature",
+        "temperature": 20.0,
+        "heating": false,
+        "cooling": false
+      },
+      "expect": {
+        "value": 51216
+      }
     },
     {
       "id": "ctl-cl-006",
       "source": "[D §IRC Daytimer v2 2393-2415] unpack of the documented example: mode byte 0x30, custom, 22.5, heating allowed, cooling denied",
-      "given": {"op": "unpack_custom_temperature", "raw": 57648},
-      "expect": {"mode": 48, "is_custom": true, "temperature": 22.5, "heating_allowed": true, "cooling_allowed": false}
+      "given": {
+        "op": "unpack_custom_temperature",
+        "raw": 57648
+      },
+      "expect": {
+        "mode": 48,
+        "is_custom": true,
+        "temperature": 22.5,
+        "heating_allowed": true,
+        "cooling_allowed": false
+      }
     },
     {
       "id": "ctl-cl-007",
       "source": "[D §IRC Daytimer v2 2393-2395] without the 0x10 flag the value is a plain temperature-mode id, not a custom target",
-      "given": {"op": "unpack_custom_temperature", "raw": 2},
-      "expect": {"mode": 2, "is_custom": false, "temperature": null}
+      "given": {
+        "op": "unpack_custom_temperature",
+        "raw": 2
+      },
+      "expect": {
+        "mode": 2,
+        "is_custom": false,
+        "temperature": null
+      }
     },
     {
       "id": "ctl-cl-008",
-      "source": "[D §IRCv2 daytimer] a value of 112 is the smallest packed custom temperature: mode none, 0 °C, both permissions",
-      "given": {"op": "active_state", "raw": 112},
-      "expect": {"mode": null, "custom": {"temperature": 0.0, "heating_allowed": true, "cooling_allowed": true}, "is_known": true}
+      "source": "[D §IRC Daytimer v2 2398] the flag test decides: 112 = 0x70 carries 0x10, so it is a custom temperature — mode byte 0x70: 0 °C with both permissions (no size threshold involved)",
+      "given": {
+        "op": "active_state",
+        "raw": 112
+      },
+      "expect": {
+        "mode": null,
+        "custom": {
+          "temperature": 0.0,
+          "heating_allowed": true,
+          "cooling_allowed": true
+        },
+        "is_known": true
+      }
     },
     {
       "id": "ctl-cl-009",
       "source": "[D §IRCv2 activeMode] a plain timer-mode id decodes to the mode, no custom",
-      "given": {"op": "active_state", "raw": 3},
-      "expect": {"mode": 3, "custom": null, "is_known": true}
+      "given": {
+        "op": "active_state",
+        "raw": 3
+      },
+      "expect": {
+        "mode": 3,
+        "custom": null,
+        "is_known": true
+      }
     },
     {
       "id": "ctl-cl-010",
       "source": "[S README rule 3] a value that is neither a documented mode nor a custom temperature is known-as-unknown, never a guessed mode",
-      "given": {"op": "active_state", "raw": 99},
-      "expect": {"mode": null, "custom": null, "is_known": false}
+      "given": {
+        "op": "active_state",
+        "raw": 99
+      },
+      "expect": {
+        "mode": null,
+        "custom": null,
+        "is_known": false
+      }
     },
     {
       "id": "ctl-cl-011",
       "source": "[D §IRCv2 3198-3207 + I LC-A.11-1] a manual target without an end time fills the until slot with -1 so the temperature cannot slide into it",
-      "given": {"op": "command_override", "mode_id": 3, "until": null, "temperature": 21.5},
-      "expect": {"action": "override/3/-1/21.5"}
+      "given": {
+        "op": "command_override",
+        "mode_id": 3,
+        "until": null,
+        "temperature": 21.5
+      },
+      "expect": {
+        "action": "override/3/-1/21.5"
+      }
     },
     {
       "id": "ctl-cl-012",
       "source": "[D §IRCv2 3198-3207] until is raw seconds since the 2009 epoch; a preset override needs no temperature slot",
-      "given": {"op": "command_override", "mode_id": 3, "until": 12345, "temperature": null},
-      "expect": {"action": "override/3/12345"}
+      "given": {
+        "op": "command_override",
+        "mode_id": 3,
+        "until": 12345,
+        "temperature": null
+      },
+      "expect": {
+        "action": "override/3/12345"
+      }
     },
     {
       "id": "ctl-cl-013",
       "source": "[S README §Numbers] decimal arguments take the shortest round-tripping form — float noise never reaches the wire",
-      "given": {"op": "format_temperature", "values": [22.0, 21.500000000000004, -5.0, 0.5]},
-      "expect": {"results": ["22", "21.5", "-5", "0.5"]}
+      "given": {
+        "op": "format_temperature",
+        "values": [
+          22.0,
+          21.500000000000004,
+          -5.0,
+          0.5
+        ]
+      },
+      "expect": {
+        "results": [
+          "22",
+          "21.5",
+          "-5",
+          "0.5"
+        ]
+      }
     },
     {
       "id": "ctl-cl-014",
       "source": "[D §IRCv2 3301-3306] the step words carry the amount explicitly; the document's default step is 0.5",
-      "given": {"op": "command_step_temperature", "delta": 0.5},
-      "expect": {"action": "increasetemperature/0.5"}
+      "given": {
+        "op": "command_step_temperature",
+        "delta": 0.5
+      },
+      "expect": {
+        "action": "increasetemperature/0.5"
+      }
     },
     {
       "id": "ctl-cl-015",
       "source": "[D §IRCv2 3301-3306]",
-      "given": {"op": "command_step_temperature", "delta": -0.5},
-      "expect": {"action": "decreasetemperature/0.5"}
+      "given": {
+        "op": "command_step_temperature",
+        "delta": -0.5
+      },
+      "expect": {
+        "action": "decreasetemperature/0.5"
+      }
     },
     {
       "id": "ctl-cl-016",
-      "source": "[S] a zero delta sends nothing — an empty command word would be a silent no-op the reply can never confirm",
-      "given": {"op": "command_step_temperature", "delta": 0},
-      "expect": {"action": ""}
+      "source": "[S README §Command construction] a zero delta builds *no command* — null, never an empty action segment, which is itself sendable",
+      "given": {
+        "op": "command_step_temperature",
+        "delta": 0
+      },
+      "expect": {
+        "action": null
+      }
     },
     {
       "id": "ctl-cl-017",
       "source": "[D §IRCv2 3210-3218] absolute comfort temperature, shortest-form decimal",
-      "given": {"type": "IRoomControllerV2", "op": "command_comfort_temperature", "temperature": 22.0},
-      "expect": {"action": "setComfortTemperature/22"}
+      "given": {
+        "type": "IRoomControllerV2",
+        "op": "command_comfort_temperature",
+        "temperature": 22.0
+      },
+      "expect": {
+        "action": "setComfortTemperature/22"
+      }
     },
     {
       "id": "ctl-cl-018",
       "source": "[D §ClimateControllerUS 2020-2025] the US controller's setMode counts 0 Off, 1 heat+cool, 2 heat, 3 cool — its own table, never shared with ClimateController.autoMode",
-      "given": {"type": "ClimateControllerUS", "op": "command_mode", "mode": 3},
-      "expect": {"action": "setMode/3"}
+      "given": {
+        "type": "ClimateControllerUS",
+        "op": "command_mode",
+        "mode": 3
+      },
+      "expect": {
+        "action": "setMode/3"
+      }
     },
     {
       "id": "ctl-cl-019",
       "source": "[S command construction] a mode id no table admits is refused before sending",
-      "given": {"type": "ClimateControllerUS", "op": "command_mode", "mode": 4},
+      "given": {
+        "type": "ClimateControllerUS",
+        "op": "command_mode",
+        "mode": 4
+      },
       "error": "argument_out_of_range"
     },
     {
       "id": "ctl-cl-020",
       "source": "[D §ClimateControllerUS 2026-2036] startmodetimer runs a mode until a 2009-epoch second and hands over to modeend; until -1 is endless",
-      "given": {"type": "ClimateControllerUS", "op": "command_mode_timer", "mode": 3, "until": -1, "mode_end": 0},
-      "expect": {"action": "startmodetimer/3/-1/0"}
+      "given": {
+        "type": "ClimateControllerUS",
+        "op": "command_mode_timer",
+        "mode": 3,
+        "until": -1,
+        "mode_end": 0
+      },
+      "expect": {
+        "action": "startmodetimer/3/-1/0"
+      }
     },
     {
       "id": "ctl-cl-021",
       "source": "[D §ClimateControllerUS 2031-2034] until 0 stops an existing timer",
-      "given": {"type": "ClimateControllerUS", "op": "command_mode_timer", "mode": 3, "until": 0, "mode_end": 0},
-      "expect": {"action": "startmodetimer/3/0/0"}
+      "given": {
+        "type": "ClimateControllerUS",
+        "op": "command_mode_timer",
+        "mode": 3,
+        "until": 0,
+        "mode_end": 0
+      },
+      "expect": {
+        "action": "startmodetimer/3/0/0"
+      }
     },
     {
       "id": "ctl-cl-022",
       "source": "[D name (IRC v1), I syntax — LC-A.11-4] v1 room controller mode word",
-      "given": {"type": "IRoomController", "op": "command_mode", "mode": 3},
-      "expect": {"action": "mode/3"}
+      "given": {
+        "type": "IRoomController",
+        "op": "command_mode",
+        "mode": 3
+      },
+      "expect": {
+        "action": "mode/3"
+      }
     },
     {
       "id": "ctl-cl-023",
       "source": "[D name, I syntax — LC-A.11-4] v1 temperature-mode timer: id then remaining seconds",
-      "given": {"type": "IRoomController", "op": "command_mode_timer", "temperature_id": 1, "seconds": 300},
-      "expect": {"action": "starttimer/1/300"}
+      "given": {
+        "type": "IRoomController",
+        "op": "command_mode_timer",
+        "temperature_id": 1,
+        "seconds": 300
+      },
+      "expect": {
+        "action": "starttimer/1/300"
+      }
     },
     {
       "id": "ctl-cl-024",
       "source": "[D name, R argument form (Config carries the literal settemp strings), I — LC-A.11-4]",
-      "given": {"type": "IRoomController", "op": "command_set_temperature", "temperature_id": 1, "temperature": 21.5},
-      "expect": {"action": "settemp/1/21.5"}
+      "given": {
+        "type": "IRoomController",
+        "op": "command_set_temperature",
+        "temperature_id": 1,
+        "temperature": 21.5
+      },
+      "expect": {
+        "action": "settemp/1/21.5"
+      }
     },
     {
       "id": "ctl-cl-025",
-      "source": "[D §Ventilation 6098-6105 + O 2026-09-13] setTimer is the only documented speed writer; profile index -1 is the manual timer",
-      "given": {"type": "Ventilation", "op": "command_timer", "interval_seconds": 300, "speed_percent": 50, "mode_id": 2, "profile_index": -1},
-      "expect": {"action": "setTimer/300/50/2/-1"}
+      "source": "[D §Ventilation 6098-6105 + O LC-F.10-2 settled] setTimer is the only documented speed writer; profile index -1 is the manual timer (the run used -1)",
+      "given": {
+        "type": "Ventilation",
+        "op": "command_timer",
+        "interval_seconds": 300,
+        "speed_percent": 50,
+        "mode_id": 2,
+        "profile_index": -1
+      },
+      "expect": {
+        "action": "setTimer/300/50/2/-1"
+      }
     },
     {
       "id": "ctl-cl-026",
       "source": "[D §Ventilation 6106-6107] setTimer/0 stops the timer, back to automatic",
-      "given": {"type": "Ventilation", "op": "command_automatic"},
-      "expect": {"action": "setTimer/0"}
+      "given": {
+        "type": "Ventilation",
+        "op": "command_automatic"
+      },
+      "expect": {
+        "action": "setTimer/0"
+      }
     },
     {
       "id": "ctl-cl-027",
-      "source": "[D §Ventilation 6098-6105 speed domain 0-100 + S command construction] refused client-side rather than sent",
-      "given": {"type": "Ventilation", "op": "command_timer", "interval_seconds": 300, "speed_percent": 101, "mode_id": 2, "profile_index": -1},
-      "error": "argument_out_of_range"
+      "source": "[D §Ventilation 6098-6105 speed domain 0-100 + README §Arguments out of range] speed is a continuous scale: 101 clamps to 100 before formatting, it is not refused",
+      "given": {
+        "type": "Ventilation",
+        "op": "command_timer",
+        "interval_seconds": 300,
+        "speed_percent": 101,
+        "mode_id": 2,
+        "profile_index": -1
+      },
+      "expect": {
+        "action": "setTimer/300/100/2/-1"
+      }
     },
     {
       "id": "ctl-cl-028",
       "source": "[D §Ventilation 5992-6016] ventReason 0 (basic ventilation) is a fact, not absence; unknown codes keep their raw value",
-      "given": {"type": "Ventilation", "state": "ventReason", "values": [0, 4, 7, 77]},
-      "expect": {"decoded": ["BASIC", "STOP", "MANUAL", 77]}
+      "given": {
+        "type": "Ventilation",
+        "state": "ventReason",
+        "values": [
+          0,
+          4,
+          7,
+          77
+        ]
+      },
+      "expect": {
+        "decoded": [
+          "BASIC",
+          "STOP",
+          "MANUAL",
+          77
+        ]
+      }
+    },
+    {
+      "id": "ctl-cl-029",
+      "source": "[D §IRC Daytimer v2 2398 flag test] 16 = 0x10: the smallest custom value — 0 °C with no permission bits; a size-threshold split would read it as a plain id and call it unknown",
+      "given": {
+        "op": "active_state",
+        "raw": 16
+      },
+      "expect": {
+        "mode": null,
+        "custom": {
+          "temperature": 0.0,
+          "heating_allowed": false,
+          "cooling_allowed": false
+        },
+        "is_known": true
+      }
+    },
+    {
+      "id": "ctl-cl-030",
+      "source": "[D §IRC Daytimer v2 2398 + 2410] 48 = 0x30: custom flag plus the heating bit — 0 °C heating",
+      "given": {
+        "op": "active_state",
+        "raw": 48
+      },
+      "expect": {
+        "mode": null,
+        "custom": {
+          "temperature": 0.0,
+          "heating_allowed": true,
+          "cooling_allowed": false
+        },
+        "is_known": true
+      }
+    },
+    {
+      "id": "ctl-cl-031",
+      "source": "[D §IRC Daytimer v2 2398 + 2412] 80 = 0x50: custom flag plus the cooling bit — 0 °C cooling",
+      "given": {
+        "op": "active_state",
+        "raw": 80
+      },
+      "expect": {
+        "mode": null,
+        "custom": {
+          "temperature": 0.0,
+          "heating_allowed": false,
+          "cooling_allowed": true
+        },
+        "is_known": true
+      }
+    },
+    {
+      "id": "ctl-cl-032",
+      "source": "[I LC-A.12-2 + D §IRCv2 3030-3036 names] capability masks under the shared 'N Bit' = 1<<N reading: 0x06 = heat+cool (range capable); raw 1 names NO member under this reading — the 1-based alternative is the one-line flip",
+      "given": {
+        "op": "capability_bits",
+        "raws": [
+          6,
+          1,
+          66
+        ]
+      },
+      "expect": {
+        "heat": [
+          true,
+          false,
+          true
+        ],
+        "cool": [
+          true,
+          false,
+          false
+        ],
+        "shading": [
+          false,
+          false,
+          false
+        ],
+        "ventilation": [
+          false,
+          false,
+          false
+        ],
+        "passive_cooling": [
+          false,
+          false,
+          true
+        ],
+        "range_capable": [
+          true,
+          false,
+          false
+        ]
+      }
     }
   ]
 }

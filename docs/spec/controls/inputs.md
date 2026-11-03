@@ -23,9 +23,14 @@ rules: [README](README.md). Anchors: v17 §Switch 5702-5717, §TimedSwitch
 | `"on"` / `"off"` (any case, surrounding space trimmed) | as they say | [O] |
 | empty string, everything else | **None** — no information: the consumer keeps its previous state, unknown before the first value | [S + O: the keep-previous policy is field-learned] |
 
-`analog_value(value) → float | None`: numbers pass; `None` and the
-sentinel −1.0 (`LOXONE_ERROR_VALUE`, the "no value" marker a stream
-carries) decode to None [O field-observed sentinel].
+`analog_value(value) → float | None`: numbers pass — **all** of them,
+negatives included; `None` and non-numeric payloads decode to None.
+There is **no** generic −1.0 "error sentinel": *Structure File* v17
+§InfoOnlyAnalog 2933-2947 defines exactly `format` and `value`, nothing
+else, and a −1.0 °C frost reading is a fact a sentinel rule would
+delete [D absence + S]. Whether *some* named state carries a no-value
+marker is unverified — **LC-F.10-4**; if one is confirmed, the marker
+check belongs to that state's decoder, never to the generic one [I].
 
 ## Switch
 
@@ -89,8 +94,12 @@ unknown number means [S].
 
 Number-valued setters (`Slider`, `UpDownAnalog`, `ValueSelector`) format
 `{value}` with the shared number rule and clamp to `[min, max]` when both
-bounds are known; with unknown bounds the value is sent unclamped and
-`format`/units are the consumer's view [D + S].
+bounds are known — **continuous scales** (README §Arguments out of
+range); with unknown bounds the value is sent unclamped and
+`format`/units are the consumer's view [D + S]. Output ids are
+**enumerations**: a Radio `{id}` not present in `details.outputs` (and
+not 0 — 0 routes to `reset` instead, [D §Radio 4868-4876]) refuses with
+`argument_out_of_range` (`ctl-in-007`) [S].
 
 ## Radio
 
@@ -114,12 +123,16 @@ segment [D §TextInput 5765-5773]. Details `max_length` and `retain` are
 observed on real blocks though not listed in the v17 section [O
 field-shape]; treat both as optional.
 
-Escaping rule (named helper, single flip point): escape exactly `%`, `/`,
+Escaping rule (named helper, single flip point; the builder's output is
+the **final** action segment per README §Command construction — the
+transport inserts it verbatim): escape exactly `%`, `/`,
 `?`, `#` — `%` **first**, so an existing escape sequence cannot masquerade
 as one — and send everything else raw, including non-ASCII text and
-punctuation like `SET(Ap;Fav;4)` [I — **LC-A.9-5** (F#31); blanket URI
-encoding is the alternative reading, unconfirmed which the server accepts
-inside the text command]. No truncation happens library-side; a
+spaces and punctuation like `SET(Ap;Fav;4)` [I — **LC-A.9-5**; blanket URI
+encoding is the alternative reading — it is what the audio `tts` builder
+deliberately does for the opposite reason (audio.md §Commands), and which
+form the text-command path wants is unconfirmed — the vector
+`ctl-in-008` pins this family's rule]. No truncation happens library-side; a
 display-length cap another client uses is that client's presentation
 choice [X].
 
@@ -154,11 +167,15 @@ the table is data, not control flow [I — **LC-A.9-6**].
   tables — pin by test; `TextState`'s documented JSON shape is quoted
   from the structure file, so a doc test can keep both honest.
 * **§5.4 vectors:** `controls-lighting-inputs.json` covers the decode
-  matrix, radio option building, and the TextInput escaping edges
-  (`%2F` first-escape, `SET(Ap;Fav;4)` raw, `Küche 21°C` raw).
+  matrices (digital, analog without sentinel, TimedSwitch −1), the
+  radio option building and 0/reset rule (`ctl-in-006/007`), and the
+  TextInput escaping edges — `%2F`, `%25` first-escape,
+  `SET(Ap;Fav;4)` raw, `Küche 21°C` raw (`ctl-in-008`).
 * **Open flips:** LC-A.9-4 (rocker press spelling / wire type name),
   LC-A.9-5 (escape set), LC-A.9-6 (kind table), LC-A.9-7 (iconAndColor
-  contents), LC-R.2c-2 (numeric `{value}` decimal separator).
+  contents), LC-F.10-4 (any named analog no-value marker — none is
+  documented, the generic decoder treats −1.0 as a reading),
+  LC-R.2c-2 (numeric `{value}` decimal separator).
 * **Frozen public names:** `Switch`, `TimedSwitch`, `Pushbutton`,
   `UpDownDigital`, `UpDownAnalog`, `Slider`, `ValueSelector`, `Radio`,
   `TextInput`, `InfoOnlyAnalog`, `InfoOnlyDigital`, `InfoOnlyText`,

@@ -32,10 +32,36 @@ are a convenience.
 ## Command construction
 
 A command builder is a pure function: control state + arguments → the
-**action segment** as a string. The `<uuidAction>` prefix, the
-`jdev/sps/io/{uuidAction}/{action}` route and URL escaping belong to the
-transport layer, not here (contract, `docs/contract.md`).
+**action segment**, final and escaped, as a string — or *no command* at
+all when the builder decides there is nothing to send. The transport
+prepends the `<uuidAction>` prefix and the
+`jdev/sps/io/{uuidAction}/{action}` route (contract, `docs/contract.md`).
 
+* **Escaping ownership.** The builder returns the **final, escaped**
+  action segment; nothing downstream rewrites it. Concretely: *The
+  transport inserts the controls builder's action segment verbatim and
+  never re-escapes it; credential path segments follow auth §3.5.* [P —
+  contract; mirrored in the transport spec §5.1] A transport-side
+  blanket escaper would double-escape every family escaper below, and
+  no escaper at all would leak `/` into the path — both were live
+  defects of split ownership, so ownership sits in exactly one place
+  per segment [S].
+* Two families escape inside their builder and their rules **differ on
+  purpose** — §Command construction states the ownership, the family
+  files state the rule, each behind its own named helper and with its
+  own live check:
+  * TextInput escapes exactly `%`, `/`, `?`, `#` (percent first) and
+    sends everything else raw, spaces and non-ASCII included — the
+    value is stored and displayed verbatim, so a blanket encoding
+    would store the percent noise as the text itself ([inputs.md]
+    §TextInput; open half: **LC-A.9-5**);
+  * the audio `tts` builder percent-encodes every character outside
+    the RFC 3986 unreserved set (UTF-8, space → `%20`) because the
+    text is re-parsed as a path segment by the firmware's URL split
+    ([audio.md] §Commands; open half: **LC-A.12-4**).
+* A builder that sends nothing returns *no command*, never an empty
+  action string — `""` is itself a sendable segment (§Value reading
+  rule 1) [S].
 * Route and command words are case-insensitive on the wire; path *arguments*
   are not. Builders emit the camel-case spellings of the *Structure File*
   [O, `loxone-protocol` skill case rule].
@@ -43,11 +69,45 @@ transport layer, not here (contract, `docs/contract.md`).
   with `"0"`, identical to a real zero [O, `docs/contract.md`]. Confirm a
   write by reading a state back, and never rely on a reply to distinguish a
   command from a typo.
-* Out-of-range arguments raise before sending rather than being sent
-  [S] — an unknown or refused command is indistinguishable from success
-  without a read-back [O], so the sender must not create needless ones.
-  Documented server-side clamping (e.g. the Dimmer position) is no reason
-  to relax the client-side range check.
+
+## Arguments out of range — one rule
+
+Every numeric-or-id command argument belongs to one of two classes, and
+the class alone decides the policy. (This replaces the older,
+contradictory pair of "out-of-range arguments raise" / "builders clamp"
+sentences; each family file tags its builders with the class, and no
+builder may do both.)
+
+* **Continuous scales** — percent, position, tilt, brightness, colour
+  temperature, time spans — **clamp** to the documented domain before
+  formatting. The wire value is always inside the domain the document
+  states, and an explicit `0` survives the clamp as `0` (§Value reading
+  rule 1, owner decision N7) [S].
+* **Enumerations** — mode ids, mood ids, timer/scene ids, view words,
+  table ids — **refuse** before sending with the machine word
+  `argument_out_of_range`. A refused command never reaches the wire:
+  an unknown or typo'd id is indistinguishable from success without a
+  read-back [O], so the sender must not create needless ones [S].
+
+Documented server-side clamping (e.g. the Dimmer position) is no reason
+to relax the client-side check. Exact bounds are per family.
+
+## Secured controls
+
+A command to a control whose `isSecured` flag is set travels **only** on
+the secured path (`docs/spec/auth.md` §6): the visualisation-password
+hash is part of the *route* (`jdev/sps/ios/{secHash}/…`), never of the
+action segment. `isSecured` means "whether or not the visualisation
+password has to be entered for this control" [D §Controls mandatory
+fields 497-498], and the model exposes it as `requires_code` [D].
+**The builder output is the same; the route differs** — family builders
+emit the identical action segment for secured and unsecured controls,
+never see a password, and the secured/unsecured decision is a routing
+fact the caller supplies [P — auth §6]. Refusing to build a *secured*
+command when no password source exists is preferred over silently
+sending it unsecured [S]. Where a visualisation password would enter the
+contract's `Command` is an open contract question, recorded for the owner
+(report WP-F.10, item S-54).
 
 ## Numbers on the wire
 
@@ -85,11 +145,12 @@ These rules bind every family; each family file adds its concrete list.
 
 ## Ranges and clamping
 
-Command builders clamp to the *documented* domain (percent to 0–100,
-colour temperature to the picker's reported range, mode ids to their
-table) and refuse values no table admits. Reads clamp only where the scale
-is closed (position 0–1 → open-percent); elsewhere an out-of-scale reading
-is reported, not hidden [S]. Exact bounds are per family.
+Command arguments follow §Arguments out of range — continuous scales
+clamp (percent to 0–100, colour temperature to the picker's reported
+range), enumerations refuse (mode ids to their table, view words to
+their set). Reads clamp only where the scale is closed (position 0–1 →
+open-percent); elsewhere an out-of-scale reading is reported, not
+hidden [S]. Exact bounds are per family.
 
 ## Timestamp bases [D unless tagged]
 
@@ -112,7 +173,9 @@ by one rule set shared with the structure layer:
 
 * NFC `lastcode`, `lasttag`, `events`, and the raw tag id `lastid` [O,
   F#21 settled half; `lastid` shape O] — the access-history record keeps
-  no text either, because a `description` may echo a typed code [O, PS-27].
+  no text either: a history `description` may echo a typed code, so the
+  parsed record carries none as a defensive policy [S; payload formats
+  ride on F#21].
 * Intercom secured details: stream/SIP `user`/`pass` exist only behind an
   explicit read of the control's `securedDetails` [D §Secured Details
   929-935]; they never enter `repr`/`str`, logs, or any serialisation
@@ -127,10 +190,13 @@ Rules tagged [S] are this specification's decisions, made visible: they
 choose an intended behaviour where no external source dictates one, and
 they are listed in each family's *Improvements*. Rules tagged [I] with an
 `LC-` id are hardware questions; the named helper is the single flip point.
-Two new live checks came out of writing these specs:
-**LC-R.2c-1** (`dismv/{n}` argument polarity — the document and the merged
-library disagree) and **LC-R.2c-2** (numeric and colour argument format on
-the io command path).
+Four new live checks came out of writing these specs (and their WP-F.10
+corrections): **LC-R.2c-1** (`dismv/{n}` argument polarity — the document
+and the merged library disagree) and **LC-R.2c-2** (numeric and colour
+argument format on the io command path), plus **LC-F.10-4** (does any named
+analog state carry a no-value marker) and **LC-F.10-5** (which minute edges
+a daytimer window covers). Three predecessor runs are restated under
+*Settled* with ids **LC-F.10-1…3** so this spec can cite them.
 
 ## Vectors
 
@@ -151,7 +217,10 @@ recording where today's merged builder differs from `expect` (a known
 defect or an open LC question). It is never an expectation; runners
 ignore unknown keys and never compare `current`. To keep that key
 unambiguous, no `given` key is ever named `current` — the turn-on cases'
-last-known-colour input is `last_color`. JSON primitives only; bytes
+last-known-colour input is `last_color`. Any uuid a case carries uses
+the Loxone printable form — 8-4-4-**16**, the last group eight bytes of
+unbroken lowercase hex (protocol.md §4.2) — never the RFC 8-4-4-12
+shape. JSON primitives only; bytes
 lowercase hex; wire strings byte-exact inside `expect`. Every crisp rule — command strings, inversions, packing,
 clamping edges (0, boundary, beyond), decode matrices, timestamp
 conversions — has at least one case; expected values were computed from the

@@ -33,7 +33,8 @@ Both intercoms own `Pushbutton` sub-controls — ids 0-3 on v1, 0-N on v2
 `(uuid_action, name, active_state_uuid)` records matched on the wire
 `type` field, so they resolve without waiting for any other control
 class to load [S]. The door-strike rule: drive an output with **`pulse`**
-— a held `on` keeps the strike energised (field incident #466), and
+— a held `on` keeps the strike energised (field-learned, never
+re-tested here), and
 `pulse` is handled by the outputs since 8.0 [D §Intercom 3526 + O].
 
 ## Commands
@@ -78,8 +79,10 @@ asks a volunteer to confirm it]; it lives behind its own named builder so
 a confirmed negative deletes one constant.
 
 A secured control's *commands* need the visualisation password on the
-wire (`isSecured` / secured path) [D §Controls mandatory fields 505-508];
-that is transport behaviour, named here once [S].
+wire: `isSecured` routes them through the secured path (auth §6) — the
+rule is README §Secured controls, named here once so the intercom reader
+sees it: **the builder output is identical, only the route differs** [D
+§Controls mandatory fields 497-498].
 
 ## Improvements (WP-R §5)
 

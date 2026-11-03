@@ -44,8 +44,8 @@ builder [D + S].
 | slats | `shadePosition` | same inversion (slat open-tilt percent) | [D §Jalousie 3717-3720] |
 | motion | `up`, `down` | flags: up moving → opening, down → closing, neither → stopped | [D §Jalousie 3708-3711 + S] |
 | targets | `targetPosition`, `targetPositionLamelle` (11.3+) | 0-1 numbers on the Loxone scale | [D §Jalousie 3752-3760] |
-| automation | `autoAllowed`, `autoActive`, `safetyActive`, `locked` | digital values; automatic controls only | [D §Jalousie 3726-3737] |
-| auto mode | `mode` | the sun-automation marker: decoded **off / auto** from a 0/1 flag; the one-shot `shade` action has no distinct reported state, so it is never returned | [D state exists; O flag reading — LC-A.10 family does not gate it; the never-return-`shade` rule is S] |
+| automation | `autoAllowed`, `autoActive`, `safetyActive`, `locked` | digital values; automatic controls only; the sun-automation *state* is **`autoActive`**, decoded through the auto-mode view — the one-shot `shade` *action* has no distinct reported state and is never returned as one [D §Jalousie 3728-3735 + S] | [D §Jalousie 3728-3737] |
+| `mode` state | `mode` | **not decoded** — the document lists it as "ConfigMode, not documented"; an earlier model read it as an off/auto sun-automation flag, that reading is fiction and must not return (the automation state is `autoActive`, row above) [D §Jalousie 3740-3741 absence + S] | [D] |
 | auto-run marker uuid | `states.autoActive` where present; some field deliveries use a differently named marker | resolution order lives in one helper; a control with no marker yields `None` | [O field-shape — LC-A.10-1 notes it] |
 | end-position adjustment | `adjustingEndPos` | bitmask; the whole `setAdjustingEndPos` / `endPosAdjustment` dance is expert-mode and out of modelled scope | [D §Jalousie 3761-3765, 3804-3832; scope: WP-R §5.6] |
 | device state | `deviceState` (11.3+) | 0 no device, 1 offline, 2 online | [D §Jalousie 3748-3750] |
