@@ -11,6 +11,16 @@ with the index rewritten to a tree of two synthetic files — and made
 ``git commit`` pick up the enclosing repository's hooks, so the fixture failed
 with ``No prek.toml or .pre-commit-config.yaml found``.
 
+The root cause is already handled for the whole suite: ``conftest.py`` drops
+the inherited plumbing from ``os.environ`` at import time (``3354464``). This
+helper is the per-fixture half that the conftest scrub does not cover, so a
+scratch repository is isolated even when the ambient environment is clean:
+
+* ``GIT_NAMESPACE`` and ``GIT_SPARSE_CHECKOUT``, which conftest leaves alone;
+* :func:`git_identity`, which pins an author, an empty ``GIT_CONFIG_GLOBAL`` /
+  ``GIT_CONFIG_SYSTEM`` and ``HOME``, so a scratch commit cannot pick up the
+  developer's identity, aliases, GPG settings or global hooks.
+
 Nothing in these tests wants the caller's repository context, so every
 pointer to it is dropped and the identity/config overrides are set explicitly
 by the caller.

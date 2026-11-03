@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/F.5-ci-release-packaging` (base `main` = `a85e084`) |
+| Branch | `wp/F.5-ci-release-packaging` (base `main` = `d31f318`; branched at `a85e084` and **rebased** onto `main` when WP-F.2 and WP-F.11 landed — see §9) |
 | Depends on | WP-F.1 — satisfied: `scripts/provenance/run_gate.sh`, `similarity.py --cache-dir`/`$AILOXONE_PROVENANCE_CACHE` and `citations.py` are on `main` |
 | Findings addressed | L-7 (CI side: the provenance job had no corpus), L-15 (the `secrets` job never read a commit), L-16 (the sdist was the repository), L-17 (release published untested, actions on tags) |
 | Protected files | `.github/workflows/ci.yaml`, `.github/workflows/release.yaml`, `.agents/skills/release/SKILL.md` are **untouched on this branch**; they change only as owner patches `11`–`14`. `.gitleaks.toml`, `pyproject.toml`, `scripts/`, `tests/`, `CHANGELOG.md` and `docs/provenance/owner-patches/README.md` carry the rest |
@@ -12,11 +12,17 @@
 
 | commit | what it does |
 |---|---|
-| `0122fa5` `provenance: run the gate scans in a clean git and uv context` | `run_gate.sh` calls `uv run --no-sync` (a re-sync inside a hook can rewrite the protected `uv.lock`), and `tests/provenance/git_env.py` drops every enclosing-repository pointer before a fixture runs `git` — see the proof below |
-| `98dffe1` `packaging: ship a library in the source archive, not the repository` | `[tool.hatch.build.targets.sdist]` include/exclude list, `scripts/check_package_contents.py`, `tests/test_package.py`, CHANGELOG line |
-| `1a8e436` `gitleaks: name the synthetic values the history audit flags` | five precise `[[allowlists]]` entries in `.gitleaks.toml` + `tests/test_gitleaks_allowlist.py`, which pins config ↔ fixtures so neither side drifts alone |
-| `32cbad3` `ci: deliver the scan and packaging gates as owner patches 11-14` | the four patch files |
-| `7a55616` `docs: index patches 11-14 in the owner-patch README` | README rows + the corrections to measured counts |
+| `311c1e6` `provenance: run the gate scans in a clean git and uv context` | `run_gate.sh` calls `uv run --no-sync` (a re-sync inside a hook can rewrite the protected `uv.lock`), and `tests/provenance/git_env.py` drops every enclosing-repository pointer before a fixture runs `git` — see the proof in §3 and how it relates to `conftest.py` in §9 |
+| `1da6fb5` `packaging: ship a library in the source archive, not the repository` | `[tool.hatch.build.targets.sdist]` include/exclude list, `scripts/check_package_contents.py`, `tests/test_package.py`, CHANGELOG line |
+| `4c5f909` `gitleaks: name the synthetic values the history audit flags` | five precise `[[allowlists]]` entries in `.gitleaks.toml` + `tests/test_gitleaks_allowlist.py`, which pins config ↔ fixtures so neither side drifts alone |
+| `88ff36a` `ci: deliver the scan and packaging gates as owner patches 11-14` | the four patch files |
+| `fa57ba3` `docs: index patches 11-14 in the owner-patch README` | README rows + the corrections to measured counts |
+| `cd18ff9` `docs: report WP-F.5` | this report |
+| `75b571b` `docs: the final scan numbers on the branch tip` | the final gitleaks numbers in §8 |
+| *(this commit)* `docs: rebase the report onto main d31f318 and split the git-context fix` | §9, the README `02b` correction in §5, the `git_env.py` docstring, and the post-rebase numbers |
+
+Main moved under this branch while it was being written; §9 records the rebase, the
+two overlapping changes it found, and one correction to `README` state.
 
 ## 1. Packaging: the sdist before and after (L-16)
 
@@ -194,7 +200,7 @@ index rewritten to two synthetic files.
 
 ## 4. Patches 11–14: apply order and what each step was proven with
 
-| patch | files | applies alone on `a85e084` | proven by |
+| patch | files | applies alone on `main` | proven by |
 |---|---|---|---|
 | `11-ci-provenance-corpus.patch` | `ci.yaml` | `git apply --check` clean | the step body was run verbatim with the blobless clone as `AILOXONE_REFERENCE_URL`: `GITHUB_OUTPUT` got `current=026e8b9…` and `pinned=unreachable`, the `::warning::` fired, `GITHUB_ENV` got `PROVENANCE_REFS=reference-current=<repo>@<sha>:custom_components/loxone`; `actions/cache` key is `provenance-fingerprints-<pinned>-<current>`; the gate run in §3 is that env |
 | `12-ci-gitleaks-history.patch` | `ci.yaml` | clean | the pinned `GITLEAKS_SHA256` equals the published `gitleaks_8.28.0_linux_x64.tar.gz` digest in that release's `checksums.txt` (fetched and compared) and the asset name the step builds is in that manifest; the verify-and-extract logic was run against this host's asset — published digest `OK`, one hex char flipped → `FAILED` exit 1, so `set -e` aborts the job; both scan commands run over this repository (0 leaks) and on a probe (3 leaks); the `commits scanned` grep fails on the 0-commit case |
@@ -202,7 +208,9 @@ index rewritten to two synthetic files.
 | `14-release-gates.patch` | `release.yaml`, `.agents/skills/release/SKILL.md` | clean | tag/artefact match step: passes for `v0.0.1` against the built names, fails for `v9.9.9` listing what `dist/` holds; the corpus-resolved guard fires when `PROVENANCE_REFS` is empty; content gate re-run on the downloaded artefacts |
 
 - Each applies **alone** on a clean clone of `main` with `git apply --check`, with
-  `git apply`, and with `patch -p1`.
+  `git apply`, and with `patch -p1` — measured on `a85e084` (the base when the
+  patches were generated) **and re-measured on `d31f318`** (current `main`) after the
+  rebase in §9.
 - The set applies in one command and in order `11` → `12` → `13` → `14`: **3 files
   changed, 193 insertions, 12 deletions**, and the result is byte-identical to the
   intended edits.
@@ -217,24 +225,35 @@ index rewritten to two synthetic files.
 - `runner` context is not available in a job-level `env`, so patch `11` spells the
   cache path out twice rather than factoring it out.
 
-## 5. README rows for patches 11–14
+## 5. README rows for patches 11–14, and one correction there
 
-`docs/provenance/owner-patches/README.md` gains a WP-F.5 section with these rows
-(the other packages' rows are untouched):
+`docs/provenance/owner-patches/README.md` keeps the shape `main` gave it (one table
+plus a "State, honestly" section) and gains rows `11`–`14` appended in number order
+— the other packages' rows are untouched — a "Applying 11–14 (WP-F.5)" section with
+the apply order, the one-time action and the verify commands, and a state note that
+`09`, `10` and `11`–`14` are pending. The rows:
 
 | patch | what it does | when | permanent? |
 |---|---|---|---|
-| `11-ci-provenance-corpus.patch` | gives the provenance job a corpus to scan: clone the public reference repository `--filter=blob:none --no-checkout` into `runner.temp`, pass upstream `master` (and the pinned baseline, where it resolves) as `PROVENANCE_REFS`, cache the fingerprints under the resolved commits, and fail the run when no corpus resolved (L-7) | now, with the packaging change on the same branch | yes; R.4 uncomments `PROVENANCE_GATE` |
-| `12-ci-gitleaks-history.patch` | the `secrets` job runs the pinned gitleaks release binary (version and sha256 in job env) over `--all` history and over the work tree, and greps the `N commits scanned` line so a scan that read nothing fails; the prek hook stays as it is for local commits (L-15) | now | yes |
-| `13-ci-sdist-contents.patch` | the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing (L-16) | now, paired with the `sdist-include-library` packaging commit | yes |
-| `14-release-gates.patch` | `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action by full commit SHA (L-17) | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision |
+| `11-ci-provenance-corpus.patch` | WP-F.5 L-7: give the provenance job a corpus — clone the public reference repository `--filter=blob:none --no-checkout` into `runner.temp`, pass upstream `master` (and the pinned baseline, where it resolves) as `PROVENANCE_REFS`, cache the fingerprints under the resolved commits, fail the run when no corpus resolved | now, with the packaging change on the WP-F.5 branch | yes; R.4 uncomments `PROVENANCE_GATE` |
+| `12-ci-gitleaks-history.patch` | WP-F.5 L-15: the `secrets` job runs the pinned gitleaks release binary (version and sha256 in job env) over `--all` history and over the work tree, and greps the `N commits scanned` line so a scan that read nothing fails; the prek hook stays as it is for local commits | now | yes |
+| `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
+| `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision |
 
-While adding them the index's own claim went false and was corrected: it said "five
-patch files, none applied", but `01`, `02a`, `03`, `04` landed in `7971e41` (the
-push rule then strengthened in `163ec4a`) and `02b` in `44b9a80`. Applied **forward**
-those five now fail; `git apply --check -R` is clean for all five, which is how the
-README now tells the difference. `09`, `10` and `11`–`14` are `git apply --check`
-clean on `a85e084`.
+**Correction found while indexing (`02b`).** The "State, honestly" section on `main`
+says `02b` "has never been applied", citing `external_directory: "deny"` in
+`opencode.json`. Measured on `main`: `44b9a80` is titled *"chore: apply WP-R owner
+patch 02b for the R.3 window"*; `.claude/settings.json` carries exactly the lines
+that patch adds (`Read(./legacy/**)`, `Read(~/github/PyLoxone/**)`,
+`Read(~/github/wt/**PyLoxone*)`, `Bash(git log -p:*)`, `Bash(git blame:*)`);
+`opencode.json` carries its `"read": { … "deny" }` block; and
+`git apply --check -R` on `02b` is clean. The cited `external_directory` value is
+context in that patch, not a change — its own message says it "is already `deny`" —
+and it is patch `07` that turns it into an allow-list. The README now records
+`02b` as applied, with that evidence and the general rule: a landed patch fails
+`git apply --check` forward too, so `-R` is how you tell the two apart. If the
+owner meant "`02b` should be reverted before R.3", that is a different statement and
+worth saying in its own line — see owner question 8.
 
 ## 6. CHANGELOG
 
@@ -273,6 +292,15 @@ that keeps it from drifting back.
    reports 902 rather than 901. Harmless while report-only; when R.4 makes the gate
    blocking, either the fixture is renamed (R.3 fixtures lane) or those two lines
    are reworded.
+8. **`02b` — applied or to be reverted?** `main`'s README says it was never applied;
+   the evidence in §5 says it is applied (`44b9a80`, the entries are in both config
+   files, reverse-apply clean). If the intent was "applied only for the R.3 window,
+   revert in R.4", say so in the `when` column and the state note; if the intent was
+   "never applied", the two config files need a revert patch, not a note.
+9. **Two mechanisms for the same defect** (§9): `main` scrubs the inherited git
+   plumbing in `conftest.py`; this branch adds the per-fixture `git_env.py` that also
+   pins identity, config and `HOME`. Keep both, or fold the two extra variables and
+   the identity pin into the conftest fixture and delete the module?
 
 ## 8. Verification
 
@@ -285,13 +313,14 @@ file** (reproduced: one changed line), so every command below ran with
 | `uv run --no-sync ruff check .` | All checks passed! |
 | `uv run --no-sync ruff format --check .` | 122 files already formatted |
 | `uv run --no-sync mypy` | Success: no issues found in 121 source files |
-| `uv run --no-sync pytest` | **1825 passed**, coverage 99 % total |
+| `uv run --no-sync pytest` | **1827 passed** on the rebased branch, coverage 99 % total (1825 before the rebase onto `d31f318`) |
 | `uv run --no-sync python scripts/check_coverage.py` | OK — all 43 modules above 95.00 % |
 | `uv run --no-sync prek run --all-files` | every hook Passed (incl. gitleaks, protected files, agent files, provenance gate, fast pytest) |
 | `uv build` + `tar tzf … \| grep -E '^(docs/rework\|docs/provenance\|scripts/guard\|\.agents\|\.claude\|\.gemini\|\.github/workflows\|tests/provenance\|tests/meta\|AGENTS\.md\|…)'` | **no output**; 185 files, wheel 50 |
-| `git apply --check` on `11`, `12`, `13`, `14` (each alone on `a85e084`, then all four in sequence) | clean, then 3 files / +193 / −12 |
+| `git apply --check` on `11`, `12`, `13`, `14` (each alone, then all four in sequence) | clean on `a85e084` and on `d31f318`; then 3 files / +193 / −12 |
 | `actionlint .github/workflows/*.yaml` on the patched pair | exit 0 |
-| gitleaks history + work-tree scans on the final branch tip | history **426 commits / 7.19 MB / no leaks**; work tree 5.86 MB / no leaks (the §2 figures are the same scans one commit earlier) |
+| gitleaks history + work-tree scans on the rebased tip | history **428 commits / 7.20 MB / no leaks**; work tree 6.17 MB / no leaks (the §2 figures are the same scans before the rebase) |
+| `uv build` + `scripts/check_package_contents.py dist` after the rebase | exit 0: sdist 185 files, wheel 50, one named exception |
 
 New tests: 19 (`tests/test_package.py` 8, `tests/test_gitleaks_allowlist.py` 8,
 `tests/provenance/test_git_env.py` 3), plus the existing 129 provenance tests still
@@ -299,3 +328,36 @@ green under a poisoned git environment. Nothing was pushed, tagged or published;
 issue or PR was opened; no commit carries an AI attribution or `Signed-off-by`
 trailer; no secret, hostname or real identifier is in code, logs, fixtures or this
 report (the SHAs and URLs here are public release artefacts).
+
+## 9. Merge surface: the rebase and two overlapping changes
+
+The package started on `a85e084`. While it ran, `main` took WP-F.11
+(`199e468`, LIVE-CHECKS clean-room rewrite), WP-F.2 (`16013c6`, guard enforcement
+and owner patches `05`–`08`), their reviews and night logs, and two commits that
+touch this package's subject matter:
+
+- **`3354464` `tests: a suite run from the commit hook must not inherit the
+  committing git`** — the same defect this branch's first commit fixes, solved
+  globally: `conftest.py` pops `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR` and
+  `GIT_PREFIX` from `os.environ` at import. That is the better place for the root
+  fix, and this branch does not touch `conftest.py`. What `git_env.py` still adds is
+  per-fixture: `GIT_NAMESPACE` and `GIT_SPARSE_CHECKOUT` (which the conftest list
+  leaves alone), and `git_identity()` — an explicit author,
+  `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` at `_devnull` and `HOME` pointed at the
+  scratch repository, so a scratch commit cannot pick up the developer's identity,
+  aliases or global hooks. The module docstring now says exactly that instead of
+  describing the old failure as if it were unfixed. Owner question 9 asks whether to
+  fold the two halves together.
+- **`d1337bd` `docs(provenance): README carries ten patches and the measured apply
+  order`** — the file this package must also edit. Resolved by keeping `main`'s
+  shape (one table, one state section) and appending `11`–`14`, so WP-F.2's rows and
+  its measured `05`–`08` order are untouched; §5 records the `02b` correction that
+  came out of the same reading.
+
+Everything else merged around this branch cleanly: `CHANGELOG.md` auto-merged (both
+`### Changed` entries stand), and `LIVE-CHECKS.md`, `tests/meta/`, the guard case
+scripts and the reports are untouched here. Re-measured after the rebase: the four
+patches still apply alone and in sequence on `d31f318`, `actionlint` is clean, the
+full suite is 1827 passed, `prek run --all-files` is all-Passed, and the artefact
+gate is still silent on the sdist listing.
