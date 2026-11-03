@@ -33,6 +33,23 @@ packages (A.3–A.7).
   report-only until R.3 is merged (the tree still holds ported files),
   and the rework prompts now send an implementation run to `docs/spec/`
   instead of to the reference source.
+- The gate now proves the thing an R.3 rebuild must get right (WP-F.1).
+  `interface_snapshot.py` records each lane module's public interface —
+  `stubgen` output, no bodies — under `docs/provenance/interface/`, so
+  the binding contract (CG-5) lives in git instead of git-ignored
+  scratch; `interface_check.py` fails a rebuild that drops or changes a
+  public name, signature, dataclass field or base, and reports additions
+  without failing. `similarity.py --mask-interface` hides that recorded
+  interface from the pre-rewrite scan — keeping a signature
+  byte-identical is required, so it is not evidence of copying — while
+  bodies, parameter defaults and decorator arguments stay visible.
+  `run_gate.sh` gained a lane mode (`--targets-file`, `--prerewrite`
+  with the rebuilt tests compared too), now fails a blocking run whose
+  reference corpus is missing instead of passing it, defaults to the
+  reference's current main branch as well as the pinned commit, and ends
+  every run with one ran-or-skipped line per scan and its flagged count.
+  The citation lint no longer lets a `provenance-allow` marker or a
+  same-named own module silence it from inside the flagged file.
 - Typed lighting and input controls (`aioloxone.controls.lighting`,
   `aioloxone.controls.inputs`): every LightControllerV2, Dimmer,
   ColorPickerV2, LightsceneRGB, CentralLightController, Switch,
