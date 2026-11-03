@@ -46,15 +46,23 @@ Issues = "https://github.com/smarthomelabs/aioloxone/issues"
 aioloxone = "aioloxone.testing.pytest_plugin"
 
 [dependency-groups]
+# Dev-only: nothing here is a runtime dependency (AGENTS.md "Never": a runtime
+# dependency needs the owner's approval; these three are the owner's step 1 in
+# docs/rework/queue/F-QUEUE.md, requested by WP-R §5.4/§5.5 and run only by an
+# R.3 lane — see docs/rework/queue/RUN-R.3.md step 3). Lanes never add a
+# dependency: a lane missing one of them reports BLOCKED, it does not `uv add`.
 dev = [
     "freezegun>=1.5",
+    "hypothesis>=6.130",        # property tests for every encoder/decoder pair (WP-R §5.4); resolved 6.170.14
     "jsonschema[format]>=4.23", # schema validation in tests only; the library itself carries no validation dependency (WP-A.2)
     "mypy>=1.15",
+    "mutmut>=3.5",              # mutation baseline over the core layers (WP-R §5.4), config in [tool.mutmut]; resolved 3.8.1
     "prek>=0.3",
     "pytest>=8.3",
     "pytest-asyncio>=1.0",
+    "pytest-benchmark>=5.0",    # table-decode baseline on a synthetic large house (WP-R §5.5); resolved 5.3.1
     "pytest-cov>=6.0",
-    "ruff==0.15.20", # keep equal to the ruff hook in .pre-commit-config.yaml
+    "ruff==0.15.20",            # keep equal to the ruff hook in .pre-commit-config.yaml
     "types-jsonschema>=4.26.0.20261006",
 ]
 
@@ -137,3 +145,20 @@ markers = [
 [tool.coverage.run]
 branch = true
 omit = ["legacy/*"]
+
+[tool.mutmut]
+# Mutation baseline for the core layers (WP-R §5.4; RUN-R.3 step 3). mutmut 3.x
+# reads the target set only from this section — `mutmut run` takes no path
+# argument — so the set is stated here rather than re-invented per lane, and a
+# lane runs `uv run mutmut run` unchanged and reports the survivors of its own
+# modules with `uv run mutmut results`.
+#   source_paths   the shipped package (legacy/ is imported history: never mutated)
+#   do_not_mutate  the two layers no R.3 lane rebuilds and whose tests drive real
+#                  event-loop timing: transport/ and cli/ (AUDIT.md classes; the
+#                  surviving mutants there would say nothing about the rebuild)
+#   also_copy      the schemas tests/test_schema.py and tests/test_corpus_schema.py
+#                  load by path; mutmut copies tests/, pyproject.toml and uv.lock
+#                  on its own
+source_paths = ["src/aioloxone"]
+do_not_mutate = ["src/aioloxone/transport/*", "src/aioloxone/cli/*"]
+also_copy = ["schema/"]
