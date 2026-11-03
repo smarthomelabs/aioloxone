@@ -156,9 +156,9 @@ old subtraction hid).
 3. **`run_gate.sh` distinguishes scan exit 1 (findings) from exit 2 (scan
    error)** in the summary — L-7's "a run that did not scan must not pass"
    taken to its conclusion; pinned by `test_an_unusable_reference_is_an_error_not_a_pass`.
-4. **`interface_snapshot.py` resolves `AILOXONE_REFERENCE_CURRENT` inside the
-   reference repository** (`git -C <repo> rev-parse`), never in aioloxone,
-   where `upstream/master` does not resolve.
+4. **`run_gate.sh` resolves `AILOXONE_REFERENCE_CURRENT` inside the reference
+   repository** (`git -C "$reference_repo" rev-parse --verify`), never in
+   aioloxone, where `upstream/master` does not resolve.
 
 ## Interface snapshot
 
