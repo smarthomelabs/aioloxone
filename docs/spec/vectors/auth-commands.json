@@ -1,13 +1,19 @@
 {
   "vectors_version": 1,
   "layer": "auth-commands",
-  "note": "Command-string builders and reply routing per docs/spec/auth.md sections 1, 4, 6, 7 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} (routing per auth.md 4.10 and 7.4: an optional \"salt/<hex>/\" envelope is stripped, routing never depends on whether the route carries the dev/ or jdev/ prefix (protocol.md 6.8 records both spellings and the corpus contradiction), and command words match case-insensitively [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json).",
+  "note": "Command-string builders, client-identity formatting and reply routing per docs/spec/auth.md sections 1, 2.4a, 4, 6, 7.4 - the wire grammar in slot order, nothing else. The hash slots carry readable non-secret placeholders (TOKEN-HASH-..., LOGIN-HASH-..., VISU-HASH-...) rather than digest-looking strings on purpose: this repository keeps even synthetic material that resembles a live auth hash out of every file outside the known-answer vectors (hard rule 2 and the edit-time secret guard), and slot placement is all this file pins. The digest VALUES themselves are KAT'd in vectors/crypto.json, so a test can chain: crypto.json output -> this file's slot -> expected command string. Builders take already-percent-encoded user segments where a user appears (encoding is pinned in vectors/crypto.json). Case families: given {\"build\": \"<builder>\", ...slots} -> expect the exact command string; given {\"format_client_uuid\": {\"bytes_hex\": \"<32 hex digits>\"}} -> expect the 16 bytes printed in the Loxone 8-4-4-16 form of auth.md 4.1/4.3 (lower-case hex, dashes after groups 1-3, the last group 16 digits with no dash); given {\"command_word_of_control\": \"<LL control field>\"} -> expect {\"command_word\": \"<lowercase word>\"} plus, where the reply is routable, the transport's {\"correlation_key\": ...} (auth.md 7.4/7.4a: strip an optional salt/<hex>/ envelope, then an optional nextSalt/<hex>/<hex>/ envelope, then a leading j; the word is segment 3 of dev/<area>/<word>/... and segment 1 of an un-prefixed command; words are case-insensitive, path arguments are not [O]); unroutable shapes are {\"error\": \"unroutable-control\"}. The correlation key is the word, plus the lower-cased uuid for io and ios, plus FIFO order within one key; the ios hash segment is a secret and never enters the key (auth.md 7.4a, 9.1), and an enc or fenc echo keys no inner command - the transport resolves those FIFO among outstanding encrypted commands.",
   "cases": [
     {
       "id": "keyexchange-plain-line",
-      "source": "[D Communicating v16.0 p. 9 step 7; X lxcommunicator sends it with request encryption disabled] plain text, no enc wrapper (LC-R.2a-3 observes acceptance on fw 17)",
+      "source": "[D Communicating v16.0 p. 9 step 7; X lxcommunicator sends it with request encryption disabled] plain text, no enc wrapper (LC-R.2a-3 observes acceptance on fw 17); the base64 argument is interpolated unchanged, so the expected string is the given argument verbatim after the command word - WP-F.7 S-10 fixed the previous expectation, which was a different base64 than the given one decodes to",
       "given": { "build": "keyexchange", "encrypted_session_key_b64": "UkVQTEFDRU1FTlQ=" },
-      "expect": "jdev/sys/keyexchange/UkVQTEFDRU1FTQ=="
+      "expect": "jdev/sys/keyexchange/UkVQTEFDRU1FTlQ="
+    },
+    {
+      "id": "keyexchange-base64-not-percent-encoded",
+      "source": "[X lxcommunicator modules/WebSocket.js _exchangeKeys interpolates the base64 raw while vendor/CryptoAdapter.js getLxAesEncryptedCmd does encode the cipher; auth.md 2.4a] a base64 payload holding + / and = travels verbatim on the websocket (base64 of the bytes 00ff5cfeffbf7f)",
+      "given": { "build": "keyexchange", "encrypted_session_key_b64": "AP9c/v+/fw==" },
+      "expect": "jdev/sys/keyexchange/AP9c/v+/fw=="
     },
     {
       "id": "getkey2-path-form",
@@ -17,7 +23,7 @@
     },
     {
       "id": "getjwt-slot-order-permission-4",
-      "source": "[D Communicating v16.0 p. 30] {hash}/{user}/{permission}/{uuid}/{info}; permission 4 per owner decision D7; must be sent encrypted (auth.md 1.1); client uuid example is the document's own printed example",
+      "source": "[D Communicating v16.0 p. 30] {hash}/{user}/{permission}/{uuid}/{info}; permission 4 per owner decision D7; sent with response encryption too (fenc - the reply carries the token: auth.md 1.1, 7.6); client uuid example is the document's own printed example",
       "given": {
         "build": "getjwt",
         "hash": "LOGIN-HASH-PLACEHOLDER",
@@ -29,6 +35,24 @@
       "expect": "jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone%20client"
     },
     {
+      "id": "client-uuid-loxone-form-document-example",
+      "source": "[D Communicating v16.0 p. 30] the document's own printed example, re-derived from its 16 bytes: 8-4-4-16 with an undashed 16-digit tail, not the RFC 4122 8-4-4-4-12 spelling auth.md previously demanded (WP-F.7 S-12)",
+      "given": { "format_client_uuid": { "bytes_hex": "098802e102b4603cffffeee000d80cfd" } },
+      "expect": "098802e1-02b4-603c-ffffeee000d80cfd"
+    },
+    {
+      "id": "client-uuid-loxone-form-fixed-bytes",
+      "source": "[P auth.md 4.3] 16 fixed synthetic bytes through the same formatter: lower-case hex, dashes after groups 1-3 only",
+      "given": { "format_client_uuid": { "bytes_hex": "00112233445566778899aabbccddeeff" } },
+      "expect": "00112233-4455-6677-8899aabbccddeeff"
+    },
+    {
+      "id": "getkey-plain-line",
+      "source": "[D Communicating v16.0 p. 15, 31-32; X lxcommunicator Commands.GET_KEY] the bare key request that precedes every token-hash command (auth.md 3.1b, 4.4a); plain, no user slot",
+      "given": { "build": "getkey" },
+      "expect": "jdev/sys/getkey"
+    },
+    {
       "id": "authwithtoken-no-jdev-prefix",
       "source": "[D Communicating v16.0 p. 31] the auth command is literally \"authwithtoken/{hash}/{user}\" - no jdev/sys/ prefix, no tokenHash query flag (auth.md 4.4)",
       "given": { "build": "authwithtoken", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
@@ -36,7 +60,7 @@
     },
     {
       "id": "checktoken-path-form",
-      "source": "[D Communicating v16.0 p. 31-32] verify without renewing; startup path LC-A.4-2",
+      "source": "[D Communicating v16.0 p. 31-32] verify without renewing; the transport may ask for it only on an ALREADY authenticated socket - it is not part of the startup path, which is keyexchange -> getkey -> authwithtoken (auth.md 4.4, S-15; before authentication v16 p. 9 answers 400)",
       "given": { "build": "checktoken", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
       "expect": "jdev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user"
     },
@@ -45,12 +69,6 @@
       "source": "[D Communicating v16.0 p. 31] firmware >= 10.2 refresh",
       "given": { "build": "refreshjwt", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
       "expect": "jdev/sys/refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user"
-    },
-    {
-      "id": "refreshtoken-pre102-trailing-slash",
-      "source": "[D Communicating v16.0 p. 29, 31] pre-JWT refresh for firmware < 10.2; the trailing-slash shape is [I] (LC-R.2a-2) and lives in this one builder",
-      "given": { "build": "refreshtoken_legacy", "token_hash": "TOKEN-HASH-PLACEHOLDER", "user": "test-user" },
-      "expect": "jdev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user/"
     },
     {
       "id": "killtoken-documented-hash-form",
@@ -72,13 +90,13 @@
     },
     {
       "id": "secured-command-path-form",
-      "source": "[D Communicating v16.0 p. 14 step 5] jdev/sps/ios/{hash}/{uuid}/{command}, sent encrypted",
+      "source": "[D Communicating v16.0 p. 14 step 5] jdev/sps/ios/{hash}/{uuid}/{command}, sent encrypted with enc (request only - the secret is the hash in the request, auth.md 6.1, 7.6)",
       "given": { "build": "secured_command", "secured_hash": "VISU-HASH-PLACEHOLDER", "uuid": "11223344-5566-7788-99aabbccddee0011", "action": "on" },
       "expect": "jdev/sps/ios/VISU-HASH-PLACEHOLDER/11223344-5566-7788-99aabbccddee0011/on"
     },
     {
       "id": "encrypted-plaintext-salt-prefix",
-      "source": "[D Communicating v16.0 p. 26 step 4] salt/{salt}/{cmd} is the encryption plaintext",
+      "source": "[D Communicating v16.0 p. 26 step 4] salt/{salt}/{cmd} is the WHOLE encryption plaintext - nothing is appended before the zero padding (auth.md 7.2, S-11; the terminator is a switch on the builder, off by default)",
       "given": { "build": "encryption_plaintext", "message_salt": "4f3a", "command": "jdev/sps/io/AI1/on" },
       "expect": "salt/4f3a/jdev/sps/io/AI1/on"
     },
@@ -96,15 +114,15 @@
     },
     {
       "id": "routing-bare-control-dev-spelling",
-      "source": "[X] the web client's own reply examples carry the dev/... spelling (protocol.md 6.8); routing must accept it",
+      "source": "[D Communicating v16.0 p. 13] commands may start with jdev/ or dev/ and the answer will contain dev instead of jdev - the documented echo spelling, which routing must accept (protocol.md 6.8)",
       "given": { "command_word_of_control": "dev/sys/getkey2/test-user" },
-      "expect": { "command_word": "getkey2" }
+      "expect": { "command_word": "getkey2", "correlation_key": "getkey2" }
     },
     {
       "id": "routing-bare-control-jdev-spelling",
-      "source": "[O corpus ll-dialects] the corpus entry echoes jdev/...; the same word must route identically - routing is prefix-agnostic (protocol.md 6.8)",
+      "source": "[P auth.md 7.4 step 2, WP-F.7 S-13 retag] the jdev/ echo appears only in the hand-built ll-dialects corpus sample (its meta.json says source: synthetic), which is an illustration and not evidence; accepting both spellings is this library's tolerance and the documented spelling is dev/ [D v16 p. 13]",
       "given": { "command_word_of_control": "jdev/sys/getkey2/test-user" },
-      "expect": { "command_word": "getkey2" }
+      "expect": { "command_word": "getkey2", "correlation_key": "getkey2" }
     },
     {
       "id": "routing-salt-envelope-stripped",
@@ -117,6 +135,72 @@
       "source": "[O] command words are case-insensitive, path arguments are not",
       "given": { "command_word_of_control": "dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user" },
       "expect": { "command_word": "refreshjwt" }
+    },
+    {
+      "id": "routing-unprefixed-authwithtoken",
+      "source": "[D Communicating v16.0 p. 31 + P auth.md 7.4 step 4] the auth command carries no dev/ prefix at all, so the word is segment 1; the hash slot is a secret and never enters the key (auth.md 9.1)",
+      "given": { "command_word_of_control": "authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user" },
+      "expect": { "command_word": "authwithtoken", "correlation_key": "authwithtoken" }
+    },
+    {
+      "id": "routing-io-echo-keys-on-uuid",
+      "source": "[D v16 p. 13 control-command form + P auth.md 7.4a] an io reply routes on the word AND the uuid, so two controls never collapse into one queue",
+      "given": { "command_word_of_control": "dev/sps/io/11223344-5566-7788-99aabbccddee0011/on" },
+      "expect": { "command_word": "io", "correlation_key": "io:11223344-5566-7788-99aabbccddee0011" }
+    },
+    {
+      "id": "routing-jdev-io-echo-same-key",
+      "source": "[P auth.md 7.4 step 2] the jdev/ spelling of the same io echo routes to the same key - the prefix is not routing material",
+      "given": { "command_word_of_control": "jdev/sps/io/11223344-5566-7788-99aabbccddee0011/off" },
+      "expect": { "command_word": "io", "correlation_key": "io:11223344-5566-7788-99aabbccddee0011" }
+    },
+    {
+      "id": "routing-ios-echo-drops-secret-hash-segment",
+      "source": "[D v16 p. 14 step 5 + P auth.md 7.4a] a secured-command echo carries the secured hash in segment 3: it is a secret, so the key uses the uuid and the hash never appears in a key, a log or an error",
+      "given": { "command_word_of_control": "salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/11223344-5566-7788-99aabbccddee0011/on" },
+      "expect": { "command_word": "ios", "correlation_key": "ios:11223344-5566-7788-99aabbccddee0011" }
+    },
+    {
+      "id": "routing-enablebinstatusupdate",
+      "source": "[P auth.md 7.4 step 3; O websocket-only command, transport 3.5] one word and no further segments: the word is still segment 3",
+      "given": { "command_word_of_control": "dev/sps/enablebinstatusupdate" },
+      "expect": { "command_word": "enablebinstatusupdate", "correlation_key": "enablebinstatusupdate" }
+    },
+    {
+      "id": "routing-loxappversion3-lowercased",
+      "source": "[O command words are case-insensitive, path arguments are not; D the structure cache route, transport 3.4] the returned word is always lower-case so one auth-word constant serves every spelling",
+      "given": { "command_word_of_control": "dev/sps/LoxAPPversion3" },
+      "expect": { "command_word": "loxappversion3", "correlation_key": "loxappversion3" }
+    },
+    {
+      "id": "routing-keyexchange-echo",
+      "source": "[D v16 p. 9 step 7 + P auth.md 7.4 step 3] the key exchange's own echo; the base64 argument (which may hold + / and =) is never part of the key",
+      "given": { "command_word_of_control": "dev/sys/keyexchange/AP9c/v+/fw==" },
+      "expect": { "command_word": "keyexchange", "correlation_key": "keyexchange" }
+    },
+    {
+      "id": "routing-enc-outer-echo",
+      "source": "[I LC-F.7-2 + P auth.md 7.4a] the reply of an encrypted command sometimes echoes only the OUTER route: the word is enc, which names no inner command, so the transport resolves it FIFO among outstanding encrypted commands and classifies it from what it sent (auth.md 7.5)",
+      "given": { "command_word_of_control": "dev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D" },
+      "expect": { "command_word": "enc", "correlation_key": "enc" }
+    },
+    {
+      "id": "routing-nextsalt-envelope-stripped",
+      "source": "[D v16 p. 9 'Update the {salt}' + P auth.md 7.4 step 1] a rotated command carries BOTH envelopes in the echo; nextSalt and its two hex segments come off before the word is taken, so a rotated command still resolves to its own command",
+      "given": { "command_word_of_control": "salt/4f3a/nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on" },
+      "expect": { "command_word": "io", "correlation_key": "io:11223344-5566-7788-99aabbccddee0011" }
+    },
+    {
+      "id": "routing-getkey-versus-getkey2",
+      "source": "[D v16 p. 15, 29 + P auth.md 7.4 step 3] getkey and getkey2 are different words and different commands (the token path uses the first, a password login the second): extraction compares segment text, never a prefix",
+      "given": { "command_word_of_control": "dev/sys/getkey" },
+      "expect": { "command_word": "getkey", "correlation_key": "getkey" }
+    },
+    {
+      "id": "routing-unroutable-envelope-only",
+      "source": "[P auth.md 7.4 step 5] an echo that is nothing but an envelope addresses no command; it becomes transport 4.2's unsolicited-reply diagnostic, never a silent drop",
+      "given": { "command_word_of_control": "salt/4f3a/" },
+      "expect": { "error": "unroutable-control" }
     },
     {
       "id": "routing-unroutable",
