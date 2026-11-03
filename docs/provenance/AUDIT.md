@@ -36,9 +36,9 @@ thresholds exact > 0 % and shape > 1 % per file after the allow-list.
 | Ported | scan hit, port statement, or a `name.py:123` citation | 44 |
 | Exposed | package whose prompt listed reference inputs, no hit | 39 |
 | Clean | skeleton, A.2 contract and schemas, corpus fixtures, repo harness | 39 |
-| Gate | the gate's own scripts and tests (see the note below) | 11 |
+| Gate | the gate's own scripts and tests (see the note below) | 14 |
 
-The citation lint reports 874 hit(s) in 65 of these files.
+The citation lint reports 900 hit(s) in 65 of these files.
 
 The split is deliberately conservative: a file that merely *mentions*
 the reference project in prose is listed with its mention count so R.3
@@ -69,7 +69,7 @@ A.8 (Ported): 9
 A.8 (authored from documents) (Ported): 1
 A.9-A.12 (Exposed): 10
 A.9-A.12 (Ported): 18
-R.1 (gate tooling) (Gate): 11
+R.1 (gate tooling) (Gate): 14
 ```
 
 
@@ -101,15 +101,15 @@ logic, and deliberately **not** allow-listed, because R.3 rewrites it.
 ## Flagged today
 
 
-Of 133 audited files, 19 are over threshold:
+Of 136 audited files, 19 are over threshold:
 
 | file | exact / shape | package | evidence |
 |---|---|---|---|
-| `src/aioloxone/protocol/const.py` | 0.0 / 20.0 % | A.4 | shape 20.0 %; 3 file:line citation(s) |
+| `src/aioloxone/protocol/const.py` | 0.0 / 20.0 % | A.4 | shape 20.0 %; 13 file:line citation(s) |
 | `src/aioloxone/structure/firmware.py` | 19.0 / 12.0 % | A.8 | exact 19.0 %; shape 12.0 %; 6 file:line citation(s); port statement |
 | `src/aioloxone/structure/index.py` | 14.9 / 15.3 % | A.8 | exact 14.9 %; shape 15.3 %; 6 file:line citation(s); port statement |
-| `src/aioloxone/protocol/commands.py` | 7.1 / 14.6 % | A.4 | exact 7.1 %; shape 14.6 %; 3 file:line citation(s) |
-| `src/aioloxone/structure/units.py` | 7.0 / 10.3 % | A.8 | exact 7.0 %; shape 10.3 %; 3 file:line citation(s); port statement |
+| `src/aioloxone/protocol/commands.py` | 7.1 / 14.6 % | A.4 | exact 7.1 %; shape 14.6 %; 4 file:line citation(s) |
+| `src/aioloxone/structure/units.py` | 7.0 / 10.3 % | A.8 | exact 7.0 %; shape 10.3 %; 7 file:line citation(s); port statement |
 | `src/aioloxone/controls/inputs.py` | 3.3 / 8.2 % | A.9-A.12 | exact 3.3 %; shape 8.2 %; 13 file:line citation(s) |
 | `tests/structure/test_index.py` | 2.7 / 7.1 % | A.8 | exact 2.7 %; shape 7.1 %; 3 file:line citation(s) |
 | `src/aioloxone/controls/lighting.py` | 5.0 / 5.1 % | A.9-A.12 | exact 5.0 %; shape 5.1 %; 26 file:line citation(s); port statement |
@@ -121,7 +121,7 @@ Of 133 audited files, 19 are over threshold:
 | `src/aioloxone/controls/weather.py` | 0.0 / 1.0 % | A.9-A.12 | shape 1.0 % |
 | `src/aioloxone/testing/encoding.py` | 0.0 / 1.0 % | A.5 | shape 1.0 % |
 | `src/aioloxone/structure/locks.py` | 0.9 / 1.0 % | A.8 | exact 0.9 %; shape 1.0 % (under limit); 2 file:line citation(s); port statement |
-| `src/aioloxone/controls/climate.py` | 0.7 / 0.4 % | A.9-A.12 | exact 0.7 %; shape 0.4 % (under limit); 2 file:line citation(s) |
+| `src/aioloxone/controls/climate.py` | 0.7 / 0.4 % | A.9-A.12 | exact 0.7 %; shape 0.4 % (under limit); 11 file:line citation(s) |
 | `tests/protocol/test_ll.py` | 0.6 / 0.0 % | A.3/A.4 | exact 0.6 %; 4 file:line citation(s) |
 | `src/aioloxone/testing/server.py` | 0.1 / 0.2 % | A.5 | exact 0.1 %; shape 0.2 % (under limit) |
 
@@ -139,7 +139,7 @@ file:line citations of the reference project.
 | `src/aioloxone/contract.py` | Ported | A.2 (bootstrap) | 0.0 / 0.0 | 5 | 1 file:line citation(s) |
 | `src/aioloxone/controls/__init__.py` | Clean | A.9-A.12 | 0.0 / 0.0 | 0 | none |
 | `src/aioloxone/controls/_shared.py` | Ported | A.9-A.12 | 4.4 / 0.0 | 2 | exact 4.4 %; 1 file:line citation(s) |
-| `src/aioloxone/controls/climate.py` | Ported | A.9-A.12 | 0.7 / 0.4 | 50 | exact 0.7 %; shape 0.4 % (under limit); 2 file:line citation(s) |
+| `src/aioloxone/controls/climate.py` | Ported | A.9-A.12 | 0.7 / 0.4 | 59 | exact 0.7 %; shape 0.4 % (under limit); 11 file:line citation(s) |
 | `src/aioloxone/controls/daytimer.py` | Ported | A.9-A.12 | 0.0 / 0.0 | 3 | 1 file:line citation(s) |
 | `src/aioloxone/controls/energy.py` | Ported | A.9-A.12 | 0.0 / 0.6 | 23 | shape 0.6 % (under limit); 7 file:line citation(s) |
 | `src/aioloxone/controls/inputs.py` | Ported | A.9-A.12 | 3.3 / 8.2 | 51 | exact 3.3 %; shape 8.2 %; 13 file:line citation(s) |
@@ -153,8 +153,8 @@ file:line citations of the reference project.
 | `src/aioloxone/errors.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 3 | 3 prose mention(s) |
 | `src/aioloxone/protocol/__init__.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 0 | none |
 | `src/aioloxone/protocol/auth.py` | Ported | A.4 | 0.0 / 0.5 | 17 | shape 0.5 % (under limit); 5 file:line citation(s) |
-| `src/aioloxone/protocol/commands.py` | Ported | A.4 | 7.1 / 14.6 | 12 | exact 7.1 %; shape 14.6 %; 3 file:line citation(s) |
-| `src/aioloxone/protocol/const.py` | Ported | A.4 | 0.0 / 20.0 | 20 | shape 20.0 %; 3 file:line citation(s) |
+| `src/aioloxone/protocol/commands.py` | Ported | A.4 | 7.1 / 14.6 | 13 | exact 7.1 %; shape 14.6 %; 4 file:line citation(s) |
+| `src/aioloxone/protocol/const.py` | Ported | A.4 | 0.0 / 20.0 | 30 | shape 20.0 %; 13 file:line citation(s) |
 | `src/aioloxone/protocol/crypto.py` | Ported | A.4 | 0.0 / 0.0 | 39 | 16 file:line citation(s) |
 | `src/aioloxone/protocol/framing.py` | Ported | A.3 | 0.0 / 0.0 | 13 | 2 file:line citation(s); port statement |
 | `src/aioloxone/protocol/ll.py` | Ported | A.3 | 0.0 / 0.0 | 16 | 5 file:line citation(s); port statement |
@@ -168,7 +168,7 @@ file:line citations of the reference project.
 | `src/aioloxone/structure/locks.py` | Ported | A.8 | 0.9 / 1.0 | 6 | exact 0.9 %; shape 1.0 % (under limit); 2 file:line citation(s); port statement |
 | `src/aioloxone/structure/model.py` | Exposed | A.8 | 0.0 / 0.7 | 1 | shape 0.7 % (under limit) |
 | `src/aioloxone/structure/parse.py` | Ported | A.8 | 0.0 / 0.0 | 7 | 2 file:line citation(s) |
-| `src/aioloxone/structure/units.py` | Ported | A.8 | 7.0 / 10.3 | 10 | exact 7.0 %; shape 10.3 %; 3 file:line citation(s); port statement |
+| `src/aioloxone/structure/units.py` | Ported | A.8 | 7.0 / 10.3 | 14 | exact 7.0 %; shape 10.3 %; 7 file:line citation(s); port statement |
 | `src/aioloxone/testing/__init__.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 0 | none |
 | `src/aioloxone/testing/corpus.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 0 | none |
 | `src/aioloxone/testing/encoding.py` | Ported | A.5 | 0.0 / 1.0 | 0 | shape 1.0 % |
@@ -214,7 +214,7 @@ file:line citations of the reference project.
 | `tests/fixtures/structure/sections.json` | Clean | A.8 (authored from documents) | not Python | 0 | none |
 | `tests/meta/test_agent_files.py` | Clean | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/protocol/test_auth.py` | Exposed | A.3/A.4 | 0.0 / 0.0 | 4 | 4 prose mention(s) |
-| `tests/protocol/test_commands.py` | Ported | A.3/A.4 | 0.0 / 0.0 | 6 | 2 file:line citation(s) |
+| `tests/protocol/test_commands.py` | Ported | A.3/A.4 | 0.0 / 0.0 | 7 | 3 file:line citation(s) |
 | `tests/protocol/test_crypto.py` | Ported | A.3/A.4 | 0.0 / 0.0 | 30 | 3 file:line citation(s); port statement |
 | `tests/protocol/test_framing.py` | Ported | A.3/A.4 | 0.0 / 0.0 | 9 | 1 file:line citation(s) |
 | `tests/protocol/test_ll.py` | Ported | A.3/A.4 | 0.6 / 0.0 | 15 | exact 0.6 %; 4 file:line citation(s) |
@@ -227,6 +227,7 @@ file:line citations of the reference project.
 | `tests/provenance/golden/renamed_copy.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/test_audit.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | port statement |
 | `tests/provenance/test_citations.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | port statement |
+| `tests/provenance/test_interface_check.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/test_run_gate.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `tests/provenance/test_similarity.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `tests/structure/conftest.py` | Exposed | A.8 | 0.0 / 0.0 | 5 | 5 prose mention(s) |
@@ -237,7 +238,7 @@ file:line citations of the reference project.
 | `tests/structure/test_locks.py` | Ported | A.8 | 0.0 / 0.0 | 6 | 1 file:line citation(s); port statement |
 | `tests/structure/test_parse.py` | Exposed | A.8 | 0.0 / 0.0 | 35 | 35 prose mention(s) |
 | `tests/structure/test_registry.py` | Exposed | A.8 | 0.0 / 0.0 | 0 | none |
-| `tests/structure/test_units.py` | Ported | A.8 | 0.0 / 0.0 | 3 | 1 file:line citation(s); port statement |
+| `tests/structure/test_units.py` | Ported | A.8 | 0.0 / 0.0 | 4 | 2 file:line citation(s); port statement |
 | `tests/test_check_coverage.py` | Clean | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/test_contract.py` | Clean | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
 | `tests/test_corpus_schema.py` | Clean | A.2 (repo harness) | 0.0 / 0.0 | 0 | none |
@@ -265,6 +266,8 @@ file:line citations of the reference project.
 | `scripts/provenance/allowlist.toml` | Gate | R.1 (gate tooling) | not Python | 0 | none |
 | `scripts/provenance/audit.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | port statement |
 | `scripts/provenance/citations.py` | Gate | R.1 (gate tooling) | 0.0 / 0.2 | 0 | shape 0.2 % (under limit) |
+| `scripts/provenance/interface_check.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
+| `scripts/provenance/interface_snapshot.py` | Gate | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 | `scripts/provenance/similarity.py` | Gate | R.1 (gate tooling) | 0.0 / 0.2 | 0 | shape 0.2 % (under limit) |
 | `scripts/sync-agent-files.py` | Clean | R.1 (gate tooling) | 0.0 / 0.0 | 0 | none |
 
