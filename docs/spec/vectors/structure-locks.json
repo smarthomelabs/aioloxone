@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Restriction-bit decode per docs/spec/structure.md SR-6.1 [D Structure File v17 p.15-16] and the jLocked text-state decode plus writability per SR-6.2-SR-6.5 [D v16/v17 p.16-17; open doubts F#28]. Given {\"restrictions\": <int>} expects the sorted list of exposed decoded facts (only the listed names exist as queries; reserved bits expose nothing). Given {\"lock\": <value>} expects {\"locked\": \"none\"|\"visualisation\"|\"logic\", \"reason\": \"<text or empty>\"}. Given {\"writable\": ...} with a control's restriction integer and a lock value expects true/false.",
+  "note": "Restriction-bit decode per docs/spec/structure.md SR-6.1 [D Structure File v17 p.15-16] and the jLocked text-state decode plus writability per SR-6.2-SR-6.5 [D v16/v17 p.16-17; open doubts F#28]. Given {\"restrictions\": <int>} expects the decoded facts as a PARTIAL PROJECTION object (WP-F.9 S-42 corrects the earlier 'sorted list' wording, which contradicted these objects): every key LISTED in expect must match; keys left out are NOT asserted. Queries: referenced_only_internal (bit 0), read_only_internal (bit 1), referenced_only_external (bit 4), read_only_external (bit 5), referenced_only (either of 0/4), read_only (either of 1/5), external (either of 4/5 — SR-6.1's definition: any external-scope bit set); reserved bits 2-3 expose nothing. Given {\"lock\": <value>} expects {\"locked\": \"none\"|\"visualisation\"|\"logic\", \"reason\": \"<text or empty>\"}. Given {\"writable\": {\"restrictions\": <int>, \"lock\": <value>, \"connection\": \"internal\"|\"external\", \"details\": <object, optional>}} expects true/false per SR-6.4 (WP-F.9 S-40: the side is an input — bit 1 gates INTERNAL connections, bit 5 gates EXTERNAL connections, and neither gates the opposite side; referenced-only flags never forbid commands).",
   "cases": [
     {
       "id": "SL-01-zero",
@@ -138,37 +138,49 @@
     {
       "id": "SL-23-writable-clean",
       "source": "structure.md SR-6.4",
-      "given": {"writable": {"restrictions": 0, "lock": ""}},
+      "given": {"writable": {"restrictions": 0, "lock": "", "connection": "internal"}},
       "expect": true
     },
     {
       "id": "SL-24-writable-internal-read-only",
-      "source": "structure.md SR-6.4 [D bit 1]",
-      "given": {"writable": {"restrictions": 2, "lock": ""}},
+      "source": "structure.md SR-6.4 [D bit 1, internal connection]",
+      "given": {"writable": {"restrictions": 2, "lock": "", "connection": "internal"}},
       "expect": false
     },
     {
       "id": "SL-25-writable-external-read-only",
-      "source": "structure.md SR-6.4 [D bit 5]",
-      "given": {"writable": {"restrictions": 32, "lock": ""}},
+      "source": "structure.md SR-6.4 [D bit 5, external connection]",
+      "given": {"writable": {"restrictions": 32, "lock": "", "connection": "external"}},
       "expect": false
     },
     {
       "id": "SL-26-referenced-only-still-writable",
       "source": "structure.md SR-6.4 [D: only bits 1/5 forbid commands; placement flags do not]",
-      "given": {"writable": {"restrictions": 16, "lock": ""}},
+      "given": {"writable": {"restrictions": 16, "lock": "", "connection": "external"}},
       "expect": true
     },
     {
       "id": "SL-27-locked-not-writable",
       "source": "structure.md SR-6.4 [D + open wire doubt named F#28]",
-      "given": {"writable": {"restrictions": 0, "lock": "{\"locked\": 2, \"reason\": \"wind\"}"}},
+      "given": {"writable": {"restrictions": 0, "lock": "{\"locked\": 2, \"reason\": \"wind\"}", "connection": "internal"}},
       "expect": false
     },
     {
       "id": "SL-28-automatic-flag-not-a-lock",
       "source": "structure.md SR-6.5 [D v17 p.87: isAutomatic names the operating unit, never a lock]",
-      "given": {"writable": {"restrictions": 0, "lock": "", "details": {"isAutomatic": true, "animation": 0}}},
+      "given": {"writable": {"restrictions": 0, "lock": "", "connection": "internal", "details": {"isAutomatic": true, "animation": 0}}},
+      "expect": true
+    },
+    {
+      "id": "SL-29-external-read-only-writable-locally",
+      "source": "structure.md SR-6.4 [D v17 p.15-16: bit 5 is the read-only flag for external connections; it does not gate a local connection — WP-F.9 S-40 opposite-side case, the earlier rule wrongly refused here]",
+      "given": {"writable": {"restrictions": 32, "lock": "", "connection": "internal"}},
+      "expect": true
+    },
+    {
+      "id": "SL-30-internal-read-only-writable-externally",
+      "source": "structure.md SR-6.4 [D: bit 1 is the read-only flag for internal connections; it does not gate an external connection — WP-F.9 S-40 opposite-side case]",
+      "given": {"writable": {"restrictions": 2, "lock": "", "connection": "external"}},
       "expect": true
     }
   ]

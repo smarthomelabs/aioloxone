@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Uuid index, Loxone object ids, command-target classification and the credential-state rule per docs/spec/structure.md SR-4.2, SR-4.3, SR-4.4 and SR-7.1/SR-7.2. All documents are synthetic (invented ids, invented names). A control's states are given as the documented name-to-uuid map. In the credential cases the state uuids are placeholder tokens (<...>): opaque strings, the same input shape a real file delivers, needed only because the repository guard declines quoted uuid-like text next to credential-shaped keys - no harness pre-processing is required or allowed. Credential sample values are placeholders, never code-shaped text. Given forms: {\"id_shape\": \"<string>\"} expects {\"loxone_id\": <string|null>} (the lower-cased leading id: a complete recognised shape at position 0 — the 35-character 8-4-4-16 device shape or the 42-character 8-4-4-4-18 fixture shape; the RFC shape is not recognised); {\"document\": ..., \"all_uuids\": true} expects the sorted set of command and state uuids of the document; {\"document\": ..., \"state_owner\": \"<uuid>\"} expects {\"control\": <file key>, \"state\": <name>} or null; {\"document\": ..., \"credential_values\": {\"<uuid>\": <value>}} expects the value projection with credential values replaced by \"[redacted]\"; {\"document\": ..., \"command_target\": \"<uuid>\"} expects \"command\", \"state\", \"credential\" or \"unknown\".",
+  "note": "Uuid index, Loxone object ids, command-target classification and the credential-state rule per docs/spec/structure.md SR-4.2, SR-4.3, SR-4.4 and SR-7.1/SR-7.2. All documents are synthetic (invented ids, invented names). A control's states are given as the documented name-to-uuid map. In the credential cases the state uuids are placeholder tokens (<...>): opaque strings, the same input shape a real file delivers, needed only because the repository guard declines quoted uuid-like text next to credential-shaped keys - no harness pre-processing is required or allowed. Credential sample values are placeholders, never code-shaped text. Given forms: {\"id_shape\": \"<string>\"} expects {\"loxone_id\": <string|null>} (the lower-cased leading id: a complete recognised shape at position 0 — the 35-character 8-4-4-16 device shape or the 42-character 8-4-4-4-18 fixture shape; the RFC shape is not recognised); {\"document\": ..., \"all_uuids\": true} expects the sorted set of command and state uuids of the document (literal document strings only — a defaulted `uuidAction` file key is not injected, SR-4.2; the `command_target` form nevertheless classifies it as command, SI-21); {\"document\": ..., \"state_owner\": \"<uuid>\"} expects {\"control\": <file key>, \"state\": <name>} or null; {\"document\": ..., \"credential_values\": {\"<uuid>\": <value>}} expects the value projection with credential values replaced by \"[redacted]\" — and for a structured credential value (the nfcLearnResult array, SR-7.1/SR-7.2) the projection is element-wise: each element's `id` and personal `name` become \"[redacted]\", uuids and the `0`/error-sentinel values stay, and an unparsable value is replaced whole; {\"document\": ..., \"command_target\": \"<uuid>\"} expects \"command\", \"state\", \"credential\" or \"unknown\".",
   "cases": [
     {
       "id": "SI-01-device-shape",
@@ -17,9 +17,9 @@
     },
     {
       "id": "SI-03-fixture-shape-accepted",
-      "source": "structure.md SR-4.3 [policy: the 42-character fixture shape used by this repository's fixture kit is recognised]",
-      "given": {"id_shape": "11111111-2222-3333-4444-55555555555555555555"},
-      "expect": {"loxone_id": "11111111-2222-3333-4444-55555555555555555555"}
+      "source": "structure.md SR-4.3 [policy: the 42-character 8-4-4-4-18 fixture shape used by this repository's fixture kit is recognised] (WP-F.9 S-33: the last group is 18 hex digits, 42 characters total — the previous 20-digit/44-character value contradicted the rule it pinned; len=42 groups=[8,4,4,4,18])",
+      "given": {"id_shape": "11111111-2222-3333-4444-555555555555555555"},
+      "expect": {"loxone_id": "11111111-2222-3333-4444-555555555555555555"}
     },
     {
       "id": "SI-04-neither-shape-wholly",
@@ -281,6 +281,73 @@
       "source": "structure.md SR-4.3 [policy: the RFC shape is deliberately unrecognised — recognising it would truncate 42-character fixture ids to a 36-character prefix]",
       "given": {"id_shape": "11111111-2222-3333-4444-555555555555"},
       "expect": {"loxone_id": null}
+    },
+    {
+      "id": "SI-20-fixture-shape-plus-suffix",
+      "source": "structure.md SR-4.3 (leading id matches a complete recognised shape at position 0, suffix allowed — SI-07 rule applied to the 42-character fixture shape; WP-F.9 S-33: 42-character fixture shape `8-4-4-4-18` followed by a suffix returns the 42-character prefix)",
+      "given": {"id_shape": "11111111-2222-3333-4444-555555555555555555_state"},
+      "expect": {"loxone_id": "11111111-2222-3333-4444-555555555555555555"}
+    },
+    {
+      "id": "SI-21-defaulted-uuidaction-is-command",
+      "source": "structure.md SR-4.1/SR-4.2/SR-4.4 [D v17 p.15 uuidAction mandatory; the file-key default is the typed control's effective command address — WP-F.9 S-43]. Index (a) counts literal strings only, so the file key is not in all_uuids, yet command-target classification reads the effective address and says command.",
+      "given": {
+        "document": {
+          "controls": {
+            "11111111-2222-3333-4444555555555555": {
+              "name": "Switch",
+              "type": "Switch",
+              "states": {"state": "33333333-4444-5555-6666777777777777"}
+            }
+          }
+        },
+        "command_target": "11111111-2222-3333-4444555555555555"
+      },
+      "expect": "command"
+    },
+    {
+      "id": "SI-22-nfclearn-element-wise-redaction",
+      "source": "structure.md SR-7.1/SR-7.2 [D v17 p.91 nfcLearnResult is a state, a json array of {name, id=Tag Id, userUuid, deviceUuid}] (WP-F.9 S-39): each element's `id` (and personal `name`) is replaced by the marker, the userUuid/deviceUuid uuids and a `0` name stay, so tag ids never reach subscribers or logs.",
+      "given": {
+        "document": {
+          "controls": {
+            "11111111-2222-3333-4444555555555555": {
+              "name": "Reader",
+              "type": "NfcCodeTouch",
+              "states": {"nfcLearnResult": "<uuid-learn>"}
+            }
+          }
+        },
+        "credential_values": {
+          "<uuid-learn>": [
+            {"name": "Front Door Tag", "id": "AABBCCDDEEFF0011", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"},
+            {"name": 0, "id": "00 00 00 00 00 00 00 00 E8", "userUuid": 0, "deviceUuid": 0}
+          ]
+        }
+      },
+      "expect": {
+        "<uuid-learn>": [
+          {"name": "[redacted]", "id": "[redacted]", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"},
+          {"name": 0, "id": "00 00 00 00 00 00 00 00 E8", "userUuid": 0, "deviceUuid": 0}
+        ]
+      }
+    },
+    {
+      "id": "SI-23-nfclearn-unparsable-redacted-whole",
+      "source": "structure.md SR-7.2 (a credential value that claims to be the learn result but does not parse as a JSON array of objects is replaced whole — fail-safe; WP-F.9 S-39)",
+      "given": {
+        "document": {
+          "controls": {
+            "11111111-2222-3333-4444555555555555": {
+              "name": "Reader",
+              "type": "NfcCodeTouch",
+              "states": {"nfcLearnResult": "<uuid-learn>"}
+            }
+          }
+        },
+        "credential_values": {"<uuid-learn>": "not-json [["}
+      },
+      "expect": {"<uuid-learn>": "[redacted]"}
     }
   ]
 }

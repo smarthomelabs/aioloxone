@@ -1783,6 +1783,41 @@ after a password change, duplicate-entry abort) and will live in
   than a shape mismatch.
 - **Result:** open
 
+### LC-F.9-1. `nfcLearnResult`: streamed shape of the NFC learn result — owner, read-only (NFC reader wanted), owned by F.9
+
+- **Helper:** the `nfcLearnResult` row of the credential-state rule and its
+  element-wise redaction (`docs/spec/structure.md` SR-7.1/SR-7.2, vectors
+  `SI-22`/`SI-23`).
+- **The doubt:** [I] the *Structure File* document lists `nfcLearnResult`
+  as a state of NFC Code Touch holding "json array with nfc objects" whose
+  `id` is "Tag Id, always given" [D v17 p.91], but no capture in this
+  repository has observed how the value reaches the client: JSON *text* on
+  the text-state table (the rule's assumption) or an already-parsed
+  structure; whether the array can be empty; and whether the documented
+  error sentinels (`…E8`, `…EE`, `…EF`, all-zeros) appear as entries after a
+  failed learn — the redaction rule deliberately keeps those constants
+  unredacted.
+- **Observe first (read-only):** connect to a project with an NFC Code
+  Touch, subscribe to the control's states, and record only the *shape* of
+  the `nfcLearnResult` value (text vs. structured, entry count, which
+  member keys occur). Never write `id`, `name` or `userUuid` values
+  anywhere — they are the credentials this rule exists to hide (AGENTS
+  rule 2).
+- **Test (owner runs it):** if willing, start a learn cycle on the reader
+  and record whether the state updates and whether a sentinel entry
+  appears on an authentication failure; confirm the rebuilt redaction
+  marked every `id` and every personal `name` in the debug log.
+- **Pass:** the value parses as a JSON array of objects (text or parsed),
+  element-wise redaction leaves only uuids, a `0` name and the documented
+  sentinels → settle this entry with the observed shape.
+- **Fail:** another delivery form → extend the one redaction helper and the
+  SR-7.1 row in that single place; a value that never parses proves the
+  whole-value fail-safe right, keep it.
+- **Why it matters:** the tag `id` is an NFC credential; AGENTS rule 2
+  forbids logging it, and the rule that hides it must match the value form
+  the stream actually carries, or it silently passes credentials through.
+- **Result:** open
+
 ## Settled
 
 None yet — the fork's 2026-09-10 live run settled no `F#` entry from the
