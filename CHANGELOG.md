@@ -225,6 +225,16 @@ packages (A.3–A.7).
   with a live check (LC-A.5-1, LC-A.5-2); guide:
   `docs/testing/fake-miniserver.md`.
 
+### Changed
+
+- Agent instruction files are clean-room safe (F.4): every protocol
+  statement in the skills now carries an evidence tag and a
+  `docs/spec/` section or `LIVE-CHECKS.md` id instead of naming the
+  reference implementation, and the Copilot review preamble flags any
+  `Co-Authored-By:`/`Assisted-by:` trailer instead of asking for one.
+  Compiled `.pyc` files are no longer tracked, so a fresh worktree stays
+  clean after the first test run.
+
 ### Fixed
 
 - Auth replies are recognised as auth replies on an encrypted socket

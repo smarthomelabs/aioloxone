@@ -25,8 +25,8 @@ PREAMBLE_END = "The project rules follow verbatim."
 
 def test_no_compiled_bytecode_is_tracked() -> None:
     """`git ls-files '*.pyc' '*/__pycache__/*'` must be empty."""
-    result = subprocess.run(  # noqa: S603
-        ["git", "ls-files", "*.pyc", "*/__pycache__/*"],
+    result = subprocess.run(
+        ["git", "ls-files", "*.pyc", "*/__pycache__/*"],  # noqa: S607 -- git on PATH: ask *this* repo's index
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
