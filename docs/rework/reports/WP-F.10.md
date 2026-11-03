@@ -60,10 +60,14 @@ into a second session.
 > outcome block (skill `live-check`, `reference/entry-template.md`) and move
 > the entry here.
 
-After: the same paragraph minus "None yet —", extended to say the three
-entries below are WP-F.10 restatements of already-settled predecessor-run
-facts (source: `docs/rework/research/01-current-state-audit.md`, live-verified
-rows of its semantics table), followed by:
+After (as intended): the same paragraph minus "None yet —", extended to
+say the three entries below are WP-F.10 restatements of already-settled
+predecessor-run facts (source:
+`docs/rework/research/01-current-state-audit.md`, live-verified rows of its
+semantics table), followed by: *This described the intended state; commit
+`c0ff47a` did not actually contain it* — the original paragraph survived,
+glued to the end of LC-F.10-3. See **Review round 1, Finding 1** for the
+correction and its proof.
 
 - **LC-F.10-1** — Alarm arm mapping: `delayedon/0` = armed + movement
   disabled (home), `/1` = armed + movement enabled (away), mode readable
@@ -104,8 +108,12 @@ Order: moods → circuit levels → master → unknown, first deciding step wins
 1. **Daytimer ↔ protocol.md §9.4 (WP-F.6).** `controls/daytimer.md`
    cross-references §9.4 (domain 0–1440 closed, `1440` → `24:00`,
    `minutes-out-of-range` never wrapped) rather than restating it; §9.4
-   quotes this side's "bounded by 1440" as its basis. Read the two halves
-   together (`git show wp/F.6-framing-and-text-replies:docs/spec/protocol.md`);
+   quotes this side's "bounded by 1440" as its §P] basis — a phrase this
+   WP's S-72 rewrite removed. **Reconciled by orchestration, not on this
+   branch:** the reviewer sent F.6 an instruction to re-point its quote at
+   the delegation sentence now in `daytimer.md`; this branch neither edits
+   `protocol.md` nor restores the phrase. Read the two halves together
+   (`git show wp/F.6-framing-and-text-replies:docs/spec/protocol.md`);
    nothing was merged or cherry-picked between the branches.
 2. **LC-R.2c-2 wording drift (for F.11).** Per S-65 the builders now
    default to the documented **unspaced** separators, so the *doubt*
@@ -141,10 +149,14 @@ Order: moods → circuit levels → master → unknown, first deciding step wins
 
 ## Vectors
 
-Case counts after the work: lighting-inputs **39** (was 26; +`ctl-lt-021…031`,
-+`ctl-in-006…008`), shading-security-intercom **36** (+`ctl-sh-015`,
-+`ctl-se-013…016`), climate **32** (+`ctl-cl-029…032`), energy-audio-weather-system
-**43** (+`ctl-en-009…012`). All `python3 -m json.tool` valid. Every changed or
+Case counts, read with `json.load(...)["cases"]` from base (`cdcfdce`) and
+HEAD (corrected in review round 1 after an earlier, wrong version of this
+paragraph): lighting-inputs **25 → 39** (+`ctl-lt-021…031`,
++`ctl-in-006…008` = 14), shading-security-intercom **32 → 37**
+(+`ctl-sh-015`, +`ctl-se-013…016` = 5), climate **28 → 32**
+(+`ctl-cl-029…032` = 4), energy-audio-weather-system **39 → 43**
+(+`ctl-en-009…012` = 4). **27 new ids total, none removed, no duplicates.**
+All `python3 -m json.tool` valid. Every changed or
 new numeric expectation was re-derived with throwaway stdlib Python *before*
 editing the JSON (never by running library code). The derivation runs:
 
@@ -205,3 +217,53 @@ heat + passive`; fuse `0x0A → [1, 3]`; escapes `a%2Fb`, `100%25 sure`,
   the first run's single "files were modified" report is the tracked-pyc
   artifact of owner question 4, not a repo change of this branch.
 - `uv run pytest` → **1774 passed**, coverage 99 %, per-module gates green.
+
+## Review round 1
+
+Review verdict **NOT MERGED** (review commit `d4e187d` on
+`review/F.10-findings`); fixed as a delta on top, no commit rewritten.
+Dispositions:
+
+- **Finding 1 (Settled corruption) — fixed, purely subtractively.** The
+  restatement commit prepended the corrected *Settled* opener but never
+  consumed the original paragraph, so `None yet … move the entry here.`
+  dangled glued to LC-F.10-3's Result line — inside the section the owner
+  stops re-checking, asserting the opposite of the entry above it. The fix
+  deletes exactly that residual block (commit *"delete the residual Settled
+  paragraph glued to LC-F.10-3"*). Proof: `git diff --numstat
+  cdcfdce..HEAD -- LIVE-CHECKS.md` shows `117\t5`, and every one of the 5
+  deletion-side lines is one of the five lines of the original paragraph
+  (pasted in the final report message). The report sentence claiming the
+  paragraph had been rewritten in place was wrong about the committed file;
+  corrected above. LC-F.10-3's final Result line now reads, verbatim:
+
+  > – **Result (2026-09-10, generation and firmware not recorded, run by the
+  > owner):** on a 50–100 circuit the midpoint of the full consumer scale
+  > arrived as position 75 and read back as 50 % — the linear rescale over
+  > `[min, max]` holds in both directions; a 1–2 % request does not round
+  > to off. Confirmed; the spec's zero-is-never-rescaled and at-or-below-min
+  > is-off rules ride on that anchor.
+
+  LC-F.10-3 is the last entry of the file; nothing follows it.
+- **Finding 2 (F.6 quote) — acknowledged, no edit here.** `protocol.md` is
+  F.6's; the phrase was not restored. Coordination recorded in Cross-lane
+  note 1 above.
+- **Finding 3 (counts) — fixed.** §Vectors restated from
+  `json.load` output: base 25/32/28/39 → 39/37/32/43; new 14/5/4/4 = 27;
+  none removed, no duplicates.
+- **Finding 4 (`ctl-lt-014`) — fixed.** The `current` clause now cites
+  `lighting.md` §Turn-on planning and README §Value reading rule 1
+  (owner decision N7); "see report §5.1" is gone.
+- **Finding 5 (attribution) — fixed.** The *Settled* intro now sources the
+  ventilation specifics (speed 50, `ventReason` 7, profile index −1) to
+  **LC-A.11-6** beside the audit; LC-F.10-1's read-back and disarm claims are
+  attributed to the existing [O 2026-09-13] record in
+  `docs/spec/controls/access-security.md` §Alarm rather than asserted bare,
+  and "reproduced what the app showed" became what that record carries
+  (reproduced the arming performed).
+- **Finding 6 (array-vs-object) — fixed by naming the contradiction.**
+  `energy.md` states that the document's prose "Current predictions as JSON
+  array" (§PV 4825) contradicts the object example printed directly beneath
+  it; the example is cited as the ruling statement, the prose line flagged
+  as a defect, and `ctl-en-009`'s source says the same in one clause. The
+  not-an-object → no-forecast fallback is unchanged.
