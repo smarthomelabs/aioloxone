@@ -24,7 +24,7 @@ a derived body:
 | `scripts/guard/protected-paths.txt`, `PARITY.sha256` | `LANE.json` and `.r3-lane-state/` join the owner-only list; parity hash regenerated (`bash scripts/guard/parity.sh`: 11 files match) |
 | `docs/rework/queue/RUN-R.3.md` | §Lane setup and §Cleanup rewritten for the repository flow ("no scratch copies and no extra worktrees during R.3") |
 
-## Delivery: protected files ride the patch (forced deviation)
+## Delivery: protected files ride the patch (owner ruling of 2026-11-04)
 
 Every `scripts/r3/**` file and `docs/provenance/owner-patches/` are on the
 owner-only list, and the shared `prek` `protected-files` hook refuses agent
@@ -38,20 +38,25 @@ protected-files: scripts/r3/build-lane-repo.sh: owner-only (scripts/r3/); commit
 protected-files: docs/provenance/owner-patches/.h2-probe.patch: owner-only (docs/provenance/owner-patches/); commit with ALLOW_PROTECTED_EDIT=1 if the owner intends it
 ```
 
-Therefore **all script changes ride the attachment**
-`docs/rework/reports/owner-patches/20-r3-lane-repository-sandbox.patch`
-(11 files; applies `git apply --check` clean onto `6546c55`; apply after
-patch 17, `git apply -3` if anything drifted). Two deviations the owner
-must know:
+Therefore **all script changes ride the patch attachment**, delivered per
+the owner ruling of 2026-11-04 (option 4: no `ALLOW_PROTECTED_EDIT`):
 
-1. The package (and the patch's own header) name `docs/provenance/owner-patches/`
-   as the attachment's home; that directory is itself owner-only, so the
-   file is committed under `docs/rework/reports/owner-patches/` with the
-   mandated filename. The owner moves it when accepting, and adds the
-   README table row (the README is in the protected directory too).
-2. If `ha-loxone-miniserver` mirrors `scripts/guard/`, mirror the
-   `protected-paths.txt` bytes and regenerate `PARITY.sha256` in BOTH
-   repositories, as patches 22/22i do.
+| | |
+|---|---|
+| path (committed) | `docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch` |
+| sha256 | `ab81413e12478b628041d102ebc1d65bb5f0a83d8910cb71b855a3ed83cc3136` |
+| generated against | `scripts/r3` of `6546c55`; `git apply --check` clean also on this branch's merged tip (`main` = `72793a5` beneath it) — re-verified after the merge; no hunk drifted |
+| apply order | after patch 17 (`git apply -3` if anything drifted since) |
+| contents | 11 files: the three new scripts (mode 755), `dispatch.sh`, `gate.sh`, `sandbox-run.sh`, `sandbox.sb`, `.claude/settings.json`, `opencode.json`, `scripts/guard/protected-paths.txt` (+`LANE.json`, `.r3-lane-state/`) and `scripts/guard/PARITY.sha256` regenerated for this repository (`bash scripts/guard/parity.sh`: 11 files match) |
+
+The proposal is reviewed and merged normally on this branch; the owner
+moves the file into `docs/provenance/owner-patches/` in the same commit
+that applies it, and maintains the `proposed-patches/README.md` table row
+(not the package's to edit).
+
+**Integration mirror duty:** if `ha-loxone-miniserver` mirrors
+`scripts/guard/`, mirror the `protected-paths.txt` bytes and regenerate
+`PARITY.sha256` in BOTH repositories, exactly as patches 22/22i do.
 
 Tests materialise the scripts **from the patch** (`r3_support.materialize_patch20`),
 so the tests run the shipped artefact, not a drifting working copy.
@@ -112,22 +117,21 @@ exactly its dispatch/close test.
 ## Verification
 
 - `uv run ruff check .` / `ruff format --check .` / `uv run mypy` — clean.
-- `uv run pytest` — **1911 passed, 2 skipped, 0 failed**; `uv run prek
-  run --all-files` — all 18 hooks Passed. Neither was true at the base:
-  at `6546c55`, 4× `tests/meta/test_guard_budget.py` and 3×
-  `tests/r3/test_guard_patch17.py` fail (verified by running them in a
-  scratch worktree at the base commit), because they blind-`git apply`
-  owner patches 05–08/15 onto `HEAD`, which now carries that chain in an
-  amended form — the patch files neither apply forward nor reverse onto
-  `HEAD`. That red blocks every python commit through the `pytest-fast`
-  hook, and hook bypasses are guard-blocked for agents, so the harnesses
-  were repaired (commit `94243c2`): per-patch state is decided (applies /
-  byte-present / drifted), drift of a not-landed patch fails, every
-  behavioural assertion is kept, and the two numbered-order replay tests
-  skip with the landed state named while a chain-free tree cannot be
-  reconstructed. The stale assumption and the README's landing table are
-  an owner follow-up worth their own package (the patch artefacts and
-  their test harness had drifted silently).
+- `uv run pytest` — **1913 passed, 0 failed, 0 skipped** on the merged tip;
+  `uv run prek run --all-files` — all 18 hooks Passed. No hook was bypassed
+  on any commit (the guard blocks `--no-verify` for agents; none was needed).
+- History that matters for reviewers: at the original base `6546c55` the
+  suite was red (4× `tests/meta/test_guard_budget.py`, 3×
+  `tests/r3/test_guard_patch17.py`) because the patch-chain harnesses
+  blind-`git apply` owner patches 05–08/15 onto a `HEAD` that now carries
+  them in amended form, and that red blocks every python commit through
+  the `pytest-fast` hook. This branch carried an inline repair; the merge
+  of `main` **dropped it wholesale in favour of the canonical WP-H.0
+  adaptation** (`4ebf832`, report `docs/rework/reports/WP-H.0-main-test-unblock.md`),
+  which reads the applied-patch world with per-test non-vacuity evidence
+  and reaches green without skips. Pointer to the real owner item (which
+  WP-H.0's report also records): the patch artefacts, their harnesses and
+  the README landing table drifted silently when the chain landed amended.
 - `bash scripts/r3/build-lane-repo.sh protocol --dry-run` (patch-applied
   scratch copy, `R3_SHARED` = this checkout, read-only): rc 0, "allow-list
   resolves to 188 file(s); 83 derived file(s) excluded and stubbed", pin
@@ -156,9 +160,21 @@ exactly its dispatch/close test.
 
 - `a41160d` — the patch-20 attachment (docs-only commit: every script byte
   rides inside it; the protected-files hook passed, not skipped).
-- `94243c2` — the 51 new tests plus the harness repair above.
-- the final commit — this report, the RUN-R.3 rewrite, the review addendum
+- `94243c2` — the 51 new tests plus an inline repair of the two
+  patch-chain harnesses.
+- `c32860f` — docs: this report, the RUN-R.3 rewrite, the review addendum
   and the CHANGELOG entry.
+- `c0d5a56` — merge of `main` (`72793a5`): the two conflicted harness files
+  (`tests/meta/test_guard_budget.py`, `tests/r3/test_guard_patch17.py`)
+  resolved to **main's canonical WP-H.0 version wholesale** — the inline
+  repair hunks from `94243c2` are dropped here, byte-identical to main;
+  `tests/r3/r3_support.py` and the new test modules are untouched by main
+  and kept.
+- `477e6b6` — patch 20 moved to `docs/provenance/proposed-patches/` per
+  the owner ruling of 2026-11-04; interim directory removed, header and
+  `r3_support.ATTACHMENT` follow.
+- the final commit — this report's reconciliation update (ruling-convention
+  delivery table, supersession note, merged-tip verification).
 
 No hook was bypassed (the guard blocks `--no-verify` for agents, and no
 `SKIP` was used); every hook ran and passed on every commit. Commits carry
