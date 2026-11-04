@@ -45,8 +45,13 @@ blocking form — the report's numbers are the claim, this is the measurement:
 
 ```bash
 git ls-files -- <the files this branch touches> > .r3-targets
-uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets
+uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets \
+  --prerewrite "$(cat docs/provenance/prerewrite-rev)"
 ```
+
+Since WP-G.4, blocking mode requires `--prerewrite` matching the pin in
+`docs/provenance/prerewrite-rev` (or the dispatch rev as `R3_PREREWRITE`);
+the refusal message itself prints this command shape.
 
 `prek run --all-files` calls the same script report-only (exit 0 by design until
 WP-F.5), so it is never the provenance verdict. Read the summary lines: a
