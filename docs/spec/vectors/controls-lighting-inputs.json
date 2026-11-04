@@ -129,6 +129,7 @@
         "min": 50,
         "max": 100
       },
+      "current": "the merged command_set_position(0) answers the bare position \"0\", which the firmware’s under-min clamp can raise back to min — building the documented off command is the change",
       "expect": {
         "action": "off"
       }
@@ -904,6 +905,7 @@
           "ID778"
         ]
       },
+      "current": "the merged lcv2_is_on reads an unreadable token as on (ctl-lt-037’s current), so [\"ID0\",\"ID778\"] reads on — the token-aware off set is the change",
       "expect": {
         "is_on": false
       }

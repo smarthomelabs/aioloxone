@@ -490,6 +490,7 @@
           5.0
         ]
       },
+      "current": "the merged command_comfort_tolerance raises ValueError outside 0.5…3.0 rather than clamping — clamping the command path is this spec’s rule (README §Arguments out of range)",
       "expect": {
         "actions": [
           "setComfortTolerance/0.5",

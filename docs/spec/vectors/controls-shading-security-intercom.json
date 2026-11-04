@@ -451,6 +451,7 @@
         "is_secured": true,
         "action": "on"
       },
+      "current": "the merged build has no pre-send refusal: requires_code reports and the plain action still goes out — the refusal is CG-G10-4’s interim rule",
       "expect": {
         "requires_code": true,
         "error": "secured-control"

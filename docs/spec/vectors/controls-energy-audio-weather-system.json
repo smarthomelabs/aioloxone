@@ -179,6 +179,7 @@
           10
         ]
       },
+      "current": "the merged device_info_flags/fuse_outputs read ‘Bit n’ as 1 << n, so mask 0x02 answers backup-mode — the base flip LC-A.12-2 decides",
       "expect": {
         "device_info": {
           "mask_2": {
