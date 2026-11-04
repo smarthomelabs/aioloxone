@@ -1138,7 +1138,8 @@ data without touching logic (WP-R §5.3).
   and is redacted the same whether it arrives as JSON *text* or as an
   already-parsed array; text that claims to be the learn result but does not
   parse is replaced whole. The replacement happens once, at the index, not
-  in callers. The marker is the fixed text `[redacted]` — the current
+  in callers (vectors `SI-22` parsed form, `SI-29` text form, `SI-23`
+  unparsable, `SI-30` a plain-text row). The marker is the fixed text `[redacted]` — the current
   module constant `REDACTION` — and it is the marker CG-G10-5's default
   wording carries: credential values are delivered **only** redacted with
   it, including on `TextStateEvent` payloads, never raw (contract pending
