@@ -75,12 +75,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["token", "valid_until", "hash_alg", "unsecure_password"],
-      "description": "No password field: unsecure_password is the unsecurePass flag [D], not a credential. valid_until: seconds since 2009-01-01 UTC [D].",
+      "description": "No password field: unsecure_password is the unsecurePass flag [D], not a credential. valid_until: seconds since 2009-01-01 UTC [D]. token_rights and client_uuid are optional (CG-G10-9, CG-G10-10): a store written before them loads unchanged.",
       "properties": {
         "token": { "type": "string", "minLength": 1 },
         "valid_until": { "type": "integer" },
         "hash_alg": { "type": "string" },
-        "unsecure_password": { "type": "boolean" }
+        "unsecure_password": { "type": "boolean" },
+        "token_rights": { "type": ["integer", "null"], "description": "Raw tokenRights bitmap from getjwt [D v16 p. 16-17, p. 30], undecoded; no rule keys on its bits." },
+        "client_uuid": { "type": ["string", "null"], "description": "Client identity the token was issued for, Loxone 8-4-4-16 form (auth.md §4.1); per-session, not a library constant." }
       }
     },
     "SessionStats": {
