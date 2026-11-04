@@ -251,7 +251,7 @@
     },
     {
       "id": "ctl-sh-017",
-      "source": "[D absence v16 §Jalousie 3649-3656 + v17 §Jalousie 3694-3701 + S] animation 6 has no page reference in either export and no word awning anywhere, so it is unsupported: no device class, never a guess (E-70)",
+      "source": "[D absence v16 §Jalousie 3649-3656 + v17 §Jalousie 3694-3701 + S] animation 6 has no page reference in either export and no word awning anywhere, so it is unsupported: no device class, never a guess",
       "given": {
         "type": "Jalousie",
         "op": "cover_kind",

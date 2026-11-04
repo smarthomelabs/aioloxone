@@ -742,7 +742,7 @@
       "expect": {
         "text": "ID12"
       },
-      "current": "the merged lcv2_mood_id answers None (int(\"ID12\".strip()) fails), so parse_mood_list drops every mood of such a project and lcv2_plain_turn_on_command falls to `plus` — E-42"
+      "current": "the merged lcv2_mood_id answers None (int(\"ID12\".strip()) fails), so parse_mood_list drops every mood of such a project and lcv2_plain_turn_on_command falls to `plus`"
     },
     {
       "id": "ctl-lt-033",
