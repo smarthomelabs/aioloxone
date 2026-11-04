@@ -24,6 +24,11 @@ that is created instead of listed is still the owner's act.
 The *before* world is HEAD plus the patches the owner has not applied (17, 20):
 those are also delivered, so the before tree materialises them the way
 ``test_guard_patch17.py`` does, and the after tree is that tree plus patch 21.
+
+REVIEW-H.4 finding 1 adds the rule patch 21 must not cross: rewriting ``mode_path``
+may not delete patch 17's G-8 ``file://`` denial — the last test block re-proves it
+denies on the patched tree, and pins every PARITY.sha256 line against the patched
+bytes (finding 4: patch 21 rewrites two of them).
 """
 
 from __future__ import annotations
@@ -321,6 +326,30 @@ def test_git_tag_lists_only_when_the_listing_is_spelled(before: Path, after: Pat
 
 
 # ---------------------------------------------------------------------------
+# G-8: patch 21 rewrote mode_path and must keep patch 17's file:// denial
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["url", "href", "uri"])
+def test_a_file_url_is_still_denied_on_the_patched_tree(after: Path, tmp_path: Path, key: str) -> None:
+    """REVIEW-H.4 finding 1: patch 21 rewrote ``mode_path``; patch 17's G-8 rule — under a
+    clean-room run no ``file://`` URL opens at all, under any argument key — must survive
+    the rewrite on the patched tree. (The review caught patch 21's first delivery deleting
+    it; patch 24 only touches ``scripts/r3/dispatch.sh``, so the guard bytes of this
+    17+20+21 tree are the guard bytes of the full chain.)"""
+    lane = _built_lane(tmp_path / f"g8-{key}")
+    payload: dict[str, object] = {
+        "tool_name": "mcp__chrome-devtools__navigate_page",
+        "tool_input": {key: "file:///tmp/x/README.md"},
+    }
+    denied, out = _verdict(after, "guard_paths.sh", payload, lane)
+    assert denied, f"patch 21 deleted patch 17's file:// denial (key {key}):\n{out}"
+    assert "file://" in out, f"the denial must name what it denies:\n{out}"
+    # the restoration must not break the honest shapes: an in-lane path read stays open.
+    assert not tool(after, "Read", {"file_path": "README.md"}, lane)[0]
+
+
+# ---------------------------------------------------------------------------
 # the patch is the shipped artefact, and the manifest knows its own bytes
 # ---------------------------------------------------------------------------
 
@@ -334,8 +363,15 @@ def test_patch_21_is_byte_what_it_claims_and_records_the_new_parity(after: Path)
         check=False,
     )
     assert reverse.returncode == 0, f"patch 21 is not byte-what it claims to be: {reverse.stderr}"
+    # Every PARITY line, not just _policy.py: patch 21 rewrites the guard_paths.sh entry
+    # too (patch 17 moved that file without regenerating the list), and a stale line in
+    # either makes the guard-parity hook fail on the owner's applied tree (REVIEW-H.4
+    # finding 4). The tree under test is the real chain apply — this hashes the bytes
+    # the patch actually installs.
     manifest = (after / "scripts" / "guard" / "PARITY.sha256").read_text(encoding="utf-8")
-    line = next(line for line in manifest.splitlines() if line.endswith("scripts/guard/_policy.py"))
-    listed = line.split()[0]
-    digest = hashlib.sha256((after / "scripts" / "guard" / "_policy.py").read_bytes()).hexdigest()
-    assert listed == digest, "patch 21 moved _policy.py without regenerating PARITY.sha256"
+    for line in manifest.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        listed, path = line.split()
+        digest = hashlib.sha256((after / path).read_bytes()).hexdigest()
+        assert listed == digest, f"the patched tree moved {path} without regenerating its PARITY.sha256 line"

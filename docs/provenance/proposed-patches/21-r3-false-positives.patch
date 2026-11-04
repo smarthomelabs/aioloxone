@@ -1,5 +1,5 @@
 diff --git a/docs/provenance/owner-patches/guard-clean-room-cases.sh b/docs/provenance/owner-patches/guard-clean-room-cases.sh
-index 56c37bb..ea6d0ea 100644
+index 56c37bb..a118854 100644
 --- a/docs/provenance/owner-patches/guard-clean-room-cases.sh
 +++ b/docs/provenance/owner-patches/guard-clean-room-cases.sh
 @@ -55,15 +55,25 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_
@@ -29,7 +29,7 @@ index 56c37bb..ea6d0ea 100644
          -h | --help)
              usage
              exit 0
-@@ -100,9 +110,50 @@ ggit() { # one -u per variable: `env -u A B git` reads B as the program, which i
+@@ -100,9 +110,49 @@ ggit() { # one -u per variable: `env -u A B git` reads B as the program, which i
      env "${drop[@]}" git "$@"
  }
 
@@ -52,7 +52,7 @@ index 56c37bb..ea6d0ea 100644
 +
 +cleanup() { # remove only what the provisioning below created, never what the host already had
 +    local name
-+    for name in ${PROVISIONED_WT[@]+"${PROVISIONED_WT[@]}"}; do
++    for name in "${PROVISIONED_WT[@]+"${PROVISIONED_WT[@]}"}"; do
 +        ggit -C "$primary" worktree remove --force "$name" 2>/dev/null || rm -rf "$name"
 +    done
 +    if [ "${PROVISIONED_BRANCH-0}" = 1 ]; then
@@ -71,7 +71,6 @@ index 56c37bb..ea6d0ea 100644
 +    }
 +    if ggit -C "$primary" worktree list --porcelain | grep -qx 'branch refs/heads/main'; then
 +        PROVISIONED_BRANCH=0 # `main` checked out somewhere else: build an anonymous worktree
-+        PROVISIONED_BRANCH=0
 +        ggit -C "$primary" worktree add --detach -q "$primary/.wt/main" main
 +    else
 +        PROVISIONED_BRANCH=1
@@ -82,7 +81,7 @@ index 56c37bb..ea6d0ea 100644
  ref_home="\$HOME/github/PyLoxone"
  cache="\$HOME/Library/Caches/pyloxone"
  notes="\$HOME/github/loxone-mac/docs/pyloxone"
-@@ -190,6 +241,11 @@ check() { # check <expect> <switch> <guard> <payload> [cwd] [VAR=value…]
+@@ -190,6 +240,11 @@ check() { # check <expect> <switch> <guard> <payload> [cwd] [VAR=value…]
  scratch="$(mktemp -d)/lanes"
  mkdir -p "$scratch"
 
@@ -94,7 +93,7 @@ index 56c37bb..ea6d0ea 100644
  make_lane() { # make_lane <directory>
      local lane="$1"
      mkdir -p "$lane/src/aioloxone/protocol" "$lane/src/aioloxone/structure" \
-@@ -245,14 +301,69 @@ rm -f "$scratch/plain/lane/.r3-forbidden" "$scratch/plain/lane/.r3-removal"
+@@ -245,14 +300,69 @@ rm -f "$scratch/plain/lane/.r3-forbidden" "$scratch/plain/lane/.r3-removal"
  # row that runs in a plain checkout (the shared one this script lives in) has no
  # `.r3-forbidden` at all, and patch 15 denies src/ and tests/ reads there whether or not a
  # hash was exported — for the right reason, but not the reason the row is asking about.
@@ -166,7 +165,7 @@ index 56c37bb..ea6d0ea 100644
  lane="$scratch/lane-post"
  pre="$scratch/lane-pre"
  plain="$scratch/plain/lane"
-@@ -437,7 +548,10 @@ check deny on guard_bash.sh "command:cat $primary/s?c/aioloxone/protocol/ll.py"
+@@ -437,7 +547,10 @@ check deny on guard_bash.sh "command:cat $primary/s?c/aioloxone/protocol/ll.py"
  check deny on guard_bash.sh "command:cat $primary/SRC/aioloxone/protocol/ll.py" "$pre"
  check deny on guard_bash.sh "command:cat $primary/.wt/ma*/src/aioloxone/protocol/ll.py" "$pre"
  check deny on guard_bash.sh "command:cat $primary/.wt/MAIN/src/aioloxone/protocol/ll.py" "$pre"
@@ -178,7 +177,7 @@ index 56c37bb..ea6d0ea 100644
  check deny on guard_bash.sh 'command:cat ~/github/wt/aioloxone-m*/src/aioloxone/protocol/ll.py' "$pre"
  check deny on guard_bash.sh "command:rg -n \"def \" $primary" "$pre"
  check deny on guard_bash.sh "command:rg -n \"def \" $primary/.wt" "$pre"
-@@ -621,6 +735,44 @@ check allow on guard_paths.sh 'read:README.md' "$scratch/pyloxone-scratch/lane"
+@@ -621,6 +734,44 @@ check allow on guard_paths.sh 'read:README.md' "$scratch/pyloxone-scratch/lane"
  check allow on guard_bash.sh "command:cat $scratch/pyloxone-scratch/lane/README.md" "$lane"
  check allow on guard_paths.sh "glob:**/*.md%docs/spec" "$lane"
 
@@ -224,7 +223,7 @@ index 56c37bb..ea6d0ea 100644
  #
  # Every row in this block is a measurement from the 2026-11-03 review
 diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
-index baf074c..289b078 100644
+index baf074c..e4ff849 100644
 --- a/scripts/guard/PARITY.sha256
 +++ b/scripts/guard/PARITY.sha256
 @@ -4,13 +4,13 @@
@@ -232,7 +231,7 @@ index baf074c..289b078 100644
  # scripts/guard/parity.sh says what a mismatch means.
  29f13602d2581d81ffbf3d6e744dc1fb103f6675cec218321385b3b596dda8e3  scripts/guard/_lib.sh
 -b47db4c93ff4edafb65f2a515204abee610778b0332ec95072558a03994e38ea  scripts/guard/_policy.py
-+0d0de05f862b4f7e0871544cab91fc678ee2aab559eb995ec18abc993899b880  scripts/guard/_policy.py
++e78d83714f3eb984b61ad0c9499d56b1d4a001eaa0ec922613e585eeb3921b2b  scripts/guard/_policy.py
  1f6c763d90cf687f52628446e0d29c55310a136fd4bb2c70634bc9efd8dda2c4  scripts/guard/check_commit_msg.sh
  194fd3fd3e0235f555188766bdaa4fc3790b4962fb3dbfc3f7b91e264af9341a  scripts/guard/check_protected.sh
  c984ad1b2861f14d66f154bf9d850679e272454e18e07e5197b41afb8ac803b2  scripts/guard/deny_loxone_writes.sh
@@ -244,7 +243,7 @@ index baf074c..289b078 100644
  b652a783d96dc7908c4e17b0055f762db0dd2836ea0c40fda25e3329c5af9a83  scripts/guard/parity.sh
  08a0e7e2fc5516c42e7f98c1eb4281431666835958f4124bd273e012a209449d  scripts/guard/protected-paths.txt
 diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
-index edd3728..804949a 100755
+index edd3728..d85a8e0 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -164,6 +164,11 @@ def _strings(args: dict[str, object], *keys: str) -> list[str]:
@@ -407,38 +406,7 @@ index edd3728..804949a 100755
          return None
      if subcommand not in GIT_SHAPED:
          return (
-@@ -2489,30 +2582,9 @@ CREDENTIAL_PATTERN = (
- )
-
-
--def file_url_denied(args: dict[str, object]) -> str | None:
--    """Return the reason when a tool call opens a local file through a URL (finding G-8, patch 17).
--
--    MCP tools carry their target under names the path rules never see: an inspector
--    names it ``path`` (already judged), a browser-style navigator names it ``url``,
--    and a ``file://`` URL is a path in disguise — the same read, spelled for a tool
--    the guard did not know. Under a clean-room run no ``file://`` URL opens at all,
--    under any key: the lane reads its files through the file tools, whose paths are
--    judged, never through a browser or an MCP server’s URL field.
--    """
--    for key in ("url", "href", "uri", "file_path", "filePath", "path", "notebook_path"):
--        value = args.get(key)
--        if isinstance(value, str) and value.strip().lower().startswith("file://"):
--            return f"a clean-room run opens no local file through a tool URL ({value!r}): every file:// URL is denied"
--    return None
--
--
- def mode_path() -> None:
-     """Judge one file path (or search pattern) from a tool call, in the checkout that owns it."""
-     args = _args(_payload())
--    if clean_room_armed():
--        url_deny = file_url_denied(args)
--        if url_deny:
--            deny(url_deny)
-     raw = os.environ.get("GUARD_PATH") or _first(args, "file_path", "filePath", "path", "notebook_path")
-     patterns = _strings(args, "pattern", "include", "glob", "query")
-     if not raw and not patterns:
-@@ -2523,12 +2595,23 @@ def mode_path() -> None:
+@@ -2523,12 +2616,23 @@ def mode_path() -> None:
          if outside:
              deny(f"clean-room run: {outside} (WP-R section 3).")
      if patterns:
@@ -466,7 +434,7 @@ index edd3728..804949a 100755
          budget_exit()  # that walk is what was expensive: do not answer "allow" late (G-10)
 
      target = resolved_target(raw)
-@@ -2546,6 +2629,37 @@ def mode_path() -> None:
+@@ -2546,6 +2650,37 @@ def mode_path() -> None:
      budget_exit()
 
 
@@ -504,7 +472,7 @@ index edd3728..804949a 100755
  def deny_or_pass(reason: str | None) -> None:
      """Deny with the clean-room wording, or return."""
      if reason:
-@@ -2622,17 +2736,39 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
+@@ -2622,17 +2757,39 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
          )
 
 
