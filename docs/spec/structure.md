@@ -1188,7 +1188,8 @@ data without touching logic (WP-R §5.3).
   project-chosen name (rooms, categories, controls, operating-mode names)
   are project or personal data. Nothing may put them into fixtures, docs
   or logs [AGENTS rule 2]; synthetic fixtures use invented names, uuids
-  and values only.
+  and values only. This list *is* the mark list — one set, pinned for the
+  structure-model view by vector `SI-31` (`structure-index.json`).
 - **SR-7.6 [contract, CG-3 ruled]** The shareable payload is **one
   hook**, and the owner's CG-3 ruling of 2026-11-01 fixes the names, so
   this is no longer "pending": module **`aioloxone.redaction`**, the
