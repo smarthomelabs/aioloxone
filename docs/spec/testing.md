@@ -144,10 +144,14 @@ it, where the signal is not a code the device sent) [P].
 
 | `Fault` member | Parameters, and what the device then does | Row of transport §7.4 (or the named owner) |
 |---|---|---|
-| `CLOSE_4003` … `CLOSE_4008` | close the socket with that code, at the moment the scenario asks (§2: the immediate-after-handshake timing is documented for 4003 alone) | `close-4003` (fatal) · `close-4004`/`close-4005` (reconnect, back-off reset) · `close-4006` (fatal) · `close-4007` (60 s floor) · `close-4008` (slots exhausted) |
-| `CLOSE_CODE` | `code=` — any close code, including one this spec does not list (4999) and the websocket's own 1009/1012/1013 | `code-<n>` as listed there; an unlisted code is the **unknown-close-code** row, which is the point of the fault |
-| `CLOSE_1000`, `CLOSE_1011` | a server-initiated clean close / an abrupt 1011 | the `close 1000 / 1001 / 1006 / 1011` row |
-| `OVERSIZED_FRAME` | one websocket message frame larger than transport §6.5's bound (the client's own 5 MiB constant), sent when armed | the `close 1009` row: the client refuses the frame as a connection error, the pass ends retryable, the body is never truncated silently |
+| `CLOSE_4003` | close the socket with 4003 (blocked) — the one code whose documented moment is "right after the handshake" (§2) | `close-4003`: fatal, never retried, `auth_required`/`user-blocked` |
+| `CLOSE_4004`, `CLOSE_4005` | a user was changed / the connected user was changed, at the moment the scenario asks | `close-4004`/`close-4005`: reconnect promptly with `reset_backoff` true |
+| `CLOSE_4006` | the requesting user is disabled | `close-4006`: fatal, never retried, `user-disabled` |
+| `CLOSE_4007` | firmware update running | `close-4007`: retry with the 60 s floor, no different reauthentication |
+| `CLOSE_4008` | no event slot free | `close-4008`/`code-901`: back off, `slots_exhausted` once per outage |
+| `CLOSE_CODE` | `code=` — **any** close code: one this spec does not list (4999), or the websocket's own 1009/1012/1013, or 1006 | the listed `close-1009`, `close-1012`/`close-1013` rows; an unlisted code is the **unknown-close-code** row, which is the point of the fault |
+| `CLOSE_1000`, `CLOSE_1011` | a server-initiated clean close / an abrupt 1011 | `close-1000`/`close-1001`/`close-1006`/`close-1011` row (retryable, delay floor 0) |
+| `OVERSIZED_FRAME` | one websocket message frame larger than transport §6.5's bound (the client's own 5 MiB constant), sent when armed | `close-1009`: the client refuses the frame as a connection error, the pass ends retryable, the body is never truncated silently |
 | `DROP_TCP` | the TCP connection dies with no close frame | the `TCP/network errors` half of that row |
 | `STALL` | half-open socket: answer nothing, push nothing | the **watchdog timeout** row (§6.3 of the transport spec) |
 | `NO_REPLIES` | accepted requests, no answers | the same watchdog row |
