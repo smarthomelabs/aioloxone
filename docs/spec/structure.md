@@ -576,7 +576,9 @@ capture shapes]. Rules:
   *block-like* iff it carries a `uuidAction` member whose value is a string
   or a `states` member whose value is an object; such an object
   contributes its `uuidAction` string (when present) and **every string
-  found anywhere inside its `states` object** (SR-1.2's list tolerance
+  value found anywhere inside its `states` object** — values only, never
+  the state *names* (`SI-08`/`SI-09`: names like `state` or `changed`
+  never enter the index; SR-1.2's list tolerance
   included). **Section maps (T-42):** the top-level `globalStates` object
   is not block-like (it is a name → uuid map), and its string values are
   **counted in index (a) too** — every one of them, documented names and
@@ -867,8 +869,10 @@ the caller's unit **only when the format carries none**.
      namespaced ones…) are template syntax the structure layer must not
      expand [R] — leave them verbatim.
   4. **Unit append — only if the format carries none.** *Carries a unit*
-     has exactly one test, computed on the format text: remove every value
-     placeholder and every occurrence of the first conversion specifier,
+     has exactly one test, computed on the format text: remove every
+     `<…>` template token — value placeholders and non-slot tokens alike,
+     the same removal SR-5.3's unit text performs — and every occurrence
+     of the first conversion specifier,
      collapse `%%` to `%`, trim outer whitespace — the remainder is the
      SR-5.3 raw unit text, and the format **carries a unit iff that
      remainder is non-empty**. Non-empty → append nothing (step 3 already
@@ -1062,7 +1066,19 @@ LC id.
   bit is set (fail closed on an unknown side; the transport derives the
   side from the probe reply's `local` attribute and knows it whenever
   the reply carries one — transport.md §3.4's probe table, cited —
-  G.12's file). The **caller** (the transport, which knows
+  G.12's file). **Named divergence (WP-G.13 review round 1):** the
+  CG-G10-12 row words the same default as *"`None` means 'ask as an
+  internal connection' (today's behaviour)"*, and that wording
+  contradicts **both** its own parenthetical — today's merged
+  `Restrictions.read_only` is the either-bit, fail-closed reading, so
+  "as internal" is not today's behaviour — **and** this rule with
+  vectors `SL-31`…`SL-34` (bitmap 32 under an unknown side: writable
+  under "as internal", refused here). Under README P-2 the interim
+  reading binds, and `SL-31`…`SL-34` pin **fail closed**; the gate row
+  needs the owner's correction to *"side unknown: refuse when either
+  read-only bit is set"* — recorded as a hand-off in this package's
+  report; `contract-pending.md` is not this layer's file to edit.
+  The **caller** (the transport, which knows
   local-vs-remote — SR-6.1) passes the side; the structure layer answers the
   pure question `(restrictions, lock, side) → writable`. Whether firmware
   itself enforces the bits *per side* or globally is unobserved — no non-zero

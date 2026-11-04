@@ -125,7 +125,7 @@
     },
     {
       "id": "SR23-01-floor-equal",
-      "source": "structure.md SR-2.3 (floor 10.2.0 [D Communicating v16 p.4, 29], [I] retired by documentation, WP-F.9 S-35)",
+      "source": "structure.md SR-2.3 (floor 10.2.0 [P built on D Communicating v16 p.4, 29] - this library's decision, not a Loxone statement; WP-F.9 S-35)",
       "given": {"at_least": "10.2.0", "floor": [10, 2, 0]},
       "expect": true
     },
