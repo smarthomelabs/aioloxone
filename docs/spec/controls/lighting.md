@@ -194,7 +194,8 @@ Commands:
 * `off` — "Disables the dimmer, sets position to 0" [D §Dimmer 2461-2462].
 * `{pos}` — set position, formatted by the shared number rule (README):
   `75`, `75.5` [D §Dimmer 2463-2464]. **A 0 % request is never sent as a
-  bare `{pos}`=0**: the documented clamp ("under min, min will be set")
+  bare `{pos}`=0**: the documented clamp ("if position is over min
+  [sic — the document's own misprint for *under*], min will be set")
   applies to every bare position [D §Dimmer 2465-2466], so on a
   min-above-zero circuit a wire `0` can come back lit; the documented
   route to 0 is `off` [D §Dimmer 2461-2462]. **`command_set_position(0)`
