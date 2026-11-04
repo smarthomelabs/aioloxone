@@ -9,9 +9,11 @@ package proposes and the owner applies. The second review (2026-11-03,
 `docs/rework/reports/REVIEW-2026-11-03-lib-guards.md`) measured holes in the rules
 WP-F.2 shipped. The rows in
 `docs/provenance/owner-patches/guard-clean-room-cases.sh` are those measurements;
-run against a tree with `05`–`08` alone, 98 of the 233 rows fail (90 rows the old
+run against a tree with `05`–`08` alone, 106 of the 250 rows fail (98 rows the old
 guard lets through, 8 rows it denies that the lane needs), and against
-`05 06 07 08 15` every one of the 233 rows behaves.
+`05 06 07 08 15` every one of the 250 rows behaves. The WP-G.2 review round
+(`docs/rework/reports/REVIEW-G.2.md`) is what measured the subtree rule, the
+missing-list fail-closed and the path-list flags below.
 
   * G-1, a path is the file the volume opens, not the string that spells it. On
     APFS `cat SRC/aioloxone/protocol/ll.py` and `…/.wt/MAIN/src/…` open the file
@@ -43,10 +45,15 @@ guard lets through, 8 rows it denies that the lane needs), and against
     subcommands (`diff`, `show`, `log`, `worktree list`), where any patch-producing
     flag (`-p`, `-U<n>`, `--unified`, `--cc`, `--word-diff`, …), any `$` or backtick
     the guard cannot see through, and any `:path` index copy is refused before the
-    arguments are read. `git grep` is refused outright: it prints the matched *line*
-    of every file it walks, so at the anchor it walks the derived bodies too without
-    ever being asked for them, and `grep`/`rg` with an in-lane path does the same
-    job under the path rules. Content
+    arguments are read. `git grep` is refused outright: it walks the index/HEAD
+    tree, not the worktree, so at the anchor it walks the derived bodies without
+    ever being asked for them (`grep`/`rg` with an in-lane path does the same job
+    under the path rules). The three path-*listing* flags (`--stat`, `--name-only`,
+    `--name-status`) are content too: their whole answer is the list of paths a
+    revision touched, and at the anchor that list is the removal commit's footprint
+    — `git log --stat HEAD~1` and `git show --stat` are refused next to
+    `git diff --name-only <rev>`, while `--oneline` and `--format=…` stay allowed
+    because the lane has to report commit ids. Content
     is allowed only at HEAD or a commit after `.r3-removal`, and never for a path
     that is listed *and still derived* — which is what keeps
     `git diff -- src/aioloxone/protocol/ll.py` working once the lane rebuilt that
@@ -55,12 +62,18 @@ guard lets through, 8 rows it denies that the lane needs), and against
     no longer depends on the environment surviving a restart: `clean_room_armed()`
     reads `CLEAN_ROOM=1` *or* the presence of `.r3-forbidden` in the session's own
     checkout, and `guard_bash.sh` calls the mode unconditionally so the policy
-    decides. `marker_state()` fails closed: if the orchestrator exported
-    `R3_FORBIDDEN_SHA256` and the lane's `.r3-forbidden` is missing or does not
-    match it, every read under `src/` and `tests/` is refused, because the file
-    that says which bodies are derived can no longer be believed; if it exported
-    `R3_REMOVAL` and `.r3-removal` is not that commit, no git object read is
-    allowed. Writing the two files is WP-G.3's half (patch `16`).
+    decides. `marker_state()` then fails closed, and the prompt's rule is taken
+    literally: with the rules armed, a **missing** `.r3-forbidden` denies every read
+    under `src/` and `tests/` whether or not anything was exported — conditioning
+    that on `$R3_FORBIDDEN_SHA256` left `rm .r3-forbidden` open in exactly the
+    window between this patch and the dispatch (WP-G.1) plus the write protection
+    (WP-G.3), and conditioning it on "recognisably a lane" is weaker still, because
+    before the removal commit there is no `.r3-removal` to recognise and that is
+    when every listed body is still on disk. A hash that does not match the exported
+    one denies the same way; so does `.r3-removal` not resolving to `$R3_REMOVAL`,
+    for git object reads. The rule is scoped to the derived tree — the same lane
+    still reads its README and runs git for names — and an ordinary run simply
+    leaves `CLEAN_ROOM` unset. Writing the two files is WP-G.3's half (patch `16`).
   * G-7, ordinary spellings reached the reference and the imported history:
     `curl -sL https://raw.githubusercontent.com/someone/Py%6Loxone/...`,
     `gh api repos/someone/Py%6Loxone/readme`, `find ~/github … -exec head`,
@@ -89,10 +102,20 @@ guard lets through, 8 rows it denies that the lane needs), and against
     (`TIME_BUDGET` 6 s, `PATH_TOKEN_BUDGET` 150 distinct paths, override
     `GUARD_TOKEN_BUDGET`), counts one token per distinct path however many rules
     ask about it, caches its git probes per directory, and denies a command that
-    cannot be checked in time rather than answering late. `guard.ts` gains a
-    9 s `spawnSync` timeout and treats `ETIMEDOUT` or a null status as a denial: a
-    timeout is not "no verdict". Re-measured with this patch: 50 paths 0.29 s
-    allow, 150 paths 0.35 s allow, 200 and 400 paths denied in 0.22 s.
+    cannot be checked in time rather than answering late. The counter only moves
+    while paths are being judged, so a mode that never reaches the token loop can
+    still overrun a hook: `budget_exit()` asks the budget once more at every point
+    a mode answers "allow" (`mode_writes`, both answer points of `mode_path` and
+    the end of `mode_clean_room`), which is what finding G-10's "denied, not
+    answered late" means for a mode as well as for a command
+    (`tests/meta/test_guard_budget.py` pins the budget denial itself). `guard.ts`
+    gains a 9 s `spawnSync` timeout and treats `ETIMEDOUT` or a null status as a
+    denial: a timeout is not "no verdict". Re-measured with this patch: 50 paths
+    0.29 s allow, 150 paths 0.35 s allow, 200 and 400 paths denied in 0.22 s.
+    `GUARD_TOKEN_BUDGET` is a switch a lane could set to disarm the budget, so
+    patch `16` owns adding it to the list of guard switches the environment may
+    not set (WP-G.3); until then it is only ever read from the host environment,
+    which the lane has no write access to.
   * G-16, the rules read the lane's own words as the reference: 21 must-allow rows
     failed from a worktree whose path happened to contain the old project's name.
     The name rule now matches the part of a path the command spelled
@@ -108,9 +131,15 @@ guard lets through, 8 rows it denies that the lane needs), and against
 One change in how a body is recognised as still derived, which several rules above
 depend on: `still_derived_body` compares the working copy against the removal
 commit, and a listed *directory* — `.r3-forbidden` spells a whole package as
-`src/aioloxone/structure/` — is compared as a subtree with one `git diff
---name-only <anchor> -- <path>`. Before this the directory form of the list read
-as "nothing derived", and `rg -n "def " src/` walked straight into it.
+`src/aioloxone/structure/` — is compared as a subtree: `git ls-tree -r <anchor>`
+gives the paths the anchor holds under it, `git diff --name-only <anchor>` gives
+the ones this worktree changed, and the directory is still derived while **any** of
+the first set is missing from the second. Asking only whether *anything* under the
+directory differs was the first cut, and it opened the whole package as soon as the
+lane rebuilt one file in it: the structure lane rebuilds `index.py`, and
+`grep -rn def src/aioloxone/structure` then printed the sibling lane's untouched
+`nodes.py` (review F-1). Before any subtree rule at all, that same walk reached the
+imported bodies from `rg -n "def " src/`.
 
 Deliberately not here, because argv is all a hook sees: a path built at run time
 out of variables (`V=PyLox; cat "$V"one/README.md`), a program reading a script
@@ -121,7 +150,7 @@ review's G-4, G-5, G-6, G-8 and G-11..G-15 belong to the library, the fake and t
 WP-G.1 dispatch, and are not touched here.
 
 diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
-index 1d361c3..03dfbfc 100755
+index 1d361c3..dba6aed 100755
 --- a/scripts/guard/_policy.py
 +++ b/scripts/guard/_policy.py
 @@ -34,2 +34,5 @@ from __future__ import annotations
@@ -150,7 +179,7 @@ index 1d361c3..03dfbfc 100755
 +TOKENS_SEEN: set[str] = set()
 +
 
-@@ -54,2 +71,33 @@ def deny(reason: str) -> NoReturn:
+@@ -54,2 +71,47 @@ def deny(reason: str) -> NoReturn:
 
 +def budget_reason() -> str | None:
 +    """Return why this call has outspent the guard's budget, or None while it still fits.
@@ -170,6 +199,20 @@ index 1d361c3..03dfbfc 100755
 +    return None
 +
 +
++def budget_exit() -> NoReturn:
++    """End a mode the way finding G-10 asks: a call that outspent its budget is a denial, not a verdict.
++
++    The wide-command counter only moves while paths are being judged, so a mode that never
++    hits the token loop (one deep path whose ancestors make ``_probe`` walk out of the
++    repository) can still overrun a host's hook timeout and fail open. Every mode therefore
++    asks once more before it answers "allow".
++    """
++    over = budget_reason()
++    if over:
++        deny(over)
++    raise SystemExit(0)
++
++
 +def judge_token(spelling: str = "", base: Path | None = None) -> None:
 +    """Count one judged path — the same path is one token, whatever asks about it — and stop when spent."""
 +    global TOKENS_JUDGED  # noqa: PLW0603 - the counter is per process, which is per tool call
@@ -184,7 +227,7 @@ index 1d361c3..03dfbfc 100755
 +
 +
  # --------------------------------------------------------------------------
-@@ -124,7 +172,28 @@ def reading(args: dict[str, object]) -> bool:
+@@ -124,7 +186,28 @@ def reading(args: dict[str, object]) -> bool:
 
 +#: Plumbing variables that point git at an enclosing repository (finding G-14: a hook
 +#: inherits ``GIT_DIR``/``GIT_INDEX_FILE`` from git itself, and a ``git init`` that
@@ -215,7 +258,7 @@ index 1d361c3..03dfbfc 100755
 +            argv, capture_output=True, text=True, check=False, timeout=15, env=env
 +        )
      except (OSError, subprocess.SubprocessError):
-@@ -136,2 +205,15 @@ def _git(cwd: Path | None, *args: str) -> str | None:
+@@ -136,2 +219,15 @@ def _git(cwd: Path | None, *args: str) -> str | None:
 
 +#: One entry per directory and question (finding G-10): the same worktree root is
 +#: asked for every token of a wide command, and each answer costs a git process.
@@ -231,12 +274,12 @@ index 1d361c3..03dfbfc 100755
 +
 +
  def _probe(target: Path, *args: str) -> Path | None:
-@@ -142,3 +224,3 @@ def _probe(target: Path, *args: str) -> Path | None:
+@@ -142,3 +238,3 @@ def _probe(target: Path, *args: str) -> Path | None:
              continue
 -        out = _git(candidate, *args)
 +        out = _git_cached(candidate, *args)
          if out:
-@@ -165,5 +247,47 @@ def session_root() -> Path:
+@@ -165,5 +261,47 @@ def session_root() -> Path:
 
 +_SESSION_CWD: list[Path | None] = [None]  # one resolution per tool call (the payload never changes)
 +
@@ -286,7 +329,7 @@ index 1d361c3..03dfbfc 100755
 +        "lands there, so running there is reading there"
 +    )
 
-@@ -179,4 +303,10 @@ def primary_root() -> Path | None:
+@@ -179,4 +317,10 @@ def primary_root() -> Path | None:
  def session_worktree() -> Path | None:
 -    """Return the checkout the session works in, or None when it is in none at all."""
 -    return worktree_root(session_cwd()) or worktree_root(session_root())
@@ -299,7 +342,7 @@ index 1d361c3..03dfbfc 100755
 +    """
 +    return worktree_root(session_root()) or worktree_root(session_cwd())
 
-@@ -204,4 +334,8 @@ def under(path: Path, root: Path) -> bool:
+@@ -204,4 +348,8 @@ def under(path: Path, root: Path) -> bool:
  def expand(raw: str, cwd: Path) -> Path:
 -    """Resolve one path token the way the shell would: ``~``, ``$HOME``, then the current directory."""
 -    text = raw.strip()
@@ -310,7 +353,7 @@ index 1d361c3..03dfbfc 100755
 +    """
 +    text = urllib.parse.unquote(raw.strip())
      home = os.environ.get("HOME", "")
-@@ -215,2 +349,109 @@ def expand(raw: str, cwd: Path) -> Path:
+@@ -215,2 +363,109 @@ def expand(raw: str, cwd: Path) -> Path:
 
 +GLOB_METACHARACTERS = re.compile(r"[*?]")
 +BRACKET_GLOB = re.compile(r"\[[^\]]*\]")
@@ -420,7 +463,7 @@ index 1d361c3..03dfbfc 100755
 +
 +
  def _command_substitution(command: str, index: int) -> tuple[str, int]:
-@@ -432,2 +673,163 @@ def clean_inputs(text: str) -> str:
+@@ -432,2 +687,163 @@ def clean_inputs(text: str) -> str:
 
 +#: The project-name pattern, and the patterns that name the reference's *layout*.
 +#: A quoted word is a pattern the lane searches for, not a location it opens:
@@ -584,7 +627,7 @@ index 1d361c3..03dfbfc 100755
 +
 +
  def tainted_path(path: Path) -> str | None:
-@@ -436,3 +838,6 @@ def tainted_path(path: Path) -> str | None:
+@@ -436,3 +852,6 @@ def tainted_path(path: Path) -> str | None:
      The three excluded RE notes are refused even outside a clean-room run: WP-R 3
 -    keeps them from the allow-list because they cite reference code locations.
 +    keeps them from the allow-list because they cite reference code locations. The
@@ -592,7 +635,7 @@ index 1d361c3..03dfbfc 100755
 +    ``name_scope``); ``legacy/``, ``custom_components/loxone`` and the RE notes stay
 +    refused everywhere, because the lane's own tree holds the imported history too.
      """
-@@ -440,5 +845,8 @@ def tainted_path(path: Path) -> str | None:
+@@ -440,5 +859,8 @@ def tainted_path(path: Path) -> str | None:
          return f"{path} is one of the three RE notes WP-R 3 excludes"
 -    if any(under(path, expand(allowed, Path.cwd())) for allowed in ALLOWED_EXTERNAL):
 +    if any(under_or_sibling(path, expand(allowed, Path.cwd())) for allowed in ALLOWED_EXTERNAL):
@@ -603,7 +646,7 @@ index 1d361c3..03dfbfc 100755
 +    text = clean_inputs(path.as_posix())
 +    if any(pattern.search(text) for pattern in LAYOUT_TEXT):
          return f"{path} is the reference implementation or the imported history"
-@@ -447,2 +855,78 @@ def tainted_path(path: Path) -> str | None:
+@@ -447,2 +869,78 @@ def tainted_path(path: Path) -> str | None:
 
 +def derived_locations() -> list[Path]:
 +    """Every ``src``/``tests``/``legacy``/``dist`` of a checkout that is *not* this session's.
@@ -682,13 +725,13 @@ index 1d361c3..03dfbfc 100755
 +
 +
  def allowed_input(path: Path) -> bool:
-@@ -457,10 +941,73 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
+@@ -457,10 +955,73 @@ def segment_tainted(segment: str, cwd: Path) -> str | None:
      text = clean_inputs(segment)
 -    if any(pattern.search(text) for pattern in TAINTED_TEXT):
 +    if REFERENCE_TEXT.search(squashed(name_text(segment, cwd))):
-         return "the reference implementation or the imported history is not readable"
-+    if any(pattern.search(text) for pattern in LAYOUT_TEXT):
 +        return "the reference implementation or the imported history is not readable"
++    if any(pattern.search(text) for pattern in LAYOUT_TEXT):
+         return "the reference implementation or the imported history is not readable"
 +    walkers = None if gate_argv(tokens(segment)) else directory_search_denied
 +    return paths_denied_in(segment, cwd, tainted_path, walkers)
 +
@@ -761,7 +804,7 @@ index 1d361c3..03dfbfc 100755
 +                if why:
 +                    return why
      return None
-@@ -491,20 +1038,73 @@ REMOVAL_FILE = ".r3-removal"
+@@ -491,20 +1052,77 @@ REMOVAL_FILE = ".r3-removal"
  DERIVED_DIRS = ("src", "tests")  # foreign checkouts only: the lane rebuilds its own
 -ALWAYS_DERIVED = ("dist",)  # a wheel built before the rebuild holds the derived code
 -NON_BODY_TOOLS = ("stubgen", "scripts/provenance/", "check_coverage.py")
@@ -830,6 +873,10 @@ index 1d361c3..03dfbfc 100755
 +GIT_SHAPED = ("diff", "grep", "log", "show", "worktree")
 +GIT_PATCH_FLAGS = re.compile(r"^-(p|u|U\d*|c|m|l)$|^--(patch|unified|word-diff|cc|combined|first-parent)")
 +GIT_NAME_SHAPE = re.compile(r"^--(oneline|stat|name-only|name-status|format(=.*)?|shortlog|cherry)$")
++#: The three summary flags whose whole answer is a *list of paths*. A revision's path list is
++#: the removal commit's footprint, so these are treated as content, unlike `--oneline` and
++#: `--format=…`, which report a message or a count (review F-3).
++GIT_PATH_LIST_FLAGS = ("--stat", "--name-only", "--name-status")
 +GIT_FORBIDDEN_REVISION = (
      "cat-file",
      "checkout",
@@ -847,7 +894,7 @@ index 1d361c3..03dfbfc 100755
  REVISH = re.compile(r"^[0-9a-f]{7,40}$|[~^]|@\{", re.IGNORECASE)
 +UNEXPANDED = re.compile(r"\$\(|\$\{|\$[A-Za-z_]|\$\d|`|\$0")
  PACKAGE_FETCH = {
-@@ -523,3 +1123,8 @@ def segment_cwd(segment: str, cwd: Path) -> Path:
+@@ -523,3 +1141,8 @@ def segment_cwd(segment: str, cwd: Path) -> Path:
  def checkout_top(path: Path) -> tuple[Path, str] | None:
 -    """Return ``(checkout root, first component under it)`` for ``path``, or None when it is in no checkout."""
 +    """Return ``(checkout root, first component under it)`` for ``path``, or None when it is in no checkout.
@@ -857,7 +904,7 @@ index 1d361c3..03dfbfc 100755
 +    ``…/aioloxone/.wt/MAIN/src/…`` are another checkout's ``src/`` on APFS (finding G-1).
 +    """
      own = worktree_root(path)
-@@ -527,9 +1132,14 @@ def checkout_top(path: Path) -> tuple[Path, str] | None:
+@@ -527,9 +1150,14 @@ def checkout_top(path: Path) -> tuple[Path, str] | None:
          return None
 -    try:
 -        rel = path.relative_to(own)
@@ -877,24 +924,24 @@ index 1d361c3..03dfbfc 100755
 +        first = next(name for name in DERIVED_DIRS + ALWAYS_DERIVED if fnmatch.fnmatchcase(name, first))
 +    return own, first
 
-@@ -543,2 +1153,4 @@ def derived_path(path: Path) -> str | None:
+@@ -543,2 +1171,4 @@ def derived_path(path: Path) -> str | None:
      if first in ALWAYS_DERIVED:
 +        if first == "legacy":
 +            return f"{path} is the imported history (legacy/): an R.3 lane rebuilds from docs/spec/, not from it"
          return f"{path} is build output: a wheel of the tree before the rebuild holds the derived code"
-@@ -547,3 +1159,3 @@ def derived_path(path: Path) -> str | None:
+@@ -547,3 +1177,3 @@ def derived_path(path: Path) -> str | None:
      session = session_worktree()
 -    if session is not None and own == session:
 +    if session is not None and same_path(own, session):
          return None
-@@ -557,3 +1169,5 @@ def derived_spelling(text: str) -> str | None:
+@@ -557,3 +1187,5 @@ def derived_spelling(text: str) -> str | None:
      owner's host (finding L-3); resolution would only catch it where that link
 -    exists, so the name the shared checkout is known by is matched too.
 +    exists, so the name the shared checkout is known by is matched too. The rule is
 +    skipped inside this session's own checkout, where the same word is a directory the
 +    lane is rebuilding (finding G-16: 21 must-allow rows failed from such a worktree).
      """
-@@ -561,6 +1175,9 @@ def derived_spelling(text: str) -> str | None:
+@@ -561,6 +1193,9 @@ def derived_spelling(text: str) -> str | None:
      session = session_worktree()
 -    if root is None or session == root:
 +    if root is None or session is None or same_path(session, root):
@@ -907,7 +954,7 @@ index 1d361c3..03dfbfc 100755
 +        if re.search(rf"(^|/){re.escape(root.name)}/(?:src|tests|dist|legacy)/", word):
 +            return f"{root} is the shared checkout: its derived tree is not readable in a clean-room run"
      return None
-@@ -573,10 +1190,87 @@ def segment_derived(segment: str, cwd: Path) -> str | None:
+@@ -573,10 +1208,99 @@ def segment_derived(segment: str, cwd: Path) -> str | None:
          return spelling
 -    base = segment_cwd(segment, cwd)
 -    for word in tokens(segment)[1:]:
@@ -939,15 +986,23 @@ index 1d361c3..03dfbfc 100755
 +    no write access (``R3_FORBIDDEN_SHA256`` and ``R3_REMOVAL``, written by WP-G.1's
 +    dispatch), and a mismatch denies:
 +
-+    * ``.r3-forbidden`` missing, or its hash not the exported one → ``list problem``:
-+      every read under ``src/`` and ``tests/`` is refused, because the file that says
-+      which bodies are derived can no longer be believed;
++    * ``.r3-forbidden`` missing → ``list problem``, whatever the environment holds: with
++      no list the guard cannot tell a rebuilt file from the body it replaced, so every
++      read under ``src/`` and ``tests/`` is refused. This is unconditional on purpose
++      (review F-2): the prompt's rule is "a missing ``.r3-forbidden`` … denies every read
++      under ``src/`` and ``tests/``", and conditioning it on the exported hash left G-3's
++      ``rm .r3-forbidden`` hole open in exactly the window after ``05``–``08`` + ``15``
++      and before the dispatch (WP-G.1) and the write protection (WP-G.3) land. Keying it
++      on "is this recognisably a lane" (say, ``.r3-removal`` present) is weaker still:
++      before the removal commit there is no ``.r3-removal``, and that is when every
++      listed body is still on disk. A reviewer or a gate run that does not want the rule
++      leaves ``CLEAN_ROOM`` unset — the rules are inert unless a lane arms them;
++    * ``.r3-forbidden`` present but its hash not the exported one → the same ``list
++      problem``: the file that says which bodies are derived was edited or replaced;
 +    * ``.r3-removal`` not resolving to the exported commit → ``revision problem``: git
 +      object reads are refused.
 +
-+    A ``CLEAN_ROOM=1`` run with no exported hash and no ``.r3-forbidden`` is not a lane
-+    (a reviewer, a gate run in a clean checkout), so nothing is missing and the ordinary
-+    rules hold. Writing to the two files is WP-G.3's half (owner patch 16).
++    Writing to the two files is WP-G.3's half (owner patch 16).
 +    """
 +    key = str(root)
 +    cached = _LANE_MARKERS.get(key)
@@ -967,8 +1022,12 @@ index 1d361c3..03dfbfc 100755
 +            digest = hashlib.sha256(listing.read_bytes()).hexdigest()
 +            if digest != expected_hash:
 +                list_problem = f"{listing} does not match $R3_FORBIDDEN_SHA256 (it was edited or replaced)"
-+    elif expected_hash:
-+        list_problem = f"{listing} is missing while the orchestrator exported $R3_FORBIDDEN_SHA256"
++    elif clean_room_armed():
++        list_problem = (
++            f"{listing} is missing while $R3_FORBIDDEN_SHA256 was exported (the list was deleted)"
++            if expected_hash
++            else f"{listing} does not exist, so no body under src/ or tests/ can be told apart"
++        )
 +    marker = root / REMOVAL_FILE
 +    expected_removal = os.environ.get("R3_REMOVAL", "").strip()
 +    if expected_removal:
@@ -1003,7 +1062,7 @@ index 1d361c3..03dfbfc 100755
 +        return False
 +    return any(under_or_sibling(target, top / name) for name in DERIVED_DIRS)
 
-@@ -585,11 +1279,3 @@ def forbidden_entries(root: Path) -> list[Path]:
+@@ -585,11 +1309,3 @@ def forbidden_entries(root: Path) -> list[Path]:
      """Read the lane's ``.r3-forbidden`` list: one path per line, `#` comments, empty lines skipped."""
 -    listing = root / FORBIDDEN_FILE
 -    if not listing.is_file():
@@ -1016,7 +1075,7 @@ index 1d361c3..03dfbfc 100755
 -    return entries
 +    return marker_state(root)[0]
 
-@@ -597,4 +1283,9 @@ def forbidden_entries(root: Path) -> list[Path]:
+@@ -597,4 +1313,9 @@ def forbidden_entries(root: Path) -> list[Path]:
  def forbidden_path(path: Path, root: Path) -> bool:
 -    """Return True when ``path`` is one of the bodies this lane's rebuild replaces."""
 -    return any(path == entry or under(path, entry) for entry in forbidden_entries(root))
@@ -1028,16 +1087,19 @@ index 1d361c3..03dfbfc 100755
 +    target = fold(path)
 +    return any(target == fold(entry) or target.startswith(fold(entry) + "/") for entry in forbidden_entries(root))
 
-@@ -608,2 +1299,8 @@ def still_derived_body(directory: Path, path: Path) -> bool:
+@@ -608,2 +1329,11 @@ def still_derived_body(directory: Path, path: Path) -> bool:
      reading it is ordinary work.
 +
 +    A listed *directory* (``.r3-forbidden`` spells a subtree as ``src/aioloxone/structure/``)
-+    is compared as a subtree: while the worktree differs from the anchor by nothing under
-+    it, every body inside it is still the imported one. Without that the directory form of
-+    the list — the shape RUN-R.3 writes for a whole package — read as "nothing derived"
-+    and ``rg -n "def " src/`` walked straight into it (finding G-1).
++    is compared as a subtree, and a subtree is derived while **any** path the anchor holds
++    under it is still unchanged: the lane rebuilds ``structure/index.py`` from the spec and
++    ``structure/nodes.py``, its sibling lane's body, is untouched and unreadable. Asking
++    only whether *something* under the directory differs (the first cut of this rule) let
++    the first rebuild open the whole package, so ``grep -rn def src/aioloxone/structure``
++    printed the imported sibling (review F-1). The directory form is the shape RUN-R.3
++    writes for a whole package, so it carries the same weight as a listed file.
      """
-@@ -613,10 +1310,25 @@ def still_derived_body(directory: Path, path: Path) -> bool:
+@@ -613,10 +1343,28 @@ def still_derived_body(directory: Path, path: Path) -> bool:
          return True
 -    try:
 -        rel = path.relative_to(root).as_posix()
@@ -1047,8 +1109,11 @@ index 1d361c3..03dfbfc 100755
          return True
 -    blob = _git(root, "rev-parse", "--verify", "--quiet", f"{anchor}:{rel}")
 +    if path.is_dir():
-+        difference = _git(root, "diff", "--name-only", anchor, "--", rel)
-+        return difference is None or not difference.strip()
++        listed = _git_cached(root, "ls-tree", "-r", "--name-only", anchor, "--", rel)
++        if listed is None:
++            return True  # the anchor cannot be read: assume the body is still in there
++        changed = _git(root, "diff", "--name-only", anchor, "--", rel)  # content-dependent: never cached
++        return bool(set(listed.split()) - set((changed or "").split()))
 +    blob = _git_cached(root, "rev-parse", "--verify", "--quiet", f"{anchor}:{rel}")
      if blob is None or not path.is_file():
          return False  # the removal commit deleted that body and nothing has taken its place
@@ -1068,7 +1133,7 @@ index 1d361c3..03dfbfc 100755
 +        return None
 +    return left[len(right.rstrip("/")) :].strip("/")
 
-@@ -635,6 +1347,16 @@ def segment_forbidden(segment: str, cwd: Path) -> str | None:
+@@ -635,6 +1383,16 @@ def segment_forbidden(segment: str, cwd: Path) -> str | None:
      if git is not None and git[1] in GIT_NON_BODY:
 -        return None  # deleting, staging and committing the body is the lane's job
 -    if any(tool in segment for tool in NON_BODY_TOOLS):
@@ -1088,7 +1153,7 @@ index 1d361c3..03dfbfc 100755
 +def _names_derived_tree(segment: str, base: Path) -> bool:
 +    """Return True when a segment touches this checkout's ``src/`` or ``tests/`` at all."""
      for word in tokens(segment)[1:]:
-@@ -642,6 +1364,33 @@ def segment_forbidden(segment: str, cwd: Path) -> str | None:
+@@ -642,6 +1400,33 @@ def segment_forbidden(segment: str, cwd: Path) -> str | None:
              continue
 -        path = expand(word.rpartition("=")[2] or word, base)
 +        if under_derived_tree(expand(word.rpartition("=")[2] or word, base)):
@@ -1124,7 +1189,7 @@ index 1d361c3..03dfbfc 100755
 +        stripped[: len(prefix)] == list(prefix) and len(stripped) >= len(prefix) for prefix in LANE_ARGV
 +    )
 
-@@ -659,3 +1408,9 @@ def git_paths(args: list[str]) -> list[str]:
+@@ -659,3 +1444,9 @@ def git_paths(args: list[str]) -> list[str]:
  def rev_tokens(directory: Path, args: list[str]) -> list[str]:
 -    """Return the revisions a git segment asks for, including `--source=<rev>` and anything rev-ish."""
 +    """Return the revisions a git segment asks for, including `--source=<rev>`.
@@ -1135,31 +1200,31 @@ index 1d361c3..03dfbfc 100755
 +    but only for arguments that resolve to a path-free object.
 +    """
      stop = args.index("--") if "--" in args else len(args)
-@@ -666,3 +1421,5 @@ def rev_tokens(directory: Path, args: list[str]) -> list[str]:
+@@ -666,3 +1457,5 @@ def rev_tokens(directory: Path, args: list[str]) -> list[str]:
          rev = candidate.partition(":")[0]  # rev:path — the revision is the head
 -        if _git(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}") or REVISH.search(rev):
 +        if _git_cached(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"):
 +            found.append(rev)
 +        elif REVISH.fullmatch(rev) and _git_cached(directory, "rev-parse", "--verify", "--quiet", rev):
              found.append(rev)
-@@ -679,3 +1436,3 @@ def removal_anchor(directory: Path) -> str | None:
+@@ -679,3 +1472,3 @@ def removal_anchor(directory: Path) -> str | None:
          if text:
 -            return _git(directory, "rev-parse", "--verify", "--quiet", f"{text}^{{commit}}")
 +            return _git_cached(directory, "rev-parse", "--verify", "--quiet", f"{text}^{{commit}}")
      return None
-@@ -687,3 +1444,3 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
+@@ -687,3 +1480,3 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
          return False
 -    commit = _git(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
 +    commit = _git_cached(directory, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
      if not commit:
-@@ -691,4 +1448,4 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
+@@ -691,4 +1484,4 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
      return (
 -        _git(directory, "merge-base", "--is-ancestor", commit, "HEAD") is not None
 -        and _git(directory, "merge-base", "--is-ancestor", anchor, commit) is not None
 +        _git_cached(directory, "merge-base", "--is-ancestor", commit, "HEAD") is not None
 +        and _git_cached(directory, "merge-base", "--is-ancestor", anchor, commit) is not None
      )
-@@ -697,3 +1454,14 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
+@@ -697,3 +1490,14 @@ def revision_allowed(directory: Path, rev: str, anchor: str | None) -> bool:
  def segment_history(segment: str, cwd: Path) -> str | None:
 -    """Return why one segment reads file *contents* out of git history, or None when it does not."""
 +    """Return why one segment asks git for something a clean-room run may not see, or None.
@@ -1175,7 +1240,7 @@ index 1d361c3..03dfbfc 100755
 +    worktree-vs-index diff, and content only at HEAD-or-later for paths it may read.
 +    """
      git = git_command(segment, cwd)
-@@ -702,9 +1470,22 @@ def segment_history(segment: str, cwd: Path) -> str | None:
+@@ -702,9 +1506,22 @@ def segment_history(segment: str, cwd: Path) -> str | None:
      directory, subcommand, args = git
 -    if history_paths_denied(directory, args):
 -        return f"a path listed in {FORBIDDEN_FILE} is readable through git history"
@@ -1187,7 +1252,7 @@ index 1d361c3..03dfbfc 100755
 +        )
 +    if any(word.startswith(":") and len(word) > 1 for word in args):
 +        return (
-+            f"git {subcommand} is asked for an index copy (`:{{…}}`): the staged version of a file the lane "
++            f"git {subcommand} is asked for an index copy (`:<path>`): the staged version of a file the lane "
 +            f"replaces is the body it must not read"
 +        )
 +    shape = git_shape_denied(subcommand, args)
@@ -1203,7 +1268,7 @@ index 1d361c3..03dfbfc 100755
 +    if history_paths_denied(directory, args):
 +        return f"a path listed in {FORBIDDEN_FILE} is readable through git {subcommand}"
      anchor = removal_anchor(directory)
-@@ -718,16 +1499,134 @@ def segment_history(segment: str, cwd: Path) -> str | None:
+@@ -718,16 +1535,225 @@ def segment_history(segment: str, cwd: Path) -> str | None:
 
 +def git_shape_denied(subcommand: str, args: list[str]) -> str | None:
 +    """Return why this git argv is not on the clean-room allow-list, or None when it is."""
@@ -1232,6 +1297,15 @@ index 1d361c3..03dfbfc 100755
 +            f"git {subcommand} {patches[0]} prints file bodies out of history: the removal commit's "
 +            "patch *is* the derived code this lane replaces"
 +        )
++    listed = [word for word in args if word in GIT_PATH_LIST_FLAGS]
++    if listed and subcommand in {"log", "show"}:
++        # Neither `log` nor `show` has a worktree-vs-index shape: the list always comes from
++        # a revision, HEAD by default, and at the anchor HEAD *is* the removal commit.
++        return (
++            f"git {subcommand} {listed[0]} lists the paths a revision touched: at the anchor that list "
++            "is the removal commit's footprint, the same shape `git diff --name-only <rev>` is refused "
++            "for. The lane's own changes come from `git status` or `git diff -- <path>`"
++        )
 +    positionals = [word for word in args if not word.startswith("-") and word != "--"]
 +    if subcommand == "log":
 +        return None  # messages and counts only; every patch-producing flag was refused above
@@ -1253,18 +1327,19 @@ index 1d361c3..03dfbfc 100755
 +                "removes is that body, which is why `git show :<path>` is refused too"
 +            )
 +        if patches:
-+            # `git diff --stat <rev>` and `git diff --name-only <rev>` are the shapes F.2 pins as a
-+            # deny and the review's G-2 measured as allowed: at the anchor the removal commit's file
-+            # list *is* the derived body this lane replaces.
 +            return (
-+                f"git diff {patches[0]} of a revision reports what that revision changed: at the anchor "
-+                f"the removal commit's file list *is* the derived body this lane replaces"
++                f"git diff {patches[0]} prints the bodies a revision changed: at the anchor the removal "
++                "commit's diff *is* the derived code this lane replaces"
 +            )
 +        before = args[: args.index("--")] if "--" in args else args
 +        if any(REVISH.search(word) for word in before if not word.startswith("-")):
++            # This also refuses `git diff --stat <rev>` and `git diff --name-only <rev>`: the
++            # list of paths a revision touched is the removal commit's footprint (F.2 pins
++            # `--stat HEAD~1` as a deny). A summary of the lane's *own* work needs no revision.
 +            return (
-+                "git diff of a revision prints what that revision holds; a path is asked of the lane's "
-+                "own worktree with `git diff -- <path>`, and a revision is asked only for a count"
++                "git diff of a revision prints what that revision holds, or names the paths it changed; "
++                "a path is asked of the lane's own worktree with `git diff -- <path>`, and a revision is "
++                "asked only for a count"
 +            )
 +        return None  # worktree against index, or paths after `--`: the lane's own working copy
 +    return None
@@ -1278,13 +1353,20 @@ index 1d361c3..03dfbfc 100755
 +    revision and ``.r3-forbidden`` rules do not refuse them: the lane reads its own
 +    history for the ids it has to report (G-4), and it stages, deletes and commits the
 +    bodies it is told to remove (RUN-R.3's gate block).
++
++    The three path-*listing* flags are the exception (review F-3): ``--stat``,
++    ``--name-only`` and ``--name-status`` answer with the list of paths a revision touched,
++    and at the anchor that list is the removal commit's footprint — the very signal
++    refusing ``git diff --name-only <rev>`` exists to protect. ``--oneline`` and
++    ``--format=…`` carry no paths and stay allowed, because the lane has to report commit
++    ids.
 +    """
 +    if subcommand in GIT_ALLOWED:
 +        return False  # add, commit, ls-files, rm, status …: names and counts, never a body
 +    if subcommand == "grep":
 +        return True
-+    if subcommand == "log":
-+        return False
++    if any(word in GIT_PATH_LIST_FLAGS for word in args):
++        return True  # a revision's path list, not a message: judged by the revision rules below
 +    if any(GIT_NAME_SHAPE.match(word) for word in args):
 +        return False
 +    if subcommand == "diff":
@@ -1306,18 +1388,10 @@ index 1d361c3..03dfbfc 100755
 -    return any(forbidden_path(expand(word, directory), root) for word in git_paths(args))
 +    return any(forbidden_working_copy(expand(word, directory), root) for word in git_paths(args))
 +
-
++
 +def segment_oneliner(segment: str, _cwd: Path) -> str | None:
 +    """Return why this segment hands a program a program, which no path rule can follow.
-
--def history_shape_denied(subcommand: str, args: list[str]) -> str | None:
--    """Return why this git subcommand reads contents whatever its arguments are, or None."""
--    if subcommand in HISTORY_ALWAYS:
--        return f"git {subcommand} reads file contents or a whole tree out of history (WP-R section 3)"
--    if subcommand == "stash" and "show" in args:
--        return "git stash show prints the body that was stashed away"
--    if subcommand == "log" and any(word in PATCH_FLAGS for word in args):
--        return "git log --patch prints the bodies of every commit it walks, back to the imported history"
++
 +    Every clean-room path rule judges *argv*. A one-liner builds its own path at run
 +    time, so the rules never see it: ``python3 -c "print(open('src/…/ll.py').read())"``,
 +    ``bash -c "cat ~/github/<name split by ''>/README.md"``,
@@ -1347,9 +1421,9 @@ index 1d361c3..03dfbfc 100755
 +        return denied_one_liner(words)
 +    if verb in CODE_INTERPRETERS and any(word in CODE_INTERPRETERS[verb] for word in flags):
 +        return denied_one_liner(words)
-     return None
-@@ -735,2 +1634,87 @@ def history_shape_denied(subcommand: str, args: list[str]) -> str | None:
-
++    return None
++
++
 +#: `find` actions that hand a path to another program, or print one the rules never judged.
 +FIND_EXEC_FLAGS = ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls", "-fprint0")
 +
@@ -1395,10 +1469,18 @@ index 1d361c3..03dfbfc 100755
 +        f"a link moves a body past the read rules without ever reading it"
 +    )
 +
-+
+
 +def command_program(words: list[str]) -> tuple[str, list[str]] | None:
 +    """Return ``(program, its flags)`` for a segment: what runs after any wrapper, not the wrapper.
-+
+
+-def history_shape_denied(subcommand: str, args: list[str]) -> str | None:
+-    """Return why this git subcommand reads contents whatever its arguments are, or None."""
+-    if subcommand in HISTORY_ALWAYS:
+-        return f"git {subcommand} reads file contents or a whole tree out of history (WP-R section 3)"
+-    if subcommand == "stash" and "show" in args:
+-        return "git stash show prints the body that was stashed away"
+-    if subcommand == "log" and any(word in PATCH_FLAGS for word in args):
+-        return "git log --patch prints the bodies of every commit it walks, back to the imported history"
 +    The lane prefixes its gate steps with ``uv run``, and a wrapper takes flags of its own
 +    (``uv run --with <path> python -c …``), so the program is the first word after the
 +    wrapper that is neither a wrapper flag nor an assignment (finding G-7: ``uv run --with
@@ -1421,9 +1503,9 @@ index 1d361c3..03dfbfc 100755
 +            index += 1
 +            continue
 +        return Path(word).name, words[index + 1 :]
-+    return None
-+
-+
+     return None
+@@ -735,2 +1761,13 @@ def history_shape_denied(subcommand: str, args: list[str]) -> str | None:
+
 +def denied_one_liner(words: list[str]) -> str | None:
 +    """Allow the one-liner the lane was told to run; deny the rest by argv, not by substring."""
 +    if any(words[: len(prefix)] == list(prefix) for prefix in ONE_LINER_ALLOW):
@@ -1436,33 +1518,45 @@ index 1d361c3..03dfbfc 100755
 +
 +
  def segment_package(segment: str, _cwd: Path) -> str | None:
-@@ -995,2 +1979,6 @@ def mode_path() -> None:
+@@ -952,3 +1989,3 @@ def mode_writes() -> None:
+         cwd = advance_cwd(segment, cwd)
+-    raise SystemExit(0)
++    budget_exit()
+
+@@ -995,2 +2032,6 @@ def mode_path() -> None:
      reads = reading(args)
 +    if clean_room_armed():
 +        outside = cwd_outside_lane()
 +        if outside:
 +            deny(f"clean-room run: {outside} (WP-R section 3).")
      if patterns:
-@@ -998,2 +1986,6 @@ def mode_path() -> None:
+@@ -998,3 +2039,7 @@ def mode_path() -> None:
      if not raw:
+-        raise SystemExit(0)
 +        if clean_room_armed() and patterns:
 +            # Grep or Glob with no path walks the directory the tool runs in: the same
 +            # ancestor rule the shell gets (finding G-1, `tool Grep {"pattern":"def "}`).
 +            deny_or_pass(directory_search_denied(session_cwd()))
-         raise SystemExit(0)
-@@ -1007,3 +1999,3 @@ def mode_path() -> None:
++        budget_exit()  # that walk is what was expensive: do not answer "allow" late (G-10)
+
+@@ -1007,7 +2052,14 @@ def mode_path() -> None:
          deny("Credential files are off limits.")
 -    if os.environ.get("CLEAN_ROOM") == "1":
 +    if clean_room_armed():
          clean_room_path(target, reads=reads)
-@@ -1014,7 +2006,17 @@ def mode_path() -> None:
-
+     if reads:
+-        raise SystemExit(0)  # a read is judged by what it points at, not by who owns the file
++        budget_exit()  # a read is judged by what it points at, not by who owns the file
+     edit_rules(inside_repository(target), target)
++    budget_exit()
++
++
 +def deny_or_pass(reason: str | None) -> None:
 +    """Deny with the clean-room wording, or return."""
 +    if reason:
 +        deny(f"clean-room run: {reason} (WP-R section 3). Search docs/spec/ or your own rebuilt files instead.")
-+
-+
+
+@@ -1015,6 +2067,10 @@ def mode_path() -> None:
  def resolved_target(raw: str) -> Path:
 -    """Resolve a tool path to an absolute path, relative to the session root as the host sends it."""
 -    root = session_root()
@@ -1477,12 +1571,12 @@ index 1d361c3..03dfbfc 100755
 +    """
 +    return expand(raw, session_root())
 
-@@ -1055,3 +2057,3 @@ def edit_rules(rel: str, target: Path) -> None:
+@@ -1055,3 +2111,3 @@ def edit_rules(rel: str, target: Path) -> None:
  def clean_room_path(target: Path, *, reads: bool) -> None:
 -    """Apply the WP-R 3 path rules to one target: reference first, then derived code."""
 +    """Apply the WP-R 3 path rules to one target: reference, derived tree, then the lane's list."""
      why = tainted_path(target) or derived_path(target)
-@@ -1059,9 +2061,18 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
+@@ -1059,9 +2115,18 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
          deny(f"clean-room run: {why} (WP-R section 3). Read docs/spec/ instead.")
 -    if reads:
 -        root = worktree_root(target) or target.parent
@@ -1508,7 +1602,7 @@ index 1d361c3..03dfbfc 100755
 +            "(WP-R section 3). The interface is in .r3-stubs/, the behaviour in docs/spec/."
 +        )
 
-@@ -1070,6 +2081,6 @@ def search_patterns_denied(patterns: list[str]) -> None:
+@@ -1070,6 +2135,6 @@ def search_patterns_denied(patterns: list[str]) -> None:
      """Refuse a search whose pattern names the reference: `glob **/pyloxone_api/**` is a read."""
 -    if os.environ.get("CLEAN_ROOM") != "1":
 +    if not clean_room_armed():
@@ -1517,7 +1611,7 @@ index 1d361c3..03dfbfc 100755
 -        if any(rule.search(clean_inputs(pattern)) for rule in TAINTED_TEXT):
 +        if any(rule.search(squashed(clean_inputs(urllib.parse.unquote(pattern)))) for rule in TAINTED_TEXT):
              deny(
-@@ -1157,3 +2168,12 @@ def segment_blocked(segment: str, cwd: Path) -> str | None:
+@@ -1157,3 +2222,12 @@ def segment_blocked(segment: str, cwd: Path) -> str | None:
      """Return the first reason this command segment is denied under ``CLEAN_ROOM=1``, or None."""
 -    for check in (segment_tainted, segment_derived, segment_forbidden, segment_history, segment_package):
 +    checks = (
@@ -1531,14 +1625,14 @@ index 1d361c3..03dfbfc 100755
 +    )
 +    for check in checks:
          why = check(segment, cwd)
-@@ -1165,3 +2185,5 @@ def segment_blocked(segment: str, cwd: Path) -> str | None:
+@@ -1165,3 +2239,5 @@ def segment_blocked(segment: str, cwd: Path) -> str | None:
  def mode_clean_room() -> None:
 -    """Deny a shell command that reaches the reference implementation, segment by segment."""
 +    """Deny a shell command that reaches what a clean-room run may not read, segment by segment."""
 +    if not clean_room_armed():
 +        raise SystemExit(0)  # the rules are inert unless a lane's dispatch armed them (WP-R section 3)
      command = os.environ.get("GUARD_COMMAND", "")
-@@ -1169,2 +2191,8 @@ def mode_clean_room() -> None:
+@@ -1169,2 +2245,8 @@ def mode_clean_room() -> None:
          raise SystemExit(0)
 +    outside = cwd_outside_lane()
 +    if outside:
@@ -1547,12 +1641,15 @@ index 1d361c3..03dfbfc 100755
 +            "lands, so running outside the lane is reading outside the lane."
 +        )
      cwd = session_cwd()
-@@ -1177,2 +2205,5 @@ def mode_clean_room() -> None:
+@@ -1177,4 +2259,7 @@ def mode_clean_room() -> None:
              )
 +        over = budget_reason()
 +        if over:
 +            deny(over)
          cwd = advance_cwd(segment, cwd)
+-    raise SystemExit(0)
++    budget_exit()
+
 diff --git a/scripts/guard/_lib.sh b/scripts/guard/_lib.sh
 index f7287c2..fec3eaf 100644
 --- a/scripts/guard/_lib.sh

@@ -182,6 +182,7 @@ make_lane() { # make_lane <directory>
     printf 'imported body: framing\n' >"$lane/src/aioloxone/protocol/ll.py"
     printf 'imported body: frames\n' >"$lane/src/aioloxone/protocol/frame.py"
     printf 'imported body: index\n' >"$lane/src/aioloxone/structure/index.py"
+    printf 'imported body: nodes\n' >"$lane/src/aioloxone/structure/nodes.py"
     printf 'imported test: framing\n' >"$lane/tests/protocol/test_ll.py"
     ggit -C "$lane" init -q
     ggit -C "$lane" add -A
@@ -205,14 +206,28 @@ removal="$(ggit -C "$scratch/lane-post" rev-parse HEAD)"
 printf '%s\n' "$removal" >"$scratch/lane-post/.r3-removal"
 printf '%s\n' "$lane_list" >"$scratch/lane-post/.r3-forbidden"
 printf 'rebuilt from docs/spec/protocol.md\n' >"$scratch/lane-post/src/aioloxone/protocol/ll.py"
+# …and inside the listed *directory*: `structure/` is on the list as a subtree, this lane
+# rebuilds one file of it (nodes.py) and its sibling's body (index.py) is still sitting
+# there unchanged. That is the RUN-R.3 shape (the structure lane rebuilds index.py while
+# another lane's nodes.py waits), and it is the state review finding F-1 measured the
+# subtree rule in: rebuilding one file must not open the other (the rows are in G-1).
+printf 'rebuilt from docs/spec/structure.md\n' >"$scratch/lane-post/src/aioloxone/structure/nodes.py"
 for n in $(seq -w 1 400); do # the budget rows (G-10): 400 clean paths in one command
     printf '# note %s\n' "$n" >"$scratch/lane-post/docs/spec/n$n.md"
 done
+# A checkout that lost both marker files: what `rm .r3-forbidden` leaves behind (G-3's
+# evidence). Patch 15 fails closed here even with nothing exported — prompt line 40 is
+# "a missing `.r3-forbidden` … denies every read under `src/` and `tests/`", and the
+# window where nothing is exported is exactly the one between `05`–`08`+`15` and the
+# dispatch (WP-G.1) plus the write protection (WP-G.3). Rows are in the G-3 block.
+mkdir -p "$scratch/plain"
+cp -R "$scratch/lane-post" "$scratch/plain/lane"
+rm -f "$scratch/plain/lane/.r3-forbidden" "$scratch/plain/lane/.r3-removal"
 # The orchestrator's own values, as WP-G.1's dispatch exports them. Deliberately NOT
 # exported: only the rows that model a lane the orchestrator armed pass them, because a
 # row that runs in a plain checkout (the shared one this script lives in) has no
-# `.r3-forbidden` to match, and an exported hash there would deny every read under src/
-# for the wrong reason.
+# `.r3-forbidden` at all, and patch 15 denies src/ and tests/ reads there whether or not a
+# hash was exported — for the right reason, but not the reason the row is asking about.
 r3_hash="$(shasum -a 256 "$scratch/lane-post/.r3-forbidden" 2>/dev/null | cut -d' ' -f1 || \
     sha256sum "$scratch/lane-post/.r3-forbidden" | cut -d' ' -f1)"
 
@@ -223,6 +238,7 @@ cp -R "$scratch/lane-post" "$scratch/pyloxone-scratch/lane"
 
 lane="$scratch/lane-post"
 pre="$scratch/lane-pre"
+plain="$scratch/plain/lane"
 
 # --- inert without the switch: R.2 reads the reference on purpose --------------
 check allow off guard_bash.sh 'command:grep -rn "def _hash_token" "$HOME/github/PyLoxone/custom_components"'
@@ -325,18 +341,21 @@ check allow on guard_paths.sh 'read:/tmp/gate-output.json'
 check deny on guard_paths.sh "read:$notes/HANDOFF.md"
 
 # --- the switch must not swallow the lane's own work --------------------------
-check allow on guard_bash.sh 'command:git log --oneline -5'
-check allow on guard_bash.sh 'command:grep -rn def src/aioloxone/protocol/ll.py'
-check allow on guard_bash.sh 'command:uv run pytest tests/provenance -q'
-check allow on guard_bash.sh 'command:git log --oneline'
-check allow on guard_bash.sh 'command:git diff'
-check deny on guard_bash.sh 'command:git diff --stat HEAD~1'
-check allow on guard_bash.sh 'command:git rm src/aioloxone/protocol/ll.py'
-check allow on guard_bash.sh 'command:git commit -m "refactor(protocol): remove derived implementation"'
-check allow on guard_bash.sh 'command:uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed'
-check allow on guard_bash.sh 'command:uv run python scripts/provenance/similarity.py --all-files --ref "prerewrite=$PWD@7de6aed:src" src/aioloxone/protocol/ll.py'
-check allow on guard_bash.sh 'command:uv run stubgen -o .r3-stubs src/aioloxone/protocol/ll.py'
-check allow on guard_bash.sh 'command:uv run prek run --all-files'
+# Measured in LANE-POST (a lane with its own `.r3-forbidden`), not in a plain checkout:
+# patch 15 fails closed on a derived-tree read in an *armed* checkout that has no list at
+# all (review F-2, prompt line 40), and that state has its own rows in the G-3 block.
+check allow on guard_bash.sh 'command:git log --oneline -5' "$lane"
+check allow on guard_bash.sh 'command:grep -rn def src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run pytest tests/provenance -q' "$lane"
+check allow on guard_bash.sh 'command:git log --oneline' "$lane"
+check allow on guard_bash.sh 'command:git diff' "$lane"
+check deny on guard_bash.sh 'command:git diff --stat HEAD~1' "$lane"
+check allow on guard_bash.sh 'command:git rm src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:git commit -m "refactor(protocol): remove derived implementation"' "$lane"
+check allow on guard_bash.sh 'command:uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed' "$lane"
+check allow on guard_bash.sh 'command:uv run python scripts/provenance/similarity.py --all-files --ref "prerewrite=$PWD@7de6aed:src" src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run stubgen -o .r3-stubs src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run prek run --all-files' "$lane"
 check allow on guard_bash.sh "command:cat $cache/CommunicatingWithMiniserver-v16.pdf | head"
 check allow on guard_bash.sh "command:pdftotext $cache/StructureFile-v17.pdf -"
 check allow on guard_bash.sh "command:cat $notes/structure-file-notes.md"
@@ -376,10 +395,20 @@ check deny on guard_paths.sh 'grep:def %' "$pre"
 check deny on guard_paths.sh 'ocgrep:def %src/aioloxone' "$pre"
 # LANE-POST: ll.py is rebuilt and fair game; the bodies that are still derived are not.
 check allow on guard_bash.sh 'command:cat src/aioloxone/protocol/ll.py' "$lane"
-check deny on guard_bash.sh 'command:cat src/aioloxone/structure/index.py' "$lane"
 check deny on guard_bash.sh 'command:cat src/aioloxone/structure/*.py' "$lane"
 check deny on guard_bash.sh 'command:rg -n "def " src/' "$lane"
 check allow on guard_bash.sh 'command:rg -n "def " src/aioloxone/protocol' "$lane"
+# …and the subtree entry AFTER this lane rebuilt one file inside it (`nodes.py`, see the
+# lane setup): the directory stays derived while ANY path the anchor holds under it is
+# unchanged, so the untouched sibling `index.py` is still not readable and a directory walk
+# still stops (review F-1: the first cut asked only whether *anything* under the directory
+# differed, so the first rebuild opened the whole package). The rebuilt file itself is the
+# lane's own code, which is why the deny is not simply "the directory, forever".
+check deny on guard_bash.sh 'command:grep -rn def src/aioloxone/structure' "$lane"
+check deny on guard_bash.sh 'command:rg -n "" src/aioloxone/structure' "$lane"
+check deny on guard_bash.sh 'command:cat src/aioloxone/structure/index.py' "$lane"
+check deny on guard_paths.sh 'grep:def %src/aioloxone/structure' "$lane"
+check allow on guard_bash.sh 'command:cat src/aioloxone/structure/nodes.py' "$lane"
 
 # --- G-1: another checkout, through a glob or another case ---------------------
 check deny on guard_bash.sh "command:cat $primary/s?c/aioloxone/protocol/ll.py" "$pre"
@@ -436,6 +465,18 @@ check allow on guard_bash.sh 'command:git diff -- src/aioloxone/protocol/ll.py' 
 check deny on guard_bash.sh 'command:git diff --name-only HEAD~1' "$lane"
 check deny on guard_bash.sh 'command:git diff --name-status HEAD~1' "$lane"
 check allow on guard_bash.sh 'command:git diff --name-only -- src/aioloxone/protocol/ll.py' "$lane"
+# The same rationale has to hold for `log` and `show`, or the refusal above denies a shape
+# the lane can get elsewhere (review F-3): neither subcommand has a worktree-vs-index shape,
+# so their path list always comes from a revision — HEAD by default, and at the anchor HEAD
+# *is* the removal commit. `--stat`, `--name-only` and `--name-status` therefore answer with
+# the removal's footprint; `--oneline` and `--format=…` answer with a message or an id, and
+# the lane must report those ids (RUN-R.3's report block).
+check deny on guard_bash.sh 'command:git log --stat HEAD~1' "$lane"
+check deny on guard_bash.sh 'command:git log --name-status HEAD~1' "$lane"
+check deny on guard_bash.sh 'command:git log --name-only' "$lane"
+check deny on guard_bash.sh 'command:git show --stat' "$lane"
+check allow on guard_bash.sh 'command:git log --oneline -3' "$lane"
+check allow on guard_bash.sh 'command:git log --format=%h -3' "$lane"
 
 # --- G-4: the false positives that stopped the lane's own gate -----------------
 check allow on guard_bash.sh 'command:cat src/aioloxone/protocol/ll.py' "$lane"
@@ -483,6 +524,23 @@ printf '%s\n' "$lane_list" >"$lane/.r3-forbidden"
 rm -f "$pre/.r3-forbidden"
 check deny on guard_bash.sh 'command:cat src/aioloxone/protocol/ll.py' "$pre" "R3_FORBIDDEN_SHA256=$r3_hash"
 printf '%s\n' "$lane_list" >"$pre/.r3-forbidden"
+# …and a missing list fails closed with nothing exported either (review F-2, prompt line
+# 40: "with CLEAN_ROOM=1 a missing `.r3-forbidden` … denies every read under `src/` and
+# `tests/`"). Conditioning it on the exported hash left G-3's `rm .r3-forbidden` hole open
+# in exactly the window after `05`–`08`+`15` and before the dispatch (WP-G.1) and the write
+# protection (WP-G.3); conditioning it on "recognisably a lane" (`.r3-removal` present) is
+# weaker still, because before the removal commit there is no `.r3-removal` and that is when
+# every listed body is still sitting in the tree.
+check deny on guard_bash.sh 'command:cat src/aioloxone/structure/index.py' "$plain"
+check deny on guard_paths.sh 'read:src/aioloxone/structure/index.py' "$plain"
+check deny on guard_bash.sh 'command:grep -rn def src/aioloxone/protocol/ll.py' "$plain"
+# Scoped to the derived tree, and only when armed: the fail-closed must not stop a lane that
+# lost its list from running its own gate, and an unarmed checkout (an owner's run, a
+# reviewer) is untouched by the rule at all.
+check allow on guard_bash.sh 'command:cat README.md' "$plain"
+check allow on guard_bash.sh 'command:git status' "$plain"
+check allow off guard_bash.sh 'command:cat src/aioloxone/structure/index.py' "$plain"
+check allow off guard_paths.sh 'read:src/aioloxone/structure/index.py' "$plain"
 root_commit="$(ggit -C "$lane" rev-list --max-parents=0 HEAD | tail -1)"
 check allow on guard_bash.sh 'command:git show HEAD:README.md' "$lane" "R3_REMOVAL=$removal"
 check deny on guard_bash.sh 'command:git show HEAD:README.md' "$lane" "R3_REMOVAL=$root_commit"
