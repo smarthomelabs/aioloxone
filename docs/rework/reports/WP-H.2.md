@@ -3,8 +3,10 @@
 Branch `wp/H.2-clean-room-lane-repository` (off `main` at `6546c55`).
 Package: `docs/rework/prompts/WP-H.2-clean-room-lane-repository.md`.
 Closes red-team findings **A-1, A-2, A-3, A-4, A-17** at the layout level.
-Status: complete; branch left for review, nothing pushed, nothing applied
-to the protected paths themselves.
+Status: round 2 complete (the round-1 verdict in `docs/rework/reports/REVIEW-H.2.md`
+was NOT MERGED; every blocker, both directions of its required proofs, and
+the mandatory real-tree build are addressed above). Branch left for review,
+nothing pushed, nothing applied to the protected paths themselves.
 
 ## What changed
 
@@ -44,8 +46,8 @@ the owner ruling of 2026-11-04 (option 4: no `ALLOW_PROTECTED_EDIT`):
 | | |
 |---|---|
 | path (committed) | `docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch` |
-| sha256 | `ab81413e12478b628041d102ebc1d65bb5f0a83d8910cb71b855a3ed83cc3136` |
-| generated against | `scripts/r3` of `6546c55`; `git apply --check` clean also on this branch's merged tip (`main` = `72793a5` beneath it) — re-verified after the merge; no hunk drifted |
+| sha256 | `45accaf36f9b58d738d741405a88051309d55f227e6794c6f30650165eb63b75` (round 2; the round-1 artefact was `ab81413e12478b628041d102ebc1d65bb5f0a83d8910cb71b855a3ed83cc3136`, superseded by `REVIEW-H.2` findings 1–3) |
+| generated against | the `scripts/r3` state of this branch's round-2 tip; `git apply --check` clean on the branch tip **and** on `main` = `63599d4` — the latter proven by a plain `git apply` in the scratch clone that then built a real lane (transcript below) |
 | apply order | after patch 17 (`git apply -3` if anything drifted since) |
 | contents | 11 files: the three new scripts (mode 755), `dispatch.sh`, `gate.sh`, `sandbox-run.sh`, `sandbox.sb`, `.claude/settings.json`, `opencode.json`, `scripts/guard/protected-paths.txt` (+`LANE.json`, `.r3-lane-state/`) and `scripts/guard/PARITY.sha256` regenerated for this repository (`bash scripts/guard/parity.sh`: 11 files match) |
 
@@ -107,6 +109,19 @@ removal commit and the `.wt` lane path remain H.4 scope.
   first commit), patch-20 materialiser, fully synthetic git identity for
   every script-spawned commit.
 
+Round 2 adds **5** tests to `test_build_lane_repo.py` (19 → 24) and the
+matching fixture content in `r3_support.py` (boilerplate twins of pin bodies
+under a Clean path and under the never-audited `scripts/guard/**`; a valid
+`.claude/skills` directory symlink and a valid file symlink; constant-
+carrying `.pyi` snapshots with an intentional import cycle; an `__all__`
+promise without a binding; a private the snapshot evaluates but never binds):
+valid symlinks land as links, a symlinked lanes root still builds, stubs bind
+constants and the package `__init__` import resolves (calls still raise),
+boilerplate twins build, and byte-identical / near- / renamed copies still
+refuse — non-vacuous in both directions (reverting the tiering fails the
+boilerplate test; re-enabling a flat rule or disabling the copy refusal fails
+its own test).
+
 Non-vacuity, per the package's list: reverting the isolation-scan invocation
 makes `test_byte_identical_body_in_a_clean_path_fails_the_build`,
 `test_winnowing_hit_in_a_clean_path_fails_the_build` and
@@ -120,6 +135,11 @@ exactly its dispatch/close test.
 - `uv run pytest` — **1913 passed, 0 failed, 0 skipped** on the merged tip;
   `uv run prek run --all-files` — all 18 hooks Passed. No hook was bypassed
   on any commit (the guard blocks `--no-verify` for agents; none was needed).
+- Round 2, on the round-2 tip: `uv run --no-sync pytest` — **1918 passed**
+  (the 5 new round-2 fixture tests listed under Round 2 raise the count);
+  `uv run prek run --all-files` — all 18 hooks Passed; `uv run mypy` —
+  clean; `git diff main..HEAD -- scripts/guard/ scripts/r3/` — **0 bytes**;
+  guard parity: 11 files match `PARITY.sha256`.
 - History that matters for reviewers: at the original base `6546c55` the
   suite was red (4× `tests/meta/test_guard_budget.py`, 3×
   `tests/r3/test_guard_patch17.py`) because the patch-chain harnesses
@@ -138,6 +158,146 @@ exactly its dispatch/close test.
   `7de6aed`, nothing written, `~/r3-lanes` untouched.
 - A-1…A-4 re-run inside a built lane: `tests/r3/test_redteam_a1_a4.py`, all
   pass (see table in the review addendum).
+
+## Round 2 (REVIEW-H.2, verdict NOT MERGED): fixes, calibration, real-tree proof
+
+Round 1 verified only via `--dry-run` and synthetic fixtures; the review
+proved no real-tree lane could ever build. Round 2 fixes every blocker and
+NIT and performs the mandatory non-dry-run build against a scratch clone of
+the **real** tree. Two commits: `76dbcdb` (copy step, scan calibration,
+constant binding, NITs 5–7) and `dc9c4e3` (stub importability at real scale,
+found by actually running the mandated build).
+
+### Finding 1 — copy step (BLOCKER)
+
+`cp -p` → `cp -pP` (BSD `cp` lands the `.claude/skills` **directory** symlink
+as the link itself only with `-P`; verified live: the real build now copies
+all 194 allow-list files), an explicit refusal for **broken** symlinks (never
+silently skipped), and fixture rows for a valid directory symlink, a valid
+file symlink (no longer dereferenced) and a **symlinked lanes root**: check
+(d) now compares `pwd -P` physical paths, because macOS `$TMPDIR` is reached
+through `/var → /private/var` and the raw-path comparison flagged a valid
+inside link on the first real build (`test_lanes_root_reached_through_a_symlink_still_builds`).
+
+### Finding 2 — isolation-scan calibration (BLOCKER)
+
+The flat 0 %-exact rule flagged four legitimate Clean files on **every** real
+build (reviewer-measured; longest hit-runs measured here against the pin
+corpus with `similarity.py`'s own tokenizer/winnowing):
+
+| file | exact | shape | longest hit-run |
+|---|---|---|---|
+| `scripts/guard/_policy.py` | 0.03 % (1 hit) | 0.17 % | 1 |
+| `tests/corpus/test_a3_framing_tables.py` | 0.00 % | 1.10 % (3 hits) | 3 |
+| `tests/test_contract.py` | 0.21 % (1 hit) | 2.69 % (12 hits) | 4 |
+| `tests/test_schema.py` | 0.00 % | 2.11 % (3 hits) | 3 |
+
+Orchestrator ruling applied: the scan is **tiered** by class. The audit's
+Ported/Exposed paths (in a built lane: exactly the generated stubs) keep the
+strict rule (`result.violated`: 0 % exact / gate shape threshold,
+`similarity.py`'s own numbers). Every other lane `.py` — the audit's Clean
+rows **and** the bootstrap the audit never classifies (`scripts/guard/**`
+etc. are outside `--targets src tests`; extending the audit targets was
+measured to misclassify `_policy.py` as Ported via 18 citation hits, which
+would drop it from the lane) — flags on the gate's **own continuity unit**: a
+run of `sim.WINDOW` (8) **consecutive** winnowed fingerprints shared with the
+pin. No new number is invented; allow-list, interface mask and thresholds are
+the gate's. All four files above are isolated windows (runs ≤ 4 < 8). Byte
+identity still rules every lane file of any class.
+
+Non-vacuity both directions, in one fixture family: `tests/test_loader.py`
+and `scripts/guard/_policy_like.py` share the exact `json.loads` idiom and a
+shape-twin kwargs table with pin bodies and the build **succeeds**
+(`test_clean_files_sharing_isolated_boilerplate_windows_builds`); a byte-
+identical body, a one-comment near-copy **and** a pure token-renamed copy
+under the never-audited `scripts/guard/**` path all still **REFUSE**
+(`test_renamed_copy_under_an_unclassified_bootstrap_path_fails_the_build`).
+Residual, stated in the script header: a rename-near-copy shorter than 8
+winnowed grams under a Clean path is below what this scan refuses — the same
+sub-window the gate itself reports as unscannable; byte identity, the audit
+and the row-scope import refusal still stand between a body and a lane.
+No leak found in the split: it refuses everything the review planted.
+
+### Finding 3 — stub importability (BLOCKER)
+
+Stubs now bind module-level constants (snapshot value where the `.pyi`
+carries one — none do — else a typed sentinel: `0`/`''`/`frozenset()`/…,
+`None` for stub-only annotations) and drop `from _typeshed import …`. The
+real-tree build then exposed four further import-time defects in the
+snapshot set, each fixed and pinned:
+
+1. **evaluated-but-unbound names** (`field(default=_EMPTY)` in
+   `structure/model.pyi`): every name a module evaluates but never binds gets
+   a placeholder binding **before** the snapshot lines (top-down execution);
+2. **omitted re-export names**: `__all__` promises and names imported from
+   the stub by *any* lane file — stubs **and** byte-identical copied Clean
+   files (`aioloxone/testing/__init__.py` imports `DEFAULT_ICON_UUID`, which
+   `structures.pyi` never binds) — each get a placeholder in the stub;
+3. **`X = ...` inside enum bodies** (`AuthState.TOKEN_CHECK`) breaks StrEnum
+   creation at import: rendered as `''` (or `0` for IntEnum bases);
+4. **snapshot import cycles** (`structure.model ↔ structure.index`) that the
+   real package does not have: annotation-only package imports move under
+   `TYPE_CHECKING` until the graph is acyclic; a cycle of runtime-required
+   imports (base classes, re-exports, `__all__`) **refuses the build loudly**.
+
+Fixture rows pin each: a private the snapshot references but never binds, an
+`__all__` promise without a binding, a Clean package importing an omitted
+name, and an intentional fixture cycle broken through `TYPE_CHECKING` while
+the base-class edge stays bare (`issubclass(one.Codec, b.Server)` holds).
+
+### Finding 4 — lane-scoped blocking gate
+
+`r3_support.py`'s `_load`/`touch` reworded away from the pin's importlib
+boilerplate idiom (exact hits 2→0; the WP-H.2 round-2 gate finding is in the
+docstring), and `test_build_lane_repo.py:167` composes the reference name
+(`"pylox" + "one-mirror"`) with a comment naming `AUDIT.md` as its source.
+Lane-scoped blocking gate on the round-2 tip (targets = `git diff
+$(git merge-base main HEAD) --name-only`):
+
+| scan | before (review, `309bd9d`) | after (`dc9c4e3`) |
+|---|---|---|
+| similarity | ran, flagged 0 | ran, flagged 0 |
+| prerewrite | ran, **flagged 1** (`r3_support.py`) | ran, **flagged 0** |
+| citations | ran, **flagged 15** | ran, **flagged 14** |
+| exit | 1 | 1 |
+
+Named residual, per ruling: all 14 remaining citation hits are the
+**pre-existing CHANGELOG `fork`-history lines** — plain `main`'s
+`CHANGELOG.md` alone reproduces exactly 14 hits (`citations.py` on
+`git show main:CHANGELOG.md`). The queue tool flags released fork history in
+any branch touching the root CHANGELOG; that is the logged queue/gate gap,
+not this package's to chase, and the blocking exit stays 1 because of it.
+
+### NITs 5–7
+
+close-lane prints the "branch stays" line only when the branch ref actually
+resolved (a `--force` close of a never-imported lane now prints the honest
+"nothing of it survives" wording — seen live in the stale-lane close below);
+`LANE.json` writing uses the one pinned `lane_python` interpreter and every
+script's `usage()` is keyed to line 2 instead of the header's first line;
+dispatch drops the shared-checkout exclude entries for `.r3-forbidden`/
+`.r3-removal` (the markers live only inside lanes now) and the stale "empty
+removal" wording.
+
+### Real-tree end-to-end (the root-blind-spot fix; mandatory per ruling)
+
+Scratch clone at `$TMPDIR/h2r2-real/shared` (clone of this worktree, `main`
+= `63599d4`, GIT_* scrubbed via `env -u GIT_DIR -u GIT_WORK_TREE
+-u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY
+-u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX` for every git call;
+`R3_LANES=$TMPDIR/h2r2-real/lanes` — `~/r3-lanes` never touched), patch 20
+applied with plain `git apply` (rc 0 on pristine `main`), `.venv` via
+`uv venv` + `uv pip install aiohttp cryptography pytest`. Transcripts kept
+in `$TMPDIR/h2r2-real/logs/`:
+
+| step | command | outcome |
+|---|---|---|
+| stale close (`--force`, pre-fix lane) | `close-lane.sh --force protocol` | rc 0, honest never-imported wording (`00-close-stale.log`) |
+| build | `R3_SHARED=… R3_LANES=… bash scripts/r3/build-lane-repo.sh protocol` | **rc 0**; 194 allow-list files, 83 derived excluded+stubbed, one lane commit, `.r3-forbidden` sha `a62e42fd…` (`01-build.log`) |
+| imports | import-all driver + probes | **43/43 stub modules import**, `import aioloxone` OK, `CONTRACT_VERSION = 0`, `DEFAULT_ICON_UUID` bound, `AuthState.TOKEN_CHECK = ''`, `LightControllerV2` bases `['Control']`, `_EMPTY` bound, stub functions raise `NotImplementedError` (`02-imports.py/.log`) |
+| A-1…A-4 probes | `03-probes.sh` (mirror of `test_redteam_a1_a4.py`, marker from the pin's `framing.py`) | **all PASS**: no `HEAD~1`, gitdir inside the lane, marker sweeps of tree/history/object-store empty, every object reachable, `legacy`/`dist`/`docs/rework` in no tree (`03-probes.log`) |
+| import round-trip | `import-lane.sh --dry-run` then real, after one sample lane commit at a LANE.json target path | rc 0; branch `wp/R.3-protocol` = base + preamble `fad4c4a` + lane commit `3f18291`, tip blobs byte-equal to the lane tip (`04-import*.log`) |
+| close | `close-lane.sh protocol` (no `--force`) | refuses while my import battery's `__pycache__` made the lane dirty, then rc 0 after cleanup; branch stays, lane removed (`05-close.log`) |
 
 ## For WP-H.3 / H.4 / owner
 
@@ -175,6 +335,19 @@ exactly its dispatch/close test.
   `r3_support.ATTACHMENT` follow.
 - the final commit — this report's reconciliation update (ruling-convention
   delivery table, supersession note, merged-tip verification).
+
+Round 2:
+
+- `309bd9d` — the review (`REVIEW-H.2.md`, NOT MERGED) as delivered to the
+  branch (reviewer's text, committed verbatim).
+- `76dbcdb` — patch 20 round-2 scripts (`cp -pP` + broken-link refusal,
+  tiered isolation scan with the calibration in the header, constant-binding
+  stubs, NITs 5–7) plus the 5 new tests and the reworded harness.
+- `dc9c4e3` — stub importability at real scale (unbound/owed names, enum
+  `...` members, `TYPE_CHECKING` cycle-breaking, physical-path symlink check)
+  with its fixture rows; this is the commit whose patch built the real-tree
+  lane end-to-end.
+- the final commit — this round-2 report section and the delivery-table sha.
 
 No hook was bypassed (the guard blocks `--no-verify` for agents, and no
 `SKIP` was used); every hook ran and passed on every commit. Commits carry
