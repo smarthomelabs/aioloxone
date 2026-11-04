@@ -154,7 +154,7 @@ for the first 2FA factor [D §NFC 3905-3908]; **an unknown type code counts as d
 decodes to `null`, never to `0`** — the document reserves `output` 0 for
 "first factor of two factor authentication", so defaulting an absent
 field to 0 would fabricate a real 2FA factor that the entry never
-carried [D §NFC 3907 + README §Value reading rule 1; `ctl-se-010`]
+carried [D §NFC 3908 + README §Value reading rule 1; `ctl-se-010`]
 [S]. An entry without a
 `user` is not automatically a denial — the type code alone decides
 [S; user-less allowed forms (2, 5, ambiguous codes) are documented

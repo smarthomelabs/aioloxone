@@ -118,7 +118,9 @@
         "op": "command_totals",
         "view": "hour"
       },
-      "error": "argument_out_of_range"
+      "expect": {
+        "error": "argument_out_of_range"
+      }
     },
     {
       "id": "ctl-en-009",
@@ -160,14 +162,18 @@
     },
     {
       "id": "ctl-en-010",
-      "source": "[I LC-A.12-2 + D §PowerUnit 6278-6296] Bitmask reading 'Bit n' = 1<<n: deviceInfo 0x02 is bit 1 = backup-mode active, 0x01 names NO documented flag under this reading (the flip point is the shared base); fuse 0x0A = outputs 1 and 3",
+      "source": "[I LC-A.12-2 + D §PowerUnit 6274-6279, 6285-6296 names] Bitmask reading 'Bit n' = 1 << (n-1) (README §Bit bases default): deviceInfo 0x01 = Bit 1 = backup-mode active, 0x02 = Bit 2 = overcurrent and NOT backup; fuse 0x0A = Bit 2 + Bit 4 = outputs 2 and 4; the 1 << n alternative is the one flip",
       "given": {
         "type": "PowerUnit",
         "op": [
           "device_info_flags",
           "fuse_outputs"
         ],
-        "masks": [
+        "device_info_masks": [
+          2,
+          1
+        ],
+        "fuse_masks": [
           2,
           1,
           10
@@ -175,21 +181,36 @@
       },
       "expect": {
         "device_info": {
-          "backup_mode": true,
-          "named_bits": [
-            1
-          ]
+          "mask_2": {
+            "named": [
+              "overcurrent"
+            ],
+            "backup_mode": false
+          },
+          "mask_1": {
+            "named": [
+              "backup_mode"
+            ],
+            "backup_mode": true
+          }
         },
-        "no_named_flag_for_mask_1": true,
-        "fuse_outputs": [
-          1,
-          3
-        ]
+        "fuse_outputs": {
+          "mask_2": [
+            2
+          ],
+          "mask_1": [
+            1
+          ],
+          "mask_10": [
+            2,
+            4
+          ]
+        }
       }
     },
     {
       "id": "ctl-en-011",
-      "source": "[D §EnergyFlowMonitor 2640-2668] node-type sign conventions: Grid < 0 exporting / > 0 consuming; Storage < 0 charging / > 0 discharging; Production > 0 producing; Load > 0 consuming",
+      "source": "[D §EFM 2643-2668] node-type sign conventions: Grid < 0 exporting / > 0 consuming; Storage < 0 charging / > 0 discharging; Production < 0 not producing but consuming; Load < 0 not consuming but providing; Wallbox reads exactly like Load ('same as consumption')",
       "given": {
         "type": "EnergyFlowMonitor",
         "op": "flow_kind",
@@ -215,8 +236,20 @@
             "actual": 3.0
           },
           {
+            "node_type": "production",
+            "actual": -3.0
+          },
+          {
             "node_type": "load",
             "actual": 2.0
+          },
+          {
+            "node_type": "load",
+            "actual": -2.0
+          },
+          {
+            "node_type": "wallbox",
+            "actual": -2.0
           }
         ]
       },
@@ -227,7 +260,10 @@
           "charging",
           "discharging",
           "producing",
-          "consuming"
+          "consuming",
+          "consuming",
+          "providing",
+          "providing"
         ]
       }
     },
@@ -396,12 +432,14 @@
     },
     {
       "id": "ctl-au-008",
-      "source": "[D absence §AudioZoneV2 command list 1649-1675 + O settled by live probing] no mute/on/off/source builder exists for this family — a consumer asking for one must be refused, not silently mapped to pause",
+      "source": "[D absence §Music Server Zone Gen. 2 command list 1649-1675 + S §5.3 negative pin] no mute/on/off/source builder exists for this family — a consumer asking for one is refused, not silently mapped to pause; no hardware re-run of each word is claimed here",
       "given": {
         "type": "AudioZoneV2",
-        "op": "command_mute"
+        "op": "mute"
       },
-      "error": "no_such_command"
+      "expect": {
+        "error": "no_such_command"
+      }
     },
     {
       "id": "ctl-au-009",
@@ -662,14 +700,14 @@
     },
     {
       "id": "ctl-sy-009",
-      "source": "[O R4 §2.12 live capture] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
+      "source": "[R live/README.md §13 + S] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; the NTPErrors child count is exposed as ntp_errors_n (the npe_ spelling is retired); children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
       "given": {
         "op": "parse_sys_info",
         "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"192.0.2.1\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"
       },
       "expect": {
         "version": "17.0.7.14",
-        "npe_errors_n": 3,
+        "ntp_errors_n": 3,
         "known_children": [
           "NTPErrors"
         ],
@@ -685,7 +723,9 @@
         "op": "parse_sys_info",
         "text": "not xml at all {{{"
       },
-      "error": "not_xml"
+      "expect": {
+        "error": "not_xml"
+      }
     },
     {
       "id": "ctl-sy-011",
@@ -709,7 +749,9 @@
         "op": "parse_cfg_api",
         "text": "definitely not an object"
       },
-      "error": "not_an_object"
+      "expect": {
+        "error": "not_an_object"
+      }
     },
     {
       "id": "ctl-sy-013",
