@@ -93,14 +93,34 @@ step 3 names the path and the `remotecontrol`
 
 2.3 **TLS is never inferred from the port.** Port 443 may serve plain
 HTTP (a Gen 1 answering `https://` there fails the TLS handshake)
-[O R4 §2.1]. The decision function `decide_tls(user_choice,
-https_status)` [P]:
+[O R4 §2.1]. The decision is one pure function,
+`decide_tls(scheme, ssl, https_status) → (tls, warn)` [P — WP-G.12
+T-35 gives it named inputs so "the user chose" has exactly one
+spelling]:
 
-* an explicit user choice (connect with TLS / without) wins, always;
-* otherwise `httpsStatus` from the API-key probe decides: `1` = TLS
-  available → TLS; `2` = certificate expired → stay plain and surface a
-  warning [D + O R4 §2.1 — the field and its values];
-* with no information, plain HTTP is the default [P].
+* **the user chose TLS**: `scheme` is an explicit `https`/`wss` the
+  caller typed (§2.1's parse kept it), or `ssl` carries a caller-built
+  context (§1.2). TLS; what the probe reports changes nothing;
+* **the user chose plain**: an explicit `http`/`ws` scheme, or
+  `ssl=False` (§1.2). Plain;
+* **"no choice"** — this is the only spelling of "no choice", and it
+  is a conjunction: the input carried **no scheme** (a bare `host` or
+  `host:port`) **and** `ssl=None`. Only then does the probe decide:
+  `httpsStatus` 1 → TLS; 2 → stay plain and surface a warning
+  [D + O R4 §2.1 — the field and its values]; the field absent → plain
+  [P];
+* `warn` is true in exactly one branch: the no-choice branch answered
+  by an expired certificate (2). A TLS choice the caller made is not
+  this library's to second-guess — a handshake failure reports itself
+  [P];
+* `port` is not an input and never a TLS signal (the rule of this
+  paragraph's first sentence; pinned by `tls-003`, whose URL carried
+  port 443 and whose decision never saw it).
+
+A caller that supplies a contradiction — an explicit `https` scheme
+with `ssl=False` — is refused as a configuration error (§3.6's map,
+`url-choice`) before any probe [P]. Cases: `vectors/transport.json`
+(`tls-*`).
 
 2.4 TLS hostnames: certificates cover the Loxone dynamic-DNS name
 `{ip-with-dashes}.{serial}.dyndns.{cloud-domain}`, default domain
@@ -136,10 +156,11 @@ redirects to the device's own address, and the redirect can change
 scheme, host and port together. Rule: after following redirects, the
 transport adopts the **final URL's** scheme/host/port as the session
 base (path `/jdev/cfg/apiKey` stripped); the websocket is then dialled
-in the scheme that matches the adopted HTTPS-ness [O — this is the
-ported open question **F#11**: the historical failure was dialling
-`wss://` against a plain endpoint after a redirect; the rule here is
-the fix, and until F#11 runs the adoption is marked unverified]. The
+in the scheme that matches the adopted HTTPS-ness [I — ported open
+question **F#11**: the historical failure was dialling `wss://` against
+a plain endpoint after a redirect — externally reported, no capture in
+this repository; the rule here is the fix, and until F#11 runs the
+adoption is marked unverified]. The
 adoption is one helper (`apply_redirect_target`) [P]. Loxone's own
 client applies the same shape: it dials the cloud entry point over
 plain HTTP, follows the redirect, and switches to `wss` only when the
@@ -154,9 +175,13 @@ step a pure URL decision plus one HTTP GET through the injected session
 1. **Remote Connect (firmware ≥ 17):** `connect.loxonecloud.com/{snr}`
    → a 307 whose `Location` is the device URL; the newer
    `connect.loxonecloud.com/{snr}/getip?snr={snr}` answers a JSON
-   object whose `url` member is the same target [D R4 §2.3]. Error
+   object whose `url` member is the same target [D R4 §2.3]. The
+   service speaks TLS only — every documented Remote Connect request
+   and every documented target is `https` [D v16 p. 13] — so its
+   resolved target is never a plain dial. Error
    statuses 400/404/500/504 map to the connection error with the code
-   in the message [P — contract error table].
+   in the message [P — the map of §3.6; the contract's error table
+   names the class, not these service statuses].
 2. **CloudDNS (deprecated in 2026; Loxone supports it "at least until
    end of 2026"):** `dns.loxonecloud.com/?getip&snr={snr}&json=true`
    answering `{Code, IP, PortOpen, LastUpdated, IPHTTPS,
@@ -205,13 +230,28 @@ step 4a build exactly this hostname, `.cn` included, from the resolved IP
 and port; applying the rebuild to the §2.5 adopted-redirect IP is this
 library's [P] on that [D] fact; p. 11 says the same host works locally
 with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
-p. 10: plain HTTP/WSS-vs-WS needs no hostname]. The serial comes from
-the configuration or the probe (§2.7); without it a TLS dial fails as a
-configuration error rather than an expected certificate failure [P]. A
-Remote Connect target that is already a hostname keeps it [P].
+p. 10: plain HTTP/WSS-vs-WS needs no hostname].
+
+**Rebuild placement, normative** [P — WP-G.12 T-7]: the adoption helper
+`apply_redirect_target` (§2.5) adopts the final URL's scheme/host/port
+**verbatim — it never rebuilds**; the rebuild is one later step,
+`tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied to
+whatever produced the address (the §2.5 adopted triple, a CloudDNS
+pair, a Remote Connect target). It is the single place that reads a
+serial for dialling: a host that is already a hostname passes through
+unchanged [P]; a bare-IP host under a TLS scheme is rebuilt with §2.4's
+builder; and a TLS dial with no serial known — neither configured nor
+from the probe (§2.7) — is refused as the configuration-class error
+`tls-target-no-serial` (§3.6's map) rather than surfacing as an
+expected certificate failure. Cases: `remote-*`, `tls-target-*`.
+
+The adopted triple and the adopted domain are what the session's
+`target` accessor exposes (§5.7; **contract pending gate item
+CG-G10-13 — see `docs/spec/contract-pending.md`**).
 
 The resolution functions are pure URL-in/URL-out; `vectors/transport.json`
-pins them (`remote-*`, `dyndns-*`) with synthetic serials only.
+pins them (`remote-*`, `dyndns-*`, `tls-target-*`) with synthetic
+serials only.
 
 2.7 The API-key probe (`GET /jdev/cfg/apiKey`, §3.1) is the transport's
 only version and capability source before the socket opens. **Parse
@@ -242,7 +282,8 @@ Fields, and the behaviour when one is absent [R + O + P]:
 | `isInTrust` | boolean | unknown trust state; no rule keys on it [R — present in the RE note's capture of the sibling `jdev/cfg/api` shape + P] |
 
 `local` false means the request arrived through a cloud relay — §2.5
-then applies [O]. The firmware version is read from this probe, never
+then applies [D v16 p. 8 step 1c — since 12.1; the adoption itself is
+[I] until F#11 runs]. The firmware version is read from this probe, never
 from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
 typed probe result is public: serial, version, https status, local,
 trust [P — the integration's config flow consumes it]. Cases:
@@ -256,12 +297,17 @@ trust [P — the integration's config flow consumes it]. Cases:
 
 ```
 HTTP  GET /jdev/cfg/apiKey            reachability + version + httpsStatus
-HTTP  GET /jdev/sys/getPublicKey      (or getcertificate) RSA SPKI, auth §2.3
+HTTP  GET /jdev/sys/getPublicKey      RSA SPKI, auth §2.3 — the one key
+                                      endpoint; getcertificate answers a
+                                      certificate *chain* and is never
+                                      requested here (auth §2.3)
       ── websocket opened on request: keyexchange immediately ──
 WS    keyexchange → auth machine (auth §1) → AUTHENTICATED
 WS    jdev/sps/LoxAPPversion3         version token vs cached lastModified →
                                       download only on change
-WS    data/LoxAPP3.json               identifier-1 header + text file (§3.4)
+WS    data/LoxAPP3.json               text-file answer under identifier
+                                      0 or 1 (§3.4, protocol §3.5 — [I],
+                                      LC-F.8-1); the file is never parsed
 WS    enablebinstatusupdate           initial tables complete (§3.5)
       → ConnectionChanged(CONNECTED)   only after §3.5's predicate holds
 ```
@@ -272,8 +318,9 @@ forces a split at all: the Miniserver closes a socket that has not
 authenticated within the first seconds (auth §1.2 [D v16 p. 9]); a
 socket opened *before* the caller is ready would sit unauthenticated
 past that deadline — the external tracker's "websocket opened too
-early" outage is the public report of exactly this failure class
-[O-class: externally reported, restated; design response is [P]].
+early" outage is the public report of exactly this failure class,
+externally reported and restated per WP-R §3, no capture in this
+repository; the design response is [P].
 Because §3.4 put the structure download on the authenticated socket,
 the phase a caller may finish first is **not** "everything HTTP" —
 there is no route to the structure file that skips authentication
@@ -288,9 +335,9 @@ two retries (three tries total) with an exponential base of 1 s
 (1 s, 2 s) — long enough to beat a first-second network hiccup, short
 enough that an unreachable device lands in the consumer's
 "not ready" retry semantics within seconds [P — client policy; the
-budget is one named constant triple (`HTTP_CONNECT_TRIES`,
-`HTTP_RETRY_BASE_DELAY`, per-request timeout) so a tuning change is
-one commit]. Retries apply to transport-level failures (connection
+budget is one named constant triple (`HTTP_CONNECT_TRIES` = 3,
+`HTTP_RETRY_BASE_DELAY` = 1 s, `HTTP_REQUEST_TIMEOUT`) so a tuning
+change is one commit]. Retries apply to transport-level failures (connection
 refused, DNS, timeout) only — never to an answered 4xx [P].
 
 3.4 Structure download is cache-gated and travels **the authenticated
@@ -305,16 +352,33 @@ socket first; when the token it answers equals the cached structure's
 contract §"Lifecycle" — "structure (cached by `lastModified`)"]. The
 download request is the literal `data/LoxAPP3.json`; the Miniserver
 answers "a Message-Header … accordingly" [D v16 p. 24–25]: an **exact
-header with identifier 1** whose body is a **text** frame (protocol §1.1,
-§2.2, §3.2) — the file arrives whole in that one body, the transport
-never parses it [P]. The raw bytes plus the new `last_modified` are
+header** whose body is a **text** frame holding the whole file (protocol
+§1.1, §2.2, §3.2) — the transport never parses it [P]. Which header
+identifier a *text-content* file carries is **[I]** (protocol §2.2 —
+the document names 1 "Binary File" and reads as the *frame type*
+separating the two), so the rule R.3 builds is protocol §3.5's
+**file-answer rule, mirrored here**: while a file request is
+outstanding, a text body the framer completed under identifier **0 or
+1** answers it; the framer stays identifier-faithful, only the
+outstanding request widens, and the body is never parsed as LL
+[P — protocol §3.5; the observation anchor is **LC-F.8-1**, the fake's
+single flip is `file_identifier` (0|1), `testing.md` §3]. The raw bytes
+plus the new `last_modified` are
 handed to the parsing layer [P]. The seam is deliberately symmetric with
-the token store: a session built with a `structure_store` hands it the
-raw bytes and the marker after a download and loads from it before the
-version-token request, so an unchanged marker means no download on the
-next start — the contract already promises the cache by *what* it caches
-(`lastModified`), the store says *where*, and "where" stays the caller's
-[P — **gate item CG-F12-7**]. A stored document is project data
+the token store and has **one shape** — a session built with a
+`structure_store` calls `load() -> tuple[bytes, str] | None` **before**
+the version-token request (the pair is (body, `last_modified`); `None`
+means nothing stored, and an empty body is never a valid stored
+document) and `save(body: bytes, last_modified: str)` after a download;
+the transport hands it the raw downloaded bytes and the marker of the
+version-token comparison, never a parsed object, and never re-encodes
+[P — **contract pending gate item CG-G10-3 — see
+`docs/spec/contract-pending.md`** (additive; interim rule binds
+today); an unchanged marker means no download on the next start — the
+contract already promises the cache by *what* it caches
+(`lastModified`), the store says *where*, and "where" stays the
+caller's; without a store the cache is memory-only and the file
+re-downloads every pass]. A stored document is project data
 (`structure.md` SR-7.5): never logged, and a shareable copy comes from
 the redaction hook (`structure.md` SR-7.6), never from the store [P].
 The `/web/` variant needs the optional web interface and 404s without it
@@ -348,9 +412,11 @@ a table count:
 
 * the `Code 200` acknowledgement of `enablebinstatusupdate` starts a
   bounded window — the single constant `INITIAL_TABLES_WINDOW` (default
-  5 s, tuning module §6.4) [P — the acknowledgement-before-tables order
-  and the table set are the [I] of **LC-A.5-2**, whose fake knob
-  `initial_tables` (testing §3) is the single flip];
+  5 s, tuning module §6.4) [P — the acknowledgement-before-tables order,
+  the table set and the empty-table announcement are the [I] of
+  **LC-A.5-2**; the fake's knobs `initial_tables` (set + order),
+  `announce_empty_tables` and `ack_after_tables` (`testing.md` §3) are
+  one flip per open sub-question];
 * `initial_tables_complete(acked, arrived, now, window)` [P — one pure
   function, the single source of the pass-success decision; vectors
   `initial-*`] holds once a **value** table (identifier 2) and a **text**
@@ -368,20 +434,52 @@ a table count:
   ordinary retryable failure (connection class, §7.2) — it is never a
   silent CONNECTED on partial state [P];
 * the first `CONNECTED` of the pass is emitted only when the predicate
-  holds [P — contract ordering guarantee 1, **pending the owner's
-  contract-gate ruling (gate item CG-F12-10)**: that guarantee currently
-  enumerates value, text, daytimer *and* weather, and this package does not
-  edit `docs/contract.md`; until the ruling lands, the four-table wording is
-  what the contract states and §10's drift item is the pin].
+  holds [P — **contract pending gate item CG-G10-2 — see
+  `docs/spec/contract-pending.md`**: contract ordering guarantee 1 still
+  enumerates value, text, daytimer *and* weather — a wait that can never
+  complete on a house without a weather subscription — while the gate
+  item's interim rule narrows the wait to value + text in one window and
+  binds today; the item is classified a **meaning change**, this spec
+  follows the interim rule and pre-empts nothing (WP-F.8's S-25 question
+  is exactly this item), and §10's drift pin stays].
 
-3.6 HTTP replies map to contract errors at the boundary [P — contract
-§"Errors"; the code meanings are [D v16 p. 9, 34] and §8.2 of
-`auth.md`]: 401 → invalid-credentials error; 403/423 → auth error;
-503 → out-of-service; 901 → slots exhausted; an HTML 404 page (unknown
-route) → unsupported; transport failures → connection error; timeouts
-→ timeout error. `POST` is answered 501 by firmware [O R4 §2.1] and
-the library never POSTs [P]. Cases: `vectors/transport.json`
-(`http-*`).
+3.6 **The HTTP-side error map — one row per status, the single place
+this layer names a class for an HTTP reply.** Meanings are
+[D v16 p. 9, 34] unless tagged; classes are contract v1 §"Errors" names
+[P]; the mapping itself is this library's decision [P]. `connect()` and
+`start_updates()` raise **only classes of the two contract families**
+plus one named pre-socket refusal each (rows 10–11): the shipped
+hierarchy puts `LoxoneInvalidCredentialsError`, `LoxoneTokenError`,
+`LoxoneUserBlockedError` and `LoxoneUserDisabledError` under
+`LoxoneAuthError`, and `LoxoneTimeoutError`, `LoxoneOutOfServiceError`,
+`LoxoneSlotsExhaustedError` and `LoxoneProtocolError` under
+`LoxoneConnectionError` — so the contract's "raises `LoxoneAuthError` /
+`LoxoneConnectionError`" stays literally true when a specific subclass
+carries the reason word. The only third name is
+`LoxoneUnsupportedError` on the two pre-socket refusals below — a name
+contract §"Errors" already documents; widening §Lifecycle's two-name
+sentence to name it too is part of CG-G10-1's proposed contract text,
+and no lane invents a subclass to dodge it [P].
+
+| # | Signal on the HTTP side | Raised | Notes |
+|---|---|---|---|
+| 1 | `401` | `LoxoneInvalidCredentialsError` | password refused after a real challenge [D v16 p. 34]; under the auth family |
+| 2 | `403` | `LoxoneAuthError` | insufficient rights [D v16 p. 34] |
+| 3 | `423` | `LoxoneUserDisabledError` | requesting **user disabled** [D v16 p. 34] — the *same* class as close 4006 and as LL `423` (auth §4.7/§8.4): one meaning, every carrier; **not** the generic auth error |
+| 4 | `429` | `LoxoneAuthError` (carries the code) | brute-force counter [D v16 p. 34]; a credential-side throttle, not a network fact; the supervisor's quiet-retry window for *password-login* rejections stays §7.5's |
+| 5 | `477` | `LoxoneTokenError` | "invalid token" [X — the code Loxone's own client handles; device reachability LC-A.2-1]; the contract's `LoxoneTokenError` row names 477; on the **socket** the auth machine decides inside the pass (auth §4.7 — one password login, this pass), this row is the HTTP-carried carrier |
+| 6 | `500` | `LoxoneConnectionError` | server-side failure [D v16 p. 34], retryable; the `Code 500` reading "wrong visualisation password" belongs to the `ios` command path (auth §6.2), not to HTTP |
+| 7 | `503` | `LoxoneOutOfServiceError` | restart announced [D v16 p. 34 + auth §8.3] |
+| 8 | `901` | `LoxoneSlotsExhaustedError` | connection limit [D v16 p. 34] |
+| 9 | transport failure (refused, DNS, reset) / timeout | `LoxoneConnectionError` / `LoxoneTimeoutError` | wrapped at the boundary (contract §"Errors") |
+| 10 | HTML 404 page (unknown route, §6.5 of the protocol spec) | `LoxoneUnsupportedError` (carries `reason`) | the route does not exist on this firmware [O R4 §2.1]; a pre-socket refusal class, third name in the note above |
+| 11 | firmware below the floor (`auth.md` §4.9), read from the probe | `LoxoneUnsupportedError` (carries the firmware string) | reported before the socket opens [P] |
+| 12 | `POST` | (never sent) | firmware answers `501` [O R4 §2.1]; this library never POSTs [P] |
+| 13 | configuration refusals — `url-scheme`, `url-host`, `url-choice` (§2.3), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
+
+Cases: `vectors/transport.json` (`http-*`, `remote-*`, `probe-*`,
+`tls-target-*`). The LL-close side of the map is §7.4; the same
+subclass note governs it.
 
 3.7 **The two-phase public shape: `connect()` then `start_updates()`.**
 §3.1 is one order; it is exposed as **two** operations so a consumer can
@@ -400,7 +498,9 @@ names:
    platform layer, its subscriptions, its caches) — the library knows
    nothing about this step and waits [P].
 3. `await session.start_updates()` — `enablebinstatusupdate`, returning
-   when §3.5's predicate holds. The pass's first
+   when §3.5's predicate holds. **It also starts the supervisor** (§7.1):
+   this call arms the reconnection loop; before it, nothing reconnects
+   and a failed half-bootstrap ends quietly. The pass's first
    `ConnectionChanged(CONNECTED)` follows it, exactly as §3.5 states
    [P — contract ordering guarantee 1].
 
@@ -428,30 +528,72 @@ Normative consequences:
   raises, nothing keeps running (contract §"Lifecycle"). A caller that
   never reaches step 3 (its own setup failed after `connect()`) gets no
   `CONNECTED` and no pushes; `close()` on a half-bootstrapped session is
-  legal and ends the pass (§7.6) [P].
+  legal and ends the pass (§7.6) [P]. Between step 1 and step 3 the
+  state is `CONNECTING` — the documented no-information branch, never an
+  error — and `snapshot()` is `None`; a first-pass failure after
+  `start_updates()` and before the first `CONNECTED` raises the contract
+  error out of the call the caller is in, leaves nothing running, and
+  emits no `CONNECTED`; calling `start_updates()` on a closed session
+  raises `LoxoneConnectionError`, and `close()` does not un-latch it
+  [P — CG-G10-1's interim rules 1/3/4/5].
 * **A consumer with no platform split makes one call**: the supervisor
-  entry point `run()` (§7.1) runs both phases in this order, so the
-  single-call behaviour the contract describes still exists and the split
-  is opt-in by calling the two operations directly [P].
+  entry point `run()` (§7.1) is exactly `await connect()` followed by
+  `await start_updates()`, so the single-call behaviour the contract
+  describes still exists and the split is opt-in by calling the two
+  operations directly [P].
 * The public names, adding `start_updates()` to the contract's operation
-  list and the "nothing before step 3" sentence are additive: **contract
-  pending gate item CG-F12-1** [P].
+  list, the `CONNECTING` sentence and the "nothing before step 3"
+  sentence are the interim rule of **contract pending gate item
+  CG-G10-1 — see `docs/spec/contract-pending.md`**: the gate classifies
+  it a **meaning change** (a consumer written to today's `connect()`
+  calls it and never reaches `CONNECTED`), the interim rule binds
+  today, and this spec follows it — the gate's ruling decides the
+  contract wording, not this section [P].
 
 ## 4. The receive pump and reply routing
 
 4.1 The pump hands the framing decoder **every** websocket message in
-arrival order, verbatim; decoded events become contract events, decoder
+arrival order, verbatim; decoded events become contract events **through
+the one mapping of protocol §3.6** (`messages.to_contract_events` — the
+transport adds no row and invents no event), decoder
 diagnostics are logged (redacted), decoder errors end the pass with the
 protocol error and a reconnect decision per §7 [P — protocol §1.4,
-owner decision N5]. A single-byte binary frame is surfaced as a text
+§3.6, owner decision N5]. Where a contract event needs a wall-clock
+value — `StateValue.ts` — the transport injects its own receive instant
+(protocol §3.6's field note; the protocol layer never reads a clock)
+[P]. A single-byte binary frame is surfaced as a text
 reply per the decoder rule (protocol §3.4), not a transport invention
 [D→protocol].
 
 4.2 Text LL replies route by the command word inside the reply's
-`control` field (auth §7.4 — the prefix-agnostic rule; protocol §6.8 —
-both echo spellings occur). A reply whose word matches an outstanding
-command resolves it; two outstanding commands of one word resolve in
-send order (FIFO) [P]. A reply that addresses nothing outstanding is
+`control` field (auth §7.4 — the prefix-agnostic extraction; protocol
+§6.8). Spellings, stated once and mirrored from protocol §6.8: the
+documented and observed echo is the **`dev/`** spelling (the echo drops
+the leading `j`; a recount of the recorded captures finds `dev/` echoes
+only, and this repository's one `jdev/` echo sits in a synthetic corpus
+entry — a hand-authored spelling, not an observation), routing never
+depends on which spelling arrives, and **outbound the library sends
+`jdev/` only** [D + P — protocol §6.8]. A reply whose word matches an outstanding
+command resolves it; two outstanding commands of one correlation key
+resolve in send order (FIFO, auth §7.4a) [P].
+
+**Envelope-less replies, mirrored from protocol §6.7 (the queue half —
+protocol §6.7 says it belongs to this section) [P, built on X]:**
+a bare-JSON, bare-JSON-string or HTML reply carries no control word, so
+word routing can never deliver it (protocol §6.7's decidability note).
+Rule: an envelope-less reply resolves the **oldest outstanding
+command**, and the commands able to produce one — the auth commands of
+protocol §6.7, `authwithtoken` the known member — are serialised
+end-to-end (request out, reply in, next): the auth machine never has
+two in flight (auth §7.4a/§4.10), and the transport keeps their sends
+one at a time, so "oldest outstanding" is always well defined and no
+correlation key is invented [X — Loxone's own client keeps exactly one
+request in flight and hands every arriving text body to it,
+`modules/WebSocket.js` `send`; read, cited, never transcribed]. An
+HTML error body resolves its outstanding command through protocol §6.5's
+recogniser **immediately**, rather than waiting for the command's
+timeout [P].
+A reply that addresses nothing outstanding is
 delivered as an unsolicited-reply diagnostic and logged once, never
 dropped silently, and never ends the session [P — a `Code 200` proves
 nothing, and neither does an unsolicited one [O]].
@@ -474,9 +616,16 @@ dispatch point — documented consequence of CG-1, not a defect [P].
 ## 5. The command path
 
 5.1 `command(Command(uuid, action, verify))` encodes through the auth
-builders (io/ios route per auth §7.6, secured controls riding the auth
-§6 `ios` route with the builder output byte-identical to the plain one)
-and sends it. **Escaping ownership**, mirrored verbatim from the rule's
+builders and sends the **`io` route only**. `command()` is never a
+secured write: on a control whose model flag `isSecured` is set it
+raises `LoxoneUnsupportedError` with `reason="secured-control"` **before
+anything is written to the socket** — it does not ride the `ios` route
+(a `Command` carries no visualisation-password slot), never sends the
+action unsecured, and never falls back [P — **contract pending gate
+item CG-G10-4 — see `docs/spec/contract-pending.md`** (additive; interim
+rule binds); the refusal word is CG-G10-8's table]. The `ios` route
+exists solely for §5.3's `secured_command`. **Escaping ownership**,
+mirrored verbatim from the rule's
 owner (controls `README.md` §Command construction): *The transport
 inserts the controls builder's action segment verbatim and never
 re-escapes it; credential path segments follow auth §3.5.* The builder
@@ -497,12 +646,15 @@ and None when no verification was requested (contract §"State is
 unknown until confirmed" [O — the `Code 200` + `"0"` algebra]) [P]. A
 mismatch is debug-logged and returned as False; it never raises [P].
 
-5.3 Secured (visualisation-password) commands run through the
-secured-command queue whose rules are auth §6.4 — one `getvisusalt`
+5.3 Secured (visualisation-password) commands run **only** through
+`secured_command(cmd, code)` (§5.7) and its queue, whose rules are auth
+§6.4 — one `getvisusalt`
 round-trip per command, exactly one reply releases exactly one entry,
 an entry whose age has reached or exceeded `SECURED_COMMAND_TIMEOUT`
-(30 s, tunable constant) is dropped with the expired error, a failed salt reply fails only its
-own entry [P + D v16 p. 14]. The transport owns the queue's *existence*
+(30 s, tunable constant) is dropped with the expired error — raised as
+`LoxoneTimeoutError` naming the one entry — a failed salt reply fails only its
+own entry [P + D v16 p. 14 — **CG-G10-4 interim rule** (`contract
+pending`, see `docs/spec/contract-pending.md`)]. The transport owns the queue's *existence*
 (a FIFO with per-entry expiry on release), the auth spec owns the
 *rules*; the named historical defect — one reply draining several
 entries — must fail a conformance test [P — auth §6.4].
@@ -521,31 +673,36 @@ never saw].
 5.6 The encrypted-command **plaintext** is owned by `auth.md` §7.2 —
 this section states no rule of its own, and the single
 encrypted-command builder there is the one place the terminator exists
-(the `nul_terminated` switch; its default and the open check
-**LC-R.2d-1** are in `auth.md` §7.2) [P].
+(the `nul_terminated` switch, default `False` per the owner decision of
+2026-11-03 recorded there; its open check is **LC-R.2d-1**, also in
+`auth.md` §7.2) [P].
 
-5.7 **Reader-side operations the session owns.** Four reads and two
+5.7 **Reader-side operations the session owns.** The writes, reads and
 values a consumer cannot build for itself without re-inventing address
 handling, TLS hostnames and authentication; they are named here so the
 contract's operation list can carry them [P — integration review E-87,
-E-92; **contract pending gate items CG-F12-2, CG-F12-3, CG-F12-4,
-CG-F12-5, CG-F12-6**]. Naming an operation here states its behaviour; it
+E-92; each row cites its own gate item in
+`docs/spec/contract-pending.md`: CG-G10-4, CG-G10-13, CG-G10-11
+(carried), CG-G10-9]. Naming an operation here states its behaviour; it
 does not move a rule that belongs to another section or file.
 
 | Member | Shape | Behaviour, and who owns it |
 |---|---|---|
-| `secured_command` | `async secured_command(cmd: Command, code: str) -> CommandResult` | §5.3's queue is its only path and `auth.md` §6 its only rules; the error mapping is the contract's: a wrong visualisation code → `LoxoneSecuredCodeError`, another non-success `Code` → `LoxoneCommandRejected` carrying the code, no release inside `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError`, a `jLocked` control → `LoxoneLockedError` before anything is sent, no open pass → `LoxoneConnectionError`. `code` never enters a log line, a `repr`, a `CommandResult` or a diagnostic [P — contract §"Errors"; `AGENTS.md` rule 2] |
-| `fetch_file` | `async fetch_file(path: str) -> tuple[bytes, str]` — the body and the reply's `Content-Type` | a GET of one **finite** device file (a `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still) against the session's adopted base (§2.5) on the injected session (§1.2), authenticated with the HTTP token form §3.4 names. One bounded read: `MAX_FETCH_BYTES`, a named constant sized for a still image, refused **before** the parser sees it on the same discipline as §6.5's frame bound, as a protocol error with reason `oversize-body` [P]. **Never logged**: the auth form puts a credential in the query string, so the URL is unloggable as a whole — the log line carries the route word and the byte count, redacted (§9.2) [P]. Whether every generation serves these **non-`/jdev` file routes** with that auth form is unobserved — **LC-F.12-5** [I]; until it runs, the auth construction is one named helper (`file_fetch_url`) and the flip is local |
+| `secured_command` | `async secured_command(cmd: Command, code: str) -> CommandResult` | the **only** secured write (CG-G10-4): §5.3's queue is its only path and `auth.md` §6 its only rules; the error mapping is the contract's: a wrong visualisation code → `LoxoneSecuredCodeError`, another non-success `Code` → `LoxoneCommandRejected` carrying the code, no release inside `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError` (reason `secured-queue-expiry`, §5.3), a `jLocked` control → `LoxoneLockedError` before anything is sent, no open pass → `LoxoneConnectionError`. `code` never enters a log line, a `repr`, a `CommandResult` or a diagnostic [P — CG-G10-4 interim rule; contract §"Errors"; `AGENTS.md` rule 2] |
+| `fetch_file` | `async fetch_file(path: str) -> tuple[bytes, str]` — the body and the reply's `Content-Type` | a GET of one **finite** device file (a `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still) against the session's adopted base (§2.5) on the injected session (§1.2). **Auth form, specified** [P, on D] (T-37): two GETs on the injected session — first the plain `jdev/sys/getkey` (the one-time key of auth §4.4a, HTTP carrier, spent by the one request that follows it; the same request the pre-auth token branch sends, auth §7.6's plain row), then `{path}?autht={tokenHash}&user={user}` with `tokenHash = HMAC-{hashAlg}(key, token)` per auth §3.2 and the **persisted `TokenData.hashAlg`** (auth §4.4a's rule for a key that arrives without an algorithm). **Plain, never `enc`:** the file family is not encryptable — v16 p. 26 excludes files (a camera image is a file) and `auth.md` §7.6 names the exclusion [D v16 p. 26 + P]. A **fresh key per fetch**, never reusing the auth-path keys. One bounded read: `MAX_FETCH_BYTES` = **8 MiB** (tuning module §6.4) — sized well above any still image this protocol family documents, refused **before** the parser sees it on the same discipline as §6.5's frame bound, as a protocol error with reason `oversize-body` [P]. **Never logged**: the auth form puts a credential in the query string, so the URL is unloggable as a whole — the log line carries the route word and the byte count, redacted (§9.2) [P]. Whether every generation serves these **non-`/jdev` file routes** with that auth form is unobserved — **LC-F.12-5** [D + I]; until it runs, the auth construction is one named helper (`file_fetch_url`) and the flip is local |
 | `sys_info` | `async sys_info() -> str` — the raw `/jdev/sys/info` text | the undocumented diagnostics endpoint [O R4 §2.12]; the session hands out the **text** and never a parsed object, because the parse, the BOM rule and the size cap belong to `controls/system.md` (`parse_sys_info`, `MAX_SYS_INFO_BYTES`) [P]. Nothing in the library polls it: a consumer that polls owns that timer (`AGENTS.md`'s push rule) |
-| `https_status` | `session.https_status: int \| None` | the §2.7 probe field as the session's own view, refreshed per pass: `1` TLS available, `2` certificate expired, `None` = the probe carried nothing (§2.3's no-information branch). The certificate-expired repair reads it; the TLS *decision* stays §2.3's [D v16 p. 8 step 1b + P] |
-| `token_rights` | `TokenData.token_rights` (optional, additive) and `session.token_rights` | the raw `tokenRights` value of `auth.md` §4.1's reply, carried **undecoded**: no document names the bits, so no rule in this library keys on them and none is invented [D presence + D absence of meaning]. A consumer surfaces the value (its own "user lacks a right" repair); the structure's separate `userRights` field is `structure.md` SR-3.1's, contradiction and check (LC-R.2b-7) included. A token store written before the field exists round-trips with it absent, never with a guessed value [P] |
+| `https_status` | `session.https_status: int \| None` | the §2.7 probe field as the session's own view, refreshed per pass: `1` TLS available, `2` certificate expired, `None` = the probe carried nothing (§2.3's no-choice branch). The certificate-expired repair reads it; the TLS *decision* stays §2.3's [D v16 p. 8 step 1b + P] |
+| `token_rights` | `TokenData.token_rights: int \| None` (optional, additive) and `session.token_rights: int \| None` | the raw `tokenRights` value of `auth.md` §4.1's reply — a documented **bitmap number** [D v16 p. 16–17 "List of permission bit-flags", p. 30 "{tokenRights} holds a bitmap"], stored as the integer the reply gives (`auth.md` §4.5/§9.2) and carried **undecoded**: the documents name bits that gate access, but none that this library would branch on, so no rule keys on them and none is invented [P — `contract pending` gate item **CG-G10-9**, interim rule binds]. A consumer surfaces the value (its own "user lacks a right" repair); the structure's separate `userRights` field is `structure.md` SR-3.1's, contradiction and check (LC-R.2b-7) included. A token store written before the field exists round-trips with it absent, never with a guessed value [P] |
+| `target` | `session.target` — frozen record `(host, port, serial, cloud_domain)` | the resolved target the session dialled, refreshed per pass from §2.5–§2.7's adoption/resolution: what a consumer needs to build a URL to the **same** device (an intercom stream, a still image) — including the adopted cloud domain, whose only other reader is §2.4's builder. Carries no credential and no token; host and serial are personal data, so the record is safe to hold and to feed the hostname builder, never to log or serialise unredacted (§9.2). Building a device URL from anything else — a literal domain, the constructor's host string — is a defect [P — `contract pending` gate item **CG-G10-13**, interim rule binds; `controls/intercom.md` is the first consumer] |
 | minimum firmware | `aioloxone.structure.MINIMUM_SUPPORTED_FIRMWARE`, `meets_minimum_firmware(version)` | the public constant a consumer checks **before** building a client, so "firmware too old" is a config-flow answer and not a failed connect. The floor's value, its evidence and the "report unsupported before the socket opens" rule are `auth.md` §4.9's (with `structure.md` SR-2.3 taking the same number) — cited here, never re-derived [P] |
 
 `fetch_file` and `sys_info` are caller-initiated reads; they make the
 library no more polling than `command()` does [P]. `secured_command` is
 already in the contract's `MiniserverSession` protocol but missing from
-`docs/contract.md`'s operations list — that list is CG-F12-2, and this
-section adds no signature of its own beyond CG-F12-3/4/5.
+`docs/contract.md`'s operations list — that list is CG-G10-4; `target`
+is CG-G10-13; the device reads, `https_status` and the minimum-firmware
+wording are CG-G10-11's carried items, and `token_rights` is CG-G10-9 —
+this section adds no signature of its own beyond those interim rules.
 
 ## 6. Liveness
 
@@ -573,10 +730,15 @@ A stalled but open socket must therefore be noticed within the window
 (a conformance case with the loop clock advanced, never real sleeping)
 [P].
 
-6.4 All liveness constants (keepalive cadence, read timeout, open
-timeout, per-request timeout, command timeout, verification default)
-live in one tuning module that the pump imports; none is written twice
-(WP-R §5.3; protocol §8.3) [P].
+6.4 All tunables (keepalive cadence, read timeout, open timeout,
+command timeout, verification default, the bootstrap budget triple
+`HTTP_REQUEST_TIMEOUT` / `HTTP_CONNECT_TRIES` / `HTTP_RETRY_BASE_DELAY`
+(§3.3), `INITIAL_TABLES_WINDOW` (§3.5), the websocket frame-size bound
+(§6.5), `MAX_FETCH_BYTES` (§5.7), and the back-off base, cap and jitter
+bounds (§7.3)) live in one tuning module that the pump and the session
+import; none is written twice
+(WP-R §5.3; protocol §8.3; T-76 closes the four that had no home in this
+list) [P].
 
 6.5 The websocket accepts message frames up to a bounded maximum size
 (default 5 MiB, one named constant): large enough for the biggest
@@ -595,7 +757,11 @@ constant is a decision, tunable, with §10.4 as its sizing evidence].
 listen until the pass ends; every pass repeats the whole documented
 sequence (open → key exchange → auth → `enablebinstatusupdate` →
 listen) [P — contract §"Lifecycle"; consumers never see a raw socket
-error].
+error]. The supervisor is **started by `start_updates()`** (§3.7), and
+`run()` is exactly `connect()` followed by `start_updates()` — after
+§3.7's latching, every later pass re-runs the whole sequence including
+`enablebinstatusupdate` without the caller being involved [P —
+CG-G10-1's interim rule 2/6].
 
 7.2 Retryable vs fatal, and "propagate" means exactly one thing.
 Retryable: network/timeout errors, protocol framing errors, the close
@@ -603,8 +769,13 @@ codes and codes listed in the table below, **any server-sent close code
 not in that table** (the unknown-code row), and a server-initiated clean
 close. "Propagate" is reserved for **exceptions raised by this library's
 own code** — a programming error surfacing from the dispatch path — plus
-the fatal close codes 4003 and 4006 and a credentials rejection during
-password login; only those end `run()` and carry the contract error out
+the fatal close codes 4003 and 4006, the user-disabled answers that
+reach the supervisor from the machine (LL `423`, auth §4.7/§8.2 — the
+same class and event as close 4006, auth §8.4), and a credentials
+rejection during password login **that §7.5's escalation predicate has
+escalated**; below the predicate's bounds such a rejection is retried
+quietly (§7.5), and only those end `run()` and carry the contract error
+out
 [P — contract §"Errors": "the supervisor retries only the documented
 retryable set"; an unlisted *remote* code is a fact about the server,
 not a defect in this library, and stopping the supervisor for it would
@@ -621,8 +792,47 @@ schedule is vector-pinned (`backoff-*`)]. A successful pass resets the
 attempt counter; consecutive failed passes advance it [P].
 
 7.4 The policy table is **one mapping** from every known signal to a
-row `{retry, min_delay, reset_backoff, check_token, password_login,
-event, log_level}`; one test per row. A signal the table does not name
+row, and the row has **one schema**, used verbatim by the vectors
+(T-38):
+
+```
+row = {retry, fatal, min_delay, reset_backoff, password_login,
+       event, reason, error, log_level}
+```
+
+* `retry` — the supervisor schedules another pass. `false` means the
+  signal ends `run()`;
+* `fatal` — the never-retried set (`AGENTS.md`: 4003/4006 and the
+  user-disabled answers) — `retry` is `false` exactly when `fatal` is
+  true, and the pair is pinned separately so neither column can drift
+  into meaning "just slow";
+* `min_delay` — a **floor in seconds** applied after §7.3's schedule
+  and the caller's jitter; given on **every** row; `0` means the plain
+  schedule governs; `null` only on rows that never schedule a pass
+  (`fatal` and propagate rows);
+* `reset_backoff` — the attempt counter returns to 0 before the next
+  schedule is computed: the outage is treated as over. True only on the
+  rows that say so below (close 4004/4005) — everywhere else `false`,
+  consecutive failures keep advancing the schedule;
+* `password_login` — true means this signal authorises **exactly the
+  one password login of `auth.md` §4.7 in the current pass**, reached
+  only through §4.7's dead-token branch; no row ever authorises a login
+  on a *later* pass;
+* `event` — the *extra* contract event beyond the standard
+  `ConnectionChanged` flip of §1.4 (`auth_required`, `slots_exhausted`,
+  `out_of_service`, `connection_changed` when the row names a reason on
+  the flip itself); `null` = the standard flip only;
+* `reason` — the event's reason word, else `null`;
+* `error` — the contract exception carried out of `run()`, `null` when
+  nothing carries out (a propagate row carries the library's own
+  exception, not a named contract error, so `null` there too);
+* `log_level` — the level of the **one line per outage** of §9.1's
+  close-code decision rule (`"info"` / `"debug"`).
+
+**Matching is exact:** every `close-*`/`code-*` vector's `expect`
+carries all nine keys; a column that does nothing for the row is
+`null`, never absent. No subset matching, no wildcards [P].
+One test per row. A signal the table does not name
 splits two ways (§7.2): a **server-sent close code** falls to the
 unknown-close-code row below (retryable), and only an **exception raised
 by this library's own code** propagates [P]. Close-code meanings
@@ -630,24 +840,38 @@ are [D v16 p. 9, 35] and their auth-layer reading is `auth.md` §8.1;
 the actions are this library's decisions [P], and none of the
 4004/4005/4007/4008 *actions* has been exercised on hardware — they are
 client decisions, not hardware claims (auth §8.1 note). Cases:
-`vectors/transport.json` (`close-*`).
+`vectors/transport.json` (`close-*`, `code-*`).
 
-| Signal | Transport action |
-|---|---|
-| close **4003** (blocked) | **fatal — never retried**; emit `AuthRequired(reason=user-blocked)`, end `run()` raising the user-blocked error (retrying extends the lockout) [D + P; `AGENTS.md`] |
-| close **4006** (user disabled) | **fatal — never retried**; `AuthRequired(user-disabled)`, end `run()` raising the user-disabled error [D + P; `AGENTS.md`] |
-| close **4004** / **4005** (a user changed / the connected user changed) | reconnect **now** (no back-off wait), token check first (never a password login unless the check says the token is dead, auth §4.7) [D + P] |
-| close **4007** (firmware update) | back off with the schedule, floor 60 s; `ConnectionChanged(RECONNECTING, reason=firmware-update)`; **do not** reauthenticate beyond the normal pass [D + P] |
-| close **4008** / LL **901** (no event slot / connection limit) | back off and keep trying; emit `SlotsExhausted` **once per outage** (informational; the consumer raises its repair) [D + P] |
-| LL **420** (auth deadline) | retryable pass failure: reconnect with back-off [D + P] |
-| LL **503** / out-of-service header (identifier 5) | restart announced: `OutOfService`, back off, **do not** reauthenticate any differently (the pass simply restarts) [D + P — auth §8.3] |
-| LL **477** (invalid token) | drop the stored token (never kill it), password login on the next pass (auth §4.7; `477` itself is [X] and its firmware reachability is **LC-A.2-1**) [P] |
-| **LL 401 during the bootstrap auth phase with a stored token** | per auth §4.7 the token is dead: drop (never kill), one password login on this pass [P] |
-| **LL 401 during bootstrap with password credentials** — the booting-Miniserver case | §7.5 bounded window [P] |
-| close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | retryable pass failure: back off, full pass [P] |
-| close **1009** (message too big — follows §6.5's oversized frame), **1012** (restart), **1013** (try again later) | retryable pass failure: back off, full pass; 1009 logs the frame-size bound once per outage at INFO, because the bound is ours, not the server's [P] |
-| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx) | retryable pass failure: back off, full pass; `ConnectionChanged(RECONNECTING, reason=unknown-close-code)` with `close_code` set; **one INFO line per outage** naming the code (per-attempt detail at DEBUG, §9.1) [P — the supervisor must survive a code invented after this spec; the meanings of unlisted codes are unknown, so no auth action, no token decision and no password login follows] |
-| exception raised by this library's own code | propagate: end `run()`, contract error (§7.2) [P] |
+Rows whose signal is a **reply inside the auth phase** (LL `477`, LL
+`401`) are **machine signals first**: `auth.md` §4.4a/§4.7 decides them
+*inside the pass* (one fresh-key retry, then the one password login),
+and the supervisor's row below states only what the supervisor sees
+when that machinery has decided. The table deliberately contains no
+`check_token` column (T-29): the next pass runs the stored-token path
+(`authwithtoken`, never a pre-auth `checktoken` — `auth.md` §4.4), and
+a password login happens **only** through §4.7's dead-token branch — a
+"token check first" column would read as the very ordering this
+mirrors.
+
+| Signal | retry | fatal | min_delay | reset_backoff | password_login | event | reason | error | log_level |
+|---|---|---|---|---|---|---|---|---|---|
+| close **4003** (blocked) — **fatal, never retried**; retrying extends the lockout [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-blocked` | `LoxoneUserBlockedError` | `info` |
+| close **4006** (user disabled) — **fatal, never retried** [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| LL **423** on a token command (requesting **user** disabled — the same user fact as close 4006, one meaning per carrier, auth §4.7/§8.2, T-31) | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| close **4004** / **4005** (a user changed / the connected user changed) — reconnect promptly: the outage is over, so the next schedule is computed from attempt 0; the next pass runs the stored-token path (§4.7 branch decides any login) [D + P] | true | false | 0 | **true** | false | null | null | null | `info` |
+| close **4007** (firmware update) — back off with a 60 s floor; **do not** reauthenticate beyond the normal pass [D + P] | true | false | 60 | false | false | `connection_changed` | `firmware-update` | null | `info` |
+| close **4008** / LL **901** (no event slot / connection limit) — back off and keep trying; `SlotsExhausted` **once per outage** (informational; the consumer raises its repair) [D + P] | true | false | 0 | false | false | `slots_exhausted` | null | null | `info` |
+| LL **420** (auth deadline) [D + P] | true | false | 0 | false | false | null | null | null | `info` |
+| LL **503** / out-of-service header (identifier 5) — restart announced; **do not** reauthenticate any differently (auth §8.3) [D + P] | true | false | 0 | false | false | `out_of_service` | null | null | `info` |
+| LL **477** (invalid token — [X]; firmware reachability **LC-A.2-1**): the machine drops the stored token (never kills it) and runs `auth.md` §4.7's **one password login in this pass**; the supervisor keeps the pass alive (T-29: *not* "next pass") [P] | true | false | 0 | false | **true** | null | null | null | `info` |
+| **LL 401 during the bootstrap auth phase with a stored token** — machine signal: first `401` = one fresh-key retry (`auth.md` §4.4a, no supervisor action); second = §4.7's dead-token branch (that row above) | true | false | 0 | false | false | null | null | null | `debug` |
+| **LL 401 during bootstrap with password credentials**, below §7.5's bounds — retry quietly (booting Miniserver) [P] | true | false | 0 | false | false | null | null | null | `debug` |
+| **a credentials rejection during password login that §7.5's predicate has escalated** (§7.5, §7.2) [P] | false | true | null | false | false | `auth_required` | `invalid-credentials` | `LoxoneInvalidCredentialsError` | `info` |
+| close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | true | false | 0 | false | false | null | null | null | `info` |
+| close **1009** (message too big — follows §6.5's oversized frame; the bound is ours, so the line names it once per outage) | true | false | 0 | false | false | null | null | null | `info` |
+| close **1012** (restart) / **1013** (try again later) | true | false | 0 | false | false | null | null | null | `info` |
+| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx): the supervisor must survive a code invented after this spec; meanings unknown ⇒ no auth action, no token decision, no login (§7.2) | true | false | 0 | false | false | `connection_changed` | `unknown-close-code` | null | `info` |
+| exception raised by this library's own code — propagate (§7.2) | false | true | null | false | false | null | null | null | `info` |
 
 7.5 **Transient 401 escalation window.** A Miniserver that is booting
 answers 401 for a stretch before it is ready; treating those answers as
@@ -701,11 +925,17 @@ p. 11 §globalStates; R4 §2.9]. Rules [P + D]:
   therefore noticed at the next pass, where §3.4's version-token
   comparison runs. Whether such a deploy pushes anything at all — on
   `modifications` or on any other state — has never been observed:
-  **LC-F.12-4** [I; named flip `structure_change_push_seen`, one flag in
-  the live-watch decision]. The library **polls nothing** for it
+  **LC-F.12-4** [I] names the gate flag `structure_change_push_seen` —
+  a **gate flag, not a flip point**: it records whether such a push has
+  ever been observed, it lives in the live-watch decision, and no
+  behaviour toggles when it is set; the live rule stands either way,
+  the flag only states what the observation has evidenced (T-76). The
+  library **polls nothing** for it
   (`AGENTS.md`'s push rule); a bounded detection delay for the consumer
   would be an opt-in interval, default off, and that is a contract
-  question — **CG-F12-11** — not a timer this layer invents [P].
+  question — **CG-G10-11** (the carried opt-in item, on hold — see
+  `docs/spec/contract-pending.md`) — not a timer this layer
+  invents [P].
 
 ## 8. Token persistence
 
@@ -743,7 +973,7 @@ credential (§5.7) [P — WP-R §5.5 hygiene, the review's
 — this layer is a caller, never a second rule set); auth replies, salts,
 tokens, hashes, secured
 details, personal structure fields never appear unredacted anywhere
-[O — `AGENTS.md` never-rules; auth §9; contract §"Errors" — messages
+[P — `AGENTS.md` never-rules; auth §9; contract §"Errors" — messages
 carry no secret, host or serial].
 
 ## 10. Single sources (normative for R.3)
@@ -759,9 +989,10 @@ source or pinned by a test (WP-R §5.3):
   (WP-R §5.3);
 * the initial-tables completion predicate (§3.5) — one function, one
   window constant, and the single `CONNECTED` call site; contract
-  ordering guarantee 1's table list must be ruled against it at the
-  contract gate (WP-F.8's S-25 question, carried as gate item
-  **CG-F12-10** by WP-F.12) or a test fails on the drift;
+  ordering guarantee 1's four-table wording against it is the pending
+  ruling of **CG-G10-2** (its interim rule narrows the wait to value +
+  text and binds today; see `docs/spec/contract-pending.md`) or a test
+  fails on the drift;
 * the API-key probe field table (§2.7) — one parse function feeding the
   typed probe result, the TLS decision (§2.3) and the fake's probe
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
@@ -779,7 +1010,26 @@ source or pinned by a test (WP-R §5.3):
   credential), and the diagnostics text of `/jdev/sys/info` has exactly
   one parser, `controls/system.md`'s [P];
 * the TLS decision inputs (§2.3) — one function, both callers (client
-  construction and the config-flow probe) read it.
+  construction and the config-flow probe) read it;
+* the TLS dial rebuild (§2.6) — one step, `tls_dial_target`, the only
+  reader of the serial for dialling; `apply_redirect_target` adopts
+  verbatim and never rebuilds;
+* the §7.4 row schema — the nine columns are stated once, and the
+  `close-*`/`code-*` vectors use them verbatim with exact matching
+  (§7.4): a vector that gains or loses a key fails the completeness
+  check, not a reviewer's memory;
+* the **event reason words** — the closed set this layer may put on an
+  event or an error is the `reason` column of §7.4 (`user-blocked`,
+  `user-disabled`, `firmware-update`, `invalid-credentials`,
+  `unknown-close-code`), the Remote words of §2.6 (`remote-status-<n>`,
+  `remote-port-closed`, `tls-target-no-serial`) and the configuration
+  sub-words of §3.6 row 13 (`url-scheme`, `url-host`, `url-choice`,
+  `probe-reply-unparsable`, plus `oversize-body` of §5.7); no other site
+  coins a reason word, and a consumer that matches on a word outside this
+  list is matching on nothing [P — T-75: the words had no source list];
+* the resolved target (§5.7 `session.target`, CG-G10-13) — the only
+  surface exposing the adopted host/port/domain to consumers, so no
+  second place in the library assembles a device URL from fragments.
 
 ## Improvements (this layer, WP-R §5)
 
@@ -796,10 +1046,10 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-2**,
-  **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**, **LC-R.2d-1**,
-  **LC-R.2d-2**); none of them hardens into the public API beyond its
-  named helper or flip point [P — CG-6].
+  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-1**,
+  **LC-A.5-2**, **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**,
+  **LC-R.2d-1**, **LC-R.2d-2**); none of them hardens into the public
+  API beyond its named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver
   incident (§7.5) and the too-early-websocket outage (§3.2) are
   specified as rules with bounded windows and split phases — no

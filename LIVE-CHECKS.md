@@ -318,6 +318,22 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   reconnect, refresh and secured-command tests are testing firmware or
   testing the fake.
 - **Result:** open
+- **Dated note (2026-11-04, WP-G.12):** items 5 and 6 are now specified
+  on the kit side, so an owner run of this check reads a stated
+  expectation instead of a hidden default. Item 5: `docs/spec/testing.md`
+  §2 states the challenge-less answers — `Code 500` over `ios/…`,
+  `Code 401` for `checkuservisupwd` — and §3's `require_visu_challenge`
+  row says plainly that the knob relaxes **only** the fake's own challenge
+  bookkeeping, never those answers. Item 6: §2 states that a plain
+  `jdev/sps/io` write to a control marked `isSecured` is accepted by the
+  fake and changes nothing, so no kit test may rely on the refusal, and
+  the refusal a test does assert is the client's own
+  (`docs/spec/transport.md` §5.1 raises before sending, §5.3's
+  `secured_command` is the only secured write). No new knob was added for
+  either item and the Fail branch is unchanged: a refusal observed for
+  item 6 still means the fake's `io` handler changes and the plain write
+  becomes a failure. The four doubts of items 1–4 keep their existing
+  knobs; nothing in this note settles a hardware question.
 
 ### LC-A.5-2. Which tables follow `enablebinstatusupdate`, in what order — owned by A.5
 
@@ -346,6 +362,22 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   waits forever for a table that never comes or reports a stale state as
   confirmed.
 - **Result:** open
+- **Dated note (2026-11-04, WP-G.12):** the four doubts of this entry now
+  have one knob each in `docs/spec/testing.md` §3, so a Fail observation
+  maps to exactly one flip and no test author has to guess which knob
+  carries which half: `initial_tables` (which tables and in what order),
+  `announce_empty_tables` (whether a table with nothing in it is announced
+  at all — the announcement is the exact zero-length header alone), and
+  `ack_after_tables` (whether the `Code 200` precedes the first table
+  frame or follows it). The transport-side consequence is one predicate:
+  `initial_tables_complete(acked, arrived, now, window)` of
+  `docs/spec/transport.md` §3.5 takes the acknowledgement as an explicit
+  input, and `docs/spec/vectors/transport.json` (`initial-*`) pins it —
+  `initial-005` is the no-ack case, `initial-006` the window-expired-with-nothing-arrived case.
+  The scenario `kit-empty-table-window` and `kit-ack-after-tables`
+  (`docs/spec/testing.md` §9.3) drive the two new knobs end to end. If the
+  capture shows value-then-text with the ack first and no empty
+  announcement, this entry settles and all three knobs keep their defaults.
 
 ### F#21. NfcCodeTouch `codeDate` format and auth-event trigger — owned by A.10/B.11
 
@@ -2318,6 +2350,30 @@ after a password change, duplicate-entry abort) and will live in
   download completes under either text spelling; the framing vectors
   `stream-header-1-text-file` and `stream-estimated-id-1-text-file-mismatch`
   pin the two header-flag shapes to look for.
+- **Dated note (2026-11-04, WP-G.12):** the kit side of this entry is
+  pinned, so an owner run measures one thing rather than three. (1) The
+  identifier half has exactly one flip: `file_identifier` (0 or 1) in
+  `docs/spec/testing.md` §3, mirroring the file-answer rule of
+  `docs/spec/protocol.md` §3.5 — while a file request is outstanding a
+  text body under identifier 0 **or** 1 completes it, so no generation can
+  strand the download on the identifier alone. Pins:
+  `docs/spec/vectors/framing.json` (`stream-header-1-text-file`,
+  `stream-header-0-text-reply`),
+  `docs/spec/vectors/messages.json` (`msg-text-file-produces-none`) and
+  the scenario `kit-file-identifier-0` (`docs/spec/testing.md` §9.3).
+  Record the observed identifier here anyway — that is the observation
+  this entry exists for. (2) The gate half is stated in
+  `docs/spec/testing.md` §2 and §3: the fake refuses an unauthenticated
+  structure request, and it serves `data/LoxAPP3.json` **only** on the
+  authenticated websocket — the HTTP `?autht=` form is limited to the file
+  family of `docs/spec/transport.md` §5.7 (`fetch_file`), whose "does
+  every generation serve these routes with that form" question belongs to
+  **LC-F.12-5**, not here. (3) The Fail branch is unchanged and now has a
+  named construction to fall back on: if the websocket file request is
+  refused while authenticated, the flip is the `file_fetch_url` helper of
+  §5.7 (plain `jdev/sys/getkey` then `?autht={tokenHash}&user={user}`,
+  HMAC under the persisted `TokenData.hashAlg`, never `enc`), still an
+  owner decision and never a silent fallback.
 
 ### LC-F.12-4. Does a Loxone Config deploy push anything on a live socket? — owner, read-only (any project, Config needed)
 
