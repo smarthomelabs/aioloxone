@@ -286,6 +286,29 @@ packages (A.3–A.7).
 
 ### Tooling
 
+- The R.3 lane setup is a script now, not a hand-off (WP-G.1, findings G-3,
+  G-4, G-7, G-8, G-14, G-15). `scripts/r3/dispatch.sh <lane>` — the
+  orchestrator's, run before any host starts — refuses to dispatch while the
+  shared checkout sits on another branch, reads `core.bare` as anything but
+  `false`, or lists a prunable or stray worktree; creates the lane worktree;
+  regenerates the audit and writes `.r3-forbidden` from it; makes the
+  `remove derived implementation` commit itself, so the derived bodies are
+  gone before a lane could read them; writes `.r3-removal` and `.r3-targets`;
+  seals all three read-only; and prints the host start line, which arms
+  `CLEAN_ROOM`, pins the control files by hash and connects no MCP server at
+  all. `scripts/r3/dispatch.sh --gate <lane>` then runs the lane's blocking
+  provenance gate outside the sandbox, where the scan can read the reference.
+  `scripts/r3/sandbox.sb` (with `sandbox-run.sh` and `sandbox-probe.sh`) wraps
+  a host in the OS read sandbox that closes what a regex guard cannot —
+  measured on this machine: the reference checkout, other checkouts' derived
+  trees, `legacy/` and the user MCP config are unreadable inside it, the
+  lane's specs and vectors stay readable. `.claude/settings.json` and
+  `opencode.json` change only through the new owner patch
+  `17-r3-window-mcp-and-sandbox.patch` (R.3-window MCP, browser and
+  `WebFetch` denies, the `mcp__.*` hook into the path guard, a `file://` deny
+  in tool payloads, Claude's sandbox block), and `docs/rework/queue/RUN-R.3.md`
+  now matches the scripts. No library behaviour changes; nothing here applies
+  itself.
 - The blocking provenance gate can no longer be steered into a pass by the run
   it is judging (WP-G.4, finding G-11). `--blocking` is sticky — a later
   `--report-only` is a usage error, not a downgrade — and it requires
