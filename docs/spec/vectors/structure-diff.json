@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Structure diff per docs/spec/structure.md section 8: join by file-key uuid over the parents-plus-sub-controls index (SR-8.1), changed = type, name, room uuid, category uuid, states map or details payload (SR-8.2), result shape per SR-8.3. Given {\"old\": <document>, \"new\": <document>} (synthetic mini-documents, invented 35-character ids); expects {\"added\", \"removed\", \"changed\", \"last_modified_changed\", \"has_changes\"}, uuid lists sorted. Projection table (expect -> interface, structure/diff.py): the pair -> diff(old_structure, new_structure) with each document parsed first; added/removed/changed -> StructureDiff.added/.removed/.changed (sorted tuples, projected as lists); last_modified_changed -> StructureDiff.last_modified_changed (the lastModified file-key marker moved, SR-8.4); has_changes -> StructureDiff.has_changes - true iff ANY of the four moved (SR-8.3). The join is over the parents-plus-sub-controls index by file-key identity (SR-8.1).",
+  "note": "Structure diff per docs/spec/structure.md section 8: join by file-key uuid over the parents-plus-sub-controls index (SR-8.1), changed = type, name, resolved-room uuid, resolved-cat uuid, states map or details payload (SR-8.2; the control fields carry the document keys `room` and `cat`, SR-3.10), result shape per SR-8.3. Given {\"old\": <document>, \"new\": <document>} (synthetic mini-documents, invented 35-character ids); expects {\"added\", \"removed\", \"changed\", \"last_modified_changed\", \"has_changes\"}, uuid lists sorted. Projection table (expect -> interface, structure/diff.py): the pair -> diff(old_structure, new_structure) with each document parsed first; added/removed/changed -> StructureDiff.added/.removed/.changed (sorted tuples, projected as lists); last_modified_changed -> StructureDiff.last_modified_changed (the lastModified file-key marker moved, SR-8.4); has_changes -> StructureDiff.has_changes - true iff ANY of the four moved (SR-8.3). The join is over the parents-plus-sub-controls index by file-key identity (SR-8.1).",
   "cases": [
     {
       "id": "SD-01-identical",
@@ -99,14 +99,14 @@
       "expect": {"added": ["aaaaaaaa-1111-2222-3333444444444444", "bbbbbbbb-1111-2222-3333444444444444", "cccccccc-1111-2222-3333444444444444"], "removed": [], "changed": [], "last_modified_changed": false, "has_changes": true}
     },
     {
-      "id": "SD-13-category-change-is-change",
-      "source": "structure.md SR-8.2 (the resolved-CATEGORY-uuid column joined SD-06's room case; a category move is a consumer-area change - pinned per WP-G.13)",
+      "id": "SD-13-cat-move-is-change",
+      "source": "structure.md SR-8.2 (the resolved-cat-uuid column joined SD-06's room case; a cat move is a consumer-area change - pinned per WP-G.13; the control field is the document key `cat`, SR-3.10's controls row, SF L501-521)",
       "given": {"old": {"lastModified": "m1",
                 "cats": {"aaaaaaaa-9999-8888-7777666666666666": {"name": "Lights"}, "bbbbbbbb-9999-8888-7777666666666666": {"name": "Sockets"}},
-                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch", "category": "aaaaaaaa-9999-8888-7777666666666666"}}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch", "cat": "aaaaaaaa-9999-8888-7777666666666666"}}},
                 "new": {"lastModified": "m1",
                 "cats": {"aaaaaaaa-9999-8888-7777666666666666": {"name": "Lights"}, "bbbbbbbb-9999-8888-7777666666666666": {"name": "Sockets"}},
-                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch", "category": "bbbbbbbb-9999-8888-7777666666666666"}}}},
+                "controls": {"11111111-2222-3333-4444555555555555": {"name": "Test Light 1", "type": "Switch", "cat": "bbbbbbbb-9999-8888-7777666666666666"}}}},
       "expect": {"added": [], "removed": [], "changed": ["11111111-2222-3333-4444555555555555"], "last_modified_changed": false, "has_changes": true}
     }
   ]
