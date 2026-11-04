@@ -235,3 +235,159 @@ in the runner's worktree while it exists, and every row is also a pytest id abov
    luck (a linked worktree's admin directory), and the report-only path never
    trusted those results enough for the defect to bite. Blocking runs, which
    do trust them, are now immune either way.
+
+## 7. Review round 1 (2026-11-04): P1–P6 fixed, S1/S2/S4 taken
+
+Review `bd2547a` on `review/G.4-findings`
+(`docs/rework/reports/REVIEW-G.4.md`): **NOT MERGED** — the reproduction held
+on every row, but the pin could still be steered from the worktree (P1) and
+the new path rule refused the documented reviewer command (P2). Fixed as two
+delta commits on the same branch — `708959e` (script + CHANGELOG) and
+`0d0d5fc` (tests); nothing was rewritten. In the tables below, *rd1* is the
+gate at `615fbcd` (the reviewed tip) and *new* is the gate on this branch now.
+
+**P1 — the pin is read from HEAD, not the worktree.** Blocking mode now
+computes `head_sha` first and takes the pin with `git show
+"${head_sha}:docs/provenance/prerewrite-rev"`; the refusal says `absent from
+HEAD` when the file is not committed there. Measured (row P1 below: the
+scratch clone's worktree copy of the pin file overwritten with `HEAD`, then
+`--blocking --prerewrite HEAD`):
+
+```
+[rd1] row P1 -> exit 1   (judged: the worktree copy said HEAD — row B reopened)
+[new] row P1 -> exit 2
+      run_gate: blocking mode: --prerewrite HEAD is neither the committed pin
+      (docs/provenance/prerewrite-rev at HEAD: 7de6aed) nor the dispatch rev …
+```
+
+Second half of P1 is **not this file's to fix**: patch 16 (WP-G.3 rebake)
+must list `docs/provenance/prerewrite-rev` as owner-only, so a lane cannot
+commit a different pin either. Hand-off recorded for G.3.
+
+**P2 — the path rule gates renames, not paths.** Per the orchestrator's
+decision, rule 3 became content-adjacent: it applies only to `src/` and
+`tests/` targets the pin does not know, fires only when `git -c
+diff.renames=true diff -M --find-renames --name-status <pin> -- src tests`
+(vs the working state — staged and committed renames both dodge) reports the
+target as a rename destination whose origin is not among the declared
+targets, and lets added paths through as the new work they are. Measured
+(clone with a committed `git mv src/aioloxone/contract.py →
+renamed_contract.py` and a committed new `src/aioloxone/_g4_new.py`; the
+round-0 rows F1–F3 replace §2's row F):
+
+```
+             target                       rd1    new
+  F1 rename dodge, src/                   2      2   (message now names origin)
+  F2 committed NEW src file               2      0   judged: "ran, flagged 0"
+  F3 docs path absent from pin            2      0   judged (docs are not content)
+  +  dodge with the origin declared as a target too: exit 1, no refusal —
+     the copied body flags in the prerewrite scan instead.
+```
+
+`docs/provenance/interface/README.md`, a new `src/aioloxone/` file (untracked
+and committed) and a committed new `tests/` file are all judged, never
+refused; `git diff -M --name-status 7de6aed main -- src tests` shows zero
+renames pin..main, so legitimate lanes are exactly the F2/F3 shape. The two
+round-0 tests that asserted the false refusal
+(`test_g11_a_committed_path_the_pin_does_not_know_is_refused`,
+`test_g11_a_new_untracked_target_is_judged_and_not_refused`) are replaced by
+that matrix. **Residual §6.2 is superseded**: gate-before-commit is no
+longer load-bearing for new work — only for renames of pre-pin sources.
+
+**P3 — the refusal prints the working command.** `REVIEW-template.md` and
+`RUN-R.3.md` are not touched (the orchestrator takes the two-line template
+update at merge); the exit-2 message alone now heals any lane:
+
+```
+run_gate: the working command is: scripts/provenance/run_gate.sh --blocking --targets-file <targets> --prerewrite "$(cat docs/provenance/prerewrite-rev)"
+```
+
+**P4 — one path, one verdict.** Targets are normalised before every check
+(collapse `//`, `./` and interior `..`; strip an in-repo absolute prefix; a
+path resolving above the repository is refused). Every spelling reaches the
+same verdict — measured per path in the clone (`src/../src/…`, `./…`, `src//…`
+and the absolute path match the plain path's exit, `2` for F1, `0` for F2),
+and `../outside.py` is refused: `run_gate: target ../outside.py resolves
+above the repository` (exit 2).
+
+**P5 — the partial-corpus fraction is true.** The noted default-current skip
+now counts toward the configured corpus. Same command (report mode, default
+corpus, unresolvable current):
+
+```
+rd1:  scan similarity: ran (1 of 2 refs), flagged 0     ← both refs were judged
+new:  scan similarity: ran (2 of 3 refs), flagged 0
+```
+
+The full-corpus wording `ran, flagged N` stays byte-identical (RUN-R.3's
+reading block); the report-mode twin asserts the fraction.
+
+**P6 — shallow clones skip, named.** One module-scoped `pin` fixture probes
+`git rev-parse --verify <pin>^{commit}` and skips with
+`pin 7de6aed not present in this clone`; every pin-bound test (and both
+scratch-clone fixtures, which depend on it) is guarded through it. Measured
+in a real depth-1 clone of this branch — before the fix the reviewer measured
+`17 failed, 16 passed`; now:
+
+```
+$ python -m pytest tests/provenance/test_run_gate.py -q --no-cov -rs …
+15 passed, 25 skipped in 8.06s      ← every skip line: pin 7de6aed not present in this clone
+```
+
+A meta-test (`test_a_shallow_clone_skips_the_pin_bound_tests`) makes that
+depth-1 run itself: it clones `--depth 1 --single-branch`, runs this module
+in the clone and asserts `1 skipped` with the reason. **Owner follow-up,
+named**: the CI `test` job needs `fetch-depth: 0` (or an equivalent fetch of
+the pinned rev) before R.4 turns the gate blocking — otherwise these skips
+stand forever on PRs and the blocking gate cannot bind there.
+
+**S1/S2 taken** in `test_the_help_lane_command_block_is_the_runbooks_gate_block`:
+the `--help` lane block is compared to the whole fenced bash block under
+RUN-R.3's "Gate — all must hold before you report" heading (last three lines,
+byte-identical, in place), and the rev it hard-codes is asserted equal to the
+committed contents of `docs/provenance/prerewrite-rev`. **S3 noted** (no
+action, G.1's file): any future RUN-R.3 edit must move the `--help` block,
+the runbook block and the pin together — the test now fails if they drift.
+**S4 taken**: `test_g11_blocking_fails_when_the_pinned_tree_holds_no_source_to_compare`
+— a dispatch rev (`R3_PREREWRITE`) that resolves but whose tree holds no
+`src/`/`tests/` fails the blocking run (`scan prerewrite: ran, error`, exit
+1) instead of passing on a vanished corpus. **S5 recorded for the owner**:
+the rebaked patch 11 must gain `--prerewrite` in whatever gate command it
+carries, or stay report-only — as committed, its documented blocking command
+would now exit 2.
+
+### Re-verification (exact commands)
+
+`.r3-stubs/g4-evidence.sh` now runs the rows against three gates (main / rd1
+/ new). The seven G-11 rows of §2 still flip; the changed rows and P1:
+
+```
+-- rd1 gate --                                    -- new gate --
+  control  -> 1                                   control  -> 1
+  A -> 2  B -> 2  C -> 2  (unchanged from rd1)     same, B now "…at HEAD: 7de6aed"
+  D -> exit 0, "ran (1 of 2 refs)" + opt-out banner
+  E -> exit 1, names reference-current
+  F1 rename dodge        -> exit 2                 -> exit 2 (names origin, spellings agree)
+  F2 committed new src   -> exit 2 (false refusal) -> exit 0, judged
+  F3 docs path           -> exit 2 (false refusal) -> exit 0, judged
+  G GIT_DIR exported     -> exit 0 (scrubbed)
+  P1 worktree pin=HEAD   -> exit 1 (reopened B)    -> exit 2
+```
+
+```
+$ uv run --no-sync pytest tests/provenance -q --no-cov
+150 passed in 44.12s                     # 143 at rd1 tip, +9 new −2 replaced
+$ uv run --no-sync pytest                # full suite, coverage gate on
+1849 passed in 58.65s                    # 1842 at rd1 tip +7, as above
+$ uv run --no-sync prek run --all-files  # all hooks Passed
+```
+
+Full-suite drift vs main (`dce0cd0`, 1828 + G.10's tests): the branch bases on
+`df26724`, so it carries G.4's 21 new functions (14 round 0, +9 −2 round 1)
+and none of G.10's; `1828 + 21 = 1849`. Rebase was skipped as non-trivial
+under the "do not rewrite commits" rule; the merge was instead
+re-simulated — `git merge-tree --write-tree` against `dce0cd0` in a scratch
+clone writes a clean tree (exit 0, no conflicts), and `sim-main...HEAD`
+touches exactly the five branch files, disjoint from G.10's. Trailer grep
+(`co-authored-by|assisted-by|signed-off-by`) over `main..HEAD` prints nothing;
+`git status --short` clean; `uv.lock` never dirty (`UV_FROZEN=1` commits).
