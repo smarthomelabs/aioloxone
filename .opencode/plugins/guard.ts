@@ -14,19 +14,83 @@ const GUARDS: Record<string, string> = {
   edit: "scripts/guard/guard_paths.sh",
   write: "scripts/guard/guard_paths.sh",
   patch: "scripts/guard/guard_paths.sh",
+  // WP-G.3 (finding G-5): `apply_patch` was not in this map, so the one OpenCode tool
+  // that rewrites files by a name written *inside its own text* reached no guard at
+  // all, and `patch` was asked only for its argv — which never names the destination.
+  apply_patch: "scripts/guard/guard_paths.sh",
+  // WP-F.2 (finding L-3): the read tools reach the path rules too. A clean-room run
+  // is about what an agent *sees*, and OpenCode's read, grep, glob and list calls
+  // never came here, so every path rule was edit-only in practice. OpenCode sends a
+  // read call as {filePath} and grep/glob/list as {path}, which is what guard_field
+  // path and _policy.py already look for; both plugin API versions below share this
+  // map, so OpenCode 1.x and 2.x gain the check together.
+  read: "scripts/guard/guard_paths.sh",
+  grep: "scripts/guard/guard_paths.sh",
+  glob: "scripts/guard/guard_paths.sh",
+  list: "scripts/guard/guard_paths.sh",
 }
 
-function runGuard(directory: string, tool: string, args: unknown) {
-  const script = GUARDS[tool]
-  if (!script) return
+// The tools whose arguments carry a patch, and therefore their own destinations.
+const PATCH_TOOLS = new Set(["patch", "apply_patch"])
+
+// `*** Update File:` is apply_patch's spelling of a destination; `--- a/…` and
+// `+++ b/…` are git's. A patch the guard cannot read is a write whose destination the
+// guard cannot name, so the body is read here and every name in it is asked of the
+// path rules before the tool runs (findings G-5 and G-12).
+function patchPaths(tool: string, args: Record<string, unknown>): string[] {
+  if (!PATCH_TOOLS.has(tool)) return []
+  const names: string[] = []
+  for (const key of ["patchText", "input", "patch", "diff"]) {
+    const text = args[key]
+    if (typeof text !== "string") continue
+    for (const line of text.split("\n")) {
+      const marked = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line)
+      if (marked) {
+        names.push(marked[1].trim())
+        continue
+      }
+      const header = /^(?:---|\+\+\+) (\S+)$/.exec(line)
+      if (header && header[1] !== "/dev/null") {
+        names.push(header[1].replace(/^[ab]\//, ""))
+      }
+    }
+  }
+  return [...new Set(names.filter((name) => name.length > 0 && !name.includes("*")))]
+}
+
+function runGuardScript(directory: string, script: string, tool: string, args: unknown) {
+  // WP-G.2 (finding G-10): the guard walks paths and asks git questions, and a hook
+  // that overruns the host's timeout does not block — it fails *open*. So the plugin
+  // owns a deadline of its own (9 s, above the policy's internal 6 s budget, which
+  // denies first) and a timeout is a denial, not a pass: spawnSync reports ETIMEDOUT
+  // on `error` with a null status, which used to read as "no verdict".
   const result = spawnSync(`${directory}/${script}`, {
     cwd: directory,
     input: JSON.stringify({ tool, args }),
     encoding: "utf8",
+    timeout: 9000,
   })
+  const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+  if (timedOut || result.status === null) {
+    throw new Error(
+      `guard budget exceeded: ${script} did not answer within 9 s, and a guard that times out lets the call through. Split the command or name fewer paths.`,
+    )
+  }
   if (result.status !== 0) {
     throw new Error((result.stderr || "").toString().trim() || `blocked by ${script}`)
   }
+}
+
+function runGuard(directory: string, tool: string, args: unknown) {
+  const given = (args ?? {}) as Record<string, unknown>
+  // A patch is judged by what its headers name, one path at a time, and then its argv
+  // is judged as usual: `apply_patch` and `patch` both reach the path rules this way.
+  for (const path of patchPaths(tool, given)) {
+    runGuardScript(directory, GUARDS["edit"], "edit", { file_path: path })
+  }
+  const script = GUARDS[tool]
+  if (!script) return
+  runGuardScript(directory, script, tool, args)
 }
 
 // ---- OpenCode 1.x -----------------------------------------------------------

@@ -54,15 +54,19 @@ src/aioloxone/protocol/     sans-I/O core
 src/aioloxone/transport/    asyncio + aiohttp session, supervisor, watchdog
 src/aioloxone/structure/    typed structure file (LoxAPP3) model
 src/aioloxone/controls/     typed Control types and the semantics helpers
-src/aioloxone/statistics.py statistics API; src/aioloxone/audioserver/ optional listener
+src/aioloxone/contract.py   session contract types; src/aioloxone/errors.py the error hierarchy
 src/aioloxone/testing/      FakeMiniserver + recorded-frame replayer (shipped, used by the integration)
-src/aioloxone/redaction.py  the single redaction rule set (logs, CLI, fixtures)
 src/aioloxone/cli/          read-only `aioloxone` CLI (`aioloxone watch --uuid <uuid>`)
-tests/{protocol,structure,controls,transport}/  unit tests per layer
-tests/conformance/          fake-Miniserver suite: keepalive, framing, tables, token refresh, reconnect
-tests/meta/                 agent-file sync test
-tests/fixtures/recorded/    redacted captures: meta.json, LoxAPP3.json, frames.jsonl (immutable)
-LIVE-CHECKS.md              open and settled hardware questions (LC-<n>)
+docs/spec/                  clean-room behaviour specs + JSON vectors — the implementation's source of truth
+docs/provenance/            AUDIT.md, gate records, owner patches (AGENTS.md and guard edits land here)
+scripts/provenance/         provenance gate: citations, similarity, audit, run_gate.sh
+scripts/check_coverage.py   the per-module coverage gate (95 %; R.3 lanes: 100 %)
+tests/{protocol,structure,controls,testing}/  unit tests per layer
+tests/corpus/               schema-checked behaviour corpus (source: synthetic or observed)
+tests/provenance/           provenance-gate tests (exempt from the citation lint; they name what they hunt)
+tests/meta/                 agent-file sync and repository-hygiene tests
+tests/fixtures/             fixtures; recorded captures go under tests/fixtures/recorded/ (immutable evidence)
+LIVE-CHECKS.md              open and settled hardware questions (LC-<n>, F-<n>)
 .agents/skills/             skills (canonical); .claude/skills is a symlink to it
 ```
 
@@ -74,7 +78,7 @@ Keep this map true: update it in the same PR that moves a package.
 uv sync                                   # install from uv.lock
 uv run prek install                       # once per clone
 uv run prek run --all-files               # ruff, ruff-format, mypy, gitleaks, agent files, protected files, fast tests
-uv run pytest                             # full suite with the per-module coverage gate
+uv run pytest                             # full suite (coverage measured; the 95 % gate is scripts/check_coverage.py)
 uv run pytest tests/path/test_x.py -x -q  # one module while iterating
 uv run mypy                               # strict; config in pyproject.toml
 uv run ruff check --fix . && uv run ruff format .
@@ -91,7 +95,8 @@ target and do not write the unparenthesised form here.
 - Hard rule 12 holds; CI is green on Python 3.13 and 3.14.
 - Every bug fix has a regression test, and you reintroduced the defect to watch
   it fail. Write in the PR: `Non-vacuous: reverting <change> fails <test id>`.
-- Coverage stays above 95 % for every module (`uv run pytest` enforces it).
+- Coverage stays above 95 % for every module; `scripts/check_coverage.py` enforces it
+  (CI runs it; `uv run pytest` only measures). The WP-R R.3 lanes hold 100 %.
 - New protocol behaviour has a recorded capture or a [D] citation (document,
   version, section); otherwise an `LC-<n>` entry and a named helper.
 - Public API changes are typed, documented in the docstring and in
@@ -141,6 +146,7 @@ context quoted in a comment goes in a quote block and is disclosed.
 
 | Topic | Where |
 |---|---|
+| Clean-room rules for implementation runs | WP-R §3 (`docs/rework/prompts/WP-R-clean-room-rewrite.md`): read `docs/spec/`, never the reference or derived code; the provenance gate (`scripts/provenance/run_gate.sh`) is part of done |
 | Library design, API contract, tests | `.agents/skills/aioloxone-lib/` |
 | Protocol facts with evidence tags | `.agents/skills/loxone-protocol/` |
 | Writing a live check | `.agents/skills/live-check/`, `LIVE-CHECKS.md` |

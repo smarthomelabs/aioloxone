@@ -526,8 +526,18 @@ def test_owner_patches_close_the_read_capability_gap() -> None:
     if not patches:
         pytest.skip("no owner patches in docs/provenance/owner-patches/")
 
-    settings = _patched_text(patches, ".claude/settings.json")
-    plugin = _patched_text(patches, ".opencode/plugins/guard.ts")
+    committed_settings = (REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
+    committed_plugin = (REPO_ROOT / ".opencode" / "plugins" / "guard.ts").read_text(encoding="utf-8")
+    settings: str | None
+    plugin: str | None
+    if '"Edit(./.github/hooks/**)"' in committed_settings:
+        # The owner has applied patch 07 (and later ones have built on it): the
+        # committed configs are the state to judge, and replaying 05-08 over them again
+        # would only measure how far later patches moved their context lines.
+        settings, plugin = committed_settings, committed_plugin
+    else:
+        settings = _patched_text(patches, ".claude/settings.json")
+        plugin = _patched_text(patches, ".opencode/plugins/guard.ts")
     assert settings is not None, "an owner patch must touch .claude/settings.json"
     assert plugin is not None, "an owner patch must touch .opencode/plugins/guard.ts"
     assert _capability_gaps("with the owner patches applied", settings, plugin) == []

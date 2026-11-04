@@ -2,7 +2,13 @@
 # `uv run prek run --all-files`. CI runs the same file. Binding for humans and
 # agents; the agent hooks in .claude/, .github/hooks/ and .opencode/ are only a
 # convenience on top of this.
-default_install_hook_types: [pre-commit]
+# commit-msg is here because AGENTS.md rule 11 (no AI attribution trailer, no
+# agent Signed-off-by) had no gate at all: guard_bash.sh pattern-matches the
+# `git commit` command line, so `git commit -F <file>` wrote those straight into
+# history (WP-F.2, finding L-14). The `files` patterns name a path no commit ever
+# stages, so `prek run --all-files` — which has no message file — never runs the
+# commit-msg hooks, and a real `git commit` runs them with the message file as $1.
+default_install_hook_types: [pre-commit, commit-msg]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -44,8 +50,29 @@ repos:
         pass_filenames: false       # mypy reads its file set from pyproject.toml
 
       - id: protected-files
-        name: protected files (recorded captures, licence, policy, released CHANGELOG)
+        name: protected files (owner-only list, licence, policy, released CHANGELOG)
         entry: scripts/guard/check_protected.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+
+      - id: commit-trailers
+        name: commit message trailers (no AI attribution, human DCO)
+        entry: scripts/guard/check_commit_msg.sh
+        language: script
+        # pass_filenames and always_run keep their defaults, on purpose (proved with
+        # prek 0.5.9): a commit-msg hook is passed the message file as its one argument,
+        # and `pass_filenames: false` suppresses exactly that — the hook then runs on an
+        # empty input and passes every message, which is worse than not running.
+        stages: [commit-msg]
+
+      # scripts/guard/ is shared byte-for-byte with the other repository of this
+      # pair (aioloxone <-> ha-loxone-miniserver, WP-G.5): parity.sh compares every
+      # file in it with PARITY.sha256, the content both repositories agreed on, so
+      # drift is caught by the next commit in whichever repository caused it.
+      - id: guard-parity
+        name: guard parity (scripts/guard/* against PARITY.sha256)
+        entry: scripts/guard/parity.sh
         language: script
         pass_filenames: false
         always_run: true

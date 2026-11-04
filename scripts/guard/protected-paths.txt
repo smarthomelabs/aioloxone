@@ -1,0 +1,71 @@
+# Owner-only paths: an agent does not edit these, does not commit them and does not
+# reach them with a shell command. One path per line, relative to the repository
+# root; a trailing / means "this directory and everything under it". A line starting
+# with + also allows a brand-new file under it (evidence: add a capture, never edit
+# one). Blank lines and #-comments are ignored.
+#
+# One list, three gates (WP-F.2, finding L-14):
+#   scripts/guard/_policy.py     what an edit tool may touch (guard_paths.sh) and what
+#                                a shell command may write (guard_bash.sh)
+#   scripts/guard/check_protected.sh
+#                                the binding prek/pre-commit hook on the staged tree
+#   .github/CODEOWNERS           the owner reviews the change when the owner makes one
+#
+# The owner changes one of these with ALLOW_PROTECTED_EDIT=1 git commit ...; agents are
+# denied that variable name by guard_bash.sh, so the switch is a human act.
+# CLAUDE.md and the generated .github/copilot-instructions.md are deliberately not
+# listed: they are checked by content (must stay '@AGENTS.md') and by the agent-files
+# hooks, which an agent is expected to satisfy by running scripts/sync-agent-files.py.
+
++tests/fixtures/recorded/
+.claude/settings.json
+.claude/settings.local.json
+.codex/
+.github/CODEOWNERS
+.github/hooks/
+.github/workflows/
+.gitleaks.toml
+.opencode/plugins/
+.pre-commit-config.yaml
+AGENTS.md
+AI_POLICY.md
+LICENSE
+NOTICE
+opencode.json
+scripts/guard/
+uv.lock
+
+# --- WP-G.3, findings G-12 and G-17: the gate's own inputs -----------------------
+# R.3 judges a lane with files an agent could edit while the lane ran: the similarity
+# checker and its allowlist, the interface snapshot, the case scripts the preflight
+# probes with (a script that always says "denied" makes any guard look correct), the
+# dependency pins and the two files that say what a lane may not read. Editing one of
+# those is editing the gate, so they join the list.
+#
+# R.3 WINDOW, REVERT IN R.4: six of these eleven lines go again once the lanes are merged
+# and the gate has CODEOWNERS of its own — `scripts/provenance/`,
+# `docs/provenance/interface/`, `docs/provenance/owner-patches/`,
+# `tests/provenance/test_r3_lanes.py`, `pyproject.toml`, `conftest.py`. The five that
+# stay: an agent writes its own clean-room rules by editing `.r3-forbidden` and
+# `.r3-removal`, the release skill is owner-only already, a lane that moves
+# `docs/provenance/prerewrite-rev` moves the anchor every diff is measured from, and
+# `scripts/r3/` is the orchestrator's dispatcher — a lane that edits it, or runs it, is
+# editing and running the gate. The revert list is repeated in docs/rework/reports/WP-G.3.md
+# and in the patches README.
+scripts/provenance/
+docs/provenance/interface/
+docs/provenance/owner-patches/
+tests/provenance/test_r3_lanes.py
+pyproject.toml
+conftest.py
+.r3-forbidden
+.r3-removal
+.agents/skills/release/SKILL.md
+# WP-G.4's hand-off: the anchor every diff is measured from. A lane that moves it
+# moves the answer.
+docs/provenance/prerewrite-rev
+
+# REVIEW-G.1 finding 1: the orchestrator's lane dispatcher and gate runner. Editing them
+# is editing the orchestrator, and `_policy.py` also refuses to *run* them while the
+# clean-room rules are armed. Permanent, not an R.3 window.
+scripts/r3/

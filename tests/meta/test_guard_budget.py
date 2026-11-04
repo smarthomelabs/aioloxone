@@ -255,9 +255,13 @@ def test_the_opencode_plugin_treats_its_own_timeout_as_a_denial() -> None:
     """A ``spawnSync`` that comes back with no status is "no verdict", and no verdict used to mean allow."""
     patch = _patch("15-").read_text(encoding="utf-8")
     committed = (REPO_ROOT / ".opencode" / "plugins" / "guard.ts").read_text(encoding="utf-8")
-    assert "timeout" not in committed, "the committed plugin has no deadline: patch 15 is what adds one"
-
     added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+    if "timeout" in committed:
+        # The owner has applied patch 15 (later patches may have touched neighbouring
+        # lines): the committed plugin must still carry the deadline and its denial.
+        for marker in ("ETIMEDOUT", "guard budget exceeded"):
+            assert marker in committed, f"the committed plugin lost patch 15's {marker!r}"
+        assert re.search(r"result\.status === null", committed), "the committed plugin reads a null status as a pass"
     deadline = re.search(r"timeout:\s*(\d+)", added)
     assert deadline, "patch 15 must give the plugin a deadline of its own"
     seconds = int(deadline.group(1)) / 1000

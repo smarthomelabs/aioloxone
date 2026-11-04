@@ -2,15 +2,36 @@
   "$schema": "https://opencode.ai/config.json",
   "instructions": ["AGENTS.md"],
   "permission": {
-    "edit": "allow",
+    "edit": {
+      "*": "allow",
+      "~/Library/Caches/pyloxone/**": "deny",
+      "~/github/loxone-mac/docs/pyloxone/**": "deny",
+      "~/github/PyLoxone/**": "deny",
+      "~/github/wt/**PyLoxone*": "deny",
+      "~/github/wt/aioloxone/**": "deny"
+    },
     "webfetch": "ask",
-    "external_directory": "deny",
+    "external_directory": {
+      "*": "deny",
+      "~/Library/Caches/pyloxone/**": "allow",
+      "~/github/loxone-mac/docs/pyloxone/**": "allow",
+      "~/github/loxone-mac/docs/pyloxone/pyloxone-gaps.md": "deny",
+      "~/github/loxone-mac/docs/pyloxone/upstream-proposal.md": "deny",
+      "~/github/loxone-mac/docs/pyloxone/HANDOFF.md": "deny",
+      "~/github/PyLoxone/**": "deny",
+      "~/github/wt/**PyLoxone*": "deny"
+    },
     "read": {
       "*": "allow",
       "legacy/*": "deny",
+      "**/legacy/**": "deny",
       "**/pyloxone_api/*": "deny",
       "~/github/PyLoxone/**": "deny",
-      "~/github/wt/*PyLoxone*": "deny"
+      "~/github/wt/*PyLoxone*": "deny",
+      "~/github/wt/aioloxone/**": "deny",
+      "~/github/aioloxone/.wt/main/**": "deny",
+      "~/github/aioloxone/src/**": "deny",
+      "~/github/aioloxone/dist/**": "deny"
     },
     "bash": {
       "*": "allow",

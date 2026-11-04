@@ -1,0 +1,25 @@
+# Owner-only paths (WP-F.2, finding L-14). The list itself is
+# scripts/guard/protected-paths.txt, which check_protected.sh and the agent guards
+# read; this file is the review half of it, so a change to a guardrail, a licence or a
+# policy file is the owner's review even when the owner is the one making it.
+#
+# Replace @OWNER with the owner's GitHub handle before this is used. A real handle is
+# personal data and does not belong in the repository (AGENTS.md rule 2); until it is
+# replaced GitHub resolves no owner for these rules, so nothing here blocks a merge
+# and nothing breaks.
+
+/.claude/settings.json @OWNER
+/.github/CODEOWNERS @OWNER
+/.github/hooks/ @OWNER
+/.github/workflows/ @OWNER
+/.gitleaks.toml @OWNER
+/.opencode/plugins/ @OWNER
+/.pre-commit-config.yaml @OWNER
+/AGENTS.md @OWNER
+/AI_POLICY.md @OWNER
+/LICENSE @OWNER
+/NOTICE @OWNER
+/opencode.json @OWNER
+/scripts/guard/ @OWNER
+/tests/fixtures/recorded/ @OWNER
+/uv.lock @OWNER

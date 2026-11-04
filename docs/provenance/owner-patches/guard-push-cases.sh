@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Test cases for the push rule in scripts/guard/guard_bash.sh (WP-R §7.2).
+# Test cases for the push and tag rules (WP-R §7.2; findings I-15 and J-8).
+# Since WP-G.4 the rules live in the `publish` mode of _policy.py, which asks
+# git_command: any run of git global options between `git` and the push verb,
+# and the same run before a tag-creating `tag`; listing tags stays allowed.
 #
 # Proposal from WP-R R.1: the guard is a protected file, so the owner applies
 # `01-guard-push-policy.patch` and then runs this to prove the rule catches the
@@ -43,6 +46,19 @@ CASES=(
     "deny|git push --tags"
     "deny|git push origin :refs/heads/main"
     "deny|git push --force origin main"
+    # WP-G.4 (finding J-8, the I-15 spellings carried from the integration's
+    # guard-push-cases.sh): any run of git global options between `git` and
+    # the subcommand, not just the four that point at another repository, and
+    # the same run before `tag`. Creating a tag is human-only in every
+    # spelling; listing stays allowed.
+    "deny|git --no-pager push origin main"
+    "deny|git -P push"
+    "deny|git --git-dir=.git --no-replace-objects push"
+    "deny|git -C . tag v1"
+    "deny|git --no-pager tag v1"
+    "allow|git --no-pager log"
+    "allow|git -C . tag -l"
+    "allow|git --no-pager tag --list"
     "allow|git pushy --version"
     "allow|git status"
     "allow|git pull --ff-only"
@@ -68,10 +84,12 @@ for case in "${CASES[@]}"; do
     fi
 done
 
-# The WP-R §7.2 recommendation, when the owner uncomments it: exactly one push
-# is allowed and it must be the whole command. Only checked when uncommented, so
-# the same script is right before and after that decision.
-if grep -Eq '^[^#]*guard_deny "Only .*git push origin main' "$guard" 2>/dev/null; then
+# The WP-R §7.2 recommendation, when the owner ships it: exactly one push is
+# allowed and it must be the whole command. Since WP-G.4 that exception would
+# live in the publish mode of _policy.py, flagged by a PUSH_ALLOWED marker, so
+# both files are checked; only
+# checked when shipped, so the same script is right before and after.
+if grep -Eq '^[^#]*(guard_deny "Only .*git push origin main|PUSH_ALLOWED)' "$guard" "$(dirname "$guard")/_policy.py" 2>/dev/null; then
     payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input": {"command": "git push origin main"}}))')"
     if printf '%s' "$payload" | bash "$guard" >/dev/null 2>&1; then
         printf 'PASS  allow  git push origin main (the section 7.2 exception)\n'

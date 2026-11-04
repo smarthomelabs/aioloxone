@@ -144,6 +144,14 @@ convention = "pep257" # summary on the first line; resolves the D2xx conflicts
 "tests/**" = ["S101", "ANN", "D", "PLR2004", "ARG", "ERA001", "PTH", "INP001", "S603", "TC001", "TC002", "TC003", "PLC0415", "DTZ001", "S106"]
 # One-off command-line helpers print on purpose.
 "scripts/**" = ["T201"]
+# The guard policy arrived as owner patches (05-08, 15, 16, 19) and is kept
+# byte-identical with the integration repository (PARITY.sha256), so it is not
+# restyled here: its rule functions are long decision ladders (C901, PLR091x),
+# their docstrings describe a verdict rather than a command (D401, D205), its
+# hot paths avoid pathlib (PTH207) and it names /tmp-style paths as patterns,
+# not as files it writes (S108); one unused binding (F841) is left as delivered
+# so the bytes stay the patches' own. Every other rule stays on.
+"scripts/guard/_policy.py" = ["C901", "PLR0911", "PLR0912", "PLR2004", "D401", "D205", "S108", "PTH207", "TC003", "RUF002", "PIE810", "PERF401", "F841"]
 # Exception names are the contract from WP-A.2 (docs/contract.md); the name
 # LoxoneCommandRejected without an Error suffix is deliberate.
 "src/aioloxone/errors.py" = ["N818"]

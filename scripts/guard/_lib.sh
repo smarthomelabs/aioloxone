@@ -7,14 +7,47 @@
 #   Claude Code: {"tool_name": ..., "tool_input": {...}, "stop_hook_active": ...}
 #   Copilot:     {"toolName": ..., "toolArgs": "<json string>"}
 #   OpenCode:    the plugin in .opencode/plugins/guard.ts sends {"tool": ..., "args": {...}}
-# These scripts are a convenience layer. The binding gates are prek, CI,
-# branch protection, CODEOWNERS and the DCO check.
+# These scripts are a convenience layer. Binding today: prek and CI. The
+# gates this comment used to list as binding - branch protection, CODEOWNERS
+# and the DCO check - did not exist when WP-F.2 audited them (finding I-10).
+# CODEOWNERS and the DCO workflow ship as owner patches beside this file
+# (docs/provenance/owner-patches/F.2-codeowners.patch, F.2-dco.patch) and
+# bind once applied; GitHub answers HTTP 403 for branch protection and
+# rulesets while the repository is private on the free plan, so until that
+# changes the human reviewing each merge is the gate
+# (docs/decisions/F.2-branch-protection.md).
 
 GUARD_PAYLOAD="$(cat)"
 export GUARD_PAYLOAD
 
 GUARD_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 export GUARD_ROOT
+
+# Where the shell of the hook runs: the policy module resolves a relative path
+# against this, the way the shell would. Set below, once `guard_field` exists,
+# because neither host guarantees `$PWD` of the hook process is that directory
+# (WP-G.2, finding G-9): OpenCode's bash tool takes a `workdir` per call and Claude
+# Code carries the session's `cwd` in the payload, so the payload wins and `$PWD` is
+# only the last resort.
+
+# The shared policy module (WP-F.2). Path arithmetic, the protected-path list and
+# the clean-room rules live there and nowhere else, so every adapter enforces the
+# same thing and the two repositories keep these scripts byte-identical.
+GUARD_POLICY="$(dirname "$0")/_policy.py"
+export GUARD_POLICY
+
+# guard_policy <path|clean-room|writes|publish> — run the module and pass its verdict on:
+# exit code 2 with the deny JSON means deny, anything else lets the call through.
+# It *returns* rather than exits (WP-F.2 review, finding 1) because a hook has more
+# than one rule to ask: a guard that denies still ends the adapter, through
+# `|| exit $?` at the call site, but a guard that allows must let the rest run.
+# With `exit` here, `CLEAN_ROOM=1` ended guard_bash.sh at the clean-room rule and
+# the owner-only write rules below it never ran — the switch that armed one half
+# disarmed the other.
+guard_policy() {
+    GUARD_TOOL="$(guard_field tool)" python3 "$GUARD_POLICY" "$1"
+    return $?
+}
 
 # guard_field tool|command|path|content|old|stop_active
 guard_field() {
@@ -51,6 +84,10 @@ if want == "tool":
     print(tool)
 elif want == "command":
     print(first("command", "cmd", "script"))
+elif want == "cwd":
+    # OpenCode's bash tool names it `workdir`; Claude Code's payload carries the
+    # session directory at the top level; Copilot uses `cwd` inside its arguments.
+    print(first("workdir", "cwd", "working_directory") or (data.get("cwd") if isinstance(data.get("cwd"), str) else ""))
 elif want == "path":
     print(first("file_path", "filePath", "path", "notebook_path"))
 elif want == "content":
@@ -65,6 +102,17 @@ elif want == "stop_active":
     print("1" if data.get("stop_hook_active") else "")
 PY
 }
+
+# GUARD_CWD: the directory a relative path resolves against (finding G-9). Payload
+# first — OpenCode's per-call `workdir`, then the session `cwd` the host sends — and
+# the hook's own `$PWD` only when the host said nothing. A relative `workdir` is taken
+# relative to the hook's directory, which is the best answer available.
+GUARD_CWD="$PWD"
+GUARD_CWD_HINT="$(guard_field cwd)"
+if [ -n "$GUARD_CWD_HINT" ]; then
+    GUARD_CWD="$GUARD_CWD_HINT"
+fi
+export GUARD_CWD GUARD_CWD_HINT
 
 # guard_deny "reason"  -> never returns
 guard_deny() {

@@ -19,32 +19,48 @@ deny_if() {  # deny_if <extended regex> <reason>
     fi
 }
 
-# Push (AGENTS.md rule 10: no agent push at all). Match `git` however it is
-# spelled or reached — behind a path (`/usr/local/bin/git push`), behind
-# `command ` or `env `, behind a backslash, anywhere inside a compound command —
-# and with the global options that point at another repository (`-C <dir>`,
-# `--git-dir`, `--work-tree`, `-c key=value`) between it and `push`. WP-R §7.2:
-# a full path is how an orchestrator pushed `main` in the integration repository
-# in October 2026; the pattern this replaces only matched `git` after `;`, `&`,
-# `|` or whitespace.
-deny_if '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?([[:alnum:]/._-]+/)?git(([[:space:]]+-C[[:space:]]+[^[:space:]]+)|([[:space:]]+--git-dir(=|[[:space:]]+)[^[:space:]]+)|([[:space:]]+--work-tree(=|[[:space:]]+)[^[:space:]]+)|([[:space:]]+-c[[:space:]]+[^[:space:]]+))*[[:space:]]+push([[:space:]]|$)' \
-    "git push is human-only (AGENTS.md rule 10). Leave the branch ready and tell the user."
-# The other policy WP-R §7.2 floats, for an orchestrator that may fast-forward
-# the trunk and nothing else: allow exactly `git push origin main`, as the whole
-# command — no force, no other ref, never part of a compound command — and deny
-# every other push. It ships commented because AGENTS.md rule 10 forbids every
-# agent push today; flipping it is a policy change, so AGENTS.md (a protected
-# file the owner edits) and this guard move in the same commit.
-# if printf '%s' "$cmd" | grep -Eiq '(^|[^[:alnum:]_])(command[[:space:]]+|env[[:space:]]+|\\)?([[:alnum:]/._-]+/)?git[[:space:]]+push'; then
-#     printf '%s' "$cmd" | grep -Eq '^[[:space:]]*(([[:alnum:]/._-]+/)?git|command[[:space:]]+git|env[[:space:]]+git|\\git)[[:space:]]+push[[:space:]]+origin[[:space:]]+main[[:space:]]*$' \
-#         || guard_deny "Only \`git push origin main\`, as the whole command, is allowed."
-# fi
-if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])git[[:space:]]+tag([[:space:]]|$)' &&
-    ! printf '%s' "$cmd" | grep -Eiq 'git[[:space:]]+tag([[:space:]]+(-l|--list|-n)[^;&|]*)?[[:space:]]*($|[;&|])'; then
-    guard_deny "Creating or moving tags is human-only (skill release prepares, a human tags)."
-fi
-deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG' \
+# Push and tag (AGENTS.md rule 10: no agent push at all; the release skill
+# prepares and a human tags). One parser judges both: the `publish` mode of
+# _policy.py splits the command into segments, recognises every spelling of
+# `git` (a full path, `command `, `env `, an escaped `git`, a VAR=value
+# prefix) and skips any run of git global options before the subcommand -
+# `-C <dir>`, `-c key=value`, `--git-dir[=]...`, `--work-tree[=]...`,
+# `--namespace[=]...`, `--no-pager`, `-P`, `-p`, `--paginate`,
+# `--no-replace-objects`, `--literal-pathspecs`, `--bare` and friends - so
+# `git --no-pager push origin main` and `git -C . tag v1` are caught exactly
+# like a plain `git push` (finding J-8, the I-15 spellings: the old push regex
+# enumerated four options and the tag rule wanted `tag` immediately after
+# `git`). Listing tags stays allowed: `git tag`, `git tag -l`, `--list`, `-n`,
+# patterns after them included.
+#
+# The other policy WP-R section 7.2 floats - allow exactly `git push origin
+# main`, as the whole command: no force, no other ref, never part of a
+# compound command - and deny every other push - stays unshipped, because
+# AGENTS.md rule 10 forbids every agent push today. Flipping it is a policy
+# change, so AGENTS.md (a protected file the owner edits) and this guard move
+# in the same commit; when it ships, `publish` in _policy.py is where the
+# exception lives and the case script checks the flip.
+GUARD_COMMAND="$cmd" guard_policy publish || exit $?
+
+# The names of the escapes an agent must never reach: the pre-commit skips, the
+# owner-only edit switch (protected-paths.txt) and the DCO signature switch
+# (check_commit_msg.sh). Both owner switches are ordinary environment variables
+# the owner exports or prefixes in their own shell, like LOXONE_PROD_HOST; denying
+# the *name* here is what makes them human acts (AGENTS.md rules 11 and 12).
+#
+# WP-G.3 (finding G-6) widens this in three ways, because the reviewer reached each of
+# them past the literal name: `PREK_SKIP` is prek 0.5.9's own spelling of the skip,
+# `GUARD_TOKEN_BUDGET` switches the policy's fail-closed deadline (a guard that runs
+# out of time and reports nothing lets the call through, WP-G.2 finding G-5), and the
+# owner switches are matched on a *part* of the name and after quote removal, so
+# `A=ALLOW_PROTECTED; export ${A}_EDIT=1` and `ALLOW_PROTECTED""_EDIT=1` are refused
+# too. A case script still spells the name in parts, so it can run and test this.
+OWNER_SWITCHES='ALLOW_PROTECTED|HUMAN_DCO|PREK_SKIP|PRE_COMMIT_ALLOW_NO_CONFIG|GUARD_TOKEN_BUDGET'
+deny_if "--no-verify|(^|[[:space:]])SKIP=|${OWNER_SWITCHES}" \
     "Hook bypasses are not allowed for agents. Fix the failure instead."
+if printf '%s' "$cmd" | tr -d "\"'" | grep -Eiq -- "${OWNER_SWITCHES}"; then
+    guard_deny "Hook bypasses are not allowed for agents, not even spelled around a quote or built in \${…}."
+fi
 deny_if 'git[[:space:]]+commit[^;&|]*([[:space:]]-s([[:space:]]|$)|--signoff|signed-off-by)' \
     "Agents never add Signed-off-by; the human signs the DCO."
 deny_if 'git[[:space:]]+commit[^;&|]*(Co-Authored-By|Assisted-by|Co-authored-by|co-authored-by)' \
@@ -86,22 +102,27 @@ if printf '%s' "$cmd" | grep -Eiq '(^|[;&|[:space:]])(curl|wget|http|https|xh|we
     fi
 fi
 
-# Clean-room block (WP-R 3): off unless a run asks for it. R.3 implementers work
-# with CLEAN_ROOM=1 so the reference implementation is not readable from
-# the shell; R.2 spec runs leave it unset. Paths that do not exist simply never
-# match, so the same block is right in both repositories. It sits last, before
-# the exit, so every rule above it still wins.
-if [ "${CLEAN_ROOM:-0}" = "1" ]; then
-    TAINTED='(~/github/PyLoxone|\$HOME/github/PyLoxone|/Users/[^/[:space:]]+/github/PyLoxone|~/github/wt/[^ &;|]*PyLoxone|[[:space:]:;"]legacy/|pyloxone_api|pyloxone-gaps\.md|upstream-proposal\.md|HANDOFF\.md)'
-    if printf '%s' "$cmd" | grep -Eiq "^[^|;&]*(grep|rg|ag|cat|head|tail|less|more|bat|sed|awk|open|code)[^|;&]*${TAINTED}"; then
-        guard_deny "Clean-room run: the reference implementation is not readable (WP-R section 3). Read docs/spec/ instead; if the spec is missing, report BLOCKED."
-    fi
-    if printf '%s' "$cmd" | grep -Eiq "(git[[:space:]]+(show|log[[:space:]]+-p|blame|grep|cat-file)[^|;&]*${TAINTED})|git[[:space:]]+show[[:space:]]+[0-9a-f]{7,40}"; then
-        guard_deny "Clean-room run: no git history view of the reference or of the imported history (WP-R section 3)."
-    fi
-    if printf '%s' "$cmd" | grep -Eiq "(ls-tree[[:space:]]+-[a-z]*r|find[[:space:]]+[^|;&]*-name|(uv|python)[^|;&]*(pip|import)[[:space:]]+[^|;&]*pyloxone)"; then
-        guard_deny "Clean-room run: no listing of the reference tree and no import of an installed pyloxone package (WP-R section 3)."
-    fi
-fi
+# Clean-room block (WP-R 3, segment-aware since WP-F.2, armed by the policy since
+# WP-G.2). R.3 implementers work with CLEAN_ROOM=1 so the reference implementation is
+# not readable from the shell; R.2 spec runs leave it unset. The mode now decides
+# whether it applies: `clean_room_armed()` treats CLEAN_ROOM=1 *or* a `.r3-forbidden`
+# marker in the session's checkout as arming, so a lane that lost the environment
+# variable is still held to the rules its dispatch asked for (finding G-3). The rules
+# live in _policy.py, which splits the command into segments (`;`, `&&`, `||`, `|`,
+# newlines, `$( )`, backticks), tracks `cd` inside it and resolves every path token,
+# so a reader after `&&` or a relative path is judged where it lands. Every rule above
+# it still wins; `|| exit $?` passes its own verdict on, because the helper returns
+# rather than exits and a later rule may still have to be asked.
+GUARD_COMMAND="$cmd" guard_policy clean-room || exit $?
+
+# Owner-only writes (WP-F.2, finding L-14): the same list check_protected.sh applies
+# to the staged tree, applied to the command line — `sed -i .gitleaks.toml`,
+# `> scripts/guard/guard_bash.sh`, `git apply` of a patch whose headers name a guard,
+# `git checkout main -- opencode.json`. The rules live in _policy.py (mode `writes`),
+# segment by segment, with `cd` tracking, so a write after `&&` is judged where it
+# lands. Not gated on CLEAN_ROOM, and it has to stay reachable when the switch *is*
+# set: R.3 runs with it on, and `|| exit $?` is what keeps the clean-room rule above
+# from ending the hook before this one is asked (review finding 1).
+GUARD_COMMAND="$cmd" guard_policy writes || exit $?
 
 exit 0
