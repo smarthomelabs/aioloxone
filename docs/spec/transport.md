@@ -297,12 +297,17 @@ trust [P — the integration's config flow consumes it]. Cases:
 
 ```
 HTTP  GET /jdev/cfg/apiKey            reachability + version + httpsStatus
-HTTP  GET /jdev/sys/getPublicKey      (or getcertificate) RSA SPKI, auth §2.3
+HTTP  GET /jdev/sys/getPublicKey      RSA SPKI, auth §2.3 — the one key
+                                      endpoint; getcertificate answers a
+                                      certificate *chain* and is never
+                                      requested here (auth §2.3)
       ── websocket opened on request: keyexchange immediately ──
 WS    keyexchange → auth machine (auth §1) → AUTHENTICATED
 WS    jdev/sps/LoxAPPversion3         version token vs cached lastModified →
                                       download only on change
-WS    data/LoxAPP3.json               identifier-1 header + text file (§3.4)
+WS    data/LoxAPP3.json               text-file answer under identifier
+                                      0 or 1 (§3.4, protocol §3.5 — [I],
+                                      LC-F.8-1); the file is never parsed
 WS    enablebinstatusupdate           initial tables complete (§3.5)
       → ConnectionChanged(CONNECTED)   only after §3.5's predicate holds
 ```
@@ -313,8 +318,9 @@ forces a split at all: the Miniserver closes a socket that has not
 authenticated within the first seconds (auth §1.2 [D v16 p. 9]); a
 socket opened *before* the caller is ready would sit unauthenticated
 past that deadline — the external tracker's "websocket opened too
-early" outage is the public report of exactly this failure class
-[O-class: externally reported, restated; design response is [P]].
+early" outage is the public report of exactly this failure class,
+externally reported and restated per WP-R §3, no capture in this
+repository; the design response is [P].
 Because §3.4 put the structure download on the authenticated socket,
 the phase a caller may finish first is **not** "everything HTTP" —
 there is no route to the structure file that skips authentication
@@ -329,9 +335,9 @@ two retries (three tries total) with an exponential base of 1 s
 (1 s, 2 s) — long enough to beat a first-second network hiccup, short
 enough that an unreachable device lands in the consumer's
 "not ready" retry semantics within seconds [P — client policy; the
-budget is one named constant triple (`HTTP_CONNECT_TRIES`,
-`HTTP_RETRY_BASE_DELAY`, per-request timeout) so a tuning change is
-one commit]. Retries apply to transport-level failures (connection
+budget is one named constant triple (`HTTP_CONNECT_TRIES` = 3,
+`HTTP_RETRY_BASE_DELAY` = 1 s, `HTTP_REQUEST_TIMEOUT`) so a tuning
+change is one commit]. Retries apply to transport-level failures (connection
 refused, DNS, timeout) only — never to an answered 4xx [P].
 
 3.4 Structure download is cache-gated and travels **the authenticated
@@ -346,16 +352,33 @@ socket first; when the token it answers equals the cached structure's
 contract §"Lifecycle" — "structure (cached by `lastModified`)"]. The
 download request is the literal `data/LoxAPP3.json`; the Miniserver
 answers "a Message-Header … accordingly" [D v16 p. 24–25]: an **exact
-header with identifier 1** whose body is a **text** frame (protocol §1.1,
-§2.2, §3.2) — the file arrives whole in that one body, the transport
-never parses it [P]. The raw bytes plus the new `last_modified` are
+header** whose body is a **text** frame holding the whole file (protocol
+§1.1, §2.2, §3.2) — the transport never parses it [P]. Which header
+identifier a *text-content* file carries is **[I]** (protocol §2.2 —
+the document names 1 "Binary File" and reads as the *frame type*
+separating the two), so the rule R.3 builds is protocol §3.5's
+**file-answer rule, mirrored here**: while a file request is
+outstanding, a text body the framer completed under identifier **0 or
+1** answers it; the framer stays identifier-faithful, only the
+outstanding request widens, and the body is never parsed as LL
+[P — protocol §3.5; the observation anchor is **LC-F.8-1**, the fake's
+single flip is `file_identifier` (0|1), `testing.md` §3]. The raw bytes
+plus the new `last_modified` are
 handed to the parsing layer [P]. The seam is deliberately symmetric with
-the token store: a session built with a `structure_store` hands it the
-raw bytes and the marker after a download and loads from it before the
-version-token request, so an unchanged marker means no download on the
-next start — the contract already promises the cache by *what* it caches
-(`lastModified`), the store says *where*, and "where" stays the caller's
-[P — **gate item CG-F12-7**]. A stored document is project data
+the token store and has **one shape** — a session built with a
+`structure_store` calls `load() -> tuple[bytes, str] | None` **before**
+the version-token request (the pair is (body, `last_modified`); `None`
+means nothing stored, and an empty body is never a valid stored
+document) and `save(body: bytes, last_modified: str)` after a download;
+the transport hands it the raw downloaded bytes and the marker of the
+version-token comparison, never a parsed object, and never re-encodes
+[P — **contract pending gate item CG-G10-3 — see
+`docs/spec/contract-pending.md`** (additive; interim rule binds
+today); an unchanged marker means no download on the next start — the
+contract already promises the cache by *what* it caches
+(`lastModified`), the store says *where*, and "where" stays the
+caller's; without a store the cache is memory-only and the file
+re-downloads every pass]. A stored document is project data
 (`structure.md` SR-7.5): never logged, and a shareable copy comes from
 the redaction hook (`structure.md` SR-7.6), never from the store [P].
 The `/web/` variant needs the optional web interface and 404s without it
@@ -389,9 +412,11 @@ a table count:
 
 * the `Code 200` acknowledgement of `enablebinstatusupdate` starts a
   bounded window — the single constant `INITIAL_TABLES_WINDOW` (default
-  5 s, tuning module §6.4) [P — the acknowledgement-before-tables order
-  and the table set are the [I] of **LC-A.5-2**, whose fake knob
-  `initial_tables` (testing §3) is the single flip];
+  5 s, tuning module §6.4) [P — the acknowledgement-before-tables order,
+  the table set and the empty-table announcement are the [I] of
+  **LC-A.5-2**; the fake's knobs `initial_tables` (set + order),
+  `announce_empty_tables` and `ack_after_tables` (`testing.md` §3) are
+  one flip per open sub-question];
 * `initial_tables_complete(acked, arrived, now, window)` [P — one pure
   function, the single source of the pass-success decision; vectors
   `initial-*`] holds once a **value** table (identifier 2) and a **text**
@@ -409,20 +434,52 @@ a table count:
   ordinary retryable failure (connection class, §7.2) — it is never a
   silent CONNECTED on partial state [P];
 * the first `CONNECTED` of the pass is emitted only when the predicate
-  holds [P — contract ordering guarantee 1, **pending the owner's
-  contract-gate ruling (gate item CG-F12-10)**: that guarantee currently
-  enumerates value, text, daytimer *and* weather, and this package does not
-  edit `docs/contract.md`; until the ruling lands, the four-table wording is
-  what the contract states and §10's drift item is the pin].
+  holds [P — **contract pending gate item CG-G10-2 — see
+  `docs/spec/contract-pending.md`**: contract ordering guarantee 1 still
+  enumerates value, text, daytimer *and* weather — a wait that can never
+  complete on a house without a weather subscription — while the gate
+  item's interim rule narrows the wait to value + text in one window and
+  binds today; the item is classified a **meaning change**, this spec
+  follows the interim rule and pre-empts nothing (WP-F.8's S-25 question
+  is exactly this item), and §10's drift pin stays].
 
-3.6 HTTP replies map to contract errors at the boundary [P — contract
-§"Errors"; the code meanings are [D v16 p. 9, 34] and §8.2 of
-`auth.md`]: 401 → invalid-credentials error; 403/423 → auth error;
-503 → out-of-service; 901 → slots exhausted; an HTML 404 page (unknown
-route) → unsupported; transport failures → connection error; timeouts
-→ timeout error. `POST` is answered 501 by firmware [O R4 §2.1] and
-the library never POSTs [P]. Cases: `vectors/transport.json`
-(`http-*`).
+3.6 **The HTTP-side error map — one row per status, the single place
+this layer names a class for an HTTP reply.** Meanings are
+[D v16 p. 9, 34] unless tagged; classes are contract v1 §"Errors" names
+[P]; the mapping itself is this library's decision [P]. `connect()` and
+`start_updates()` raise **only classes of the two contract families**
+plus one named pre-socket refusal each (rows 10–11): the shipped
+hierarchy puts `LoxoneInvalidCredentialsError`, `LoxoneTokenError`,
+`LoxoneUserBlockedError` and `LoxoneUserDisabledError` under
+`LoxoneAuthError`, and `LoxoneTimeoutError`, `LoxoneOutOfServiceError`,
+`LoxoneSlotsExhaustedError` and `LoxoneProtocolError` under
+`LoxoneConnectionError` — so the contract's "raises `LoxoneAuthError` /
+`LoxoneConnectionError`" stays literally true when a specific subclass
+carries the reason word. The only third name is
+`LoxoneUnsupportedError` on the two pre-socket refusals below — a name
+contract §"Errors" already documents; widening §Lifecycle's two-name
+sentence to name it too is part of CG-G10-1's proposed contract text,
+and no lane invents a subclass to dodge it [P].
+
+| # | Signal on the HTTP side | Raised | Notes |
+|---|---|---|---|
+| 1 | `401` | `LoxoneInvalidCredentialsError` | password refused after a real challenge [D v16 p. 34]; under the auth family |
+| 2 | `403` | `LoxoneAuthError` | insufficient rights [D v16 p. 34] |
+| 3 | `423` | `LoxoneUserDisabledError` | requesting **user disabled** [D v16 p. 34] — the *same* class as close 4006 and as LL `423` (auth §4.7/§8.4): one meaning, every carrier; **not** the generic auth error |
+| 4 | `429` | `LoxoneAuthError` (carries the code) | brute-force counter [D v16 p. 34]; a credential-side throttle, not a network fact; the supervisor's quiet-retry window for *password-login* rejections stays §7.5's |
+| 5 | `477` | `LoxoneTokenError` | "invalid token" [X — the code Loxone's own client handles; device reachability LC-A.2-1]; the contract's `LoxoneTokenError` row names 477; on the **socket** the auth machine decides inside the pass (auth §4.7 — one password login, this pass), this row is the HTTP-carried carrier |
+| 6 | `500` | `LoxoneConnectionError` | server-side failure [D v16 p. 34], retryable; the `Code 500` reading "wrong visualisation password" belongs to the `ios` command path (auth §6.2), not to HTTP |
+| 7 | `503` | `LoxoneOutOfServiceError` | restart announced [D v16 p. 34 + auth §8.3] |
+| 8 | `901` | `LoxoneSlotsExhaustedError` | connection limit [D v16 p. 34] |
+| 9 | transport failure (refused, DNS, reset) / timeout | `LoxoneConnectionError` / `LoxoneTimeoutError` | wrapped at the boundary (contract §"Errors") |
+| 10 | HTML 404 page (unknown route, §6.5 of the protocol spec) | `LoxoneUnsupportedError` (carries `reason`) | the route does not exist on this firmware [O R4 §2.1]; a pre-socket refusal class, third name in the note above |
+| 11 | firmware below the floor (`auth.md` §4.9), read from the probe | `LoxoneUnsupportedError` (carries the firmware string) | reported before the socket opens [P] |
+| 12 | `POST` | (never sent) | firmware answers `501` [O R4 §2.1]; this library never POSTs [P] |
+| 13 | configuration refusals — `url-scheme`, `url-host`, `url-choice` (§2.3), `probe-reply-unparsable` (§2.7), `remote-status-<n>` and `remote-port-closed` (§2.6), `tls-target-no-serial` (§2.6) | `LoxoneConnectionError` with `reason="configuration"` or the section's own sub-word | the CG-G10-8 interim table (`docs/spec/contract-pending.md`); these are raised **before** any auth traffic, and a bad configuration never surfaces as an auth prompt [P] |
+
+Cases: `vectors/transport.json` (`http-*`, `remote-*`, `probe-*`,
+`tls-target-*`). The LL-close side of the map is §7.4; the same
+subclass note governs it.
 
 3.7 **The two-phase public shape: `connect()` then `start_updates()`.**
 §3.1 is one order; it is exposed as **two** operations so a consumer can
@@ -441,7 +498,9 @@ names:
    platform layer, its subscriptions, its caches) — the library knows
    nothing about this step and waits [P].
 3. `await session.start_updates()` — `enablebinstatusupdate`, returning
-   when §3.5's predicate holds. The pass's first
+   when §3.5's predicate holds. **It also starts the supervisor** (§7.1):
+   this call arms the reconnection loop; before it, nothing reconnects
+   and a failed half-bootstrap ends quietly. The pass's first
    `ConnectionChanged(CONNECTED)` follows it, exactly as §3.5 states
    [P — contract ordering guarantee 1].
 
@@ -469,14 +528,27 @@ Normative consequences:
   raises, nothing keeps running (contract §"Lifecycle"). A caller that
   never reaches step 3 (its own setup failed after `connect()`) gets no
   `CONNECTED` and no pushes; `close()` on a half-bootstrapped session is
-  legal and ends the pass (§7.6) [P].
+  legal and ends the pass (§7.6) [P]. Between step 1 and step 3 the
+  state is `CONNECTING` — the documented no-information branch, never an
+  error — and `snapshot()` is `None`; a first-pass failure after
+  `start_updates()` and before the first `CONNECTED` raises the contract
+  error out of the call the caller is in, leaves nothing running, and
+  emits no `CONNECTED`; calling `start_updates()` on a closed session
+  raises `LoxoneConnectionError`, and `close()` does not un-latch it
+  [P — CG-G10-1's interim rules 1/3/4/5].
 * **A consumer with no platform split makes one call**: the supervisor
-  entry point `run()` (§7.1) runs both phases in this order, so the
-  single-call behaviour the contract describes still exists and the split
-  is opt-in by calling the two operations directly [P].
+  entry point `run()` (§7.1) is exactly `await connect()` followed by
+  `await start_updates()`, so the single-call behaviour the contract
+  describes still exists and the split is opt-in by calling the two
+  operations directly [P].
 * The public names, adding `start_updates()` to the contract's operation
-  list and the "nothing before step 3" sentence are additive: **contract
-  pending gate item CG-F12-1** [P].
+  list, the `CONNECTING` sentence and the "nothing before step 3"
+  sentence are the interim rule of **contract pending gate item
+  CG-G10-1 — see `docs/spec/contract-pending.md`**: the gate classifies
+  it a **meaning change** (a consumer written to today's `connect()`
+  calls it and never reaches `CONNECTED`), the interim rule binds
+  today, and this spec follows it — the gate's ruling decides the
+  contract wording, not this section [P].
 
 ## 4. The receive pump and reply routing
 
