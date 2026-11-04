@@ -184,7 +184,7 @@ worked example — the IRCv2 custom-temperature flag — calls it the
 * **Default: a 1-based "N Bit"/"Bit n" list with no bit 0 decodes
   `1 << (N − 1)`.** Applies wherever the document counts from 1: the
   PowerUnit `deviceInfo` and `fuse` masks ("Bit 1: Backup-Mode active",
-  "Bit 1: Fuse for Output 1" [SF v17 §PowerUnit 6285-6296, 6274-6279]),
+  "Bit 1: Fuse for Output 1" [SF v17 §PowerUnit 6285-6296, 6274-6281]),
   the LoadManager `lockedLoads`/`statusLoads` ("First Bit → First Load"
   [SF v17 §LoadManager 4292-4322]) and the IRCv2 `capabilities` /
   `possibleCapabilities` ("1 Bit = Active Heat possible" …

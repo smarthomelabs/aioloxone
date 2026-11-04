@@ -162,7 +162,7 @@
     },
     {
       "id": "ctl-en-010",
-      "source": "[I LC-A.12-2 + D §PowerUnit 6274-6279, 6285-6296 names] Bitmask reading 'Bit n' = 1 << (n-1) (README §Bit bases default): deviceInfo 0x01 = Bit 1 = backup-mode active, 0x02 = Bit 2 = overcurrent and NOT backup; fuse 0x0A = Bit 2 + Bit 4 = outputs 2 and 4; the 1 << n alternative is the one flip",
+      "source": "[I LC-A.12-2 + D §PowerUnit 6274-6281, 6285-6296 names] Bitmask reading 'Bit n' = 1 << (n-1) (README §Bit bases default): deviceInfo 0x01 = Bit 1 = backup-mode active, 0x02 = Bit 2 = overcurrent and NOT backup; fuse 0x0A = Bit 2 + Bit 4 = outputs 2 and 4; the 1 << n alternative is the one flip",
       "given": {
         "type": "PowerUnit",
         "op": [
