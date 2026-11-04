@@ -33,4 +33,5 @@ Rules that follow from the ruling:
 
 | # | patch | package | sha256 | base | apply order |
 |---|---|---|---|---|---|
+| 20 | `20-r3-lane-repository-sandbox.patch` | WP-H.2 (merged `32a1418`, report `docs/rework/reports/WP-H.2.md`) | `45accaf36f9b58d738d741405a88051309d55f227e6794c6f30650165eb63b75` | applies clean on `main` from its merge tip (plain `git apply` proven on `63599d4`) | after `17`; regenerate `-3` if drifted; mirror `scripts/guard` bytes to the integration + regenerate both `PARITY.sha256` |
 | 23 | `23-interface-snapshot-cg-g10-ruling.patch` | WP-H.1 (merged `0ea650c`, report `docs/rework/reports/WP-H.1.md`) | `b17772f03a1b020fe14f7ae6e30949fd5c4050a7d35ad58118d0e50f1a9fcb05` | applies clean on `main` at its merge tip `0ea650c` (checked again at `git apply --check`) | after `18`, before the R.3 window; independent of 20/21/22 |
