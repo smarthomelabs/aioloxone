@@ -22,7 +22,19 @@ which R.4 may drop with the rest of the R.3 window.
 
 What it does (red-team findings A-1..A-4, A-17):
 
-  * build-lane-repo.sh creates a fresh, standalone git repository per lane in
+  * build-lane-repo.sh (round-2 review REVIEW-H.2 fixed what it found: the
+    copy step uses cp -pP so the real tree's .claude/skills directory symlink
+    lands as a link and broken links are refused; the interface stub BINDS
+    module-level constants — snapshot value if present, else a placeholder
+    sentinel of the annotated type — and drops stub-only _typeshed imports,
+    so `import aioloxone` resolves in a built lane; the isolation scan is
+    TIERED — 0 %-exact/gate threshold on the audit's derived paths, and the
+    gate's own continuity unit (a run of WINDOW consecutive winnowed
+    fingerprints) on the audit-Clean and never-classified bootstrap files,
+    because the flat 0 % rule flagged four legitimate Clean files on every
+    real build; measured percentages and the calibration live in the script
+    header and in docs/rework/reports/WP-H.2.md) — it creates a fresh,
+    standalone git repository per lane in
     $R3_LANES (default ~/r3-lanes), NEVER under the shared repository's
     directory (A-17: the old worktree sat in .wt/, so everything the lane
     owned — .git, its history, its removal plan — was readable from the
@@ -58,7 +70,9 @@ What it does (red-team findings A-1..A-4, A-17):
     child of $R3_LANES with a real object store and a LANE.json, refuses
     while the worktree is dirty or the lane tip differs from what the import
     carried (--force prints what it discards), and deletes the repository
-    only then. There is no .r3-removal-plan any more: the lane is its own
+    only then; the closing "branch stays" line prints only when the branch
+    ref actually resolved (round 2: it lied after a --force close of a never-
+    imported lane). There is no .r3-removal-plan any more: the lane is its own
     repository, `close-lane.sh <lane>` after import is the complete removal,
     and it cannot destroy imported work because the imported commits live in
     the shared repository.
@@ -71,7 +85,9 @@ What it does (red-team findings A-1..A-4, A-17):
     only (A-17: lanes legitimately live outside $SHARED now — the old rule
     refused any worktree anywhere else on disk). The old "commit the removal
     before dispatching" loop and the .r3-removal-plan dance are gone with
-    the worktrees.
+    the worktrees. Round 2 drops the shared-checkout exclude entries for
+    .r3-forbidden/.r3-removal (the markers live only inside lanes now) and
+    rewords the last "empty removal" message.
 
   * gate.sh is the interim bridge WP-H.3 will rebuild: it locates the lane
     via $R3_LANE_DIR / $R3_LANES, takes the audit pin from the orchestrator
@@ -206,7 +222,7 @@ index c7146ec..da9b66f 100644
  (deny file-read* (subpath "@R3_LANE@/legacy"))
 
 diff --git a/scripts/r3/dispatch.sh b/scripts/r3/dispatch.sh
-index d36bc15..3b5d356 100755
+index d36bc15..3d85805 100755
 --- a/scripts/r3/dispatch.sh
 +++ b/scripts/r3/dispatch.sh
 @@ -13,22 +13,31 @@
@@ -351,6 +367,15 @@ index d36bc15..3b5d356 100755
  fi
 
  # The lane must be a row of the runbook's lane table (the same shape
+@@ -203,7 +223,7 @@ row_paths="$(printf '%s\n' "$lane_row" | awk -F'|' '{
+         }
+     }
+ }' | sort -u)"
+-[ -n "$row_paths" ] || fail "lane '$LANE' owns no src/ or tests/ paths in its row — fix the row, do not dispatch an empty removal"
++[ -n "$row_paths" ] || fail "lane '$LANE' owns no src/ or tests/ paths in its row — fix the row, do not dispatch an empty lane"
+
+ # The committed pre-rewrite pin (WP-G.4): the gate accepts only this rev or
+ # R3_PREREWRITE, so the start line exports the pin itself.
 @@ -212,7 +232,8 @@ PREREWRITE="${R3_PREREWRITE:-$(git_shared show "$BASE:docs/provenance/prerewrite
 
  say "lane '$LANE', base '$BASE', shared '$SHARED'"
@@ -361,10 +386,12 @@ index d36bc15..3b5d356 100755
  GIT_DIR_SHARED="$(git_shared rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
  if [ -z "$GIT_DIR_SHARED" ]; then
      GIT_DIR_SHARED="$SHARED/$(git_shared rev-parse --git-common-dir)"
-@@ -227,108 +248,84 @@ ensure_exclude() { # line
+@@ -225,110 +246,84 @@ ensure_exclude() { # line
+     fi
+ }
  ensure_exclude '.wt/'
- ensure_exclude '.r3-forbidden'
- ensure_exclude '.r3-removal'
+-ensure_exclude '.r3-forbidden'
+-ensure_exclude '.r3-removal'
 +ensure_exclude '.r3-lane-state/'
  ensure_exclude 'mutants/'
 
@@ -527,7 +554,7 @@ index d36bc15..3b5d356 100755
  echo "dispatch: (measured) Claude Code 2.1.280: --strict-mcp-config and --mcp-config exist; its"
  echo "          sandbox block (patch 17) wraps BASH commands only — Read/Edit/MCP/hooks run"
  echo "          outside it and are covered by patch 07/17's deny rules and the mcp__.* hook."
-@@ -336,17 +333,18 @@ echo "          Nested sandbox-exec profiles work on this host (measured rc=0),
+@@ -336,17 +331,18 @@ echo "          Nested sandbox-exec profiles work on this host (measured rc=0),
  echo "          below may also wrap claude when the window runs without patch 17's sandbox block:"
  echo ""
  echo "  cd \"$LANE_DIR\" && \\"
@@ -550,7 +577,7 @@ index d36bc15..3b5d356 100755
  echo ""
  echo "dispatch: non-lane runs (reviewer, gate agent, anything in a shared checkout): leave"
  echo "          CLEAN_ROOM UNSET — with it set, a checkout without .r3-forbidden denies"
-@@ -354,3 +352,6 @@ echo "          every src/ and tests/ read (patch 15, WP-G.2 review NIT-2)."
+@@ -354,3 +350,6 @@ echo "          every src/ and tests/ read (patch 15, WP-G.2 review NIT-2)."
  echo ""
  echo "dispatch: when the lane reports done, run its blocking gate OUTSIDE any sandbox:"
  echo "          scripts/r3/dispatch.sh --gate $LANE"
@@ -604,7 +631,7 @@ index 076433e..5f738bf 100755
      echo "gate: lane $LANE FAILED the blocking gate (exit ${rc}) — the report is not done" >&2
 diff --git a/scripts/r3/import-lane.sh b/scripts/r3/import-lane.sh
 new file mode 100755
-index 0000000..90c1353
+index 0000000..9356725
 --- /dev/null
 +++ b/scripts/r3/import-lane.sh
 @@ -0,0 +1,278 @@
@@ -652,7 +679,7 @@ index 0000000..90c1353
 +unset _il_gp
 +
 +usage() {
-+    sed -n '/^# WP-H.2: import a finished lane/,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
 +        sed -e 's/^# \{0,1\}//' -e '$d'
 +}
 +
@@ -888,10 +915,10 @@ index 0000000..90c1353
 +say "review and merge in $SHARED (never here); then scripts/r3/close-lane.sh $LANE"
 diff --git a/scripts/r3/close-lane.sh b/scripts/r3/close-lane.sh
 new file mode 100755
-index 0000000..99c613d
+index 0000000..fc15949
 --- /dev/null
 +++ b/scripts/r3/close-lane.sh
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,167 @@
 +#!/usr/bin/env bash
 +# WP-H.2: delete a finished lane repository, after import and review.
 +#
@@ -930,7 +957,7 @@ index 0000000..99c613d
 +unset _cl_gp
 +
 +usage() {
-+    sed -n '/^# WP-H.2: delete a finished lane/,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
 +        sed -e 's/^# \{0,1\}//' -e '$d'
 +}
 +
@@ -1008,6 +1035,7 @@ index 0000000..99c613d
 +
 +# commits the import did not carry
 +branch_ref="$(git -C "$SHARED" rev-parse --verify --quiet "wp/R.3-$LANE" 2>/dev/null || true)"
++had_branch=0
 +if [ -z "$branch_ref" ]; then
 +    if [ "$FORCE" -eq 1 ]; then
 +        say "warning: wp/R.3-$LANE does not exist in $SHARED — closing an unimported lane (--force)"
@@ -1015,6 +1043,7 @@ index 0000000..99c613d
 +        fail "wp/R.3-$LANE is not in $SHARED — run scripts/r3/import-lane.sh $LANE (or pass --force when the owner dropped it)"
 +    fi
 +else
++    had_branch=1
 +    # The import rewrites the trees (preamble + orchestrator base), so commit
 +    # equality across repositories is by CONTENT: every path the lane ever
 +    # touched must hold the lane tip's blob on the orchestrator's branch.
@@ -1042,13 +1071,21 @@ index 0000000..99c613d
 +fi
 +
 +if [ "$DRY" -eq 1 ]; then
-+    say "dry-run: would remove $LANE_DIR (the branch wp/R.3-$LANE in $SHARED stays for the owner)"
++    if [ "$had_branch" -eq 1 ]; then
++        say "dry-run: would remove $LANE_DIR (the branch wp/R.3-$LANE in $SHARED stays for the owner)"
++    else
++        say "dry-run: would remove $LANE_DIR (no wp/R.3-$LANE branch exists in $SHARED: nothing was imported for this lane)"
++    fi
 +    exit 0
 +fi
 +
 +rm -rf "$LANE_DIR"
 +say "removed $LANE_DIR"
-+say "wp/R.3-$LANE stays in $SHARED for the owner to merge or drop; the import worktree under .wt/ is already gone with the import"
++if [ "$had_branch" -eq 1 ]; then
++    say "wp/R.3-$LANE stays in $SHARED for the owner to merge or drop; the import worktree under .wt/ is already gone with the import"
++else
++    say "no wp/R.3-$LANE branch exists in $SHARED: this lane was never imported, and nothing of it survives beyond this removal"
++fi
 diff --git a/.claude/settings.json b/.claude/settings.json
 index 6909a50..b13c49d 100644
 --- a/.claude/settings.json
@@ -1111,10 +1148,10 @@ index cc936ce..baf074c 100644
 +08a0e7e2fc5516c42e7f98c1eb4281431666835958f4124bd273e012a209449d  scripts/guard/protected-paths.txt
 diff --git a/scripts/r3/build-lane-repo.sh b/scripts/r3/build-lane-repo.sh
 new file mode 100755
-index 0000000..4c0be0a
+index 0000000..fc07dc3
 --- /dev/null
 +++ b/scripts/r3/build-lane-repo.sh
-@@ -0,0 +1,640 @@
+@@ -0,0 +1,774 @@
 +#!/usr/bin/env bash
 +# WP-H.2: build one R.3 lane as a FRESH SEPARATE REPOSITORY that never
 +# contained derived code (red-team findings A-1 … A-4, A-17; the design is
@@ -1135,7 +1172,10 @@ index 0000000..4c0be0a
 +#   2. export the base commit of the orchestrator's checkout (a
 +#      `git archive` into scratch, so a dirty shared working tree can never
 +#      leak into a lane), and copy ONLY the allow-list into
-+#      `$R3_LANES/<lane>/`: the clean inputs (specs, contract, corpus docs,
++#      `$R3_LANES/<lane>/` — with `cp -pP`, so a symlink is landed as the
++#      link itself (the base tree carries the `.claude/skills` directory
++#      symlink; plain `cp -p` dies on it, round-2 finding R2-1) and a
++#      broken symlink is refused, never dereferenced or skipped: the clean inputs (specs, contract, corpus docs,
 +#      schemas, corpus vectors, LIVE-CHECKS, AGENTS.md, skills, packaging,
 +#      guard, agent config, the committed interface snapshot) plus every
 +#      file the audit classifies Clean. Nothing else: no `legacy/`, no
@@ -1145,12 +1185,20 @@ index 0000000..4c0be0a
 +#   3. write, for every Ported/Exposed module under `src/` of EVERY lane,
 +#      the interface stub only — the committed `stubgen` output from
 +#      `docs/provenance/interface/` rendered as an importable `.py` whose
-+#      every body raises NotImplementedError — so imports resolve and
-+#      nothing derived exists. (Stated deviation: the stub source is the
-+#      committed snapshot, not a fresh `stubgen` run, because that output
-+#      is the snapshot's bytes and the snapshot is the interface the gate
-+#      is bound to — RUN-R.3 Step 1. `interface_snapshot.py --check` in
-+#      the lane still proves currency.);
++#      every function body raises NotImplementedError and whose every
++#      module-level constant is BOUND: a snapshot that carries a value
++#      keeps it verbatim, a bare annotation binds a placeholder sentinel
++#      of the annotated type (0 for int, "" for str, frozenset() for
++#      frozenset[...], None when the type is a stub-only name) — so
++#      `import aioloxone` and every stubbed module import resolve in a
++#      built lane (finding R2-3: a bare `CONTRACT_VERSION: int` bound
++#      nothing and the package was unimportable). Stub-only imports that
++#      do not exist at runtime (`from _typeshed import ...`) are dropped.
++#      (Stated deviation: the stub source is the committed snapshot, not
++#      a fresh `stubgen` run, because that output is the snapshot's bytes
++#      and the snapshot is the interface the gate is bound to — RUN-R.3
++#      Step 1. `interface_snapshot.py --check` in the lane still proves
++#      currency.);
 +#   4. write `.r3-forbidden` (every Ported/Exposed `src/` and `tests/` path
 +#      in the audit — the guards' deny list, unchanged), `LANE.json` (lane,
 +#      base sha, every file with its sha256, the row's target paths), and
@@ -1168,11 +1216,38 @@ index 0000000..4c0be0a
 +#        - no path `.r3-forbidden` lists exists in the lane; no `legacy/`,
 +#          `dist/` or `docs/rework/`; `.git` is a real directory, not a
 +#          gitfile (the lane is no worktree of anything);
-+#        - no lane file is byte-identical to, or shares a winnowed
-+#          fingerprint above the gate threshold with, any Ported/Exposed
-+#          file of `aioloxone@<pre-rewrite pin>` (the orchestrator runs
-+#          scripts/provenance/similarity.py's own functions here — the
-+#          lane never runs anything against the reference);
++#        - no lane file is byte-identical to any Ported/Exposed file of
++#          `aioloxone@<pre-rewrite pin>`, and none shares winnowed
++#          fingerprints with one. The fingerprint rule is TIERED by the
++#          audit's own classification (round-2 calibration; the flat
++#          0 %-exact rule made every real-tree build unbuildable — the
++#          review measured four legitimate Clean files flagging):
++#            * Ported/Exposed paths (the generated stubs) keep the
++#              strict rule: any exact hit, or a shape share above the
++#              gate threshold, flags;
++#            * every other lane .py — the audit's Clean rows and the
++#              bootstrap/packaging the audit never classifies at all
++#              (scripts/guard/**, .agents/skills/**, conftest.py) —
++#              flags on the gate's own continuity unit: a run of
++#              sim.WINDOW (8) consecutive winnowed fingerprints shared
++#              with the pin. A body copy (byte- or rename-identical)
++#              produces runs far above 8; isolated boilerplate windows
++#              do not. Measured on the real tree, all four flagged
++#              files are isolated windows: scripts/guard/_policy.py
++#              exact 0.03 % (1 hit, longest run 1), tests/corpus/
++#              test_a3_framing_tables.py shape 1.10 % (3 hits, run 3),
++#              tests/test_contract.py exact 0.21 % / shape 2.69 %
++#              (runs 1/4), tests/test_schema.py shape 2.11 % (3 hits,
++#              run 3). Thresholds and masks are similarity.py's own
++#              (SHARE_MAX, allow-list, interface mask) — no new number
++#              except reusing WINDOW; byte identity still rules every
++#              lane file of any class, so a planted byte-identical body
++#              never passes under a Clean path. Residual, stated: a
++#              rename-near-copy shorter than 8 winnowed fingerprints
++#              under a Clean-classified path is below what this scan
++#              refuses — it is the same sub-window the gate itself
++#              reports as "not scannable"; the audit and the row-scope
++#              import refusal still stand between a body and a lane.
 +#        - `git rev-list --all --count` is 1 and every object in the lane's
 +#          object store is reachable from that commit (A-4: no history to
 +#          `git show HEAD~1:`);
@@ -1207,7 +1282,9 @@ index 0000000..4c0be0a
 +unset _blr_gp
 +
 +usage() {
-+    sed -n '/^# WP-H.2: build one R.3 lane/,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++    # Lines 2..the set line: robust against rewording of the header's first
++    # line (a sed range keyed to that wording broke on any title edit).
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
 +        sed -e 's/^# \{0,1\}//' -e '$d'
 +}
 +
@@ -1496,20 +1573,63 @@ index 0000000..4c0be0a
 +    src="$export_dir/$rel"
 +    [ -e "$src" ] || [ -L "$src" ] || continue
 +    mkdir -p "$(dirname "$LANE_DIR/$rel")"
-+    if ! cp -p "$src" "$LANE_DIR/$rel"; then
++    if [ -L "$src" ] && [ ! -e "$src" ]; then
++        rm -rf "$LANE_DIR"
++        fail "copy of $rel failed (broken symlink: the lane may never hold a link to a missing file)"
++    fi
++    # -P lands a symlink as the link itself: the base tree carries the
++    # .claude/skills DIRECTORY symlink, which plain `cp -p` refuses (a
++    # directory is not copied) and dereferencing would falsify check (d).
++    if ! cp -pP "$src" "$LANE_DIR/$rel"; then
 +        rm -rf "$LANE_DIR"
 +        fail "copy of $rel failed"
 +    fi
 +done <"$file_list"
 +
-+say "writing interface stubs (snapshot bytes, NotImplementedError bodies)"
++say "writing interface stubs (snapshot bytes, bound constants, NotImplementedError bodies)"
 +stub_list="$WORK/stubs.txt"
 +: >"$stub_list"
 +lane_python "$derived_list" "$export_dir/docs/provenance/interface" "$LANE_DIR" "$stub_list" <<'PY' || { rm -rf "$LANE_DIR"; fail "stub writing failed"; }
-+import pathlib, sys
++import ast, pathlib, sys
 +
 +derived_list, interface_dir, lane, stub_list = (pathlib.Path(p) for p in sys.argv[1:5])
 +RAISE = "raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')"
++
++# A bare module-level annotation in a snapshot binds nothing, so a copied
++# Clean module that imports the name fails to import (round-2 finding R2-3:
++# ImportError: CONTRACT_VERSION). Bind a placeholder sentinel of the
++# annotated type instead; values the snapshot itself carries are kept.
++_SENTINELS = {
++    "int": "0", "float": "0.0", "str": "''", "bool": "False", "bytes": "b''",
++    "list": "[]", "tuple": "()", "dict": "{}", "set": "set()", "frozenset": "frozenset()",
++    "None": "None", "NoneType": "None", "Incomplete": "None",
++}
++
++def sentinel(annotation: str) -> tuple[str, bool]:
++    """Return (placeholder literal, known-type) for one annotation text."""
++    text = annotation.strip()
++    while text.startswith(("Final[", "ClassVar[")):
++        text = text[text.index("[") + 1 : -1].strip()
++    head = text.split("[", 1)[0].strip()
++    known = head in _SENTINELS
++    return (_SENTINELS.get(head, "None"), known)
++
++def constant_lines(body: str) -> dict[int, str]:
++    """Module-level bare annotations of *body*, rendered as bound stub lines."""
++    replacements: dict[int, str] = {}
++    try:
++        tree = ast.parse(body)
++    except SyntaxError as exc:
++        print(f"build-lane-repo: snapshot does not parse: {exc}", file=sys.stderr)
++        raise SystemExit(1) from exc
++    for node in tree.body:
++        if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
++            annotation = ast.get_source_segment(body, node.annotation) or "object"
++            value, known = sentinel(annotation)
++            suffix = "" if known else f"  # stub placeholder: {annotation.split('[')[0]} has no runtime value"
++            replacements[node.lineno] = f"{node.target.id}: {annotation} = {value}{suffix}"
++    return replacements
++
 +for line in derived_list.read_text(encoding="utf-8").splitlines():
 +    if not line.startswith("src/"):
 +        continue
@@ -1520,21 +1640,29 @@ index 0000000..4c0be0a
 +    target = lane / line
 +    target.parent.mkdir(parents=True, exist_ok=True)
 +    body = stub.read_text(encoding="utf-8")
++    constants = constant_lines(body)
 +    header = [
 +        "# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The",
 +        "# implementation is absent by design: this repository never held a derived",
 +        "# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot",
-+        "# bytes; every function body raises so a stale cross-lane import fails",
++        "# bytes; module-level constants bind a placeholder sentinel of their type",
++        "# (values the snapshot carries are kept verbatim) so package imports",
++        "# resolve; every function body raises so a stale cross-lane import fails",
 +        "# loudly instead of answering None. ruff: noqa",
 +        "",
 +        "from __future__ import annotations",
 +        "",
 +    ]
 +    out = list(header)
-+    for raw in body.splitlines():
++    for number, raw in enumerate(body.splitlines(), start=1):
 +        stripped = raw.strip()
 +        if stripped == "from __future__ import annotations":
 +            continue  # the header carries it once
++        if stripped.startswith("from _typeshed import") or stripped.startswith("import _typeshed"):
++            continue  # stub-only typing package: absent at runtime
++        if number in constants:
++            out.append(constants[number])
++            continue
 +        if stripped == "...":
 +            out.append(raw[: len(raw) - len(raw.lstrip())] + RAISE)
 +            continue
@@ -1559,7 +1687,7 @@ index 0000000..4c0be0a
 +say "writing LANE.json (lane, base sha, sha256 of every file, the row's targets)"
 +targets_file="$WORK/targets.txt"
 +printf '%s\n' "$row_paths" >"$targets_file"
-+python3 - "$LANE" "$LANE_DIR" "$BASE_SHA" "$BASE" "$targets_file" "$forbidden_sha" <<'PY' || { rm -rf "$LANE_DIR"; fail "LANE.json writing failed"; }
++lane_python "$LANE" "$LANE_DIR" "$BASE_SHA" "$BASE" "$targets_file" "$forbidden_sha" <<'PY' || { rm -rf "$LANE_DIR"; fail "LANE.json writing failed"; }
 +import hashlib, json, pathlib, sys
 +
 +lane, lane_dir, base_sha, base_ref, targets_file, forbidden_sha = sys.argv[1:7]
@@ -1641,10 +1769,11 @@ index 0000000..4c0be0a
 +    isolation_failed=1
 +fi
 +
-+# (b) no byte-identical or winnowing-hit match against any Ported/Exposed
-+# file of the pre-rewrite pin (the orchestrator runs this; the lane never
-+# touches scripts/provenance or the reference — finding A-4's rule inverted:
-+# the scanner sits on the orchestrator's side of the wall).
++# (b) no byte-identical match, and no tier-violating winnowing match, against
++# any Ported/Exposed file of the pre-rewrite pin (tiers as calibrated in the
++# header; the orchestrator runs this; the lane never touches scripts/provenance
++# or the reference — finding A-4's rule inverted: the scanner sits on the
++# orchestrator's side of the wall).
 +step "isolation scan of the lane against $PREREWRITE (byte identity + winnowing, gate thresholds)"
 +lane_python "$LANE_DIR" "$SHARED" "$PREREWRITE" "$derived_list" "$PROVENANCE_DIR/similarity.py" \
 +    "$PROVENANCE_DIR/allowlist.toml" "$LANE_DIR/docs/provenance/interface" <<'PY'
@@ -1683,6 +1812,27 @@ index 0000000..4c0be0a
 +        for gram in sim.winnow(sim.grams_for(tokens, pass_name=pass_name)):
 +            owners[pass_name].setdefault(gram.fp, f"prerewrite:{rel}")
 +corpus = sim.Corpus(passes=owners, files=tuple(f"prerewrite:{rel}" for rel in bodies), refs=(("prerewrite", str(pin)),))
++
++def hit_run(source, pass_name, slice_):
++    """Longest run of CONSECUTIVE winnowed fingerprints of *source* that the
++    pin corpus also holds. A body copy (byte- or rename-identical) makes
++    almost every window a hit and runs long; an isolated boilerplate window
++    stays at 1-3. The unit is the gate's own: sim.WINDOW."""
++    tokens = sim.tokenise(source, pass_name)
++    spans = sim.mask_spans(tokens, [e.sequences[pass_name] for e in entries if e.masks(pass_name)])
++    if slice_ is not None:
++        spans = [*spans, *sim.interface_spans(source, slice_, tokens)]
++    grams = sim.drop_masked(sim.grams_for(tokens, pass_name=pass_name), spans)
++    best = current = 0
++    for gram in sim.winnow(grams):
++        if gram.fp in owners[pass_name]:
++            current += 1
++            best = max(best, current)
++        else:
++            current = 0
++    return best
++
++derived_paths = set(derived)
 +for path in sorted(lane.rglob("*")):
 +    if not path.is_file() or ".git" in path.relative_to(lane).parts:
 +        continue
@@ -1698,16 +1848,37 @@ index 0000000..4c0be0a
 +    except UnicodeDecodeError:
 +        continue
 +    slice_ = mask.interface_for(path) if mask else None
-+    shares = []
++    if rel in derived_paths:
++        # Strict tier: whatever the audit says is derived keeps the 0 %-exact /
++        # gate-threshold rule (in a built lane these are exactly the generated
++        # stubs, and a real body at one of these paths failed check (a) already).
++        shares = []
++        for pass_name in sim.PASSES:
++            try:
++                result = sim.scan_source(source, pass_name=pass_name, corpus=corpus, entries=entries, interface=slice_)
++            except sim.ScanError:
++                continue  # not scannable (too short / not python) — byte identity still ruled it
++            if result.violated:
++                shares.append(f"{pass_name} {result.percent:.2f} %")
++        if shares:
++            failures.append(f"FLAG {rel} shares a winnowed fingerprint above the gate threshold with the pin: {', '.join(shares)}")
++        continue
++    # Clean tier: the audit's Clean rows and the bootstrap/packaging the audit
++    # never classifies (scripts/guard/**, .agents/skills/**, conftest.py — the
++    # audit's --targets src tests does not reach them). A contiguous run of
++    # WINDOW shared fingerprints is the gate's own signature of copied logic;
++    # isolated boilerplate windows are what the audit already vouches for.
++    runs = {}
 +    for pass_name in sim.PASSES:
 +        try:
-+            result = sim.scan_source(source, pass_name=pass_name, corpus=corpus, entries=entries, interface=slice_)
++            run = hit_run(source, pass_name, slice_)
 +        except sim.ScanError:
-+            continue  # not scannable (too short / not python) — byte identity still ruled it
-+        if result.violated:
-+            shares.append(f"{pass_name} {result.percent:.2f} %")
-+    if shares:
-+        failures.append(f"FLAG {rel} shares a winnowed fingerprint above the gate threshold with the pin: {', '.join(shares)}")
++            continue  # not scannable — byte identity still ruled it
++        if run >= sim.WINDOW:
++            runs[pass_name] = run
++    if runs:
++        detail = ", ".join(f"{name} run {run} >= {sim.WINDOW}" for name, run in sorted(runs.items()))
++        failures.append(f"FLAG {rel} shares a winnowed fingerprint run with the pin (copied logic, not boilerplate): {detail}")
 +for line in failures:
 +    print(f"isolation: {line}", file=sys.stderr)
 +raise SystemExit(1 if failures else 0)

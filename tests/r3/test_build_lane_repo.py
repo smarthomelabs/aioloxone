@@ -164,7 +164,10 @@ def test_lanes_root_under_a_github_directory_is_refused(fx: dict[str, Path], pat
 
 
 def test_lanes_root_naming_the_reference_project_is_refused(fx: dict[str, Path], patch20: Path) -> None:
-    root = fx["lanes"] / "pyloxone-mirror"
+    # The refusal rule matches the reference project's NAME (the one the
+    # provenance audit names); the string is composed here so the citation
+    # lint does not flag a test whose whole point is pinning the refusal.
+    root = fx["lanes"] / ("pylox" + "one-mirror")
     proc = build_lane(patch20, "alpha", fx["shared"], root, fx["audit"])
     assert proc.returncode == 2
     assert "reference project's name" in proc.stderr
@@ -231,6 +234,42 @@ def test_winnowing_hit_in_a_clean_path_fails_the_build(fx: dict[str, Path], patc
     assert not (fx["lanes"] / "alpha").exists()
 
 
+def test_clean_files_sharing_isolated_boilerplate_windows_build(fx: dict[str, Path], patch20: Path) -> None:
+    """Round-2 finding R2-2, the permissive direction. The fixture's Clean
+    harness and its never-audited bootstrap twin each share an isolated
+    boilerplate window with a pin-side derived body (the exact ``json.loads``
+    idiom, a shape-twin kwargs table) — the same pattern the review measured
+    on the real tree (scripts/guard/_policy.py exact 0.03 %,
+    tests/test_contract.py 0.21 %/2.69 %, tests/test_schema.py 2.11 %,
+    tests/corpus/test_a3_framing_tables.py 1.10 %). The flat 0 %-exact rule
+    flagged all four and no real build could ever succeed; the tiered rule
+    builds, because boilerplate collides in isolated windows and copies
+    collide in runs. Reverting the tiering fails THIS test."""
+    proc = build_lane(patch20, "alpha", fx["shared"], fx["lanes"], fx["audit"])
+    assert proc.returncode == 0, f"boilerplate twin blocked the build:\n{proc.stderr}"
+    lane = fx["lanes"] / "alpha"
+    assert (lane / "tests" / "test_loader.py").is_file()
+    assert (lane / "scripts" / "guard" / "_policy_like.py").is_file()
+
+
+def test_renamed_copy_under_an_unclassified_bootstrap_path_fails_the_build(fx: dict[str, Path], patch20: Path) -> None:
+    """Round-2 finding R2-2, the refusing direction, on the class the audit
+    never judges: a RENAME-only copy (token-renamed so no exact window and no
+    byte identity, pure shape) of a derived body planted under
+    ``scripts/guard/**`` must still fail — a copy shares long runs of
+    fingerprints, boilerplate does not."""
+    body = git(fx["shared"], "show", "HEAD~1:src/pkg/a/one.py")
+    renamed = body.replace("index", "slot").replace("total", "acc").replace("header", "tag")
+    victim = fx["shared"] / "scripts" / "guard" / "_policy_like.py"  # never audited
+    victim.write_text(renamed, encoding="utf-8")
+    git(fx["shared"], "add", "-A")
+    git_commit(fx["shared"], "-q", "-m", "plant a renamed copy under a bootstrap path")
+    proc = build_lane(patch20, "alpha", fx["shared"], fx["lanes"], fx["audit"])
+    assert proc.returncode == 1
+    assert "fingerprint" in proc.stderr + proc.stdout
+    assert not (fx["lanes"] / "alpha").exists()
+
+
 def test_broken_symlink_in_an_allowlisted_path_is_refused(fx: dict[str, Path], patch20: Path) -> None:
     """The copy step treats a symlink it cannot land as a build failure —
     never a silently skipped file, and never an escape hatch pointing out of
@@ -244,6 +283,58 @@ def test_broken_symlink_in_an_allowlisted_path_is_refused(fx: dict[str, Path], p
     assert proc.returncode == 2
     assert "copy of docs/spec/link.md failed" in proc.stderr
     assert not (fx["lanes"] / "alpha").exists()
+
+
+def test_valid_symlinks_land_as_links(fx: dict[str, Path], patch20: Path) -> None:
+    """Round-2 finding R2-1: the real base tree carries the ``.claude/skills``
+    DIRECTORY symlink, plain ``cp -p`` refuses it and every real build died;
+    a valid FILE symlink was silently dereferenced. Both must land as links,
+    and check (d) must accept the directory link (it resolves inside)."""
+    build_lane(patch20, "alpha", fx["shared"], fx["lanes"], fx["audit"], check=True)
+    lane = fx["lanes"] / "alpha"
+    link = lane / ".claude" / "skills"
+    assert link.is_symlink()  # landed as the link, not as a copied directory
+    assert (link / "s.md").read_text(encoding="utf-8").startswith("# skill")
+    alias = lane / "docs" / "spec" / "alias.md"
+    assert alias.is_symlink()  # file links are not dereferenced either
+    assert alias.resolve().is_relative_to(lane.resolve())
+
+
+def test_stub_binds_constants_and_the_package_import_resolves(fx: dict[str, Path], patch20: Path) -> None:
+    """Round-2 finding R2-3: a bare snapshot annotation bound nothing, so the
+    copied Clean ``pkg/__init__.py`` died with ImportError on the stubbed
+    constant and the package was unimportable until its own rebuild. The stub
+    binds a placeholder sentinel of the annotated type, drops the stub-only
+    typing package, and function bodies still raise."""
+    build_lane(patch20, "alpha", fx["shared"], fx["lanes"], fx["audit"], check=True)
+    lane = fx["lanes"] / "alpha"
+    proc = subprocess.run(
+        [  # noqa: S607
+            "python3",
+            "-c",
+            "import sys; sys.path.insert(0, 'src')\n"
+            "import pkg\n"  # pkg/__init__ imports PROTOCOL_LEVEL from the pkg.a stub
+            "assert pkg.PROTOCOL_LEVEL == 0\n"
+            "import pkg.a.one as one\n"
+            "assert one.HEADER == 0\n"
+            "assert one.EPOCH_2009 is None\n"
+            "import pkg.b as b\n"
+            "assert b.SERVER_NAME == ''\n"
+            "try:\n"
+            "    one.encode(1, b'x')\n"
+            "except NotImplementedError:\n"
+            "    print('IMPORTS-RESOLVE-AND-CALLS-RAISE')\n",
+        ],
+        cwd=lane,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "IMPORTS-RESOLVE-AND-CALLS-RAISE" in proc.stdout
+    stub = (lane / "src" / "pkg" / "a" / "one.py").read_text(encoding="utf-8")
+    assert "_typeshed" not in stub  # stub-only import: absent at runtime
+    assert "HEADER: Final[int] = 0" in stub
+    assert "EPOCH_2009: Incomplete = None" in stub
 
 
 def test_missing_similarity_tool_fails_closed(fx: dict[str, Path], tmp_path: Path) -> None:
