@@ -1018,6 +1018,15 @@ source or pinned by a test (WP-R §5.3):
   `close-*`/`code-*` vectors use them verbatim with exact matching
   (§7.4): a vector that gains or loses a key fails the completeness
   check, not a reviewer's memory;
+* the **event reason words** — the closed set this layer may put on an
+  event or an error is the `reason` column of §7.4 (`user-blocked`,
+  `user-disabled`, `firmware-update`, `invalid-credentials`,
+  `unknown-close-code`), the Remote words of §2.6 (`remote-status-<n>`,
+  `remote-port-closed`, `tls-target-no-serial`) and the configuration
+  sub-words of §3.6 row 13 (`url-scheme`, `url-host`, `url-choice`,
+  `probe-reply-unparsable`, plus `oversize-body` of §5.7); no other site
+  coins a reason word, and a consumer that matches on a word outside this
+  list is matching on nothing [P — T-75: the words had no source list];
 * the resolved target (§5.7 `session.target`, CG-G10-13) — the only
   surface exposing the adopted host/port/domain to consumers, so no
   second place in the library assembles a device URL from fragments.
