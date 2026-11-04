@@ -1,0 +1,200 @@
+From: WP-G.5 (docs/rework/prompts/WP-G.5-cross-repo-guard-parity.md)
+Subject: [PATCH] guard: carry the gates comment here too, and pin the guard parity
+
+Why (finding G-13): the integration's F.2-guard-gates-comment.patch rewrites
+the "binding gates" comment in scripts/guard/_lib.sh and has no twin here, so
+the byte-identical-guard promise broke on exactly that hunk. The replacement
+text is carried verbatim - the integration applies its patch, this repository
+applies this one, and the two produce the same _lib.sh bytes. The text names
+the integration's F.2-codeowners.patch, F.2-dco.patch and
+docs/decisions/F.2-branch-protection.md: one repository owns those docs and
+the other points (README-F.2.md, cross-repository note).
+
+What else: the parity check (WP-G.5 deliverable 3). scripts/guard/parity.sh
+hashes every file in scripts/guard/ except PARITY.sha256 and compares against
+that manifest; the guard-parity hook runs it on every commit and on
+`prek run --all-files`. The manifest is byte-identical in both repositories,
+so the two directories are identical exactly when the check passes in both -
+`diff -rq` of the two patched trees is the proof, in
+docs/rework/reports/WP-G.5.md.
+
+Order: the hunks are generated against the 05 06 07 08 15 16 tree (the hook's
+context is 08's commit-trailers entry). Measured in a throw-away worktree at
+113f617: git apply --check clean after 05 06 07 08 15 16 and after
+05 06 07 08 15 16 17 (17 touches neither file this patch edits). A -U1 hunk
+can match a tree it was not cut against, so the order is load-bearing and the
+manifest is the backstop: a tree built out of the documented order fails
+parity.sh instead of passing quietly.
+
+Non-vacuous: leave the comment out of the chain (apply this patch with
+--exclude=scripts/guard/_lib.sh) and scripts/guard/parity.sh exits 1 naming
+scripts/guard/_lib.sh; with the patch applied on a fresh tree it reports 11
+files matching (to re-green the same tree, reverse the excluded apply first:
+it already created PARITY.sha256, so applying this patch whole trips
+"already exists").
+A copy of this file with trailing whitespace stripped - what the
+trailing-whitespace hook leaves of a blank context line - applies clean and
+yields the same tree, hash for hash.
+
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+index 87c1168..b4f93a6 100644
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -68,2 +68,13 @@ repos:
+
++      # scripts/guard/ is shared byte-for-byte with the other repository of this
++      # pair (aioloxone <-> ha-loxone-miniserver, WP-G.5): parity.sh compares every
++      # file in it with PARITY.sha256, the content both repositories agreed on, so
++      # drift is caught by the next commit in whichever repository caused it.
++      - id: guard-parity
++        name: guard parity (scripts/guard/* against PARITY.sha256)
++        entry: scripts/guard/parity.sh
++        language: script
++        pass_filenames: false
++        always_run: true
++
+       - id: agent-files
+diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
+new file mode 100644
+index 0000000..397b341
+--- /dev/null
++++ b/scripts/guard/PARITY.sha256
+@@ -0,0 +1,16 @@
++# The agreed content of scripts/guard/ in aioloxone and ha-loxone-miniserver
++# (WP-G.5, guard parity). Content hashes sorted by path; PARITY.sha256 itself
++# is not listed. Regenerate in BOTH repositories at once, by the owner:
++# scripts/guard/ and this manifest are owner-only. The header of
++# scripts/guard/parity.sh says what a mismatch means.
++a19295b749f4bef6f4bedcf3c1fc16e8543e8b33145e76f537dce7cf342268cd  scripts/guard/_lib.sh
++ac5b3fa10dd4d1b04bd64332ee431441497b4dd14cdf5202d8c12784ae69b59c  scripts/guard/_policy.py
++1f6c763d90cf687f52628446e0d29c55310a136fd4bb2c70634bc9efd8dda2c4  scripts/guard/check_commit_msg.sh
++194fd3fd3e0235f555188766bdaa4fc3790b4962fb3dbfc3f7b91e264af9341a  scripts/guard/check_protected.sh
++c984ad1b2861f14d66f154bf9d850679e272454e18e07e5197b41afb8ac803b2  scripts/guard/deny_loxone_writes.sh
++3bd8b0e97c2d2863be2f5736cfc05b0931e0cd47669c227ba8bccf91b70de7b1  scripts/guard/fmt_changed.sh
++208bb3712fcdd5e781ee9c382a09d43e81fb6d18379bc9856e17ba91396afca6  scripts/guard/gate_stop.sh
++c52d5a0372bb473e01da72631e0c8f002fa98306885b7606e9c397e5e0912a45  scripts/guard/guard_bash.sh
++faf5f466b5217977885d9fcb84c14b6daf18a22e263ac410a4d009cc8173260d  scripts/guard/guard_paths.sh
++b652a783d96dc7908c4e17b0055f762db0dd2836ea0c40fda25e3329c5af9a83  scripts/guard/parity.sh
++b4d31b06a073f6360f2eb7f649bcb130cedc7cbcfca66720200d84010c2c9446  scripts/guard/protected-paths.txt
+diff --git a/scripts/guard/_lib.sh b/scripts/guard/_lib.sh
+index fec3eaf..870a83a 100644
+--- a/scripts/guard/_lib.sh
++++ b/scripts/guard/_lib.sh
+@@ -9,4 +9,11 @@
+ #   OpenCode:    the plugin in .opencode/plugins/guard.ts sends {"tool": ..., "args": {...}}
+-# These scripts are a convenience layer. The binding gates are prek, CI,
+-# branch protection, CODEOWNERS and the DCO check.
++# These scripts are a convenience layer. Binding today: prek and CI. The
++# gates this comment used to list as binding - branch protection, CODEOWNERS
++# and the DCO check - did not exist when WP-F.2 audited them (finding I-10).
++# CODEOWNERS and the DCO workflow ship as owner patches beside this file
++# (docs/provenance/owner-patches/F.2-codeowners.patch, F.2-dco.patch) and
++# bind once applied; GitHub answers HTTP 403 for branch protection and
++# rulesets while the repository is private on the free plan, so until that
++# changes the human reviewing each merge is the gate
++# (docs/decisions/F.2-branch-protection.md).
+
+diff --git a/scripts/guard/parity.sh b/scripts/guard/parity.sh
+new file mode 100755
+index 0000000..c6e2290
+--- /dev/null
++++ b/scripts/guard/parity.sh
+@@ -0,0 +1,98 @@
++#!/usr/bin/env bash
++# Cross-repository guard parity (WP-G.5; aioloxone finding G-13,
++# docs/rework/reports/REVIEW-2026-11-03-lib-guards.md).
++#
++# scripts/guard/ is shared byte-for-byte with the other repository of this
++# pair (aioloxone <-> ha-loxone-miniserver): both build it from the same owner
++# patches, so after each repository's documented patch list - aioloxone:
++# docs/provenance/owner-patches/README.md; the integration:
++# docs/provenance/owner-patches/README-G.5.md - every file in this directory
++# must be identical in the two checkouts. PARITY.sha256 holds the agreed
++# content hashes; this script recomputes them over every file in this
++# directory except PARITY.sha256 itself and reports every difference. The
++# hook "guard-parity" in .pre-commit-config.yaml runs it on every commit and
++# on `prek run --all-files`; the same file and the same manifest live in both
++# repositories, so a pass here and a pass there means the two directories are
++# identical, and `diff -rq` of the two trees is the proof (WP-G.5 report).
++#
++# A mismatch means one of two things, and both are the owner's to fix:
++#   - a guard file was edited here without regenerating PARITY.sha256 in BOTH
++#     repositories in the same change (scripts/guard/ is owner-only and the
++#     manifest is part of it), or
++#   - one repository carries a guard-carrying patch the other has not applied
++#     or retired; docs/provenance/owner-patches/README*.md records which
++#     repository owes which patch.
++#
++# One documented window breaks parity by design: aioloxone patch 17 (the R.3
++# window, library-only, reverted in R.4) rewrites _policy.py and
++# guard_paths.sh there alone. While it is applied this check fails in
++# aioloxone on exactly those two files, and the hook runs on every commit,
++# so EVERY library commit fails for that whole window -- an agent may not
++# bypass a failing hook, so "accept the documented split" is not cost-free.
++# At R.3 open the owner picks one close: hold 18 and 18i until R.4 reverts
++# 17, or apply 17's two guard hunks in the integration (they apply verbatim,
++# the trees are equal pre-17) AND regenerate PARITY.sha256 from the post-17
++# bytes in BOTH repositories in the same change -- mirroring alone leaves
++# both repositories failing the manifest, which pins the pre-17 hashes.
++#
++# Content only: file modes are git's to keep and are not compared.
++
++set -uo pipefail
++
++here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
++manifest=$here/PARITY.sha256
++
++if command -v sha256sum >/dev/null 2>&1; then
++    hash_line() { sha256sum "$1" | cut -d' ' -f1; }
++elif command -v shasum >/dev/null 2>&1; then
++    hash_line() { shasum -a 256 "$1" | cut -d' ' -f1; }
++else
++    echo "guard-parity: neither sha256sum nor shasum is on PATH" >&2
++    exit 2
++fi
++
++if [ ! -f "$manifest" ]; then
++    echo "guard-parity: $manifest is missing; it ships with the 18 row of the owner-patches README" >&2
++    exit 1
++fi
++
++# "scripts/guard/<name> <TAB> <hash>", sorted. PARITY.sha256 is the manifest
++# and never its own subject; the path prefix is the agreed spelling, so the
++# two repositories' manifests agree regardless of where the checkout lives.
++current=$(mktemp) || exit 2
++expected=$(mktemp) || exit 2
++trap 'rm -f "$current" "$expected"' EXIT
++
++for f in "$here"/*; do
++    [ -f "$f" ] || continue
++    name=${f##*/}
++    [ "$name" = "PARITY.sha256" ] && continue
++    printf 'scripts/guard/%s\t%s\n' "$name" "$(hash_line "$f")" >>"$current"
++done
++LC_ALL=C sort -o "$current" "$current"
++
++awk '$1 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f]/ { print $2 "\t" $1 }' "$manifest" | LC_ALL=C sort >"$expected"
++
++status=0
++while IFS=$'\t' read -r path want; do
++    have=$(awk -F'\t' -v p="$path" '$1 == p { print $2; exit }' "$current")
++    if [ -z "$have" ]; then
++        echo "guard-parity: $path is listed in PARITY.sha256 but missing here" >&2
++        status=1
++    elif [ "$have" != "$want" ]; then
++        echo "guard-parity: $path differs from PARITY.sha256" >&2
++        status=1
++    fi
++done <"$expected"
++
++while IFS=$'\t' read -r path _; do
++    if ! awk -F'\t' -v p="$path" '$1 == p { found = 1 } END { exit !found }' "$expected"; then
++        echo "guard-parity: $path is not listed in PARITY.sha256" >&2
++        status=1
++    fi
++done <"$current"
++
++if [ "$status" -eq 0 ]; then
++    echo "guard-parity: $(LC_ALL=C wc -l <"$current" | tr -d ' ') files match PARITY.sha256"
++fi
++exit "$status"

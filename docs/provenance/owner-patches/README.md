@@ -1,10 +1,13 @@
-# Owner patches: WP-R R.1, WP-F.2, WP-F.5, WP-G.1, WP-G.2 and WP-G.3
+# Owner patches: WP-R R.1, WP-F.2, WP-F.5, WP-G.1, WP-G.2, WP-G.3 and WP-G.5
 
-Nineteen patch files. **None of them is applied by the branch that carries them**:
+Twenty patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
 `AGENTS.md`, `uv.lock`, `.gitleaks.toml`, `.pre-commit-config.yaml`,
-`.github/workflows/`, `.agents/skills/release/SKILL.md` — so the packages propose
-and the owner applies. Each carries its own reason at the top.
+`.github/workflows/` — with one timing caveat the list itself creates:
+`.agents/skills/release/SKILL.md`, which patch `14` edits, joins the owner-only
+list only when `16` is applied (until then it is an ordinary file, and `14`
+before `16` is not guarded by the list). The packages propose and the owner
+applies. Each patch carries its own reason at the top.
 
 | patch | what it does | when | permanent? |
 |---|---|---|---|
@@ -30,6 +33,7 @@ and the orchestrator's `scripts/r3/` on the owner-only list, and a lane that run
 `scripts/r3/dispatch.sh` or `gate.sh` refused while the rules are armed (REVIEW-G.1
 finding 1) | now, after `05`–`08`+`15` | yes, except the six `protected-paths.txt` lines R.4 drops (list below) |
 | `17-r3-window-mcp-and-sandbox.patch` | WP-G.1 G-7, G-8: the R.3-window MCP and web-tool denies in both agent configs (the user-level MCP servers that read any file, the browser tools, `WebFetch`/`WebSearch`), the `mcp__.*` hook now runs `guard_paths.sh` (it ignored MCP tool input before), a `file://` deny in `_policy.py` for path/url-shaped tool payload keys while a lane is armed (G-8's hole with the guard's own vocabulary), and the Claude Code `sandbox` block — deny-read roots (reference checkout, other checkouts' derived trees, `legacy/`, the user MCP config), allow-read the current directory, network to the package index only | for R.3, after `05`–`08`, **with `15` before it** (its `_policy.py` hunk is generated on `15`'s output) | no — R.4 reverts it |
+| `18-lib-guard-gates-comment.patch` | WP-G.5 G-13/G-17: the `scripts/guard/_lib.sh` "which gates bind" comment the integration wrote in its `F.2-guard-gates-comment.patch`, carried here **verbatim** so one text lives in both repositories and `_lib.sh` stays byte-identical (the text names the integration's docs — one repository owns them, the other points); plus `scripts/guard/parity.sh` and `scripts/guard/PARITY.sha256` and the `guard-parity` prek hook — the manifest pins the content of `scripts/guard/*` the two repositories agree on, the hook hashes the directory on every commit and on `prek run --all-files`, and the next commit in whichever repository drifts fails | now, after `05`–`08` and `15`–`16`; the integration applies its `F.2-guard-gates-comment.patch` for the comment and its `18i-guard-parity.patch` for the same parity bytes | yes |
 
 ## State, honestly
 
@@ -186,6 +190,40 @@ note for the owner: `17`'s `_policy.py` hunk sits in `mode_path`; if `16`
 (WP-G.3) edits that region, re-stack `17` on the merged guard — measure with
 `git apply --check`, never with `-3`.
 
+`18` is new in WP-G.5 and is **not applied anywhere**. Its hunks are generated
+against the `05 06 07 08 15 16` tree (the hook entry's context is `08`'s
+`commit-trailers` hook); measured in a throw-away worktree at `113f617`:
+`git apply --check` clean after `05 06 07 08 15 16` **and** after
+`05 06 07 08 15 16 17` — `17` edits neither `_lib.sh` nor `.pre-commit-config.yaml`,
+so `18` slots in before or after it. The comment replacement reproduces the
+integration's `F.2-guard-gates-comment.patch` byte for byte, so the same
+`_lib.sh` comes out of `… 16 18` here and of `… F.2-guard-gates-comment … 16
+18i` there. A `-U1` hunk can match a tree it was not cut against, so what
+makes the order true is not the check but the manifest: `PARITY.sha256` pins
+the content of all eleven `scripts/guard/` files the chain is supposed to produce
+(`parity.sh` hashes the directory except the manifest itself, and the
+`guard-parity` hook asks it on every commit), and a tree built in the wrong
+order or carrying an un-mirrored edit fails it instead of passing quietly.
+Non-vacuous: `git apply --exclude=scripts/guard/_lib.sh` (the chain without
+`18`'s comment) leaves `parity.sh` exiting 1 naming `scripts/guard/_lib.sh`;
+applied whole it reports `11 files match`. The known documented exception is
+`17`: while it is applied, this check fails here on `_policy.py` and
+`guard_paths.sh` — the library-only split `17` introduces — and the hook runs
+on every commit, so **every library commit fails for that whole window**; an
+agent may not bypass a failing hook, which makes "accept the split until
+R.4" a human-bypass-per-commit cost, not a free option. At R.3 open, pick one
+close: hold `18`/`18i` until R.4 reverts `17` (the drift the manifest would
+catch then is the documented split itself), or apply `17`'s two guard hunks
+in the integration — they apply verbatim, the trees are equal pre-`17` —
+**and** regenerate `PARITY.sha256` from the post-`17` bytes in **both**
+repositories in the same change; mirroring alone leaves both sides failing
+the manifest, which pins the pre-`17` hashes. The same close ships in
+`parity.sh`'s own header. Both repositories' `parity.sh` and `PARITY.sha256`
+are the same bytes; the proof
+that the two `scripts/guard/` directories are identical after their documented
+lists — an empty `diff -rq`, two passing `parity.sh` runs, and the non-vacuity
+above — is `docs/rework/reports/WP-G.5.md`.
+
 These files go through the repository's own hooks, which is a detail worth
 knowing before you apply them: `trailing-whitespace` strips the single leading
 space of a blank context line, so every patch here uses one line of context
@@ -317,7 +355,18 @@ would approve every message. That is why the hook in `08` keeps the default.
   is personal data and does not enter the repository (AGENTS.md rule 2). Replace it
   in the same commit that applies `08`, or the rules resolve no owner (which blocks
   nothing, and breaks nothing).
-- The integration repository (`ha-loxone-miniserver`) needs `05`, `06` and `08`
-  too; its guard scripts stay byte-identical to these, but `07`'s `src`/`dist`/
-  `.wt/main` entries name *this* library's checkout, so that file gets its own copy
-  of those four lines there.
+- The integration repository (`ha-loxone-miniserver`) needs `05`, `06`, the
+  `scripts/guard/` hunks of `07`, `08`, `15` and `16`, and gets them as its
+  own files (WP-G.5, finding G-13): verbatim copies of `05`, `06`, `15` and
+  `16`; `07i-agent-config-read-denies.patch` (the same `scripts/guard/` and
+  `guard.ts` hunks, with the `.claude/settings.json` and `opencode.json`
+  denies written against *that* repository's files and naming the same
+  library-checkout paths `07` names); and `08i-protected-files.patch` (`08`
+  with `.github/CODEOWNERS` *appended to* the file its `F.2-codeowners.patch`
+  creates, not created over it). Its `18i-guard-parity.patch` carries the
+  same `parity.sh` and `PARITY.sha256` bytes as `18`; the `_lib.sh` comment
+  lives there in its `F.2-guard-gates-comment.patch` and here in `18` — one
+  text, two patches, byte-identical `scripts/guard/` either way. The
+  integration's `README-G.5.md` carries its full apply order and the measured
+  transcripts, and `scripts/guard/parity.sh` — through `18`/`18i` — keeps the
+  two directories honest after the owner applies.

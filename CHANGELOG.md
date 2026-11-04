@@ -379,6 +379,22 @@ packages (A.3–A.7).
   clean-room rules are armed — every direct execution spelling is refused, and the
   orchestrator's unarmed session is the intended caller. No library behaviour changes;
   nothing here applies itself.
+- The two repositories' guard directories now have a shared witness (WP-G.5,
+  findings G-13 and G-17, delivered as
+  `docs/provenance/owner-patches/18-lib-guard-gates-comment.patch` for the
+  owner to apply after `05`–`08` and `15`–`16`). `scripts/guard/_lib.sh` said
+  its gates were binding while only two were, and the truer comment — written
+  in the integration repository — had no twin here, so the byte-identical
+  guard promise broke on exactly that hunk. `18` carries the corrected comment
+  verbatim into this repository and adds `scripts/guard/parity.sh` and
+  `PARITY.sha256`: the manifest pins the content of all eleven `scripts/guard/`
+  files the documented patch chains produce, a `guard-parity` prek hook hashes
+  the directory on every commit, and the same bytes live in both repositories,
+  so drift fails the next commit wherever it was caused. The README's
+  integration line now names what that repository really needs (`05`, `06`,
+  the `scripts/guard/` hunks of `07`, `08`, `15`, `16` — delivered there as
+  `07i`, `08i` and copies), and the `.agents/skills/release/SKILL.md` claim is
+  true with its timing: it joins the owner-only list when `16` is applied.
 
 ## 0.0.1 - 2026-10-31
 
