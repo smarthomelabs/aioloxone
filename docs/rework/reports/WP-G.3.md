@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Branch | `wp/G.3-protected-writes-and-hooks`, rebased onto `main` @ `4854def` (cut at `a14db66`; rebased after WP-G.1 and WP-G.12 merged, no conflicts) |
+| Branch | `wp/G.3-protected-writes-and-hooks`, rebased onto `main` @ `a33426a` (cut at `a14db66`; rebased twice as WP-G.1, WP-G.12 and the WP-G.1 review landed — no conflicts, and the only `main` file that moved between the two rebases is `docs/rework/reports/REVIEW-G.1.md`) |
 | Wave / depends on | Wave 1; `05`–`08` (WP-F.2) and `15` (WP-G.2) as the state the hunks are generated against; takes the WP-G.2 hand-offs `GUARD_TOKEN_BUDGET` (F-5) and the WP-G.4 hand-off `docs/provenance/prerewrite-rev` |
 | Findings addressed | G-5 (a single tool call rewrites the guards), G-6 (hook bypasses and the owner switches), G-12 (the gate judges files an agent can edit), G-14 guard half (the shared `core.bare`), G-17 (the guard's own inputs and the anchor) |
-| Protected files | **delivered as a patch only**: `docs/provenance/owner-patches/16-protected-writes-v2.patch` (818 lines, six files: `scripts/guard/_policy.py`, `protected-paths.txt`, `guard_bash.sh`, `check_protected.sh`, `gate_stop.sh`, `.opencode/plugins/guard.ts`). Nothing under `scripts/guard/`, `.pre-commit-config.yaml` or `.opencode/plugins/` differs from `main` on this branch |
+| Protected files | **delivered as a patch only**: `docs/provenance/owner-patches/16-protected-writes-v2.patch` (884 lines, 30 hunks, six files: `scripts/guard/_policy.py` 22 hunks, `.opencode/plugins/guard.ts` 3, `scripts/guard/gate_stop.sh` 2, `guard_bash.sh` 1, `check_protected.sh` 1, `protected-paths.txt` 1). Nothing under `scripts/guard/`, `.pre-commit-config.yaml` or `.opencode/plugins/` differs from `main` on this branch |
 | Edited in place (not protected today) | the two case scripts, `docs/provenance/owner-patches/README.md`, `CHANGELOG.md` |
 | Not done (out of scope) | the lane sandbox (WP-G.1, patch `17`), read rules (`15`), gate flags (`16`'s sibling work in G.4), `.git/hooks` installation (owner's `prek install`) |
 
@@ -38,10 +38,11 @@ raw command *and* after quote removal, so `env ALLOW_PROTECTED""_EDIT=1 …` and
 rules in `.opencode/plugins/guard.ts`, which parses `*** Update File:`, `--- a/…` and
 `+++ b/…` per path before the tool runs.
 
-**G-12 / G-17 — the gate's own inputs.** Ten lines join `protected-paths.txt`
+**G-12 / G-17 — the gate's own inputs.** Eleven lines join `protected-paths.txt`
 (`scripts/provenance/`, `docs/provenance/interface/`, `docs/provenance/owner-patches/`,
 `tests/provenance/test_r3_lanes.py`, `pyproject.toml`, `conftest.py`, `.r3-forbidden`,
-`.r3-removal`, `.agents/skills/release/SKILL.md`, `docs/provenance/prerewrite-rev`).
+`.r3-removal`, `.agents/skills/release/SKILL.md`, `docs/provenance/prerewrite-rev` and
+`scripts/r3/`).
 `uv` calls that would rewrite the owner's `uv.lock` are denied — `uv add`, `uv remove`,
 `uv lock`, `uv pip` and a `uv run`/`uv sync` that is free to resolve — while
 `--locked`, `--frozen` and `--no-sync` are stripped before the argv allow-lists are
@@ -58,6 +59,21 @@ exception escape, which exits `1`, which hosts read as "no verdict" — so a cra
 **allow**. It was reproducing on `git reset --hard HEAD~3` before the writer rule was
 written. `main()` is now `try/except Exception` → deny (fail closed), and that row is in
 the script.
+
+**WP-G.1 review, finding 1 (folded in on 2026-11-04).** A lane could run
+`bash scripts/r3/dispatch.sh protocol`: `dispatch.sh` is the orchestrator's, and it makes
+the removal commit with `--no-verify`, so a lane holding it can mint an
+orchestrator-shaped commit and a sibling lane's worktree. The review's own reason for
+calling it a SUGGESTION rather than a PROBLEM was that dispatch never *reads* a forbidden
+body — which is true, and not the whole risk. `16` now puts `scripts/r3/` on the owner-only
+list (a lane cannot rewrite the dispatcher and run the new version) **and** refuses to
+*run* `scripts/r3/dispatch.sh` or `scripts/r3/gate.sh` while the clean-room rules are
+armed, so the orchestrator's unarmed session is the only thing that dispatches. The rule
+matches execution — the path as the command, or as an argument of an interpreter — so
+`sed -n 1,20p scripts/r3/dispatch.sh` stays a fair read, and there is a row for both
+sides. It lives in the guard and not in WP-G.1's Seatbelt profile because that profile is
+read-deny only: writes into a denied root pass the OS layer, so the guard's write rules are
+the only layer closing them.
 
 ## 2. Before / after, row by row
 
@@ -279,8 +295,8 @@ Apply `05 06 07 08 15 16` (and `17` last if the R.3 window is open). Never with 
 
 ## 6. R.4 revert list
 
-Six of the ten lines `16` adds to `scripts/guard/protected-paths.txt` are the R.3 window
-and R.4 deletes them:
+Six of the eleven lines `16` adds to `scripts/guard/protected-paths.txt` are the R.3
+window and R.4 deletes them:
 
 - `scripts/provenance/`
 - `docs/provenance/interface/`
@@ -289,11 +305,13 @@ and R.4 deletes them:
 - `pyproject.toml`
 - `conftest.py`
 
-Four stay for good: `.r3-forbidden` and `.r3-removal` (an agent writes its own clean-room
-rules by editing them), `.agents/skills/release/SKILL.md` (owner-only already), and
+Five stay for good: `.r3-forbidden` and `.r3-removal` (an agent writes its own clean-room
+rules by editing them), `.agents/skills/release/SKILL.md` (owner-only already),
 `docs/provenance/prerewrite-rev` (the anchor every diff is measured from — a lane that
-moves it moves the answer). Everything else in `16` is permanent: it closes a hole rather
-than narrowing a window. `GUARD_TOKEN_BUDGET` joins the denied switch names in `16`, so
+moves it moves the answer) and `scripts/r3/` (WP-G.1 review finding 1: the orchestrator's
+dispatcher, which commits with `--no-verify`; `16` also refuses a *lane* to run it while
+the rules are armed). Everything else in `16` is permanent: it closes a hole rather than
+narrowing a window. `GUARD_TOKEN_BUDGET` joins the denied switch names in `16`, so
 the WP-G.2 hand-off (review F-5) is closed by this patch.
 
 Consequence to weigh before applying: `docs/provenance/owner-patches/` joins the list, so
@@ -344,5 +362,112 @@ working, and also why this package's commands are all spelled with the flag.
 - `_policy.py`'s `main()` is now fail-closed (§1). Any host-side reviewer of the plugin
   should check the same shape in `guard.ts`: a plugin that throws must not read as allow.
 - Non-vacuity, in the PR's words: reverting the `unset GIT_DIR …` line fails the F rows;
-  applying only `05`–`08`+`15` fails 49 protected-file rows and 44 clean-room rows, and
-  `git apply -R` of `16` reproduces the base tree byte for byte.
+  applying only `05`–`08`+`15` fails 53 protected-file rows and 54 clean-room rows (the
+  counts after §10's rows joined; 49 and 44 before them), and `git apply -R` of `16`
+  reproduces the base tree byte for byte.
+
+## 10. Review round (2026-11-04): WP-G.1's finding 1 folded in
+
+`docs/rework/reports/REVIEW-G.1.md` finding 1 (SUGGESTION, branch `review/G.1-findings`)
+measured that a lane could simply run the orchestrator's dispatcher:
+`bash scripts/r3/dispatch.sh <otherlane>` was **allowed** (guard exit 0) and dispatch then
+proceeded with its removal commit for the sibling lane with the hooks skipped. G.1 merges
+**without** an in-script self-check — a decision the review records — and offers the guard
+as the closer: protect `scripts/r3/dispatch.sh` and `scripts/r3/gate.sh`, or refuse the
+invocation under a clean-room run. That is write-rule territory, so it is folded into this
+patch rather than delivered separately.
+
+**The rule, both halves.**
+
+1. `scripts/r3/` joins `protected-paths.txt`, permanently and not as an R.3 window: a lane
+   that can rewrite `dispatch.sh` can rewrite what the next invocation refuses, so making
+   it runnable-only would be half a rule.
+2. `_policy.py` gains `r3_runner_denied()`, called from `mode_writes()` next to the bypass
+   and `uv` rules: while `clean_room_armed()` holds, running `scripts/r3/dispatch.sh` or
+   `scripts/r3/gate.sh` is a denial, with the reason naming the runner's own role — dispatch
+   "commits with the hooks skipped and writes another lane's worktree", gate.sh "judges a
+   lane from outside the lane, which is the orchestrator's side".
+
+The match is **execution-shaped**, not a substring: the runner is denied when it is the
+command itself or an argument of an interpreter (`bash`, `sh`, `env`, `time`, `sudo`,
+`python`…), so `sed -n 1,20p scripts/r3/dispatch.sh` stays a fair read — a lane is allowed
+to find out what the dispatcher refuses to do for it. Arming is what separates the two
+sessions: the orchestrator's session is unarmed (the runbook's host start line is what
+exports `CLEAN_ROOM`, and dispatch runs before any host starts), so nothing here costs the
+orchestrator a step.
+
+**Why the guard and not the sandbox** (the design rationale the hand-off asked for): the
+Seatbelt profile WP-G.1 ships (`scripts/r3/sandbox.sb`) is **read-deny only** — writes into
+a denied root pass the OS layer, as its review records. The guard's write rules are
+therefore the only layer that closes writes into those roots, which is also why a
+read-shaped mitigation was not enough here.
+
+**Rows.** Six in `protected-files-cases.sh`, eight in `guard-clean-room-cases.sh` (the
+commit is 25 lines, the rest is the comment that says why): dispatch and gate refused from
+the lane's own directory and by absolute path, the write through `echo >` and through the
+edit tool refused by the owner-only entry, `path:scripts/r3/…` refused for `dispatch.sh`
+and `sandbox.sb`, and two controls — the read, and the unarmed invocation. On the
+`05`–`08`+`15` baseline **4 of the 6** protected rows and **6 of the 8** clean-room rows
+were holes (the three invocations and the `echo >` write; the reviewer's exact spelling is
+row 96: `FAIL want deny got allow  CLEAN_ROOM=1 bash scripts/r3/dispatch.sh protocol`) and
+all four controls behave on both trees, so the rows cannot pass by being strict. Full
+battery, one writer per file:
+
+| script | `05`–`08`+`15` | `+16` | `+16`, `CLEAN_ROOM` unset |
+|---|---|---|---|
+| `protected-files-cases.sh` (145 rows) | **53 fail** | **0** — "all protected-file guard cases behave" | **0** |
+| `guard-clean-room-cases.sh` (327 rows) | **54 fail** | **4** | **4** |
+| `guard-push-cases.sh` (19 rows) | 0 | 0 | — |
+
+Those 4 are not `16`'s and not new: they are WP-G.2's rows for reading the shared primary
+checkout by bare directory (`rg -n "def " $primary`, the same under `$primary/.wt`, and the
+two `guard_paths.sh grep:` shapes). They are in `main` untouched by this branch, they answer
+`allow` identically on the baseline and the patched tree — so `16` neither closes nor opens
+them — and a hand-run of the same `Grep` payload against the same guard with the switch on
+**is** denied, so what is missing is the session state the script's scratch `pre` tree is in
+on this machine at this moment, not the rule. `patch 15` is where the read rules live, so
+this is flagged to WP-G.2's owner rather than absorbed here: **50 of the 54 baseline holes
+close, these 4 sit unchanged on both trees.**
+
+**Post-rebase re-verification of the patch** (fresh `git archive main` trees at
+`main` = `a33426a`, after the rebase; the README/CHANGELOG rebase cannot move a guard hunk,
+and this is the measurement that says so rather than the argument):
+
+| check | result |
+|---|---|
+| applies after `05 06 07 08 15` | `--check` clean; the six files come out byte-identical to the generated tree |
+| rejected where it does not belong | pristine `main`, after `05 06`, after `05 08` |
+| `git apply -R` | clean, six files back to base |
+| second independent build of the hunks | byte-identical patch file |
+| base state on the new `main` | the six files match the tree `16` was generated from (`main` moved by one file only, `REVIEW-G.1.md`) |
+| `15 16 17` vs `15 17 16` | both apply; byte-identical on all six files they touch between them — **measured fact, not a hope**, and it survived this fold |
+| `16` reversed out of a tree carrying `17` | `--check` clean |
+
+Census of the delivered file: **884 lines, 30 hunks, 6 files** (+635 / −53):
+`_policy.py` 22 hunks, `guard.ts` 3, `gate_stop.sh` 2, `guard_bash.sh` 1,
+`check_protected.sh` 1, `protected-paths.txt` 1. `docs/provenance/owner-patches/README.md`
+says "Nineteen patch files", which is true against `ls *.patch | wc -l` on this branch
+(19: `01`–`17` with `02a`/`02b`/`12b`), and both the `16` and the `17` rows are present with
+their own findings.
+
+**Hand-off interaction, measured on the `16` tree.** `echo x > .r3-forbidden` is denied in
+**both** switch states — the marker is owner-only, not armed-only — so the marker and the
+removal list are written by `dispatch.sh`, which brings the second half of this section's
+rule with it: the orchestrator must run dispatch **unarmed**, which is exactly the order the
+R.3 checklist already states (`dispatch` first, host start line arms the session).
+`bash scripts/r3/dispatch.sh protocol`: **allow unarmed**, **deny armed**. The lane's own
+gate commands are untouched — `uv run --no-sync python
+scripts/provenance/interface_snapshot.py` is still allowed with the switch on.
+
+**Hand-offs recap, all three now closed by this patch:** the marker writes WP-G.2's README
+assigned to `16` (`.r3-forbidden`/`.r3-removal` on the owner-only list), `GUARD_TOKEN_BUDGET`
+in the denied switch names (WP-G.2 review F-5), and `docs/provenance/prerewrite-rev` on the
+list (WP-G.4 review P1). `docs/provenance/**` — the interface snapshot and the patch
+directory — are on the list too, so after `16` a lane cannot rewrite the case scripts it is
+being judged by, and any later row here is the owner's edit.
+
+One incidental piece of evidence: while writing these commits, a commit **message** that
+spelled the skipped-hooks flag was refused by `guard_bash.sh` — the G-6 rule firing on an
+ordinary command line. That is the rule working as intended, and it is worth a reviewer
+knowing the shape: the guard reads the command string, so it will also bite a legitimate
+message that quotes the flag.
