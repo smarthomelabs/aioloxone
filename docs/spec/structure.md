@@ -463,6 +463,7 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   `defaultRating` (number, L366). Names are personal (SR-7.5).
 
   **`cats`** — object keyed by category uuid (SF L370); entry object:
+  `name` (personal, SR-7.5; SR-3.4's member list [D v17 p. 12]),
   `type` (semantic text `lights`/`indoortemperature`/`shading`/`media` or
   free text [O], L373-378), `color` (number, L380), `colorShade` (number,
   since V17.0, optional, L382-385), `defaultRating` (number — the
