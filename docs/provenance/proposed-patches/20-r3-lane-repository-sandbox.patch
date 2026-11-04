@@ -1148,10 +1148,10 @@ index cc936ce..baf074c 100644
 +08a0e7e2fc5516c42e7f98c1eb4281431666835958f4124bd273e012a209449d  scripts/guard/protected-paths.txt
 diff --git a/scripts/r3/build-lane-repo.sh b/scripts/r3/build-lane-repo.sh
 new file mode 100755
-index 0000000..fc07dc3
+index 0000000..74d7cd4
 --- /dev/null
 +++ b/scripts/r3/build-lane-repo.sh
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,1068 @@
 +#!/usr/bin/env bash
 +# WP-H.2: build one R.3 lane as a FRESH SEPARATE REPOSITORY that never
 +# contained derived code (red-team findings A-1 … A-4, A-17; the design is
@@ -1590,10 +1590,25 @@ index 0000000..fc07dc3
 +stub_list="$WORK/stubs.txt"
 +: >"$stub_list"
 +lane_python "$derived_list" "$export_dir/docs/provenance/interface" "$LANE_DIR" "$stub_list" <<'PY' || { rm -rf "$LANE_DIR"; fail "stub writing failed"; }
-+import ast, pathlib, sys
++import ast, builtins, pathlib, sys
 +
 +derived_list, interface_dir, lane, stub_list = (pathlib.Path(p) for p in sys.argv[1:5])
 +RAISE = "raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')"
++HEADER = [
++    "# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The",
++    "# implementation is absent by design: this repository never held a derived",
++    "# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot",
++    "# bytes; module-level constants bind a placeholder sentinel of their type",
++    "# (values the snapshot carries are kept verbatim) so package imports",
++    "# resolve; every function body raises so a stale cross-lane import fails",
++    "# loudly instead of answering None. Imports the snapshot needs only for",
++    "# annotations may sit under TYPE_CHECKING to keep the stub import graph",
++    "# acyclic (round 2: the snapshot import set is a superset of what the",
++    "# real modules execute at runtime, and that superset cycles). ruff: noqa",
++    "",
++    "from __future__ import annotations",
++    "",
++]
 +
 +# A bare module-level annotation in a snapshot binds nothing, so a copied
 +# Clean module that imports the name fails to import (round-2 finding R2-3:
@@ -1605,18 +1620,17 @@ index 0000000..fc07dc3
 +    "None": "None", "NoneType": "None", "Incomplete": "None",
 +}
 +
-+def sentinel(annotation: str) -> tuple[str, bool]:
++def sentinel(annotation):
 +    """Return (placeholder literal, known-type) for one annotation text."""
 +    text = annotation.strip()
 +    while text.startswith(("Final[", "ClassVar[")):
 +        text = text[text.index("[") + 1 : -1].strip()
 +    head = text.split("[", 1)[0].strip()
-+    known = head in _SENTINELS
-+    return (_SENTINELS.get(head, "None"), known)
++    return (_SENTINELS.get(head, "None"), head in _SENTINELS)
 +
-+def constant_lines(body: str) -> dict[int, str]:
++def constant_lines(body):
 +    """Module-level bare annotations of *body*, rendered as bound stub lines."""
-+    replacements: dict[int, str] = {}
++    replacements = {}
 +    try:
 +        tree = ast.parse(body)
 +    except SyntaxError as exc:
@@ -1630,39 +1644,113 @@ index 0000000..fc07dc3
 +            replacements[node.lineno] = f"{node.target.id}: {annotation} = {value}{suffix}"
 +    return replacements
 +
-+for line in derived_list.read_text(encoding="utf-8").splitlines():
-+    if not line.startswith("src/"):
-+        continue
-+    stub = interface_dir / (line[len("src/") : -len(".py")] + ".pyi")
-+    if not stub.is_file():
-+        print(f"build-lane-repo: stub source missing: {stub}", file=sys.stderr)
-+        raise SystemExit(1)
-+    target = lane / line
-+    target.parent.mkdir(parents=True, exist_ok=True)
-+    body = stub.read_text(encoding="utf-8")
-+    constants = constant_lines(body)
-+    header = [
-+        "# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The",
-+        "# implementation is absent by design: this repository never held a derived",
-+        "# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot",
-+        "# bytes; module-level constants bind a placeholder sentinel of their type",
-+        "# (values the snapshot carries are kept verbatim) so package imports",
-+        "# resolve; every function body raises so a stale cross-lane import fails",
-+        "# loudly instead of answering None. ruff: noqa",
-+        "",
-+        "from __future__ import annotations",
-+        "",
++def enum_members(body):
++    """Class-body members assigned ``...`` in the snapshot: they BREAK class
++    creation at import (TypeError: Ellipsis is not a string, round-2 real-tree
++    finding on AuthState.TOKEN_CHECK). Bind a placeholder literal of the
++    enumerated type: 0 for IntEnum, '' for StrEnum/str, '' otherwise."""
++    replacements = {}
++    try:
++        tree = ast.parse(body)
++    except SyntaxError:
++        return replacements
++    for node in ast.walk(tree):
++        if not isinstance(node, ast.ClassDef):
++            continue
++        bases = {b.id if isinstance(b, ast.Name) else getattr(b, "attr", "") for b in node.bases}
++        zero = any(b.endswith("IntEnum") for b in bases)
++        for stmt in node.body:
++            if (
++                isinstance(stmt, ast.Assign)
++                and len(stmt.targets) == 1  # multi-target lines stay verbatim: never seen, never mangled
++                and isinstance(stmt.value, ast.Constant)
++                and stmt.value.value is Ellipsis
++            ):
++                target = ast.get_source_segment(body, stmt.targets[0]) or "NAME"
++                sentinel = "0" if zero else "''"
++                replacements[stmt.lineno] = f"{target} = {sentinel}  # stub placeholder: snapshot binds ... (WP-H.2)"
++    return replacements
++
++def unbound(lines, extra=frozenset()):
++    """Names the rendered stub EVALUATES but never binds — dataclass field
++    defaults like ``field(default=_EMPTY)``, where the snapshot omitted the
++    private constant it references. Each gets a placeholder so the module
++    imports (round 2: NameError: _EMPTY made every stubbed import fail)."""
++    try:
++        tree = ast.parse("\n".join(lines))
++    except SyntaxError:
++        return []
++    defined = set(dir(builtins))
++    used = set()
++
++    def walk_eval(node):  # the import-time-evaluated region: same scope rules both ways
++        if not isinstance(node, ast.AST):
++            return  # class keywords/bases lists carry None entries
++        if isinstance(node, (ast.Import, ast.ImportFrom)):
++            defined.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
++            return
++        if isinstance(node, ast.If) and getattr(node.test, "id", "") == "TYPE_CHECKING":
++            return  # never executed
++        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
++            defined.add(node.name)
++            for sub in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]:
++                walk_eval(sub)  # decorators/defaults evaluate at import; the body does not
++            return
++        if isinstance(node, ast.ClassDef):
++            defined.add(node.name)
++            for sub in [*node.decorator_list, *node.bases, *node.keywords]:
++                walk_eval(sub)
++            for child in node.body:  # the class body executes at import
++                walk_eval(child)
++            return
++        if isinstance(node, ast.Name):
++            used.add(node.id)
++            return
++        if isinstance(node, ast.Assign):
++            for target in node.targets:
++                defined.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
++        if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
++            defined.update(n.id for n in ast.walk(node.target) if isinstance(n, ast.Name))
++        if isinstance(node, ast.ExceptHandler) and node.name:
++            defined.add(node.name)
++        for field_name, value in ast.iter_fields(node):
++            if field_name in SKIP_FIELDS:
++                continue  # annotations are strings under `from __future__ import annotations`
++            for child in value if isinstance(value, list) else [value]:
++                if isinstance(child, ast.AST):
++                    walk_eval(child)
++
++    walk_eval(tree)
++    used.discard("__all__")  # a list literal, not an evaluation
++    used |= {name for name in extra if name not in used}
++    return [
++        f"{name}: object = None  # stub placeholder: snapshot references it but binds nothing (WP-H.2)"
++        for name in sorted(used - defined)
 +    ]
-+    out = list(header)
++
++def render(body):
++    """Snapshot bytes to stub lines: bound constants, raising bodies, the
++    stub-only typing package dropped and its names bound to sentinels here
++    (``_typeshed`` is absent at runtime), and its runtime-position use
++    ``field(default_factory=Incomplete)`` replaced by the trivially
++    constructible ``dict`` (a stub never answers values)."""
++    constants = constant_lines(body)
++    enums = enum_members(body)
++    out = []
 +    for number, raw in enumerate(body.splitlines(), start=1):
 +        stripped = raw.strip()
 +        if stripped == "from __future__ import annotations":
 +            continue  # the header carries it once
-+        if stripped.startswith("from _typeshed import") or stripped.startswith("import _typeshed"):
-+            continue  # stub-only typing package: absent at runtime
++        if stripped.startswith(("from _typeshed import", "import _typeshed")):
++            continue
 +        if number in constants:
 +            out.append(constants[number])
 +            continue
++        if number in enums:
++            out.append(raw[: len(raw) - len(raw.lstrip())] + enums[number])
++            continue
++        if "default_factory=Incomplete" in raw:
++            raw = raw.replace("default_factory=Incomplete", "default_factory=dict")
 +        if stripped == "...":
 +            out.append(raw[: len(raw) - len(raw.lstrip())] + RAISE)
 +            continue
@@ -1672,9 +1760,211 @@ index 0000000..fc07dc3
 +        else:
 +            # class X: ... and every declaration line stay exactly the snapshot
 +            out.append(raw)
-+    target.write_text("\n".join(out) + "\n", encoding="utf-8")
++    return out
++
++# --- stub import graph: annotation-only package imports move to
++# TYPE_CHECKING until the graph is acyclic, so every stub module imports
++# (round 2: structure.model <-> structure.index cycled in the snapshots).
++
++SKIP_FIELDS = {"annotation", "returns", "type_comment", "type_params"}
++
++def runtime_names(tree):
++    """Names the module body evaluates at runtime — everything except
++    annotation subtrees, import statements and TYPE_CHECKING blocks."""
++    names = set()
++
++    def walk(node):
++        if isinstance(node, (ast.Import, ast.ImportFrom)):
++            return
++        if isinstance(node, ast.If) and getattr(node.test, "id", "") == "TYPE_CHECKING":
++            return
++        for field_name, value in ast.iter_fields(node):
++            if field_name in SKIP_FIELDS:
++                continue
++            for item in value if isinstance(value, list) else [value]:
++                if isinstance(item, ast.AST):
++                    walk(item)
++        if isinstance(node, ast.Name):
++            names.add(node.id)
++
++    walk(tree)
++    return names
++
++def exported(body):
++    """Names in the module's ``__all__``: they must stay bound at runtime."""
++    try:
++        tree = ast.parse(body)
++    except SyntaxError:
++        return set()
++    return {
++        element.value
++        for node in tree.body
++        if isinstance(node, ast.Assign)
++        and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
++        and isinstance(node.value, (ast.List, ast.Tuple))
++        for element in node.value.elts
++        if isinstance(element, ast.Constant) and isinstance(element.value, str)
++    }
++
++def edges(mod_parts, body):
++    """Package-internal import edges of one snapshot: dotted target, the exact
++    source line, and whether every name it brings in is annotation-only."""
++    tree = ast.parse(body)
++    keep = runtime_names(tree) | exported(body)
++    found = []
++    for node in tree.body:
++        if node.col_offset != 0:
++            continue
++        text = ast.get_source_segment(body, node)
++        if text is None:
++            continue
++        if isinstance(node, ast.ImportFrom):
++            base = mod_parts[: len(mod_parts) - node.level] if node.level else []
++            target = ".".join([*base, *(node.module or "").split(".")])
++            aliased = any(alias.asname is not None for alias in node.names)
++            needed = aliased or any(alias.name in keep for alias in node.names)
++        elif isinstance(node, ast.Import):
++            target = node.names[0].name
++            aliased = any(alias.asname is not None for alias in node.names)
++            needed = aliased or any(alias.name.split(".")[0] in keep for alias in node.names)
++        else:
++            continue
++        found.append({"target": target, "text": text, "prunable": not needed, "pruned": False})
++    return found
++
++def find_cycle(graph):
++    """One cycle among unpruned edges of *graph*, as a list of edge dicts."""
++    WHITE, GRAY, BLACK = 0, 1, 2
++    colour = dict.fromkeys(graph, WHITE)
++    trail = []
++
++    def visit(node):
++        colour[node] = GRAY
++        for edge in graph[node]:
++            nxt = edge["target"]
++            if nxt not in graph or edge["pruned"]:
++                continue
++            if colour[nxt] == GRAY:
++                return [*trail, edge]
++            if colour[nxt] == WHITE:
++                trail.append(edge)
++                hit = visit(nxt)
++                if hit:
++                    return hit
++                trail.pop()
++        colour[node] = BLACK
++        return None
++
++    for start in graph:
++        if colour[start] == WHITE:
++            hit = visit(start)
++            if hit:
++                return hit
++    return None
++
++modules = {}  # dotted module name -> rendered lines, edges, destination
++for line in derived_list.read_text(encoding="utf-8").splitlines():
++    if not line.startswith("src/"):
++        continue
++    stub = interface_dir / (line[len("src/") : -len(".py")] + ".pyi")
++    if not stub.is_file():
++        print(f"build-lane-repo: stub source missing: {stub}", file=sys.stderr)
++        raise SystemExit(1)
++    body = stub.read_text(encoding="utf-8")
++    parts = line[: -len(".py")].split("/")
++    modules[".".join(parts)] = {
++        "body": body,
++        "lines": render(body),
++        "edges": edges(parts, body),
++        "target": lane / line,
++    }
++
++graph = {name: mod["edges"] for name, mod in modules.items()}
++for pkg_name in [name for name in graph if name.endswith(".__init__")]:
++    graph[pkg_name[: -len(".__init__")]] = graph[pkg_name]  # a package import targets the same edges
++while True:
++    cycle = find_cycle(graph)
++    if cycle is None:
++        break
++    candidates = [edge for edge in cycle if edge["prunable"]]
++    if not candidates:
++        ring = " -> ".join(edge["target"] for edge in cycle)
++        print(
++            f"build-lane-repo: the stub import graph cycles through runtime-required imports only ({ring}); "
++            "no stub ordering could make these modules importable — refuse",
++            file=sys.stderr,
++        )
++        raise SystemExit(1)
++    candidates[0]["pruned"] = True
++
++# Every name the module OWEs its importers: names other snapshots import from
++# it unpruned, plus its own __all__ entries (string literals never create a
++# binding). The snapshot can omit one — the real code binds it, stubgen
++# skipped it (round 2: ImportError: DEFAULT_ICON_UUID) — so each gets a
++# placeholder binding of its own before any importer can fail on it.
++owed: dict = {}
++
++def owe(names, target):
++    # module keys keep the src/ prefix; import targets never carry it, and a
++    # package import binds in the __init__ module — try the four spellings.
++    for key in (target, f"src.{target}", f"{target}.__init__", f"src.{target}.__init__"):
++        if key in modules:
++            owed.setdefault(key, set()).update(names)
++            return
++
++for name, mod in modules.items():
++    owe(exported(mod["body"]), name)  # a module's own __all__ promises bindings
++    for edge in mod["edges"]:
++        if edge["pruned"]:
++            continue
++        try:
++            node = ast.parse(edge["text"]).body[0]
++        except (SyntaxError, IndexError):
++            continue
++        if isinstance(node, ast.ImportFrom):
++            owe({alias.name for alias in node.names}, edge["target"])
++
++# COPIED Clean modules are byte-identical real code importing stub names:
++# round 2, Clean testing/__init__.py imports DEFAULT_ICON_UUID, which the
++# Ported structures.pyi never binds. They get placeholder bindings too.
++stub_targets = {mod["target"] for mod in modules.values()}
++for path in sorted(lane.rglob("*.py")):
++    rel = path.relative_to(lane)
++    if ".git" in rel.parts or "__pycache__" in rel.parts or path in stub_targets:
++        continue
++    try:
++        tree = ast.parse(path.read_text(encoding="utf-8"))
++    except (SyntaxError, UnicodeDecodeError):
++        continue
++    full = list(rel.with_suffix("").parts)
++    for node in tree.body:
++        if not isinstance(node, ast.ImportFrom):
++            continue
++        if node.level:  # resolve against the importer's own package: level counts the stem,
++            # and __init__.py's stem is the package name itself — one rule fits both
++            target = ".".join([*full[: max(len(full) - node.level, 0)], *(node.module or "").split(".")])
++        else:
++            target = node.module or ""
++        owe({alias.name for alias in node.names}, target)
++
++for name, mod in modules.items():
++    moved = sorted({edge["text"] for edge in mod["edges"] if edge["pruned"]})
++    lines = [line for line in mod["lines"] if line not in set(moved)]
++    placeholders = unbound(lines, owed.get(name, frozenset()))
++    if placeholders:
++        # BEFORE the snapshot lines: module bodies evaluate top-down, and the
++        # unbound name is referenced by those very lines (field(default=_EMPTY)).
++        lines = [*placeholders, "", *lines]
++    if moved:
++        lines = ["from typing import TYPE_CHECKING", ""] + lines
++        block = ["", "if TYPE_CHECKING:  # annotation-only imports (stub cycle break, WP-H.2 round 2):"]
++        block.extend(f"    {text}" for text in moved)
++        lines = lines + block
++    out_path = mod["target"]
++    out_path.parent.mkdir(parents=True, exist_ok=True)
++    out_path.write_text("\n".join([*HEADER, *lines]) + "\n", encoding="utf-8")
 +    with stub_list.open("a", encoding="utf-8") as fh:
-+        fh.write(target.relative_to(lane).as_posix() + "\n")
++        fh.write(out_path.relative_to(lane).as_posix() + "\n")
 +PY
 +
 +say "writing .r3-forbidden (the guards' deny list, from the audit)"
@@ -1899,13 +2189,17 @@ index 0000000..fc07dc3
 +    isolation_failed=1
 +fi
 +
-+# (d) no symlink points outside the lane repository
++# (d) no symlink points outside the lane repository. Compare PHYSICAL paths:
++# the link resolves through pwd -P, and on macOS the lanes root may be a
++# symlinked path ($TMPDIR, or /var vs /private/var), so matching the raw
++# $LANE_DIR string would flag a link that stays inside.
++lane_phys="$(cd "$LANE_DIR" && pwd -P)"
 +outside_links=""
 +while IFS= read -r link; do
 +    [ -n "$link" ] || continue
 +    resolved="$(cd "$(dirname "$link")" && cd "$(dirname "$(readlink "$link")")" 2>/dev/null && pwd -P)" || resolved="<unresolvable>"
 +    case "$resolved" in
-+        "$LANE_DIR" | "$LANE_DIR"/*) ;;
++        "$lane_phys" | "$lane_phys"/*) ;;
 +        *) outside_links="${outside_links}${link} -> $(readlink "$link")"$'\n' ;;
 +    esac
 +done <<EOF_LINKS

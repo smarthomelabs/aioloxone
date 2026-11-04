@@ -329,7 +329,7 @@ def _plant_base(shared: Path, touch: Callable[[str, str], None]) -> None:
     touch("scripts/check_coverage.py", 'print("cov")\n')
     touch("LIVE-CHECKS.md", "# live\n")
     touch("src/pkg/keep.py", "clean keep body\nx = 1\n")
-    touch("src/pkg/__init__.py", "from pkg.a import PROTOCOL_LEVEL\n")
+    touch("src/pkg/__init__.py", "from pkg.a import PROTOCOL_LEVEL, CLEAN_IMPORT_MISSING\n")
     touch("src/pkg/a/one.py", _ONE)
     touch("src/pkg/a/__init__.py", "def helper(x):\n    return x + 1\n")
     touch("src/pkg/b.py", _B)
@@ -357,9 +357,13 @@ def _plant_round2(shared: Path, touch: Callable[[str, str], None]) -> None:
         "docs/provenance/interface/pkg/a/one.pyi",
         "from typing import Final\n"
         "from _typeshed import Incomplete\n"
+        "from ..b import Server\n"
         "\n"
         "EPOCH_2009: Incomplete\n"
         "HEADER: Final[int]\n"
+        "__all__ = ['HEADER', 'NOT_IN_SNAPSHOT']  # promises a name the snapshot never binds\n"
+        "DEFAULTS = _SNAPSHOT_ONLY  # the snapshot evaluates a private it never binds (the _EMPTY class)\n"
+        "class Codec(Server): ...\n"
         "def encode(header: int, body: bytes) -> bytes: ...\n"
         "def decode(raw: bytes) -> int: ...\n"
         "def frame(text: str) -> str: ...\n",
@@ -370,7 +374,9 @@ def _plant_round2(shared: Path, touch: Callable[[str, str], None]) -> None:
     )
     touch(
         "docs/provenance/interface/pkg/b.pyi",
+        "from .a.one import frame\n"
         "SERVER_NAME: str\nclass Server:\n"
+        "    hook: frame\n"
         "    host: str\n"
         "    def __init__(self, host: str) -> None: ...\n"
         "    def serve(self, port: int) -> tuple[str, int]: ...\n",

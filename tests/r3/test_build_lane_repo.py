@@ -300,6 +300,20 @@ def test_valid_symlinks_land_as_links(fx: dict[str, Path], patch20: Path) -> Non
     assert alias.resolve().is_relative_to(lane.resolve())
 
 
+def test_lanes_root_reached_through_a_symlink_still_builds(fx: dict[str, Path], patch20: Path, tmp_path: Path) -> None:
+    """Check (d) compares PHYSICAL paths: on macOS a lanes root may itself be
+    reached through a symlink ($TMPDIR is one), and the inside-link
+    comparison must then use the same physical form the link resolved to —
+    the real-tree round-2 build died exactly here."""
+    real_root = tmp_path / "lanes-real"
+    real_root.mkdir()
+    linked_root = tmp_path / "lanes-linked"
+    linked_root.symlink_to(real_root, target_is_directory=True)
+    proc = build_lane(patch20, "alpha", fx["shared"], linked_root, fx["audit"])
+    assert proc.returncode == 0, f"inside link flagged through a symlinked root:\n{proc.stderr}"
+    assert (real_root / "alpha" / ".claude" / "skills").is_symlink()
+
+
 def test_stub_binds_constants_and_the_package_import_resolves(fx: dict[str, Path], patch20: Path) -> None:
     """Round-2 finding R2-3: a bare snapshot annotation bound nothing, so the
     copied Clean ``pkg/__init__.py`` died with ImportError on the stubbed
@@ -315,11 +329,15 @@ def test_stub_binds_constants_and_the_package_import_resolves(fx: dict[str, Path
             "import sys; sys.path.insert(0, 'src')\n"
             "import pkg\n"  # pkg/__init__ imports PROTOCOL_LEVEL from the pkg.a stub
             "assert pkg.PROTOCOL_LEVEL == 0\n"
+            "assert pkg.CLEAN_IMPORT_MISSING is None\n"  # Clean file imports a name the snapshot omits
             "import pkg.a.one as one\n"
             "assert one.HEADER == 0\n"
             "assert one.EPOCH_2009 is None\n"
+            "assert one.DEFAULTS is None\n"  # snapshot evaluated a name it never binds
+            "assert one.NOT_IN_SNAPSHOT is None\n"  # __all__ promised it; the stub owes the binding
             "import pkg.b as b\n"
             "assert b.SERVER_NAME == ''\n"
+            "assert issubclass(one.Codec, b.Server)\n"
             "try:\n"
             "    one.encode(1, b'x')\n"
             "except NotImplementedError:\n"
@@ -335,6 +353,15 @@ def test_stub_binds_constants_and_the_package_import_resolves(fx: dict[str, Path
     assert "_typeshed" not in stub  # stub-only import: absent at runtime
     assert "HEADER: Final[int] = 0" in stub
     assert "EPOCH_2009: Incomplete = None" in stub
+    assert "DEFAULTS = _SNAPSHOT_ONLY" in stub  # kept verbatim...
+    assert "_SNAPSHOT_ONLY: object = None" in stub  # ...and given a placeholder binding
+    # The fixture snapshots CYCLE (one needs Server as a base class, b needs
+    # frame only as an annotation): the annotation-only edge moved under
+    # TYPE_CHECKING and the runtime edge stayed — both modules import above.
+    cycle = (lane / "src" / "pkg" / "b.py").read_text(encoding="utf-8")
+    assert "from .a.one import frame" in cycle
+    assert "if TYPE_CHECKING" in cycle
+    assert "if TYPE_CHECKING" not in stub  # the runtime base-class edge stayed bare
 
 
 def test_missing_similarity_tool_fails_closed(fx: dict[str, Path], tmp_path: Path) -> None:
