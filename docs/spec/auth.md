@@ -1070,7 +1070,7 @@ row names [P — contract v1 §Errors].
 | machine reason | raised / signalled as | `AuthRequired` reason | why |
 |---|---|---|---|
 | `credentials-rejected` | `LoxoneInvalidCredentialsError` | `invalid-credentials` | the password itself was refused after a real challenge (§4.7) |
-| `token-invalid` | fallback login succeeded → **nothing**; failed or absent → `LoxoneTokenError` | `token-invalid` **only** when the §4.7 fallback login also failed | a dead token that a password login healed is not the user's problem |
+| `token-invalid` | fallback login succeeded → **nothing**; answered-and-refused or absent → `LoxoneTokenError` | `token-invalid` **only** when the §4.7 fallback login also failed | a dead token that a password login healed is not the user's problem |
 | `user-blocked` (close 4003) | `LoxoneUserBlockedError` | `user-blocked` | fatal, retry extends the lockout (§8.1) |
 | `user-disabled` (close 4006, or LL `423` on a token command — T-31) | `LoxoneUserDisabledError` | `user-disabled` | fatal from either carrier; the mapping is identical on purpose |
 | `token-rights-denied` (403 on `getjwt`) | `LoxoneAuthError` | **none** | the *rights config* rejects this client — re-authenticating changes nothing; surface as a repair hint |
