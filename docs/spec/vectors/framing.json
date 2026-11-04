@@ -338,10 +338,10 @@
       "expect": { "error": "body-without-header" }
     },
     {
-      "id": "stream-single-byte-frame-is-not-a-header",
-      "source": "[P protocol.md 3.2.1 row AWAIT_HEADER, T-68] a 1-byte binary frame is neither an 8-byte header nor a text reply: the stream raises - parse-header-too-short pins parse_header on short input, this pins the stream path",
+      "id": "stream-single-byte-frame-delivered",
+      "source": "[P protocol.md 3.4, T-68] the stream path of the §3.4 tolerance: a 1-byte binary frame with no pending header is delivered decoded (0x01 is legal UTF-8, so the decode succeeds on the first try); parse-header-too-short pins the parse path",
       "given": { "frames": [ { "binary": "01" } ] },
-      "expect": { "error": "body-without-header" }
+      "expect": { "messages": [ { "message": "text_reply", "text": "\u0001" } ] }
     },
     {
       "id": "stream-text-mid-body-resyncs",
