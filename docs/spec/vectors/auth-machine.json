@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "auth-machine",
-  "note": "One case per transition row of docs/spec/auth.md 4.10, plus the pure decisions of 4.6 (refresh delay) and 5.2 (salt rotation) and the hashAlg rule of 3.1a. These are behaviour vectors, not crypto: nothing here had to be computed - every value is a state name, an action or a constant taken from the spec text - and no secret appears (hash and token slots are placeholders, and the times are relative seconds, not a real clock). Vocabulary: given {state, input, ...context} -> expect {next_state, actions, token, ...counters}. input is {request: start|check|kill}, {clock: refresh-due}, {event: timeout|close[, close_code]}, or {reply: <command word>, code, value_shape[, value]}. context carries what the machine remembers: stored_token, the outstanding command word, the purpose of an outstanding key request, key_age_seconds against token_key_max_age_seconds (auth.md 4.4a, LC-F.7-1), stale_key_retry_used, and refresh_failures against token_refresh_max_failures. actions are ordered: {send, encryption: plain|enc|fenc, ...slots}, {emit: TokenChanged|TokenKilled}, {emit_if_token_text_changed} (auth.md 4.5 - a re-authentication on the same token text persists nothing; null means no event), {store_token}, {store_valid_until}, {drop_token} (never kill), {discard_token} (the kill path only), {retry_command_once}, {count_refresh_failure}, {reset_refresh_failures}, {reset_pass_counters}, {report_weak_password}, {record_error}, {diagnostic}, {connection_state} and {fail: {reason, class: connection|auth|fatal}}. token is kept|dropped|replaced|discarded|unchanged. The three paths the review asks to walk by hand: am-idle.start -> am-keyexchange.200-token -> am-token-key.200-token-auth -> am-token-check.200-auth-envelope (token reuse, password never sent); am-token-check.401-stale-key -> am-token-key.200-token-auth -> am-token-check.401-retry-already-used (one stale-key retry, then the token is dead); and am-token-check.400 (a 400 keeps the token and the pass fails retryable).",
+  "note": "One case per transition row of docs/spec/auth.md 4.10, plus the pure decisions of 4.6 (refresh delay) and 5.2 (salt rotation) and the hashAlg rule of 3.1a. These are behaviour vectors, not crypto: nothing here had to be computed - every value is a state name, an action or a constant taken from the spec text - and no secret appears (hash and token slots are placeholders, and the times are relative seconds, not a real clock). Vocabulary: given {state, input, ...context} -> expect {next_state, actions, token, ...counters}. input is {request: start|check|kill}, {clock: refresh-due}, {event: timeout|close[, close_code]}, or {reply: <command word>, code, value_shape[, value]}. context carries what the machine remembers: stored_token, the outstanding command word, the purpose of an outstanding key request, key_age_seconds (context colour only - stored with every token key as key_issued_at and read by NO rule: the 2026-11-03 pass removed the TOKEN_KEY_MAX_AGE gate, auth.md 4.4a, because its only [X] cited a handler with no caller - see the dated note on LC-F.7-1), stale_key_retry_used (one per token-command chain; retry vectors expect it true), and refresh_failures against token_refresh_max_failures - PER SESSION since T-70: a reconnect or a new pass does not reset it, only refreshing.200 does, pinned by am-failed.new-pass. actions are ordered: {send, encryption: plain|enc|fenc, ...slots}, {emit: TokenChanged|TokenKilled}, {emit_if_token_text_changed} (auth.md 4.5 - a re-authentication on the same token text persists nothing; null means no event), {store_token}, {store_valid_until}, {store_unsecure_pass}, {store_token_rights} (T-32 - the reply's integer, v16 p.16-17/p.30), {store_key_issued_at}, {drop_token} (never kill), {discard_token} (the kill path only), {retry_command_once}, {count_refresh_failure}, {count_public_key_failure} (T-34, PUBLIC_KEY_FAILURE_LIMIT), {reset_refresh_failures}, {reset_pass_counters}, {report_weak_password}, {record_error}, {diagnostic}, {connection_state} and {fail: {reason, class: connection|auth|fatal}}. token is kept|dropped|replaced|discarded|unchanged. Fatal in EVERY state: close 4003/4006 (any.close-fatal, T-15 - spelled in am-keyexchange.close-fatal-4003, am-get-key.close-fatal-4006, am-refreshing.close-fatal-4003 and the authenticated pair) and reply 423 (token-check.423/refreshing.423, T-31). value_shape names are the seven-name dialect set of docs/spec/protocol.md 6.5a. Encryption follows auth.md 7.6 owner-decision 2026-11-03: getkey2 and getvisusalt ride fenc, and getkey is plain ONLY on the pre-auth token-auth branch. The six paths the review asks to walk by hand: am-keyexchange.close-fatal-4003 (a pre-auth 4003 is fatal, not IDLE); am-failed.new-pass (FAILED + start -> KEY_EXCHANGE, per-session counter carries); am-token-check.200-check (check 200 -> AUTHENTICATED); am-token-check.401-first -> am-token-key.200-token-auth -> am-token-check.200-auth-envelope (first 401 retried, token survives); am-token-check.401-second (the second 401 drops the token); am-token-check.423 (423 is fatal user-disabled).",
   "cases": [
     {
       "id": "am-idle.start",
@@ -23,6 +23,29 @@
           }
         ],
         "token": "unchanged"
+      }
+    },
+    {
+      "id": "am-idle.kill-requested",
+      "source": "[P auth.md 4.10 row idle.kill-requested, T-70: kill while not connected sends NOTHING - discard locally and emit TokenKilled; the server-side token ages out (4.8 is the only kill owner)",
+      "given": {
+        "state": "IDLE",
+        "input": {
+          "request": "kill"
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "IDLE",
+        "actions": [
+          {
+            "discard_token": true
+          },
+          {
+            "emit": "TokenKilled"
+          }
+        ],
+        "token": "discarded"
       }
     },
     {
@@ -64,7 +87,7 @@
         "actions": [
           {
             "send": "getkey2",
-            "encryption": "plain",
+            "encryption": "fenc",
             "user": "test-user"
           }
         ],
@@ -73,7 +96,7 @@
     },
     {
       "id": "am-keyexchange.401",
-      "source": "[P auth.md 4.10 row keyexchange.401]",
+      "source": "[P auth.md 4.10 row keyexchange.401, T-34: connection class, pass counted against PUBLIC_KEY_FAILURE_LIMIT]",
       "given": {
         "state": "KEY_EXCHANGE",
         "input": {
@@ -88,11 +111,46 @@
           {
             "fail": {
               "reason": "public-key-stale",
-              "class": "auth"
+              "class": "connection"
             }
+          },
+          {
+            "count_public_key_failure": true
           }
         ],
         "token": "kept"
+      }
+    },
+    {
+      "id": "am-keyexchange.401-limit",
+      "source": "[P auth.md 4.10 row keyexchange.401 + 2.6: PUBLIC_KEY_FAILURE_LIMIT (3) consecutive public-key-stale passes -> repair hint instead of silent reconnect (T-34; the repair flow itself is CG-PK-1, v2)",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "reply": "keyexchange",
+          "code": 401
+        },
+        "stored_token": true,
+        "public_key_failures": 2
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "public-key-stale",
+              "class": "connection"
+            }
+          },
+          {
+            "count_public_key_failure": true
+          },
+          {
+            "repair_hint": "public-key"
+          }
+        ],
+        "token": "kept",
+        "public_key_failures": 3
       }
     },
     {
@@ -164,6 +222,30 @@
       }
     },
     {
+      "id": "am-keyexchange.close-fatal-4003",
+      "source": "[P auth.md 4.10 row any.close-fatal, T-15: v16 p.9 says the blocked socket closes RIGHT AFTER it opens - a pre-auth 4003 is fatal, NOT the keyexchange.close row to IDLE (that folding was the review's pre-auth-retry-a-blocked-user defect)",
+      "given": {
+        "state": "KEY_EXCHANGE",
+        "input": {
+          "event": "close",
+          "close_code": 4003
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-blocked",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
       "id": "am-token-key.200-token-auth",
       "source": "[P auth.md 4.10 row token-key.200-token-auth]",
       "given": {
@@ -185,7 +267,8 @@
             "user": "test-user"
           }
         ],
-        "token": "kept"
+        "token": "kept",
+        "key_issued_at_stored": true
       }
     },
     {
@@ -210,7 +293,8 @@
             "user": "test-user"
           }
         ],
-        "token": "kept"
+        "token": "kept",
+        "key_issued_at_stored": true
       }
     },
     {
@@ -235,7 +319,8 @@
             "user": "test-user"
           }
         ],
-        "token": "kept"
+        "token": "kept",
+        "key_issued_at_stored": true
       }
     },
     {
@@ -266,7 +351,8 @@
             "emit": "TokenKilled"
           }
         ],
-        "token": "discarded"
+        "token": "discarded",
+        "key_issued_at_stored": true
       }
     },
     {
@@ -344,27 +430,25 @@
     },
     {
       "id": "am-token-check.200-check",
-      "source": "[P auth.md 4.10 row token-check.200-check]",
+      "source": "[P auth.md 4.10 row token-check.200-check, T-27: check is only ever sent from AUTHENTICATED, so its 200 confirms that state and stores the reply's validUntil/unsecurePass (v16 p.32); no follow-up authwithtoken]",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
           "reply": "checktoken",
           "code": 200,
-          "value_shape": "envelope-object"
+          "value_shape": "upper_code_object"
         },
         "stored_token": true,
         "outstanding": "checktoken"
       },
       "expect": {
-        "next_state": "TOKEN_KEY",
+        "next_state": "AUTHENTICATED",
         "actions": [
           {
             "store_valid_until": true
           },
           {
-            "send": "getkey",
-            "encryption": "plain",
-            "purpose": "token-auth"
+            "store_unsecure_pass": true
           }
         ],
         "token": "kept"
@@ -378,7 +462,7 @@
         "input": {
           "reply": "authwithtoken",
           "code": 200,
-          "value_shape": "envelope-object"
+          "value_shape": "upper_code_object"
         },
         "stored_token": true,
         "outstanding": "authwithtoken"
@@ -407,7 +491,7 @@
         "input": {
           "reply": "authwithtoken",
           "code": 200,
-          "value_shape": "bare-string"
+          "value_shape": "bare_json_string"
         },
         "stored_token": true,
         "outstanding": "authwithtoken"
@@ -426,8 +510,8 @@
       }
     },
     {
-      "id": "am-token-check.401-stale-key",
-      "source": "[P auth.md 4.10 row token-check.401-stale-key]",
+      "id": "am-token-check.401-first",
+      "source": "[P auth.md 4.10 row token-check.401-first, T-28: FIRST 401 retries once with a fresh key; the key's age decides nothing - key_issued_at is stored but read by no rule; the 2026-11-03 re-read found the age-gate [X] cited a handler with no caller (LC-F.7-1 note)",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -437,7 +521,6 @@
         "stored_token": true,
         "outstanding": "authwithtoken",
         "key_age_seconds": 9.0,
-        "token_key_max_age_seconds": 4.5,
         "stale_key_retry_used": false
       },
       "expect": {
@@ -446,18 +529,20 @@
           {
             "send": "getkey",
             "encryption": "plain",
-            "purpose": "token-auth"
+            "purpose": "token-auth",
+            "store_key_issued_at": true
           },
           {
             "retry_command_once": "authwithtoken"
           }
         ],
-        "token": "kept"
+        "token": "kept",
+        "stale_key_retry_used": true
       }
     },
     {
-      "id": "am-token-check.401-fresh-key",
-      "source": "[P auth.md 4.10 row token-check.401-fresh-key]",
+      "id": "am-token-check.401-first-fresh-key",
+      "source": "[P auth.md 4.10 row token-check.401-first: the same retry for a key issued 1 s ago - the removed TOKEN_KEY_MAX_AGE gate would have dropped the token here (T-28)",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -467,31 +552,28 @@
         "stored_token": true,
         "outstanding": "authwithtoken",
         "key_age_seconds": 1.0,
-        "token_key_max_age_seconds": 4.5,
         "stale_key_retry_used": false
       },
       "expect": {
-        "next_state": "GET_KEY",
+        "next_state": "TOKEN_KEY",
         "actions": [
           {
-            "drop_token": true
-          },
-          {
-            "record_error": "LoxoneTokenError",
-            "reason": "token-invalid"
-          },
-          {
-            "send": "getkey2",
+            "send": "getkey",
             "encryption": "plain",
-            "user": "test-user"
+            "purpose": "token-auth",
+            "store_key_issued_at": true
+          },
+          {
+            "retry_command_once": "authwithtoken"
           }
         ],
-        "token": "dropped"
+        "token": "kept",
+        "stale_key_retry_used": true
       }
     },
     {
-      "id": "am-token-check.401-retry-already-used",
-      "source": "[P auth.md 4.10 row token-check.401-retry-already-used]",
+      "id": "am-token-check.401-second",
+      "source": "[P auth.md 4.10 row token-check.401-second (this vector's old id pointed at a row name that never existed in the table - dangling reference closed, T-68): the SECOND 401 drops the token, never kills, one password login (4.7 row 2)",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -500,8 +582,6 @@
         },
         "stored_token": true,
         "outstanding": "authwithtoken",
-        "key_age_seconds": 9.0,
-        "token_key_max_age_seconds": 4.5,
         "stale_key_retry_used": true
       },
       "expect": {
@@ -516,7 +596,7 @@
           },
           {
             "send": "getkey2",
-            "encryption": "plain",
+            "encryption": "fenc",
             "user": "test-user"
           }
         ],
@@ -533,9 +613,7 @@
           "code": 477
         },
         "stored_token": true,
-        "outstanding": "authwithtoken",
-        "key_age_seconds": 1.0,
-        "token_key_max_age_seconds": 4.5
+        "outstanding": "authwithtoken"
       },
       "expect": {
         "next_state": "GET_KEY",
@@ -549,11 +627,36 @@
           },
           {
             "send": "getkey2",
-            "encryption": "plain",
+            "encryption": "fenc",
             "user": "test-user"
           }
         ],
         "token": "dropped"
+      }
+    },
+    {
+      "id": "am-token-check.423",
+      "source": "[P auth.md 4.10 row token-check.423, T-31: LL 423 = requesting user disabled [D v16 p.34] - FATAL user-disabled like close 4006, never the retryable 'any other code' row",
+      "given": {
+        "state": "TOKEN_CHECK",
+        "input": {
+          "reply": "authwithtoken",
+          "code": 423
+        },
+        "stored_token": true,
+        "outstanding": "authwithtoken"
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-disabled",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept"
       }
     },
     {
@@ -662,7 +765,7 @@
         "input": {
           "reply": "getkey2",
           "code": 200,
-          "value_shape": "envelope-object",
+          "value_shape": "lower_code_object",
           "value": {
             "key": "3031...",
             "salt": "4f3a",
@@ -696,13 +799,13 @@
     },
     {
       "id": "am-get-key.200-hash-alg-missing",
-      "source": "[P auth.md 4.10 row get-key.200-hash-alg-missing]",
+      "source": "[P auth.md 4.10 row get-key.200 + §3.1a default — hashAlg missing means SHA1]",
       "given": {
         "state": "GET_KEY",
         "input": {
           "reply": "getkey2",
           "code": 200,
-          "value_shape": "envelope-object",
+          "value_shape": "lower_code_object",
           "value": {
             "key": "3031...",
             "salt": "4f3a"
@@ -740,7 +843,7 @@
         "input": {
           "reply": "getkey2",
           "code": 200,
-          "value_shape": "envelope-object",
+          "value_shape": "lower_code_object",
           "value": {
             "key": "3031...",
             "salt": "4f3a",
@@ -833,14 +936,38 @@
       }
     },
     {
+      "id": "am-get-key.close-fatal-4006",
+      "source": "[P auth.md 4.10 row any.close-fatal, T-15: 4006 during a password login is fatal, not a reconnect",
+      "given": {
+        "state": "GET_KEY",
+        "input": {
+          "event": "close",
+          "close_code": 4006
+        },
+        "stored_token": true
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-disabled",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept"
+      }
+    },
+    {
       "id": "am-acquire.200",
-      "source": "[P auth.md 4.10 row acquire.200]",
+      "source": "[P auth.md 4.10 row acquire.200] tokenRights stored as the reply's integer [D v16 p.16-17, p.30] (T-32)",
       "given": {
         "state": "ACQUIRING",
         "input": {
           "reply": "getjwt",
           "code": 200,
-          "value_shape": "envelope-object"
+          "value_shape": "upper_code_object"
         },
         "stored_token": false
       },
@@ -852,6 +979,9 @@
           },
           {
             "store_valid_until": true
+          },
+          {
+            "store_token_rights": true
           },
           {
             "report_weak_password": true
@@ -1044,7 +1174,7 @@
         "actions": [
           {
             "send": "getkey",
-            "encryption": "plain",
+            "encryption": "fenc",
             "purpose": "refresh"
           }
         ],
@@ -1066,7 +1196,7 @@
         "actions": [
           {
             "send": "getkey",
-            "encryption": "plain",
+            "encryption": "fenc",
             "purpose": "check"
           }
         ],
@@ -1088,7 +1218,7 @@
         "actions": [
           {
             "send": "getkey",
-            "encryption": "plain",
+            "encryption": "fenc",
             "purpose": "kill"
           }
         ],
@@ -1097,7 +1227,7 @@
     },
     {
       "id": "am-authenticated.close-fatal-4003",
-      "source": "[P auth.md 4.10 row authenticated.close-fatal-4003]",
+      "source": "[P auth.md 4.10 row any.close-fatal, T-15: fatal in EVERY state; AUTHENTICATED spelling for code 4003]",
       "given": {
         "state": "AUTHENTICATED",
         "input": {
@@ -1121,7 +1251,7 @@
     },
     {
       "id": "am-authenticated.close-fatal-4006",
-      "source": "[P auth.md 4.10 row authenticated.close-fatal-4006]",
+      "source": "[P auth.md 4.10 row any.close-fatal, T-15: fatal in EVERY state; AUTHENTICATED spelling for code 4006]",
       "given": {
         "state": "AUTHENTICATED",
         "input": {
@@ -1191,13 +1321,13 @@
     },
     {
       "id": "am-refreshing.200",
-      "source": "[P auth.md 4.10 row refreshing.200]",
+      "source": "[P auth.md 4.10 row refreshing.200] tokenRights refreshed when present [D v16 p.16-17, p.30] (T-32); refreshing.200 is the ONLY reset of the per-session refresh_failures (T-70)",
       "given": {
         "state": "REFRESHING",
         "input": {
           "reply": "refreshjwt",
           "code": 200,
-          "value_shape": "envelope-object"
+          "value_shape": "upper_code_object"
         },
         "stored_token": true,
         "refresh_failures": 1
@@ -1210,6 +1340,9 @@
           },
           {
             "store_valid_until": true
+          },
+          {
+            "store_token_rights": true
           },
           {
             "report_weak_password": true
@@ -1226,8 +1359,8 @@
       }
     },
     {
-      "id": "am-refreshing.401-stale-key",
-      "source": "[P auth.md 4.10 row refreshing.401-stale-key]",
+      "id": "am-refreshing.401-first",
+      "source": "[P auth.md 4.10 row refreshing.401-first, T-28: the FIRST 401 on the refresh retries once with a fresh key; key age decides nothing (LC-F.7-1)",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1236,7 +1369,6 @@
         },
         "stored_token": true,
         "key_age_seconds": 20.0,
-        "token_key_max_age_seconds": 4.5,
         "stale_key_retry_used": false,
         "refresh_failures": 0
       },
@@ -1245,20 +1377,22 @@
         "actions": [
           {
             "send": "getkey",
-            "encryption": "plain",
-            "purpose": "refresh"
+            "encryption": "fenc",
+            "purpose": "refresh",
+            "store_key_issued_at": true
           },
           {
             "retry_command_once": "refreshjwt"
           }
         ],
         "token": "kept",
-        "refresh_failures": 0
+        "refresh_failures": 0,
+        "stale_key_retry_used": true
       }
     },
     {
-      "id": "am-refreshing.401-fresh-key",
-      "source": "[P auth.md 4.10 row refreshing.401-fresh-key]",
+      "id": "am-refreshing.401-first-fresh-key",
+      "source": "[P auth.md 4.10 row refreshing.401-first: a key issued 0.4 s ago gets the same one retry - the removed age gate would have dropped the token here (T-28)",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1267,31 +1401,30 @@
         },
         "stored_token": true,
         "key_age_seconds": 0.4,
-        "token_key_max_age_seconds": 4.5,
-        "stale_key_retry_used": false
+        "stale_key_retry_used": false,
+        "refresh_failures": 0
       },
       "expect": {
-        "next_state": "GET_KEY",
+        "next_state": "TOKEN_KEY",
         "actions": [
           {
-            "drop_token": true
+            "send": "getkey",
+            "encryption": "fenc",
+            "purpose": "refresh",
+            "store_key_issued_at": true
           },
           {
-            "record_error": "LoxoneTokenError",
-            "reason": "token-invalid"
-          },
-          {
-            "send": "getkey2",
-            "encryption": "plain",
-            "user": "test-user"
+            "retry_command_once": "refreshjwt"
           }
         ],
-        "token": "dropped"
+        "token": "kept",
+        "refresh_failures": 0,
+        "stale_key_retry_used": true
       }
     },
     {
-      "id": "am-refreshing.401-retry-already-used",
-      "source": "[P auth.md 4.10 row refreshing.401-fresh-key, read with 4.4a and 4.7 row 2] a second 401 after the stale-key retry is already used IS the dead-token signal: the token is dropped, never killed, and the one password login of 4.7 follows. Refresh-side mirror of am-token-check.401-retry-already-used, and the case 4.6 used to state backwards (review F-1)",
+      "id": "am-refreshing.401-second",
+      "source": "[P auth.md 4.10 row refreshing.401-second: the SECOND 401 is the dead-token signal - dropped, never killed, one password login (4.7 row 2 is one rule for check and refresh; 4.6 must not contradict it - review F-1)",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1299,8 +1432,6 @@
           "code": 401
         },
         "stored_token": true,
-        "key_age_seconds": 9.0,
-        "token_key_max_age_seconds": 4.5,
         "stale_key_retry_used": true,
         "refresh_failures": 0
       },
@@ -1316,7 +1447,7 @@
           },
           {
             "send": "getkey2",
-            "encryption": "plain",
+            "encryption": "fenc",
             "user": "test-user"
           }
         ],
@@ -1333,9 +1464,7 @@
           "reply": "refreshjwt",
           "code": 477
         },
-        "stored_token": true,
-        "key_age_seconds": 0.4,
-        "token_key_max_age_seconds": 4.5
+        "stored_token": true
       },
       "expect": {
         "next_state": "GET_KEY",
@@ -1349,11 +1478,37 @@
           },
           {
             "send": "getkey2",
-            "encryption": "plain",
+            "encryption": "fenc",
             "user": "test-user"
           }
         ],
         "token": "dropped"
+      }
+    },
+    {
+      "id": "am-refreshing.423",
+      "source": "[P auth.md 4.10 row refreshing.423, T-31: 423 during a refresh is fatal user-disabled, not refresh_failures += 1",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "reply": "refreshjwt",
+          "code": 423
+        },
+        "stored_token": true,
+        "refresh_failures": 1
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-disabled",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 1
       }
     },
     {
@@ -1430,6 +1585,32 @@
       }
     },
     {
+      "id": "am-refreshing.close-fatal-4003",
+      "source": "[P auth.md 4.10 row any.close-fatal, T-15: a fatal close during a refresh does NOT count one refresh failure and go to IDLE - it is fatal",
+      "given": {
+        "state": "REFRESHING",
+        "input": {
+          "event": "close",
+          "close_code": 4003
+        },
+        "stored_token": true,
+        "refresh_failures": 0
+      },
+      "expect": {
+        "next_state": "FAILED",
+        "actions": [
+          {
+            "fail": {
+              "reason": "user-blocked",
+              "class": "fatal"
+            }
+          }
+        ],
+        "token": "kept",
+        "refresh_failures": 0
+      }
+    },
+    {
       "id": "am-refreshing.failures-exhausted",
       "source": "[P auth.md 4.10 row refreshing.failures-exhausted]",
       "given": {
@@ -1465,7 +1646,7 @@
     },
     {
       "id": "am-failed.new-pass",
-      "source": "[P auth.md 4.10 row failed.new-pass]",
+      "source": "[P auth.md 4.10 row failed.new-pass, T-16: FAILED + start behaves as idle.start - next state KEY_EXCHANGE, not IDLE-with-a-sent-command; the per-session refresh_failures CARRIES OVER (T-70), only per-pass counters reset]",
       "given": {
         "state": "FAILED",
         "input": {
@@ -1476,7 +1657,7 @@
         "refresh_failures": 3
       },
       "expect": {
-        "next_state": "IDLE",
+        "next_state": "KEY_EXCHANGE",
         "actions": [
           {
             "reset_pass_counters": true
@@ -1486,7 +1667,8 @@
             "encryption": "plain"
           }
         ],
-        "token": "kept"
+        "token": "kept",
+        "refresh_failures": 3
       }
     },
     {

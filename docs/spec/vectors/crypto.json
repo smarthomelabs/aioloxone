@@ -28,6 +28,30 @@
       "expect": "cc955b0e038858f9d2716c1f5163a49a4b4e6c99"
     },
     {
+      "id": "login-hash-hmac-sha1-spaced-user",
+      "source": "[D Communicating v16.0 p. 15, 30 + P auth.md 3.5] WP-G.11 T-70: the HMAC message carries the RAW user name (test user with the space) while the wire path carries the percent-encoded form (auth-commands.json getjwt-spaced-user-encoded-path pins the pairing). Recomputed twice on 2026-11-03 - (a) python3 -c \"import hmac,hashlib;print(hmac.new(bytes.fromhex('30313233343536373839616263646566'), b'test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55', hashlib.sha1).hexdigest())\" and (b) printf 'test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55' | openssl mac -digest SHA1 -macopt hexkey:30313233343536373839616263646566 HMAC",
+      "given": { "hmac_hex": { "key_hex": "30313233343536373839616263646566", "message": "test user:ADA6B4E2EF3634208652B3FCF6C63E110277BA55", "hash_alg": "SHA1" } },
+      "expect": "2564ce982c45788aae342d7c5448f6130f6935d4"
+    },
+    {
+      "id": "publickey-loader-single-line-cert-framed-accepted",
+      "source": "[P auth.md 2.3 + R live run 2026-10-18] the observed device shape: PEM CERTIFICATE markers around a SINGLE-LINE base64 body that is really a 1024-bit SPKI. Synthetic key made for this vector with openssl genrsa 1024, private material discarded immediately, never stored; expect is the SHA-256 of the DER the loader must import, computed twice on 2026-11-03: base64 -d | shasum -a 256, and python3 hashlib.sha256(base64.b64decode(body)).hexdigest() - both f14d66730ebb2d2a1dedfa78417f4e33bcb4804f79562c8d9b45d6a5e34dacc8",
+      "given": { "load_miniserver_public_key": "-----BEGIN CERTIFICATE-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCf2olUkRnlLoO6E2509WZstYtAtEFiN0gJN9FzHC0YbYF2QsJ9kbjsLB9ahGkjPIwQsSL5kp+5S3lXFGGeYL46mJP594TXQS8QvFg8GO2wB9dt8miSIPXmVxm7Rq03ECz9drskvVkNdrDnfmuTKJFWdFcSmbRROtR8skGFLFxSBQIDAQAB\n-----END CERTIFICATE-----" },
+      "expect": { "der_sha256": "f14d66730ebb2d2a1dedfa78417f4e33bcb4804f79562c8d9b45d6a5e34dacc8" }
+    },
+    {
+      "id": "publickey-loader-bare-body-accepted",
+      "source": "[P auth.md 2.3] markers are stripped, not required: the same base64 body with no marker lines imports to the same key",
+      "given": { "load_miniserver_public_key": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCf2olUkRnlLoO6E2509WZstYtAtEFiN0gJN9FzHC0YbYF2QsJ9kbjsLB9ahGkjPIwQsSL5kp+5S3lXFGGeYL46mJP594TXQS8QvFg8GO2wB9dt8miSIPXmVxm7Rq03ECz9drskvVkNdrDnfmuTKJFWdFcSmbRROtR8skGFLFxSBQIDAQAB" },
+      "expect": { "der_sha256": "f14d66730ebb2d2a1dedfa78417f4e33bcb4804f79562c8d9b45d6a5e34dacc8" }
+    },
+    {
+      "id": "publickey-loader-non-spki-rejected",
+      "source": "[P auth.md 2.3] base64 of the bytes 00 01 02 03 6e 6f 74 2d 61 2d 6b 65 79, marker-framed, is not SPKI: the loader raises public-key-not-spki instead of guessing a wrapper - chains and PKCS#1 take the same door (auth.md 2.6 option (c) owns chains)",
+      "given": { "load_miniserver_public_key": "-----BEGIN CERTIFICATE-----\nAAECA25vdC1hLWtleQ==\n-----END CERTIFICATE-----" },
+      "expect": { "error": "public-key-not-spki" }
+    },
+    {
       "id": "login-hash-hmac-sha256",
       "source": "[D Communicating v16.0 p. 15, 30] HMAC-SHA256 variant of the login chain",
       "given": {

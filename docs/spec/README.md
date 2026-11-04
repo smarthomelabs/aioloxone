@@ -89,6 +89,7 @@ marked **[no lane row]** — the owner assigns it, a lane never takes it.
 | `tables` | `tables.json` | `protocol.md` §4 uuid wire order and printable form, §5 event tables (value/text/daytimer/weather bodies) | `src/aioloxone/protocol/tables.py` |
 | `ll` | `ll.json` | `protocol.md` §6 LL reply dialects, §7 command words that never arrive | `src/aioloxone/protocol/ll.py` |
 | `timebase` | `timebase.json` | `protocol.md` §9 timebase | `src/aioloxone/protocol/timebase.py` |
+| `messages` | `messages.json` | `protocol.md` §3.6 message → contract event mapping | `src/aioloxone/protocol/messages.py` |
 | `crypto` | `crypto.json` | `auth.md` §2 key exchange, §3 credential hashing, §7 encryption | `src/aioloxone/protocol/crypto.py` |
 | `auth-commands` | `auth-commands.json` | `protocol.md` §6 and `auth.md` §1, §2.4a, §4, §6, §7.4 — command-word builders, client-identity formatting, reply routing | `src/aioloxone/protocol/commands.py` |
 | `auth-machine` | `auth-machine.json` | `auth.md` §4 token lifecycle, §5 salts, §8 close codes, §9 secrecy | `src/aioloxone/protocol/auth.py` |
@@ -106,10 +107,6 @@ marked **[no lane row]** — the owner assigns it, a lane never takes it.
 | `controls-energy-audio-weather-system` | `controls-energy-audio-weather-system.json` | `controls/README.md` + `controls/energy.md`, `controls/audio.md`, `controls/weather.md`, `controls/system.md` | `src/aioloxone/controls/energy.py`, `src/aioloxone/controls/media.py`, `src/aioloxone/controls/weather.py`, `src/aioloxone/controls/system.py`, `src/aioloxone/controls/_shared.py` |
 | `controls-irrigation` | `controls-irrigation.json` | `controls/README.md` + `controls/irrigation.md` | `src/aioloxone/controls/irrigation.py` *(new)* **[no lane row]** — proposed: `controls-shading` gains it; the registration line in `controls/__init__.py` stays with `controls-lighting` |
 
-**Planned, deliberately not in the table:** `messages.json`, the `protocol/`
-message vector WP-G.11 adds. When the file lands, its group row is added to
-§2.1 in the same commit, or the check in §2.3 fails — which is the point.
-
 ### 2.2 Section map — every spec section, its module, its pins
 
 | Spec | Section | Implemented by | Pinned by |
@@ -117,7 +114,7 @@ message vector WP-G.11 adds. When the file lands, its group row is added to
 | `protocol.md` | §1–§3 channels, header, framing state machine | `src/aioloxone/protocol/framing.py` | group `framing` |
 | `protocol.md` | §4–§5 uuids on the wire, event tables | `src/aioloxone/protocol/tables.py` | group `tables` |
 | `protocol.md` | §6–§7 LL reply dialects, never-arriving command words | `src/aioloxone/protocol/ll.py` | group `ll` |
-| `protocol.md` | §8 keepalive (liveness messages, cadence words) | `src/aioloxone/protocol/const.py` (cadence constants), `src/aioloxone/protocol/messages.py` (frame → message mapping) | *(no vector — the fake's conformance cases, `testing.md` §9)* |
+| `protocol.md` | §8 keepalive (liveness messages, cadence words) | `src/aioloxone/protocol/const.py` (cadence constants), `src/aioloxone/protocol/messages.py` (frame → message mapping) | group `messages` (the frame → message mapping); cadence words stay the fake's conformance cases (`testing.md` §9) |
 | `protocol.md` | §9 timebase | `src/aioloxone/protocol/timebase.py` | group `timebase` |
 | `protocol.md` | §10 single sources and error discipline (one error type on the wire path, `reason` strings) | `src/aioloxone/errors.py` (the classes), `src/aioloxone/protocol/**` (the raising discipline) | *(no vector of its own — the failure cases inside `framing`, `ll`, `tables`, `timebase` are its pins)* |
 | `protocol.md` §6 + `auth.md` §1/§2.4a/§4/§6/§7.4 | command-word builders, client-identity formatting, reply routing | `src/aioloxone/protocol/commands.py` | group `auth-commands`; `messages.json` when WP-G.11 adds it |
@@ -168,7 +165,7 @@ print("named twice:", sorted({f for f in files if files.count(f) > 1}))
 PY
 ```
 
-It must print `files named in 2.1: 20`, `vectors on disk: 20`, `unmapped: []`,
+It must print `files named in 2.1: 21`, `vectors on disk: 21`, `unmapped: []`,
 `named but absent: []`, `named twice: []`. Adding a vector file without adding
 it to exactly one §2.1 row is a queue defect, and this is how a reviewer
 proves it.
