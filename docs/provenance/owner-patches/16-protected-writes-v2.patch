@@ -783,10 +783,10 @@ index ba39afc..0163e28 100755
 +
  [ "${ALLOW_PROTECTED_EDIT:-}" = "1" ] && exit 0
 diff --git a/scripts/guard/protected-paths.txt b/scripts/guard/protected-paths.txt
-index ccf1d20..25cd074 100644
+index ccf1d20..a75fe10 100644
 --- a/scripts/guard/protected-paths.txt
 +++ b/scripts/guard/protected-paths.txt
-@@ -36 +36,26 @@ scripts/guard/
+@@ -36 +36,29 @@ scripts/guard/
  uv.lock
 +
 +# --- WP-G.3, findings G-12 and G-17: the gate's own inputs -----------------------
@@ -796,11 +796,14 @@ index ccf1d20..25cd074 100644
 +# dependency pins and the two files that say what a lane may not read. Editing one of
 +# those is editing the gate, so they join the list.
 +#
-+# R.3 WINDOW, REVERT IN R.4: drop the nine lines below once the lanes are merged and
-+# the gate has CODEOWNERS of its own (the revert list is in docs/rework/reports/WP-G.3.md
-+# and docs/provenance/owner-patches/README.md). The release skill and the two lane
-+# markers are the exception: those stay owner-only because an agent writes its own
-+# clean-room rules by editing them.
++# R.3 WINDOW, REVERT IN R.4: six of these ten lines go again once the lanes are merged
++# and the gate has CODEOWNERS of its own — `scripts/provenance/`,
++# `docs/provenance/interface/`, `docs/provenance/owner-patches/`,
++# `tests/provenance/test_r3_lanes.py`, `pyproject.toml`, `conftest.py`. The four that
++# stay: an agent writes its own clean-room rules by editing `.r3-forbidden` and
++# `.r3-removal`, the release skill is owner-only already, and a lane that moves
++# `docs/provenance/prerewrite-rev` moves the anchor every diff is measured from. The
++# revert list is repeated in docs/rework/reports/WP-G.3.md and in the patches README.
 +scripts/provenance/
 +docs/provenance/interface/
 +docs/provenance/owner-patches/
