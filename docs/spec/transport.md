@@ -553,18 +553,47 @@ Normative consequences:
 ## 4. The receive pump and reply routing
 
 4.1 The pump hands the framing decoder **every** websocket message in
-arrival order, verbatim; decoded events become contract events, decoder
+arrival order, verbatim; decoded events become contract events **through
+the one mapping of protocol §3.6** (`messages.to_contract_events` — the
+transport adds no row and invents no event), decoder
 diagnostics are logged (redacted), decoder errors end the pass with the
 protocol error and a reconnect decision per §7 [P — protocol §1.4,
-owner decision N5]. A single-byte binary frame is surfaced as a text
+§3.6, owner decision N5]. Where a contract event needs a wall-clock
+value — `StateValue.ts` — the transport injects its own receive instant
+(protocol §3.6's field note; the protocol layer never reads a clock)
+[P]. A single-byte binary frame is surfaced as a text
 reply per the decoder rule (protocol §3.4), not a transport invention
 [D→protocol].
 
 4.2 Text LL replies route by the command word inside the reply's
-`control` field (auth §7.4 — the prefix-agnostic rule; protocol §6.8 —
-both echo spellings occur). A reply whose word matches an outstanding
-command resolves it; two outstanding commands of one word resolve in
-send order (FIFO) [P]. A reply that addresses nothing outstanding is
+`control` field (auth §7.4 — the prefix-agnostic extraction; protocol
+§6.8). Spellings, stated once and mirrored from protocol §6.8: the
+documented and observed echo is the **`dev/`** spelling (the echo drops
+the leading `j`; a recount of the recorded captures finds `dev/` echoes
+only, and this repository's one `jdev/` echo sits in a synthetic corpus
+entry — a hand-authored spelling, not an observation), routing never
+depends on which spelling arrives, and **outbound the library sends
+`jdev/` only** [D + P — protocol §6.8]. A reply whose word matches an outstanding
+command resolves it; two outstanding commands of one correlation key
+resolve in send order (FIFO, auth §7.4a) [P].
+
+**Envelope-less replies, mirrored from protocol §6.7 (the queue half —
+protocol §6.7 says it belongs to this section) [P, built on X]:**
+a bare-JSON, bare-JSON-string or HTML reply carries no control word, so
+word routing can never deliver it (protocol §6.7's decidability note).
+Rule: an envelope-less reply resolves the **oldest outstanding
+command**, and the commands able to produce one — the auth commands of
+protocol §6.7, `authwithtoken` the known member — are serialised
+end-to-end (request out, reply in, next): the auth machine never has
+two in flight (auth §7.4a/§4.10), and the transport keeps their sends
+one at a time, so "oldest outstanding" is always well defined and no
+correlation key is invented [X — Loxone's own client keeps exactly one
+request in flight and hands every arriving text body to it,
+`modules/WebSocket.js` `send`; read, cited, never transcribed]. An
+HTML error body resolves its outstanding command through protocol §6.5's
+recogniser **immediately**, rather than waiting for the command's
+timeout [P].
+A reply that addresses nothing outstanding is
 delivered as an unsolicited-reply diagnostic and logged once, never
 dropped silently, and never ends the session [P — a `Code 200` proves
 nothing, and neither does an unsolicited one [O]].
@@ -587,9 +616,16 @@ dispatch point — documented consequence of CG-1, not a defect [P].
 ## 5. The command path
 
 5.1 `command(Command(uuid, action, verify))` encodes through the auth
-builders (io/ios route per auth §7.6, secured controls riding the auth
-§6 `ios` route with the builder output byte-identical to the plain one)
-and sends it. **Escaping ownership**, mirrored verbatim from the rule's
+builders and sends the **`io` route only**. `command()` is never a
+secured write: on a control whose model flag `isSecured` is set it
+raises `LoxoneUnsupportedError` with `reason="secured-control"` **before
+anything is written to the socket** — it does not ride the `ios` route
+(a `Command` carries no visualisation-password slot), never sends the
+action unsecured, and never falls back [P — **contract pending gate
+item CG-G10-4 — see `docs/spec/contract-pending.md`** (additive; interim
+rule binds); the refusal word is CG-G10-8's table]. The `ios` route
+exists solely for §5.3's `secured_command`. **Escaping ownership**,
+mirrored verbatim from the rule's
 owner (controls `README.md` §Command construction): *The transport
 inserts the controls builder's action segment verbatim and never
 re-escapes it; credential path segments follow auth §3.5.* The builder
@@ -610,12 +646,15 @@ and None when no verification was requested (contract §"State is
 unknown until confirmed" [O — the `Code 200` + `"0"` algebra]) [P]. A
 mismatch is debug-logged and returned as False; it never raises [P].
 
-5.3 Secured (visualisation-password) commands run through the
-secured-command queue whose rules are auth §6.4 — one `getvisusalt`
+5.3 Secured (visualisation-password) commands run **only** through
+`secured_command(cmd, code)` (§5.7) and its queue, whose rules are auth
+§6.4 — one `getvisusalt`
 round-trip per command, exactly one reply releases exactly one entry,
 an entry whose age has reached or exceeded `SECURED_COMMAND_TIMEOUT`
-(30 s, tunable constant) is dropped with the expired error, a failed salt reply fails only its
-own entry [P + D v16 p. 14]. The transport owns the queue's *existence*
+(30 s, tunable constant) is dropped with the expired error — raised as
+`LoxoneTimeoutError` naming the one entry — a failed salt reply fails only its
+own entry [P + D v16 p. 14 — **CG-G10-4 interim rule** (`contract
+pending`, see `docs/spec/contract-pending.md`)]. The transport owns the queue's *existence*
 (a FIFO with per-entry expiry on release), the auth spec owns the
 *rules*; the named historical defect — one reply draining several
 entries — must fail a conformance test [P — auth §6.4].
@@ -634,31 +673,36 @@ never saw].
 5.6 The encrypted-command **plaintext** is owned by `auth.md` §7.2 —
 this section states no rule of its own, and the single
 encrypted-command builder there is the one place the terminator exists
-(the `nul_terminated` switch; its default and the open check
-**LC-R.2d-1** are in `auth.md` §7.2) [P].
+(the `nul_terminated` switch, default `False` per the owner decision of
+2026-11-03 recorded there; its open check is **LC-R.2d-1**, also in
+`auth.md` §7.2) [P].
 
-5.7 **Reader-side operations the session owns.** Four reads and two
+5.7 **Reader-side operations the session owns.** The writes, reads and
 values a consumer cannot build for itself without re-inventing address
 handling, TLS hostnames and authentication; they are named here so the
 contract's operation list can carry them [P — integration review E-87,
-E-92; **contract pending gate items CG-F12-2, CG-F12-3, CG-F12-4,
-CG-F12-5, CG-F12-6**]. Naming an operation here states its behaviour; it
+E-92; each row cites its own gate item in
+`docs/spec/contract-pending.md`: CG-G10-4, CG-G10-13, CG-G10-11
+(carried), CG-G10-9]. Naming an operation here states its behaviour; it
 does not move a rule that belongs to another section or file.
 
 | Member | Shape | Behaviour, and who owns it |
 |---|---|---|
-| `secured_command` | `async secured_command(cmd: Command, code: str) -> CommandResult` | §5.3's queue is its only path and `auth.md` §6 its only rules; the error mapping is the contract's: a wrong visualisation code → `LoxoneSecuredCodeError`, another non-success `Code` → `LoxoneCommandRejected` carrying the code, no release inside `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError`, a `jLocked` control → `LoxoneLockedError` before anything is sent, no open pass → `LoxoneConnectionError`. `code` never enters a log line, a `repr`, a `CommandResult` or a diagnostic [P — contract §"Errors"; `AGENTS.md` rule 2] |
-| `fetch_file` | `async fetch_file(path: str) -> tuple[bytes, str]` — the body and the reply's `Content-Type` | a GET of one **finite** device file (a `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still) against the session's adopted base (§2.5) on the injected session (§1.2), authenticated with the HTTP token form §3.4 names. One bounded read: `MAX_FETCH_BYTES`, a named constant sized for a still image, refused **before** the parser sees it on the same discipline as §6.5's frame bound, as a protocol error with reason `oversize-body` [P]. **Never logged**: the auth form puts a credential in the query string, so the URL is unloggable as a whole — the log line carries the route word and the byte count, redacted (§9.2) [P]. Whether every generation serves these **non-`/jdev` file routes** with that auth form is unobserved — **LC-F.12-5** [I]; until it runs, the auth construction is one named helper (`file_fetch_url`) and the flip is local |
+| `secured_command` | `async secured_command(cmd: Command, code: str) -> CommandResult` | the **only** secured write (CG-G10-4): §5.3's queue is its only path and `auth.md` §6 its only rules; the error mapping is the contract's: a wrong visualisation code → `LoxoneSecuredCodeError`, another non-success `Code` → `LoxoneCommandRejected` carrying the code, no release inside `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError` (reason `secured-queue-expiry`, §5.3), a `jLocked` control → `LoxoneLockedError` before anything is sent, no open pass → `LoxoneConnectionError`. `code` never enters a log line, a `repr`, a `CommandResult` or a diagnostic [P — CG-G10-4 interim rule; contract §"Errors"; `AGENTS.md` rule 2] |
+| `fetch_file` | `async fetch_file(path: str) -> tuple[bytes, str]` — the body and the reply's `Content-Type` | a GET of one **finite** device file (a `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still) against the session's adopted base (§2.5) on the injected session (§1.2). **Auth form, specified** [P, on D] (T-37): two GETs on the injected session — first the plain `jdev/sys/getkey` (the one-time key of auth §4.4a, HTTP carrier, spent by the one request that follows it; the same request the pre-auth token branch sends, auth §7.6's plain row), then `{path}?autht={tokenHash}&user={user}` with `tokenHash = HMAC-{hashAlg}(key, token)` per auth §3.2 and the **persisted `TokenData.hashAlg`** (auth §4.4a's rule for a key that arrives without an algorithm). **Plain, never `enc`:** the file family is not encryptable — v16 p. 26 excludes files (a camera image is a file) and `auth.md` §7.6 names the exclusion [D v16 p. 26 + P]. A **fresh key per fetch**, never reusing the auth-path keys. One bounded read: `MAX_FETCH_BYTES` = **8 MiB** (tuning module §6.4) — sized well above any still image this protocol family documents, refused **before** the parser sees it on the same discipline as §6.5's frame bound, as a protocol error with reason `oversize-body` [P]. **Never logged**: the auth form puts a credential in the query string, so the URL is unloggable as a whole — the log line carries the route word and the byte count, redacted (§9.2) [P]. Whether every generation serves these **non-`/jdev` file routes** with that auth form is unobserved — **LC-F.12-5** [D + I]; until it runs, the auth construction is one named helper (`file_fetch_url`) and the flip is local |
 | `sys_info` | `async sys_info() -> str` — the raw `/jdev/sys/info` text | the undocumented diagnostics endpoint [O R4 §2.12]; the session hands out the **text** and never a parsed object, because the parse, the BOM rule and the size cap belong to `controls/system.md` (`parse_sys_info`, `MAX_SYS_INFO_BYTES`) [P]. Nothing in the library polls it: a consumer that polls owns that timer (`AGENTS.md`'s push rule) |
-| `https_status` | `session.https_status: int \| None` | the §2.7 probe field as the session's own view, refreshed per pass: `1` TLS available, `2` certificate expired, `None` = the probe carried nothing (§2.3's no-information branch). The certificate-expired repair reads it; the TLS *decision* stays §2.3's [D v16 p. 8 step 1b + P] |
-| `token_rights` | `TokenData.token_rights` (optional, additive) and `session.token_rights` | the raw `tokenRights` value of `auth.md` §4.1's reply, carried **undecoded**: no document names the bits, so no rule in this library keys on them and none is invented [D presence + D absence of meaning]. A consumer surfaces the value (its own "user lacks a right" repair); the structure's separate `userRights` field is `structure.md` SR-3.1's, contradiction and check (LC-R.2b-7) included. A token store written before the field exists round-trips with it absent, never with a guessed value [P] |
+| `https_status` | `session.https_status: int \| None` | the §2.7 probe field as the session's own view, refreshed per pass: `1` TLS available, `2` certificate expired, `None` = the probe carried nothing (§2.3's no-choice branch). The certificate-expired repair reads it; the TLS *decision* stays §2.3's [D v16 p. 8 step 1b + P] |
+| `token_rights` | `TokenData.token_rights: int \| None` (optional, additive) and `session.token_rights: int \| None` | the raw `tokenRights` value of `auth.md` §4.1's reply — a documented **bitmap number** [D v16 p. 16–17 "List of permission bit-flags", p. 30 "{tokenRights} holds a bitmap"], stored as the integer the reply gives (`auth.md` §4.5/§9.2) and carried **undecoded**: the documents name bits that gate access, but none that this library would branch on, so no rule keys on them and none is invented [P — `contract pending` gate item **CG-G10-9**, interim rule binds]. A consumer surfaces the value (its own "user lacks a right" repair); the structure's separate `userRights` field is `structure.md` SR-3.1's, contradiction and check (LC-R.2b-7) included. A token store written before the field exists round-trips with it absent, never with a guessed value [P] |
+| `target` | `session.target` — frozen record `(host, port, serial, cloud_domain)` | the resolved target the session dialled, refreshed per pass from §2.5–§2.7's adoption/resolution: what a consumer needs to build a URL to the **same** device (an intercom stream, a still image) — including the adopted cloud domain, whose only other reader is §2.4's builder. Carries no credential and no token; host and serial are personal data, so the record is safe to hold and to feed the hostname builder, never to log or serialise unredacted (§9.2). Building a device URL from anything else — a literal domain, the constructor's host string — is a defect [P — `contract pending` gate item **CG-G10-13**, interim rule binds; `controls/intercom.md` is the first consumer] |
 | minimum firmware | `aioloxone.structure.MINIMUM_SUPPORTED_FIRMWARE`, `meets_minimum_firmware(version)` | the public constant a consumer checks **before** building a client, so "firmware too old" is a config-flow answer and not a failed connect. The floor's value, its evidence and the "report unsupported before the socket opens" rule are `auth.md` §4.9's (with `structure.md` SR-2.3 taking the same number) — cited here, never re-derived [P] |
 
 `fetch_file` and `sys_info` are caller-initiated reads; they make the
 library no more polling than `command()` does [P]. `secured_command` is
 already in the contract's `MiniserverSession` protocol but missing from
-`docs/contract.md`'s operations list — that list is CG-F12-2, and this
-section adds no signature of its own beyond CG-F12-3/4/5.
+`docs/contract.md`'s operations list — that list is CG-G10-4; `target`
+is CG-G10-13; the device reads, `https_status` and the minimum-firmware
+wording are CG-G10-11's carried items, and `token_rights` is CG-G10-9 —
+this section adds no signature of its own beyond those interim rules.
 
 ## 6. Liveness
 
@@ -686,10 +730,15 @@ A stalled but open socket must therefore be noticed within the window
 (a conformance case with the loop clock advanced, never real sleeping)
 [P].
 
-6.4 All liveness constants (keepalive cadence, read timeout, open
-timeout, per-request timeout, command timeout, verification default)
-live in one tuning module that the pump imports; none is written twice
-(WP-R §5.3; protocol §8.3) [P].
+6.4 All tunables (keepalive cadence, read timeout, open timeout,
+command timeout, verification default, the bootstrap budget triple
+`HTTP_REQUEST_TIMEOUT` / `HTTP_CONNECT_TRIES` / `HTTP_RETRY_BASE_DELAY`
+(§3.3), `INITIAL_TABLES_WINDOW` (§3.5), the websocket frame-size bound
+(§6.5), `MAX_FETCH_BYTES` (§5.7), and the back-off base, cap and jitter
+bounds (§7.3)) live in one tuning module that the pump and the session
+import; none is written twice
+(WP-R §5.3; protocol §8.3; T-76 closes the four that had no home in this
+list) [P].
 
 6.5 The websocket accepts message frames up to a bounded maximum size
 (default 5 MiB, one named constant): large enough for the biggest
