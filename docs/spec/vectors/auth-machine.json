@@ -799,7 +799,7 @@
     },
     {
       "id": "am-get-key.200-hash-alg-missing",
-      "source": "[P auth.md 4.10 row get-key.200-hash-alg-missing]",
+      "source": "[P auth.md 4.10 row get-key.200 + §3.1a default — hashAlg missing means SHA1]",
       "given": {
         "state": "GET_KEY",
         "input": {
