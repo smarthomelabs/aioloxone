@@ -1036,7 +1036,18 @@ LC id.
   local (internal) connection, bit 5 on an external connection**, never
   "either of 1/5". The earlier rule refused a write whenever *either* bit
   was set, so an external-only read-only flag wrongly blocked a local
-  command; that is withdrawn. The **caller** (the transport, which knows
+  command; that is withdrawn. The named helper is
+  **`is_writable(control, lock_state, *, external: bool | None = None)`** —
+  the keyword is the side (contract pending gate item CG-G10-12,
+  `docs/spec/contract-pending.md`: the snapshot signature takes no side,
+  so the keyword is that gate's row). `external=False` asks as a local
+  connection (bit 1 gates), `external=True` as an external one (bit 5
+  gates), and **`external=None` — the default — means the caller cannot
+  tell the side apart**: the helper then refuses when *either* read-only
+  bit is set (fail closed on an unknown side; the transport derives the
+  side from the probe reply's `local` attribute and knows it whenever
+  the reply carries one — transport.md §3.4's probe table, cited —
+  G.12's file). The **caller** (the transport, which knows
   local-vs-remote — SR-6.1) passes the side; the structure layer answers the
   pure question `(restrictions, lock, side) → writable`. Whether firmware
   itself enforces the bits *per side* or globally is unobserved — no non-zero
@@ -1048,6 +1059,8 @@ LC id.
   a `Code 200` proves nothing]. "Referenced only" does not by
   itself forbid commands [D: only bits 1/5 say "not allowed to send any
   commands"]; consumers use it for placement only.
+  Vectors: `structure-locks.json` (`SL-23`…`SL-30` name the side,
+  `SL-31`…`SL-34` the side-unknown default `external=None`).
 - **SR-6.5 [D]** Jalousie: the operating-unit flag `isAutomatic` ("if this
   is a Jalousie with Automatic") names the *cover family* — **it is
   explicitly not a lock flag** and must never gate writability; the
@@ -1125,7 +1138,12 @@ data without touching logic (WP-R §5.3).
   and is redacted the same whether it arrives as JSON *text* or as an
   already-parsed array; text that claims to be the learn result but does not
   parse is replaced whole. The replacement happens once, at the index, not
-  in callers.
+  in callers. The marker is the fixed text `[redacted]` — the current
+  module constant `REDACTION` — and it is the marker CG-G10-5's default
+  wording carries: credential values are delivered **only** redacted with
+  it, including on `TextStateEvent` payloads, never raw (contract pending
+  gate item CG-G10-5, `docs/spec/contract-pending.md`; this file states
+  the behaviour, the gate owns the contract sentence).
 - **SR-7.3 [D + policy]** The reader's `history` payload (entry objects
   with user names, code/tag names and types 0-13 [D v17 p. 91-92])
   contains personal data too; this structure layer does not fetch it, but
@@ -1140,9 +1158,11 @@ data without touching logic (WP-R §5.3).
   never reach state subscribers; secured details are never serialised or
   cached beyond the session [contract]. Cross-referenced so the structure
   serialiser (SR-1.8) stays lean. The same guarantee enumerates the NFC
-  credential states as `lastcode`, `lasttag`, `events` and is one name
-  short of SR-7.1's row: `lastid` belongs in it, and **gate item
-  CG-F12-8** is that additive wording. Until it lands, this row is the
+  credential states as `lastcode`, `lasttag`, `events` and is **two names
+  short** of SR-7.1's row: `nfcLearnResult` and `lastid` belong in it, and
+  **gate item CG-G10-5** — the five-name wording that replaces CG-F12-8 —
+  is that additive sentence (contract pending gate item CG-G10-5,
+  `docs/spec/contract-pending.md`). Until it lands, this row is the
   source and the contract sentence is its summary — an implementation
   reading only the contract sentence would ship the leak, which is
   precisely the defect the integration review found [P].
@@ -1157,7 +1177,8 @@ data without touching logic (WP-R §5.3).
 - **SR-7.6 [contract, CG-3 ruled]** The shareable payload is **one
   hook**, and the owner's CG-3 ruling of 2026-11-01 fixes the names, so
   this is no longer "pending": module **`aioloxone.redaction`**, the
-  marked-field set **`PERSONAL_FIELDS`**, the payload function
+  marked-field set **`PERSONAL_FIELDS`** — one set, equal to SR-7.5's
+  list (T-45: exactly one such set exists library-wide) —, the payload function
   **`redacted_payload(obj)`**, and the serialiser keyword
   **`to_jsonable(obj, *, redact=…)`**, whose default is **off** — general
   callers keep today's output until they ask for the redacted view. This
@@ -1174,7 +1195,9 @@ data without touching logic (WP-R §5.3).
   CG-3]. *Contract text:* `docs/contract.md` §Serialisation still names
   only `to_jsonable(obj)`; the keyword, the module, `PERSONAL_FIELDS`,
   `redacted_payload` and the two always-redact consumers are additive
-  wording — **gate item CG-F12-9**. This file states the behaviour; the
+  wording — **gate item CG-G10-6**, which carries CG-F12-9's wording plus
+  the one-set rule (contract pending gate item CG-G10-6,
+  `docs/spec/contract-pending.md`). This file states the behaviour; the
   gate owns the sentence.
 
 ## 8. Structure diff
@@ -1245,6 +1268,21 @@ earlier model omitted; its parsed value is kept internally, but exposing it
 on the public `Control` is the *proposed* contract-gate item of SR-4.1 and
 stays **deferred until the owner rules** — R.3 does not ship the public
 field on this spec's authority alone.
+
+**Additive names this spec pins** (WP-G.13 T-41/T-42/T-44): each is a
+*new* public name, so the interface check — which reports removals and
+changes only — passes without a gate item, and no existing name is
+renamed or removed.
+
+| Name | Module | Rule | Kind |
+|---|---|---|---|
+| `unix_timestamp(value)` | `structure/firmware` | SR-2.5 — the Unix-seconds conversion; the existing `loxone_timestamp` keeps its 2009-base job | new function |
+| `render_value(value, lox_format, *, unit="")` | `structure/units` | SR-5.7 — display-side rendering of the first value slot | new function |
+| `command_target(uuid)` | `structure/index` | SR-4.4 — the closed-set classification as a query: `command`, `state`, `credential`, `unknown` | new method |
+
+`is_writable` gains SR-6.4's side keyword and is therefore NOT a free
+addition: it changes a snapshot signature, which is contract pending gate
+item CG-G10-12 (`docs/spec/contract-pending.md`).
 
 ## Improvements (WP-R §5 for this layer)
 
