@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Parse contract, section models and control typing per docs/spec/structure.md sections 1, 3 and 4 (tolerant parse, spelling tolerance SR-1.9, generation and temperature-unit codes SR-3.1/3.2, control defaults SR-4.1, sub-control identity SR-4.5). SP-23 pins the parsed model view (SR-4.1 \"kept internally\"): the public Control.rating field is the deferred contract-gate proposal and is not asserted by these vectors (WP-F.9 review round 1). All documents are synthetic: invented 35-character Loxone-shaped ids [O capture shape], invented names, no real project data. Given forms: {\"document\": <parsed JSON object>} or {\"text\": \"<raw JSON text>\"} (raw text also carries the BOM and duplicate-key cases SP-30/SP-32 per SR-1.11/SR-1.12). Sub-control identity (WP-G.13 T-18): a key containing / is verbatim, a bare key completes against the PARENT'S uuidAction (file key when missing) - SP-31 (verbatim keys under two parents), SP-33 (bare-key completion), SP-34 (same identity under two parents, first parent in FILE ORDER wins all_controls), SP-35 (flat-vs-nested dedup, nested first). Projection table (expect key -> interface): last_modified -> Structure.last_modified; ms_info -> Structure.ms_info and its MsInfo fields (generation -> MiniserverType value text, incl. \"Unknown type\" per the CG-G10-12 default, WP-G.13; temp_unit -> TemperatureUnit member celsius/fahrenheit; square_measure -> MsInfo.square_measure; serial_nr -> MsInfo.serial_nr; current_user -> MsInfo.current_user, null when absent, with CurrentUser fields uuid/name/is_admin/change_password and user_rights per the CG-G10-12 interim (a delivered integer is preserved whole, a list is filtered to its strings)); controls -> Structure.controls per file key with Control fields name/type/room (resolved Room {uuid, name} or null)/rating (parsed internal view)/command_address -> Control.uuid_action (file-key default applied)/visualised -> Control.visualised/is_secured/lockable -> Control.lockable/sub_controls -> Control.sub_controls projected as [{uuid, parent}] in file order; all_control_keys -> sorted keys of Structure.all_controls (parents plus sub-controls); all_controls -> selected all_controls entries projected as {field: value} (SP-34/SP-35 pin WHICH entry wins an identity); operating_modes -> Structure.operating_modes; error -> an unsupported-document parse failure (SR-1.4). Expect objects are PARTIAL projections: listed keys must match, unlisted keys are not asserted. Generation labels are the documented names [D Structure File v17 p.10].",
+  "note": "Parse contract, section models and control typing per docs/spec/structure.md sections 1, 3 and 4 (tolerant parse, spelling tolerance SR-1.9, generation and temperature-unit codes SR-3.1/3.2, control defaults SR-4.1, sub-control identity SR-4.5). SP-23 pins the parsed model view (SR-4.1 \"kept internally\"): the public Control.rating field is the deferred contract-gate proposal and is not asserted by these vectors (WP-F.9 review round 1). All documents are synthetic: invented 35-character Loxone-shaped ids [O capture shape], invented names, no real project data. Given forms: {\"document\": <parsed JSON object>}, {\"text\": \"<raw JSON text>\"} or {\"bytes\": \"<base-16 of the raw document bytes>\"} (raw text carries the BOM and duplicate-key cases SP-30/SP-32 per SR-1.11/SR-1.12; bytes carry the latin-1 fallback SP-40 per SR-1.10; WP-G.13). Sub-control identity (WP-G.13 T-18): a key containing / is verbatim, a bare key completes against the PARENT'S uuidAction (file key when missing) - SP-31 (verbatim keys under two parents), SP-33 (bare-key completion), SP-34 (same identity under two parents, first parent in FILE ORDER wins all_controls), SP-35 (flat-vs-nested dedup, nested first). Projection table (expect key -> interface): last_modified -> Structure.last_modified; ms_info -> Structure.ms_info and its MsInfo fields (generation -> MiniserverType value text, incl. \"Unknown type\" per the CG-G10-12 default, WP-G.13; temp_unit -> TemperatureUnit member celsius/fahrenheit; square_measure -> MsInfo.square_measure; serial_nr -> MsInfo.serial_nr; current_user -> MsInfo.current_user, null when absent, with CurrentUser fields uuid/name/is_admin/change_password and user_rights per the CG-G10-12 interim (a delivered integer is preserved whole, a list is filtered to its strings)); controls -> Structure.controls per file key with Control fields name/type/room (resolved Room {uuid, name} or null)/rating (parsed internal view)/command_address -> Control.uuid_action (file-key default applied)/visualised -> Control.visualised/is_secured/lockable -> Control.lockable/sub_controls -> Control.sub_controls projected as [{uuid, parent}] in file order; all_control_keys -> sorted keys of Structure.all_controls (parents plus sub-controls); all_controls -> selected all_controls entries projected as {field: value} (SP-34/SP-35 pin WHICH entry wins an identity); operating_modes -> Structure.operating_modes; error -> an unsupported-document parse failure (SR-1.4). Expect objects are PARTIAL projections: listed keys must match, unlisted keys are not asserted. Generation labels are the documented names [D Structure File v17 p.10].",
   "cases": [
     {
       "id": "SP-01-lowercase-marker",
@@ -285,6 +285,36 @@
         ],
         "all_controls": {"11111111-5555-6666-7777888888888888/AI1": {"name": "Nested"}}
       }
+    },
+    {
+      "id": "SP-36-operating-modes-canonical-keys",
+      "source": "structure.md SR-3.5 (WP-G.13 T-79: a key must be canonical decimal - 01, -0 and +3 are not integer keys, 0 and -3 are; one id can never arrive under two spellings)",
+      "given": {"document": {"operatingModes": {"0": "Zero", "-3": "Minus three", "01": "Leading zero", "-0": "Minus zero", "+3": "Explicit plus", "6": 7}}},
+      "expect": {"operating_modes": {"0": "Zero", "-3": "Minus three"}}
+    },
+    {
+      "id": "SP-37-wrong-typed-fields-default",
+      "source": "structure.md SR-1.4 (WP-G.13 T-79: a wrong-typed field falls back to its default, never fatal: tempUnit true is not an integer code so Celsius (SR-3.1), serialNr 5 is not text so its default null (SR-3.1), a numeric control name falls back to empty text, a boolean type is empty type which is the do-not-visualise marker (SR-3.9))",
+      "given": {"document": {"msInfo": {"tempUnit": true, "serialNr": 5}, "controls": {"11111111-2222-3333-4444555555555555": {"name": 5, "type": true}}}},
+      "expect": {"ms_info": {"temp_unit": "celsius", "serial_nr": null}, "controls": {"11111111-2222-3333-4444555555555555": {"name": "", "type": "", "visualised": false}}}
+    },
+    {
+      "id": "SP-38-null-marker-is-empty-string",
+      "source": "structure.md SR-1.4 + SR-8.4 (WP-G.13 T-79: null is the wrong JSON type for the marker, its default is the empty string - the diff sees '' and compares it like any other text; a string-typed field carries the wrong type, not 'absent', and lands on the same default)",
+      "given": {"document": {"lastModified": null, "controls": {}}},
+      "expect": {"last_modified": ""}
+    },
+    {
+      "id": "SP-39-nonstring-uuidaction-defaults-to-file-key",
+      "source": "structure.md SR-4.1 + SR-1.4 (WP-G.13 T-79: uuidAction is a string field; a non-string is the wrong type, so the default applies and the effective command address is the file key - index (a) still sees no literal injection, contrast SI-21)",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Switch", "type": "Switch", "uuidAction": 7}}}},
+      "expect": {"controls": {"11111111-2222-3333-4444555555555555": {"command_address": "11111111-2222-3333-4444555555555555"}}}
+    },
+    {
+      "id": "SP-40-latin1-byte-input",
+      "source": "structure.md SR-1.10 (WP-G.13 T-79: a byte input that is not valid UTF-8 decodes as latin-1 so parsing never fails on a code page; the bytes here are the same document UTF-8 except the name carries one 0xE9 byte where latin-1 writes e-acute, which is invalid UTF-8 - hex derived with python3 encode(latin-1).hex(), command in docs/rework/reports/WP-G.13.md)",
+      "given": {"bytes": "7b226c6173744d6f646966696564223a22323032362d30322d30335430343a30353a3036222c22636f6e74726f6c73223a7b2231313131313131312d323232322d333333332d34343434353535353535353535353535223a7b226e616d65223a22436166e9204c616d70222c2274797065223a22537769746368227d7d7d"},
+      "expect": {"last_modified": "2026-02-03T04:05:06", "controls": {"11111111-2222-3333-4444555555555555": {"name": "Café Lamp", "type": "Switch"}}}
     }
   ]
 }
