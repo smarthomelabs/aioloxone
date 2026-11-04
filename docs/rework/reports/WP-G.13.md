@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/G.13-structure-identity-and-floor` (15 commits, rebased onto `main` `dce0cd0` after the WP-G.10 merge; the base had zero overlap with this package's files) |
+| Branch | `wp/G.13-structure-identity-and-floor` (20 commits on `main` `dce0cd0`: 17 first round, rebased onto `dce0cd0` after the WP-G.10 merge; 3 review-round-1 deltas for `REVIEW-G.13.md` findings 1–7) |
 | Edited | `docs/spec/structure.md`; vectors `structure-{parse,firmware,index,locks,units,diff}.json`, `cfmt-render.json`; dated notes under `LIVE-CHECKS.md` LC-A.8-1 and LC-R.2b-1; this report |
 | Not touched | `protocol.md`, `auth.md` (cited as G.11 shipped them at `ffde9cf`), `controls/*`, `docs/contract.md`, `docs/provenance/**`, `src/**` |
 
@@ -30,6 +30,27 @@
    double-duty `unit` in `cfmt-render.json`'s note is retired. The
    snapshot already spells the same split at `clean_unit(lox_format,
    temperature_unit=…)`.
+5. **Side-unknown fail-closed (SR-6.4):** `external=None` refuses when
+   *either* read-only bit is set (the package prompt's mandated
+   ruling). This is a **divergence from the merged CG-G10-12 row
+   wording**, which calls `None` "ask as an internal connection (today's
+   behaviour)" — a wording that contradicts its own parenthetical (the
+   merged `Restrictions.read_only` is either-bit fail-closed) and
+   vectors `SL-33`; named in SR-6.4, handed off below for the gate
+   owner's correction. (Added as the fifth pre-decision in review
+   round 1 — the review rightly noted a prescriptive ruling must not
+   ship unlisted.)
+
+**Convention deviation for owner acceptance (review suggestion 3):**
+this package amended the **LC-R.2b-1 heading** ("the 7.0 floor claim
+(superseded — see the 2026-11-04 note)") where the package permission
+literally covered "dated notes under" the entry, and other lanes this
+round left bodies *and* titles untouched. The reviewer accepted it
+(dated, attributed, id and body preserved, T-22 itself says "amend",
+every cross-reference uses the id not the title, `git merge-tree` clean
+against both live-check lanes). Owner choice: **accept as-is, or trim
+the heading back** — the dated note below carries the supersession on
+its own. Not edited further pending that ruling.
 
 ## Finding dispositions
 
@@ -48,7 +69,19 @@
 | **T-63** | **Fixed.** The F#27/LC-A.11-2 pointers are gone from SR-4.3 (no entry `F#27` exists; LC-A.11-2 is an AcControl question); LC-A.8-1 is the cited case and the capture stands as the observation. SR-4.3's own pointer fixed; sibling mirrors left to G.11/G.14 as reported, nothing mirrored here. |
 | **T-77** | **Fixed.** SR-1.8/SR-7.6 read *CG-3 as ruled* (owner ruling 2026-11-01, names fixed, default off, two always-on consumers). SR-1.10's wrong F#8 pointer corrected (spelling survey → LC-R.2b-2; the latin-1 half cites its capture-based rule). The "[O F#21 confirmed half]" residue in `SI-12` is retagged **[T]** (this repository's own test assertion, not hardware) with the rule kept and never relaxed until hardware confirms. Page cites `p. 9`→`p. 10` fixed where the msInfo/cCurrentUser tables live. |
 | **T-78** | **Fixed.** `SI-29` pins the `nfcLearnResult` **JSON-text** form redacted element-wise (against `SI-22`'s parsed array; `SI-23` unparsable→whole). `SI-30` pins `lastid` redacted whole with a non-credential name beside it passing through. Sentinel matching is specified in SR-7.2: the documented error sentinels (`00 00 00 00 00 00 00 00 E8`/`EE`/`EF`/all-zeros) stay visible [D v17 p. 91] so a failed-learn diagnostic keeps meaning; anything else that is not a parseable array of objects is replaced whole. |
-| **T-79** | **Fixed — every listed crisp rule is vectored.** wrong-typed fields + `tempUnit:true` → `SP-37`; `""` vs `None` (null marker) → `SP-38`; latin-1 fallback → `SP-40` (new `{"bytes": "<base-16>"}` given form); `"01"` operating-mode keys → `SP-36` (canonical decimal: `0`, `-3` keys; `01`, `-0`, `+3`, `1.0` not); uuidAction fallback → `SP-39`; non-finite with width → `CR-31`; `%.f` → `SR54-21` + `CR-29`; C99 modifiers → `SR51-22`; `10.1.0.beta` → `SR23-12`; `has_changes` → asserted in **all 13** diff expects (true and false cases); SR-8.2 columns → `SD-06` (room) + new `SD-13` (category). |
+| **T-79** | **Fixed — every listed crisp rule is vectored.** wrong-typed fields + `tempUnit:true` → `SP-37`; `""` vs `None` (null marker) → `SP-38`; latin-1 fallback → `SP-40` (new `{"bytes": "<base-16>"}` given form); `"01"` operating-mode keys → `SP-36` (canonical decimal: `0`, `-3` keys; `01`, `-0`, `+3`, `1.0` not); uuidAction fallback → `SP-39`; non-finite with width → `CR-31`; `%.f` → `SR54-21` + `CR-29`; C99 modifiers → `SR51-22`; `10.1.0.beta` → `SR23-12`; `has_changes` → asserted in **all 13** diff expects (true and false cases); SR-8.2 columns → `SD-06` (room) + new `SD-13` (resolved-`cat` move; renamed from `category` in review round 1 — finding 1). |
+
+## Review round 1 (REVIEW-G.13.md, review commit `f0dea02`)
+
+| Review finding | Disposition (delta commits on top of `8c05cbc`) |
+|---|---|
+| **1 [PROBLEM]** SD-13 feeds `category`, spec key is `cat` | **Fixed** (`baa5352`): id, keys and wording renamed to `cat`; expect re-derived from the section-8 prose with `cat` — matches; non-vacuity preserved (an implementation ignoring the `cat` column still fails). The first-round battery's blindness is owned above. |
+| **2 [PROBLEM]** SR-6.4 `None` vs CG-G10-12 row wording, unflagged | **Fixed** (`eba3e61`): SR-6.4 carries the named-divergence sentence (the row's "ask as an internal connection" contradicts its own "(today's behaviour)" parenthetical and `SL-31…34`, which split on bitmap 32; P-2 binds, vectors pin fail closed); pre-decision 5 and the Hand-offs line added; `contract-pending.md` untouched. |
+| **3 [suggestion]** LC-R.2b-1 heading edit | **Recorded** for the owner's accept-or-trim ruling (conventions note under pre-decisions); no further edit pending the ruling. |
+| **4 [suggestion]** SR23-01 bare-`[D]` floor tag | **Fixed** (`eba3e61`): retagged `[P built on D Communicating v16 p.4, 29]`. |
+| **5 [nit]** step-4 "value placeholder" vs SR-5.3 "template tokens" | **Fixed** (`eba3e61`): step 4 removes every `<…>` template token, value placeholders and non-slot tokens alike — same removal as SR-5.3. |
+| **6 [nit]** SR-4.2 "every string" literally key-inclusive | **Fixed** (`eba3e61`): "every string **value** … values only, never the state names", citing `SI-08`/`SI-09`. |
+| **7 [nit]** report header "15 commits" | **Fixed** (this commit): header now states the round-1 total. |
 
 ## The floor ruling, as written
 
@@ -167,7 +200,13 @@ projection table appended.
 `structure-diff.json`: `has_changes` asserted in **all** expects (12
 existing rewritten + `SD-13` new; the rule "true iff any of the four
 moved" re-evaluated for every case; lists verified sorted); `SD-13`
-(category move is a change) joins `SD-06` (room move); projection table.
+(the resolved-`cat` uuid move is a change; document key `cat` per
+SR-3.10 — renamed in review round 1) joins `SD-06` (room move);
+projection table. **Honesty note (review round 1):** the first-round
+diff battery re-derived each case's expect from the *given pair*, so it
+could not catch a `given` key that a spec-conforming parser would not
+read — it keyed both sides with the same wrong spelling (`category`,
+finding 1). The re-derivation after the rename keys `cat` and matches.
 
 `cfmt-render.json`: added `CR-29…33` (commands above); `CR-15/16/32`
 givens split into `unit` (decoy `"kWh"`) + `temperature_unit` — the
@@ -314,6 +353,13 @@ them would ask nothing anyone can observe.
   CG-G10-12 `is_writable` keyword when the gate rules.
 - Contract owner: CG-G10-5/-6/-12 rows are now cited by spec behaviour
   and vectors (`SI-31`, `SP-25/29`, `SL-31…34`) — the rulings can be
-  taken as-is from the defaults.
+  taken as-is from the defaults. **Correction needed on the
+  CG-G10-12 `is_writable` row** (`docs/spec/contract-pending.md`): its
+  `None` wording "ask as an internal connection (today's behaviour)"
+  contradicts both its own parenthetical (merged `Restrictions.read_only`
+  is either-bit fail-closed) and vectors `SL-31…SL-34` (split on bitmap
+  32); it should read *"side unknown: refuse when either read-only bit
+  is set"*. `structure.md` SR-6.4 names the divergence; this lane does
+  not edit the gate file.
 - Gate note for G.10: this package's pointer lines name
   `docs/spec/contract-pending.md`, which the merged gate list provides.
