@@ -1,8 +1,20 @@
 # Contract changes pending the owner's ruling — and what a lane builds today
 
-Status: **normative interim rules** (WP-G.10, gate list for the owner). This
-file is the only place an implementer reads about a contract change that has
-not been ruled. `docs/spec/README.md` P-2 makes it binding: where
+Status: **applied** (WP-H.1, 2026-11-05, on the owner ruling of 2026-11-04).
+Every CG-G10 item below was accepted at its default and its *Proposed
+contract text* now lives in `docs/contract.md` (commit `c2f6318`, branch
+`wp/H.1-apply-cg-g10-ruling`); the snapshot rows of CG-G10-12 are carried by
+owner patch `23-interface-snapshot-cg-g10-ruling.patch` (delivered committed
+under `docs/provenance/proposed-patches/` per the owner's convention ruling of
+2026-11-04). **The *Interim rule*
+paragraphs below no longer bind: the contract states the ruling, and
+`docs/spec/README.md` P-2 again defers to `docs/contract.md`.** This file
+stays as the record of what conflicted and how it was decided.
+
+Original status: **normative interim rules** (WP-G.10, gate list for the
+owner). This
+file was the only place an implementer reads about a contract change that has
+not been ruled. `docs/spec/README.md` P-2 made it binding: where
 `docs/contract.md` and `docs/spec/**` disagree, **the *Interim rule* below
 binds until the owner rules on that id.**
 
@@ -97,6 +109,9 @@ residual for this file.
 
 ## CG-G10-1 — two-phase bootstrap: `connect()`, then `start_updates()`
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **Supersedes** the previous round's bootstrap proposal (its old id is the
 first row of the Old-id map above; the draft itself sits in a report a lane may
 not read).
@@ -181,6 +196,9 @@ CHANGELOG gets.
 
 ## CG-G10-2 — the first `CONNECTED` waits for the value and text tables only
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **Supersedes** the previous round's ordering-guarantee proposal (see the
 Old-id map). **Finding** T-8. **Spec owner:**
 `docs/spec/transport.md` §3.5.
@@ -235,6 +253,9 @@ because "the same consumer, fewer tables to wait for" is exactly a meaning.
 ---
 
 ## CG-G10-3 — reading the applied structure, and the structure-cache seam
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
 
 **Supersedes** the previous round's structure-cache proposal **with the seam
 shape corrected** (its draft asked for `load() -> str | None` / `save(text)`;
@@ -301,6 +322,9 @@ reading `session.structure` after `connect()` was never possible before
 ---
 
 ## CG-G10-4 — `secured_command` is the only secured write
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
 
 **Carries** the previous round's secured-write proposal **plus** T-12 (the
 timeout row) and the S-54 decision recorded by WP-F.10 (see the Old-id map).
@@ -383,6 +407,9 @@ which is the defect being refused.
 
 ## CG-G10-5 — five credential names, one delivery ruling
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **Supersedes** the previous round's credential-list proposal **corrected**
 (that draft's list was `lastcode`, `lasttag`, `events`, `lastid`;
 `nfcLearnResult` is missing) and resolves T-11 (five, three and four names in
@@ -441,6 +468,9 @@ no consumer may depend on a credential arriving (AGENTS rule 2).
 ---
 
 ## CG-G10-6 — one `PERSONAL_FIELDS`, raw payloads never serialised
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
 
 **Carries** the previous round's redaction proposal **plus** T-45 (see the
 Old-id map). **Spec owner:** `structure.md` SR-7.5,
@@ -514,6 +544,10 @@ forbade.
 ---
 
 ## CG-G10-7 — the auth reason → contract mapping; the token error is recorded, raised on one branch
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+The two **⚠** rows went as built (candidate A) and the `public-key-stale` transient as classed: the ruling accepted every default, so the ⚠ markers below are settled history, not open questions.
+
 
 **From** finding T-14. **Spec owner:** `auth.md` §2.5–§2.6, §4.6, §4.7, §4.10
 and the reason→mapping table `auth.md` §8.4 (the section WP-G.11 supplies with
@@ -680,6 +714,9 @@ could notice, and it is the owner's call, not this item's.
 
 ## CG-G10-8 — the refusal words get exception classes
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **From** finding T-13. **Spec owner:** `controls/README.md` §Arguments out of
 range (the word `argument_out_of_range`), `protocol.md` §10.2 (one error type
 on the wire path, machine-readable `reason`), `transport.md` §2.1 and §2.7
@@ -758,6 +795,9 @@ missed.
 
 ## CG-G10-9 — `token_rights` is an integer, raw and undecoded
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **Supersedes** the previous round's token-rights proposal **with the type
 corrected** (its draft said `str | None`; the reply's `tokenRights` is a
 bitmap number) — see the Old-id map. **Findings** T-10, T-32. **Spec owner:**
@@ -809,6 +849,9 @@ false` means the schema gains the property in the same change, which
 
 ## CG-G10-10 — the client uuid is per-session data, persisted
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
+
 **From** finding T-33. **Spec owner:** `auth.md` §4.1 (the `clientUuid` slot,
 the 8-4-4-16 Loxone spelling), §4.3.
 
@@ -856,6 +899,10 @@ takes the value — its row owns `protocol/commands.py`, `protocol/auth.py`),
 
 ## CG-G10-11 — carried items, unchanged (with one wording fix)
 
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+Carried items applied; the opt-in `structure_check_interval` is **on hold (LC-F.12-4)** and out of contract v1.
+
+
 **Carries over** four items of the previous round's gate list (their old ids
 are in the Old-id map above) **unchanged in substance** — the full proposed
 sentences are in the WP-F.12 report §2 for the owner; a lane needs none of
@@ -873,6 +920,10 @@ them, because the behaviour is already specified:
 ---
 
 ## CG-G10-12 — the interface conflicts, one ruling per name
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+Its contract half is the §Versioning sentence recording the mood-id and `analog_value` rows as v1 corrections; its snapshot half — the ruling column itself — is applied to `docs/provenance/interface/**` by owner patch `23-interface-snapshot-cg-g10-ruling.patch` (delivered committed by WP-H.1 under `docs/provenance/proposed-patches/`; the snapshot files are owner-only since patch 16, so the owner applies it and moves the patch into `owner-patches/` in the same commit).
+
 
 **From** finding T-4. **This item is also the ruling the runbook asks for**:
 `docs/rework/queue/RUN-R.3.md` requires that a public shape move only under a
@@ -922,6 +973,9 @@ lane's.
 ---
 
 ## CG-G10-13 — the session exposes the resolved target
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
 
 **From** finding T-50 (and WP-F.12 report §7 note 1, observed and left
 untouched). **Spec owner:** `transport.md` §2.5–§2.7; `controls/intercom.md`
@@ -980,6 +1034,9 @@ record.
 ---
 
 ## CG-G10-14 — delete the stale "permission 2 or 4" sentence
+
+**Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
+
 
 **From** finding T-71. **Spec owner:** `auth.md` §4.1; owner decision D7
 (2026-11-01, recorded in contract §Decisions item 2).

@@ -254,6 +254,13 @@ packages (A.3–A.7).
 
 ### Changed
 
+- `schema/contract-v1.json` carries the owner ruling of 2026-11-04
+  (WP-H.1, CG-G10-9/CG-G10-10): `TokenData` gains the optional
+  `token_rights` (the raw `getjwt` rights bitmap, undecoded) and
+  `client_uuid` (the per-session client identity) properties. Nothing is
+  required and `additionalProperties` stays false, so a token store
+  written before the fields keeps loading and a password field is still
+  rejected. Contract v1 is unreleased; see `docs/contract.md` §Versioning.
 - The source distribution is a library again (F.5). `uv build` used to
   put the working tree into the sdist — 523 files including the rework
   paperwork, the owner patches, the guard scripts, the CI workflows, the

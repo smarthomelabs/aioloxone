@@ -29,7 +29,9 @@ that gate item. An interim rule is written to be buildable today: one
 behaviour, one wording, no choice left open. A lane that follows an interim
 rule is never wrong, whatever the owner rules later; a ruling changes the
 *contract sentence*, and a lane that has to move because of a ruling is a lane
-the queue re-dispatches, not a lane that guessed.
+the queue re-dispatches, not a lane that guessed. Sections of
+`docs/spec/contract-pending.md` marked **Applied** no longer override
+`docs/contract.md`: there the contract states the ruling and binds.
 
 **P-3 [policy — review T-5, WP-G.10]** `docs/protocol/`, `docs/controls/`,
 `docs/structure.md` and `docs/testing/fake-miniserver.md` are **non-normative
