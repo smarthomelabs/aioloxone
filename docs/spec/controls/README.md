@@ -329,10 +329,14 @@ Rules pending an owner gate ruling carry **[P]** with their
 
 `given` holds control type, state/action name and arguments; a case
 that must fail carries `"expect": {"error": "<machine word>"}` — the
-**one** failure convention, matching the vectors note of
-`docs/spec/contract-pending.md` (G.10): the word is the `reason` of
-§Refusal words above, and no case ever carries a top-level `error` or
-`errors` key. A case may additionally carry a top-level `current` —
+shape and the partial-failure `errors` spelling are **normative in
+`docs/spec/README.md` §3 (V-1, V-2), the single owner**; this file only
+applies them: no case carries a top-level `error` or `errors` key, and
+the word is the `reason` of §Refusal words above. That table binds the
+**library**, never the vectors — a vector names the behaviour word only
+(`docs/spec/README.md` §3 **V-3**); the word→class mapping is pending
+gate item **CG-G10-8** in `docs/spec/contract-pending.md`. A case may
+additionally carry a top-level `current` —
 prose only,
 recording where today's merged builder differs from `expect` (a known
 defect or an open LC question). It is never an expectation; runners
