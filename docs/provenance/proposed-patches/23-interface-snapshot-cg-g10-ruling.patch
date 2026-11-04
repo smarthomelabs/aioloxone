@@ -1,0 +1,247 @@
+From: WP-H.1 (apply the owner's CG-G10 ruling to the interface snapshot)
+Subject: [PATCH 23] docs(provenance): carry the CG-G10-12 ruling column
+
+    git apply -p1 docs/provenance/proposed-patches/23-interface-snapshot-cg-g10-ruling.patch
+
+Apply before the first R.3 lane is dispatched. Every file here lives under
+`docs/provenance/`, which owner patch `16` made owner-only, so the package
+proposes and the owner applies; `docs/contract.md` and `schema/contract-v1.json`
+already carry the same ruling on `wp/H.1-apply-cg-g10-ruling`.
+
+The owner ruling of 2026-11-04 (`docs/spec/contract-pending.md` § "Owner ruling
+(2026-11-04)") accepted every CG-G10 item at its default; CG-G10-12 states that
+its ruling column *is* the snapshot-regeneration ruling, and that accepted
+meaning changes land as corrections of the unreleased contract v1. This patch
+edits the snapshot from that ruling column by hand — it is deliberately NOT
+`interface_snapshot.py --write` output: regenerating from today's derived code
+would undo the ruling. Rows: `analog_value -> float | None`; the mood ids as
+opaque text (`lcv2_mood_id`, `Mood.id`, `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`, and
+the widened `command_change_mood` / `command_learn`); `is_writable` with its
+keyword-only `external` override; `user_rights: int | tuple[str, ...]`; the
+kept-and-deprecated names stay untouched (`LOXONE_ERROR_VALUE`,
+`refreshtoken_legacy`, `Category.default_rating`, `MiniserverType.UNKNOWN`,
+`CLIENT_UUID`, `JSON_WEB_MIN_FIRMWARE`); and the additions their sections
+define are added: `StructureStore` (CG-G10-3), `TokenData.token_rights`
+(CG-G10-9), `TokenData.client_uuid` (CG-G10-10), `session.token_rights`,
+`session.https_status` and the firmware-floor readout wording (CG-G10-11),
+`session.target` with the `Target` record (CG-G10-13), `LoxoneArgumentError`
+and the `LoxoneUnsupportedError` `reason` keyword (CG-G10-8), and
+`MiniserverSession.start_updates` (CG-G10-1).
+
+Two names are the snapshot's choice, not the ruling's text, and are stated in
+`docs/rework/reports/WP-H.1.md` for the owner: the `Target` record type (the
+ruling names the members, not the class) and the `LoxoneArgumentError`
+constructor shape (message positional, keyword-only `reason`).
+
+Non-vacuous: reverting the `lcv2_mood_id` row in the applied tree makes
+`interface_check.py` agree with the old code and disagree with the ruling
+again (the WP-H.1 report shows the run).
+
+diff --git a/docs/provenance/interface/README.md b/docs/provenance/interface/README.md
+index 67e7aa5..98606d2 100644
+--- a/docs/provenance/interface/README.md
++++ b/docs/provenance/interface/README.md
+@@ -14,6 +14,25 @@ rebuilt module against it, and `similarity.py --mask-interface` uses it
+ to hide these same signatures from the pre-rewrite scan so keeping the
+ interface is not mistaken for copying the body (finding L-1).
+
++## The CG-G10-12 ruling shapes (WP-H.1, owner ruling 2026-11-04)
++
++Since owner patch `23` (moved by the owner into `docs/provenance/owner-patches/`
++when applied, from `docs/provenance/proposed-patches/`),
++this snapshot carries the **CG-G10-12 ruling column**, not the shapes of the
++pre-rewrite code: `analog_value -> float | None`, the mood ids as `str`
++(`lcv2_mood_id`, `Mood.id`, `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`, and the widened
++`command_change_mood` / `command_learn`), `is_writable` with its keyword-only
++`external` override, `user_rights: int | tuple[str, ...]`, and the additions
++the accepted items define (`StructureStore`, `TokenData.token_rights` and
++`.client_uuid`, `MiniserverSession.start_updates` / `.token_rights` /
++`.https_status` / `.target`, `Target`, `LoxoneArgumentError`, the
++`LoxoneUnsupportedError` `reason` keyword). Kept-and-deprecated names
++(`LOXONE_ERROR_VALUE`, `refreshtoken_legacy`, `Category.default_rating`,
++`MiniserverType.UNKNOWN`, `CLIENT_UUID`, `JSON_WEB_MIN_FIRMWARE`) are still
++here. **R.3 lanes build to these shapes**; the pre-rewrite modules that still
++carry the old ones are the drift `interface_check.py` reports until the lanes
++rebuild them. Do not "fix" a row by regenerating from today's code.
++
+ ## How it was generated
+
+ Commit `cdcfdce` (the pre-R.3 tree), from the repository root:
+diff --git a/docs/provenance/interface/aioloxone/contract.pyi b/docs/provenance/interface/aioloxone/contract.pyi
+index c0dd69f..08a9e8b 100644
+--- a/docs/provenance/interface/aioloxone/contract.pyi
++++ b/docs/provenance/interface/aioloxone/contract.pyi
+@@ -4,7 +4,7 @@ from datetime import datetime
+ from enum import StrEnum
+ from typing import Any, ClassVar, Protocol
+
+-__all__ = ['CONTRACT_VERSION', 'Unsubscribe', 'ConnectionState', 'StateValue', 'Structure', 'Snapshot', 'VerifySpec', 'Command', 'CommandResult', 'TokenData', 'ConnectionChanged', 'StructureChanged', 'AuthRequired', 'TokenChanged', 'TextStateEvent', 'DaytimerEntry', 'DaytimerEvent', 'WeatherEntry', 'WeatherEvent', 'SlotsExhausted', 'OutOfService', 'SessionEvent', 'SessionStats', 'MiniserverSession', 'to_jsonable']
++__all__ = ['CONTRACT_VERSION', 'Unsubscribe', 'ConnectionState', 'StateValue', 'Structure', 'Snapshot', 'VerifySpec', 'Command', 'CommandResult', 'TokenData', 'StructureStore', 'ConnectionChanged', 'StructureChanged', 'AuthRequired', 'TokenChanged', 'TextStateEvent', 'DaytimerEntry', 'DaytimerEvent', 'WeatherEntry', 'WeatherEvent', 'SlotsExhausted', 'OutOfService', 'SessionEvent', 'SessionStats', 'Target', 'MiniserverSession', 'to_jsonable']
+
+ CONTRACT_VERSION: int
+ Unsubscribe = Callable[[], None]
+@@ -60,10 +60,16 @@ class TokenData:
+     valid_until: int
+     hash_alg: str
+     unsecure_password: bool = ...
++    token_rights: int | None = ...
++    client_uuid: str | None = ...
+     def to_mapping(self) -> dict[str, object]: ...
+     @classmethod
+     def from_mapping(cls, data: Mapping[str, Any]) -> TokenData: ...
+
++class StructureStore(Protocol):
++    async def load(self) -> tuple[bytes, str] | None: ...
++    async def save(self, body: bytes, last_modified: str) -> None: ...
++
+ @dataclass(frozen=True, slots=True, kw_only=True)
+ class ConnectionChanged:
+     state: ConnectionState
+@@ -139,6 +145,13 @@ class OutOfService:
+     event_type: ClassVar[str] = ...
+ type SessionEvent = ConnectionChanged | StructureChanged | AuthRequired | TokenChanged | TextStateEvent | DaytimerEvent | WeatherEvent | SlotsExhausted | OutOfService
+
++@dataclass(frozen=True, slots=True, kw_only=True)
++class Target:
++    host: str
++    port: int
++    serial: int | None = ...
++    cloud_domain: str | None = ...
++
+ @dataclass(frozen=True, slots=True, kw_only=True)
+ class SessionStats:
+     messages_in: int = ...
+@@ -156,7 +169,14 @@ class MiniserverSession(Protocol):
+     def structure(self) -> Structure: ...
+     @property
+     def stats(self) -> SessionStats: ...
++    @property
++    def token_rights(self) -> int | None: ...
++    @property
++    def https_status(self) -> int | None: ...
++    @property
++    def target(self) -> Target: ...
+     async def connect(self) -> None: ...
++    async def start_updates(self) -> None: ...
+     async def close(self) -> None: ...
+     def snapshot(self) -> Snapshot | None: ...
+     def subscribe(self, uuid: str, cb: Callable[[StateValue], None]) -> Unsubscribe: ...
+diff --git a/docs/provenance/interface/aioloxone/controls/inputs.pyi b/docs/provenance/interface/aioloxone/controls/inputs.pyi
+index 20cc305..18a3d00 100644
+--- a/docs/provenance/interface/aioloxone/controls/inputs.pyi
++++ b/docs/provenance/interface/aioloxone/controls/inputs.pyi
+@@ -24,7 +24,7 @@ class DigitalKind(StrEnum):
+     POWER = 'power'
+
+ def infer_digital_kind(details: Mapping[str, object] | None, category: str | None) -> DigitalKind | None: ...
+-def analog_value(value: object) -> object: ...
++def analog_value(value: object) -> float | None: ...
+ def text_state_icon_and_color(raw: object) -> Mapping[str, str]: ...
+ def text_input_command(value: str) -> str: ...
+
+diff --git a/docs/provenance/interface/aioloxone/controls/lighting.pyi b/docs/provenance/interface/aioloxone/controls/lighting.pyi
+index 095fb50..e076f99 100644
+--- a/docs/provenance/interface/aioloxone/controls/lighting.pyi
++++ b/docs/provenance/interface/aioloxone/controls/lighting.pyi
+@@ -8,21 +8,21 @@ from typing import ClassVar, Final
+
+ __all__ = ['OFF_MOOD_IDS', 'ALL_ON_MOOD_ID', 'CIRCUIT_LEVEL_STATES', 'DEFAULT_MIN_KELVIN', 'DEFAULT_MAX_KELVIN', 'DEFAULT_TURN_ON_KELVIN', 'lcv2_mood_id', 'lcv2_mood_is_off', 'lcv2_is_on', 'lcv2_plain_turn_on_command', 'Mood', 'parse_mood_list', 'percent_to_position', 'position_to_percent', 'HsvColor', 'TempColor', 'parse_color', 'color_temp_range', 'hsv_command', 'temp_command', 'lcv2_circuit_level', 'plan_turn_on', 'plan_temp_turn_on', 'lightscene_scene_lookup', 'lightscene_active_scene_option', 'lightscene_scene_command', 'lightscene_scene_command_by_name', 'LightControllerV2States', 'LightControllerV2Details', 'DimmerStates', 'DimmerDetails', 'PickerType', 'ColorPickerV2States', 'ColorPickerV2Details', 'LightsceneRGBStates', 'LightsceneRGBDetails', 'CentralControlRef', 'CentralLightControllerDetails', 'CentralLightControllerStates', 'LightControllerV2', 'Dimmer', 'EIBDimmer', 'ColorPickerV2', 'LightControllerSwitch', 'LightsceneRGB', 'CentralLightController', 'TYPES']
+
+-OFF_MOOD_IDS: Final[frozenset[int]]
+-ALL_ON_MOOD_ID: Final[int]
++OFF_MOOD_IDS: Final[frozenset[str]]
++ALL_ON_MOOD_ID: Final[str]
+ CIRCUIT_LEVEL_STATES: Final[Mapping[str, str]]
+ DEFAULT_MIN_KELVIN: Final[int]
+ DEFAULT_MAX_KELVIN: Final[int]
+ DEFAULT_TURN_ON_KELVIN: Final[int]
+
+-def lcv2_mood_id(value: object) -> int | None: ...
++def lcv2_mood_id(value: object) -> str | None: ...
+ def lcv2_mood_is_off(mood_id: object) -> bool: ...
+ def lcv2_is_on(active_moods: Iterable[object] | None, master_position: float | None, circuit_levels: Iterable[float | None]) -> bool | None: ...
+ def lcv2_plain_turn_on_command(mood_list: Iterable[Mood | Mapping[str, object]] | None) -> str: ...
+
+ @dataclass(frozen=True, slots=True, kw_only=True)
+ class Mood:
+-    id: int
++    id: str
+     name: str
+     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
+
+@@ -136,10 +136,10 @@ class LightControllerV2(Control):
+     def decode(self, state_name: str, raw: object) -> object | None: ...
+     def command_turn_on(self, mood_list: Iterable[Mood | Mapping[str, object]] | None = None) -> str: ...
+     def command_turn_off(self) -> str: ...
+-    def command_change_mood(self, mood_id: int) -> str: ...
++    def command_change_mood(self, mood_id: int | str) -> str: ...
+     def command_plus(self) -> str: ...
+     def command_minus(self) -> str: ...
+-    def command_learn(self, mood_id: int, name: str) -> str: ...
++    def command_learn(self, mood_id: int | str, name: str) -> str: ...
+     def command_presence(self, *, enabled: bool) -> str: ...
+
+ class Dimmer(Control):
+diff --git a/docs/provenance/interface/aioloxone/errors.pyi b/docs/provenance/interface/aioloxone/errors.pyi
+index 9fdf62e..0bc01a7 100644
+--- a/docs/provenance/interface/aioloxone/errors.pyi
++++ b/docs/provenance/interface/aioloxone/errors.pyi
+@@ -1,6 +1,6 @@
+ from _typeshed import Incomplete
+
+-__all__ = ['LoxoneError', 'LoxoneConnectionError', 'LoxoneTimeoutError', 'LoxoneOutOfServiceError', 'LoxoneSlotsExhaustedError', 'LoxoneProtocolError', 'LoxoneAuthError', 'LoxoneInvalidCredentialsError', 'LoxoneTokenError', 'LoxoneUserBlockedError', 'LoxoneUserDisabledError', 'LoxoneCommandError', 'LoxoneCommandRejected', 'LoxoneSecuredCodeError', 'LoxoneLockedError', 'LoxoneUnsupportedError']
++__all__ = ['LoxoneError', 'LoxoneConnectionError', 'LoxoneTimeoutError', 'LoxoneOutOfServiceError', 'LoxoneSlotsExhaustedError', 'LoxoneProtocolError', 'LoxoneAuthError', 'LoxoneInvalidCredentialsError', 'LoxoneTokenError', 'LoxoneUserBlockedError', 'LoxoneUserDisabledError', 'LoxoneCommandError', 'LoxoneArgumentError', 'LoxoneCommandRejected', 'LoxoneSecuredCodeError', 'LoxoneLockedError', 'LoxoneUnsupportedError']
+
+ class LoxoneError(Exception):
+     close_code: Incomplete
+@@ -25,6 +25,9 @@ class LoxoneUserDisabledError(LoxoneAuthError):
+
+ class LoxoneCommandError(LoxoneError): ...
+
++class LoxoneArgumentError(LoxoneCommandError, ValueError):
++    def __init__(self, message: str, *, reason: str) -> None: ...
++
+ class LoxoneCommandRejected(LoxoneCommandError):
+     def __init__(self, code: int, message: str = 'command rejected', *, reason: str | None = None) -> None: ...
+
+@@ -35,4 +38,4 @@ class LoxoneLockedError(LoxoneCommandError):
+     def __init__(self, reason: str, message: str = 'control is locked or read-only') -> None: ...
+
+ class LoxoneUnsupportedError(LoxoneError):
+-    def __init__(self, feature: str, message: str = 'not supported') -> None: ...
++    def __init__(self, feature: str, message: str = 'not supported', *, reason: str | None = None) -> None: ...
+diff --git a/docs/provenance/interface/aioloxone/structure/locks.pyi b/docs/provenance/interface/aioloxone/structure/locks.pyi
+index edda334..658a4d5 100644
+--- a/docs/provenance/interface/aioloxone/structure/locks.pyi
++++ b/docs/provenance/interface/aioloxone/structure/locks.pyi
+@@ -38,4 +38,4 @@ class LockState:
+ UNLOCKED: Final[LockState]
+
+ def parse_lock(value: object) -> LockState: ...
+-def is_writable(control: Control, lock_state: LockState) -> bool: ...
++def is_writable(control: Control, lock_state: LockState, *, external: bool | None = None) -> bool: ...
+diff --git a/docs/provenance/interface/aioloxone/structure/model.pyi b/docs/provenance/interface/aioloxone/structure/model.pyi
+index b8313d6..7cba559 100644
+--- a/docs/provenance/interface/aioloxone/structure/model.pyi
++++ b/docs/provenance/interface/aioloxone/structure/model.pyi
+@@ -43,7 +43,7 @@ class CurrentUser:
+     name: str = ...
+     is_admin: bool = ...
+     change_password: bool = ...
+-    user_rights: tuple[str, ...] = ...
++    user_rights: int | tuple[str, ...] = ...
+
+ @dataclass(frozen=True, slots=True, kw_only=True)
+ class MsInfo:
+diff --git a/docs/provenance/owner-patches/README.md b/docs/provenance/owner-patches/README.md
+index 5e52b3c..50546ee 100644
+--- a/docs/provenance/owner-patches/README.md
++++ b/docs/provenance/owner-patches/README.md
+@@ -33,6 +33,7 @@ and the orchestrator's `scripts/r3/` on the owner-only list, and a lane that run
+ `scripts/r3/dispatch.sh` or `gate.sh` refused while the rules are armed (REVIEW-G.1
+ finding 1) | now, after `05`–`08`+`15` | yes, except the six `protected-paths.txt` lines R.4 drops (list below) |
+ | `17-r3-window-mcp-and-sandbox.patch` | WP-G.1 G-7, G-8: the R.3-window MCP and web-tool denies in both agent configs (the user-level MCP servers that read any file, the browser tools, `WebFetch`/`WebSearch`), the `mcp__.*` hook now runs `guard_paths.sh` (it ignored MCP tool input before), a `file://` deny in `_policy.py` for path/url-shaped tool payload keys while a lane is armed (G-8's hole with the guard's own vocabulary), and the Claude Code `sandbox` block — deny-read roots (reference checkout, other checkouts' derived trees, `legacy/`, the user MCP config), allow-read the current directory, network to the package index only | for R.3, after `05`–`08`, **with `15` before it** (its `_policy.py` hunk is generated on `15`'s output) | no — R.4 reverts it |
++| `23-interface-snapshot-cg-g10-ruling.patch` | WP-H.1: apply the owner's CG-G10 ruling of 2026-11-04 to the interface snapshot and its README (CG-G10-12 ruling column: the regenerated shapes, the kept names, and the additions of CG-G10-1/3/8/9/10/11/13) | now, **before the first R.3 lane is dispatched** | yes |
+ | `18-lib-guard-gates-comment.patch` | WP-G.5 G-13/G-17: the `scripts/guard/_lib.sh` "which gates bind" comment the integration wrote in its `F.2-guard-gates-comment.patch`, carried here **verbatim** so one text lives in both repositories and `_lib.sh` stays byte-identical (the text names the integration's docs — one repository owns them, the other points); plus `scripts/guard/parity.sh` and `scripts/guard/PARITY.sha256` and the `guard-parity` prek hook — the manifest pins the content of `scripts/guard/*` the two repositories agree on, the hook hashes the directory on every commit and on `prek run --all-files`, and the next commit in whichever repository drifts fails | now, after `05`–`08` and `15`–`16`; the integration applies its `F.2-guard-gates-comment.patch` for the comment and its `18i-guard-parity.patch` for the same parity bytes | yes |
+
+ ## State, honestly

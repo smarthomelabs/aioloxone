@@ -4,7 +4,9 @@ Status: **applied** (WP-H.1, 2026-11-05, on the owner ruling of 2026-11-04).
 Every CG-G10 item below was accepted at its default and its *Proposed
 contract text* now lives in `docs/contract.md` (commit `c2f6318`, branch
 `wp/H.1-apply-cg-g10-ruling`); the snapshot rows of CG-G10-12 are carried by
-owner patch `19-interface-snapshot-cg-g10-ruling.patch`. **The *Interim rule*
+owner patch `23-interface-snapshot-cg-g10-ruling.patch` (delivered committed
+under `docs/provenance/proposed-patches/` per the owner's convention ruling of
+2026-11-04). **The *Interim rule*
 paragraphs below no longer bind: the contract states the ruling, and
 `docs/spec/README.md` P-2 again defers to `docs/contract.md`.** This file
 stays as the record of what conflicted and how it was decided.
@@ -920,7 +922,7 @@ them, because the behaviour is already specified:
 ## CG-G10-12 — the interface conflicts, one ruling per name
 
 **Applied** in `docs/contract.md` by WP-H.1 (`c2f6318`); the *Interim rule* below is the final wording, kept as the record.
-Its contract half is the §Versioning sentence recording the mood-id and `analog_value` rows as v1 corrections; its snapshot half — the ruling column itself — is applied to `docs/provenance/interface/**` by owner patch `19-interface-snapshot-cg-g10-ruling.patch` (delivered by WP-H.1; the snapshot files are owner-only since patch 16, so the owner applies it).
+Its contract half is the §Versioning sentence recording the mood-id and `analog_value` rows as v1 corrections; its snapshot half — the ruling column itself — is applied to `docs/provenance/interface/**` by owner patch `23-interface-snapshot-cg-g10-ruling.patch` (delivered committed by WP-H.1 under `docs/provenance/proposed-patches/`; the snapshot files are owner-only since patch 16, so the owner applies it and moves the patch into `owner-patches/` in the same commit).
 
 
 **From** finding T-4. **This item is also the ruling the runbook asks for**:
