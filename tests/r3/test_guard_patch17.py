@@ -1,10 +1,13 @@
 """Owner patch 17's guard hunks, measured on a throw-away tree (WP-G.1).
 
-Patch 17 is delivered, not applied — the files it touches are owner-only. The
-G-8 rule it adds (``file_url_denied`` in ``_policy.py``, the ``mcp__.*`` hook
-in ``.claude/settings.json``) is judged here the way WP-G.2 judges patch 15:
-HEAD unpacked, the owner chain applied in order, the guard asked, the patch
-applied, the guard asked again.
+Patch 17 is delivered, not applied — it is the one guard patch the owner is
+still holding (``ec3e6f1`` applied the rest of the chain, 05-08 + 15 + 16 + 18 +
+10, onto main). So the *before* world this test needs is HEAD itself, and the
+*after* world is HEAD plus 17 unpacked into a throw-away tree; replaying the
+chain would meet its own output ("already exists") and judge nothing. Only the
+stacking-order test still needs a chain-free tree, and it takes that base from
+the pre-apply snapshot (``PRE_APPLY_BASE``), the last commit before the chain
+landed.
 
 Two directions are pinned:
 
@@ -31,6 +34,9 @@ from r3_support import git_env
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
 GUARD_CHAIN = ("05-", "06-", "07-", "08-", "15-")
+#: The last commit before the owner applied the guard chain (in ``ec3e6f1``): the
+#: chain-free tree the hunks were generated against, for the stacking-order test.
+PRE_APPLY_BASE = "ec3e6f1^"
 
 
 def _patch(prefix: str) -> Path:
@@ -39,17 +45,40 @@ def _patch(prefix: str) -> Path:
     return found[0]
 
 
-def _chain_tree(tmp_path: Path, *, with_17: bool) -> Path:
-    """HEAD unpacked into a throw-away tree with the guard chain (and maybe 17) applied."""
-    tree = tmp_path / "tree"
-    tree.mkdir(parents=True)
+def _chain_applied() -> bool:
+    """Whether HEAD already carries the guard chain (the owner applied it in ``ec3e6f1``).
+
+    Patch 15 only applies on top of 05-08, so patch 15's marker inside the
+    committed policy module means the whole chain landed — and 17 applies to
+    HEAD cleanly, exactly the mixed world the owner parked main in.
+    """
+    policy = REPO_ROOT / "scripts" / "guard" / "_policy.py"
+    return policy.is_file() and "PATH_TOKEN_BUDGET" in policy.read_text(encoding="utf-8")
+
+
+def _archive_tree(directory: Path, name: str, rev: str = "HEAD") -> Path:
+    """``rev`` unpacked into ``directory/name``: a throw-away copy of that tree."""
+    tree = directory / name
+    tree.mkdir(parents=True, exist_ok=True)
     archive = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "archive", "HEAD"],  # noqa: S607
+        ["git", "-C", str(REPO_ROOT), "archive", rev],  # noqa: S607
         check=True,
         capture_output=True,
     )
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as bundle:
         bundle.extractall(tree, filter="data")  # a tar this repository made of itself
+    return tree
+
+
+def _chain_tree(tmp_path: Path, *, with_17: bool) -> Path:
+    """The guard chain in a throw-away tree, patch 17 on top when asked for.
+
+    On the applied world HEAD *is* the chain (plus 16/18/10, a superset the
+    before-halves must survive anyway), so nothing is replayed; on a checkout
+    that predates the application the delivered chain is applied in order, as
+    originally written.
+    """
+    tree = _archive_tree(tmp_path, "tree")
     # The guard resolves its root with ``git rev-parse --show-toplevel``, so the
     # unpacked tree needs its own repository — otherwise the guard walks out to
     # whatever checkout hosts the tests and every in-tree path reads as
@@ -60,10 +89,16 @@ def _chain_tree(tmp_path: Path, *, with_17: bool) -> Path:
         check=True,
         env=git_env.isolated_env(),
     )
-    extra = ("17-",) if with_17 else ()
-    for prefix in (*GUARD_CHAIN, *extra):
+    if not _chain_applied():
+        for prefix in GUARD_CHAIN:
+            subprocess.run(
+                ["git", "apply", str(_patch(prefix))],  # noqa: S607
+                cwd=tree,
+                check=True,
+            )
+    if with_17:
         subprocess.run(
-            ["git", "apply", str(_patch(prefix))],  # noqa: S607
+            ["git", "apply", str(_patch("17-"))],  # noqa: S607
             cwd=tree,
             check=True,
         )
@@ -139,7 +174,12 @@ def test_settings_after_17_route_mcp_and_sandbox_the_window(tmp_path: Path) -> N
 
 
 def test_patch_17_is_part_of_the_numbered_order(tmp_path: Path) -> None:
-    """The README order 05→08, 15, 17 is how the hunks were generated: replay it, then refuse gaps."""
+    """The README order 05→08, 15, 17 is how the hunks were generated: replay it, then refuse gaps.
+
+    The chain-free half cannot use HEAD any more — HEAD carries the chain since
+    ``ec3e6f1`` and 17 applies to it cleanly. The chain-free world is the
+    pre-apply snapshot, the tree the hunks were generated against.
+    """
     tree = _chain_tree(tmp_path / "chain", with_17=True)
     reverse = subprocess.run(
         ["git", "apply", "--reverse", "--check", str(_patch("17-"))],  # noqa: S607
@@ -150,15 +190,8 @@ def test_patch_17_is_part_of_the_numbered_order(tmp_path: Path) -> None:
     )
     assert reverse.returncode == 0, f"patch 17 is not byte-what it claims to be: {reverse.stderr}"
 
-    bare = tmp_path / "bare"
-    bare.mkdir()
-    archive = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "archive", "HEAD"],  # noqa: S607
-        check=True,
-        capture_output=True,
-    )
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as bundle:
-        bundle.extractall(bare, filter="data")
+    base = "HEAD" if not _chain_applied() else PRE_APPLY_BASE
+    bare = _archive_tree(tmp_path, "bare", base)
     check = subprocess.run(
         ["git", "apply", "--check", str(_patch("17-"))],  # noqa: S607
         cwd=bare,
@@ -166,4 +199,4 @@ def test_patch_17_is_part_of_the_numbered_order(tmp_path: Path) -> None:
         text=True,
         check=False,
     )
-    assert check.returncode != 0, "17 must NOT apply on a chain-free main: the stacking order is real"
+    assert check.returncode != 0, "17 must NOT apply on a chain-free tree: the stacking order is real"
