@@ -1,6 +1,6 @@
-# Owner patches: WP-R R.1, WP-F.2 and WP-F.5
+# Owner patches: WP-R R.1, WP-F.2, WP-F.5 and WP-G.2
 
-Sixteen patch files. **None of them is applied by the branch that carries them**:
+Seventeen patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
 `AGENTS.md`, `uv.lock`, `.gitleaks.toml`, `.pre-commit-config.yaml`,
 `.github/workflows/`, `.agents/skills/release/SKILL.md` — so the packages propose
@@ -24,6 +24,7 @@ and the owner applies. Each carries its own reason at the top.
 | `12b-gitleaks-history-allowlists.patch` | WP-F.5 L-15, second half: the allowlists that scan needs to be green — five `[[allowlists]]` entries naming the 15 synthetic values the first honest history run reports, one verified shape at a time, never a directory; `src/` and `tests/fixtures/recorded/**` stay fully scanned | **before** `12`'s history job has its first green run, or that job reports those 15 | yes |
 | `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
 | `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision, WP-F.5 report |
+| `15-guard-clean-room-reads-v2.patch` | WP-G.2 G-1, G-2, G-3, G-7, G-9, G-10, G-16: paths judged as the volume opens them (another case, a glob, a component that holds the reference, another checkout's derived tree), git as an allow-list of argv shapes instead of a deny-list of flags (`git grep` and any revision in a `git diff` argv refused, as they print or name the removal's bodies), `.r3-forbidden`/`.r3-removal` judged fail-closed and arming taken from the marker as well as the switch, one-liners and `find … -exec` refused, percent-escaped and padded reference names matched, the tool's own `workdir` honoured *and* fenced, a hard link out of the lane denied, the lane's own words and gate tools no longer read as theft, and a budget (`6 s`, 150 distinct paths) below every host's hook timeout with a plugin deadline whose expiry is a denial | for R.3, after `05`–`08` | yes, inert unless a lane arms it |
 
 ## State, honestly
 
@@ -70,6 +71,30 @@ for p in 05-guard-root-and-segments 06-guard-clean-room-derived-code \
     git apply "docs/provenance/owner-patches/$p.patch"
 done
 ```
+
+`15` is new in WP-G.2 and is **not** applied anywhere either. It rewrites the
+guard `05`–`08` build, so its hunks are generated against their output and it
+follows them: apply **`05 06 07 08 15`** with the loop above extended by
+`15-guard-clean-room-reads-v2.patch`. Measured, in throw-away `main` worktrees:
+`15` is `git apply --check` clean after `05 06 07 08`, and rejected after
+`05 06` (`scripts/guard/_policy.py:436`) and on pristine `main`
+(`scripts/guard/_lib.sh:19`) — it needs `08`'s owner-only list as much as `05`'s
+`_policy.py`. Applying it produces a tree byte-identical to the one the hunks
+were generated from, for all four files it touches. `15` adds no tool capability,
+so `tests/meta/test_agent_files.py`'s in-memory replay (which globs
+`0[5-8]-*.patch`) still judges the state patch `07` leaves; the new
+`tests/meta/test_guard_budget.py` replays `05 06 07 08 15` itself, runs the shell
+guard over a command too wide to check, and proves the order both ways (clean
+after `05`–`08`, rejected without them).
+
+The evidence for `15` is `guard-clean-room-cases.sh`, run three ways against the
+guard of each state, as WP-G.2's report tables: against `05`–`08` alone **98 of
+the 233 rows fail** (90 rows the old guard lets through, 8 rows it denies that the
+lane's own gate needs); against `05 06 07 08 15` all 233 behave; with
+`CLEAN_ROOM` unset the R.2 spec-team
+allowances still hold, and a row run inside a lane directory is still held to the
+rules by that lane's `.r3-forbidden`. `guard-push-cases.sh` and
+`protected-files-cases.sh` stay green on the same tree.
 
 These files go through the repository's own hooks, which is a detail worth
 knowing before you apply them: `trailing-whitespace` strips the single leading
