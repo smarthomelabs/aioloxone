@@ -7,10 +7,15 @@ had no deadline of their own: 400 path tokens in one command took 7.56 s here (a
 Patch ``15`` gives ``_policy.py`` a budget smaller than any host's and gives
 ``.opencode/plugins/guard.ts`` a deadline whose expiry is a denial.
 
-The patches are delivered, not applied: nobody applies a protected file from a
-branch. So the guard is rebuilt here from ``HEAD`` plus ``05 06 07 08 15`` in a
-throw-away tree, which is the state the case script
-``docs/provenance/owner-patches/guard-clean-room-cases.sh`` is run against too.
+The owner applied patches ``05``-``08``, ``15``, ``16``, ``18`` and ``10`` to
+main in ``ec3e6f1``, so the committed tree already *is* ``HEAD`` plus the guard
+chain — replaying the delivered hunks over their own output would only measure
+how far later patches moved the context lines. The guard is therefore judged on
+HEAD itself; on a checkout where the chain is not applied yet, the tests rebuild
+``HEAD`` plus ``05 06 07 08 15`` in a throw-away tree, which is the state the
+case script ``docs/provenance/owner-patches/guard-clean-room-cases.sh`` was run
+against too. Only the apply-order test still needs the un-patched world, and it
+takes its base from the pre-apply snapshot (``PRE_APPLY_BASE``).
 
 Non-vacuous: raise the budget through the supported knob — the second half of the
 first test does exactly that with ``GUARD_TOKEN_BUDGET=500`` and the 400-path
@@ -29,12 +34,15 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
 #: The owner patches that build the clean-room guard, in apply order.
 GUARD_PATCHES = ("05-", "06-", "07-", "08-", "15-")
+#: The last commit before the owner applied the guard chain (in ``ec3e6f1``): the
+#: un-patched tree the hunks were generated against. Tests that must see a world
+#: without the chain — the apply-order test — build their base from here, not
+#: from HEAD, because HEAD now carries the chain's own output.
+PRE_APPLY_BASE = "ec3e6f1^"
 #: The shortest PreToolUse hook budget any host we ship configuration for.
 HOST_TIMEOUT_SECONDS = 10
 #: The plumbing a pre-commit hook exports; a scratch repository must not inherit it (G-14).
@@ -57,12 +65,12 @@ def _patch(prefix: str) -> Path:
     return found[0]
 
 
-def _head_tree(directory: Path, name: str) -> Path:
-    """HEAD, unpacked into ``directory/name``: the tree the owner patches are written against."""
+def _archive_tree(directory: Path, name: str, rev: str = "HEAD") -> Path:
+    """``rev`` unpacked into ``directory/name``: a throw-away copy of that tree."""
     tree = directory / name
     tree.mkdir(parents=True, exist_ok=True)
     archive = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "archive", "HEAD"],  # noqa: S607 -- git on PATH: ask *this* repo for its HEAD
+        ["git", "-C", str(REPO_ROOT), "archive", rev],  # noqa: S607 -- git on PATH: ask *this* repo for the revision
         check=True,
         capture_output=True,
     )
@@ -71,60 +79,42 @@ def _head_tree(directory: Path, name: str) -> Path:
     return tree
 
 
-#: Numbered patches whose POLICY is known to have landed on main (in amended
-#: form, so the patch files themselves no longer apply or reverse onto HEAD).
-#: Their behaviour is pinned by the verdict tests below, not by re-applying
-#: superseded artefacts; remove a prefix here if its patch is regenerated.
-#: (README table: 01-04 landed/applied; 05-08, 15, 16 landed amended; 17+ live
-#: as unapplied artefacts and must still apply cleanly.)
-LANDED_PREFIXES = ("01-", "02a-", "02b-", "03-", "04-", "05-", "06-", "07-", "08-", "15-", "16-")
+def _chain_applied() -> bool:
+    """Whether the committed tree already carries the guard chain (the owner applied it in ``ec3e6f1``).
+
+    Patch 15 only applies on top of 05-08, so patch 15's marker inside the
+    committed policy module means the whole chain landed. The world above the
+    chain is mixed — 17 and 11-14 are still delivered, not applied — which is
+    what ``tests/r3/test_guard_patch17.py`` reads.
+    """
+    policy = REPO_ROOT / "scripts" / "guard" / "_policy.py"
+    return policy.is_file() and "PATH_TOKEN_BUDGET" in policy.read_text(encoding="utf-8")
 
 
-def _patch_state(tree: Path, patch: Path) -> str:
-    """`applies` / `present` / `drifted` for one patch against the tree."""
-    forward = subprocess.run(
-        ["git", "apply", "--check", str(patch)],  # noqa: S607 -- git on PATH: this is `git apply`, under test
-        cwd=tree,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).returncode
-    if forward == 0:
-        return "applies"
-    reverse = subprocess.run(
-        ["git", "apply", "--reverse", "--check", str(patch)],  # noqa: S607 -- git on PATH
-        cwd=tree,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).returncode
-    return "present" if reverse == 0 else "drifted"
+def _order_base() -> str:
+    """The base the hunks stack on: HEAD while the chain is undelivered-in-tree, the pre-apply snapshot once applied."""
+    return "HEAD" if not _chain_applied() else PRE_APPLY_BASE
 
 
 def _clean_room_guard(tmp_path: Path) -> Path:
-    """Return a throw-away tree holding HEAD plus the guard patches.
+    """Return a throw-away tree holding the guard as it stands with the chain in.
 
-    Patches that apply to HEAD are applied in the numbered order; patches
-    whose policy HEAD already carries (landed, amended) are accepted as
-    present. A patch that neither applies nor is present fails here: that is
-    drift between the delivered artefact and the tree, which is exactly what
-    this file is watching for.
+    On the applied world that is HEAD itself; on an un-applied checkout it is
+    HEAD plus the guard patches, applied in the numbered order.
     """
-    tree = _head_tree(tmp_path, "guard-tree")
+    tree = _archive_tree(tmp_path, "guard-tree")
+    if _chain_applied():
+        # Replaying the delivered hunks over their own output fails ("already
+        # exists / does not apply") and would judge nothing: the committed
+        # guard — including whatever later patches added to it — is the state
+        # to ask.
+        return tree
     for prefix in GUARD_PATCHES:
-        patch = _patch(prefix)
-        state = _patch_state(tree, patch)
-        if state == "applies":
-            subprocess.run(
-                ["git", "apply", str(patch)],  # noqa: S607 -- git on PATH: this is `git apply`, under test
-                cwd=tree,
-                check=True,
-            )
-        elif state == "drifted" and prefix not in LANDED_PREFIXES:
-            msg = f"{patch.name}: neither applies to HEAD nor is byte-present in it (the patch drifted)"
-            raise AssertionError(msg)
-        # else: present, or a landed prefix whose amended landing no longer
-        # matches its artefact - HEAD carries the policy either way.
+        subprocess.run(
+            ["git", "apply", str(_patch(prefix))],  # noqa: S607 -- git on PATH: this is `git apply`, under test
+            cwd=tree,
+            check=True,
+        )
     return tree
 
 
@@ -213,10 +203,11 @@ def test_a_lane_that_lost_its_forbidden_list_cannot_read_the_derived_tree(tmp_pa
     """Prompt line 40, with nothing exported: a missing ``.r3-forbidden`` closes ``src/`` (G-3, F-2).
 
     The orchestrator's ``R3_FORBIDDEN_SHA256`` only exists once WP-G.1's dispatch lands, and
-    patch 16 owns writing the file, so the window after ``05``-``08`` + ``15`` is exactly the
-    one where ``rm .r3-forbidden`` had nothing to collide with. The rule is scoped: the same
-    lane still reads its README and runs git for names, because a lane that lost its list is
-    still a lane that has to finish its gate.
+    patch 16 owns writing the file; the rule was hunted in the window after ``05``-``08`` +
+    ``15`` where ``rm .r3-forbidden`` had nothing to collide with, and on the applied world it
+    is judged against the committed guard, patch 16 included, where it must still hold. The
+    rule is scoped: the same lane still reads its README and runs git for names, because a
+    lane that lost its list is still a lane that has to finish its gate.
     """
     tree = _clean_room_guard(tmp_path)
     lost = _derived_lane(tmp_path, "lane-without-list")
@@ -346,21 +337,13 @@ def test_the_clean_room_case_script_covers_every_finding_the_patch_claims() -> N
 def test_the_guard_patches_apply_in_the_numbered_order(tmp_path: Path) -> None:
     """``05 06 07 08 15`` is the order the hunks were generated in, and ``15`` needs all of them.
 
-    Once the chain has landed on main (in amended form), HEAD is no longer
-    the chain-free base this property is measured against, and a chain-free
-    tree cannot be reconstructed from superseded artefacts. The replay runs
-    while it is still possible; the landed state is named, not hidden, and
-    HEAD's guard BEHAVIOUR is pinned by the verdict tests in this file.
+    The base is the un-patched world: HEAD while the chain sat undelivered-in-tree,
+    ``ec3e6f1^`` now that the owner has applied it — replaying onto applied HEAD
+    would fail for a different reason (the hunks meeting their own output) and
+    would measure nothing about the order.
     """
-    probe = _head_tree(tmp_path, "probe")
-    states = {_patch_state(probe, _patch(prefix)) for prefix in ("05-", "06-", "07-", "08-")}
-    if states != {"applies"}:
-        pytest.skip(
-            f"guard chain 05-08 is not replayable onto HEAD (states: {sorted(states)}); "
-            "the chain landed amended - README's table records the order, the verdict tests "
-            "above pin the behaviour"
-        )
-    after = _head_tree(tmp_path, "after")
+    base = _order_base()
+    after = _archive_tree(tmp_path, "after", base)
     for prefix in ("05-", "06-", "07-", "08-"):
         subprocess.run(
             ["git", "apply", str(_patch(prefix))],  # noqa: S607 -- git on PATH: the apply order is under test
@@ -376,7 +359,7 @@ def test_the_guard_patches_apply_in_the_numbered_order(tmp_path: Path) -> None:
     )
     assert clean.returncode == 0, f"patch 15 must apply after 05-08: {clean.stderr[:200]}"
 
-    alone = _head_tree(tmp_path, "alone")
+    alone = _archive_tree(tmp_path, "alone", base)
     early = subprocess.run(
         ["git", "apply", "--check", str(_patch("15-"))],  # noqa: S607 -- git on PATH
         cwd=alone,
