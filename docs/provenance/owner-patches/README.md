@@ -1,6 +1,6 @@
-# Owner patches: WP-R R.1, WP-F.2, WP-F.5 and WP-G.2
+# Owner patches: WP-R R.1, WP-F.2, WP-F.5, WP-G.1 and WP-G.2
 
-Seventeen patch files. **None of them is applied by the branch that carries them**:
+Eighteen patch files. **None of them is applied by the branch that carries them**:
 every file they touch is protected — guard scripts, agent configuration,
 `AGENTS.md`, `uv.lock`, `.gitleaks.toml`, `.pre-commit-config.yaml`,
 `.github/workflows/`, `.agents/skills/release/SKILL.md` — so the packages propose
@@ -25,6 +25,7 @@ and the owner applies. Each carries its own reason at the top.
 | `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
 | `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision, WP-F.5 report |
 | `15-guard-clean-room-reads-v2.patch` | WP-G.2 G-1, G-2, G-3, G-7, G-9, G-10, G-16: paths judged as the volume opens them (another case, a glob, a component that holds the reference, another checkout's derived tree — a listed directory stays derived until **every** path the anchor holds under it has been rebuilt, not merely any one of them), git as an allow-list of argv shapes instead of a deny-list of flags (`git grep`, any revision in a `git diff` argv and the three path-listing flags `--stat`/`--name-only`/`--name-status` refused, as they print or name the removal's bodies), `.r3-forbidden`/`.r3-removal` judged fail-closed — with the rules armed a **missing** `.r3-forbidden` denies every read under `src/` and `tests/` whether or not a hash was exported — and arming taken from the marker as well as the switch, one-liners and `find … -exec` refused, percent-escaped and padded reference names matched, the tool's own `workdir` honoured *and* fenced, a hard link out of the lane denied, the lane's own words and gate tools no longer read as theft, and a budget (`6 s`, 150 distinct paths, checked at every mode's "allow") below every host's hook timeout with a plugin deadline whose expiry is a denial | for R.3, after `05`–`08` | yes, inert unless a lane arms it, at one more policy process per tool call (the WP-G.2 review measured +50–125 ms on an unarmed session) |
+| `17-r3-window-mcp-and-sandbox.patch` | WP-G.1 G-7, G-8: the R.3-window MCP and web-tool denies in both agent configs (the user-level MCP servers that read any file, the browser tools, `WebFetch`/`WebSearch`), the `mcp__.*` hook now runs `guard_paths.sh` (it ignored MCP tool input before), a `file://` deny in `_policy.py` for path/url-shaped tool payload keys while a lane is armed (G-8's hole with the guard's own vocabulary), and the Claude Code `sandbox` block — deny-read roots (reference checkout, other checkouts' derived trees, `legacy/`, the user MCP config), allow-read the current directory, network to the package index only | for R.3, after `05`–`08`, **with `15` before it** (its `_policy.py` hunk is generated on `15`'s output) | no — R.4 reverts it |
 
 ## State, honestly
 
@@ -107,6 +108,28 @@ lane's own gate needs); against `05 06 07 08 15` all 250 behave; with
 allowances still hold, and a row run inside a lane directory is still held to the
 rules by that lane's `.r3-forbidden`. `guard-push-cases.sh` and
 `protected-files-cases.sh` stay green on the same tree.
+
+`17` is new in WP-G.1, **not applied anywhere**, and order-pinned one way: its
+hunks were generated against the `05 06 07 08 15` tree. Measured in
+throw-away trees at `a14db66`: `git apply --check` clean after `05 06 07 08 15`
+and after `05 06 07 08 09 15` (`09` touches only `uv.lock` and is
+order-independent), **rejected** on pristine `main` and after `05 06` (its
+`.claude/settings.json` hunks need `07`'s read-deny lines); it stacks after
+`05 06 07` without `08` and after `05 06 07 08` without `15` — `15`'s hunks
+and `17`'s do not collide inside `_policy.py`, so the numbered
+order is proven, not load-bearing. Applying the numbered chain produces a tree
+byte-identical to the tree the hunks were generated from — sha256-equal for all
+four files it touches (`.claude/settings.json`, `opencode.json`,
+`scripts/guard/_policy.py`, `scripts/guard/guard_paths.sh`) — and
+`git apply --reverse --check` passes on the applied tree. All three case
+scripts pass on the `05`–`08`+`15`+`17` tree. The new behaviour has one
+measured pair, replayed by `tests/r3/test_guard_patch17.py` from HEAD: a
+`mcp__chrome-devtools__navigate_page` payload carrying a `file://` path is
+**allowed** by the `05`–`08`+`15` guard (no path key — finding G-8) and
+**denied** after `17`, and stays inert with `CLEAN_ROOM` unset. One stacking
+note for the owner: `17`'s `_policy.py` hunk sits in `mode_path`; if `16`
+(WP-G.3) edits that region, re-stack `17` on the merged guard — measure with
+`git apply --check`, never with `-3`.
 
 These files go through the repository's own hooks, which is a detail worth
 knowing before you apply them: `trailing-whitespace` strips the single leading
