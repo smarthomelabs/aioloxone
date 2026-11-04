@@ -93,14 +93,34 @@ step 3 names the path and the `remotecontrol`
 
 2.3 **TLS is never inferred from the port.** Port 443 may serve plain
 HTTP (a Gen 1 answering `https://` there fails the TLS handshake)
-[O R4 §2.1]. The decision function `decide_tls(user_choice,
-https_status)` [P]:
+[O R4 §2.1]. The decision is one pure function,
+`decide_tls(scheme, ssl, https_status) → (tls, warn)` [P — WP-G.12
+T-35 gives it named inputs so "the user chose" has exactly one
+spelling]:
 
-* an explicit user choice (connect with TLS / without) wins, always;
-* otherwise `httpsStatus` from the API-key probe decides: `1` = TLS
-  available → TLS; `2` = certificate expired → stay plain and surface a
-  warning [D + O R4 §2.1 — the field and its values];
-* with no information, plain HTTP is the default [P].
+* **the user chose TLS**: `scheme` is an explicit `https`/`wss` the
+  caller typed (§2.1's parse kept it), or `ssl` carries a caller-built
+  context (§1.2). TLS; what the probe reports changes nothing;
+* **the user chose plain**: an explicit `http`/`ws` scheme, or
+  `ssl=False` (§1.2). Plain;
+* **"no choice"** — this is the only spelling of "no choice", and it
+  is a conjunction: the input carried **no scheme** (a bare `host` or
+  `host:port`) **and** `ssl=None`. Only then does the probe decide:
+  `httpsStatus` 1 → TLS; 2 → stay plain and surface a warning
+  [D + O R4 §2.1 — the field and its values]; the field absent → plain
+  [P];
+* `warn` is true in exactly one branch: the no-choice branch answered
+  by an expired certificate (2). A TLS choice the caller made is not
+  this library's to second-guess — a handshake failure reports itself
+  [P];
+* `port` is not an input and never a TLS signal (the rule of this
+  paragraph's first sentence; pinned by `tls-003`, whose URL carried
+  port 443 and whose decision never saw it).
+
+A caller that supplies a contradiction — an explicit `https` scheme
+with `ssl=False` — is refused as a configuration error (§3.6's map,
+`url-choice`) before any probe [P]. Cases: `vectors/transport.json`
+(`tls-*`).
 
 2.4 TLS hostnames: certificates cover the Loxone dynamic-DNS name
 `{ip-with-dashes}.{serial}.dyndns.{cloud-domain}`, default domain
@@ -136,10 +156,11 @@ redirects to the device's own address, and the redirect can change
 scheme, host and port together. Rule: after following redirects, the
 transport adopts the **final URL's** scheme/host/port as the session
 base (path `/jdev/cfg/apiKey` stripped); the websocket is then dialled
-in the scheme that matches the adopted HTTPS-ness [O — this is the
-ported open question **F#11**: the historical failure was dialling
-`wss://` against a plain endpoint after a redirect; the rule here is
-the fix, and until F#11 runs the adoption is marked unverified]. The
+in the scheme that matches the adopted HTTPS-ness [I — ported open
+question **F#11**: the historical failure was dialling `wss://` against
+a plain endpoint after a redirect — externally reported, no capture in
+this repository; the rule here is the fix, and until F#11 runs the
+adoption is marked unverified]. The
 adoption is one helper (`apply_redirect_target`) [P]. Loxone's own
 client applies the same shape: it dials the cloud entry point over
 plain HTTP, follows the redirect, and switches to `wss` only when the
@@ -154,9 +175,13 @@ step a pure URL decision plus one HTTP GET through the injected session
 1. **Remote Connect (firmware ≥ 17):** `connect.loxonecloud.com/{snr}`
    → a 307 whose `Location` is the device URL; the newer
    `connect.loxonecloud.com/{snr}/getip?snr={snr}` answers a JSON
-   object whose `url` member is the same target [D R4 §2.3]. Error
+   object whose `url` member is the same target [D R4 §2.3]. The
+   service speaks TLS only — every documented Remote Connect request
+   and every documented target is `https` [D v16 p. 13] — so its
+   resolved target is never a plain dial. Error
    statuses 400/404/500/504 map to the connection error with the code
-   in the message [P — contract error table].
+   in the message [P — the map of §3.6; the contract's error table
+   names the class, not these service statuses].
 2. **CloudDNS (deprecated in 2026; Loxone supports it "at least until
    end of 2026"):** `dns.loxonecloud.com/?getip&snr={snr}&json=true`
    answering `{Code, IP, PortOpen, LastUpdated, IPHTTPS,
@@ -205,13 +230,28 @@ step 4a build exactly this hostname, `.cn` included, from the resolved IP
 and port; applying the rebuild to the §2.5 adopted-redirect IP is this
 library's [P] on that [D] fact; p. 11 says the same host works locally
 with the device's own IP]. A plain (non-TLS) dial keeps the IP [D v16
-p. 10: plain HTTP/WSS-vs-WS needs no hostname]. The serial comes from
-the configuration or the probe (§2.7); without it a TLS dial fails as a
-configuration error rather than an expected certificate failure [P]. A
-Remote Connect target that is already a hostname keeps it [P].
+p. 10: plain HTTP/WSS-vs-WS needs no hostname].
+
+**Rebuild placement, normative** [P — WP-G.12 T-7]: the adoption helper
+`apply_redirect_target` (§2.5) adopts the final URL's scheme/host/port
+**verbatim — it never rebuilds**; the rebuild is one later step,
+`tls_dial_target(scheme, host, port, serial, cloud_domain)`, applied to
+whatever produced the address (the §2.5 adopted triple, a CloudDNS
+pair, a Remote Connect target). It is the single place that reads a
+serial for dialling: a host that is already a hostname passes through
+unchanged [P]; a bare-IP host under a TLS scheme is rebuilt with §2.4's
+builder; and a TLS dial with no serial known — neither configured nor
+from the probe (§2.7) — is refused as the configuration-class error
+`tls-target-no-serial` (§3.6's map) rather than surfacing as an
+expected certificate failure. Cases: `remote-*`, `tls-target-*`.
+
+The adopted triple and the adopted domain are what the session's
+`target` accessor exposes (§5.7; **contract pending gate item
+CG-G10-13 — see `docs/spec/contract-pending.md`**).
 
 The resolution functions are pure URL-in/URL-out; `vectors/transport.json`
-pins them (`remote-*`, `dyndns-*`) with synthetic serials only.
+pins them (`remote-*`, `dyndns-*`, `tls-target-*`) with synthetic
+serials only.
 
 2.7 The API-key probe (`GET /jdev/cfg/apiKey`, §3.1) is the transport's
 only version and capability source before the socket opens. **Parse
@@ -242,7 +282,8 @@ Fields, and the behaviour when one is absent [R + O + P]:
 | `isInTrust` | boolean | unknown trust state; no rule keys on it [R — present in the RE note's capture of the sibling `jdev/cfg/api` shape + P] |
 
 `local` false means the request arrived through a cloud relay — §2.5
-then applies [O]. The firmware version is read from this probe, never
+then applies [D v16 p. 8 step 1c — since 12.1; the adoption itself is
+[I] until F#11 runs]. The firmware version is read from this probe, never
 from `msInfo` (firmware 17 has no firmware field there) [O R4 §2.4]. The
 typed probe result is public: serial, version, https status, local,
 trust [P — the integration's config flow consumes it]. Cases:
