@@ -25,6 +25,26 @@ A session is exactly three things (R3c §4):
 | `snapshot()` | `structure` (`aioloxone.structure.Structure`, delivered by A.8 — see `docs/structure.md`) plus `{state_uuid: StateValue(value, ts, confirmed)}` — everything needed to rebuild a consumer's view after a restart |
 | events | one ordered stream: per-uuid `StateValue`s via `subscribe(uuid, cb)`, everything else as `SessionEvent` objects via `subscribe_events(cb)` |
 | `command(cmd)` | one command to one control, answered by a `CommandResult`, optionally verified by reading a state back |
+| `secured_command(cmd, code)` | the same write for a control the project
+  marked `isSecured`, sent with the visualisation password [D]. `code` never
+  enters a log line, a `repr`, a `CommandResult` or a diagnostic. Mapping:
+  wrong code → `LoxoneSecuredCodeError`; another non-success `Code` →
+  `LoxoneCommandRejected` (carries `code`); no release inside
+  `SECURED_COMMAND_TIMEOUT` → `LoxoneTimeoutError`; a `jLocked` control →
+  `LoxoneLockedError` before anything is sent; no open pass →
+  `LoxoneConnectionError`. `command()` on such a control is refused, not
+  downgraded — see the row below. |
+| `fetch_file(path)` | one **finite** device file — a
+  `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still [D] —
+  as `(body, content_type)`, over the session's adopted base and the HTTP
+  token form. Bodies above `MAX_FETCH_BYTES` are refused before they are
+  read. The URL carries the auth form, so neither the URL nor the raw path
+  is ever logged; the log line is the route word and the byte count,
+  redacted. Whether every generation serves these non-`/jdev` routes with
+  that auth form is unobserved (LC-F.12-5) |
+| `sys_info()` | the raw `/jdev/sys/info` text [O R4 §2.12]; parsing, size
+  cap and BOM handling belong to the structure/control layer, not here, and
+  nothing in the library polls it |
 
 ```python
 unsub = session.subscribe(uuid, on_value)      # callback(StateValue), arrival order
@@ -62,10 +82,28 @@ awaits a sync callback (an old-fork bug that flooded the log).
                             AUTH_REQUIRED ──── close() ──────┘
 ```
 
-- `connect()` bootstraps once: probe, key exchange, auth, structure
-  (cached by `lastModified`), `enablebinstatusupdate`. It raises
-  `LoxoneAuthError` / `LoxoneConnectionError`; after a raise nothing keeps
-  running.
+- `connect()` bootstraps once: probe, public key, websocket open, key
+  exchange, authentication, the version token and the structure (cached by
+  `lastModified`). It raises `LoxoneAuthError` / `LoxoneConnectionError`;
+  after a raise nothing keeps running. It sends no
+  `enablebinstatusupdate`, delivers nothing to any subscriber and emits no
+  `ConnectionChanged`.
+- `start_updates()` arms the push stream: `enablebinstatusupdate`, then the
+  pass's first `ConnectionChanged(CONNECTED)` once the initial tables are in
+  (§Ordering guarantees 1). It is idempotent; once called, every later
+  reconnect pass re-arms itself. A session that never got this call stays
+  `CONNECTING` with `snapshot() == None` — the documented no-information
+  branch, not an error. A first pass that fails after this call ends the
+  session as `connect()` does: the error carries out and nothing keeps
+  running. `close()` does not un-latch it; calling it on a closed session
+  raises `LoxoneConnectionError`.
+
+```python
+    async def connect(self) -> None: ...
+    async def start_updates(self) -> None: ...
+    async def close(self) -> None: ...
+```
+
 - The **supervisor** (A.7) owns reconnection with backoff and jitter,
   token refresh, the keepalive watchdog and state re-sync. Consumers never
   see a raw socket error; they see `RECONNECTING` and later `CONNECTED`
@@ -78,14 +116,64 @@ awaits a sync callback (an old-fork bug that flooded the log).
   `ssl`, `token_store`) is defined by A.6; this contract describes what a
   session *does*, not how you build one.
 
+`StructureStore` is the persistent structure cache, one seam like
+`token_store`:
+
+    async load() -> tuple[bytes, str] | None      # (body, last_modified marker); None = nothing stored
+    async save(body: bytes, last_modified: str) -> None
+
+Construction takes `structure_store=None`, and then the cache is
+memory-only. Without it the whole file is re-downloaded on every pass. A
+stored document is project data: never logged, never handed to a shareable
+payload except through the redaction hook.
+
+`MiniserverSession.target` is the resolved target the session dialled, for
+consumers that must build a URL to the same device (an intercom stream, a
+still image): a frozen, log-safe record
+
+    target: host: str        # the adopted host, the form the session uses
+            port: int        # the adopted port
+            serial: int | None
+            cloud_domain: str | None   # the adopted DataCenter domain, None for a local target
+
+It is refreshed per pass, carries **no credential and no token**, and is the
+only way a consumer learns the adopted cloud domain. Its members are personal
+data (`structure.md` SR-7.5: addresses and the serial), so the record is safe
+to *hold* and to pass to a hostname builder but never safe to log or
+serialise unredacted. Building a device URL from anything else — a hard-coded
+domain, the constructor's host string, a journalled address — is a defect.
+
+`MiniserverSession.https_status: int | None` — the probe's `httpsStatus`
+[O R4 §2.1: `1` TLS available, `2` certificate expired], refreshed on every
+pass, `None` when the probe carried nothing. It is a readout for a repair
+flow; the TLS decision stays the constructor's `ssl` choice.
+
+A consumer may check the supported floor before it builds a session, so
+"firmware too old" is an answer in a configuration flow rather than a failed
+connect: `aioloxone.structure.MINIMUM_SUPPORTED_FIRMWARE` (a tuple of
+integers) and `meets_minimum_firmware(version, minimum=…) -> bool`.
+Unverifiable versions count as supported — a repair must never fire for a
+version the code could not read. The floor's value and its evidence live in
+`docs/spec/auth.md` §4.9 with `structure.md` SR-2.3 taking the same number
+(CG-6: the live-check ids are named there); the contract names the check, not
+the number.
+
+The opt-in `structure_check_interval` is on hold (LC-F.12-4): contract v1
+adds no polling knob.
+
 ### Ordering guarantees
 
 These are the guarantees consumers may rely on (and tests must pin):
 
 1. The **first `ConnectionChanged(CONNECTED)` of a session arrives only
-   after** `enablebinstatusupdate` was accepted **and** the initial value,
-   text, daytimer and weather tables were applied [D + O, old fork].
-   Before that moment `snapshot()` returns `None`.
+   after** `enablebinstatusupdate` was accepted **and** the initial value and
+   text tables have each completed within `INITIAL_TABLES_WINDOW`. The
+   daytimer and weather tables are applied as they arrive and are never
+   waited for: weather exists only with an active weather subscription [D],
+   so waiting for it can never complete on a house without one. A window that
+   expires without both required tables ends the pass as an ordinary
+   retryable failure — never a silent `CONNECTED` on partial state. Before
+   that first `CONNECTED`, `snapshot()` returns `None`.
 2. **Per-uuid ordering**: state callbacks for one uuid fire in the order
    the Miniserver sent the values; a consumer never sees value B before
    value A when B followed A on the wire.
@@ -96,9 +184,15 @@ These are the guarantees consumers may rely on (and tests must pin):
 4. `snapshot()` never goes backwards: while reconnecting it keeps the last
    known values, each with its own `confirmed` flag and reception `ts`.
 5. Auth replies (`getkey2`, `getjwt`, `refreshjwt`, `getvisusalt`, …) are
-   **never** delivered to state callbacks, and NFC Code Touch credential
-   states (`lastcode`, `lasttag`, `events`) never leave the library at all
-   [O, old-fork rule; AGENTS.md].
+   **never** delivered to state callbacks, and the NFC Code Touch credential
+   states (`lastcode`, `lasttag`, `events`, `nfcLearnResult`, `lastid`) are
+   **never delivered raw**: a credential value never appears in a state
+   callback, a `TextStateEvent`, an event payload, a log line, a `repr` or any
+   serialised payload. What a subscriber may receive for one of those uuids is
+   the element-wise redaction with the marker `[redacted]` (see
+   §Serialisation), and the structural rule of `structure.md` SR-7.2 for
+   `nfcLearnResult`'s JSON array; a consumer never has a path to the raw
+   value.
 
 ### State is unknown until confirmed
 
@@ -125,7 +219,13 @@ per-uuid):
 |---|---|---|
 | `ConnectionChanged` | `state`, `reason`, `close_code` | lifecycle transition; `close_code` set when a websocket close caused it [D, 4003–4008 table] |
 | `StructureChanged` | `last_modified` | the structure file changed on the Miniserver |
-| `AuthRequired` | `reason` | credentials/token can't work: `invalid-credentials`, `token-invalid`, `user-blocked`, `user-disabled` |
+| `AuthRequired` | `reason` | credentials or the stored token can no longer
+  work. The reason vocabulary is the contract's existing four —
+  `invalid-credentials`, `token-invalid`, `user-blocked`, `user-disabled` —
+  and it is reached **only** from the mapping of `auth.md` §8.4: `token-invalid`
+  fires only when the spec's one password-login fallback could not run. Every
+  other auth failure is a connection-class failure (`RECONNECTING`), never a
+  reauthentication request. |
 | `TokenChanged` | `token: TokenData` | a fresh token was issued or refreshed — persist it now; never emitted on close, never carries a password |
 | `TextStateEvent` | `uuid`, `icon_uuid`, `text` | text-state table entry (binary identifier 3) [D] |
 | `DaytimerEvent` | `uuid`, `default_value`, `entries` | daytimer table entry (identifier 4) [D]; minutes since local midnight |
@@ -136,6 +236,14 @@ per-uuid):
 Binary identifiers 0 (text), 1 (binary file) and 6 (keepalive) are
 transport-level and produce no consumer events [D, R4 §2.7].
 
+### `StructureChanged`
+
+`session.structure` is the structure the session has **applied**: it is
+readable as soon as `connect()` returns, and on a change the session applies
+the new structure, then emits `StructureChanged`, then dispatches states — so
+a callback reading `session.structure` sees the structure its own event
+announces. The diff is the consumer's (`structure.md` SR-8).
+
 ### `TokenData`
 
 `TokenData` is the persistable token: `token`, `valid_until` (Loxone
@@ -144,8 +252,28 @@ which is the `unsecurePass` **flag** from `getjwt` [D], not a credential.
 There is deliberately **no password field**. The token value is a secret:
 it lives in the data (persistence needs it) but `repr`/`str` show `***`,
 and it never enters a log line. `to_mapping()` / `from_mapping()` are the
-token-store round trip. Whether tokens are requested with permission 2
-(web, hours) or 4 (app, weeks) is decision D7 and belongs to A.4/A.7.
+token-store round trip. Tokens are requested with permission 4 (app, weeks) —
+owner decision D7, recorded below — and the permission is a request parameter,
+not contract data: `TokenData` carries no permission field, and nothing in the
+library infers a lifetime from the value.
+
+`token_rights: int | None = None` carries the raw `tokenRights` value of the
+`getjwt` reply [D v16 p. 16-17 "List of permission bit-flags", p. 30
+"{tokenRights} holds a bitmap"], **undecoded**: the document names the bits
+that gate *access*, but nothing names a bit the library would need to branch
+on, so no rule in the library keys on them and none is invented.
+`to_mapping()` / `from_mapping()` round-trip it when present and tolerate its
+absence, so a token store written before the field exists keeps working and
+never gains a guessed value. `MiniserverSession.token_rights: int | None` is
+the current token's value, `None` before the first token.
+
+`client_uuid: str | None = None` is the client identity the token was issued
+for — the 16-byte id in Loxone's 8-4-4-16 printed form (`auth.md` §4.1), a
+**per-session** value, not a library constant. It is persisted with the token
+and round-tripped by `to_mapping()` / `from_mapping()` (absent in an old
+store → `None`, never a guessed identity). `MiniserverSession` exposes the
+identity it used; construction may override it, and the default stays stable
+across passes for one store.
 
 ## Errors
 
@@ -155,21 +283,29 @@ HA column is guidance for the integration (it uses translation keys).
 
 | Error | Raised when | Home Assistant mapping (guidance) |
 |---|---|---|
-| `LoxoneConnectionError` | unreachable, TLS/DNS failure, retryable close codes | `ConfigEntryNotReady`; `cannot_connect` in flows |
-| `LoxoneTimeoutError` | reply or keepalive missing in time | as above |
-| `LoxoneProtocolError` | wire violation: bad header, body without header, body overrun, unknown identifier, unparsable text reply (carries `reason`) | reconnect (framing resyncs); a repeat across reconnects is `RepairRequired`-worthy — the stream, not the network, is broken |
+| `LoxoneConnectionError` | unreachable, TLS/DNS failure, retryable close codes, **and a configuration refusal — a target that cannot be parsed or an unparsable probe reply (`reason="configuration"`, or the section's own sub-word such as `probe-reply-unparsable`)** | `ConfigEntryNotReady`; `cannot_connect` in flows |
+| `LoxoneTimeoutError` | reply or keepalive missing in time, **or a secured queue entry expiring unreleased inside `SECURED_COMMAND_TIMEOUT`** | as above |
+| `LoxoneProtocolError` | wire violation: bad header, body without header, body overrun, unknown identifier, unparsable text reply, **a payload that is not XML (`reason="not_xml"`) or not an object (`reason="not_an_object"`)** (carries `reason`) | reconnect (framing resyncs); a repeat across reconnects is `RepairRequired`-worthy — the stream, not the network, is broken |
 | `LoxoneOutOfServiceError` | restart announced (identifier 5, `Code 503`) | `ConfigEntryNotReady` |
 | `LoxoneSlotsExhaustedError` | `Code`/close 901 or 4008 (carries `code`) | `ConfigEntryNotReady` + repair hint |
 | `LoxoneAuthError` | authentication/authorisation failed | `ConfigEntryAuthFailed` → reauth flow |
 | `LoxoneInvalidCredentialsError` | password rejected after a real challenge | `invalid_auth` |
-| `LoxoneTokenError` | token invalid/refresh rejected (incl. 477 [X], see LC-A.2-1) | reauth flow |
+| `LoxoneTokenError` | **recorded by the auth machine** when it drops a dead token and runs its one password login (`auth.md` §4.7): that recovery is internal and a consumer never sees it. The transport raises it on exactly one branch — the dead token with **no** password login available to fall back on (`auth.md` §8.4) — and on no other. | reauth flow, on that branch only |
 | `LoxoneUserBlockedError` | close 4003, fatal [D, O] | reauth flow, retry would extend the lockout |
 | `LoxoneUserDisabledError` | close 4006, fatal [D, O] | reauth flow |
 | `LoxoneCommandError` | command path failed (base of the three below) | translated `HomeAssistantError` |
 | `LoxoneCommandRejected` | non-success LL `Code` (carries `code`) | `HomeAssistantError` |
 | `LoxoneSecuredCodeError` | wrong visualisation password (`Code 500` on `ios` [D]) | `HomeAssistantError` |
 | `LoxoneLockedError` | control is `jLocked`/read-only, checked before sending (carries `reason`) | `ServiceValidationError` |
-| `LoxoneUnsupportedError` | type/command/firmware unsupported (carries `reason`) | repair issue / `ServiceValidationError` |
+| `LoxoneArgumentError` | a command refused **before sending** because an
+  argument is outside its documented domain (`reason="argument_out_of_range"`)
+  or the control has no such command (`reason="no_such_command"`). Base of
+  `LoxoneCommandError`, also a `ValueError`: a refused command never reaches
+  the wire (controls README §Arguments out of range). | `ServiceValidationError` |
+| `LoxoneUnsupportedError` | type/command/firmware unsupported (carries
+  `reason`), **and `command()` called for a control the project marked
+  `isSecured` — `reason="secured-control"`, raised before anything is sent** |
+  repair issue / `ServiceValidationError` |
 
 Transport exceptions (`aiohttp.ClientError`, `TimeoutError`, `OSError`)
 are wrapped at the boundary (`raise … from err`). Programming errors
@@ -186,8 +322,31 @@ raises `TypeError`. Every output validates against
 `schema/contract-v1.json`; the field names are the Python field names,
 snake_case. Corpus expected-events use the same shapes (`docs/corpus.md`).
 
+`to_jsonable(obj, *, redact=None)` converts contract objects to plain JSON
+data. `aioloxone.redaction` is the single redaction rule set:
+`PERSONAL_FIELDS` marks the fields, `redacted_payload(obj)` produces a
+shareable payload, and `redact=` opts a general caller in — the default keeps
+today's output. `PERSONAL_FIELDS` **is** the set of `structure.md` SR-7.5, in
+one place: the serial number, Miniserver name, project name, local and remote
+URLs, hostname, location, latitude/longitude/altitude, currency, the current
+user's name and uuid, media-server MAC addresses and hosts, and every
+project-chosen name (rooms, categories, controls, operating-mode names). The
+whole-document payload (`Structure.raw`, and each control's `details`) is
+**never** serialised: `to_jsonable` refuses it rather than emitting a copy
+that happens to look clean. The output of `redacted_payload` keeps these
+shapes and field names, so a schema-validating consumer sees one document
+whether redacted or not. Two consumers never opt in, because they never opt
+out: the recorder in `aioloxone.testing` and the integration's diagnostics
+export always redact (CG-3's ruling), each with a test that fails when a
+personal field survives.
+
 ## Versioning
 
+- Contract v1 is **unreleased** (owner ruling of 2026-11-04,
+  `docs/spec/contract-pending.md` § "Owner ruling (2026-11-04)"): no consumer
+  has shipped against it, so the items the ruling marks *meaning change*
+  (CG-G10-1, CG-G10-2 and the mood-id and `analog_value` rows of CG-G10-12)
+  land as v1 corrections, not as a MAJOR.
 - `CONTRACT_VERSION = 1` mirrors `schema/contract-v1.json`; a document
   from a newer contract must be rejected, never guessed at.
 - SemVer for the package: an additive change (new optional field, new
