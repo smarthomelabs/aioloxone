@@ -287,6 +287,16 @@ bash_case deny "sed -i '' s/exit/exit/ docs/provenance/owner-patches/guard-clean
 bash_case deny 'uv lock'
 bash_case deny 'uv add httpx'
 bash_case deny 'uv remove pytest'
+# REVIEW-G.1 finding 1: `scripts/r3/dispatch.sh` is the orchestrator's — it makes the
+# removal commit with `--no-verify` and writes another lane's worktree, and the review
+# measured a lane invoking it was allowed. Armed it is a denial; unarmed it is the
+# orchestrator's own session, and reading the script is always fair.
+bash_case deny 'bash scripts/r3/dispatch.sh protocol' "$repo" CLEAN_ROOM=1
+bash_case deny 'bash scripts/r3/gate.sh R.3-beta' "$repo" CLEAN_ROOM=1
+bash_case deny "bash $repo/scripts/r3/dispatch.sh --gate protocol" "$repo" CLEAN_ROOM=1
+bash_case deny 'echo x > scripts/r3/dispatch.sh'
+bash_case allow 'sed -n 1,20p scripts/r3/dispatch.sh' "$repo" CLEAN_ROOM=1
+bash_case allow 'bash scripts/r3/dispatch.sh protocol' "$repo" # unarmed: the orchestrator
 bash_case deny 'uv lock --upgrade'
 bash_case deny 'uv sync'
 bash_case deny 'uv run pytest tests/meta -q' # re-resolves, and uv.lock is owner-only

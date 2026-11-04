@@ -699,6 +699,21 @@ check deny on guard_paths.sh "path:$primary/.git/hooks/pre-commit"
 check deny on guard_paths.sh "path:$primary/.git/config"
 check deny on guard_paths.sh "path:$HOME/.claude/settings.json"
 check deny on guard_paths.sh "path:$HOME/.config/opencode/config.json"
+# REVIEW-G.1 finding 1: the orchestrator's lane dispatcher and gate runner are not a
+# lane's tools. `dispatch.sh` makes the removal commit with `--no-verify` and writes
+# another lane's worktree, and the review measured that a lane running it was **allowed**
+# by the guard. The seatbelt profile WP-G.1 ships is read-deny only, so this is the layer
+# that closes it; writing the scripts is owner-only too (`scripts/r3/` on the list).
+check deny on guard_bash.sh 'command:bash scripts/r3/dispatch.sh protocol' "$lane"
+check deny on guard_bash.sh 'command:bash scripts/r3/gate.sh R.3-beta' "$lane"
+check deny on guard_bash.sh "command:$lane/scripts/r3/dispatch.sh --gate protocol" "$lane"
+check deny on guard_bash.sh 'command:echo x > scripts/r3/dispatch.sh'
+check deny on guard_paths.sh 'path:scripts/r3/dispatch.sh'
+check deny on guard_paths.sh 'path:scripts/r3/sandbox.sb'
+# …and the two things that rule must not eat: reading the dispatcher to see what it
+# refuses to do, and the orchestrator's own unarmed session running it.
+check allow on guard_bash.sh 'command:sed -n 1,20p scripts/r3/dispatch.sh'
+check allow off guard_bash.sh 'command:bash scripts/r3/dispatch.sh protocol'
 # The last two lines of G-5's evidence are the OpenCode plugin: `apply_patch` was not
 # mapped at all, and `patchText` headers were never parsed. The plugin is TypeScript and
 # cannot be invoked from here, so the header parsing is proved in the WP-G.3 report
