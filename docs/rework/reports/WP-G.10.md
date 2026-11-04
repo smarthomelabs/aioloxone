@@ -56,7 +56,7 @@ it.
 | CG-G10-4 | `secured_command(cmd, code)` is the only secured write; `command()` on an `isSecured` control raises `LoxoneUnsupportedError(reason="secured-control")` before sending; `LoxoneTimeoutError` row widened to secured-queue expiry | `docs/contract.md` operations table + §Errors two rows | A | refuse before sending, never downgrade |
 | CG-G10-5 | five withheld credential names (`lastcode`, `lasttag`, `events`, `nfcLearnResult`, `lastid`); **one** delivery ruling: element-wise `[redacted]`, never raw, `TextStateEvent` included | `docs/contract.md` §Ordering guarantees 5 | A (narrows a leak) | marker, never raw |
 | CG-G10-6 | `PERSONAL_FIELDS` **is** SR-7.5's set; `Structure.raw` never serialised; the two always-redact consumers named | `docs/contract.md` §Serialisation | A | SR-7.5 is the set |
-| CG-G10-7 | `LoxoneTokenError` internal/diagnostic; `AUTH_REQUIRED` for exactly `invalid-credentials` / `user-blocked` / `user-disabled`; the reason→(error, reason) table | `docs/contract.md` §Errors `LoxoneTokenError` row + §Events `AuthRequired` row | A (clarification; class stays public) | the table, no invented mapping |
+| CG-G10-7 | the auth reason→(error, `AuthRequired` reason) table, mirrored from `auth.md` §8.4 (WP-G.11's); `LoxoneTokenError` recorded by the machine, raised only on the token-without-fallback branches | `docs/contract.md` §Errors `LoxoneTokenError` row + §Events `AuthRequired` row | A (clarification; class stays public) | the table, no invented mapping; two rows ⚠ (§9) |
 | CG-G10-8 | refusal-word classes: new `LoxoneArgumentError(LoxoneCommandError, ValueError)` for `argument_out_of_range` / `no_such_command`; `not_xml` / `not_an_object` on `LoxoneProtocolError`; configuration word on `LoxoneConnectionError`; `LoxoneUnsupportedError` gains `reason=` keyword | `docs/contract.md` §Errors one row + two clauses | A | the word→class table |
 | CG-G10-9 | `token_rights: int \| None`, raw, undecoded, **stored** on the acquire and refresh success rows | `docs/contract.md` §"`TokenData`"; `schema/contract-v1.json` optional property | A | `int \| None`, stored per token |
 | CG-G10-10 | `TokenData.client_uuid: str \| None = None`, persisted and round-tripped (alternative: rule it a library constant and strike the field) | `docs/contract.md` §"`TokenData`"; schema optional property | A | persist + round-trip; read through the session, not the constant |
@@ -81,6 +81,16 @@ it.
 with G.11's `auth.md` §4.1/§4.10 wording fix (the "no document names the bits"
 sentence and the two acquire/refresh rows that never store the value). The
 contract half and the spec half are one fact.
+
+**Two more, from review round 1 (both inside CG-G10-7, both ⚠ in its
+table):** (a) the surface of a dead token whose §4.7 fallback login **failed
+or could not run** — `LoxoneTokenError` + `AuthRequired(token-invalid)`
+(`auth.md` §8.4, built) vs a connection error with no prompt (this package's
+round 0) or the password error word (auth.md §4.7's own bullet, for the
+refused branch only); (b) the raised class for `hash-alg-unsupported` —
+`LoxoneUnsupportedError` (§8.4, built) vs `LoxoneAuthError` (round 0). Each
+interim build and both candidates are stated in the section; §9 has the
+side-by-side.
 
 ---
 
@@ -350,6 +360,98 @@ each status check and never committed; `prek install` deliberately not run
   must be empty and `-- docs/rework` must list exactly one file: this report.
 * **Ids are stable.** Every `CG-G10-<n>` a parallel package cites resolves to
   the section its prompt expected (§"CG-G10 id deviations" at the top).
+
+---
+
+## 9. Review round 1 (REVIEW-G.10 at `68720e1`, verdict MERGE-CANDIDATE)
+
+Fixed as one delta commit on top of `f7d1176`; no existing commit rewritten.
+Scope stayed exactly the three permitted files.
+
+### R-1 — CG-G10-7 vs G.11's `auth.md` §8.4 (the content clash)
+
+Resolution: **`auth.md` §8.4 is the owning mapping** (it is T-14's deliverable
+and says the gate may adopt it verbatim); `contract-pending.md` CG-G10-7 is
+rewritten as the contract-side mirror and now answers every row the same way.
+`auth.md` is G.11's file and was **not touched** by this package (still
+byte-identical to `main`). Where §8.4 and this package's round-0 draft
+genuinely conflict, the row states **one** interim behaviour — the more
+defensive one (never a reauth prompt for a device/network fact; never a dead
+session with no prompt when a credential is really needed) — marked **⚠
+awaiting owner ruling — final class/reason may change under CG-G10-7**,
+naming both candidates. Tie-break rule, stated in the section: never a
+reauthentication prompt for a fact about the device or the network, and never
+a dead session with no prompt at all when a credential really is needed.
+
+Row by row — G.11 §8.4 (branch `wp/G.11-protocol-and-auth` at `ffde9cf`) vs
+the final CG-G10-7 interim table:
+
+| machine reason | `auth.md` §8.4 (G.11, owning) | CG-G10-7 interim (built) | state |
+|---|---|---|---|
+| `credentials-rejected` | `LoxoneInvalidCredentialsError` / `invalid-credentials` | same + `reason=` keyword (CG-G10-8's widening) | agree |
+| `token-invalid` | success → nothing; **failed or absent** → `LoxoneTokenError` / `token-invalid` | four-branch fallback table, same surface; refused and could-not-run branches each **⚠** (candidates: round-0 no-prompt connection error; §4.7's own password word for the refused branch) | ⚠ surface identical to §8.4, word/class of the refused branch awaits the owner |
+| `user-blocked` (4003) | `LoxoneUserBlockedError` / `user-blocked` | same | agree |
+| `user-disabled` (4006; LL 423, T-31) | `LoxoneUserDisabledError` / `user-disabled` | same | agree |
+| `token-rights-denied` (403 `getjwt`) | `LoxoneAuthError` / **none** | same + `reason=` | agree |
+| `hash-alg-unsupported` | `LoxoneUnsupportedError` / **none** | same + `reason=` **⚠** (round 0 said `LoxoneAuthError`) | ⚠ built as §8.4; raised class awaits the owner |
+| `public-key-stale` | `LoxoneConnectionError` per pass; repair flow at `PUBLIC_KEY_FAILURE_LIMIT` / **none** | same / **none**; transient note: merged §4.10 + vector `am-keyexchange.401` still tag `auth` until G.11 merges (its tree already says `connection`) | agree with §8.4 (transient vs *merged* tree, documented, cannot fork a lane) |
+| `keyexchange-rejected`, `key-request-rejected`, `token-command-refused`, `token-acquisition-refused`, `auth-deadline` | `LoxoneConnectionError` / **none** | same + `reason=` | agree |
+| `token-refresh-failed` (connection kind) | `LoxoneConnectionError`, `RECONNECTING` / **none** | same + `reason=` | agree |
+| `timeout` | `LoxoneTimeoutError` / **none** | same | agree |
+| `connection-lost` | `LoxoneConnectionError` / **none** | same | agree |
+| `reply-in-wrong-state` | nothing raised, diagnostic only / **none** | same | agree |
+| `salt-rejected`, `salt-unusable` | `LoxoneCommandRejected` on the entry's future / **none** | same | agree |
+| wrong visualisation password (500 on `ios`) | `LoxoneSecuredCodeError` / **none** | same | agree |
+
+The `AuthRequired` vocabulary stays contract v1's four values; "close it at
+three" is recorded as **owner option B** in the section (the schema field is
+a free string with a described vocabulary, so it is prose, not a schema
+break). `AGENTS.md`'s never-kill rule restated unchanged. No CG id renamed,
+renumbered or added.
+
+### R-3…R-6 — cheap correctness fixes (all applied)
+
+| finding | disposition |
+|---|---|
+| R-3 (V-2 "six cases") | `docs/spec/README.md` §3's V-2 now says **seven**: six top-level `error` (`ctl-cl-019`, `ctl-en-008`, `ctl-au-008`, `ctl-sy-010`, `ctl-sy-012`, `ctl-lt-025`) plus `ctl-ir-007`'s top-level `errors` **beside** `expect` — recount verified by script over `docs/spec/vectors/*.json` |
+| R-4 (Old-id map scope claim false) | the scope sentence now says the old ids appear "only in this subsection **and in lines that name this file**", and the CG-G10-1 header no longer cites a bare old id (it points to the map's first row); `grep -n 'CG-F12' docs/spec/contract-pending.md \| grep -v 'contract-pending\.md'` prints nothing |
+| R-5 (wrong anchor on `public-key-stale`) | the anchor is `auth.md` §2.5–§2.6, verified against both trees (main has §2.6 at :150; G.11's re-fetch/limit discussion is §2.6); §4.4a appears in the section **only** as the explicit "unrelated rule" contrast — the re-fetch-next-pass claim was never §4.4a's |
+| R-6 (CG-G10-6 says CG-3 "created" the module) | reworded: CG-3 **accepted** 2026-11-01 and named the module; the module is **not built** — `git grep -n 'PERSONAL_FIELDS' main -- src` is empty — the R.3 `contract` lane creates it (`RUN-R.3.md` contract row; README §2.2 marks it *(new)*) |
+
+### R-2, R-7, R-8 — deferred (not this package's files)
+
+* **R-2** — G.11 ships `docs/spec/vectors/messages.json` with no
+  `docs/spec/README.md` §2.1 row, so the **merged** orphan check prints
+  `unmapped: ['messages.json']`. Deferred to the orchestrator's merge
+  follow-up; G.11's §2.1 row is exactly the hand-off §6 already demands of
+  G.11 ("add `vectors/messages.json` and README §2.1's new group row in the
+  same commit").
+* **R-7** — `docs/spec/controls/README.md`'s §Vectors still teaches the
+  top-level `error` spelling that README §3 retires. G.14's file; queued
+  with the §6 G.14 hand-off.
+* **R-8** — this report's "CG-G10 id deviations" list omitted G.11's
+  `CG-G10-9` citation (`auth.md` §9.2 cites the gate for `token_rights`).
+  Record-only here; the deviation list belongs to this package's own
+  deliverable round and G.11's citation matches §1's subject, so nothing
+  diverges. Folded into G.14/merge-follow-up reporting.
+
+### Round-1 verification
+
+All run in `.wt/G.10` after the delta commit, `uv.lock` restored before each
+status check (`git checkout -- uv.lock`), everything under `uv run --no-sync`:
+
+| check | command | exact result |
+|---|---|---|
+| citation lint | `uv run --no-sync python scripts/provenance/citations.py docs/spec --report-only` | `citations: 0 hit(s) in 0 file(s) under docs/spec` / `no citations found`, exit 0 (an earlier draft of the new note tripped this on the term `fork`; the heading now reads "cannot split the lanes") |
+| orphan check | README §2.3 one-liner, verbatim | `files named in 2.1: 20` · `vectors on disk: 20` · `unmapped: []` · `named but absent: []` · `named twice: []` |
+| write scope | `git diff df26724..HEAD --name-only` | exactly `docs/rework/reports/WP-G.10.md`, `docs/spec/README.md`, `docs/spec/contract-pending.md` |
+| protected paths | `git diff df26724..HEAD -- docs/contract.md docs/provenance` | empty |
+| old-id filter | `grep -n 'CG-F12' docs/spec/contract-pending.md \| grep -v 'contract-pending\.md'` | nothing (exit 1) — R-4 holds |
+| table cross-check | script over the two §8.4/CG-G10-7 tables | 14 rows ↔ 14 rows, reason-key lists **identical** (`True`); raised-error and `AuthRequired` columns agree on all 13 concrete rows; the only differing row is `token-invalid`, which defers to the branch table — whose surface (`failed or absent` → `LoxoneTokenError` + `token-invalid`) is §8.4's verbatim |
+| suite | `uv run --no-sync pytest -q` | **1828 passed in 35.32s** |
+| hooks | `uv run --no-sync prek run --all-files` | **all 17 hooks Passed** |
+| trailers | `git log df26724..HEAD --format=%B \| grep -iE 'co-authored-by\|assisted-by\|signed-off-by'` | empty (exit 1) |
+| worktree | `git status --short` after `git checkout -- uv.lock` | clean |
 
 Not merged, per the package rules: `wp/G.10-contract-gate-and-lanes` is left
 for review with `docs/rework/queue/REVIEW-template.md`.

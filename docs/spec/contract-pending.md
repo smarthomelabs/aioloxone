@@ -38,7 +38,7 @@ implementer may not open.
 | CG-G10-4 | `secured_command` is the only secured write; `command()` refuses a secured control; timeout row widened | the secured-write draft + T-12 | additive (MINOR) + one row widened | refuse before sending |
 | CG-G10-5 | five credential names, one delivery ruling | the credential-list draft, corrected (T-11) | additive narrowing (MINOR) | marker, never raw |
 | CG-G10-6 | one `PERSONAL_FIELDS`; `Structure.raw` never serialised; two always-redact consumers | the redaction draft + T-45 | additive (MINOR) | SR-7.5 is the set |
-| CG-G10-7 | `LoxoneTokenError` internal; `AUTH_REQUIRED` three reasons only; the reason→error table | T-14 | clarification (MINOR) + a table no code may invent | table below |
+| CG-G10-7 | the auth reason→(error, `AuthRequired` reason) table; `LoxoneTokenError` recorded by the machine, raised on one branch; `AUTH_REQUIRED` only where the table says so | T-14 | clarification (MINOR) + a table no code may invent | table below; **two rows ⚠ awaiting the owner** |
 | CG-G10-8 | the refusal words get classes: `LoxoneArgumentError`, protocol reasons, configuration word | T-13 | additive (MINOR) | table below |
 | CG-G10-9 | `token_rights: int \| None`, raw and undecoded | the token-rights draft, type corrected | additive (MINOR) | `int \| None` |
 | CG-G10-10 | `TokenData.client_uuid: str \| None = None`, persisted | T-33 | additive (MINOR) | persist and round-trip |
@@ -49,10 +49,14 @@ implementer may not open.
 
 ### Old-id map
 
-The previous round's gate ids appear **only in this subsection**. Anywhere
-else in `docs/spec/`, a pointer to a pending contract change is written with a
-`CG-G10` id — that is what the "every old mention names this file" check in
-the WP-G.10 package measures, and these rows are the whole residual.
+The previous round's gate ids appear **only in this subsection and in lines
+that name this file** (the CG-G10-1 header's supersession note and CG-G10-11's
+carried table key their rows by the old id, and every one of those lines names
+`docs/spec/contract-pending.md`, which is exactly the pointer rule stated
+above). Everywhere else in `docs/spec/`, a pointer to a pending contract change
+is written with a `CG-G10` id — that is what the "every old mention names this
+file" check in the WP-G.10 package measures, and these rows are the whole
+residual for this file.
 
 | old id (previous round, `docs/spec/contract-pending.md` item today) | this file |
 |---|---|
@@ -73,8 +77,9 @@ the WP-G.10 package measures, and these rows are the whole residual.
 
 ## CG-G10-1 — two-phase bootstrap: `connect()`, then `start_updates()`
 
-**Supersedes** the previous round's bootstrap proposal (`CG-F12-1` → this
-file's Old-id map; the draft itself is in a report a lane may not read).
+**Supersedes** the previous round's bootstrap proposal (its old id is the
+first row of the Old-id map above; the draft itself sits in a report a lane may
+not read).
 **Finding** T-75 (first-pass failure edges). **Spec owner:**
 `docs/spec/transport.md` §3.7, §7.1; the fake's ordering knob is
 `testing.md` §3.
@@ -130,8 +135,9 @@ keeps its states and gains the edges marked *first pass*):
 4. A first-pass failure — before `connect()` returns, or after
    `start_updates()` and before the first `CONNECTED` — raises the contract
    error out of the call the caller is in, leaves nothing running, and emits
-   no `CONNECTED`. `AUTH_REQUIRED` is reached only for the three reasons of
-   CG-G10-7.
+   no `CONNECTED`. `AUTH_REQUIRED` is reached only where CG-G10-7's table
+   names an `AuthRequired.reason`, and a first-pass auth failure reaches it only
+   through that table — never because the pass failed.
 5. `close()` stays idempotent and latching and does not un-latch
    `start_updates()`; calling `start_updates()` on a closed session raises
    `LoxoneConnectionError`.
@@ -420,14 +426,18 @@ no consumer may depend on a credential arriving (AGENTS rule 2).
 Old-id map). **Spec owner:** `structure.md` SR-7.5,
 SR-7.6; CG-3 as accepted by the owner on 2026-11-01.
 
-**Conflict.** Contract §Serialisation names only `to_jsonable(obj)`. CG-3's
-ruling created `aioloxone.redaction` with `PERSONAL_FIELDS`, and SR-7.5
-enumerates the personal fields **wider** than the marked set the first draft
-carried (serial number, Miniserver name, project name, local/remote URLs,
-hostname, location, latitude/longitude/altitude, currency, the current user's
-name and uuid, media-server MAC/hosts, and every project-chosen name). The
-contract also never says what happens to `Structure.raw`, which holds the
-whole document.
+**Conflict.** Contract §Serialisation names only `to_jsonable(obj)`. CG-3 was
+**accepted** on 2026-11-01 and fixed the names of the module
+`aioloxone.redaction` (`PERSONAL_FIELDS`, `redacted_payload`, `redact=`) —
+**the module is not built yet**: no `src/aioloxone/redaction.py`, no
+`PERSONAL_FIELDS` anywhere in `src/`; the R.3 `contract` lane creates it
+(`RUN-R.3.md`'s contract row: "`redaction.py` (new, CG-3)";
+`docs/spec/README.md` §2.2 marks it *(new)*). SR-7.5 enumerates the personal
+fields **wider** than the marked set the first draft carried (serial number,
+Miniserver name, project name, local/remote URLs, hostname, location,
+latitude/longitude/altitude, currency, the current user's name and uuid,
+media-server MAC/hosts, and every project-chosen name). The contract also never
+says what happens to `Structure.raw`, which holds the whole document.
 
 **Proposed contract text** (extends §Serialisation):
 
@@ -483,76 +493,168 @@ forbade.
 
 ---
 
-## CG-G10-7 — `AUTH_REQUIRED` has three reasons; the token error is internal
+## CG-G10-7 — the auth reason → contract mapping; the token error is recorded, raised on one branch
 
-**From** finding T-14. **Spec owner:** `auth.md` §4.6, §4.7, §4.10, §8;
-contract §Lifecycle, §Events (`AuthRequired`), §Errors.
+**From** finding T-14. **Spec owner:** `auth.md` §2.5–§2.6, §4.6, §4.7, §4.10
+and the reason→mapping table `auth.md` §8.4 (the section WP-G.11 supplies with
+T-14's content); contract §Lifecycle, §Events (`AuthRequired`), §Errors.
+
+**Reconciled with WP-G.11 (review R-1).** `auth.md` §8.4 states this mapping
+from the machine's side and says the gate may adopt it verbatim; this section
+is the contract-side mirror, and the two now answer every row the same way.
+Two rows of the round-0 table were contested (`token-invalid`, whose surface
+splits into branches, and `hash-alg-unsupported`); each contested branch is
+marked **⚠ awaiting owner ruling — final class/reason may change under
+CG-G10-7**, states the **one** behaviour an R.3 lane builds today, and names
+both candidates. The tie went, every time, to `auth.md` §8.4 and to the reading
+that cannot mis-route a consumer: never a reauthentication prompt for a fact
+about the device or the network, and never a dead session with no prompt at all
+when a credential really is needed.
 
 **Conflict.** Contract §Errors presents `LoxoneTokenError` as a raised error
 mapped to "reauth flow", while `auth.md` §4.7 says the token error is
 **recorded, not raised past the machine**, and §4.10 fails a pass with
-connection-class or auth-class outcomes named by *reason*, six of which the
-contract never maps. A lane reading only the contract raises a token error on
-a dead token and emits `AUTH_REQUIRED` for reasons that mean "the network is
+connection-class, auth-class or fatal outcomes named by *reason*, most of which
+the contract never maps. A lane reading only the contract raises a token error
+on a dead token and emits `AUTH_REQUIRED` for reasons that mean "the network is
 broken".
 
 **Proposed contract text.** §Errors' `LoxoneTokenError` row and §Events'
 `AuthRequired` row:
 
 ```
-| `LoxoneTokenError` | **internal/diagnostic only**: the auth machine records
-  it when it drops a dead token and runs its one password login
-  (`auth.md` §4.7); it is not raised past the machine, and a consumer never
-  catches it. Kept public for diagnostics and for the shipped name. |
-  (none — not a consumer-visible failure) |
+| `LoxoneTokenError` | **recorded by the auth machine** when it drops a dead
+  token and runs its one password login (`auth.md` §4.7): that recovery is
+  internal and a consumer never sees it. The transport raises it on exactly one
+  branch — the dead token with **no** password login available to fall back on
+  (`auth.md` §8.4) — and on no other. | reauth flow, on that branch only |
 ```
 
 ```
 | `AuthRequired` | `reason` | credentials or the stored token can no longer
-  work. The reason vocabulary is closed at three values —
-  `invalid-credentials`, `user-blocked`, `user-disabled`. Every other auth
-  failure is a connection-class failure (`RECONNECTING`), not a reauthentication
-  request. |
+  work. The reason vocabulary is the contract's existing four —
+  `invalid-credentials`, `token-invalid`, `user-blocked`, `user-disabled` —
+  and it is reached **only** from the mapping of `auth.md` §8.4: `token-invalid`
+  fires only when the spec's one password-login fallback could not run. Every
+  other auth failure is a connection-class failure (`RECONNECTING`), never a
+  reauthentication request. |
 ```
 
-**Interim rule (binding today).** The reason→(error, `AuthRequired` reason)
-table. A lane implements **this table** and invents no other mapping; the
-reason words are `auth.md` §4.10's, unchanged.
+**Owner option B** (not built, the owner's call): close the `AuthRequired`
+vocabulary at three values by dropping `token-invalid` from §Events and from
+`schema/contract-v1.json`'s description of the field (the field is a free
+string with a described vocabulary, so this is prose, not a schema break).
+Option B then needs a stated surface for the no-fallback branch — this section
+builds option A because B leaves that session dead with no prompt.
 
-| auth reason (`auth.md` §4.10) | outcome | raised error | `AuthRequired.reason` |
-|---|---|---|---|
-| `public-key-stale` | connection class — retryable, keep the token, retry the key per §4.4a | `LoxoneConnectionError(reason="public-key-stale")` | none |
-| `hash-alg-unsupported` | auth class — fail the pass, keep the token | `LoxoneAuthError(reason="hash-alg-unsupported")` | none |
-| `credentials-rejected` | auth class — password rejected after a real challenge | `LoxoneInvalidCredentialsError(reason="credentials-rejected")` | `invalid-credentials` |
-| `token-rights-denied` | auth class — the token's permission was refused (403) | `LoxoneAuthError(reason="token-rights-denied")` | **none** — the user must be given more rights, not re-entered |
-| `token-invalid` | **internal** — token dropped, never killed, one password login in the same pass | none past the machine (`LoxoneTokenError` recorded) | none |
-| `token-refresh-failed` | connection class — the token is kept, never killed | `LoxoneConnectionError(reason="token-refresh-failed")` | none |
-| `user-blocked` (close 4003) | fatal, never retried | `LoxoneUserBlockedError` | `user-blocked` |
-| `user-disabled` (close 4006) | fatal, never retried | `LoxoneUserDisabledError` | `user-disabled` |
+**Interim rule (binding today).** One table, mirrored from `auth.md` §8.4. A
+lane implements **this table** and invents no other mapping. The reason words
+and the machine's own class tag (`auth` / `connection` / `fatal`) are
+`auth.md` §4.10's and its vectors'; the raised class is the contract's.
+
+| auth reason (`auth.md` §4.10 / §8.4) | machine class | raised error (transport) | `AuthRequired.reason` | why |
+|---|---|---|---|---|
+| `credentials-rejected` | auth | `LoxoneInvalidCredentialsError(reason="credentials-rejected")` | `invalid-credentials` | the password itself was refused after a real challenge (§4.7) |
+| `token-invalid` | **internal** — the machine records it, drops the token (never kills), runs §4.7's one password login | **see the branch table below** | see the branch table | a dead token a password login healed is not the user's problem |
+| `user-blocked` (close 4003) | fatal, never retried | `LoxoneUserBlockedError` | `user-blocked` | retrying extends the lockout (§8.1) |
+| `user-disabled` (close 4006; on a token command also LL `423` — §4.7, the carrier WP-G.11's T-31 names) | fatal, never retried | `LoxoneUserDisabledError` | `user-disabled` | fatal from either carrier; the mapping is identical on purpose |
+| `token-rights-denied` (403 on `getjwt`) | auth | `LoxoneAuthError(reason="token-rights-denied")` | **none** | the *rights config* rejects this client: re-entering a password changes nothing — a repair hint, not a reauth |
+| `hash-alg-unsupported` **⚠** | auth (fail the pass, keep the token, not retried) | `LoxoneUnsupportedError(reason="hash-alg-unsupported")` — the `reason` keyword is CG-G10-8's widening | **none** | the challenge spoke an algorithm outside §3.1a: a firmware fact, not a credential fact |
+| `public-key-stale` | connection (see the transient note below) | `LoxoneConnectionError(reason="public-key-stale")` | **none** | the server refused a key it served itself (§2.5); nothing here says the credentials are wrong |
+| `keyexchange-rejected`, `key-request-rejected`, `token-command-refused`, `token-acquisition-refused`, `auth-deadline` | connection | `LoxoneConnectionError(reason=<the word>)` | **none** | §4.7's "any other code": nothing in the reply says the credentials are wrong |
+| `token-refresh-failed` (connection kind, §4.6 exhausted) | connection | `LoxoneConnectionError(reason="token-refresh-failed")`; the transport reports `RECONNECTING` | **none** | the token is **kept** — an auth prompt would invite the user to destroy a working credential |
+| `timeout` | connection | `LoxoneTimeoutError` | **none** | contract §Errors |
+| `connection-lost` (a non-fatal close) | connection | `LoxoneConnectionError` | **none** | contract §Errors |
+| `reply-in-wrong-state` | — | **nothing raised**: a diagnostic value only (§4.10) | **none** | defence-in-depth artefact, not a failure |
+| `salt-rejected`, `salt-unusable` (§6.4, per secured-queue entry) | — | `LoxoneCommandRejected` carrying the reason, on that entry's future | **none** | one secured command failed; the connection is healthy |
+| wrong visualisation password (`Code 500` on `ios`, §6.2) | — | `LoxoneSecuredCodeError` | **none** | a *different* password failed; the session stays authenticated |
+
+`token-invalid` — what §4.7's one password login did decides the surface, and
+only these branches exist. The first two rows are `auth.md` §8.4's row
+(`failed` **or** `absent` → `LoxoneTokenError`); "failed" means **answered and
+refused** — an *unanswered* login (timeout, close) is §4.7's last row and
+§8.4's own "never an auth problem on connection failures" invariant, so it is
+the connection branch, not an auth one.
+
+| the one password login of §4.7 | raised error | `AuthRequired.reason` |
+|---|---|---|
+| succeeded | none | none |
+| **answered and refused** **⚠** | `LoxoneTokenError` | `token-invalid` |
+| **could not run**: the token store carries no password, so there is no fallback **⚠** | `LoxoneTokenError` | `token-invalid` |
+| timed out, or the socket closed | `LoxoneConnectionError` | none |
 
 And, unambiguously:
 
-1. `AUTH_REQUIRED` / `AuthRequired` is emitted for **exactly** the three
-   reasons `invalid-credentials`, `user-blocked`, `user-disabled`. Any other
-   auth failure is `RECONNECTING` or a raised error, never a reauthentication
-   request.
-2. `token-invalid` never reaches the consumer as a raised error and never
-   becomes `AUTH_REQUIRED`: §4.7's one password login is the recovery, and a
-   login that then fails is `credentials-rejected`, which *does* map.
+1. `AUTH_REQUIRED` / `AuthRequired` is emitted **only** from this table. Every
+   reason not shown with a reason value is `RECONNECTING` or a raised error,
+   never a reauthentication request.
+2. The machine never raises past itself. `LoxoneTokenError` is *recorded* by
+   §4.7 and *raised by the transport* only on the two `token-invalid` branches
+   of the fallback table, and nowhere else.
 3. `AGENTS.md`'s rule stays absolute: a refresh that failed for connection
    reasons never kills or invalidates the stored token.
 4. If the owner wants `token-rights-denied` to reach a consumer as
-   reauthentication, that is a **fourth** reason and a ruling; the interim
-   build says "none".
+   reauthentication, that is a fifth value and a ruling; the interim build says
+   "none".
 
-**Implements in.** `contract` (the two rows above), `auth` (the machine
-already produces these reasons — its row owns `protocol/auth.py`), `transport`
-(the outcome→state mapping).
+**⚠ `token-invalid` — awaiting owner ruling — final class/reason may change
+under CG-G10-7.** Two branches of the fallback table are contested, and both
+candidates below ask the user to re-enter credentials, so neither can leak and
+neither can leave the session unprompted; the owner is choosing the *word and
+class*, not whether a reauth happens.
 
-**Compatibility.** Clarification (MINOR): no name moves, no signature changes.
-The one *behavioural* narrowing — a token-invalid path that no longer surfaces
-a token error — follows the spec that already binds, and the exception class
-stays public so no consumer's `except` clause breaks.
+- **Branch "could not run" (no password in the store)** — this branch did not
+  exist in this package's round-0 table at all. Candidate A, **built here**:
+  `LoxoneTokenError` + `AuthRequired(reason="token-invalid")` (`auth.md` §8.4;
+  contract v1 §Events and `schema/contract-v1.json`'s described vocabulary).
+  Candidate B (round 0, from the package prompt's "only `invalid-credentials`,
+  `user-blocked`, `user-disabled`"): `LoxoneConnectionError(reason="token-invalid")`
+  and **no** `AuthRequired`. A is built because on B a token-only installation
+  whose token died gets a dead session with no prompt and no way for the
+  consumer to learn a credential is needed — the mis-route a token policy must
+  never make.
+- **Branch "answered and refused"** — Candidate A, **built here**:
+  `LoxoneTokenError` + `token-invalid`, i.e. `auth.md` §8.4's row verbatim
+  ("failed **or** absent"). Candidate B: `LoxoneInvalidCredentialsError` +
+  `invalid-credentials`, which is what `auth.md` §4.7's own bullet says about a
+  `401` during a password login ("the password error, not the token error"). A
+  is built so the two files state one surface; B is the more specific word for
+  a consumer that translates the reason (`invalid_auth`).
+
+**⚠ `hash-alg-unsupported` — awaiting owner ruling — final class/reason may
+change under CG-G10-7.** Candidate A, built here
+(`auth.md` §8.4): `LoxoneUnsupportedError(reason="hash-alg-unsupported")`.
+Candidate B (round 0): `LoxoneAuthError(reason="hash-alg-unsupported")`. The
+machine's class tag is **auth** under both readings (the vectors pin it) — the
+disagreement is only the raised class. A is built because contract §Errors maps
+`LoxoneAuthError` to "reauth flow", and an algorithm this library does not
+implement is a firmware fact a reauthentication cannot fix;
+`LoxoneUnsupportedError` already means "unsupported" and gains the `reason`
+keyword under CG-G10-8.
+
+**Transient, and why it cannot split the lanes.** `public-key-stale` is built as
+**connection** class here, per the trust model of `auth.md` §2.5–§2.6 (the
+*next pass* re-fetches the key; §4.4a is the unrelated fresh-key-per-token-command
+rule) and per `G-QUEUE.md`'s owner question 3. Merged `auth.md` §4.10 still
+tags `keyexchange.401` "auth class", and its vector `am-keyexchange.401` pins
+`class: "auth"`, until WP-G.11 merges and changes both to `connection` (its
+`PUBLIC_KEY_FAILURE_LIMIT` repair hint arrives with the same merge). The split
+is safe in that window: the `auth` lane builds the machine to the vectors of
+its own tree, and the class→error choice lives in the transport row, which
+builds this table's right-hand columns. **The interim build is connection
+class.**
+
+**Implements in.** `contract` (the two rows above), `auth` (the machine emits
+the reason words — its row owns `protocol/auth.py`), `transport` (the
+class→error mapping, the fallback branch, and the one raise).
+
+**Compatibility.** Clarification (MINOR): no name moves and no signature
+changes. `token-invalid` stays in the documented `AuthRequired` vocabulary
+(the interim narrows *when* it fires, not whether it exists), and
+`LoxoneTokenError` stays public so no consumer's `except` clause breaks. Under
+option B the change would instead remove a documented reason value — still
+prose (the schema field is a free string), but a narrowing a strict consumer
+could notice, and it is the owner's call, not this item's.
 
 ---
 

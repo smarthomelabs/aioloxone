@@ -184,8 +184,11 @@ is input only; `expect` is the *only* expectation.
 "<word>"}` — one machine-readable word, and the word is the refusal word its
 spec section names, never a prose sentence. Where a call partly succeeds, the
 partial failures are `"errors"` **inside `expect`**, next to the successes it
-still reports. Today six cases carry `error` (or `errors`) at the *top level*
-of the case instead of inside `expect`; they are history, the owning lane
+still reports. Today **seven** cases put the failure in the wrong place: six
+carry `error` at the *top level* of the case (`ctl-cl-019`, `ctl-en-008`,
+`ctl-au-008`, `ctl-sy-010`, `ctl-sy-012`, `ctl-lt-025`), and
+`controls-irrigation.json`'s `ctl-ir-007` carries a top-level `errors`
+**beside** `expect` instead of inside it. They are history, the owning lane
 migrates them when it first loads the file, and no new vector file adds a
 fourth spelling [P].
 
