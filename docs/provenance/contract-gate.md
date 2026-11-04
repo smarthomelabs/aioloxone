@@ -40,3 +40,11 @@ in R.3; nobody applies a contract change outside an R.3 lane.
 | CG-4 | **Accepted** (confirming): the `{hash}` wildcard is contract; `docs/spec/` states it as behaviour. | R.2d (spec text), R.3 lane `testing` (keeps it) |
 | CG-5 | **Middle route.** `errors.py`, `tests/corpus/*/meta.json` and the fixtures `A.9.json`/`A.11.json`: restate only the sentences that mention the reference implementation (interface and data, no rebuild). `contract.py`: every public signature, dataclass field and name stays; its **implementation** (`to_jsonable`, helpers, validation) is rebuilt by a clean-room R.3 agent, together with CG-1–CG-3, which change that code anyway. | R.3 lane `contract` |
 | CG-6 | **Accepted.** Every spec rule that rests on an unrun live check names the check id, or is `[I]` with a named helper. | R.2d (all specs) |
+
+## Owner ruling on the CG-G10 list (2026-11-04)
+
+The CG-F12 list was superseded by `docs/spec/contract-pending.md` (CG-G10-1 …
+CG-G10-14, WP-G.10). The owner accepted every default there; contract v1 is
+ruled unreleased, so its meaning changes are v1 corrections; the opt-in
+`structure_check_interval` (CG-G10-11) stays on hold. Applying the texts to
+`docs/contract.md` and the interface snapshot is WP-H.1.

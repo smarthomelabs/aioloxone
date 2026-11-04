@@ -30,6 +30,26 @@ pointer is written `contract pending gate item CG-G10-<n> — see
 docs/spec/contract-pending.md`, so nothing depends on reading a report an
 implementer may not open.
 
+
+## Owner ruling (2026-11-04)
+
+The owner accepted the **default of every item, CG-G10-1 … CG-G10-14**, as the
+"ruling (default)" / *Interim rule* columns state them. Two clarifications:
+
+- **Contract v1 is ruled unreleased.** No consumer has shipped against it, so the
+  items marked *meaning change* (CG-G10-1, CG-G10-2, the mood-id and
+  `analog_value` rows of CG-G10-12) land as v1 corrections, not as a MAJOR.
+- **CG-G10-11:** the carried items are accepted; the opt-in
+  `structure_check_interval` stays **on hold** until LC-F.12-4 answers.
+
+The *Interim rules* in this file are therefore final. What remains is
+mechanical and is owned by **WP-H.1** (`docs/rework/prompts/WP-H.1-apply-cg-g10-ruling.md`):
+paste each item's *Proposed contract text* into `docs/contract.md` (and
+`schema/contract-v1.json` where named), and bring `docs/provenance/interface/`
+in line with CG-G10-12's ruling column, before the first R.3 lane is
+dispatched. Until WP-H.1 is merged, this file keeps binding over
+`docs/contract.md` (`docs/spec/README.md` P-2).
+
 | id | item | supersedes / includes | compatibility | interim |
 |---|---|---|---|---|
 | CG-G10-1 | two-phase bootstrap: `connect()` then `start_updates()` | the bootstrap draft | **meaning change** (MAJOR unless contract v1 is ruled unreleased) | build the split; `run()` keeps the single call |
