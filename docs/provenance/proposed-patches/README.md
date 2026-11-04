@@ -33,4 +33,4 @@ Rules that follow from the ruling:
 
 | # | patch | package | sha256 | base | apply order |
 |---|---|---|---|---|---|
-| _(rows are added on `main` as each package merges)_ | | | | | |
+| 23 | `23-interface-snapshot-cg-g10-ruling.patch` | WP-H.1 (merged `0ea650c`, report `docs/rework/reports/WP-H.1.md`) | `b17772f03a1b020fe14f7ae6e30949fd5c4050a7d35ad58118d0e50f1a9fcb05` | applies clean on `main` at its merge tip `0ea650c` (checked again at `git apply --check`) | after `18`, before the R.3 window; independent of 20/21/22 |
