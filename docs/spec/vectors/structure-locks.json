@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Restriction-bit decode per docs/spec/structure.md SR-6.1 [D Structure File v17 p.15-16] and the jLocked text-state decode plus writability per SR-6.2-SR-6.5 [D v16/v17 p.16-17; open doubts F#28]. Given {\"restrictions\": <int>} expects the decoded facts as a PARTIAL PROJECTION object (WP-F.9 S-42 corrects the earlier 'sorted list' wording, which contradicted these objects): every key LISTED in expect must match; keys left out are NOT asserted. Queries: referenced_only_internal (bit 0), read_only_internal (bit 1), referenced_only_external (bit 4), read_only_external (bit 5), referenced_only (either of 0/4), read_only (either of 1/5), external (either of 4/5 — SR-6.1's definition: any external-scope bit set); reserved bits 2-3 expose nothing. Given {\"lock\": <value>} expects {\"locked\": \"none\"|\"visualisation\"|\"logic\", \"reason\": \"<text or empty>\"}. Given {\"writable\": {\"restrictions\": <int>, \"lock\": <value>, \"connection\": \"internal\"|\"external\", \"details\": <object, optional>}} expects true/false per SR-6.4 (WP-F.9 S-40: the side is an input — bit 1 gates INTERNAL connections, bit 5 gates EXTERNAL connections, and neither gates the opposite side; referenced-only flags never forbid commands).",
+  "note": "Restriction-bit decode per docs/spec/structure.md SR-6.1 [D Structure File v17 p.15-16] and the jLocked text-state decode plus writability per SR-6.2-SR-6.5 [D v16/v17 p.16-17; open doubts F#28]. Given {\"restrictions\": <int>} expects the decoded facts as a PARTIAL PROJECTION object (WP-F.9 S-42 corrects the earlier 'sorted list' wording, which contradicted these objects): every key LISTED in expect must match; keys left out are NOT asserted. Queries: referenced_only_internal (bit 0), read_only_internal (bit 1), referenced_only_external (bit 4), read_only_external (bit 5), referenced_only (either of 0/4), read_only (either of 1/5), external (either of 4/5 — SR-6.1's definition: any external-scope bit set); reserved bits 2-3 expose nothing. Given {\"lock\": <value>} expects {\"locked\": \"none\"|\"visualisation\"|\"logic\", \"reason\": \"<text or empty>\"}. Given {\"writable\": {\"restrictions\": <int>, \"lock\": <value>, \"connection\": \"internal\"|\"external\"|\"unknown\", \"details\": <object, optional>}} expects true/false per SR-6.4 (WP-F.9 S-40: the side is an input — bit 1 gates INTERNAL connections, bit 5 gates EXTERNAL connections, and neither gates the opposite side; referenced-only flags never forbid commands). \"unknown\" (SL-31…SL-34, WP-G.13) is the external=None default: a caller that cannot tell the side apart FAILS CLOSED - any read-only bit (1 or 5) refuses. Projection table (expect -> interface, structure/locks.py): {\"restrictions\": n} -> Restrictions(n) with the listed property names queried directly; {\"lock\": v} -> parse_lock(v) projected as {\"locked\": LockSource member text (none|visualisation|logic), \"reason\": str}; {\"writable\": {...}} -> is_writable(control, lock_state, external=…) with connection internal/external/unknown mapped to external=False/True/None (the keyword is contract pending gate item CG-G10-12; structure.md SR-6.4).",
   "cases": [
     {
       "id": "SL-01-zero",
@@ -181,6 +181,30 @@
       "id": "SL-30-internal-read-only-writable-externally",
       "source": "structure.md SR-6.4 [D: bit 1 is the read-only flag for internal connections; it does not gate an external connection — WP-F.9 S-40 opposite-side case]",
       "given": {"writable": {"restrictions": 2, "lock": "", "connection": "external"}},
+      "expect": true
+    },
+    {
+      "id": "SL-31-side-unknown-clean-writable",
+      "source": "structure.md SR-6.4 (WP-G.13: connection \"unknown\" is the external=None default - a caller that cannot tell the side apart; a clean control stays writable)",
+      "given": {"writable": {"restrictions": 0, "lock": "", "connection": "unknown"}},
+      "expect": true
+    },
+    {
+      "id": "SL-32-side-unknown-internal-read-only-refused",
+      "source": "structure.md SR-6.4 (side unknown FAILS CLOSED: bit 1 set refuses even though the same bitmap permits an external connection - contrast SL-29)",
+      "given": {"writable": {"restrictions": 2, "lock": "", "connection": "unknown"}},
+      "expect": false
+    },
+    {
+      "id": "SL-33-side-unknown-external-read-only-refused",
+      "source": "structure.md SR-6.4 (bit 5 set refuses under the unknown side too - contrast SL-30; either read-only bit refuses when the side cannot be told apart)",
+      "given": {"writable": {"restrictions": 32, "lock": "", "connection": "unknown"}},
+      "expect": false
+    },
+    {
+      "id": "SL-34-side-unknown-referenced-only-still-writable",
+      "source": "structure.md SR-6.4 [D: only bits 1/5 forbid commands - an unknown side does not turn a placement flag into a refusal]",
+      "given": {"writable": {"restrictions": 16, "lock": "", "connection": "unknown"}},
       "expect": true
     }
   ]

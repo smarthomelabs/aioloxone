@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "cfmt",
-  "note": "Display-side rendering per docs/spec/structure.md SR-5.7/SR-5.8 (WP-F.9 S-37 rewrote section 5.2: the renderer substitutes the FIRST value slot only, keeps the literal text around it - collapsing %% to % and expanding a bare degree sign to the caller's temperature unit - and appends the given unit ONLY when the format carries none; 'carries a unit' = the format text minus every value placeholder and every occurrence of the first conversion specifier, %% collapsed, trimmed, is non-empty). Given: {\"format\": \"<string>\"} or {\"placeholder\": \"<bare template placeholder>\"}, plus \"unit\" = the caller's SR-5.3 resolved unit text for that format (for a bare-degree format this is the msInfo-resolved temperature unit) and \"value\" = the float64 event value. The string values \"NaN\", \"Infinity\", \"-Infinity\" mean the IEEE-754 doubles, which JSON cannot write as numbers (SR-5.8). CR-15..CR-20 start from real format strings that already carry their unit - the cases the old append-always rule rendered wrong (S-37). CR-21..CR-28 pin the numeric rules (S-38): half-to-even on the binary value, %d truncates toward zero, non-finite render nan/inf/-inf for every conversion, negative zero keeps the sign under %.Nf and loses it under %d. Expected numbers computed twice - printf(1) under LC_ALL=C and Python's % - and for %d of a float with awk, because the %d-of-a-float behaviour is tool-dialect-dependent: BSD /usr/bin/printf errors (\"7.9: not completely converted\") and bash's builtin errors (\"invalid number\"), while the zsh builtin truncates like C; awk matches C (WP-F.9 review round 1 named the tools); commands in docs/rework/reports/WP-F.9.md. Placeholder rows apply the documented N-decimals reading [R].",
+  "note": "Display-side rendering per docs/spec/structure.md SR-5.7/SR-5.8 (WP-F.9 S-37 rewrote section 5.2: the renderer substitutes the FIRST value slot only, keeps the literal text around it - collapsing %% to % and expanding a bare degree sign to the caller's temperature unit - and appends the given unit ONLY when the format carries none; 'carries a unit' = the format text minus every value placeholder and every occurrence of the first conversion specifier, %% collapsed, trimmed, is non-empty). Given: {\"format\": \"<string>\"} or {\"placeholder\": \"<bare template placeholder>\"}, plus \"value\" = the float64 event value, plus TWO caller inputs (WP-G.13 T-44): \"unit\" = the append text used ONLY when the format carries none (SR-5.7 step 4), and \"temperature_unit\" = the expansion text for a bare degree sign (SR-5.7 step 3, the S-48 order keeps it out of the carries-a-unit test); a bare-degree case sets them to DIFFERENT texts so a renderer that conflates them fails - CR-15/CR-16/CR-32 pass \"kWh\" as the decoy append text. The string values \"NaN\", \"Infinity\", \"-Infinity\" mean the IEEE-754 doubles, which JSON cannot write as numbers (SR-5.8). CR-15..CR-20 start from real format strings that already carry their unit - the cases the old append-always rule rendered wrong (S-37). CR-21..CR-28 pin the numeric rules (S-38): half-to-even on the binary value, %d truncates toward zero, non-finite render nan/inf/-inf for every conversion, negative zero keeps the sign under %.Nf and loses it under %d. Expected numbers computed twice - printf(1) under LC_ALL=C and Python's % - and for %d of a float with awk, because the %d-of-a-float behaviour is tool-dialect-dependent: BSD /usr/bin/printf errors (\"7.9: not completely converted\") and bash's builtin errors (\"invalid number\"), while the zsh builtin truncates like C; awk matches C (WP-F.9 review round 1 named the tools); commands in docs/rework/reports/WP-F.9.md. Placeholder rows apply the documented N-decimals reading [R]. Projection (expect -> interface): given format/placeholder + value + unit + temperature_unit -> the additive render_value(value, lox_format, unit=…, temperature_unit=…) of structure.md section 9 (the placeholder form passes the bare <v…> template as lox_format). CR-29…CR-33 (WP-G.13) pin the bare-dot precision zero, the %%-skipping scan with no slot, non-finite rendered without width, a bare degree sign before a free-text label, and a template token rendered verbatim beside a closed placeholder. Their expectations were derived independently: LC_ALL=C /usr/bin/printf '%.f' 21.5 -> 22, LC_ALL=C /usr/bin/printf '%%d' -> %d, python3 '%.f' % 21.5 -> 22, '%.1f' % 21.5 -> 21.5; the two-step derivations and every command are recorded in docs/rework/reports/WP-G.13.md.",
   "cases": [
     {
       "id": "CR-01-one-decimal",
@@ -89,14 +89,14 @@
     },
     {
       "id": "CR-15-bare-degree-celsius",
-      "source": "structure.md SR-5.7 step 3-4; format observed on a real device [O capture 2026-10-18], device tempUnit = Celsius; the bare degree sign expands to the caller's unit, nothing is appended (WP-F.9 S-37: the old rule rendered 21.5°°C)",
-      "given": {"format": "%.1f°", "unit": "°C", "value": 21.5},
+      "source": "structure.md SR-5.7 step 3-4; format observed on a real device [O capture 2026-10-18], device tempUnit = Celsius; the bare degree sign expands to temperature_unit and NOTHING appends - the unit input carries a decoy text the format must never show (WP-F.9 S-37: the old rule rendered 21.5°°C; WP-G.13 T-44: the inputs are separate)",
+      "given": {"format": "%.1f°", "unit": "kWh", "temperature_unit": "°C", "value": 21.5},
       "expect": "21.5°C"
     },
     {
       "id": "CR-16-bare-degree-fahrenheit",
-      "source": "structure.md SR-5.7 step 3-4; same observed format [O capture 2026-10-18], device tempUnit = Fahrenheit [D v17 p.9]",
-      "given": {"format": "%.1f°", "unit": "°F", "value": 21.5},
+      "source": "structure.md SR-5.7 step 3-4; same observed format [O capture 2026-10-18], device tempUnit = Fahrenheit [D v17 p.9]; the decoy unit input must never appear",
+      "given": {"format": "%.1f°", "unit": "kWh", "temperature_unit": "°F", "value": 21.5},
       "expect": "21.5°F"
     },
     {
@@ -170,6 +170,36 @@
       "source": "structure.md SR-5.8",
       "given": {"format": "%f", "unit": "", "value": "-Infinity"},
       "expect": "-inf"
+    },
+    {
+      "id": "CR-29-bare-dot-renders-precision-zero",
+      "source": "structure.md SR-5.1/SR-5.8 (WP-G.13 T-44: %.f is precision 0, not 'no precision' - 21.5 half-to-even at zero decimals is 22; six decimals would be the NO-precision default CR-04 and is WRONG here). Derived: LC_ALL=C /usr/bin/printf '%.f' 21.5 -> 22; python3 '%.f' % 21.5 -> 22 (commands in docs/rework/reports/WP-G.13.md)",
+      "given": {"format": "%.f", "unit": "", "value": 21.5},
+      "expect": "22"
+    },
+    {
+      "id": "CR-30-percent-escape-then-letter-no-slot",
+      "source": "structure.md SR-5.1/SR-5.7 (WP-G.13 T-44: the specifier scan skips %% and KEEPS SCANNING - %%d carries a literal percent then a plain letter d, so there is NO conversion specifier, no slot, the value is unused; the unit text is the collapsed '%d', non-empty, so nothing appends). Derived: LC_ALL=C /usr/bin/printf '%%d' -> %d",
+      "given": {"format": "%%d", "unit": "%", "value": 21.5},
+      "expect": "%d"
+    },
+    {
+      "id": "CR-31-nan-ignores-width",
+      "source": "structure.md SR-5.8 [policy: non-finite render the bare lowercase strings for EVERY conversion, precision and width IGNORED - a padded '     nan' (what Python %8.2f alone produces) fails this vector]",
+      "given": {"format": "%8.2f", "unit": "", "value": "NaN"},
+      "expect": "nan"
+    },
+    {
+      "id": "CR-32-bare-degree-before-label",
+      "source": "structure.md SR-5.7 step 3/SR-5.3 (a bare degree sign sits before a free-text label: it expands to the caller's temperature unit ONCE and the label stays; the format carries a unit so nothing appends - a caller passing the wrong unit text here would leak it into the render). Real Config shape: temperature literals carry no C/F letter [R], label text is user-typed",
+      "given": {"format": "%.1f° Fußboden", "unit": "kWh", "temperature_unit": "°C", "value": 21.5},
+      "expect": "21.5°C Fußboden"
+    },
+    {
+      "id": "CR-33-template-token-verbatim-render",
+      "source": "structure.md SR-5.7 step 3 (WP-G.13 T-44: only <v> and <v.N> are slots - <v.t> is template syntax, left VERBATIM while the closed placeholder after it formats; both tokens are stripped when testing 'carries a unit', leaving no remainder, so the empty passed unit appends nothing)",
+      "given": {"format": "<v.t> <v.1>", "unit": "", "value": 21.5},
+      "expect": "<v.t> 21.5"
     }
   ]
 }

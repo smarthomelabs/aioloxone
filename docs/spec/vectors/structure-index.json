@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Uuid index, Loxone object ids, command-target classification and the credential-state rule per docs/spec/structure.md SR-4.2, SR-4.3, SR-4.4 and SR-7.1/SR-7.2. All documents are synthetic (invented ids, invented names). A control's states are given as the documented name-to-uuid map. In the credential cases the state uuids are placeholder tokens (<...>): opaque strings, the same input shape a real file delivers, needed only because the repository guard declines quoted uuid-like text next to credential-shaped keys - no harness pre-processing is required or allowed. Credential sample values are placeholders, never code-shaped text. Given forms: {\"id_shape\": \"<string>\"} expects {\"loxone_id\": <string|null>} (the lower-cased leading id: a complete recognised shape at position 0 — the 35-character 8-4-4-16 device shape or the 42-character 8-4-4-4-18 fixture shape; the RFC shape is not recognised); {\"document\": ..., \"all_uuids\": true} expects the sorted set of command and state uuids of the document (literal document strings only — a defaulted `uuidAction` file key is not injected, SR-4.2; the `command_target` form nevertheless classifies it as command, SI-21); {\"document\": ..., \"state_owner\": \"<uuid>\"} expects {\"control\": <file key>, \"state\": <name>} or null; {\"document\": ..., \"credential_values\": {\"<uuid>\": <value>}} expects the value projection with credential values replaced by \"[redacted]\" — and for a structured credential value (the nfcLearnResult array, SR-7.1/SR-7.2) the projection is element-wise: each element's `id` and personal `name` become \"[redacted]\", uuids and the `0`/error-sentinel values stay, and an unparsable value is replaced whole; {\"document\": ..., \"command_target\": \"<uuid>\"} expects \"command\", \"state\", \"credential\" or \"unknown\".",
+  "note": "Uuid index, Loxone object ids, command-target classification and the credential-state rule per docs/spec/structure.md SR-4.2, SR-4.3, SR-4.4 and SR-7.1/SR-7.2. All documents are synthetic (invented ids, invented names). A control's states are given as the documented name-to-uuid map. In the credential cases the state uuids are placeholder tokens (<...>): opaque strings, the same input shape a real file delivers, needed only because the repository guard declines quoted uuid-like text next to credential-shaped keys - no harness pre-processing is required or allowed. Credential sample values are placeholders, never code-shaped text. Given forms: {\"id_shape\": \"<string>\"} expects {\"loxone_id\": <string|null>} (the lower-cased leading id: a complete recognised shape at position 0 — the 35-character 8-4-4-16 device shape or the 42-character 8-4-4-4-18 fixture shape; the RFC shape is not recognised); {\"document\": ..., \"all_uuids\": true} expects the sorted set of command and state uuids of the document (literal document strings only — a defaulted `uuidAction` file key is not injected, SR-4.2; the `command_target` form nevertheless classifies it as command, SI-21); {\"document\": ..., \"state_owner\": \"<uuid>\"} expects {\"control\": <file key>, \"state\": <name>} or null; {\"document\": ..., \"credential_values\": {\"<uuid>\": <value>}} expects the value projection with credential values replaced by \"[redacted]\" — and for a structured credential value (the nfcLearnResult array, SR-7.1/SR-7.2) the projection is element-wise: each element's `id` and personal `name` become \"[redacted]\", uuids and the `0`/error-sentinel values stay, and an unparsable value is replaced whole; {\"document\": ..., \"command_target\": \"<uuid>\"} expects \"command\", \"state\", \"credential\" or \"unknown\"; {\"document\": ..., \"structure_ids\": true} expects the sorted every-id extraction of SR-4.3. Projection table (expect -> interface, structure/index.py and structure.md section 9): loxone_id -> leading_loxone_id(value); all_uuids -> StructureIndex.all_uuids; state_owner -> StructureIndex.state_owner(uuid) projected to (owner FILE KEY, state name); credential_values -> StructureIndex.redact_value(uuid, value) per uuid, the marker text \"[redacted]\" is the REDACTION constant; command_target -> the SR-4.4 classification exposed as the additive command_target(uuid) helper; structure_ids -> structure_ids(document), lower-cased and deduplicated. Credential state names follow the one SR-7.1 row (CREDENTIAL_STATE_RULES): lastcode, lasttag, events, nfcLearnResult, lastid - the last two joined via WP-F.12/WP-F.9 and are pinned by SI-22/SI-29/SI-30. {\"personal_fields\": true} (SI-31) expects the SR-7.5 mark list on the model view (SR-7.6's one PERSONAL_FIELDS set, grouped by model location; names only, never values).",
   "cases": [
     {
       "id": "SI-01-device-shape",
@@ -147,7 +147,7 @@
     },
     {
       "id": "SI-12-credentials-nfc-case-insensitive",
-      "source": "structure.md SR-7.1 [O F#21 confirmed half; case-insensitive names policy]",
+      "source": "structure.md SR-7.1 [T, pending the F#21 live observation: the confirmed half rests on this repository's own test assertion, not on hardware (WP-G.13 retag) - the rule stands and is never relaxed until hardware confirms it; case-insensitive state-name matching is policy]",
       "given": {
         "document": {
           "controls": {
@@ -348,6 +348,65 @@
         "credential_values": {"<uuid-learn>": "not-json [["}
       },
       "expect": {"<uuid-learn>": "[redacted]"}
+    },
+    {
+      "id": "SI-24-globalstates-count-in-index-a",
+      "source": "structure.md SR-4.2 [T-42: globalStates is not block-like (a name-to-uuid map) yet its string values are counted in index (a) - these uuids stream on the event tables (WP-G.13)]",
+      "given": {"document": {"globalStates": {"sunrise": "aaaaaaaa-1111-2222-3333444444444444", "sunset": "bbbbbbbb-1111-2222-3333444444444444", "numeric": 12}}, "all_uuids": true},
+      "expect": ["aaaaaaaa-1111-2222-3333444444444444", "bbbbbbbb-1111-2222-3333444444444444"]
+    },
+    {
+      "id": "SI-25-section-uuid-target-unknown",
+      "source": "structure.md SR-4.4 [T-42 reconciliation: a section-level uuid is in no command set and not in index (b), so it classifies unknown and the gate refuses it - 'never a command target' and 'classifies unknown' are one statement (WP-G.13)]",
+      "given": {"document": {"globalStates": {"sunrise": "aaaaaaaa-1111-2222-3333444444444444"}}, "command_target": "aaaaaaaa-1111-2222-3333444444444444"},
+      "expect": "unknown"
+    },
+    {
+      "id": "SI-26-structure-ids-unanchored-keys-and-embedded",
+      "source": "structure.md SR-4.3 (every-id extraction is UNANCHORED: a key <id>/AI1 contributes <id>, and an id embedded inside free text contributes too - ids occur as data [D v17 p.16, links]; lower-cased, deduplicated)",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555/AI1": {"name": "Sub", "type": "InfoOnlyAnalog"},
+        "22222222-3333-4444-5555666666666666": {"name": "Linked", "type": "Switch", "details": {"link": "feeds 11111111-2222-3333-4444555555555555 and 33333333-4444-5555-6666777777777777 too"}}
+      }}, "structure_ids": true},
+      "expect": ["11111111-2222-3333-4444555555555555", "22222222-3333-4444-5555666666666666", "33333333-4444-5555-6666777777777777"]
+    },
+    {
+      "id": "SI-27-embedded-id-is-not-a-leading-id",
+      "source": "structure.md SR-4.3 (the two operations differ in anchoring: the leading id needs a complete recognised shape at position 0 - the SAME string contributes its id to every-id extraction, SI-26)",
+      "given": {"id_shape": "feeds 11111111-2222-3333-4444555555555555 too"},
+      "expect": {"loxone_id": null}
+    },
+    {
+      "id": "SI-28-dual-uuid-classifies-command",
+      "source": "structure.md SR-4.4 [T-42 precedence: a uuid that is both some control's effective command address and another control's state uuid classifies COMMAND - a command may still be sent; the state binding stays visible to state_owner (WP-G.13)]",
+      "given": {"document": {"controls": {
+        "11111111-2222-3333-4444555555555555": {"name": "Switch", "type": "Switch", "uuidAction": "22222222-3333-4444-5555666666666666", "states": {"state": "33333333-4444-5555-6666777777777777"}},
+        "44444444-5555-6666-7777888888888888": {"name": "Monitor", "type": "InfoOnlyAnalog", "states": {"watch": "22222222-3333-4444-5555666666666666"}}
+      }}, "command_target": "22222222-3333-4444-5555666666666666"},
+      "expect": "command"
+    },
+    {
+      "id": "SI-29-nfclearn-text-form-redacted-element-wise",
+      "source": "structure.md SR-7.2 (the structured learn result is redacted the SAME whether it arrives as JSON text or as an already-parsed array - this pins the text form against SI-22's parsed form; only text that fails to parse is replaced whole, SI-23)",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Reader", "type": "NfcCodeTouch", "states": {"nfcLearnResult": "<uuid-learn>"}}}}, "credential_values": {"<uuid-learn>": "[{\"name\": \"Front Door Tag\", \"id\": \"AABBCCDDEEFF0011\", \"userUuid\": \"<uuid-user>\", \"deviceUuid\": \"<uuid-device>\"}]"}},
+      "expect": {"<uuid-learn>": [{"name": "[redacted]", "id": "[redacted]", "userUuid": "<uuid-user>", "deviceUuid": "<uuid-device>"}]}
+    },
+    {
+      "id": "SI-30-lastid-redacted-whole",
+      "source": "structure.md SR-7.1 [lastid joins the credential row (WP-F.12 integration review E-92): a plain text value gets SR-7.2's whole-value marker - no structural rule; a non-credential name beside it passes through]",
+      "given": {"document": {"controls": {"11111111-2222-3333-4444555555555555": {"name": "Reader", "type": "NfcCodeTouch", "states": {"lastid": "<uuid-id>", "codeDate": "<uuid-date>"}}}}, "credential_values": {"<uuid-id>": "04-1F-2E-3D-4C", "<uuid-date>": "2026-01-01 10:00:00"}},
+      "expect": {"<uuid-id>": "[redacted]", "<uuid-date>": "2026-01-01 10:00:00"}
+    },
+    {
+      "id": "SI-31-personal-field-marks-pinned",
+      "source": "structure.md SR-7.5 + SR-7.6 [T-45/CG-G10-6: one PERSONAL_FIELDS set equal to SR-7.5's list; this pins the STRUCTURE-MODEL view of that set - the names this layer marks, grouped by where they sit (the redaction module's own enumeration is CG-G10-6's to state)]. The raw mediaServer section's MAC/host values are marked by rule (everything the section carries is personal, SR-7.5), so they are pinned as a section name, not as enumerated keys. Field names are model attribute names (structure/model.py), never document key spellings; every list is sorted; values are never involved",
+      "given": {"personal_fields": true},
+      "expect": {
+        "ms_info": ["altitude", "currency", "hostname", "latitude", "local_url", "location", "longitude", "ms_name", "project_name", "remote_url", "serial_nr"],
+        "current_user": ["name", "uuid"],
+        "project_names": ["category.name", "control.name", "operating_mode.text", "room.name"],
+        "raw_personal_sections": ["mediaServer"]
+      }
     }
   ]
 }
