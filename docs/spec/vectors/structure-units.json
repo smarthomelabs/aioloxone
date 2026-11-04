@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "structure",
-  "note": "Format parsing (unit text, precision, kind) per docs/spec/structure.md SR-5.1-SR-5.5 and the temperature-unit decision per section 5.3. Unit strings are Loxone's own format payloads and the documented unit-template spellings [R]; the temperature token list is the spec's prescriptive decision. Expected values hand-derived from the stated rules; format payloads marked observed carry [R] (Config binary census) or [O] (device capture 2026-10-18) in their source line. Given forms: {\"parse\": \"<format>\"} expects {\"unit\", \"precision\", \"kind\"} with precision null when absent; {\"temperature\": \"<format-or-null>\", \"ms_temp_unit\": \"celsius\"|\"fahrenheit\"|null} expects the resolved unit.",
+  "note": "Format parsing (unit text, precision, kind) per docs/spec/structure.md SR-5.1-SR-5.5 and the temperature-unit decision per section 5.3. Unit strings are Loxone's own format payloads and the documented unit-template spellings [R]; the temperature token list is the spec's prescriptive decision. Expected values hand-derived from the stated rules; format payloads marked observed carry [R] (Config binary census) or [O] (device capture 2026-10-18) in their source line. Given forms: {\"parse\": \"<format>\"} expects {\"unit\", \"precision\", \"kind\"} with precision null when absent; {\"temperature\": \"<format-or-null>\", \"ms_temp_unit\": \"celsius\"|\"fahrenheit\"|null} expects the resolved unit. Value placeholders are a CLOSED set (SR-5.2, WP-G.13 T-44): only <v> and <v.N> are value slots; every other <...> template token is stripped from the unit text and never makes a format numeric (SR52-10/23/24 pin the closure; SR52-08/09 pin the two members). Projection table (expect -> interface, structure/units.py): parse -> parse_format(lox_format) projected as {unit: FormatInfo.unit, precision: FormatInfo.precision, kind: the kind member text integer|float|text|value|none}; temperature -> temperature_unit(ms_info, lox_format), ms_temp_unit mapping to MsInfo.temp_unit (null = section absent), and the expect labels celsius/fahrenheit map to the TemperatureUnit members CELSIUS ('°C') / FAHRENHEIT ('°F') by MEMBER, not by text.",
   "cases": [
     {
       "id": "SR53-01-space-celsius",
@@ -59,9 +59,21 @@
     },
     {
       "id": "SR52-10-placeholder-unknown-suffix",
-      "source": "structure.md SR-5.2 (any run without angle brackets inside the placeholder matches; the unknown-suffix literal is from the Config census [R])",
+      "source": "structure.md SR-5.2 closed value-placeholder set (WP-G.13 T-44: only <v> and <v.N> are value slots - <v.pr> is a template token, so the format is NOT numeric; the token is removed from the unit text per SR-5.3; the literal is from the Config census [R])",
       "given": {"parse": "<v.pr>°C"},
-      "expect": {"unit": "°C", "precision": null, "kind": "value"}
+      "expect": {"unit": "°C", "precision": null, "kind": "none"}
+    },
+    {
+      "id": "SR52-23-driver-token-not-a-slot",
+      "source": "structure.md SR-5.2 (the documented driver-only <v.u> family - seconds-since-2009 rendered as a date, section 5.4 time bases - is template syntax: removed from the unit text, never a value slot)",
+      "given": {"parse": "<v.u>"},
+      "expect": {"unit": "", "precision": null, "kind": "none"}
+    },
+    {
+      "id": "SR52-24-digit-suffix-not-a-slot",
+      "source": "structure.md SR-5.2 (a DIGIT directly after v is not a value placeholder - only a DOT plus a digit run is; <v1> is template syntax while <v.1> is a slot, contrast SR52-08)",
+      "given": {"parse": "<v1>W"},
+      "expect": {"unit": "W", "precision": null, "kind": "none"}
     },
     {
       "id": "SR53-11-not-a-format",
@@ -181,6 +193,18 @@
       "id": "SR55-20-size-is-integer",
       "source": "structure.md SR-5.5 (WP-F.9 S-47: the size-type conversion joins the integer kinds)",
       "given": {"parse": "%Z"},
+      "expect": {"unit": "", "precision": null, "kind": "integer"}
+    },
+    {
+      "id": "SR54-21-bare-dot-precision-zero",
+      "source": "structure.md SR-5.1/SR-5.4 (WP-G.13 T-44: a DOT with no digits is C's precision zero - %.f is a float conversion at precision 0, not 'no precision'; [R: C99 7.21.6.1 by analogy])",
+      "given": {"parse": "%.f"},
+      "expect": {"unit": "", "precision": 0, "kind": "float"}
+    },
+    {
+      "id": "SR51-22-c99-modifier-classifies",
+      "source": "structure.md SR-5.1 (WP-G.13 T-79: the C99 length modifiers hh/h/ll/l/L/j/z/t are part of the specifier grammar - %zd carries the z modifier and classifies as integer instead of falling through unclassified; contrast SR55-20, where Z is the CONVERSION character)",
+      "given": {"parse": "%zd"},
       "expect": {"unit": "", "precision": null, "kind": "integer"}
     }
   ]
