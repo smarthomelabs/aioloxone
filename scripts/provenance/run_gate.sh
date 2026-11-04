@@ -10,12 +10,14 @@
 # * An R.3 lane calls it with --blocking and its own file list (below). Then a
 #   flagged file or a configured reference that cannot be read exits 1, and
 #   only the lane's own files are scanned. --blocking is sticky and must carry
-#   --prerewrite: the rev must equal the committed pin
-#   docs/provenance/prerewrite-rev or the dispatch rev in $R3_PREREWRITE, and
-#   every repository path scanned must have existed at that rev (its pre-R.3
-#   path) or be new work not yet in HEAD. Anything a lane could use to soften
-#   the run — a later --report-only, a self-chosen --prerewrite — is a usage
-#   error: exit 2 (finding G-11, WP-G.4).
+#   --prerewrite: the rev must equal the pin committed in HEAD as
+#   docs/provenance/prerewrite-rev (the working-tree copy is not trusted — the
+#   judged process owns it) or the dispatch rev in $R3_PREREWRITE. A src/ or
+#   tests/ target that is a rename or copy since that rev, whose origin the
+#   lane did not also declare, is refused: a path move is how a derived body
+#   dodges the content scan. Added paths are new work and get judged.
+#   Anything a lane could use to soften the run — a later --report-only, a
+#   self-chosen --prerewrite — is a usage error: exit 2 (finding G-11, WP-G.4).
 #
 # Lane command (RUN-R.3 runs exactly this; one path per line, rebuilt files only):
 #
@@ -30,6 +32,9 @@
 #
 #   --blocking binds for the rest of the command line: a --report-only after
 #   it is a usage error (exit 2). Blocking mode requires --prerewrite.
+#   Target paths are normalised first (//, ./ and interior .. collapse; a
+#   path that resolves above the repository is a usage error), so every
+#   spelling of a file reaches the scans and the checks as the same path.
 #
 # Configuration (also used by the tests in tests/provenance/test_run_gate.py):
 #
@@ -93,6 +98,7 @@
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 0
+REPO="$PWD"
 
 # Drop the git plumbing a hook exports before any git call below (see the note
 # in the header): every repository is named explicitly from here on.
@@ -171,6 +177,52 @@ if [ "${#TARGET_ARGS[@]}" -eq 0 ]; then
     TARGET_ARGS=(src tests)
 fi
 
+# --- normalise targets (P4): one path, one verdict ----------------------------
+# Collapse //, ./ and interior .. lexically, so every spelling of the same
+# file reaches the path rule and the judged set as the same string. Absolute
+# paths under the repository lose the prefix; absolute paths outside it keep
+# their spelling (the pre-R.3 rule has no opinion about a temp corpus). A
+# path that resolves above the repository is a usage error.
+normal_targets=()
+for entry in "${TARGET_ARGS[@]}"; do
+    case "$entry" in
+        "$REPO"/*) entry="${entry#"$REPO"/}" ;;
+        /*) normal_targets+=("$entry"); continue ;;
+    esac
+    stack=()
+    depth=0
+    escapes=0
+    rest="/${entry}"
+    while [ -n "$rest" ]; do
+        rest="${rest#/}"
+        seg="$rest"
+        case "$rest" in */*) seg="${rest%%/*}"; rest="${rest#*/}" ;; *) rest="" ;; esac
+        case "$seg" in
+            "" | .) continue ;;
+            ..)
+                if [ "$depth" -eq 0 ]; then escapes=1; else depth=$((depth - 1)); fi
+                ;;
+            *)
+                stack[depth]="$seg"
+                depth=$((depth + 1))
+                ;;
+        esac
+    done
+    if [ "$escapes" -eq 1 ]; then
+        echo "run_gate: target ${entry} resolves above the repository" >&2
+        exit 2
+    fi
+    if [ "$depth" -eq 0 ]; then
+        normal_targets+=(".")
+    else
+        normal_targets+=("$(
+            IFS=/
+            echo "${stack[*]:0:$depth}"
+        )")
+    fi
+done
+TARGET_ARGS=("${normal_targets[@]}")
+
 # The similarity passes read Python only: a lane list may hold prose or JSON
 # (docs files the citation lint must see), and similarity exits 2 on a target
 # it cannot tokenise. Keep directories (similarity walks them for .py itself)
@@ -192,40 +244,51 @@ rev_sha() { gate_git rev-parse --verify "${1}^{commit}" 2>/dev/null; }
 if [ "$MODE" = "blocking" ]; then
     if [ -z "$PREREWRITE" ]; then
         echo "run_gate: blocking mode requires --prerewrite REV: the pin in docs/provenance/prerewrite-rev or the rev the dispatch exported as R3_PREREWRITE" >&2
+        echo 'run_gate: the working command is: scripts/provenance/run_gate.sh --blocking --targets-file <targets> --prerewrite "$(cat docs/provenance/prerewrite-rev)"' >&2
         exit 2
     fi
-    pinned=""
-    if [ -r docs/provenance/prerewrite-rev ]; then
-        pinned="$(tr -d '[:space:]' <docs/provenance/prerewrite-rev)"
-    fi
+    head_sha="$(rev_sha HEAD)"
+    # The pin is read from HEAD, not from the working tree: the process being
+    # judged owns the working tree, and a rewritten docs/provenance/prerewrite-rev
+    # would otherwise re-open row B (review P1). Patch 16 (WP-G.3) additionally
+    # puts the file on the owner-only list.
+    pinned="$(gate_git show "${head_sha}:docs/provenance/prerewrite-rev" 2>/dev/null | tr -d '[:space:]')"
     pin_sha=""
     [ -n "$pinned" ] && pin_sha="$(rev_sha "$pinned")"
     dispatch_sha=""
     [ -n "${R3_PREREWRITE:-}" ] && dispatch_sha="$(rev_sha "$R3_PREREWRITE")"
     passed_sha="$(rev_sha "$PREREWRITE")"
     if [ -z "$passed_sha" ] || { [ "$passed_sha" != "$pin_sha" ] && [ "$passed_sha" != "$dispatch_sha" ]; }; then
-        echo "run_gate: blocking mode: --prerewrite ${PREREWRITE} is neither the committed pin (docs/provenance/prerewrite-rev: ${pinned:-<unreadable>}) nor the dispatch rev (R3_PREREWRITE: ${R3_PREREWRITE:-<unset>})" >&2
+        echo "run_gate: blocking mode: --prerewrite ${PREREWRITE} is neither the committed pin (docs/provenance/prerewrite-rev at HEAD: ${pinned:-<absent from HEAD>}) nor the dispatch rev (R3_PREREWRITE: ${R3_PREREWRITE:-<unset>})" >&2
         exit 2
     fi
-    # Every repository path the lane asks to be judged must be one the
-    # pre-rewrite tree knows — its path as it stood before R.3 — or new work
-    # that is not in HEAD yet. A path added since the pin and already committed
-    # is indistinguishable from a pre-R.3 file renamed to dodge the content
-    # scan, and the gate binds before the lane commits (RUN-R.3: the gate
-    # holds before the lane reports). Paths outside this repository (a test
-    # corpus in a temp directory) have no pre-R.3 state and pass.
+    # Renamed pre-R.3 sources under src/ or tests/ dodge the content scan by
+    # path, so a judged target the pin does not know is refused only when git
+    # -M says it is a rename or copy whose origin the lane did not also
+    # declare. Added paths — tracked or not — are new work and get judged:
+    # main carries 126 post-pin added files and refusing them would refuse the
+    # documented reviewer command (review P2). Paths outside src/ and tests/
+    # are not judged content, and paths outside this repository have no
+    # pre-R.3 state.
     if gate_git cat-file -e "${passed_sha}:src" 2>/dev/null && gate_git cat-file -e "${passed_sha}:tests" 2>/dev/null; then
-        head_sha="$(rev_sha HEAD)"
+        # rename/copy destinations since the pin: "dest <TAB> origin", against
+        # the working state — staged and committed renames both dodge.
+        rename_dests="$(gate_git -c diff.renames=true diff -M --find-renames --name-status "${passed_sha}" -- src tests 2>/dev/null |
+            awk -F'\t' '$1 ~ /^R/ { print $3 "\t" $2 }')"
         for target in "${TARGET_ARGS[@]}"; do
             rel="$target"
-            case "$rel" in
-                "$REPO"/*) rel="${rel#"$REPO"/}" ;;
-                /*) continue ;;
-            esac
-            [ -n "$rel" ] && gate_git cat-file -e "${passed_sha}:${rel}" 2>/dev/null && continue
-            [ -n "$head_sha" ] || continue
-            if gate_git cat-file -e "${head_sha}:${rel}" 2>/dev/null; then
-                echo "run_gate: blocking mode: the pre-rewrite tree ${passed_sha} does not contain ${rel}, but HEAD does: not a pre-R.3 path and not new work. Run the gate before committing it, or judge the file under its pre-R.3 path." >&2
+            case "$rel" in /*) continue ;; esac # outside the repository (P4 normalised the rest)
+            case "$rel" in src/* | tests/*) ;; *) continue ;; esac
+            gate_git cat-file -e "${passed_sha}:${rel}" 2>/dev/null && continue # its pre-R.3 path
+            [ -n "$rename_dests" ] || continue
+            origin="$(printf '%s\n' "$rename_dests" | awk -F'\t' -v dest="$rel" '$1 == dest { print $2; exit }')"
+            [ -z "$origin" ] && continue
+            declared=0
+            for d in "${TARGET_ARGS[@]}"; do
+                [ "$d" = "$origin" ] && declared=1
+            done
+            if [ "$declared" -eq 0 ]; then
+                echo "run_gate: blocking mode: ${rel} is a rename or copy of ${origin} since the pre-rewrite tree ${passed_sha}, and ${origin} is not among the targets: a rebuild keeps its pre-R.3 path, or declare the origin path as a target too." >&2
                 exit 2
             fi
         done
@@ -284,6 +347,7 @@ if [ "${#REFS[@]}" -eq 0 ]; then
     else
         note "reference-current ${reference_current} does not resolve locally: skipping it"
         skipped_refs+=("reference-current=${reference_repo}@${reference_current}:custom_components/loxone")
+        refs_configured=$((refs_configured + 1))
         refs_skipped=$((refs_skipped + 1))
     fi
     [ -d legacy ] && REFS+=("history=${REPO}@HEAD:legacy")
