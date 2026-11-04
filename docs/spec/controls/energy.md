@@ -24,8 +24,9 @@ objects* [D §Meter 4366-4381]. (That fourth literal is a word this
 repository's provenance gate forbids under `docs/spec/`; read it at the
 cited line — this is protocol data, not project vocabulary [S].) Any
 other string — free-form values seen on real old meters, e.g.
-`Module Meter` [O, the owner's 7 meters] — classifies like that fourth
-value: an old meter [O + D].
+`Module Meter` [I — **LC-G.14-2**, the meter-type census; no capture in
+this repository records them] — classifies like that fourth value: an old
+meter [D absence + I].
 
 `meter_registers(meter)` yields one register per **advertised** state, in
 the structure file's state order — `actual`, `total`, `totalNeg`,
@@ -50,7 +51,8 @@ same number is unverified [I — **LC-A.12-1**].
 
 `Meter` never yields registers for the other energy blocks — the register
 loop finds nothing on EnergyManager, EnergyManager2, PowerUnit or Wallbox
-(regression-tested empties) [O field-run over real controls].
+(regression-tested empties) [S; real-structure coverage is part of
+**LC-G.14-2**].
 
 ## EnergyManager (v1) / EnergyManager2
 
@@ -86,10 +88,13 @@ end of backup supply, 0 = unknown / not applicable** [D §PowerUnit
 ("Bit 1: Backup-Mode active" … "Bit 10: Device is overheating") [D
 §PowerUnit 6285-6296].
 
-Bit-base rule: the document says "Bit n" everywhere without stating the
-base; the library reads "Bit n" as `1 << n` in `device_info_flags`,
-`fuse_outputs` and the LoadManager masks (below) — one decode site per
-mask, the flip point if hardware says otherwise [I — **LC-A.12-2**; `ctl-en-010` pins one reading under this tag]
+Bit-base rule: the document says "Bit n" everywhere and counts from 1
+("Bit 1: Fuse for Output 1", "Bit 1: Backup-Mode active") with no bit 0,
+so the masks take the README §Bit bases default `1 << (n − 1)` in
+`device_info_flags`, `fuse_outputs` and the LoadManager masks (below):
+Bit 1 = `0x01` = output 1 / backup-mode active. The `1 << n` reading is
+the one flip, one decode site per mask, answered by **LC-A.12-2**;
+`ctl-en-010` pins the default reading.
 
 ## Wallbox2 / WallboxManager
 
@@ -126,8 +131,11 @@ post-1.0 [S].
 (the id used in `getNodeValue`), `nodeType` Grid/Storage/Production/Load/
 Wallbox/Group with **sign conventions** — Grid: `actual` < 0 exporting
 (total accumulated on `totalNeg`), > 0 consuming (`total`); Storage: < 0
-charging, > 0 discharging; Production: > 0 producing; Load: > 0
-consuming [D §EFM 2640-2668; `ctl-en-011`]; `title`, `icon`, optional
+charging, > 0 discharging; Production: > 0 producing, **< 0 not producing
+but consuming** (the document's own example: panels warming up to melt
+snow); Load: > 0 consuming, **< 0 not consuming but providing** (a
+battery or solar behind the meter); **Wallbox reads exactly like Load**
+— "same as consumption" [D §EFM 2643-2668; `ctl-en-011`]; `title`, `icon`, optional
 `actualEfmState` (root-level nodes only — children must not be read
 through the parent's state), `ctrlUuid` (missing ⇒ the node's statistics
 come from elsewhere), child `nodes`, `rest`/`restName`/`restIcon` [D
@@ -135,10 +143,13 @@ come from elsewhere), child `nodes`, `rest`/`restName`/`restIcon` [D
 `actualFormat`, `totalFormat` (serves both total and totalNeg),
 `storageFormat` [D §EFM 2613-2622].
 
-Read commands (views limited to the documented set):
+Read commands:
 `getNodeValue/{view}/{uuid;uuid;…}` — node uuids joined with `;` [D
-§EFM 2714-2724] — and `get/{view}` [D §EFM 2737-2743];
-`view ∈ actual, day, week, month, year, lifetime` [D §EFM 2725-2736].
+§EFM 2714-2729] — and `get/{view}` [D §EFM 2737-2744];
+`view ∈ actual, day, week, month, year, lifetime` [D §EFM 2730-2736] is
+an **enumeration** (README §Arguments out of range): any other view word
+refuses with `argument_out_of_range` and never reaches the wire
+(`ctl-en-008`) [D set + S].
 
 ## SpotPriceOptimizer
 
@@ -189,8 +200,11 @@ load that will be locked** [D §LM 4276-4291]. States: `mode` (0 overload,
 `maxTp`, `maxPower`, `availablePower`, `maxPowerExceeded`, and the
 bitmasks `lockedLoads` / `statusLoads` — "1 → locked, First Bit → First
 Load"; status of a load is meaningful only when its `hasStatus` is true
-[D §LM 4292-4322]. `load_manager_mask` decodes bit i ↔ load i with the
-0-based reading; base unverified [I — **LC-A.12-2**, shared entry].
+[D §LM 4292-4322]. `load_manager_mask` decodes list index *i* to mask
+`1 << i` under the README §Bit bases default — "First Bit → First Load"
+counts from 1, so Bit 1 = `0x01` = list index 0, matching "idx 0 is the
+first load that will be locked"; the `1 << N` alternative is the one
+flip [I — **LC-A.12-2**, shared entry; `ctl-en-010`].
 
 ## Improvements (WP-R §5)
 
@@ -212,7 +226,7 @@ Load"; status of a load is meaningful only when its `hasStatus` is true
   view set, the −1337 sentinel, and the register-empty regressions for
   the non-Meter blocks are capability tables — single source + doc test;
   the "Meter loop finds nothing on EnergyManager/2, PowerUnit, Wallbox"
-  fact stays regression-tested [O].
+  fact stays regression-tested [S].
 * **Frozen public names:** `Meter`, `MeterRegister`, `MeterType`,
   `EnergyRole`, `EnergyManager`, `EnergyManager2`, `ManagedLoad2`,
   `PowerUnit`, `PowerUnitFlag`, `Wallbox2`, `Wallbox`, `WallboxManager`,

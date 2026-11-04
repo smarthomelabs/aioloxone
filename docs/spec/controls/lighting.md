@@ -5,7 +5,7 @@ Families: `LightControllerV2`, `Dimmer`, `EIBDimmer`, `ColorPickerV2`,
 construction, number format, truthiness, clamping): [README](README.md).
 Source anchors: *Structure File* v17 §LightControllerV2 (4077-4251),
 §LightController (4037), §LightsceneRGB (4252-4273), §ColorPickerV2
-(2181-2281), §Dimmer (2440-2464); v16 §ColorPickerV2 (2166-2270).
+(2181-2281), §Dimmer (2440-2466); v16 §ColorPickerV2 (2166-2270).
 
 ## LightControllerV2
 
@@ -52,7 +52,8 @@ numbers, and a mood id is an opaque **text token**:
 
 * `lcv2_mood_id(value) → str | None` is the one normaliser — a **type
   change** from the merged `int | None`, and the fix for the integration
-  review's E-42. A string passes through (surrounding whitespace trimmed,
+  review's finding recorded in `docs/rework/reports/WP-F.12.md`. A string
+  passes through (surrounding whitespace trimmed,
   case **kept**); an integer or an integral float becomes its shortest
   decimal text (`7` and `7.0` → `"7"`, `0` → `"0"`), because the
   document's own off id is written as a number; a boolean, a container,
@@ -64,12 +65,21 @@ numbers, and a mood id is an opaque **text token**:
 * Every comparison — the off set, the all-on id, mood-list membership, the
   enumeration check of README §Arguments out of range — happens on that
   normalised text, exactly, with no case folding and no int coercion
-  anywhere [S]. So `OFF_MOOD_IDS` is a `frozenset[str]` holding `"0"` (the
-  documented off id [D §LCV2 4161]) and `"778"`, `ALL_ON_MOOD_ID` is
-  `"777"`, `Mood.id` is `str`, `parse_mood_list` keeps an entry whose `id`
-  is `ID1`, and `lcv2_mood_is_off` consults the table, never arithmetic
-  [I for `"778"`/`"777"` — LC-A.9-1; both appear in real project lists and
-  in no document]. An int-only decode does the opposite: it turns `ID1`
+  anywhere [S]. So `OFF_MOOD_IDS` is a `frozenset[str]` holding each off id
+  **in both documented spellings**: the numeric texts `"0"` (the documented
+  off id [D §LCV2 4161]) and `"778"`, and their `ID` forms `"ID0"` and
+  `"ID778"` — the document spells ids as `ID…` tokens [D §LCV2 4104-4106]
+  but writes the special ids as numbers, so a table that holds only the
+  numeric spelling reads a project's `ID0` mood as *on*; the `ID` forms are
+  [I — LC-A.9-1, and LC-F.12-3 must record the real off/all-on tokens].
+  `ALL_ON_MOOD_ID` is `"777"`, compared together with its `ID` form
+  `"ID777"` the same way. **A token absent from a table reads *not off*
+  (and *not all-on*)** — unknown is unknown, never off and never a
+  validation error. `Mood.id` is `str`, `parse_mood_list` keeps an entry
+  whose `id` is `ID1`, and `lcv2_mood_is_off` consults the table, never
+  arithmetic [I for `"778"`/`"777"` — LC-A.9-1; both appear in real project
+  lists and in no document]. An int-only decode does the opposite: it
+  turns `ID1`
   into nothing, drops every mood of such a project from `parse_mood_list`,
   and leaves `lcv2_mood_is_off` answering *not off* for a value it failed
   to read — an unparseable token then reads as **on**.
@@ -92,9 +102,12 @@ numbers, and a mood id is an opaque **text token**:
   is the refresh — never re-derive an id from a position in the list.
 * Whether a firmware 17 controller quotes the tokens in its JSON text
   states (`["ID1","ID12"]`) or emits bare numbers has never been recorded
-  here: **LC-F.12-3** [I — `lcv2_mood_id` accepts both, so that check only
-  settles which shape the vectors pin; it cannot break the rule].
-* Vectors: `ctl-lt-032…038`.
+  here: **LC-F.12-3**. The rule survives either outcome — `lcv2_mood_id`
+  accepts both shapes and the off/all-on tables match the numeric and `ID`
+  spellings — but that is true only *because* the tables are token-aware;
+  the same check must also record the off and all-on tokens themselves,
+  which no document names (LC-F.12-3 amendment) [I — LC-A.9-1].
+* Vectors: `ctl-lt-032…038`, `ctl-lt-042`.
 
 The read path therefore changes type (`lcv2_mood_id`, `Mood.id`,
 `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`) while the command path only widens
@@ -109,13 +122,16 @@ public-API change in `docs/rework/reports/WP-F.12.md`.
   4159-4161: "The moodID 0 is always 'off'"]. `"778"` belongs to the off
   set next to `"0"`, and `"777"` is the "all on" mood: both ids appear in
   real project mood lists but in no document [I — LC-A.9-1; the tables are
-  `OFF_MOOD_IDS` and `ALL_ON_MOOD_ID`, and they hold texts].
+  `OFF_MOOD_IDS` and `ALL_ON_MOOD_ID`, they hold texts, and they match the
+  `ID` forms alongside the numeric ones — `ctl-lt-042` pins
+  `["ID0", "ID778"]` reading *off*].
 * The on-state is decided in exactly this order (vectors `ctl-lt-004…
   007`, `ctl-lt-021`), first deciding step wins:
 
   1. **Mood axis** — `activeMoods` supplies a mood id *outside* the off
      set → **on**; a supplied non-empty array holding only off-set ids
-     (`"0"`, `"778"`) → **off**; an array holding a token that will not
+     (`"0"`, `"ID0"`, `"778"`, `"ID778"` — §Mood ids are text tokens) →
+     **off**; an array holding a token that will not
      normalise is *no mood information* and falls through — it is never
      read as "on" (§Mood ids are text tokens) [D §LCV2 4159-4161 + I
      off-set LC-A.9-1 + S].
@@ -132,11 +148,13 @@ public-API change in `docs/rework/reports/WP-F.12.md`.
 
 * A plain turn-on (no brightness, no colour requested): the document lists
   no `on` command for this type — moods are its only on/off vocabulary
-  [D absence, §LCV2 Commands]. Intended order: play mood `"777"` when the
-  mood list holds it, else the first non-off mood of the list, else
-  `plus` ("Changes to the next mood") [I order — LC-A.9-1; the `plus`
-  fallback itself is [D]; vectors `ctl-lt-022…024`]. A mood id of `99` is
-  documented nowhere and must not be sent.
+  [D absence, §LCV2 Commands]. Intended order: play the all-on mood —
+  `"777"`, or that id's `ID` form if it is the one the list holds — when
+  the mood list holds it, else the first mood outside the off table
+  (§Mood ids are text tokens), else `plus` ("Changes to the next mood")
+  [I order — LC-A.9-1; the `plus` fallback itself is [D]; vectors
+  `ctl-lt-022…024`]. A mood id of `99` is documented nowhere and must not
+  be sent.
 
 ### Commands
 
@@ -157,12 +175,12 @@ The type's remaining documented mood-editing commands
 is an **enumeration** — an id outside the block's mood list is refused
 with `argument_out_of_range`, never sent (`ctl-lt-025`). All colour and
 brightness builders are **continuous scales** and clamp: percent and
-brightness to 0–100, kelvin into the picker's `TWMin`/`TWMax`
-(§Turn-on planning).
+brightness to 0–100, hue to 0–360 (`ctl-lt-039`), kelvin into the picker's
+`TWMin`/`TWMax` (§Turn-on planning).
 
 ## Dimmer
 
-Registered name `Dimmer` [D §Dimmer 2440-2464].
+Registered name `Dimmer` [D §Dimmer 2440-2466].
 
 | Role | Wire key | Decoding | Source |
 |---|---|---|---|
@@ -171,23 +189,36 @@ Registered name `Dimmer` [D §Dimmer 2440-2464].
 
 Commands:
 
-* `on` — "Sets the Dimmer to the last known position" [D §Dimmer 2452].
-* `off` — position to 0 [D §Dimmer 2454].
+* `on` — "Sets the Dimmer to the last known position" [D §Dimmer
+  2459-2460].
+* `off` — "Disables the dimmer, sets position to 0" [D §Dimmer 2461-2462].
 * `{pos}` — set position, formatted by the shared number rule (README):
-  `75`, `75.5`, and **`0` for an explicit zero** (owner decision N7 — a
-  0 % request must reach the wire as 0, never fall through to the last
-  level or a default) [D §Dimmer 2456-2459 + S].
+  `75`, `75.5` [D §Dimmer 2463-2464]. **A 0 % request is never sent as a
+  bare `{pos}`=0**: the documented clamp ("if position is over min
+  [sic — the document's own misprint for *under*], min will be set")
+  applies to every bare position [D §Dimmer 2465-2466], so on a
+  min-above-zero circuit a wire `0` can come back lit; the documented
+  route to 0 is `off` [D §Dimmer 2461-2462]. **`command_set_position(0)`
+  and every 0 % builder therefore emit `off`** (`ctl-lt-009`) [I —
+  LC-G.14-1 for the write direction; the `off` → position 0 effect itself
+  is [D]]. Owner decision N7 keeps its meaning: an explicit 0 % is honoured
+  by the "was it provided" check, never by truthiness, and never falls
+  through to the last level or a default — it just reaches the wire as
+  `off`, not as `0`.
 
 The server clamps out-of-range positions ("over max → max, under min →
-min") [D §Dimmer 2460-2464]; the library clamps first (percent is a
+min") [D §Dimmer 2465-2466]; the library clamps first (percent is a
 continuous scale, README §Arguments out of range) and never rounds a
-non-zero request down to 0 [O LC-F.10-3, the 2026-09-10 run restated].
+non-zero request down to 0 [S; the 2026-09-10 LC-F.10-3 run covered the
+75 %-to-50 mid-scale map and 1-2 % steps on a min-50 circuit — it did not
+exercise a 0 % request or an at-or-below-min read, which are
+**LC-G.14-1**].
 
 ### Percent ↔ position rescale
 
 Consumers drive a Dimmer circuit in **percent (0–100)** while the block
 reports and accepts `position` on its own `min`/`max` scale [D §Dimmer
-2440-2464 — `position`, `min`, `max`, `step` states]. Two named
+2440-2466 — `position`, `min`, `max`, `step` states]. Two named
 functions do the rescale, in exact arithmetic: **no rounding in either
 direction** — the shared shortest-form number rule (README §Numbers) is
 the only formatting step and rounding is the consumer's display concern
@@ -196,16 +227,18 @@ the only formatting step and rounding is the consumer's display concern
 min-50/max-100 circuit; brightness steps 1–2 must not become off).
 
 * `percent_to_position(percent, min, max)`:
-  * `percent == 0` → `0.0` — **zero is off and is never rescaled**, so a
-    0 % request can never land inside the min dead-band (owner decision
-    N7) [S + O LC-F.10-3];
+  * `percent == 0` → `0.0` — **zero is never rescaled**, so no 0 %
+    request can land inside the min dead-band (owner decision N7) [S]; the
+    command builder spells that 0 as `off`, never as a bare position
+    (§Commands) [I — LC-G.14-1];
   * otherwise `min + percent × (max − min) ÷ 100`, percent clamped to
     0–100 first;
   * `min` or `max` missing → the percent passes through unrescaled [S].
 * `position_to_percent(position, min, max)`:
   * `position ≤ min` → `0.0` — at or below the block's minimum the
     circuit reads as *off*: `min` is the smallest position the hardware
-    reports while on (`ctl-lt-026`) [O LC-F.10-3 + S];
+    reports while on (`ctl-lt-026`) [S + I — LC-G.14-1; the LC-F.10-3 run
+    did not cover an at-or-below-min read];
   * otherwise `(position − min) × 100 ÷ (max − min)`, clamped to 0–100;
   * `min` or `max` missing → the position passes through unrescaled [S].
 
@@ -214,7 +247,7 @@ as `min`/`max`, documented as the current position value, not a 0–1
 fraction [D §Dimmer 2450-2451 + O LC-F.10-3].
 
 `EIBDimmer` behaves exactly like `Dimmer` — same states, same commands
-[O field-observed]; the name is absent from both structure-file documents
+[R control-classes.md + S]; the name is absent from both structure-file documents
 and is present in the Config binary's type inventory [R control-classes.md
 wire-type census; LC-A.9 family does not gate it].
 
@@ -225,7 +258,7 @@ sub-control [D §ColorPickerV2 2181-2183].
 
 | Role | Wire key | Decoding | Source |
 |---|---|---|---|
-| colour | `color` | text: `hsv(h,s,v)` → (hue, saturation, value) 0-100 each, or `temp(brightness,kelvin)`; any other text or junk → no information. Spaces around commas are tolerated on read | [D §ColorPickerV2 2203-2206] |
+| colour | `color` | text: `hsv(h,s,v)` → (hue, saturation, value) — **hue 0-360, saturation and value each 0-100** (the document's own colour list carries `hsv(200,100,100)`, and the command grammar is `hsv({hue},{saturation},{value})` [D §ColorPickerV2 2208, 2261-2262]) — or `temp(brightness,kelvin)`; any other text or junk → no information. Spaces around commas are tolerated on read | [D §ColorPickerV2 2203-2206] |
 | sequence | `sequence` | JSON object `colors` (list of colour strings), `interval` (60-3600 s), `type` (0 rgb / 2 daylight, 13.0+), `mode` (4 direct / 5 indirect, daylight only) | [D §ColorPickerV2 2207-2224] |
 | sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` (`ctl-lt-031`) | [D §ColorPickerV2 2225-2229] |
 | picker type | `details.pickerType` | `Rgb` / `Lumitech` (colour + temperature) or `TunableWhite` (temperature only) | [D §ColorPickerV2 2194-2199, 2282-2287] |
@@ -240,7 +273,7 @@ Commands:
 
 | Action segment | Arguments | Source |
 |---|---|---|
-| `hsv({h},{s},{v})` | each 0-100 | [D §ColorPickerV2 2261-2262 documents `hsv({hue},{saturation},{value})`; the builder emits that documented, unspaced form — older field traffic with `", "` is unverified as *required*, and the separator constant is the one-line flip under **LC-R.2c-2**. Reads tolerate spaces around commas either way] |
+| `hsv({h},{s},{v})` | hue 0-360, saturation and value each 0-100 — the `color` state's own domain, whose documented sample list carries `hsv(200,100,100)` [D §ColorPickerV2 2208]; clamped to the domain before building (`ctl-lt-039`) | [D §ColorPickerV2 2261-2262 documents `hsv({hue},{saturation},{value})`; the builder emits that documented, unspaced form — older field traffic with `", "` is unverified as *required*, and the separator constant is the one-line flip under **LC-R.2c-2**. Reads tolerate spaces around commas either way] |
 | `temp({brightness},{kelvin})` | brightness 0-100, kelvin clamped to the picker range above | [D §ColorPickerV2 2263-2264 + the document's own unspaced state example `temp(100,4483)` 2203; same separator note] |
 | `setBrightness/{v}` | 0-100 | [D §ColorPickerV2 2259-2260 documents only "updates the sequencers brightness" — treating `setBrightness/0` as this type's off command is field behaviour, **not** [D] [I — **LC-A.9-2**; the builder emits the segment either way] |
 
@@ -282,18 +315,18 @@ Registered name `LightsceneRGB` [D §LightsceneRGB 4252-4273].
 | Role | Wire key | Decoding | Source |
 |---|---|---|---|
 | active scene | `activeScene` | int scene number | [D §LightsceneRGB 4258-4259] |
-| colour | `color` | colour string, same grammar as ColorPickerV2's `color` | [D §LightsceneRGB 4260-4262] |
-| per-channel rgb | `red`, `green`, `blue` | int 0-255 each — states observed on real blocks, not in the v17 section | [O field-shape] |
-| scene list | `details.sceneList` | "an array of scene names" [D §LightsceneRGB 4256-4257]; field deliveries have also carried an id→name mapping — accept array and mapping shapes, order otherwise preserved | [D + O field-shape] |
+| colour | `color` | colour string, same grammar as ColorPickerV2's `color`; the document's own sample is spaced — `hsv(0, 100, 100)` [D §LightsceneRGB 4262] — so reads tolerate spaces around commas (as ColorPickerV2 §States does) while builders emit the unspaced form | [D §LightsceneRGB 4260-4262] |
+| per-channel rgb | `red`, `green`, `blue` | int 0-255 each — states absent from the v17 section, listed in the RE type inventory | [R control-types.json] |
+| scene list | `details.sceneList` | "an array of scene names" [D §LightsceneRGB 4255-4256]; field deliveries have also carried an id→name mapping — accept array and mapping shapes, order otherwise preserved | [D + O field-shape] |
 
 Commands:
 
 | Action segment | Meaning | Source |
 |---|---|---|
-| `{sceneNumber}` | activate the scene — the documented argument is the **number** | [D §LightsceneRGB 4266-4267] |
-| `{sceneNumber}/learn` | overwrite the scene with the current colour; never creates a missing scene | [D §LightsceneRGB 4268-4270] |
-| `on` | all on | [D §LightsceneRGB 4264-4265] |
-| `off` | scene 0, "all off" | [D §LightsceneRGB 4262-4263] |
+| `{sceneNumber}` | activate the scene — the documented argument is the **number** | [D §LightsceneRGB 4268-4269] |
+| `{sceneNumber}/learn` | overwrite the scene with the current colour; never creates a missing scene | [D §LightsceneRGB 4270-4273] |
+| `on` | all on | [D §LightsceneRGB 4266-4267] |
+| `off` | scene 0, "all off" | [D §LightsceneRGB 4264-4265] |
 
 A by-name spelling (`scene/{name}`) circulates in other clients [X]; the
 document says number and the document wins. Which spellings a 14.x server
@@ -328,7 +361,8 @@ modelled scope, WP-R §5.6) [D §Central Objects 1748-1782].
   LC-A.9-1]; a mood id arriving as `7`, `7.0` or `"7"` is the *same* token
   `"7"` (§Mood ids are text tokens — README rule 4 normalises the number,
   it never turns a token into a number).
-* **§5.3 pins:** the mood tables (off ids `{"0", "778"}`, all-on `"777"`),
+* **§5.3 pins:** the mood tables (off ids `{"0", "ID0", "778", "ID778"}`,
+  all-on `"777"` and its `ID` form),
   circuit level-state map, and kelvin-key fallback order are capability
   tables — generate or pin them by test so this file and code cannot
   drift, and the pin says *texts*. The

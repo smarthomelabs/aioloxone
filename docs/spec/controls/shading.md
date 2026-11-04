@@ -46,7 +46,7 @@ builder [D + S].
 | targets | `targetPosition`, `targetPositionLamelle` (11.3+) | 0-1 numbers on the Loxone scale | [D §Jalousie 3752-3760] |
 | automation | `autoAllowed`, `autoActive`, `safetyActive`, `locked` | digital values; automatic controls only; the sun-automation *state* is **`autoActive`**, decoded through the auto-mode view — the one-shot `shade` *action* has no distinct reported state and is never returned as one [D §Jalousie 3728-3735 + S] | [D §Jalousie 3728-3737] |
 | `mode` state | `mode` | **not decoded** — the document lists it as "ConfigMode, not documented"; an earlier model read it as an off/auto sun-automation flag, that reading is fiction and must not return (the automation state is `autoActive`, row above) [D §Jalousie 3740-3741 absence + S] | [D] |
-| auto-run marker uuid | `states.autoActive` where present; some field deliveries use a differently named marker | resolution order lives in one helper; a control with no marker yields `None` | [O field-shape — LC-A.10-1 notes it] |
+| auto-run marker | `states.autoActive` | `autoActive` is the **only** auto marker with a document line [D §Jalousie 3732-3733]; `autoState` and `autoInfoText` appear in field deliveries but in **no** structure-file version [O — LC-A.10-1 notes them], so this spec no longer orders them behind `autoActive` — the resolution order is dropped, and the shipped helper's fallback stays a single pending branch under LC-A.10-1; a control with neither marker yields `None` | [D §Jalousie 3732-3733 + O LC-A.10-1 + S] |
 | end-position adjustment | `adjustingEndPos` | bitmask; the whole `setAdjustingEndPos` / `endPosAdjustment` dance is expert-mode and out of modelled scope | [D §Jalousie 3761-3765, 3804-3832; scope: WP-R §5.6] |
 | device state | `deviceState` (11.3+) | 0 no device, 1 offline, 2 online | [D §Jalousie 3748-3750] |
 | info text | `infoText` (9.0+) | project text — redaction material | [D §Jalousie 3743-3746] |
@@ -88,9 +88,10 @@ File* v16 lists the same six, word for word [D v16 §Jalousie 3649-3656].
 **Neither export contains a `6`, and neither export contains the word
 "awning" at all** — not for a Jalousie, not for any other cover type
 [D absence: whole-document search of both text exports]. The integration
-review (E-70) asked for a page reference for "animation 6 = awning"; there
-is none, so this spec takes the other branch of that choice and states the
-status positively:
+review asked for a page reference for "animation 6 = awning" (the request
+is recorded in `docs/rework/reports/WP-F.12.md`); there is none, so this
+spec takes the other branch of that choice and states the status
+positively:
 
 * **6 is unsupported by this library.** `cover_kind(6)` → `None`, exactly
   like every other value the table does not name (7, `"1x"`, 2.5, a
@@ -115,9 +116,11 @@ status positively:
   type, its states and its documented commands (this file §Jalousie); what
   it does not get is a device class, so a consumer renders it with whatever
   generic shape it already uses for `cover_kind(...) is None` and reports
-  *unknown* — which is precisely the "keep the legacy device class"
-  instruction E-70 asks the integration to withdraw. That sentence lives in
-  the integration's repository; nothing here implements its removal [P].
+  *unknown*. That answers the review's "keep the old device class" request
+  (recorded in `docs/rework/reports/WP-F.12.md`) from the spec side: the
+  pre-rewrite integration kept the class; this spec yields no class. That
+  sentence lives in the integration's repository; nothing here implements
+  its removal [P].
 * **LC-F.12-2** is the open question: does any real project report
   `animation` 6 (or 3) on a Jalousie, and what device sits behind it? A
   capture or a document page that names 6 promotes it into the table — one

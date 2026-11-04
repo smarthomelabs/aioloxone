@@ -121,15 +121,17 @@
     },
     {
       "id": "ctl-lt-009",
-      "source": "[S N7 + O LC-F.10-3 settled] explicit 0 % brightness stays 0 = off on the rescaled wire value (0 is never rescaled into the min dead-band)",
+      "source": "[D §Dimmer 2461-2462 'off' sets position to 0 + D §Dimmer 2465-2466 under-min clamp + I LC-G.14-1 write direction] a 0 % request builds the off command, never the bare position 0 that the documented clamp can raise to min",
       "given": {
-        "op": "percent_to_position",
-        "percent": 0,
-        "min": 10,
-        "max": 90
+        "type": "Dimmer",
+        "op": "command_set_position",
+        "value": 0,
+        "min": 50,
+        "max": 100
       },
+      "current": "the merged command_set_position(0) answers the bare position \"0\", which the firmware’s under-min clamp can raise back to min — building the documented off command is the change",
       "expect": {
-        "position": 0.0
+        "action": "off"
       }
     },
     {
@@ -249,7 +251,7 @@
     },
     {
       "id": "ctl-lt-018",
-      "source": "[D §LightsceneRGB 4266-4267] the documented scene argument is the bare number",
+      "source": "[D §LightsceneRGB 4268-4269] the documented scene argument is the bare number",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_scene",
@@ -261,7 +263,7 @@
     },
     {
       "id": "ctl-lt-019",
-      "source": "[D §LightsceneRGB 4268-4270] learn overwrites the scene with the current colour",
+      "source": "[D §LightsceneRGB 4270-4273] learn overwrites the scene with the current colour",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_scene_learn",
@@ -273,7 +275,7 @@
     },
     {
       "id": "ctl-lt-020",
-      "source": "[D §LightsceneRGB 4262-4263] off is the all-off word, on is all-on",
+      "source": "[D §LightsceneRGB 4264-4265] off is the all-off word, on is all-on",
       "given": {
         "type": "LightsceneRGB",
         "op": "command_off"
@@ -284,7 +286,7 @@
     },
     {
       "id": "ctl-lt-021",
-      "source": "[S README §On-state order step 3] empty activeMoods is no mood information — the circuit axis decides: one level at 30 means on; [] never asserts 'all moods off'",
+      "source": "[S README §On-state order step 2] empty activeMoods is no mood information — the circuit axis decides: one level at 30 means on; [] never asserts 'all moods off'",
       "given": {
         "type": "LightControllerV2",
         "active_moods": [],
@@ -300,7 +302,7 @@
     },
     {
       "id": "ctl-lt-022",
-      "source": "[I LC-A.9-1] plain turn-on plays the documented all-on mood 777 when the mood list holds it (0 and 778 are the off ids)",
+      "source": "[I LC-A.9-1] plain turn-on plays the all-on mood 777 when the mood list holds it (0/778 and their ID forms are the off ids)",
       "given": {
         "type": "LightControllerV2",
         "op": "plan_turn_on_mood",
@@ -357,11 +359,13 @@
           3
         ]
       },
-      "error": "argument_out_of_range"
+      "expect": {
+        "error": "argument_out_of_range"
+      }
     },
     {
       "id": "ctl-lt-026",
-      "source": "[O LC-F.10-3 + S] position at or below the block's minimum reads 0 % — off, not a rescaled fraction",
+      "source": "[S + I LC-G.14-1] position at or below the block's minimum reads 0 % — off, not a rescaled fraction; the LC-F.10-3 run covered the 75 %-to-50 mid-scale map and 1-2 % steps only",
       "given": {
         "op": "position_to_percent",
         "position": 40,
@@ -374,7 +378,7 @@
     },
     {
       "id": "ctl-lt-027",
-      "source": "[D §ColorPickerV2 2259-2260 clamp + I LC-A.9-2] a 2200-3000 K block never receives 4000: the requested kelvin clamps into the picker's own range",
+      "source": "[D §ColorPickerV2 2185-2193 kelvin keys + I LC-A.9-2] a 2200-3000 K block never receives 4000: the requested kelvin clamps into the picker's own range",
       "given": {
         "op": "plan_temp_turn_on",
         "request_kelvin": 4000,
@@ -739,7 +743,7 @@
       "expect": {
         "text": "ID12"
       },
-      "current": "the merged lcv2_mood_id answers None (int(\"ID12\".strip()) fails), so parse_mood_list drops every mood of such a project and lcv2_plain_turn_on_command falls to `plus` — E-42"
+      "current": "the merged lcv2_mood_id answers None (int(\"ID12\".strip()) fails), so parse_mood_list drops every mood of such a project and lcv2_plain_turn_on_command falls to `plus`"
     },
     {
       "id": "ctl-lt-033",
@@ -863,6 +867,48 @@
         "action": "changeTo/ID12"
       },
       "current": "the merged builder emits the same text but is annotated mood_id: int, and it never consults the mood list, so the enumeration rule (ctl-lt-025) cannot see a token"
+    },
+    {
+      "id": "ctl-lt-040",
+      "source": "[S N7] zero is never rescaled: percent_to_position(0) stays 0.0 so a 0 % request can never land in the min dead-band; the builder spells that 0 as off (ctl-lt-009)",
+      "given": {
+        "op": "percent_to_position",
+        "percent": 0,
+        "min": 10,
+        "max": 90
+      },
+      "expect": {
+        "position": 0.0
+      }
+    },
+    {
+      "id": "ctl-lt-039",
+      "source": "[D §ColorPickerV2 2208 sample hsv(200,100,100) + 2261-2262 grammar + README §Arguments out of range continuous scale] hue clamps 0-360, saturation and value 0-100, before building",
+      "given": {
+        "op": "command_hsv",
+        "h": 370,
+        "s": 120,
+        "v": 50
+      },
+      "expect": {
+        "action": "hsv(360,100,50)"
+      }
+    },
+    {
+      "id": "ctl-lt-042",
+      "source": "[I LC-A.9-1 + LC-F.12-3 amendment] the off table matches the ID forms next to the numeric texts: an activeMoods array of ID0 and ID778 decides off on the mood axis — it must not read as on",
+      "given": {
+        "type": "LightControllerV2",
+        "op": "is_on",
+        "active_moods": [
+          "ID0",
+          "ID778"
+        ]
+      },
+      "current": "the merged lcv2_is_on reads an unreadable token as on (ctl-lt-037’s current), so [\"ID0\",\"ID778\"] reads on — the token-aware off set is the change",
+      "expect": {
+        "is_on": false
+      }
     }
   ]
 }

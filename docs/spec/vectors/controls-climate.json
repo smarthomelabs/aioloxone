@@ -141,7 +141,7 @@
     },
     {
       "id": "ctl-cl-011",
-      "source": "[D §IRCv2 3198-3207 + I LC-A.11-1] a manual target without an end time fills the until slot with -1 so the temperature cannot slide into it",
+      "source": "[D §IRCv2 3226-3234 + I LC-A.11-1] a manual target without an end time fills the until slot with -1 so the temperature cannot slide into it",
       "given": {
         "op": "command_override",
         "mode_id": 3,
@@ -154,7 +154,7 @@
     },
     {
       "id": "ctl-cl-012",
-      "source": "[D §IRCv2 3198-3207] until is raw seconds since the 2009 epoch; a preset override needs no temperature slot",
+      "source": "[D §IRCv2 3226-3234] until is raw seconds since the 2009 epoch; a preset override needs no temperature slot",
       "given": {
         "op": "command_override",
         "mode_id": 3,
@@ -188,7 +188,7 @@
     },
     {
       "id": "ctl-cl-014",
-      "source": "[D §IRCv2 3301-3306] the step words carry the amount explicitly; the document's default step is 0.5",
+      "source": "[D §IRCv2 3304-3310] the step words carry the amount explicitly; the document's default step is 0.5",
       "given": {
         "op": "command_step_temperature",
         "delta": 0.5
@@ -199,7 +199,7 @@
     },
     {
       "id": "ctl-cl-015",
-      "source": "[D §IRCv2 3301-3306]",
+      "source": "[D §IRCv2 3304-3310]",
       "given": {
         "op": "command_step_temperature",
         "delta": -0.5
@@ -221,7 +221,7 @@
     },
     {
       "id": "ctl-cl-017",
-      "source": "[D §IRCv2 3210-3218] absolute comfort temperature, shortest-form decimal",
+      "source": "[D §IRCv2 3237-3245] absolute comfort temperature, shortest-form decimal",
       "given": {
         "type": "IRoomControllerV2",
         "op": "command_comfort_temperature",
@@ -251,7 +251,9 @@
         "op": "command_mode",
         "mode": 4
       },
-      "error": "argument_out_of_range"
+      "expect": {
+        "error": "argument_out_of_range"
+      }
     },
     {
       "id": "ctl-cl-020",
@@ -362,7 +364,7 @@
     },
     {
       "id": "ctl-cl-028",
-      "source": "[D §Ventilation 5992-6016] ventReason 0 (basic ventilation) is a fact, not absence; unknown codes keep their raw value",
+      "source": "[D §Ventilation 5993-6016 value table + S our slug labels] ventReason 0 (basic ventilation) is a fact, not absence; unknown codes keep their raw value",
       "given": {
         "type": "Ventilation",
         "state": "ventReason",
@@ -435,7 +437,7 @@
     },
     {
       "id": "ctl-cl-032",
-      "source": "[I LC-A.12-2 + D §IRCv2 3030-3036 names] capability masks under the shared 'N Bit' = 1<<N reading: 0x06 = heat+cool (range capable); raw 1 names NO member under this reading — the 1-based alternative is the one-line flip",
+      "source": "[I LC-A.12-2 + D §IRCv2 3029-3036 names] capability masks under the README §Bit bases default 1 << (N-1) for the 1-based list: 0x06 = cooling+shading (NOT range-capable), raw 1 = heat only, 0x42 carries the cooling bit plus an unnamed 0x40 bit; the 0-based alternative (1 << N) is the one-line flip",
       "given": {
         "op": "capability_bits",
         "raws": [
@@ -446,17 +448,17 @@
       },
       "expect": {
         "heat": [
-          true,
           false,
-          true
+          true,
+          false
         ],
         "cool": [
           true,
           false,
-          false
+          true
         ],
         "shading": [
-          false,
+          true,
           false,
           false
         ],
@@ -468,12 +470,31 @@
         "passive_cooling": [
           false,
           false,
-          true
+          false
         ],
         "range_capable": [
-          true,
+          false,
           false,
           false
+        ]
+      }
+    },
+    {
+      "id": "ctl-cl-033",
+      "source": "[D §IRCv2 3252-3258 'Min = 0.5, max = 3.0' + README §Arguments out of range continuous scale] the comfort-tolerance command path clamps; the state read keeps validate-don't-coerce",
+      "given": {
+        "type": "IRoomControllerV2",
+        "op": "command_set_comfort_tolerance",
+        "values": [
+          0.1,
+          5.0
+        ]
+      },
+      "current": "the merged command_comfort_tolerance raises ValueError outside 0.5…3.0 rather than clamping — clamping the command path is this spec’s rule (README §Arguments out of range)",
+      "expect": {
+        "actions": [
+          "setComfortTolerance/0.5",
+          "setComfortTolerance/3"
         ]
       }
     }

@@ -251,7 +251,7 @@
     },
     {
       "id": "ctl-sh-017",
-      "source": "[D absence v16 §Jalousie 3649-3656 + v17 §Jalousie 3694-3701 + S] animation 6 has no page reference in either export and no word awning anywhere, so it is unsupported: no device class, never a guess (E-70)",
+      "source": "[D absence v16 §Jalousie 3649-3656 + v17 §Jalousie 3694-3701 + S] animation 6 has no page reference in either export and no word awning anywhere, so it is unsupported: no device class, never a guess",
       "given": {
         "type": "Jalousie",
         "op": "cover_kind",
@@ -277,7 +277,7 @@
     },
     {
       "id": "ctl-se-001",
-      "source": "[D §Alarm 1118-1123 + O LC-F.10-1 settled] arm home is delayedon/0",
+      "source": "[D §Alarm 1102-1113 + O the owner's 2026-09-13 run (LC-F.10-1)] arm home is delayedon/0",
       "given": {
         "type": "Alarm",
         "op": "command_arm",
@@ -289,7 +289,7 @@
     },
     {
       "id": "ctl-se-002",
-      "source": "[D §Alarm 1118-1123 + O LC-F.10-1 settled] arm away is delayedon/1",
+      "source": "[D §Alarm 1102-1113 + O the owner's 2026-09-13 run (LC-F.10-1)] arm away is delayedon/1",
       "given": {
         "type": "Alarm",
         "op": "command_arm",
@@ -301,7 +301,7 @@
     },
     {
       "id": "ctl-se-003",
-      "source": "[D §Alarm 1118-1121] disarm is off",
+      "source": "[D §Alarm 1120-1121] disarm is off",
       "given": {
         "type": "Alarm",
         "op": "command_disarm"
@@ -349,7 +349,7 @@
     },
     {
       "id": "ctl-se-007",
-      "source": "[D §SmokeAlarm 5288-5290] the drill command word is startDrill — not drill",
+      "source": "[D §SmokeAlarm 5290-5291] the drill command word is startDrill — not drill",
       "given": {
         "type": "SmokeAlarm",
         "op": "command_drill"
@@ -398,7 +398,7 @@
     },
     {
       "id": "ctl-se-010",
-      "source": "[D §NFC 3905-3915 + README rule 1] an unknown history type keeps type = no-information rather than guessing; a mapping without usable fields degrades: a missing output is null — defaulting it to 0 would fabricate the documented 'first factor of two factor authentication' — and a non-object entry is skipped",
+      "source": "[D §NFC 3905-3908 + README rule 1] an unknown history type keeps type = no-information rather than guessing; a mapping without usable fields degrades: a missing output is null — defaulting it to 0 would fabricate the documented 'first factor of two factor authentication' — and a non-object entry is skipped",
       "given": {
         "type": "NfcCodeTouch",
         "op": "parse_history",
@@ -444,14 +444,17 @@
     },
     {
       "id": "ctl-se-013",
-      "source": "[D §Controls mandatory fields 497-498 + auth §6] a secured alarm demands the visualisation password: requires_code is true and the command may only go out on the secured route — the builder's action segment is identical to the unsecured one (README §Secured controls)",
+      "source": "[D §Controls mandatory fields 497-498 + CG-G10-4 interim + README §Secured controls] a secured alarm demands the visualisation password: requires_code is true, and the plain command path refuses with reason secured-control before sending; only secured_command carries the hash, and builders never see a code",
       "given": {
         "type": "Alarm",
-        "op": "requires_code",
-        "is_secured": true
+        "op": "command",
+        "is_secured": true,
+        "action": "on"
       },
+      "current": "the merged build has no pre-send refusal: requires_code reports and the plain action still goes out — the refusal is CG-G10-4’s interim rule",
       "expect": {
-        "requires_code": true
+        "requires_code": true,
+        "error": "secured-control"
       }
     },
     {
@@ -488,7 +491,7 @@
     },
     {
       "id": "ctl-se-015",
-      "source": "[D §NFC 3905-3915] output values round-trip without collapsing: -1 is the documented denied-access marker and 0 the documented 2FA first factor — neither may be defaulted or merged",
+      "source": "[D §NFC 3905-3908] output values round-trip without collapsing: -1 is the documented denied-access marker and 0 the documented 2FA first factor — neither may be defaulted or merged",
       "given": {
         "type": "NfcCodeTouch",
         "op": "parse_history",
@@ -522,7 +525,7 @@
     },
     {
       "id": "ctl-se-016",
-      "source": "[D §Alarm 1056-1057, 1114-1115 + O LC-F.10-1 settled] mode is read, never assumed: disarmed when armed off; armed_home when armed and movement disabled; armed_away when armed and movement enabled; a missing armed state is unknown",
+      "source": "[D §Alarm 1053-1054, 1095-1096 + O the owner's 2026-09-13 run (LC-F.10-1)] mode is read, never assumed: disarmed when armed off; armed_home when armed and movement disabled; armed_away when armed and movement enabled; a missing armed state is unknown",
       "given": {
         "type": "Alarm",
         "op": "alarm_mode_from_states",
@@ -602,7 +605,7 @@
     },
     {
       "id": "ctl-ic-005",
-      "source": "[D §Secured Details 929-935 + §Intercom 3461] the secured-details fetch is one fixed action word at the control address, on the encrypted path",
+      "source": "[D §Secured Details 929-935 + §Intercom 3458-3459] the secured-details fetch is one fixed action word at the control address, on the encrypted path",
       "given": {
         "op": "secured_details_request",
         "uuid_action": "00000000-0000-0000-0000000000000001"
@@ -613,7 +616,7 @@
     },
     {
       "id": "ctl-ic-006",
-      "source": "[D §Intercom 3496-3497, §IntercomV2 3577 + I LC-A.10-6] bell state: 0 idle; the predicate rings at ≥ 0.5 (one threshold constant — values other than 0/1 have never been observed); junk and missing are no-information",
+      "source": "[D §Intercom 3507-3509, §IntercomV2 3576-3578 + I LC-A.10-6] bell state: 0 idle; the predicate rings at ≥ 0.5 (one threshold constant — values other than 0/1 have never been observed); junk and missing are no-information",
       "given": {
         "op": "bell_active",
         "values": [
@@ -636,6 +639,22 @@
           null,
           null
         ]
+      }
+    },
+    {
+      "id": "ctl-ic-007",
+      "source": "[D §Intercom 3482-3489 + transport.md §2.4 + CG-G10-13 interim] the remoteConnect placeholder builds via dyndns_hostname with the session's adopted data-centre domain — the .com suffix is a default, never a constant; serial and ip here are synthetic documentation values",
+      "given": {
+        "type": "Intercom",
+        "op": "resolve_stream_url",
+        "template": "https://remoteConnect/cgi-bin/viewer/video.jpg",
+        "ip": "192.0.2.10",
+        "serial": "08669876",
+        "cloud_domain": "loxonecloud.cn",
+        "port": 443
+      },
+      "expect": {
+        "url": "https://192-0-2-10.08669876.dyndns.loxonecloud.cn:443/cgi-bin/viewer/video.jpg"
       }
     }
   ]

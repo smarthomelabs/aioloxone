@@ -87,6 +87,16 @@ Schedule writes (`set/{n}/{mode};{from};{to};{needActivate};{value}…`,
 editor is post-1.0 work; the model is kept so those builders are additive
 later [D §Daytimer 2363-2372, §IRC Daytimer 2428-2434; S, WP-R §5.6].
 
+**Range classes (README §Arguments out of range):** `{value}` in
+`default/…` and `startOverride/…` is the daytimer's own value — the
+document shows `default/8` but states **no domain** for it (the scale is
+per unit: minutes, level percents, mode ids), so the builder formats the
+number by the shared rule and clamps nothing [D §Daytimer 2353-2360 +
+absence]; `{howLongInSecs}` is a **time span** — seconds ≥ 0,
+out-of-domain durations clamp to 0 under the shared default; this family
+names no refusal exception. `pulse` and `stopOverride` take no argument
+[S].
+
 ## The `modeList` state text
 
 `parse_daytimer_mode_list` decodes the proprietary `modeList` state —

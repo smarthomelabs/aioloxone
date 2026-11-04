@@ -12,16 +12,18 @@ rules: [README](README.md). Anchors: v17 §Switch 5702-5717, §TimedSwitch
 
 ## Digital on/off — the shared decode
 
-`digital_value_is_on(value) → True | False | None` [O table; S rules]:
+`digital_value_is_on(value) → True | False | None` — the table is this
+decoder's contract [S]; only the 0/1 rows sit on documented value tables
+[D, e.g. §SmokeAlarm 5255-5260]:
 
 | Input | Result | Why |
 |---|---|---|
 | `true` / `false` | as-is | bool payload is a bool |
-| number > 0 | on | a smoke level of 0.5 or 2 is an alarm [O] |
+| number > 0 | on | positivity is the rule [S]; the documented tables are 0/1 [D §SmokeAlarm 5255-5260] and no document carries a fractional level — the smoke example is illustrative only |
 | number ≤ 0 (including 0 and −1) | off | documented 0/1 value tables [D] |
 | string parsing as a number (`"0"`, `"0.0"`, `"1"`, `"2"`) | by the number rule — **`"0"` is off** | the historically shipped mis-read treated every non-`"off"` string, `"0"` included, as on; that reading is a defect, not a requirement [X; S] |
-| `"on"` / `"off"` (any case, surrounding space trimmed) | as they say | [O] |
-| empty string, everything else | **None** — no information: the consumer keeps its previous state, unknown before the first value | [S + O: the keep-previous policy is field-learned] |
+| `"on"` / `"off"` (any case, surrounding space trimmed) | as they say | [S — these words are the decoder's own contract; no document defines them [D absence]] |
+| empty string, everything else | **None** — no information: the consumer keeps its previous state, unknown before the first value | [S — keep-previous is the decoder's contract, not a field fact] |
 
 ## Analog values — no generic −1 marker
 
@@ -65,16 +67,17 @@ decoder carries no marker for a real value to collide with.
   ([lighting](lighting.md) §ColorPickerV2), `direction` −1 = closing
   ([shading](shading.md) §Window), the price and empty-register readings
   ([energy](energy.md)), `currentZone` −1 = off
-  ([irrigation](irrigation.md) §States). That is the whole of E-31's scope
-  rule, and it cuts both ways: those rows never travel into the generic
+  ([irrigation](irrigation.md) §States). That is the whole scope rule the
+  integration review's marker question left behind (recorded in
+  `docs/rework/reports/WP-F.12.md`), and it cuts both ways: those rows never travel into the generic
   decoder, and the generic decoder's non-rule never travels out to them —
   each family file owns its table, this file cites and does not restate
   [P — WP-R §5.3].
 * Whether *some* named state carries an undocumented no-value marker stays
   **LC-F.10-4** [I]; a confirmation adds the check to *that* state's
-  decoder and to no other. E-31 asks for "a new LC" on this [I]: it is the
-  same question, so it keeps the id it has rather than minting a second one
-  (one question, one id) [P].
+  decoder and to no other. The same review asked for "a new LC" on this
+  [I]: it is the same question, so it keeps the id it has rather than
+  minting a second one (one question, one id) [P].
 * Vectors: `ctl-in-004`/`ctl-in-005` (negatives are readings; each now
   carries the merged value in `current`) and `ctl-in-009` (the numeric
   string, the blank string and the junk matrix).
@@ -166,9 +169,10 @@ means the choice does not exist]; no fallback label is invented [S].
 ## TextInput
 
 State `text`; command `{text}` — the new value is the whole action
-segment [D §TextInput 5765-5773]. Details `max_length` and `retain` are
-observed on real blocks though not listed in the v17 section [O
-field-shape]; treat both as optional.
+segment [D §TextInput 5765-5773]. Details `maxLength` and `retain` are
+absent from the v17 section and listed in the RE type inventory
+[R control-types.json]; the model field for `maxLength` is `max_length`,
+and both details are optional.
 
 Escaping rule (named helper, single flip point; the builder's output is
 the **final** action segment per README §Command construction — the

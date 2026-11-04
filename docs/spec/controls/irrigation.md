@@ -7,7 +7,8 @@ sub-control. Shared rules: [README](README.md). Anchor: v17 §Irrigation
 
 Written first, before any implementation, because the integration's
 valve platform was about to invent this family's rules in its own
-repository (integration review E-71): the library owns the behaviour, the
+repository — the integration-review concern recorded in
+`docs/rework/reports/WP-F.12.md`: the library owns the behaviour, the
 consumer maps it onto a platform.
 
 ## Registered name and shape
@@ -37,8 +38,8 @@ not repeated here.
 
 No state of this family carries a generic −1 marker: `analog_value` has
 no sentinel and a −1 on `expectedPrecipitation` or `rainTime` is the
-value that arrived (scope and open half: [inputs](inputs.md) §Digital
-on/off — the shared decoder; **LC-F.10-4**) [D absence + S].
+value that arrived (scope and open half: [inputs](inputs.md) §Analog
+values — the shared decoder; **LC-F.10-4**) [D absence + S].
 
 `currentZone` values [D §Irrigation 3643-3649]: `−1` off, `0` zone 1,
 `1` zone 2, … , `8` "All active". `irrigation_active_zone` returns
@@ -161,19 +162,16 @@ the id base, exactly where a consumer sends its watering command.
 * **Open flips:** **LC-F.12-1** (the `select` id base, and with it
   whether the duration commands share the zone base), **LC-F.10-4** (a
   named analog no-value marker — none is documented for this family).
-* **Who implements this family.** No wave-2 lane of
-  `docs/rework/queue/RUN-R.3.md` owns `src/aioloxone/controls/irrigation.py`:
-  the module is new, so it has no Ported/Exposed row in
-  `docs/provenance/AUDIT.md` and the lane table's one-row-per-path rule
-  never reaches it. The owner assigns it to a wave-2 controls row, which
-  then owns `src/aioloxone/controls/irrigation.py` and its new test file
-  (the two existing rows whose families are closest are
-  `controls-shading` and `controls-energy`; neither is a claim, the
-  assignment is the owner's) — **this spec does not pick**, and the
-  report files the missing lane row as an owner/queue item. What is
-  *not* optional: the one registration
-  line in `src/aioloxone/controls/__init__.py` belongs to the
-  `controls-lighting` lane (its row owns that file), so the assigning run
-  must either take that lane's approval or land the registration with the
-  lane that owns the registry [P — RUN-R.3 "a lane that needs a file
-  outside its row reports BLOCKED, it does not take it"].
+* **Who implements this family.**
+  `src/aioloxone/controls/irrigation.py` is new — no Ported/Exposed row
+  in `docs/provenance/AUDIT.md` reaches it, so the owner assigns it to a
+  wave-2 controls row together with its new test file (the closest
+  existing families are shading and energy; that is a note, not a
+  claim — **this spec does not pick**, and the report files the missing
+  lane row as an owner/queue item). Registration follows README
+  §Registration: the family module registers its own type names through
+  the shared registry hook, so **no lane ever edits another lane's
+  file** and no cross-lane approval is needed to make `Irrigation`
+  resolvable; the older requirement that the registration line sat with
+  the `controls-lighting` lane is retired by that rule [P — README
+  §Registration].

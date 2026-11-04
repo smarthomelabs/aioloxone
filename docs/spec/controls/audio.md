@@ -9,11 +9,11 @@ separate listener, not a control family [D].
 ## Fiction this family must not re-add
 
 The following commands and states appear in **no** structure file section
-and a real Miniserver sends or accepts none of them [D absence, §Music
-Server Zone Gen. 2 full command list 1649-1675; O settled by live
-probing recorded in the predecessor project's live-check list and
-restated here as facts per WP-R §3 — entries F#5–F#7, F#14; no entry of
-this repository's `LIVE-CHECKS.md` re-runs them]:
+[D absence, §Music Server Zone Gen. 2 full command list 1649-1675] and
+the library must not model them [S — the §5.3 negative pins; this
+repository claims no hardware re-run of each word: an external project's
+check list is not a citable source here, and a future challenge opens an
+`LC-G.14-*` entry instead]:
 
 * commands `on`, `off`, `mute`, `mute/1`, `source`, `source/{n}`;
 * states `active`, `mute`, `source`, `sourceList`, `favouriteList`,
@@ -83,19 +83,24 @@ at all* [D 1650-1652].
 
 ## Commands
 
-| Builder | Action segment | Notes | Source |
+Names are the shipped ones — the module-level builders, the three
+constants and the `AudioZoneV2` methods of the interface snapshot
+(`docs/provenance/interface/aioloxone/controls/media.pyi`); there is no
+other name set [S].
+
+| Builder / constant | Action segment | Notes | Source |
 |---|---|---|---|
-| `command_play()` | `play` | also turns the client on if needed | [D 1662-1663] |
-| `command_pause()` | `pause` | the document spells `Pause`; command words are case-insensitive on the wire [O, skill case rule], the shipped word is lower-case | [D 1664] |
-| `command_previous()` | `prev` | | [D 1658-1659] |
-| `command_next()` | `next` | | [D 1660-1661] |
-| `command_volume(v)` | `volume/{v}` | only when the volume-mode rule above permits it | [D 1652] |
-| `command_volume_step(up)` | `volUp` / `volDown` | the fallback every zone accepts | [D 1650-1651] |
-| `command_tts(text, volume=None)` | `tts/{text}[/{volume}]` | the text is a URL path segment: percent-encode every character outside the RFC 3986 unreserved set (UTF-8, space → `%20`) so a `/` inside the text cannot split the path. The builder's output is the **final** escaped segment (README §Command construction); this escaper differs deliberately from the TextInput one, each with its own reading and live check ([inputs.md] §TextInput, **LC-A.9-5** vs here, **LC-A.12-4**) — [I], **LC-A.12-4**, the encoding helper is the flip point | [D 1653-1656 + I] |
-| `command_favourite(id)` | `playZoneFav/{id}` | zone favourite, the list itself is project data not a state | [D 1657] |
-| `command_bluetooth(enabled)` | `bluetooth/1` / `bluetooth/0` | V15.0+; errors when the parameter is set by logic — check `bluetooth` first | [D 1665-1669] |
-| `command_reset_bluetooth_pairings()` | `resetbluetoothpairings` | V15.0+; wipes pairings — UI confirmation is the consumer's job [S] | [D 1670-1672] |
-| `command_presence(enabled)` | `presence/on` / `presence/off` | enable/disable the presence feature on this zone | [D 1673-1674] |
+| `PLAY` (constant) | `play` | also turns the client on if needed | [D 1662-1663] |
+| `PAUSE` (constant) | `pause` | the document spells `Pause`; command words are case-insensitive on the wire [O, skill case rule], the shipped word is lower-case | [D 1664] |
+| `previous_command()` | `prev` | the zone method is `previous()` | [D 1658-1659] |
+| `next_command()` | `next` | the zone method is `next_track()` | [D 1660-1661] |
+| `volume_command(value)` | `volume/{v}` | only when the volume-mode rule above permits it | [D 1652] |
+| `volume_step_command(*, up, volume_modes)` | `volUp` / `volDown` | the fallback every zone accepts; consults the volume-mode rule inside | [D 1650-1651] |
+| `tts_command(text, volume=None)` | `tts/{text}[/{volume}]` | the text is a URL path segment: percent-encode every character outside the RFC 3986 unreserved set (UTF-8, space → `%20`) so a `/` inside the text cannot split the path. The builder's output is the **final** escaped segment (README §Command construction); this escaper differs deliberately from the TextInput one, each with its own reading and live check ([inputs.md] §TextInput, **LC-A.9-5** vs here, **LC-A.12-4**) — [I], **LC-A.12-4**, the encoding helper is the flip point | [D 1653-1656 + I] |
+| `favourite_command(favourite_id)` | `playZoneFav/{id}` | zone favourite, the list itself is project data not a state | [D 1657] |
+| `bluetooth_command(*, enabled)` | `bluetooth/1` / `bluetooth/0` | V15.0+; errors when the parameter is set by logic — check `bluetooth` first | [D 1665-1669] |
+| `RESET_BLUETOOTH_PAIRINGS` (constant) | `resetbluetoothpairings` | V15.0+; wipes pairings — UI confirmation is the consumer's job [S] | [D 1670-1672] |
+| `presence_command(*, enabled)` | `presence/on` / `presence/off` | enable/disable the presence feature on this zone | [D 1673-1674] |
 
 **Range classes (README §Arguments out of range):** `volume/{v}` takes a
 **continuous scale** — clamp to the block's 0–100 domain before
