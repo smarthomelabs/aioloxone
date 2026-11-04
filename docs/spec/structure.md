@@ -198,7 +198,11 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   the list parts; every part must be pure ASCII digits, else "not
   checkable" (`None`); the result is the integer tuple, empty input is
   "not checkable". A non-string, non-list input is "not checkable". A
-  boolean is not a numeric part.
+  boolean is not a numeric part; a **non-negative non-boolean integer is
+  an accepted part** (the list shape of SR-2.1 carries numbers, and a
+  number part needs no text round trip [policy, WP-G.13 T-22]), while a
+  negative integer part fails the digits test and makes the whole value
+  "not checkable".
 - **SR-2.3 [P built on D v16 p. 4, 29]** Minimum-firmware check: compare the
   first three parts of SR-2.2 against the floor `(10, 2, 0)`, zero-padding
   shorter versions; a newer major is supported; "not checkable" counts as
@@ -370,7 +374,11 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   text (the capture's project chose Dutch names): key logic on ids, never
   on the strings [O capture 2026-10-18 shapes; the document describes
   operating modes without enumerating ids [D v17 p. 12]]. Keys that are
-  not integers or names that are not strings are skipped.
+  not integers or names that are not strings are skipped; "integer" here
+  means **canonical decimal text** — an optional `-` directly followed by
+  digits with no leading zero (`0` and `-3` are keys, `01`, `-0`, `+3` and
+  `1.0` are not), so one id can never arrive under two spellings
+  [policy, WP-G.13 T-79: the key feeds a typed int map].
 - **SR-3.6 [D + O]** `weatherServer` (present only with cloud weather)
   types `states` (the `actual`/`forecast` uuids) and `format` (per-quantity
   printf formats) [D v17 p. 12-13]; `weatherFieldTypes` entries carry
@@ -846,9 +854,14 @@ the caller's unit **only when the format carries none**.
      empty and never raises [policy].
   3. **Literal text.** Keep the text around the slot exactly as written,
      with two substitutions: a leftover `%%` collapses to `%`, and a **bare
-     `°`** (U+00B0, not part of `°C`/`°F`) expands to the caller's resolved
-     temperature unit (SR-5.3's decision, from `msInfo.tempUnit` [D v17
-     p. 9]) — the same value `unit` carries in `cfmt-render.json`'s `given`.
+     `°`** (U+00B0, SR-5.3's single definition) expands to the caller's
+     **`temperature_unit`** input — the §5.3 outcome resolved from
+     `msInfo.tempUnit` [D v17 p. 9], a caller input distinct from the
+     append text `unit` (WP-G.13 T-44; `cfmt-render.json`'s `given` names
+     both: `unit` feeds step 4, `temperature_unit` feeds this step, and a
+     case with a bare `°` pins them to different values so a renderer that
+     conflates them fails). The snapshot spells the same split at
+     `clean_unit(lox_format, temperature_unit=…)`.
      Placeholders other than the value placeholders (`<vn>`, `<vt1>`,
      namespaced ones…) are template syntax the structure layer must not
      expand [R] — leave them verbatim.
@@ -858,10 +871,11 @@ the caller's unit **only when the format carries none**.
      collapse `%%` to `%`, trim outer whitespace — the remainder is the
      SR-5.3 raw unit text, and the format **carries a unit iff that
      remainder is non-empty**. Non-empty → append nothing (step 3 already
-     kept the literal, including the expanded `°`). Empty → append the
-     caller's unit text (the SR-5.3 output — e.g. a weather field's explicit
-     `unit`, SR-3.6, or the temperature resolution for a bare-`°` format,
-     passed as `unit`).
+     kept the literal, including the expanded `°`; a bare `°` in the
+     remainder is itself non-empty, so a bare-`°` format never reaches the
+     append branch — its temperature text came from step 3's
+     `temperature_unit`). Empty → append the caller's `unit` text (the
+     SR-5.3 output — e.g. a weather field's explicit `unit`, SR-3.6).
      This is what keeps `%.1f°` rendering `21.5°C` once, `%.0f%%` rendering
      `12%`, and a unit-less `%.1f` rendering `21.5°C` by appending. A lone
      `%%` carries its `%` and renders `%` with nothing appended (CR-08).
@@ -1278,7 +1292,7 @@ renamed or removed.
 | Name | Module | Rule | Kind |
 |---|---|---|---|
 | `unix_timestamp(value)` | `structure/firmware` | SR-2.5 — the Unix-seconds conversion; the existing `loxone_timestamp` keeps its 2009-base job | new function |
-| `render_value(value, lox_format, *, unit="")` | `structure/units` | SR-5.7 — display-side rendering of the first value slot | new function |
+| `render_value(value, lox_format, *, unit="", temperature_unit="°C")` | `structure/units` | SR-5.7 — display-side rendering of the first value slot; `unit` feeds the step-4 append, `temperature_unit` feeds the step-3 bare-`°` expansion (the snapshot's `clean_unit` already takes a `temperature_unit` keyword — same split) | new function |
 | `command_target(uuid)` | `structure/index` | SR-4.4 — the closed-set classification as a query: `command`, `state`, `credential`, `unknown` | new method |
 
 `is_writable` gains SR-6.4's side keyword and is therefore NOT a free
