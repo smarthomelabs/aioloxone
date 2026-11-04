@@ -179,59 +179,60 @@ the spec; the `testing` row now says the harness is **rebuilt** in
 
 ## Lane setup (orchestrator, before the host starts): `scripts/r3/dispatch.sh`
 
-One worktree per lane, cut from `main`, named `.wt/R.3-<lane>` under the
-repository root — the same convention every queue file uses, kept out of
-`git status` through `.git/info/exclude` (checklist step 0; `dispatch.sh` also
-ensures the four scratch names — `.wt/`, `.r3-forbidden`, `.r3-removal`,
-`mutants/` — are listed there itself). Every step of the old hand-done setup
-is now the script's, because every one of those steps has already failed once
-(findings G-3, G-4, G-14, G-15):
+One **repository** per lane — not a worktree — built by
+`scripts/r3/build-lane-repo.sh` into `$R3_LANES/<lane>` (default `~/r3-lanes`,
+outside `~/github`; WP-H.2, closing red-team findings A-1 … A-4 and A-17: a
+lane that is a worktree of the shared checkout carries the removal's parent
+tree, its siblings' bodies and a shared object store within read distance of
+every lane command). The lane's single base commit holds the allow-listed
+clean inputs and the interface stubs of every derived module **and never
+contained a derived body**; the build runs the isolation checks (byte
+identity and winnowing fingerprints against the pre-rewrite pin, via the
+gate's own `similarity.py`) and fails — deleting the half-built lane — on any
+FLAG. Everything the old hand-done setup did is a script step now, because
+every one of those steps has already failed once (findings G-3, G-4, G-14,
+G-15, A-1 … A-4):
 
 ```bash
 scripts/r3/dispatch.sh --dry-run <lane>   # print every step, write nothing
-scripts/r3/dispatch.sh <lane>             # dispatch one lane
+scripts/r3/dispatch.sh <lane>             # build the lane repository and print the start line
 ```
 
-What it does, in order (the script header carries the *why* of each step):
+What it does, in order (the script headers carry the *why*):
 
-1. **Refuses** unless the shared checkout sits on `main` (G-15),
-   `core.bare` reads `false` (G-14: a leaked `GIT_DIR` flips it), and
-   `git worktree list` holds no prunable entry and no tree outside the shared
-   checkout (G-14). A refusal exits 2, names the state and writes nothing.
-2. **Creates** `.wt/R.3-<lane>` on branch `wp/R.3-<lane>` from `main`.
-3. **Writes `.r3-forbidden`** — one path per line, `#` comments, a trailing
-   `/` denies a subtree: every Ported/Exposed path under `src/` and `tests/`
-   that still carries derived code, the lane's own first (deleting, staging,
-   rebuilding and scanning a forbidden path stays allowed; reading it is not)
-   and its siblings' too, because a lane has no reason to read a sibling's
-   derived body and every reason not to. The regeneration snippet moved from
-   this runbook into the script: the audit is rebuilt through the report-only
-   gate and parsed — never retyped, never copied from a lane (G-3), because
-   the committed `docs/provenance/AUDIT.md` is the record of a *scan* and the
-   dispatch must see the current state. Each dispatch regenerates, so a
-   wave-2 dispatch sees wave 1's rebuilt modules as the clean code they now
-   are. `R3_AUDIT_MD=<file>` parses a reviewed audit instead.
-4. **Makes the removal commit**: `git rm` of exactly the paths that are in
-   both the lane's row and `.r3-forbidden` — no file opened — committed as
-   `refactor(<lane>): remove derived implementation (WP-R R.3)`. A Clean file
-   named by the row stays and is only adapted (the audit decides, not the
-   row). The commit carries `--no-verify`: the prek fast-tests hook cannot
-   judge a tree that is mid-removal by construction, and this commit is the
-   orchestrator's, outside every session. A **lane** may not skip hooks —
-   patch 16 denies `-n` there (finding G-6); only this orchestrator-side
-   removal skips, and only hooks that cannot judge this state.
-5. **Writes `.r3-removal`** (that commit id), then `.r3-targets`
-   (`git ls-files` of the row as it stands after the removal), then
-   `chmod 444` all three. With no `.r3-removal` every revision read stays
-   denied — the fail-safe default — and a file that widens the guard is not a
-   lane's own to write (G-3). The mode plus the exported hash make tampering
-   visible; patch 16 (WP-G.3) denies the write outright.
-6. **Prints the host start line**, which arms the lane and connects nothing
-   else (`$R` is the shared checkout; the script prints concrete paths):
+1. **Refuses** unless the shared checkout sits on `main` (G-15), `core.bare`
+   reads `false` (G-14: a leaked `GIT_DIR` flips it), and `git worktree list`
+   holds no prunable entry and no tree outside `$R3_SHARED` and
+   `$R3_SHARED/.wt/` — the tightened A-17 rule: during the window only the
+   shared checkout and the managed `.wt/` area (the import's throw-away
+   worktrees) may hold a registered tree. A refusal exits 2, names the state
+   and writes nothing. It also refuses when `$R3_LANES/<lane>` already exists
+   (`scripts/r3/close-lane.sh` first) or the branch `wp/R.3-<lane>` is still
+   in review.
+2. **Builds the lane repository** through `build-lane-repo.sh`: the audit is
+   rebuilt through the report-only gate and parsed — never retyped, never
+   copied from a lane (G-3); `R3_AUDIT_MD=<file>` parses a reviewed audit
+   instead. `.r3-forbidden` (every Ported/Exposed path under `src/`/`tests/`,
+   the lane's own and its siblings' — the guards' deny list), the interface
+   stubs (snapshot signatures, bodies `raise NotImplementedError`),
+   `LANE.json` (lane, base sha, targets, the `.r3-forbidden` hash, the
+   file-hash manifest, the owner-only import allow-list — tracked in the base
+   commit, mode 444) and `.r3-removal` (the lane's one base commit id) are
+   written by the build; the markers are excluded via the **lane's own**
+   `.git/info/exclude`. The shared checkout is never written to and the lane
+   shares no object with it.
+3. **Writes `.r3-targets`** into the lane (the row's Clean files as the build
+   copied them — the audit decides, not the row; stubs and absent paths are
+   not targets), `chmod 444`, excluded.
+4. **Records the lane** in the orchestrator's `$R3_SHARED/.r3-lane-state/<lane>`
+   (repo path, base sha, lane commit, forbidden hash, pin; kept out of
+   `git status` via the shared clone's `.git/info/exclude`).
+5. **Prints the host start line**, which arms the lane and connects nothing
+   else (the script prints concrete paths):
 
    ```
-   cd "$R/.wt/R.3-<lane>" && \
-   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<commit> R3_PREREWRITE=<pin> \
+   cd "$R3_LANES/<lane>" && \
+   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<lane base commit> R3_PREREWRITE=<pin> \
    claude --strict-mcp-config --mcp-config '{"mcpServers":{}}'
    ```
 
@@ -243,30 +244,33 @@ What it does, in order (the script header carries the *why* of each step):
    Seatbelt profile, which covers its bash **and** its file tools:
 
    ```
-   cd "$R/.wt/R.3-<lane>" && \
-   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<commit> R3_PREREWRITE=<pin> \
+   cd "$R3_LANES/<lane>" && \
+   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<lane base commit> R3_PREREWRITE=<pin> \
    bash scripts/r3/sandbox-run.sh '<lane>' -- opencode
    ```
 
-   Both start lines leave no MCP server connected and no read open outside
-   the lane (findings G-7, G-8; the probe is `scripts/r3/sandbox-probe.sh`),
-   and `R3_PREREWRITE` is the committed pin `docs/provenance/prerewrite-rev`.
-   The guard scripts are identical in every worktree and read the switch from
-   the host's own environment, so it cannot leak in from a neighbouring lane
-   — and a host started one directory up, or in the shared checkout, or in
-   `.wt/main`, is not the host this runbook assumes. **Non-lane runs —
-   reviewer, gate agent, anything started in a shared checkout — leave
-   `CLEAN_ROOM` unset**: patch 15's fail-closed rule denies every `src/` and
-   `tests/` read in a checkout without a `.r3-forbidden` (WP-G.2 review,
-   NIT-2). Never have the orchestrator edit a lane file: if the orchestrator
-   must change something in a worktree, it starts a session rooted there.
+   The profile denies the shared checkout, everything under
+   `@R3_DENY_ROOT@` (default `$HOME/github`: no lane can read any checkout
+   under it) and the whole lanes root except the lane's own directory. Both
+   start lines leave no MCP server connected and no read open outside the
+   lane (findings G-7, G-8; the probe is `scripts/r3/sandbox-probe.sh`), and
+   `R3_PREREWRITE` is the committed pin `docs/provenance/prerewrite-rev`.
+   `R3_REMOVAL` names the lane's one base commit, so the guard's revision
+   rule makes every history read vacuous — there is no earlier tree. A host
+   started one directory up, or in the shared checkout, is not the host this
+   runbook assumes. **Non-lane runs — reviewer, gate agent, anything started
+   in a shared checkout — leave `CLEAN_ROOM` unset**: patch 15's fail-closed
+   rule denies every `src/` and `tests/` read in a checkout without a
+   `.r3-forbidden` (WP-G.2 review, NIT-2). Never have the orchestrator edit a
+   lane file: if the orchestrator must change something in a lane, it starts
+   a session rooted there.
 
 The lane's **blocking gate** is the same script, run by the orchestrator
 **outside the sandbox** when the lane reports done — `scripts/r3/dispatch.sh
 --gate <lane>` — because a sandboxed lane cannot read the reference the scan
 compares against (finding G-7; see the Gate section below). Configuration:
-`R3_SHARED`, `R3_BASE_REF`, `R3_AUDIT_MD`, `R3_PREREWRITE` — see the script
-header.
+`R3_SHARED`, `R3_BASE_REF`, `R3_LANES`, `R3_AUDIT_MD`, `R3_PREREWRITE` — see
+the script headers.
 
 ## Preflight — the lane's first action
 
@@ -530,18 +534,31 @@ is loaded by a test, `interface_check.py` green, and the gate numbers reproduced
 Nothing merges while `scripts/r3/dispatch.sh --gate <lane>` (which runs
 `scripts/r3/gate.sh <lane>` outside the sandbox, with the HEAD pin) exits
 non-zero — that verdict, not the lane's own in-sandbox run, is the binding
-one. Then, per lane:
+one. Then, per lane (WP-H.2: the lane is a separate repository, so the
+exchange back is patch text and the removal of the tree is one command):
 
 ```bash
-R=~/github/aioloxone
-git -C "$R" worktree remove --force ".wt/R.3-<lane>"
-git -C "$R" worktree prune --dry-run                    # must print nothing; report what would go
-git -C "$R" branch -D "wp/R.3-<lane>"                   # only once the owner has merged or dropped it
-git -C ~/github/ha-loxone-miniserver worktree list      # no leftover integration smoke worktree (G-14)
+scripts/r3/import-lane.sh <lane>       # refuses any patch outside the row
+                                       # and the owner-only list (CHANGELOG.md,
+                                       # LIVE-CHECKS.md, the lane's report)
+                                       # leaves branch wp/R.3-<lane>: a preamble
+                                       # commit that removes the derived paths
+                                       # and restores the stubs (the removal a
+                                       # reviewer reads), then the lane's commits
+# the owner reviews and merges or drops wp/R.3-<lane> — never the orchestrator
+scripts/r3/close-lane.sh <lane>        # refuses while the lane is dirty or the
+                                       # tip differs from what the import carried
+git -C ~/github/aioloxone worktree list            # only $R3_SHARED and .wt/ entries (A-17)
+git -C ~/github/ha-loxone-miniserver worktree list # no leftover integration smoke worktree (G-14)
 ```
 
-A lane closed without this section is exactly the state `dispatch.sh` refuses
-to dispatch into: the next `dispatch.sh <lane>` fails on the prunable or stray
-entry and names it. The three files `.r3-*` die with the worktree; nothing
-else to clean — `.git/info/exclude` entries are one-time per clone and shared
-by every worktree.
+During R.3 there are **no scratch copies and no extra worktrees**: a lane
+tree exists only at `$R3_LANES/<lane>`, is created by `build-lane-repo.sh`,
+and dies by `close-lane.sh` — the import has already copied nothing (the
+commits live in the shared repository as branch `wp/R.3-<lane>`, so removing
+the lane cannot destroy imported work). The lane's `.r3-*` markers and
+`LANE.json` die with the directory; the orchestrator's
+`$R3_SHARED/.r3-lane-state/<lane>` row is the orchestrator's own record and
+may stay until the wave is reported. A lane closed without this section is
+exactly the state `dispatch.sh` refuses to dispatch into: it fails on the
+existing lane directory or the existing branch and names both.

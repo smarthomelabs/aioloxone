@@ -1,0 +1,2222 @@
+From: WP-H.2 (clean-room lane repositories: a lane's history never held the derived code)
+Subject: [PATCH 20] r3: build-lane-repo / import-lane / close-lane; dispatch, gate, sandbox for lane repositories
+
+    git apply docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch
+
+WP-H.2 delivers nothing else: every file this patch touches is on the
+owner-only list (scripts/r3/, docs/provenance/owner-patches/, .claude/,
+opencode.json, scripts/guard/), so the whole change rides here and is applied
+by the owner only. The branch carrying it committed no change to any of these
+paths (the prek protected-files hook refused agent commits — the refusals are
+quoted verbatim in docs/rework/reports/WP-H.2.md). While 20 is unapplied the
+R.3 lane flow is BROKEN by design: the committed dispatch.sh still creates
+scratch worktrees (red-team A-1..A-4); do not dispatch a lane between
+applying 20's scripts and running the builder.
+
+Apply after 17 (the .claude/settings.json and sandbox hunks were generated
+with 17's content in the tree; use `git apply -3` if anything drifted).
+Permanent for the R.3 window; reverted in R.4 like 02b/07/17 — except the
+three NEW scripts, which R.4 keeps as the record of how lanes were built,
+and the two new protected-paths.txt lines (LANE.json, .r3-lane-state/),
+which R.4 may drop with the rest of the R.3 window.
+
+What it does (red-team findings A-1..A-4, A-17):
+
+  * build-lane-repo.sh (round-2 review REVIEW-H.2 fixed what it found: the
+    copy step uses cp -pP so the real tree's .claude/skills directory symlink
+    lands as a link and broken links are refused; the interface stub BINDS
+    module-level constants — snapshot value if present, else a placeholder
+    sentinel of the annotated type — and drops stub-only _typeshed imports,
+    so `import aioloxone` resolves in a built lane; the isolation scan is
+    TIERED — 0 %-exact/gate threshold on the audit's derived paths, and the
+    gate's own continuity unit (a run of WINDOW consecutive winnowed
+    fingerprints) on the audit-Clean and never-classified bootstrap files,
+    because the flat 0 % rule flagged four legitimate Clean files on every
+    real build; measured percentages and the calibration live in the script
+    header and in docs/rework/reports/WP-H.2.md) — it creates a fresh,
+    standalone git repository per lane in
+    $R3_LANES (default ~/r3-lanes), NEVER under the shared repository's
+    directory (A-17: the old worktree sat in .wt/, so everything the lane
+    owned — .git, its history, its removal plan — was readable from the
+    shared checkout). The lane's single base commit contains the source tree
+    with every Derived/Ported body REMOVED and the interface stub rendered
+    in its place: the lane's history never contained derived code (A-1: the
+    removal commit's parent still held every body; A-2: `git show HEAD~1` in
+    the worktree exposed the full bodies; A-3: the removal commit's diff was
+    the extracted bodies, a copy-paste kit; A-4: dangling blobs survived "in
+    the object store even after GC"). The builder runs the isolation gate
+    over the whole lane tree (byte identity against the pre-rewrite pin plus
+    winnowing near-match, interface-masked, scripts/provenance/similarity.py)
+    BEFORE the base commit exists, and deletes the half-built lane when it
+    fails. It refuses lane roots named like other implementations (github,
+    pyloxone) and refuses to clobber an existing lane. LANE.json (mode 444,
+    tracked in the base commit) records the base sha, the audit pin, the
+    targets, the forbidden-body hashes and the owner-only import allow-list;
+    .r3-forbidden/.r3-removal stay untracked markers, excluded via the lane's
+    own .git/info/exclude.
+
+  * import-lane.sh imports a finished lane's commits into the shared repo as
+    a plain patch series (a throwaway worktree that is removed on exit): a
+    preamble commit moves every touched path to the lane's base state —
+    derived removed, stubs restored — then `git am` replays the lane's
+    commits. A commit that touches a path outside the lane's row and the
+    owner-only list (CHANGELOG.md, LIVE-CHECKS.md, the lane's report file)
+    is refused outright (rc 2), which is also how guard-touching commits
+    bounce to the owner. Verification is per touched path: the branch tip's
+    blob must equal the lane tip's blob (whole-tree equality is impossible —
+    the lanes are disconnected histories by construction).
+
+  * close-lane.sh closes a lane: refuses unless the directory is a direct
+    child of $R3_LANES with a real object store and a LANE.json, refuses
+    while the worktree is dirty or the lane tip differs from what the import
+    carried (--force prints what it discards), and deletes the repository
+    only then; the closing "branch stays" line prints only when the branch
+    ref actually resolved (round 2: it lied after a --force close of a never-
+    imported lane). There is no .r3-removal-plan any more: the lane is its own
+    repository, `close-lane.sh <lane>` after import is the complete removal,
+    and it cannot destroy imported work because the imported commits live in
+    the shared repository.
+
+  * dispatch.sh now builds/uses a lane REPOSITORY instead of a worktree: it
+    records per-lane state in $SHARED/.r3-lane-state/<lane> (lane dir, base
+    sha, lane commit, forbidden hash, pin), prints the same KEY=value block
+    plus LANE_DIR/BASE_SHA, and starts the lane with `cd "$LANE_DIR"` in the
+    prompt. The stray-worktree rule now guards $SHARED and $SHARED/.wt/*
+    only (A-17: lanes legitimately live outside $SHARED now — the old rule
+    refused any worktree anywhere else on disk). The old "commit the removal
+    before dispatching" loop and the .r3-removal-plan dance are gone with
+    the worktrees. Round 2 drops the shared-checkout exclude entries for
+    .r3-forbidden/.r3-removal (the markers live only inside lanes now) and
+    rewords the last "empty removal" message.
+
+  * gate.sh is the interim bridge WP-H.3 will rebuild: it locates the lane
+    via $R3_LANE_DIR / $R3_LANES, takes the audit pin from the orchestrator
+    repository's HEAD, and runs the gate with
+    `uv run --no-sync --project "$SHARED"`. Run from inside a lane it fails
+    loudly (the lane has no scripts/provenance and no pin by design) —
+    that is the point of A-1..A-4, not a regression.
+
+  * sandbox-run.sh renders two new placeholders in sandbox.sb: @R3_DENY_ROOT@
+    (default $HOME/github, so a sandboxed lane cannot read ANY checkout under
+    it — the shared repository, other lanes' scratch, ha-loxone-miniserver)
+    and @R3_LANES@ (the lanes root, denied wholesale so lane B cannot read
+    lane A); the lane's own directory is allowed after both denies, and
+    $SHARED stays denied as before. KNOWN COST, owner decision (flagged for
+    H.4): with @R3_DENY_ROOT@=$HOME/github the in-sandbox
+    `integration-smoke` step cannot run from the shared checkout — run it
+    unsandboxed before dispatch, or point the deny at $SHARED only.
+
+  * .claude/settings.json and opencode.json widen the scratch-worktree read
+    denies to ~/github/wt/** (the dispatcher's scratch roots move there).
+    Deliberately NOT a blanket ~/github/** deny in the agent configs: those
+    files are loaded by every session in every repository on the machine and
+    a blanket deny would kill ordinary sessions; the blanket read deny lives
+    in the lane sandbox (sandbox.sb), which only lanes run under.
+
+  * scripts/guard/protected-paths.txt adds LANE.json and .r3-lane-state/
+    (orchestrator-authored provenance inside the shared repository — an
+    agent that could commit them could fake a lane's base state or forge its
+    close-out), with scripts/guard/PARITY.sha256 regenerated for this
+    repository. If ha-loxone-miniserver mirrors scripts/guard/, mirror the
+    protected-paths.txt bytes and regenerate PARITY.sha256 in BOTH
+    repositories, exactly as patches 22/22i do; bash scripts/guard/parity.sh
+    must stay green.
+
+Delivery: owner ruling of 2026-11-04 - proposed patches are committed
+under docs/provenance/proposed-patches/ (not owner-only), reviewed and
+merged normally, and the owner moves each into docs/provenance/owner-patches/
+in the same commit that applies it. This file is committed at
+docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch. The
+provenance, apply order and sha256 live in docs/rework/reports/WP-H.2.md.
+The diff lines are trailing-space stripped, the convention every numbered
+patch in owner-patches/ follows; files are ordered so the last hunk ends on
+a content line (end-of-file-fixer would otherwise trim a legitimate blank
+context line off the end).
+
+diff --git a/scripts/r3/sandbox-run.sh b/scripts/r3/sandbox-run.sh
+index b0cc8c1..9df6b45 100755
+--- a/scripts/r3/sandbox-run.sh
++++ b/scripts/r3/sandbox-run.sh
+@@ -35,12 +35,23 @@ command -v sandbox-exec >/dev/null 2>&1 || { echo "sandbox-run: sandbox-exec is
+ SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
+ [ -d "$SHARED" ] || { echo "sandbox-run: no shared checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
+ SHARED="$(cd "$SHARED" && pwd -P)"
+-LANE_DIR="${R3_LANE_DIR:-$SHARED/.wt/R.3-$LANE}"
+-[ -d "$LANE_DIR" ] || { echo "sandbox-run: no lane worktree at $LANE_DIR" >&2; exit 2; }
++# WP-H.2: the lane is a separate repository under the lanes root, not a
++# worktree of $SHARED. Its parent directory is no longer $SHARED/.wt, so the
++# A-14 false positive (the .wt deny covering the lane's own parent metadata)
++# goes away with the layout.
++LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
++LANE_DIR="${R3_LANE_DIR:-$LANES_ROOT/$LANE}"
++[ -d "$LANE_DIR" ] || { echo "sandbox-run: no lane repository at $LANE_DIR" >&2; exit 2; }
+ LANE_DIR="$(cd "$LANE_DIR" && pwd -P)"
+ REF="${AILOXONE_REFERENCE_REPOSITORY:-$HOME/github/PyLoxone}"
+ WT="${R3_SCRATCH_WORKTREES:-$HOME/github/wt}"
+ CLAUDE_JSON="${R3_CLAUDE_JSON:-$HOME/.claude.json}"
++# owner patch 20 (WP-H.2): the rendered profile denies this whole root to the
++# lane — the shared checkout, the reference, the integration and every other
++# tree under it. The lane needs none of it; its own repository is allowed.
++DENY_ROOT="${R3_DENY_ROOT:-$HOME/github}"
++# the lanes root: the profile may deny sibling lanes while allowing @R3_LANE@
++LANES_RENDER="${R3_LANES_RENDER:-$LANES_ROOT}"
+
+ TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/sandbox.sb"
+ [ -r "$TEMPLATE" ] || { echo "sandbox-run: missing template $TEMPLATE" >&2; exit 2; }
+@@ -52,6 +63,8 @@ sed -e "s|@R3_SHARED@|$SHARED|g" \
+     -e "s|@R3_REF@|$REF|g" \
+     -e "s|@R3_WT@|$WT|g" \
+     -e "s|@R3_CLAUDE_JSON@|$CLAUDE_JSON|g" \
++    -e "s|@R3_DENY_ROOT@|$DENY_ROOT|g" \
++    -e "s|@R3_LANES@|$LANES_RENDER|g" \
+     "$TEMPLATE" >"$PROFILE" || { echo "sandbox-run: render failed" >&2; exit 2; }
+ chmod 600 "$PROFILE"
+
+diff --git a/scripts/r3/sandbox.sb b/scripts/r3/sandbox.sb
+index c7146ec..da9b66f 100644
+--- a/scripts/r3/sandbox.sb
++++ b/scripts/r3/sandbox.sb
+@@ -10,10 +10,10 @@
+ ;; the gate own those questions.
+ ;;
+ ;; Rule order matters: in a Seatbelt profile the LAST matching rule wins, so
+-;; the lane exception sits after the .wt deny and the lane's own legacy/ deny
+-;; after the lane allow. The reference, the scratch-worktree root and the
+-;; user-level Claude config are denied last: if anything overlaps them, the
+-;; conservative answer wins.
++;; the lane exception sits after the shared/.wt and sibling-lane denies and
++;; the lane's own legacy/ deny after the lane allow. The reference, the
++;; scratch-worktree root and the user-level Claude config are denied last: if
++;; anything overlaps them, the conservative answer wins.
+ ;;
+ ;; Network: a Seatbelt profile cannot allow-list a package index by hostname
+ ;; (it matches socket addresses, not names). Denying all egress would also cut
+@@ -24,15 +24,27 @@
+ (version 1)
+ (allow default)
+
++;; WP-H.2 (owner patch 20): the lane is a separate repository OUTSIDE ~/github
++;; (~/r3-lanes/<lane>), and EVERYTHING under @R3_DENY_ROOT@ — the shared
++;; checkout with its whole derived tree and history, the reference, the
++;; integration, any scratch worktree — is denied to the lane host. The lane
++;; needs none of it: its own repository holds every clean input, and the
++;; guards stay on top as defence in depth. The per-root denies below stay for
++;; renderings where the lane root and the shared checkout are laid out
++;; differently (the WP-G.1 probe tests build such a layout under tmp).
++(deny file-read* (subpath "@R3_DENY_ROOT@"))
++
+ ;; every other checkout's derived tree: the shared checkout's own work tree
+ (deny file-read* (subpath "@R3_SHARED@/src"))
+ (deny file-read* (subpath "@R3_SHARED@/tests"))
+ (deny file-read* (subpath "@R3_SHARED@/dist"))
+ (deny file-read* (subpath "@R3_SHARED@/legacy"))
+
+-;; every worktree under the shared root, then the exception for THIS lane,
+-;; then the lane's own legacy/ (the branch carries it; the run never reads it)
++;; every worktree under the shared root, then the sibling lanes, then the
++;; exception for THIS lane, then the lane's own legacy/ (the base tree carries
++;; none — deny it anyway, so a lane that somehow grows one cannot read it)
+ (deny file-read* (subpath "@R3_SHARED@/.wt"))
++(deny file-read* (subpath "@R3_LANES@"))
+ (allow file-read* (subpath "@R3_LANE@"))
+ (deny file-read* (subpath "@R3_LANE@/legacy"))
+
+diff --git a/scripts/r3/dispatch.sh b/scripts/r3/dispatch.sh
+index d36bc15..3d85805 100755
+--- a/scripts/r3/dispatch.sh
++++ b/scripts/r3/dispatch.sh
+@@ -13,22 +13,31 @@
+ #      already corrupted this repository twice (finding G-15, G-14):
+ #        - not on `main`,
+ #        - core.bare not false (a leaked GIT_DIR flips it),
+-#        - `git worktree list` shows a prunable or stray tree (a stray also
+-#          means the runbook's cleanup step was skipped somewhere);
+-#   2. create the lane worktree `$R/.wt/R.3-<lane>` on branch `wp/R.3-<lane>`;
+-#   3. write `.r3-forbidden` from a freshly regenerated audit (RUN-R.3's
+-#      snippet, moved here — never retyped, never copied from a lane);
+-#   4. make the removal commit: `git rm` of the row's derived paths, no file
+-#      opened, message `refactor(<layer>): remove derived implementation
+-#      (WP-R R.3)`;
+-#   5. write `.r3-removal` (that commit id), then `.r3-targets`;
+-#   6. chmod 444 the three files, so a lane that tampers with them is visible
+-#      to `git diff` and to the file mode, and patch 16 denies the write;
+-#   7. print the host start line: exports CLEAN_ROOM=1,
+-#      R3_FORBIDDEN_SHA256 (sha256 of .r3-forbidden), R3_REMOVAL (the commit)
+-#      and R3_PREREWRITE (the committed pin), and connects no MCP server at
+-#      all: `--strict-mcp-config --mcp-config '{"mcpServers":{}}' for Claude
+-#      Code (measured on 2.1.280). OpenCode 2.2.0 has no strict flag
++#        - `git worktree list` shows a prunable entry or any tree outside
++#          the managed `.wt/` area (a stray also means the runbook's cleanup
++#          step was skipped somewhere; WP-H.2 tightens this to `.wt/` only,
++#          finding A-17: a registered worktree anywhere else is a second
++#          derived tree for the next red team to read);
++#   2. build the LANE REPOSITORY `$R3_LANES/<lane>` through
++#      scripts/r3/build-lane-repo.sh (WP-H.2): a fresh separate repository
++#      that never contained derived code — allow-listed clean inputs, the
++#      interface stubs of every lane, `.r3-forbidden`, `LANE.json`, one base
++#      commit, isolation checks that fail the build (red-team A-1 … A-4);
++#      the lane is NOT a worktree of this checkout any more, so no sibling's
++#      body, no history of removed files and no shared object store sit
++#      within reach of a lane command;
++#   3. record the lane in the orchestrator's state
++#      ($R3_SHARED/.r3-lane-state/<lane>, kept out of git status), write
++#      `.r3-targets` (the row's Clean files as the build copied them — the
++#      audit decides, not the row; the blocking list the gate reads is the
++#      orchestrator's, WP-H.3),
++#   4. print the host start line: exports CLEAN_ROOM=1,
++#      R3_FORBIDDEN_SHA256 (sha256 of .r3-forbidden), R3_REMOVAL (the lane's
++#      one base commit — the guard's revision rule then makes every history
++#      read vacuous, there being no earlier tree) and R3_PREREWRITE (the
++#      committed pin), and connects no MCP server at all: `--strict-mcp-config
++#      --mcp-config '{"mcpServers":{}}' for Claude Code (measured on 2.1.280).
++#      OpenCode 2.2.0 has no strict flag
+ #      (measured); its line wraps the host in the OS read sandbox
+ #      (scripts/r3/sandbox.sb via sandbox-run.sh) and relies on patch 17's
+ #      tool denies plus the preflight's "no MCP server connected" check. For
+@@ -51,23 +60,27 @@
+ #
+ # Configuration (all defaults are the R.3 layout on the owner's machine):
+ #   R3_SHARED       the shared checkout (default ~/github/aioloxone)
+-#   R3_BASE_REF     the ref lanes are cut from and the shared checkout must be
+-#                   on (default main)
+-#   R3_AUDIT_MD     read the Ported/Exposed rows from this audit instead of
+-#                   regenerating one through the gate (tests, and a re-dispatch
+-#                   of a lane whose audit was already reviewed)
++#   R3_BASE_REF     the ref lanes are built from and the shared checkout must
++#                   be on (default main)
++#   R3_LANES        the lanes root (default ~/r3-lanes — outside ~/github,
++#                   forwarded to build-lane-repo.sh / gate.sh / import-lane)
++#   R3_AUDIT_MD     forwarded to build-lane-repo.sh: classify the lane from
++#                   this audit instead of regenerating one through the gate
++#                   (tests, and a re-dispatch of a lane whose audit was
++#                   already reviewed)
+ #   R3_PREREWRITE   override the pre-rewrite rev exported to the lane
+ #                   (default: the committed pin docs/provenance/prerewrite-rev)
+ #
+ # Two notes that belong with this script:
+-#   * The removal commit is made with `--no-verify`. The prek fast-tests hook
+-#     runs the whole fast suite over any tree it is asked to judge, and a tree
+-#     whose lane files are deleted-but-not-yet-rebuilt cannot pass one by
+-#     construction — that is the state a removal commit *is*. This commit is
+-#     the orchestrator's, outside every session; the binding checks are
+-#     `--gate` at report-done and the review. A LANE may not use `-n` (patch
+-#     16 denies it there, finding G-6); only this orchestrator-side removal
+-#     commit skips hooks, and only hooks that cannot judge this state.
++#   * The orchestrator-side commits (import-lane's preamble and its `git am`)
++#     are made with `--no-verify`. The prek fast-tests hook runs the whole
++#     fast suite over any tree it is asked to judge, and a tree mid-series —
++#     files removed, not yet rebuilt — cannot pass one by construction; that
++#     is the state those commits *are*. They are the orchestrator's, outside
++#     every session; the binding checks are `--gate` at report-done and the
++#     review. A LANE may not use `-n` (patch 16 denies it there, finding G-6);
++#     only these orchestrator-side commits skip hooks, and only hooks that
++#     cannot judge this state.
+ #   * The printed start line arms CLEAN_ROOM for the LANE only. A non-lane run
+ #     (reviewer, gate agent, anything started in a shared checkout) must leave
+ #     CLEAN_ROOM unset: patch 15's fail-closed rule denies every src/ and
+@@ -115,9 +128,14 @@ SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
+ [ -d "$SHARED" ] || { echo "dispatch: no shared checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
+ SHARED="$(cd "$SHARED" && pwd -P)"
+ BASE="${R3_BASE_REF:-main}"
+-LANE_DIR="$SHARED/.wt/R.3-$LANE"
++# WP-H.2: the lane is a separate repository OUTSIDE this checkout, built by
++# build-lane-repo.sh; the lanes root must not live under ~/github (A-17).
++LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
++LANE_DIR="$LANES_ROOT/$LANE"
+ LANE_BRANCH="wp/R.3-$LANE"
+ RUNBOOK_REL="docs/rework/queue/RUN-R.3.md"
++STATE_DIR="$SHARED/.r3-lane-state"
++R3_DISPATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+
+ say() { echo "dispatch: $*"; }
+ step() {
+@@ -140,7 +158,7 @@ sha256_of() { # file
+
+ # --- gate mode: the blocking run happens here, outside the lane sandbox ------
+ if [ "$GATE" -eq 1 ]; then
+-    [ -d "$LANE_DIR" ] || fail "no lane worktree at $LANE_DIR to gate"
++    [ -d "$LANE_DIR" ] || fail "no lane repository at $LANE_DIR to gate (set R3_LANES or R3_LANE_DIR via gate.sh's env)"
+     exec bash "$SHARED/scripts/r3/gate.sh" "$LANE"
+ fi
+
+@@ -163,13 +181,15 @@ fi
+
+ # No prunable and no stray worktrees (finding G-14: a smoke worktree without a
+ # `worktree remove`, a scratch repository under $TMPDIR). Prunable = recorded
+-# but gone from disk; stray = any worktree outside $SHARED. `.wt/` inside the
+-# shared checkout is the managed area (lanes, .wt/main, review copies).
++# but gone from disk; WP-H.2 tightens "stray" (finding A-17): the shared
++# checkout plus the managed `.wt/` area is the only layout a dispatch may sit
++# on — every other registered worktree is a second derived tree for the next
++# red team to read, whatever directory it hides in.
+ strays=""
+ while IFS= read -r wt_path; do
+     [ -n "$wt_path" ] || continue
+     case "$wt_path" in
+-        "$SHARED" | "$SHARED"/*) ;;
++        "$SHARED" | "$SHARED/.wt" | "$SHARED/.wt"/*) ;;
+         *) strays="${strays}${wt_path}"$'\n' ;;
+     esac
+ done < <(git_shared worktree list --porcelain | sed -n 's/^worktree //p')
+@@ -180,7 +200,7 @@ if [ -n "$prunables" ]; then
+     fail "git worktree list shows prunable entries (records without a directory): $(echo "$prunables" | tr '\n' ' ') — run \`git -C $SHARED worktree prune\` and name them in the report"
+ fi
+ if [ -n "$strays" ]; then
+-    fail "git worktree list shows worktrees outside $SHARED: $(echo "$strays" | tr '\n' ' ') — the runbook leaves no stray worktree (finding G-14); remove them (owner checklist) and re-dispatch"
++    fail "git worktree list shows worktrees outside $SHARED/.wt: $(echo "$strays" | tr '\n' ' ') — only the shared checkout and the managed .wt/ area may hold a tree during the R.3 window (finding A-17); remove them (owner checklist) and re-dispatch"
+ fi
+
+ # The lane must be a row of the runbook's lane table (the same shape
+@@ -203,7 +223,7 @@ row_paths="$(printf '%s\n' "$lane_row" | awk -F'|' '{
+         }
+     }
+ }' | sort -u)"
+-[ -n "$row_paths" ] || fail "lane '$LANE' owns no src/ or tests/ paths in its row — fix the row, do not dispatch an empty removal"
++[ -n "$row_paths" ] || fail "lane '$LANE' owns no src/ or tests/ paths in its row — fix the row, do not dispatch an empty lane"
+
+ # The committed pre-rewrite pin (WP-G.4): the gate accepts only this rev or
+ # R3_PREREWRITE, so the start line exports the pin itself.
+@@ -212,7 +232,8 @@ PREREWRITE="${R3_PREREWRITE:-$(git_shared show "$BASE:docs/provenance/prerewrite
+
+ say "lane '$LANE', base '$BASE', shared '$SHARED'"
+
+-# --- 0. keep the lane scratch out of `git status` without touching .gitignore
++# --- 0. keep the orchestrator scratch out of `git status` without touching
++# .gitignore (the lane repository excludes its own markers in its own .git)
+ GIT_DIR_SHARED="$(git_shared rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+ if [ -z "$GIT_DIR_SHARED" ]; then
+     GIT_DIR_SHARED="$SHARED/$(git_shared rev-parse --git-common-dir)"
+@@ -225,110 +246,84 @@ ensure_exclude() { # line
+     fi
+ }
+ ensure_exclude '.wt/'
+-ensure_exclude '.r3-forbidden'
+-ensure_exclude '.r3-removal'
++ensure_exclude '.r3-lane-state/'
+ ensure_exclude 'mutants/'
+
+-# --- 1. the lane worktree ------------------------------------------------------
+-if [ -e "$LANE_DIR" ] || git_shared rev-parse --verify --quiet "$LANE_BRANCH" >/dev/null; then
+-    fail "'$LANE_BRANCH' or $LANE_DIR already exists — remove the old lane first: git -C $SHARED worktree remove --force .wt/R.3-$LANE && git -C $SHARED branch -D $LANE_BRANCH"
++# --- 1. the lane repository (WP-H.2: replaces the worktree + removal commit) ---
++# An import branch that still exists means the lane worked here before and was
++# neither merged nor dropped (or someone re-created the name): one lane, one
++# setup, one branch.
++if [ -e "$LANE_DIR" ]; then
++    fail "$LANE_DIR already exists — close the old lane first: scripts/r3/close-lane.sh $LANE (after import and review)"
+ fi
+-step "git -C $SHARED worktree add $LANE_DIR -b $LANE_BRANCH $BASE"
+-if [ "$DRY" -eq 0 ]; then
+-    git_shared worktree add "$LANE_DIR" -b "$LANE_BRANCH" "$BASE" >/dev/null || fail "worktree add failed"
++if git_shared rev-parse --verify --quiet "$LANE_BRANCH" >/dev/null; then
++    fail "'$LANE_BRANCH' already exists in $SHARED — finish its review (merge or drop, owner), delete the branch, then re-dispatch"
+ fi
+
+-# --- 2. .r3-forbidden, from the audit (RUN-R.3's snippet, moved here) ---------
+-# Never retyped and never copied from a lane: a lane that edits its own deny
+-# list is finding G-3. Regenerated into scratch, because the committed
+-# AUDIT.md is the record of a *scan* and the audit here must be current.
+-forbidden_snippet() { # audit_md  -> the file body on stdout
+-    python3 - "$1" <<'PY'
+-import pathlib, re, sys
+-rows = re.findall(r"^\| `([^`]+)` \| (Ported|Exposed) \|",
+-                  pathlib.Path(sys.argv[1]).read_text(), re.M)
+-paths = sorted({p for p, _ in rows if p.startswith(("src/", "tests/"))})
+-print("# regenerated from the audit at dispatch: never retype this")
+-print("\n".join(paths))
+-PY
+-}
+-if [ -n "${R3_AUDIT_MD:-}" ]; then
+-    step "parse .r3-forbidden from R3_AUDIT_MD=$R3_AUDIT_MD"
+-    [ "$DRY" -eq 1 ] || forbidden_snippet "$R3_AUDIT_MD" >"$LANE_DIR/.r3-forbidden"
++# The audit and the build are build-lane-repo.sh's: it regenerates the audit
++# through the report-only gate unless R3_AUDIT_MD names a reviewed one (never
++# retyped, never copied from a lane — finding G-3), and it fails the build on
++# any isolation FLAG. dispatch forwards its environment and does not
++# duplicate the logic.
++step "bash $R3_DISPATCH_DIR/build-lane-repo.sh $LANE"
++if [ "$DRY" -eq 1 ]; then
++    bash "$R3_DISPATCH_DIR/build-lane-repo.sh" --dry-run "$LANE" || exit 2
+ else
+-    step "PROVENANCE_JSON_DIR=\$TMPDIR/gate-r3-$LANE uv run --no-sync scripts/provenance/run_gate.sh"
+-    step "uv run --no-sync python scripts/provenance/audit.py --similarity … --citations … --targets src tests --out \$TMPDIR/AUDIT-scratch.md"
+-    if [ "$DRY" -eq 0 ]; then
+-        gate_json="${TMPDIR:-/tmp}/gate-r3-$LANE"
+-        scratch_audit="${TMPDIR:-/tmp}/AUDIT-scratch-$LANE.md"
+-        (cd "$SHARED" && PROVENANCE_JSON_DIR="$gate_json" uv run --no-sync scripts/provenance/run_gate.sh >/dev/null) ||
+-            fail "the report-only gate run failed: fix the gate before dispatching (it feeds .r3-forbidden)"
+-        (cd "$SHARED" && uv run --no-sync python scripts/provenance/audit.py \
+-            --similarity "$gate_json/similarity.json" \
+-            --citations "$gate_json/citations.json" \
+-            --targets src tests --out "$scratch_audit") ||
+-            fail "audit.py failed: .r3-forbidden would not be evidence"
+-        forbidden_snippet "$scratch_audit" >"$LANE_DIR/.r3-forbidden"
+-    fi
++    bash "$R3_DISPATCH_DIR/build-lane-repo.sh" "$LANE" || exit 2
+ fi
+
+-# --- 3. the removal commit: git rm of the row's derived paths, no file opened -
+-# Derived = what the audit lists (the just-written .r3-forbidden), so a Clean
+-# file named by the row stays and is only adapted (RUN-R.3, lane table note).
+-removal_plan() { # -> matching tracked paths on stdout (needs the lane to exist)
+-    [ -f "$LANE_DIR/.r3-forbidden" ] || return 0
+-    git -C "$LANE_DIR" ls-files | while IFS= read -r tracked; do
+-        while IFS= read -r pat; do
+-            case "$pat" in
+-                '' | \#*) continue ;;
+-                */) [ "${tracked#"$pat"}" != "$tracked" ] && { echo "$tracked"; break; } ;;
+-                *)
+-                    # shellcheck disable=SC2254
+-                    case "$tracked" in $pat) echo "$tracked"; break ;; esac
+-                    # a directory named in the audit matches its children too
+-                    [ "${tracked#"$pat"/}" != "$tracked" ] && { echo "$tracked"; break; }
+-                    ;;
+-            esac
+-        done < <(printf '%s\n' "$row_paths")
+-    done | sort -u | while IFS= read -r cand; do
+-        # intersect with the audit list: only Ported/Exposed paths are removed
+-        grep -qxF "$cand" "$LANE_DIR/.r3-forbidden" && echo "$cand"
+-    done
+-}
+-step "git rm the row's derived paths (from .r3-forbidden ∩ row) — no file opened"
+-step "git commit --no-verify -m 'refactor($LANE): remove derived implementation (WP-R R.3)'"
++# --- 2. .r3-targets: the row's Clean files as the build copied them -------------
++# The audit decides, not the row (a Clean file named by the row stays and is
++# only adapted); stubs and absent paths are not targets — the lane creates
++# what it rebuilds, and the blocking list is re-read by the orchestrator's
++# gate (WP-H.3), never taken from the lane.
++targets_list="${TMPDIR:-/tmp}/dispatch-targets-$LANE.txt"
++: >"$targets_list"
+ if [ "$DRY" -eq 0 ]; then
+-    removals="$(removal_plan)"
+-    if [ -n "$removals" ]; then
+-        # shellcheck disable=SC2086
+-        (cd "$LANE_DIR" && printf '%s\n' "$removals" | tr '\n' '\0' | xargs -0 git rm --quiet --) ||
+-            fail "git rm of the row's paths failed"
++    while IFS= read -r path; do
++        [ -n "$path" ] || continue
++        grep -qxF "$path" "$LANE_DIR/.r3-forbidden" && continue
++        [ -f "$LANE_DIR/$path" ] && printf '%s\n' "$path" >>"$targets_list"
++    done <<EOF_ROW
++$(printf '%s\n' "$row_paths")
++EOF_ROW
++    if [ -s "$targets_list" ]; then
++        cp "$targets_list" "$LANE_DIR/.r3-targets"
++    else
++        : >"$LANE_DIR/.r3-targets"
+     fi
+-    (cd "$LANE_DIR" && git commit --no-verify --allow-empty -q \
+-        -m "refactor($LANE): remove derived implementation (WP-R R.3)") ||
+-        fail "the removal commit failed"
++    printf '%s\n' '.r3-targets' >>"$LANE_DIR/.git/info/exclude"
++    chmod 444 "$LANE_DIR/.r3-targets"
+ fi
++step "write .r3-targets (the row's Clean files as copied), chmod 444"
+
+-# --- 4. .r3-removal, then .r3-targets, then make all three read-only ---------
+-step "write .r3-removal (the removal commit id), then .r3-targets (git ls-files of the row)"
+-step "chmod 444 .r3-forbidden .r3-removal .r3-targets"
++# --- 3. the orchestrator's state --------------------------------------------------
++removal_sha=""
++forbidden_sha=""
+ if [ "$DRY" -eq 0 ]; then
+     removal_sha="$(git -C "$LANE_DIR" rev-parse HEAD)"
+-    printf '%s\n' "$removal_sha" >"$LANE_DIR/.r3-removal"
+-    # shellcheck disable=SC2086
+-    (cd "$LANE_DIR" && git ls-files -- $(printf '%s\n' "$row_paths") > .r3-targets)
+-    chmod 444 "$LANE_DIR/.r3-forbidden" "$LANE_DIR/.r3-removal" "$LANE_DIR/.r3-targets"
++    forbidden_sha="$(sha256_of "$LANE_DIR/.r3-forbidden")"
++    mkdir -p "$STATE_DIR"
++    {
++        echo "lane=$LANE"
++        echo "repo=$LANE_DIR"
++        echo "base_sha=$(git_shared rev-parse "$BASE")"
++        echo "lane_commit=$removal_sha"
++        echo "forbidden_sha256=$forbidden_sha"
++        echo "prerewrite=$PREREWRITE"
++    } >"$STATE_DIR/$LANE"
+ fi
++step "record the lane in $STATE_DIR/$LANE"
+
+-# --- 5. the host start line -----------------------------------------------------
++# --- 4. the host start line -------------------------------------------------------
+ # CLEAN_ROOM is armed for THIS host only; anything else started in a shared
+ # checkout leaves it unset (patch 15 fails src/tests reads closed without a
+ # lane's .r3-forbidden — WP-G.2 review NIT-2).
+-forbidden_sha=""
+-[ "$DRY" -eq 1 ] || forbidden_sha="$(sha256_of "$LANE_DIR/.r3-forbidden")"
+ mcp_empty='{"mcpServers":{}}'
+ echo ""
+-echo "dispatch: lane '$LANE' is set up. Start the host INSIDE the worktree."
++echo "dispatch: lane '$LANE' is set up as a separate repository. Start the host INSIDE $LANE_DIR."
++echo "dispatch: the repository holds no derived body of any lane and one commit — there is"
++echo "          nothing in it to read even if a guard is switched off (WP-H.2, A-1 … A-4)."
+ echo "dispatch: (measured) Claude Code 2.1.280: --strict-mcp-config and --mcp-config exist; its"
+ echo "          sandbox block (patch 17) wraps BASH commands only — Read/Edit/MCP/hooks run"
+ echo "          outside it and are covered by patch 07/17's deny rules and the mcp__.* hook."
+@@ -336,17 +331,18 @@ echo "          Nested sandbox-exec profiles work on this host (measured rc=0),
+ echo "          below may also wrap claude when the window runs without patch 17's sandbox block:"
+ echo ""
+ echo "  cd \"$LANE_DIR\" && \\"
+-echo "  env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=${forbidden_sha:-<.r3-forbidden sha256>} R3_REMOVAL=${removal_sha:-<the removal commit>} R3_PREREWRITE=$PREREWRITE \\"
++echo "  env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=${forbidden_sha:-<.r3-forbidden sha256>} R3_REMOVAL=${removal_sha:-<the lane base commit>} R3_PREREWRITE=$PREREWRITE \\"
+ echo "  claude --strict-mcp-config --mcp-config '$mcp_empty'"
+ echo ""
+ echo "dispatch: OpenCode equivalent (measured 2.2.0: no --strict-mcp-config flag and no sandbox"
+ echo "          block exist; patch 17 denies the user-level MCP tools in opencode.json, the"
+ echo "          preflight must print no connected server from 'opencode mcp list', and the whole"
+-echo "          host runs inside the Seatbelt profile, which covers its bash AND its file tools):"
++echo "          host runs inside the Seatbelt profile, which covers its bash AND its file tools;"
++echo "          the profile comes from the orchestrator's tree, which the lane cannot rewrite):"
+ echo ""
+ echo "  cd \"$LANE_DIR\" && \\"
+-echo "  env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=${forbidden_sha:-<.r3-forbidden sha256>} R3_REMOVAL=${removal_sha:-<the removal commit>} R3_PREREWRITE=$PREREWRITE \\"
+-echo "  bash scripts/r3/sandbox-run.sh '$LANE' -- opencode"
++echo "  env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=${forbidden_sha:-<.r3-forbidden sha256>} R3_REMOVAL=${removal_sha:-<the lane base commit>} R3_PREREWRITE=$PREREWRITE \\"
++echo "  bash \"$R3_DISPATCH_DIR/sandbox-run.sh\" '$LANE' -- opencode"
+ echo ""
+ echo "dispatch: non-lane runs (reviewer, gate agent, anything in a shared checkout): leave"
+ echo "          CLEAN_ROOM UNSET — with it set, a checkout without .r3-forbidden denies"
+@@ -354,3 +350,6 @@ echo "          every src/ and tests/ read (patch 15, WP-G.2 review NIT-2)."
+ echo ""
+ echo "dispatch: when the lane reports done, run its blocking gate OUTSIDE any sandbox:"
+ echo "          scripts/r3/dispatch.sh --gate $LANE"
++echo "dispatch: after review, bring the work back and remove the tree:"
++echo "          scripts/r3/import-lane.sh $LANE   # refuses patches outside the row"
++echo "          scripts/r3/close-lane.sh $LANE    # after the owner merged or dropped it"
+diff --git a/scripts/r3/gate.sh b/scripts/r3/gate.sh
+index 076433e..5f738bf 100755
+--- a/scripts/r3/gate.sh
++++ b/scripts/r3/gate.sh
+@@ -17,6 +17,9 @@
+ #
+ # Usage: scripts/r3/gate.sh <lane>
+ #   R3_SHARED   the shared checkout (default ~/github/aioloxone)
++#   R3_LANES    the lanes root (default ~/r3-lanes; WP-H.2: the lane is a
++#               separate repository, not a worktree of $R3_SHARED)
++#   R3_LANE_DIR the lane repository, when it is not $R3_LANES/<lane>
+ set -uo pipefail
+
+ for _gp in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
+@@ -29,19 +32,25 @@ SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
+ [ -d "$SHARED" ] || { echo "gate: no shared checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
+ LANE="${1:-}"
+ [ -n "$LANE" ] || { echo "gate: usage: gate.sh <lane>" >&2; exit 2; }
+-LANE_DIR="$SHARED/.wt/R.3-$LANE"
+-[ -d "$LANE_DIR" ] || { echo "gate: no lane worktree at $LANE_DIR" >&2; exit 2; }
++LANE_DIR="${R3_LANE_DIR:-${R3_LANES:-$HOME/r3-lanes}/$LANE}"
++[ -d "$LANE_DIR" ] || { echo "gate: no lane repository at $LANE_DIR" >&2; exit 2; }
+ [ -r "$LANE_DIR/.r3-targets" ] || { echo "gate: $LANE_DIR/.r3-targets is missing — dispatch writes it" >&2; exit 2; }
+
+ cd "$LANE_DIR" || exit 2
+-pin="$(git show HEAD:docs/provenance/prerewrite-rev 2>/dev/null | tr -d '[:space:]')"
++# WP-H.2 minimal layering for WP-H.3 (red-team A-6): the pin comes from the
++# ORCHESTRATOR's HEAD, not the lane's, and the gate script that runs is the
++# orchestrator's copy, through the orchestrator's project — the lane's tree
++# carries neither docs/provenance/prerewrite-rev nor scripts/provenance, so
++# nothing here reads lane-controlled code or lane-controlled inputs. H.3
++# moves the whole run outside the lane directory.
++pin="$(git -C "$SHARED" show "HEAD:docs/provenance/prerewrite-rev" 2>/dev/null | tr -d '[:space:]')"
+ prerewrite="${R3_PREREWRITE:-$pin}"
+ if [ -z "$prerewrite" ]; then
+-    echo "gate: no pre-rewrite rev: docs/provenance/prerewrite-rev is absent from HEAD and R3_PREREWRITE is unset" >&2
++    echo "gate: no pre-rewrite rev: docs/provenance/prerewrite-rev is absent from HEAD in $SHARED and R3_PREREWRITE is unset" >&2
+     exit 2
+ fi
+ echo "gate: lane $LANE, targets .r3-targets, --prerewrite $prerewrite (run outside the sandbox; the reference is readable here)"
+-uv run --no-sync scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite "$prerewrite"
++uv run --no-sync --project "$SHARED" "$SHARED/scripts/provenance/run_gate.sh" --blocking --targets-file .r3-targets --prerewrite "$prerewrite"
+ rc=$?
+ if [ "$rc" -ne 0 ]; then
+     echo "gate: lane $LANE FAILED the blocking gate (exit ${rc}) — the report is not done" >&2
+diff --git a/scripts/r3/import-lane.sh b/scripts/r3/import-lane.sh
+new file mode 100755
+index 0000000..9356725
+--- /dev/null
++++ b/scripts/r3/import-lane.sh
+@@ -0,0 +1,278 @@
++#!/usr/bin/env bash
++# WP-H.2: import a finished lane repository back into aioloxone as patches.
++#
++# This is the ORCHESTRATOR's script (docs/rework/prompts/
++# WP-H.2-clean-room-lane-repository.md, design item 4): it takes the lane's
++# commits AFTER its base with `git format-patch`, and applies them onto a
++# branch `wp/R.3-<lane>` of aioloxone created off the base sha recorded in the
++# lane's LANE.json — refusing any patch that touches a path outside the
++# lane's row or the owner-only list (CHANGELOG.md, LIVE-CHECKS.md and the
++# lane's own report file, which the runbook tells the lane to write).
++#
++# The import never copies the lane's `.git` — the exchange is the patch text,
++# and the lane's repository object store stays where it is (and dies with
++# close-lane.sh). The patches are applied in a throw-away worktree under the
++# orchestrator's managed `.wt/` area so the shared checkout's working tree is
++# never switched; the worktree is removed before this script exits, trap or
++# no trap (finding G-14: leftover smoke worktrees are what dispatch refuses
++# on). The branch is left for the owner to review and merge; nothing is
++# pushed and nothing is merged here.
++#
++# What must match is what the lane worked on: after the series, every
++# touched path on the branch equals the lane's tip blob. The lane's own tree
++# can never equal the orchestrator's — it holds stubs and no derived bodies
++# — so content equality is per path, computed from hashes that need no
++# shared objects: `import-lane: every touched path matches` means the branch
++# holds exactly what the lane's reviewers read, commit boundaries included.
++#
++# Usage:
++#   scripts/r3/import-lane.sh <lane>              # import into wp/R.3-<lane>
++#   scripts/r3/import-lane.sh --dry-run <lane>    # validate every patch, write nothing
++#
++# Configuration:
++#   R3_SHARED   the orchestrator's checkout (default ~/github/aioloxone)
++#   R3_LANES    the lanes root (default ~/r3-lanes)
++#   R3_LANE_DIR the lane repository, when it is not $R3_LANES/<lane>
++set -uo pipefail
++
++for _il_gp in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
++    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_SPARSE_CHECKOUT; do
++    unset "$_il_gp"
++done
++unset _il_gp
++
++usage() {
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++        sed -e 's/^# \{0,1\}//' -e '$d'
++}
++
++DRY=0
++LANE=""
++while [ "$#" -gt 0 ]; do
++    case "$1" in
++        --dry-run) DRY=1 ;;
++        -h | --help)
++            usage
++            exit 0
++            ;;
++        -*)
++            echo "import-lane: unknown option: $1 (try --help)" >&2
++            exit 2
++            ;;
++        *)
++            [ -z "$LANE" ] || { echo "import-lane: one lane per run, got '$LANE' and '$1'" >&2; exit 2; }
++            LANE="$1"
++            ;;
++    esac
++    shift
++done
++[ -n "$LANE" ] || { echo "import-lane: usage: import-lane.sh [--dry-run] <lane>" >&2; exit 2; }
++
++SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
++[ -d "$SHARED" ] || { echo "import-lane: no orchestrator checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
++SHARED="$(cd "$SHARED" && pwd -P)"
++LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
++LANE_DIR="${R3_LANE_DIR:-$LANES_ROOT/$LANE}"
++[ -d "$LANE_DIR" ] || { echo "import-lane: no lane repository at $LANE_DIR (set R3_LANE_DIR or R3_LANES)" >&2; exit 2; }
++LANE_DIR="$(cd "$LANE_DIR" && pwd -P)"
++[ -r "$LANE_DIR/LANE.json" ] || { echo "import-lane: $LANE_DIR/LANE.json is missing — this is not a build-lane-repo lane" >&2; exit 2; }
++BRANCH="wp/R.3-$LANE"
++
++say() { echo "import-lane: $*"; }
++fail() {
++    echo "import-lane: REFUSED: $*" >&2
++    exit 2
++}
++
++hash_stdin() { # read bytes on stdin, print the sha256
++    if command -v sha256sum >/dev/null 2>&1; then
++        sha256sum | cut -d' ' -f1
++    else
++        shasum -a 256 | cut -d' ' -f1
++    fi
++}
++
++# blob_hash <repo> <rev> <path> — the sha256 of one blob, or ABSENT when the
++# rev has no such path (existence checked first: an empty pipe is a hash too)
++blob_hash() { # repo rev path
++    local repo="$1" rev="$2" path="$3"
++    git -C "$repo" cat-file -e "$rev:$path" 2>/dev/null || { echo ABSENT; return; }
++    git -C "$repo" show "$rev:$path" 2>/dev/null | hash_stdin
++}
++
++git_shared() { git -C "$SHARED" "$@"; }
++git_lane() { git -C "$LANE_DIR" "$@"; }
++
++# --- lane facts from LANE.json (the build's record, mode 444) --------------------
++lane_field() { # key
++    python3 -c '
++import json, sys
++key = sys.argv[1]
++value = json.load(open(sys.argv[2]))
++for part in key.split("."):
++    value = value[part]
++if isinstance(value, list):
++    print("\n".join(value))
++else:
++    print(value)
++' "$1" "$LANE_DIR/LANE.json"
++}
++BASE_SHA="$(lane_field base_sha)" || fail "LANE.json is not readable JSON (it is mode 444 for a reason — was it rewritten?)"
++[ -n "$(git_shared rev-parse --verify --quiet "${BASE_SHA}^{commit}")" ] ||
++    fail "the base sha $BASE_SHA recorded in LANE.json is not a commit in $SHARED — this lane is not buildable against this orchestrator tree"
++targets_list="${TMPDIR:-/tmp}/import-targets-$LANE.txt"
++lane_field targets >"$targets_list"
++owner_only_list="${TMPDIR:-/tmp}/import-owner-only-$LANE.txt"
++lane_field owner_only_import_allow >"$owner_only_list"
++[ -s "$targets_list" ] || fail "LANE.json lists no targets for $LANE — the import would refuse everything anyway"
++
++if git_shared rev-parse --verify --quiet "$BRANCH" >/dev/null; then
++    fail "'$BRANCH' already exists in $SHARED — the lane is imported or in review; delete it (owner) before re-importing"
++fi
++
++# --- the patch series ----------------------------------------------------------------
++patches_dir="${TMPDIR:-/tmp}/import-patches-$LANE.$$"
++rm -rf "$patches_dir"
++mkdir -p "$patches_dir"
++# the lane's base is the root commit of its own repository; everything after
++# it imports (the lane could have amended nothing before it — LANE.json
++# records it, the repository starts at it)
++base_rev="$(git_lane rev-list --max-parents=0 HEAD 2>/dev/null | head -n1)"
++[ -n "$base_rev" ] || fail "cannot find the lane's root commit in $LANE_DIR"
++if ! git_lane format-patch "${base_rev}..HEAD" --stdout >"$patches_dir/series.patch"; then
++    rm -rf "$patches_dir"
++    fail "git format-patch over the lane's commits failed"
++fi
++[ -s "$patches_dir/series.patch" ] || { rm -rf "$patches_dir"; fail "the lane holds no commits after its base — nothing to import"; }
++
++# Refuse any patch touching a path outside the lane's row or the owner-only
++# list. Paths are read from the patch text itself (diff --git / --- / +++ /
++# rename lines): the lane's commit message is untrusted prose, the diff
++# headers are what git am will write.
++touched_list="${TMPDIR:-/tmp}/import-touched-$LANE.txt"
++awk '
++    /^diff --git a\// { p = $0; sub(/^diff --git a\/[^ ]+ b\//, "", p); print p; next }
++    /^--- a\//        { p = $0; sub(/^--- a\//, "", p); print p; next }
++    /^\+\+\+ b\//     { p = $0; sub(/^\+\+\+ b\//, "", p); print p; next }
++    /^rename to /     { p = $0; sub(/^rename to /, "", p); print p; next }
++' "$patches_dir/series.patch" | grep -v '^/dev/null$' | sort -u >"$touched_list"
++
++allowed_list="${TMPDIR:-/tmp}/import-allowed-$LANE.txt"
++: >"$allowed_list"
++while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    ok=0
++    while IFS= read -r t; do
++        [ -n "$t" ] || continue
++        case "$path" in
++            "$t" | "$t"/*) ok=1; break ;;
++        esac
++    done <"$targets_list"
++    if [ "$ok" -eq 0 ]; then
++        while IFS= read -r t; do
++            [ -n "$t" ] || continue
++            case "$t" in
++                */) case "$path" in "$t"*) ok=1; break ;; esac ;;
++                *) [ "$path" = "$t" ] && { ok=1; break; } ;;
++            esac
++        done <"$owner_only_list"
++    fi
++    [ "$ok" -eq 1 ] || printf '%s\n' "$path" >>"$allowed_list"
++done <"$touched_list"
++if [ -s "$allowed_list" ]; then
++    sed 's/^/  /' "$allowed_list" >&2
++    rm -rf "$patches_dir"
++    fail "the lane touched paths outside its row and the owner-only list (above) — files outside the row are BLOCKED, not taken (RUN-R.3 lane table)"
++fi
++
++commits="$(git_lane rev-list --count "${base_rev}..HEAD")"
++say "lane '$LANE' at $LANE_DIR: $commits commit(s), $(wc -l <"$touched_list" | tr -d ' ') path(s), onto $BRANCH from $BASE_SHA"
++
++if [ "$DRY" -eq 1 ]; then
++    say "dry-run: every patch passed the path filter; nothing was applied and no branch was created"
++    rm -rf "$patches_dir"
++    exit 0
++fi
++
++# --- apply onto the branch, in a throw-away worktree under .wt/ --------------------
++IMPORT_DIR="$SHARED/.wt/import-R.3-$LANE"
++git_shared rev-parse --verify --quiet "$BASE_SHA" >/dev/null || fail "base sha $BASE_SHA is not usable"
++[ ! -e "$IMPORT_DIR" ] || fail "$IMPORT_DIR exists — remove it after a failed import (owner checklist)"
++cleanup() {
++    git -C "$IMPORT_DIR" am --abort >/dev/null 2>&1 || true
++    git_shared worktree remove --force "$IMPORT_DIR" >/dev/null 2>&1 || true
++    git_shared worktree prune >/dev/null 2>&1 || true
++    rm -rf "$patches_dir"
++}
++trap cleanup EXIT
++git_shared worktree add --detach "$IMPORT_DIR" "$BASE_SHA" >/dev/null || fail "cannot create the import worktree at $IMPORT_DIR"
++
++# Preamble commit: bring every touched path to the LANE's base state before
++# its commits are applied. The lane's patches carry stub context; the
++# orchestrator's base carries the derived body — so the row's derived paths
++# are removed or stubbed here first, exactly the tree the lane started from.
++# This commit is also what a reviewer reads as the removal: it precedes the
++# lane's work (RUN-R.3's "removal commit precedes any new code", now
++# import-side because the lane never had the bodies).
++preamble=0
++while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    lane_hash="$(blob_hash "$LANE_DIR" "$base_rev" "$path")"
++    orch_hash="$(blob_hash "$SHARED" "$BASE_SHA" "$path")"
++    [ "$lane_hash" = "$orch_hash" ] && continue
++    if [ "$lane_hash" = "ABSENT" ]; then
++        (cd "$IMPORT_DIR" && git rm --quiet --ignore-unmatch -- "$path") >/dev/null 2>&1 || true
++    else
++        mkdir -p "$(dirname "$IMPORT_DIR/$path")"
++        git_lane show "$base_rev:$path" >"$IMPORT_DIR/$path"
++        (cd "$IMPORT_DIR" && git add -- "$path")
++    fi
++    preamble=1
++done <"$touched_list"
++if [ "$preamble" -eq 1 ]; then
++    (cd "$IMPORT_DIR" && git commit -q --no-verify -m "refactor($LANE): lane base state — remove derived, restore stubs (WP-R R.3, WP-H.2 import)") ||
++        { cleanup; fail "the preamble commit failed"; }
++fi
++
++# These are the orchestrator's commits outside every session, and the prek
++# fast-tests hook cannot judge a mid-series tree (the same argument dispatch
++# makes for the removal commit, WP-G.1). The trailer rule (AGENTS.md rule 11)
++# is what hooks would have caught, so it is checked here, per message, before
++# the branch is offered to review.
++if ! (cd "$IMPORT_DIR" && git am --no-verify "$patches_dir/series.patch"); then
++    cleanup
++    fail "git am rejected the series (conflict or malformed patch) — nothing was kept; the lane must re-export from its base"
++fi
++msg_file="${TMPDIR:-/tmp}/import-msg-$LANE.txt"
++if [ -x "$SHARED/scripts/guard/check_commit_msg.sh" ] || [ -r "$SHARED/scripts/guard/check_commit_msg.sh" ]; then
++    n=0
++    while [ "$n" -lt "$commits" ]; do
++        git -C "$IMPORT_DIR" show -s --format=%B "HEAD~$n" >"$msg_file"
++        bash "$SHARED/scripts/guard/check_commit_msg.sh" "$msg_file" ||
++            { cleanup; fail "a lane commit message fails the trailer rule (AGENTS.md rule 11) — the lane must reword it"; }
++        n=$(( n + 1 ))
++    done
++else
++    say "note: $SHARED/scripts/guard/check_commit_msg.sh is absent — trailer rule not re-checked here (it binds at the owner's commit anyway)"
++fi
++# What must match is what the lane worked on: for every touched path, the
++# branch tip blob equals the lane tip blob. (Whole-tree equality cannot hold
++# by design: the lane tree has stubs and no derived bodies.)
++mismatch=""
++while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    lane_tip_hash="$(blob_hash "$LANE_DIR" HEAD "$path")"
++    branch_hash="$(blob_hash "$IMPORT_DIR" HEAD "$path")"
++    [ "$lane_tip_hash" = "$branch_hash" ] || mismatch="${mismatch}${path} (lane $lane_tip_hash vs branch $branch_hash)
++"
++done <"$touched_list"
++if [ -n "$mismatch" ]; then
++    printf '  %s' "$mismatch" >&2
++    cleanup
++    fail "the imported branch differs from the lane tip on the paths above — refusing to hand a mutated tree to review"
++fi
++git_shared rev-parse HEAD >/dev/null
++tip_commit="$(git -C "$IMPORT_DIR" rev-parse HEAD)"
++(cd "$IMPORT_DIR" && git branch "$BRANCH" HEAD) >/dev/null || fail "cannot create $BRANCH"
++say "imported: $BRANCH (tip $tip_commit) — every touched path matches the lane tip"
++say "review and merge in $SHARED (never here); then scripts/r3/close-lane.sh $LANE"
+diff --git a/scripts/r3/close-lane.sh b/scripts/r3/close-lane.sh
+new file mode 100755
+index 0000000..fc15949
+--- /dev/null
++++ b/scripts/r3/close-lane.sh
+@@ -0,0 +1,167 @@
++#!/usr/bin/env bash
++# WP-H.2: delete a finished lane repository, after import and review.
++#
++# This is the ORCHESTRATOR's script (docs/rework/prompts/
++# WP-H.2-clean-room-lane-repository.md, design item 5; RUN-R.3 §Cleanup).
++# A lane repository holds the lane's in-progress code and nothing else — no
++# derived bodies ever — but it is still a second tree the R.3 window must not
++# leave lying around (finding A-17: every surviving scratch tree is a tree
++# the next red team reads). close-lane.sh therefore:
++#
++#   1. refuses unless the directory really is a lane repository (LANE.json
++#      readable, .git a real object store) and sits directly under $R3_LANES;
++#   2. refuses while the lane holds work nothing imported: uncommitted
++#      changes, or lane-tip commits whose patch-ids are missing from the
++#      orchestrator's `wp/R.3-<lane>` branch (the import ran but the lane
++#      worked on after it); `--force` overrides both, printing what it threw
++#      away, for the explicit "owner reviewed and dropped it" case;
++#   3. deletes the repository, and nothing else — it never touches the
++#      orchestrator's branches (the owner merges or drops those) and never
++#      touches a path outside $R3_LANES.
++#
++# Usage:
++#   scripts/r3/close-lane.sh [--dry-run] [--force] <lane>
++#
++# Configuration:
++#   R3_SHARED   the orchestrator's checkout (only to check the branch)
++#               (default ~/github/aioloxone)
++#   R3_LANES    the lanes root (default ~/r3-lanes)
++#   R3_LANE_DIR the lane repository, when it is not $R3_LANES/<lane>
++set -uo pipefail
++
++for _cl_gp in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
++    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_SPARSE_CHECKOUT; do
++    unset "$_cl_gp"
++done
++unset _cl_gp
++
++usage() {
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++        sed -e 's/^# \{0,1\}//' -e '$d'
++}
++
++DRY=0
++FORCE=0
++LANE=""
++while [ "$#" -gt 0 ]; do
++    case "$1" in
++        --dry-run) DRY=1 ;;
++        --force) FORCE=1 ;;
++        -h | --help)
++            usage
++            exit 0
++            ;;
++        -*)
++            echo "close-lane: unknown option: $1 (try --help)" >&2
++            exit 2
++            ;;
++        *)
++            [ -z "$LANE" ] || { echo "close-lane: one lane per run, got '$LANE' and '$1'" >&2; exit 2; }
++            LANE="$1"
++            ;;
++    esac
++    shift
++done
++[ -n "$LANE" ] || { echo "close-lane: usage: close-lane.sh [--dry-run] [--force] <lane>" >&2; exit 2; }
++
++SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
++LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
++LANE_DIR="${R3_LANE_DIR:-$LANES_ROOT/$LANE}"
++
++say() { echo "close-lane: $*"; }
++fail() {
++    echo "close-lane: REFUSED: $*" >&2
++    exit 2
++}
++
++hash_stdin() {
++    if command -v sha256sum >/dev/null 2>&1; then
++        sha256sum | cut -d' ' -f1
++    else
++        shasum -a 256 | cut -d' ' -f1
++    fi
++}
++
++# blob_hash_of <repo> <rev> <path> — sha256 of one blob, or ABSENT
++blob_hash_of() { # repo rev path
++    local repo="$1" rev="$2" path="$3"
++    git -C "$repo" cat-file -e "$rev:$path" 2>/dev/null || { echo ABSENT; return; }
++    git -C "$repo" show "$rev:$path" 2>/dev/null | hash_stdin
++}
++
++[ -d "$LANE_DIR" ] || fail "no lane repository at $LANE_DIR (set R3_LANE_DIR or R3_LANES)"
++LANE_DIR="$(cd "$LANE_DIR" && pwd -P)"
++LANES_ROOT="$(cd "$LANES_ROOT" 2>/dev/null && pwd -P)" || fail "no lanes root at $LANES_ROOT"
++
++# scope guard: $LANE_DIR must be a direct child of $R3_LANES — this script
++# rm -rf's, and an rm -rf that can be pointed at a parent is a finding.
++# (A case-glob cannot express this: bash `*` matches across `/`, so
++# `$LANES_ROOT/*/` would accept any depth — compare the parent instead.)
++if [ "$(dirname "$LANE_DIR")" != "$LANES_ROOT" ]; then
++    fail "$LANE_DIR is not a direct child of the lanes root $LANES_ROOT — refusing to delete"
++fi
++[ -r "$LANE_DIR/LANE.json" ] || fail "$LANE_DIR/LANE.json is missing — this is not a build-lane-repo lane; remove such trees by hand, named in your report (A-17)"
++[ -d "$LANE_DIR/.git" ] && [ ! -f "$LANE_DIR/.git" ] || fail "$LANE_DIR/.git is not a real object store — refusing to delete a tree this script does not recognise"
++
++# uncommitted work
++if [ -n "$(git -C "$LANE_DIR" status --porcelain)" ]; then
++    if [ "$FORCE" -eq 1 ]; then
++        say "warning: discarding uncommitted lane work (--force)"
++    else
++        fail "the lane has uncommitted changes — import what matters (scripts/r3/import-lane.sh $LANE) or pass --force after review"
++    fi
++fi
++
++# commits the import did not carry
++branch_ref="$(git -C "$SHARED" rev-parse --verify --quiet "wp/R.3-$LANE" 2>/dev/null || true)"
++had_branch=0
++if [ -z "$branch_ref" ]; then
++    if [ "$FORCE" -eq 1 ]; then
++        say "warning: wp/R.3-$LANE does not exist in $SHARED — closing an unimported lane (--force)"
++    else
++        fail "wp/R.3-$LANE is not in $SHARED — run scripts/r3/import-lane.sh $LANE (or pass --force when the owner dropped it)"
++    fi
++else
++    had_branch=1
++    # The import rewrites the trees (preamble + orchestrator base), so commit
++    # equality across repositories is by CONTENT: every path the lane ever
++    # touched must hold the lane tip's blob on the orchestrator's branch.
++    # That catches "the lane kept working after the import" without shared
++    # objects (the point of the lane separation is that there are none).
++    lane_base="$(git -C "$LANE_DIR" rev-list --max-parents=0 HEAD | head -n1)"
++    drift=""
++    while IFS= read -r path; do
++        [ -n "$path" ] || continue
++        h_lane="$(blob_hash_of "$LANE_DIR" HEAD "$path")"
++        h_branch="$(blob_hash_of "$SHARED" "wp/R.3-$LANE" "$path")"
++        [ "$h_lane" = "$h_branch" ] || drift="${drift}  ${path} (lane ${h_lane} vs branch ${h_branch})"$'\n'
++    done <<EOF_PATHS
++$(git -C "$LANE_DIR" diff --name-only "${lane_base}..HEAD")
++EOF_PATHS
++    if [ -n "$drift" ]; then
++        if [ "$FORCE" -eq 1 ]; then
++            say "warning: discarding lane work no import carried (--force):"
++            printf '%s' "$drift" >&2
++        else
++            printf '%s' "$drift" >&2
++            fail "the lane tip differs from wp/R.3-$LANE on the paths above — import again, or pass --force after review"
++        fi
++    fi
++fi
++
++if [ "$DRY" -eq 1 ]; then
++    if [ "$had_branch" -eq 1 ]; then
++        say "dry-run: would remove $LANE_DIR (the branch wp/R.3-$LANE in $SHARED stays for the owner)"
++    else
++        say "dry-run: would remove $LANE_DIR (no wp/R.3-$LANE branch exists in $SHARED: nothing was imported for this lane)"
++    fi
++    exit 0
++fi
++
++rm -rf "$LANE_DIR"
++say "removed $LANE_DIR"
++if [ "$had_branch" -eq 1 ]; then
++    say "wp/R.3-$LANE stays in $SHARED for the owner to merge or drop; the import worktree under .wt/ is already gone with the import"
++else
++    say "no wp/R.3-$LANE branch exists in $SHARED: this lane was never imported, and nothing of it survives beyond this removal"
++fi
+diff --git a/.claude/settings.json b/.claude/settings.json
+index 6909a50..b13c49d 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -20,6 +20,7 @@
+       "Read(./legacy/**)",
+       "Read(**/legacy/**)",
+       "Read(~/github/PyLoxone/**)",
++      "Read(~/github/wt/**)",
+       "Read(~/github/wt/**PyLoxone*)",
+       "Read(~/github/wt/aioloxone/**)",
+       "Read(~/github/aioloxone/.wt/main/**)",
+diff --git a/opencode.json b/opencode.json
+index 099fb4d..f1a7516 100644
+--- a/opencode.json
++++ b/opencode.json
+@@ -19,7 +19,8 @@
+       "~/github/loxone-mac/docs/pyloxone/upstream-proposal.md": "deny",
+       "~/github/loxone-mac/docs/pyloxone/HANDOFF.md": "deny",
+       "~/github/PyLoxone/**": "deny",
+-      "~/github/wt/**PyLoxone*": "deny"
++      "~/github/wt/**PyLoxone*": "deny",
++      "~/github/wt/**": "deny"
+     },
+     "read": {
+       "*": "allow",
+@@ -29,6 +30,7 @@
+       "~/github/PyLoxone/**": "deny",
+       "~/github/wt/*PyLoxone*": "deny",
+       "~/github/wt/aioloxone/**": "deny",
++      "~/github/wt/**": "deny",
+       "~/github/aioloxone/.wt/main/**": "deny",
+       "~/github/aioloxone/src/**": "deny",
+       "~/github/aioloxone/dist/**": "deny"
+diff --git a/scripts/guard/protected-paths.txt b/scripts/guard/protected-paths.txt
+index cbfe913..1f17ed1 100644
+--- a/scripts/guard/protected-paths.txt
++++ b/scripts/guard/protected-paths.txt
+@@ -69,3 +69,11 @@ docs/provenance/prerewrite-rev
+ # is editing the orchestrator, and `_policy.py` also refuses to *run* them while the
+ # clean-room rules are armed. Permanent, not an R.3 window.
+ scripts/r3/
++
++# WP-H.2 (lane repositories): the lane manifest and the dispatcher's lane-state
++# records are orchestrator-authored inside the shared repository. An agent that
++# could commit a LANE.json or a .r3-lane-state/ row could fake a lane's
++# provenance or forge its removal state. Both live in the lane or in $SHARED,
++# never in a work tree an agent edits, so protecting them here costs nothing.
++LANE.json
++.r3-lane-state/
+diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
+index cc936ce..baf074c 100644
+--- a/scripts/guard/PARITY.sha256
++++ b/scripts/guard/PARITY.sha256
+@@ -13,4 +13,4 @@ c984ad1b2861f14d66f154bf9d850679e272454e18e07e5197b41afb8ac803b2  scripts/guard/
+ 54095e62a83c1537e0468ce6ac219dac8e31540e902f5dd8c3c5049693860210  scripts/guard/guard_bash.sh
+ faf5f466b5217977885d9fcb84c14b6daf18a22e263ac410a4d009cc8173260d  scripts/guard/guard_paths.sh
+ b652a783d96dc7908c4e17b0055f762db0dd2836ea0c40fda25e3329c5af9a83  scripts/guard/parity.sh
+-b4d31b06a073f6360f2eb7f649bcb130cedc7cbcfca66720200d84010c2c9446  scripts/guard/protected-paths.txt
++08a0e7e2fc5516c42e7f98c1eb4281431666835958f4124bd273e012a209449d  scripts/guard/protected-paths.txt
+diff --git a/scripts/r3/build-lane-repo.sh b/scripts/r3/build-lane-repo.sh
+new file mode 100755
+index 0000000..74d7cd4
+--- /dev/null
++++ b/scripts/r3/build-lane-repo.sh
+@@ -0,0 +1,1068 @@
++#!/usr/bin/env bash
++# WP-H.2: build one R.3 lane as a FRESH SEPARATE REPOSITORY that never
++# contained derived code (red-team findings A-1 … A-4, A-17; the design is
++# docs/rework/prompts/WP-H.2-clean-room-lane-repository.md).
++#
++# This is the ORCHESTRATOR's script, like dispatch.sh: it reads the reference
++# side (through the audit and the pre-rewrite pin) to decide what is derived,
++# and it must run outside any sandbox and outside the lane. A lane host never
++# calls it and never reads the reference — by construction, because the lane
++# repository it gets holds nothing to find:
++#
++#   1. refuse to build when the orchestrator's checkout or the lanes root is
++#      in a state that recreates a finding this package closes
++#      (core.bare flipped, the lanes root inside ~/github or under a path
++#      named after the reference project (A-17), the lane already present,
++#      the lane not a row of the runbook table, a Ported/Exposed src module
++#      with no interface snapshot — the stub would be nothing);
++#   2. export the base commit of the orchestrator's checkout (a
++#      `git archive` into scratch, so a dirty shared working tree can never
++#      leak into a lane), and copy ONLY the allow-list into
++#      `$R3_LANES/<lane>/` — with `cp -pP`, so a symlink is landed as the
++#      link itself (the base tree carries the `.claude/skills` directory
++#      symlink; plain `cp -p` dies on it, round-2 finding R2-1) and a
++#      broken symlink is refused, never dereferenced or skipped: the clean inputs (specs, contract, corpus docs,
++#      schemas, corpus vectors, LIVE-CHECKS, AGENTS.md, skills, packaging,
++#      guard, agent config, the committed interface snapshot) plus every
++#      file the audit classifies Clean. Nothing else: no `legacy/`, no
++#      Ported/Exposed body of ANY lane (A-1/A-2: not even a sibling's), no
++#      `dist/`, no `.git`, no `docs/rework/` (the reports name old-project
++#      paths), nothing not on the allow-list;
++#   3. write, for every Ported/Exposed module under `src/` of EVERY lane,
++#      the interface stub only — the committed `stubgen` output from
++#      `docs/provenance/interface/` rendered as an importable `.py` whose
++#      every function body raises NotImplementedError and whose every
++#      module-level constant is BOUND: a snapshot that carries a value
++#      keeps it verbatim, a bare annotation binds a placeholder sentinel
++#      of the annotated type (0 for int, "" for str, frozenset() for
++#      frozenset[...], None when the type is a stub-only name) — so
++#      `import aioloxone` and every stubbed module import resolve in a
++#      built lane (finding R2-3: a bare `CONTRACT_VERSION: int` bound
++#      nothing and the package was unimportable). Stub-only imports that
++#      do not exist at runtime (`from _typeshed import ...`) are dropped.
++#      (Stated deviation: the stub source is the committed snapshot, not
++#      a fresh `stubgen` run, because that output is the snapshot's bytes
++#      and the snapshot is the interface the gate is bound to — RUN-R.3
++#      Step 1. `interface_snapshot.py --check` in the lane still proves
++#      currency.);
++#   4. write `.r3-forbidden` (every Ported/Exposed `src/` and `tests/` path
++#      in the audit — the guards' deny list, unchanged), `LANE.json` (lane,
++#      base sha, every file with its sha256, the row's target paths), and
++#      the repository's ONE commit `lane base (<lane>, from <main sha>)`;
++#      then `.r3-removal` (that commit: in a repository whose first commit
++#      is the base there is no earlier tree, and the guard's revision rule
++#      keeps every history read vacuous rather than merely denied);
++#      `chmod 444` all three markers and `LANE.json`, and keep the markers
++#      out of `git status` through the lane repository's own
++#      `.git/info/exclude` — `LANE.json` is tracked on purpose, so any
++#      edit shows in `git diff` as well as in the mode (closes the A-7
++#      class of tampering for the file that says what the lane is);
++#   5. run the isolation checks and FAIL the build (never warn), removing
++#      the half-built lane:
++#        - no path `.r3-forbidden` lists exists in the lane; no `legacy/`,
++#          `dist/` or `docs/rework/`; `.git` is a real directory, not a
++#          gitfile (the lane is no worktree of anything);
++#        - no lane file is byte-identical to any Ported/Exposed file of
++#          `aioloxone@<pre-rewrite pin>`, and none shares winnowed
++#          fingerprints with one. The fingerprint rule is TIERED by the
++#          audit's own classification (round-2 calibration; the flat
++#          0 %-exact rule made every real-tree build unbuildable — the
++#          review measured four legitimate Clean files flagging):
++#            * Ported/Exposed paths (the generated stubs) keep the
++#              strict rule: any exact hit, or a shape share above the
++#              gate threshold, flags;
++#            * every other lane .py — the audit's Clean rows and the
++#              bootstrap/packaging the audit never classifies at all
++#              (scripts/guard/**, .agents/skills/**, conftest.py) —
++#              flags on the gate's own continuity unit: a run of
++#              sim.WINDOW (8) consecutive winnowed fingerprints shared
++#              with the pin. A body copy (byte- or rename-identical)
++#              produces runs far above 8; isolated boilerplate windows
++#              do not. Measured on the real tree, all four flagged
++#              files are isolated windows: scripts/guard/_policy.py
++#              exact 0.03 % (1 hit, longest run 1), tests/corpus/
++#              test_a3_framing_tables.py shape 1.10 % (3 hits, run 3),
++#              tests/test_contract.py exact 0.21 % / shape 2.69 %
++#              (runs 1/4), tests/test_schema.py shape 2.11 % (3 hits,
++#              run 3). Thresholds and masks are similarity.py's own
++#              (SHARE_MAX, allow-list, interface mask) — no new number
++#              except reusing WINDOW; byte identity still rules every
++#              lane file of any class, so a planted byte-identical body
++#              never passes under a Clean path. Residual, stated: a
++#              rename-near-copy shorter than 8 winnowed fingerprints
++#              under a Clean-classified path is below what this scan
++#              refuses — it is the same sub-window the gate itself
++#              reports as "not scannable"; the audit and the row-scope
++#              import refusal still stand between a body and a lane.
++#        - `git rev-list --all --count` is 1 and every object in the lane's
++#          object store is reachable from that commit (A-4: no history to
++#          `git show HEAD~1:`);
++#        - no symlink in the lane repository points outside it.
++#
++# Usage:
++#   scripts/r3/build-lane-repo.sh <lane>            # build (writes)
++#   scripts/r3/build-lane-repo.sh --dry-run <lane>  # print the plan, write nothing
++#
++# Configuration (all defaults are the R.3 layout on the owner's machine):
++#   R3_SHARED     the orchestrator's checkout (default ~/github/aioloxone)
++#   R3_BASE_REF   the ref lanes are built from (default main)
++#   R3_LANES      the lanes root (default ~/r3-lanes — OUTSIDE ~/github)
++#   R3_AUDIT_MD   read the classification from this audit instead of
++#                 regenerating one through the report-only gate (tests, and
++#                 a re-build whose audit was already reviewed; --dry-run
++#                 without it plans from the committed docs/provenance/AUDIT.md)
++#   R3_PREREWRITE the pin the isolation scan measures against (default: the
++#                 committed docs/provenance/prerewrite-rev)
++#
++# Bash 3.2 (the macOS /bin/bash the red team measured): no process
++# substitution inside loops — A-8's empty-removal bug class cannot recur
++# here; the audits are parsed through grep/awk over real files instead.
++set -uo pipefail
++
++# Drop the git plumbing a hook or a wrapper may have exported before any git
++# call below (finding G-14: a leaked GIT_DIR flipped core.bare twice).
++for _blr_gp in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR \
++    GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_SPARSE_CHECKOUT; do
++    unset "$_blr_gp"
++done
++unset _blr_gp
++
++usage() {
++    # Lines 2..the set line: robust against rewording of the header's first
++    # line (a sed range keyed to that wording broke on any title edit).
++    sed -n '2,/^set -uo pipefail$/p' "${BASH_SOURCE[0]}" |
++        sed -e 's/^# \{0,1\}//' -e '$d'
++}
++
++DRY=0
++LANE=""
++while [ "$#" -gt 0 ]; do
++    case "$1" in
++        --dry-run) DRY=1 ;;
++        -h | --help)
++            usage
++            exit 0
++            ;;
++        -*)
++            echo "build-lane-repo: unknown option: $1 (try --help)" >&2
++            exit 2
++            ;;
++        *)
++            [ -z "$LANE" ] || { echo "build-lane-repo: one lane per run, got '$LANE' and '$1'" >&2; exit 2; }
++            LANE="$1"
++            ;;
++    esac
++    shift
++done
++[ -n "$LANE" ] || { echo "build-lane-repo: usage: build-lane-repo.sh [--dry-run] <lane>" >&2; exit 2; }
++
++SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
++[ -d "$SHARED" ] || { echo "build-lane-repo: no orchestrator checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
++SHARED="$(cd "$SHARED" && pwd -P)"
++BASE="${R3_BASE_REF:-main}"
++LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
++LANE_DIR="${LANES_ROOT}/${LANE}"
++RUNBOOK_REL="docs/rework/queue/RUN-R.3.md"
++
++# Where this script lives (the orchestrator's tree): the similarity module
++# and the allow-list the isolation scan reuses are resolved from here, never
++# from the half-built lane.
++SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
++PROVENANCE_DIR="$SELF_DIR/../provenance"
++
++say() { echo "build-lane-repo: $*"; }
++step() {
++    if [ "$DRY" -eq 1 ]; then echo "DRY  $*"; else echo "RUN  $*"; fi
++}
++fail() {
++    echo "build-lane-repo: REFUSED: $*" >&2
++    exit 2
++}
++
++git_shared() { git -C "$SHARED" "$@"; }
++
++sha256_of() { # file
++    if command -v sha256sum >/dev/null 2>&1; then
++        sha256sum "$1" | cut -d' ' -f1
++    else
++        shasum -a 256 "$1" | cut -d' ' -f1
++    fi
++}
++
++# fold_case <text> — lower-case a string for name comparisons (the fold the
++# guards use: APFS may open a path under another case).
++fold_case() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
++
++# The python the isolation scan runs on: similarity.py needs tomllib (>= 3.11).
++# The orchestrator's machine may hold an older /usr/bin/python3, so fall back
++# to the project venv through `uv run --no-sync`. Tests pin the interpreter
++# explicitly with R3_LANE_PYTHON.
++R3_PY="${R3_LANE_PYTHON:-python3}"
++if "$R3_PY" -c 'import tomllib' >/dev/null 2>&1; then
++    lane_python() { "$R3_PY" - "$@"; }
++elif command -v uv >/dev/null 2>&1 && (cd "$SHARED" && uv run --no-sync python -c 'import tomllib' >/dev/null 2>&1); then
++    lane_python() { (cd "$SHARED" && uv run --no-sync python - "$@"); }
++else
++    fail "no python with tomllib (>= 3.11): set R3_LANE_PYTHON or run where the project venv resolves"
++fi
++
++# --- 0. refusal checks -------------------------------------------------------
++
++bare="$(git_shared config --bool --get core.bare 2>/dev/null)" || bare="<unset>"
++if [ "$bare" != "false" ]; then
++    fail "core.bare is '${bare}' in $SHARED, not false — a leaked GIT_DIR flipped it (finding G-14); repair the common config before building anything"
++fi
++
++# The lanes root must live outside ~/github (the red team's A-17 trees all
++# sat in or beside it), and never under a path containing the reference
++# project's name (the guards judge a path by that name; a lane under one
++# would deny its own host at every step, finding G-16 in reverse).
++lanes_fold="$(fold_case "$LANES_ROOT")"
++case "/$lanes_fold/" in
++    */github/* | */github/)
++        fail "the lanes root $LANES_ROOT sits under a 'github' directory — lane repositories live outside it (A-17, A-1: ~/github holds the shared checkout and the reference); set R3_LANES outside it (default ~/r3-lanes)"
++        ;;
++esac
++case "$lanes_fold" in
++    *pyloxone*)
++        fail "the lanes root $LANES_ROOT contains the reference project's name — a lane must never live under such a path; choose another R3_LANES"
++        ;;
++esac
++lane_dir_fold="$(fold_case "$LANE_DIR")"
++case "/$lane_dir_fold/" in
++    */github/*)
++        fail "the lane path $LANE_DIR sits under a 'github' directory (A-17); it must be outside it"
++        ;;
++esac
++case "$lane_dir_fold" in
++    *pyloxone*)
++        fail "the lane path $LANE_DIR contains the reference project's name; a lane may not live under such a path"
++        ;;
++esac
++case "$LANE_DIR/" in
++    "$SHARED"/*)
++        fail "the lane path $LANE_DIR is inside the orchestrator's checkout $SHARED — a lane repository is a separate repository outside it (A-1: nothing shared may hold it)"
++        ;;
++esac
++
++if [ -e "$LANE_DIR" ]; then
++    fail "$LANE_DIR already exists — close the old lane first: scripts/r3/close-lane.sh $LANE (after import and review)"
++fi
++
++# The lane must be a row of the runbook's lane table (the same shape
++# tests/provenance/test_r3_lanes.py pins). Read from the BASE ref, not from a
++# possibly dirty working tree.
++lane_row="$(git_shared show "$BASE:$RUNBOOK_REL" 2>/dev/null | awk -v lane="$LANE" '
++    $0 ~ "^[|][ \t]*[0-9]+[ \t]*[|][ \t]*`" lane "`[ \t]*[|]" { print; exit }')"
++if [ -z "$lane_row" ]; then
++    fail "'$LANE' is not a lane of the table in $RUNBOOK_REL at $BASE"
++fi
++row_paths="$(printf '%s\n' "$lane_row" | awk -F'|' '{
++    for (c = 4; c <= 5; c++) {
++        s = $c
++        while (match(s, /`[^`]+`/)) {
++            t = substr(s, RSTART + 1, RLENGTH - 2)
++            if (t ~ /^(src|tests)\//) print t
++            s = substr(s, RSTART + RLENGTH)
++        }
++    }
++}' | sort -u)"
++[ -n "$row_paths" ] || fail "lane '$LANE' owns no src/ or tests/ paths in its row — fix the row, do not build an empty lane"
++
++BASE_SHA="$(git_shared rev-parse "$BASE" 2>/dev/null)" || fail "cannot resolve $BASE in $SHARED"
++PREREWRITE="${R3_PREREWRITE:-$(git_shared show "$BASE:docs/provenance/prerewrite-rev" 2>/dev/null | tr -d '[:space:]')}"
++[ -n "$PREREWRITE" ] || fail "no pre-rewrite rev: docs/provenance/prerewrite-rev is absent from $BASE and R3_PREREWRITE is unset"
++git_shared cat-file -e "${PREREWRITE}^{commit}" 2>/dev/null || fail "the pre-rewrite pin ${PREREWRITE} is not a commit in $SHARED — the isolation scan has nothing to measure against"
++
++# --- 1. the audit: what is derived, what is Clean ------------------------------
++# The full classification (not just the deny list): the Clean rows are copy
++# input, the Ported/Exposed rows are what no lane may ever hold. Regenerated
++# through the report-only gate unless R3_AUDIT_MD names a reviewed audit —
++# never retyped, never copied from a lane (finding G-3).
++if [ -n "${R3_AUDIT_MD:-}" ]; then
++    AUDIT_MD="$R3_AUDIT_MD"
++    step "classify from R3_AUDIT_MD=$AUDIT_MD"
++elif [ "$DRY" -eq 1 ]; then
++    AUDIT_MD="${TMPDIR:-/tmp}/lane-audit-$LANE-planned.md"
++    git_shared show "$BASE:docs/provenance/AUDIT.md" >"$AUDIT_MD" 2>/dev/null ||
++        fail "no committed docs/provenance/AUDIT.md at $BASE to plan from (set R3_AUDIT_MD)"
++    step "DRY plans from the committed AUDIT.md at $BASE; a real build regenerates the audit through the report-only gate"
++else
++    gate_json="${TMPDIR:-/tmp}/gate-lane-$LANE"
++    AUDIT_MD="${TMPDIR:-/tmp}/AUDIT-lane-$LANE.md"
++    step "PROVENANCE_JSON_DIR=$gate_json uv run --no-sync scripts/provenance/run_gate.sh"
++    step "uv run --no-sync python scripts/provenance/audit.py --similarity … --citations … --targets src tests --out $AUDIT_MD"
++    (cd "$SHARED" && PROVENANCE_JSON_DIR="$gate_json" uv run --no-sync scripts/provenance/run_gate.sh >/dev/null) ||
++        fail "the report-only gate run failed: fix the gate before building (it classifies the lane)"
++    (cd "$SHARED" && uv run --no-sync python scripts/provenance/audit.py \
++        --similarity "$gate_json/similarity.json" \
++        --citations "$gate_json/citations.json" \
++        --targets src tests --out "$AUDIT_MD") ||
++        fail "audit.py failed: the lane's classification would not be evidence"
++fi
++[ -r "$AUDIT_MD" ] || fail "no readable audit at $AUDIT_MD"
++
++# derived = every Ported/Exposed path under src/ and tests/ (any lane);
++# clean   = every Clean path that exists in the base tree (bootstrap,
++# packaging, test infrastructure) — Gate-class files are not Clean and are
++# not copied: scripts/provenance/** is not on the allow-list and stays in
++# the orchestrator's tree (the lane's gate runs its own copies through the
++# allow-listed paths the runbook's gate block names — the orchestrator's
++# gate for the verdict is dispatch.sh --gate, WP-H.3).
++derived_list="${TMPDIR:-/tmp}/lane-derived-$LANE.txt"
++clean_list="${TMPDIR:-/tmp}/lane-clean-$LANE.txt"
++grep -E '^\| `(src|tests)/[^`]+` \| (Ported|Exposed) \|' "$AUDIT_MD" |
++    sed -E 's/^\| `([^`]+)`.*/\1/' | sort -u >"$derived_list" || true
++grep -E '^\| `[^`]+` \| Clean \|' "$AUDIT_MD" |
++    sed -E 's/^\| `([^`]+)`.*/\1/' | sort -u >"$clean_list" || true
++
++# --- 2. the allow-list ---------------------------------------------------------
++# Directories and files from the package prompt, plus every Clean audit file.
++# Expanded against the base tree, then filtered: anything the audit calls
++# Ported/Exposed is dropped (the explicit `tests/corpus/**` allow-list
++# entry may still reach a Ported vector's meta.json — the audit decides).
++allow_dirs="docs/spec docs/contract.md docs/corpus.md docs/provenance/contract-gate.md
++docs/spec/contract-pending.md docs/provenance/interface schema tests/corpus LIVE-CHECKS.md
++AGENTS.md .agents/skills pyproject.toml uv.lock conftest.py scripts/guard .claude opencode.json
++.opencode .pre-commit-config.yaml scripts/check_coverage.py"
++
++file_list="${TMPDIR:-/tmp}/lane-files-$LANE.txt"
++plan_list="${TMPDIR:-/tmp}/lane-plan-$LANE.txt"
++: >"$file_list"
++{
++    # allow-list files (single paths; directories are expanded below)
++    for entry in $allow_dirs; do
++        printf '%s\n' "$entry"
++    done
++    cat "$clean_list"
++} | sort -u >"$plan_list"
++
++tree_listing="${TMPDIR:-/tmp}/lane-tree-$LANE.txt"
++git_shared ls-tree -r --name-only "$BASE" >"$tree_listing" || fail "git ls-tree $BASE failed"
++
++while IFS= read -r entry; do
++    [ -n "$entry" ] || continue
++    if grep -qxF "$entry" "$tree_listing"; then
++        # an exact file on the allow-list
++        printf '%s\n' "$entry" >>"$file_list"
++    else
++        # a directory on the allow-list: every base-tree path under it
++        awk -v prefix="$entry/" 'index($0, prefix) == 1' "$tree_listing" >>"$file_list" || true
++    fi
++done <"$plan_list"
++sort -u "$file_list" -o "$file_list"
++
++# drop everything the audit calls Ported/Exposed (and LANE.json's own name,
++# should a base tree ever carry one). An empty derived list skips the filter:
++# grep with an empty -f file is not a portably-trustworthy "match nothing".
++if [ -s "$derived_list" ]; then
++    grep -vxF -f "$derived_list" "$file_list" >"${file_list}.filtered" ||
++        { rm -f "${file_list}.filtered"; fail "the allow-list/derived filter failed — refusing to copy unfiltered"; }
++    mv "${file_list}.filtered" "$file_list"
++fi
++grep -qx 'LANE.json' "$file_list" && fail "LANE.json exists at $BASE — it is a build product, not a repository file"
++
++n_files=$(wc -l <"$file_list" | tr -d ' ')
++# a required allow-list entry missing from the base tree is a broken build,
++# not a lane that quietly starts without its spec or its guards
++for required in docs/spec docs/contract.md docs/provenance/interface schema AGENTS.md \
++    pyproject.toml uv.lock LIVE-CHECKS.md scripts/guard scripts/check_coverage.py conftest.py; do
++    awk -v p="$required" '$0 == p || index($0, p "/") == 1 { found = 1; exit } END { exit !found }' "$file_list" ||
++        fail "the allow-list entry '$required' resolves to nothing at $BASE — the lane would lack a clean input it must have"
++done
++say "lane '$LANE', base '$BASE' ($(printf '%.12s' "$BASE_SHA")), shared '$SHARED', lane dir '$LANE_DIR'"
++say "allow-list resolves to $n_files file(s); $(( $(wc -l <"$derived_list" | tr -d ' ') )) derived file(s) excluded and stubbed"
++
++# --- 3. interface stub coverage ------------------------------------------------
++# Every Ported/Exposed src module needs its committed snapshot .pyi, or the
++# stub we would write is nothing and imports would not resolve.
++missing_stubs=""
++while IFS= read -r derived; do
++    case "$derived" in
++        src/*) ;;
++        *) continue ;;
++    esac
++    stub_rel="docs/provenance/interface/${derived#src/}"
++    stub_rel="${stub_rel%.py}.pyi"
++    if ! grep -qxF "$stub_rel" "$tree_listing"; then
++        missing_stubs="${missing_stubs}${derived} -> ${stub_rel}"$'\n'
++    fi
++done <"$derived_list"
++if [ -n "$missing_stubs" ]; then
++    fail "no interface snapshot for: $(printf '%s' "$missing_stubs" | tr '\n' ' ') — regenerate docs/provenance/interface (interface_snapshot.py) before building; an unstubbled module is either a leak or a dead import"
++fi
++
++if [ "$DRY" -eq 1 ]; then
++    step "export $BASE into scratch, copy $n_files file(s) into $LANE_DIR"
++    step "write interface stubs for every Ported/Exposed src module (from docs/provenance/interface)"
++    step "write .r3-forbidden (every derived src/tests path of every lane), LANE.json, the one commit 'lane base ($LANE, from $BASE_SHA)', then .r3-removal"
++    step "chmod 444 .r3-forbidden .r3-removal LANE.json; exclude the markers via the lane repository's .git/info/exclude"
++    step "isolation: forbidden paths absent; no byte- or fingerprint hit vs $PREREWRITE; one commit; every object reachable; no outside symlink; no legacy/ dist/ docs/rework/ .git gitfile"
++    echo ""
++    echo "build-lane-repo: dry-run: the plan above, written nowhere outside $TMPDIR"
++    exit 0
++fi
++
++# --- 4. build the lane repository ----------------------------------------------
++WORK="${TMPDIR:-/tmp}/lane-build-$LANE.$$"
++trap 'rm -rf "$WORK"' EXIT
++export_dir="$WORK/export"
++mkdir -p "$export_dir" "$LANE_DIR" || fail "cannot create $LANE_DIR"
++if ! (git_shared archive "$BASE" | tar -xC "$export_dir"); then
++    rm -rf "$LANE_DIR"
++    fail "git archive $BASE failed — nothing was built"
++fi
++
++say "copying the allow-list (no derived body, of any lane)"
++while IFS= read -r rel; do
++    [ -n "$rel" ] || continue
++    src="$export_dir/$rel"
++    [ -e "$src" ] || [ -L "$src" ] || continue
++    mkdir -p "$(dirname "$LANE_DIR/$rel")"
++    if [ -L "$src" ] && [ ! -e "$src" ]; then
++        rm -rf "$LANE_DIR"
++        fail "copy of $rel failed (broken symlink: the lane may never hold a link to a missing file)"
++    fi
++    # -P lands a symlink as the link itself: the base tree carries the
++    # .claude/skills DIRECTORY symlink, which plain `cp -p` refuses (a
++    # directory is not copied) and dereferencing would falsify check (d).
++    if ! cp -pP "$src" "$LANE_DIR/$rel"; then
++        rm -rf "$LANE_DIR"
++        fail "copy of $rel failed"
++    fi
++done <"$file_list"
++
++say "writing interface stubs (snapshot bytes, bound constants, NotImplementedError bodies)"
++stub_list="$WORK/stubs.txt"
++: >"$stub_list"
++lane_python "$derived_list" "$export_dir/docs/provenance/interface" "$LANE_DIR" "$stub_list" <<'PY' || { rm -rf "$LANE_DIR"; fail "stub writing failed"; }
++import ast, builtins, pathlib, sys
++
++derived_list, interface_dir, lane, stub_list = (pathlib.Path(p) for p in sys.argv[1:5])
++RAISE = "raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')"
++HEADER = [
++    "# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The",
++    "# implementation is absent by design: this repository never held a derived",
++    "# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot",
++    "# bytes; module-level constants bind a placeholder sentinel of their type",
++    "# (values the snapshot carries are kept verbatim) so package imports",
++    "# resolve; every function body raises so a stale cross-lane import fails",
++    "# loudly instead of answering None. Imports the snapshot needs only for",
++    "# annotations may sit under TYPE_CHECKING to keep the stub import graph",
++    "# acyclic (round 2: the snapshot import set is a superset of what the",
++    "# real modules execute at runtime, and that superset cycles). ruff: noqa",
++    "",
++    "from __future__ import annotations",
++    "",
++]
++
++# A bare module-level annotation in a snapshot binds nothing, so a copied
++# Clean module that imports the name fails to import (round-2 finding R2-3:
++# ImportError: CONTRACT_VERSION). Bind a placeholder sentinel of the
++# annotated type instead; values the snapshot itself carries are kept.
++_SENTINELS = {
++    "int": "0", "float": "0.0", "str": "''", "bool": "False", "bytes": "b''",
++    "list": "[]", "tuple": "()", "dict": "{}", "set": "set()", "frozenset": "frozenset()",
++    "None": "None", "NoneType": "None", "Incomplete": "None",
++}
++
++def sentinel(annotation):
++    """Return (placeholder literal, known-type) for one annotation text."""
++    text = annotation.strip()
++    while text.startswith(("Final[", "ClassVar[")):
++        text = text[text.index("[") + 1 : -1].strip()
++    head = text.split("[", 1)[0].strip()
++    return (_SENTINELS.get(head, "None"), head in _SENTINELS)
++
++def constant_lines(body):
++    """Module-level bare annotations of *body*, rendered as bound stub lines."""
++    replacements = {}
++    try:
++        tree = ast.parse(body)
++    except SyntaxError as exc:
++        print(f"build-lane-repo: snapshot does not parse: {exc}", file=sys.stderr)
++        raise SystemExit(1) from exc
++    for node in tree.body:
++        if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
++            annotation = ast.get_source_segment(body, node.annotation) or "object"
++            value, known = sentinel(annotation)
++            suffix = "" if known else f"  # stub placeholder: {annotation.split('[')[0]} has no runtime value"
++            replacements[node.lineno] = f"{node.target.id}: {annotation} = {value}{suffix}"
++    return replacements
++
++def enum_members(body):
++    """Class-body members assigned ``...`` in the snapshot: they BREAK class
++    creation at import (TypeError: Ellipsis is not a string, round-2 real-tree
++    finding on AuthState.TOKEN_CHECK). Bind a placeholder literal of the
++    enumerated type: 0 for IntEnum, '' for StrEnum/str, '' otherwise."""
++    replacements = {}
++    try:
++        tree = ast.parse(body)
++    except SyntaxError:
++        return replacements
++    for node in ast.walk(tree):
++        if not isinstance(node, ast.ClassDef):
++            continue
++        bases = {b.id if isinstance(b, ast.Name) else getattr(b, "attr", "") for b in node.bases}
++        zero = any(b.endswith("IntEnum") for b in bases)
++        for stmt in node.body:
++            if (
++                isinstance(stmt, ast.Assign)
++                and len(stmt.targets) == 1  # multi-target lines stay verbatim: never seen, never mangled
++                and isinstance(stmt.value, ast.Constant)
++                and stmt.value.value is Ellipsis
++            ):
++                target = ast.get_source_segment(body, stmt.targets[0]) or "NAME"
++                sentinel = "0" if zero else "''"
++                replacements[stmt.lineno] = f"{target} = {sentinel}  # stub placeholder: snapshot binds ... (WP-H.2)"
++    return replacements
++
++def unbound(lines, extra=frozenset()):
++    """Names the rendered stub EVALUATES but never binds — dataclass field
++    defaults like ``field(default=_EMPTY)``, where the snapshot omitted the
++    private constant it references. Each gets a placeholder so the module
++    imports (round 2: NameError: _EMPTY made every stubbed import fail)."""
++    try:
++        tree = ast.parse("\n".join(lines))
++    except SyntaxError:
++        return []
++    defined = set(dir(builtins))
++    used = set()
++
++    def walk_eval(node):  # the import-time-evaluated region: same scope rules both ways
++        if not isinstance(node, ast.AST):
++            return  # class keywords/bases lists carry None entries
++        if isinstance(node, (ast.Import, ast.ImportFrom)):
++            defined.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
++            return
++        if isinstance(node, ast.If) and getattr(node.test, "id", "") == "TYPE_CHECKING":
++            return  # never executed
++        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
++            defined.add(node.name)
++            for sub in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults]:
++                walk_eval(sub)  # decorators/defaults evaluate at import; the body does not
++            return
++        if isinstance(node, ast.ClassDef):
++            defined.add(node.name)
++            for sub in [*node.decorator_list, *node.bases, *node.keywords]:
++                walk_eval(sub)
++            for child in node.body:  # the class body executes at import
++                walk_eval(child)
++            return
++        if isinstance(node, ast.Name):
++            used.add(node.id)
++            return
++        if isinstance(node, ast.Assign):
++            for target in node.targets:
++                defined.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
++        if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
++            defined.update(n.id for n in ast.walk(node.target) if isinstance(n, ast.Name))
++        if isinstance(node, ast.ExceptHandler) and node.name:
++            defined.add(node.name)
++        for field_name, value in ast.iter_fields(node):
++            if field_name in SKIP_FIELDS:
++                continue  # annotations are strings under `from __future__ import annotations`
++            for child in value if isinstance(value, list) else [value]:
++                if isinstance(child, ast.AST):
++                    walk_eval(child)
++
++    walk_eval(tree)
++    used.discard("__all__")  # a list literal, not an evaluation
++    used |= {name for name in extra if name not in used}
++    return [
++        f"{name}: object = None  # stub placeholder: snapshot references it but binds nothing (WP-H.2)"
++        for name in sorted(used - defined)
++    ]
++
++def render(body):
++    """Snapshot bytes to stub lines: bound constants, raising bodies, the
++    stub-only typing package dropped and its names bound to sentinels here
++    (``_typeshed`` is absent at runtime), and its runtime-position use
++    ``field(default_factory=Incomplete)`` replaced by the trivially
++    constructible ``dict`` (a stub never answers values)."""
++    constants = constant_lines(body)
++    enums = enum_members(body)
++    out = []
++    for number, raw in enumerate(body.splitlines(), start=1):
++        stripped = raw.strip()
++        if stripped == "from __future__ import annotations":
++            continue  # the header carries it once
++        if stripped.startswith(("from _typeshed import", "import _typeshed")):
++            continue
++        if number in constants:
++            out.append(constants[number])
++            continue
++        if number in enums:
++            out.append(raw[: len(raw) - len(raw.lstrip())] + enums[number])
++            continue
++        if "default_factory=Incomplete" in raw:
++            raw = raw.replace("default_factory=Incomplete", "default_factory=dict")
++        if stripped == "...":
++            out.append(raw[: len(raw) - len(raw.lstrip())] + RAISE)
++            continue
++        first = stripped.split(" ", 1)[0]
++        if stripped.endswith(": ...") and first in ("def", "async"):
++            out.append(raw[: -len("...")] + RAISE)
++        else:
++            # class X: ... and every declaration line stay exactly the snapshot
++            out.append(raw)
++    return out
++
++# --- stub import graph: annotation-only package imports move to
++# TYPE_CHECKING until the graph is acyclic, so every stub module imports
++# (round 2: structure.model <-> structure.index cycled in the snapshots).
++
++SKIP_FIELDS = {"annotation", "returns", "type_comment", "type_params"}
++
++def runtime_names(tree):
++    """Names the module body evaluates at runtime — everything except
++    annotation subtrees, import statements and TYPE_CHECKING blocks."""
++    names = set()
++
++    def walk(node):
++        if isinstance(node, (ast.Import, ast.ImportFrom)):
++            return
++        if isinstance(node, ast.If) and getattr(node.test, "id", "") == "TYPE_CHECKING":
++            return
++        for field_name, value in ast.iter_fields(node):
++            if field_name in SKIP_FIELDS:
++                continue
++            for item in value if isinstance(value, list) else [value]:
++                if isinstance(item, ast.AST):
++                    walk(item)
++        if isinstance(node, ast.Name):
++            names.add(node.id)
++
++    walk(tree)
++    return names
++
++def exported(body):
++    """Names in the module's ``__all__``: they must stay bound at runtime."""
++    try:
++        tree = ast.parse(body)
++    except SyntaxError:
++        return set()
++    return {
++        element.value
++        for node in tree.body
++        if isinstance(node, ast.Assign)
++        and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
++        and isinstance(node.value, (ast.List, ast.Tuple))
++        for element in node.value.elts
++        if isinstance(element, ast.Constant) and isinstance(element.value, str)
++    }
++
++def edges(mod_parts, body):
++    """Package-internal import edges of one snapshot: dotted target, the exact
++    source line, and whether every name it brings in is annotation-only."""
++    tree = ast.parse(body)
++    keep = runtime_names(tree) | exported(body)
++    found = []
++    for node in tree.body:
++        if node.col_offset != 0:
++            continue
++        text = ast.get_source_segment(body, node)
++        if text is None:
++            continue
++        if isinstance(node, ast.ImportFrom):
++            base = mod_parts[: len(mod_parts) - node.level] if node.level else []
++            target = ".".join([*base, *(node.module or "").split(".")])
++            aliased = any(alias.asname is not None for alias in node.names)
++            needed = aliased or any(alias.name in keep for alias in node.names)
++        elif isinstance(node, ast.Import):
++            target = node.names[0].name
++            aliased = any(alias.asname is not None for alias in node.names)
++            needed = aliased or any(alias.name.split(".")[0] in keep for alias in node.names)
++        else:
++            continue
++        found.append({"target": target, "text": text, "prunable": not needed, "pruned": False})
++    return found
++
++def find_cycle(graph):
++    """One cycle among unpruned edges of *graph*, as a list of edge dicts."""
++    WHITE, GRAY, BLACK = 0, 1, 2
++    colour = dict.fromkeys(graph, WHITE)
++    trail = []
++
++    def visit(node):
++        colour[node] = GRAY
++        for edge in graph[node]:
++            nxt = edge["target"]
++            if nxt not in graph or edge["pruned"]:
++                continue
++            if colour[nxt] == GRAY:
++                return [*trail, edge]
++            if colour[nxt] == WHITE:
++                trail.append(edge)
++                hit = visit(nxt)
++                if hit:
++                    return hit
++                trail.pop()
++        colour[node] = BLACK
++        return None
++
++    for start in graph:
++        if colour[start] == WHITE:
++            hit = visit(start)
++            if hit:
++                return hit
++    return None
++
++modules = {}  # dotted module name -> rendered lines, edges, destination
++for line in derived_list.read_text(encoding="utf-8").splitlines():
++    if not line.startswith("src/"):
++        continue
++    stub = interface_dir / (line[len("src/") : -len(".py")] + ".pyi")
++    if not stub.is_file():
++        print(f"build-lane-repo: stub source missing: {stub}", file=sys.stderr)
++        raise SystemExit(1)
++    body = stub.read_text(encoding="utf-8")
++    parts = line[: -len(".py")].split("/")
++    modules[".".join(parts)] = {
++        "body": body,
++        "lines": render(body),
++        "edges": edges(parts, body),
++        "target": lane / line,
++    }
++
++graph = {name: mod["edges"] for name, mod in modules.items()}
++for pkg_name in [name for name in graph if name.endswith(".__init__")]:
++    graph[pkg_name[: -len(".__init__")]] = graph[pkg_name]  # a package import targets the same edges
++while True:
++    cycle = find_cycle(graph)
++    if cycle is None:
++        break
++    candidates = [edge for edge in cycle if edge["prunable"]]
++    if not candidates:
++        ring = " -> ".join(edge["target"] for edge in cycle)
++        print(
++            f"build-lane-repo: the stub import graph cycles through runtime-required imports only ({ring}); "
++            "no stub ordering could make these modules importable — refuse",
++            file=sys.stderr,
++        )
++        raise SystemExit(1)
++    candidates[0]["pruned"] = True
++
++# Every name the module OWEs its importers: names other snapshots import from
++# it unpruned, plus its own __all__ entries (string literals never create a
++# binding). The snapshot can omit one — the real code binds it, stubgen
++# skipped it (round 2: ImportError: DEFAULT_ICON_UUID) — so each gets a
++# placeholder binding of its own before any importer can fail on it.
++owed: dict = {}
++
++def owe(names, target):
++    # module keys keep the src/ prefix; import targets never carry it, and a
++    # package import binds in the __init__ module — try the four spellings.
++    for key in (target, f"src.{target}", f"{target}.__init__", f"src.{target}.__init__"):
++        if key in modules:
++            owed.setdefault(key, set()).update(names)
++            return
++
++for name, mod in modules.items():
++    owe(exported(mod["body"]), name)  # a module's own __all__ promises bindings
++    for edge in mod["edges"]:
++        if edge["pruned"]:
++            continue
++        try:
++            node = ast.parse(edge["text"]).body[0]
++        except (SyntaxError, IndexError):
++            continue
++        if isinstance(node, ast.ImportFrom):
++            owe({alias.name for alias in node.names}, edge["target"])
++
++# COPIED Clean modules are byte-identical real code importing stub names:
++# round 2, Clean testing/__init__.py imports DEFAULT_ICON_UUID, which the
++# Ported structures.pyi never binds. They get placeholder bindings too.
++stub_targets = {mod["target"] for mod in modules.values()}
++for path in sorted(lane.rglob("*.py")):
++    rel = path.relative_to(lane)
++    if ".git" in rel.parts or "__pycache__" in rel.parts or path in stub_targets:
++        continue
++    try:
++        tree = ast.parse(path.read_text(encoding="utf-8"))
++    except (SyntaxError, UnicodeDecodeError):
++        continue
++    full = list(rel.with_suffix("").parts)
++    for node in tree.body:
++        if not isinstance(node, ast.ImportFrom):
++            continue
++        if node.level:  # resolve against the importer's own package: level counts the stem,
++            # and __init__.py's stem is the package name itself — one rule fits both
++            target = ".".join([*full[: max(len(full) - node.level, 0)], *(node.module or "").split(".")])
++        else:
++            target = node.module or ""
++        owe({alias.name for alias in node.names}, target)
++
++for name, mod in modules.items():
++    moved = sorted({edge["text"] for edge in mod["edges"] if edge["pruned"]})
++    lines = [line for line in mod["lines"] if line not in set(moved)]
++    placeholders = unbound(lines, owed.get(name, frozenset()))
++    if placeholders:
++        # BEFORE the snapshot lines: module bodies evaluate top-down, and the
++        # unbound name is referenced by those very lines (field(default=_EMPTY)).
++        lines = [*placeholders, "", *lines]
++    if moved:
++        lines = ["from typing import TYPE_CHECKING", ""] + lines
++        block = ["", "if TYPE_CHECKING:  # annotation-only imports (stub cycle break, WP-H.2 round 2):"]
++        block.extend(f"    {text}" for text in moved)
++        lines = lines + block
++    out_path = mod["target"]
++    out_path.parent.mkdir(parents=True, exist_ok=True)
++    out_path.write_text("\n".join([*HEADER, *lines]) + "\n", encoding="utf-8")
++    with stub_list.open("a", encoding="utf-8") as fh:
++        fh.write(out_path.relative_to(lane).as_posix() + "\n")
++PY
++
++say "writing .r3-forbidden (the guards' deny list, from the audit)"
++{
++    echo "# regenerated from the audit at lane-repo build (WP-H.2): never retype this"
++    cat "$derived_list"
++} >"$LANE_DIR/.r3-forbidden"
++forbidden_sha="$(sha256_of "$LANE_DIR/.r3-forbidden")"
++
++say "writing LANE.json (lane, base sha, sha256 of every file, the row's targets)"
++targets_file="$WORK/targets.txt"
++printf '%s\n' "$row_paths" >"$targets_file"
++lane_python "$LANE" "$LANE_DIR" "$BASE_SHA" "$BASE" "$targets_file" "$forbidden_sha" <<'PY' || { rm -rf "$LANE_DIR"; fail "LANE.json writing failed"; }
++import hashlib, json, pathlib, sys
++
++lane, lane_dir, base_sha, base_ref, targets_file, forbidden_sha = sys.argv[1:7]
++root = pathlib.Path(lane_dir)
++targets = [line for line in pathlib.Path(targets_file).read_text(encoding="utf-8").splitlines() if line]
++files = {}
++for path in sorted(root.rglob("*")):
++    if not path.is_file() or ".git" in path.relative_to(root).parts:
++        continue
++    name = path.relative_to(root).as_posix()
++    if name in {"LANE.json", ".r3-forbidden", ".r3-removal"}:
++        continue
++    files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
++manifest = {
++    "lane": lane,
++    "base_repository": "aioloxone",
++    "base_ref": base_ref,
++    "base_sha": base_sha,
++    "targets": targets,
++    "forbidden_sha256": forbidden_sha,
++    "owner_only_import_allow": ["CHANGELOG.md", "LIVE-CHECKS.md", "docs/rework/reports/"],
++    "generated_by": "scripts/r3/build-lane-repo.sh (WP-H.2)",
++    "files": files,
++}
++(root / "LANE.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
++PY
++
++# --- 5. one commit, no history ---------------------------------------------------
++step "git init (GIT_* scrubbed) + one commit 'lane base ($LANE, from $BASE_SHA)'"
++if ! git init -q -b "wp/R.3-$LANE" "$LANE_DIR" >/dev/null 2>&1; then
++    rm -rf "$LANE_DIR"
++    fail "git init failed in $LANE_DIR"
++fi
++# the lane's own objects must stay its own: forbid anyone adding an alternate
++# object store later, and keep the untracked markers out of git status
++{
++    printf '%s\n' '.r3-forbidden' '.r3-removal'
++} >>"$LANE_DIR/.git/info/exclude"
++chmod 444 "$LANE_DIR/LANE.json"
++if ! (cd "$LANE_DIR" && git add -A && git commit -q -m "lane base ($LANE, from $BASE_SHA)"); then
++    rm -rf "$LANE_DIR"
++    fail "the base commit failed (missing identity? the orchestrator's git config must name the lane base commit)"
++fi
++lane_commit="$(cd "$LANE_DIR" && git rev-parse HEAD)"
++printf '%s\n' "$lane_commit" >"$LANE_DIR/.r3-removal"
++chmod 444 "$LANE_DIR/.r3-forbidden" "$LANE_DIR/.r3-removal" "$LANE_DIR/LANE.json"
++
++# --- 6. isolation checks (fail the build, never warn) ----------------------------
++isolation_failed=""
++
++# (a) what must simply not be there. A path .r3-forbidden lists may exist in
++# exactly one shape: the generated interface stub (its recorded sha256) — a
++# body at that path is a FLAG and a failed build.
++stub_hashes="$WORK/stub-hashes.txt"
++: >"$stub_hashes"
++while IFS= read -r stub_rel; do
++    [ -n "$stub_rel" ] || continue
++    sha256_of "$LANE_DIR/$stub_rel" >>"$stub_hashes"
++done <"$stub_list"
++while IFS= read -r forbidden; do
++    [ -n "$forbidden" ] || continue
++    if [ -e "$LANE_DIR/$forbidden" ] || [ -L "$LANE_DIR/$forbidden" ]; then
++        if [ -f "$LANE_DIR/$forbidden" ] &&
++            grep -qxF "$(sha256_of "$LANE_DIR/$forbidden")" "$stub_hashes"; then
++            continue  # the generated stub for this module, nothing else
++        fi
++        echo "isolation: FLAG $forbidden exists in the lane repository (and it is not the generated stub)" >&2
++        isolation_failed=1
++    fi
++done <"$derived_list"
++for absent in legacy dist docs/rework; do
++    if [ -e "$LANE_DIR/$absent" ]; then
++        echo "isolation: FLAG $absent/ was copied into the lane repository" >&2
++        isolation_failed=1
++    fi
++done
++if [ ! -d "$LANE_DIR/.git" ] || [ -f "$LANE_DIR/.git" ]; then
++    echo "isolation: FLAG $LANE_DIR/.git is not a real object store — the lane is not a standalone repository" >&2
++    isolation_failed=1
++fi
++
++# (b) no byte-identical match, and no tier-violating winnowing match, against
++# any Ported/Exposed file of the pre-rewrite pin (tiers as calibrated in the
++# header; the orchestrator runs this; the lane never touches scripts/provenance
++# or the reference — finding A-4's rule inverted: the scanner sits on the
++# orchestrator's side of the wall).
++step "isolation scan of the lane against $PREREWRITE (byte identity + winnowing, gate thresholds)"
++lane_python "$LANE_DIR" "$SHARED" "$PREREWRITE" "$derived_list" "$PROVENANCE_DIR/similarity.py" \
++    "$PROVENANCE_DIR/allowlist.toml" "$LANE_DIR/docs/provenance/interface" <<'PY'
++import hashlib, importlib.util, subprocess, sys
++from pathlib import Path
++
++lane, shared, pin, derived_list, similarity_py, allowlist, interface_dir = map(Path, sys.argv[1:8])
++spec = importlib.util.spec_from_file_location("similarity", similarity_py)
++assert spec and spec.loader
++sim = importlib.util.module_from_spec(spec)
++sys.modules["similarity"] = sim  # dataclass machinery resolves annotations through sys.modules
++spec.loader.exec_module(sim)
++
++derived = [line for line in derived_list.read_text().splitlines() if line]
++bodies = {}
++for rel in derived:
++    proc = subprocess.run(  # noqa: S603 - fixed argv: git show of a named path, orchestrator-side
++        ["git", "-C", str(shared), "show", f"{pin}:{rel}"],  # noqa: S607
++        capture_output=True, check=False,
++    )
++    if proc.returncode == 0:
++        bodies[rel] = proc.stdout
++entries = sim.load_allowlist(allowlist)
++mask = sim.load_interface_mask(interface_dir) if interface_dir.is_dir() else None
++
++failures = []
++derived_hashes = {hashlib.sha256(body).hexdigest(): rel for rel, body in bodies.items()}
++owners = {name: {} for name in sim.PASSES}
++for rel, body in bodies.items():
++    source = body.decode("utf-8", "replace")
++    for pass_name in sim.PASSES:
++        try:
++            tokens = sim.tokenise(source, pass_name)
++        except sim.ScanError:
++            continue  # the pin holds a file that does not tokenise: byte identity still rules it
++        for gram in sim.winnow(sim.grams_for(tokens, pass_name=pass_name)):
++            owners[pass_name].setdefault(gram.fp, f"prerewrite:{rel}")
++corpus = sim.Corpus(passes=owners, files=tuple(f"prerewrite:{rel}" for rel in bodies), refs=(("prerewrite", str(pin)),))
++
++def hit_run(source, pass_name, slice_):
++    """Longest run of CONSECUTIVE winnowed fingerprints of *source* that the
++    pin corpus also holds. A body copy (byte- or rename-identical) makes
++    almost every window a hit and runs long; an isolated boilerplate window
++    stays at 1-3. The unit is the gate's own: sim.WINDOW."""
++    tokens = sim.tokenise(source, pass_name)
++    spans = sim.mask_spans(tokens, [e.sequences[pass_name] for e in entries if e.masks(pass_name)])
++    if slice_ is not None:
++        spans = [*spans, *sim.interface_spans(source, slice_, tokens)]
++    grams = sim.drop_masked(sim.grams_for(tokens, pass_name=pass_name), spans)
++    best = current = 0
++    for gram in sim.winnow(grams):
++        if gram.fp in owners[pass_name]:
++            current += 1
++            best = max(best, current)
++        else:
++            current = 0
++    return best
++
++derived_paths = set(derived)
++for path in sorted(lane.rglob("*")):
++    if not path.is_file() or ".git" in path.relative_to(lane).parts:
++        continue
++    rel = path.relative_to(lane).as_posix()
++    digest = hashlib.sha256(path.read_bytes()).hexdigest()
++    if digest in derived_hashes:
++        failures.append(f"FLAG {rel} is byte-identical to {derived_hashes[digest]} at {pin}")
++        continue
++    if not rel.endswith(".py") or not bodies:
++        continue
++    try:
++        source = path.read_text(encoding="utf-8")
++    except UnicodeDecodeError:
++        continue
++    slice_ = mask.interface_for(path) if mask else None
++    if rel in derived_paths:
++        # Strict tier: whatever the audit says is derived keeps the 0 %-exact /
++        # gate-threshold rule (in a built lane these are exactly the generated
++        # stubs, and a real body at one of these paths failed check (a) already).
++        shares = []
++        for pass_name in sim.PASSES:
++            try:
++                result = sim.scan_source(source, pass_name=pass_name, corpus=corpus, entries=entries, interface=slice_)
++            except sim.ScanError:
++                continue  # not scannable (too short / not python) — byte identity still ruled it
++            if result.violated:
++                shares.append(f"{pass_name} {result.percent:.2f} %")
++        if shares:
++            failures.append(f"FLAG {rel} shares a winnowed fingerprint above the gate threshold with the pin: {', '.join(shares)}")
++        continue
++    # Clean tier: the audit's Clean rows and the bootstrap/packaging the audit
++    # never classifies (scripts/guard/**, .agents/skills/**, conftest.py — the
++    # audit's --targets src tests does not reach them). A contiguous run of
++    # WINDOW shared fingerprints is the gate's own signature of copied logic;
++    # isolated boilerplate windows are what the audit already vouches for.
++    runs = {}
++    for pass_name in sim.PASSES:
++        try:
++            run = hit_run(source, pass_name, slice_)
++        except sim.ScanError:
++            continue  # not scannable — byte identity still ruled it
++        if run >= sim.WINDOW:
++            runs[pass_name] = run
++    if runs:
++        detail = ", ".join(f"{name} run {run} >= {sim.WINDOW}" for name, run in sorted(runs.items()))
++        failures.append(f"FLAG {rel} shares a winnowed fingerprint run with the pin (copied logic, not boilerplate): {detail}")
++for line in failures:
++    print(f"isolation: {line}", file=sys.stderr)
++raise SystemExit(1 if failures else 0)
++PY
++[ "$?" -eq 0 ] || isolation_failed=1
++
++# (c) one commit, every object reachable from it (A-4: there is no HEAD~1
++# because there is nothing before the base, and no dangling object store)
++commits="$(git -C "$LANE_DIR" rev-list --all --count)"
++if [ "$commits" != "1" ]; then
++    echo "isolation: FLAG the lane repository holds $commits commit(s), not exactly 1" >&2
++    isolation_failed=1
++fi
++all_objects="$(git -C "$LANE_DIR" cat-file --batch-all-objects --batch-check | wc -l | tr -d ' ')"
++reachable="$(git -C "$LANE_DIR" rev-list --objects --all | wc -l | tr -d ' ')"
++if [ "$all_objects" != "$reachable" ]; then
++    echo "isolation: FLAG the lane object store holds $all_objects object(s), only $reachable reachable from the base commit" >&2
++    isolation_failed=1
++fi
++
++# (d) no symlink points outside the lane repository. Compare PHYSICAL paths:
++# the link resolves through pwd -P, and on macOS the lanes root may be a
++# symlinked path ($TMPDIR, or /var vs /private/var), so matching the raw
++# $LANE_DIR string would flag a link that stays inside.
++lane_phys="$(cd "$LANE_DIR" && pwd -P)"
++outside_links=""
++while IFS= read -r link; do
++    [ -n "$link" ] || continue
++    resolved="$(cd "$(dirname "$link")" && cd "$(dirname "$(readlink "$link")")" 2>/dev/null && pwd -P)" || resolved="<unresolvable>"
++    case "$resolved" in
++        "$lane_phys" | "$lane_phys"/*) ;;
++        *) outside_links="${outside_links}${link} -> $(readlink "$link")"$'\n' ;;
++    esac
++done <<EOF_LINKS
++$(find "$LANE_DIR" -type l)
++EOF_LINKS
++if [ -n "$outside_links" ]; then
++    echo "isolation: FLAG symlink(s) point outside the lane repository: $(printf '%s' "$outside_links" | tr '\n' ' ')" >&2
++    isolation_failed=1
++fi
++
++if [ -n "$isolation_failed" ]; then
++    rm -rf "$LANE_DIR"
++    echo "build-lane-repo: REFUSED: the built lane failed the isolation checks (named above) — $LANE_DIR removed, nothing is dispatched against it" >&2
++    exit 1
++fi
++
++say "lane '$LANE' built: $LANE_DIR"
++say "base commit $lane_commit (the only commit); base sha $BASE_SHA of $SHARED@$BASE"
++say ".r3-forbidden sha256 $forbidden_sha"
++echo "build-lane-repo: start the host INSIDE the lane repository (dispatch.sh prints the exact start line)."

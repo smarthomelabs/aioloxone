@@ -293,6 +293,29 @@ packages (A.3–A.7).
 
 ### Tooling
 
+- A lane is a fresh separate repository now, not a worktree (WP-H.2,
+  red-team findings A-1…A-4, A-17). `scripts/r3/build-lane-repo.sh <lane>`
+  builds `$R3_LANES/<lane>` (default `~/r3-lanes`, refused inside the shared
+  checkout or under any `github` path): a standalone git repository whose
+  one base commit never contained derived code — allow-listed clean inputs,
+  the committed interface snapshots rendered as stubs whose bodies raise,
+  `.r3-forbidden`, and a tracked, read-only `LANE.json` recording the base,
+  the targets and the hashes. Before the commit exists the build runs the
+  gate's own similarity scan (byte identity and winnowing fingerprints
+  against `docs/provenance/prerewrite-rev`) over the whole lane tree and
+  deletes the half-built lane on any flag, so a body marked Clean, a renamed
+  body and a near-copy all fail the build. `dispatch.sh` builds through it,
+  records the lane in `.r3-lane-state/` and prints a start line rooted in
+  the lane; its stray-worktree rule now allows only the shared checkout and
+  the managed `.wt/` area. `scripts/r3/import-lane.sh <lane>` brings a
+  finished lane back as patches — a preamble commit that removes the derived
+  paths and restores the stubs, then the lane's own commits — refusing any
+  patch outside the lane's row and the owner-only list, and verifying per
+  touched path that the branch holds exactly the lane tip. `scripts/r3/
+  close-lane.sh <lane>` then removes the lane, refusing while it is dirty or
+  holds work the import did not carry. The old worktree removal loop is
+  gone: there is no earlier tree in a lane to read, and no removal plan to
+  keep.
 - The R.3 lane setup is a script now, not a hand-off (WP-G.1, findings G-3,
   G-4, G-7, G-8, G-14, G-15). `scripts/r3/dispatch.sh <lane>` — the
   orchestrator's, run before any host starts — refuses to dispatch while the
