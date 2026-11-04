@@ -1,0 +1,49 @@
+# Night log: aioloxone — 2026-11-05 (WP-H packages wave)
+
+Orchestrator: sixth night, started in daylight on the 4th. The WP-H wave from
+`docs/rework/queue/H-QUEUE.md` (red team 2026-11-04, findings A-1 … A-18,
+verdict NOT SAFE for R.3): dispatch each package to a fresh runner with the
+queue's run prompt, review with `docs/rework/queue/REVIEW-template.md`, merge
+if green, re-run once with findings, park on a second failure. Packages that
+produce owner patches (20, 21, 22/22i) are done when the patch files are
+merged — the orchestrator does not apply them. No R.3 lanes, no A/B/C
+packages. Previous log: `NIGHT-aioloxone-2026-11-04.md` (G wave, closed 10:40
+with 10/10 merged).
+
+## State at start
+
+- `main` = `d3c1034` (round H seeded: H-QUEUE, WP-H.2…H.5 prompts, the
+  red-team report, on top of `ec3e6f1` where the owner applied patches
+  05–08, 15, 16, 18, 10 and the integration's 19).
+- Patch `09` is merged (`a3771f9`): the `uv.lock` re-lock trap is closed; the
+  lanes still hold `uv sync --frozen` once + `uv run --no-sync` as hygiene.
+- Owner ruling (CG-G10, all defaults) is on `main` (`5aa1bf6`), so H.1's
+  "Depends on" is satisfied; nothing in wave 1 is BLOCKED.
+- Waves per H-QUEUE and its file-overlap sequencing: 1a = H.1 ∥ H.2; then
+  H.4 (owns `dispatch.sh` after H.2, generates patch 21); then 1b = H.5 ∥ H.3
+  (H.5 generates 22 on top of merged 21; H.3 is wave 2 off the H.4 merge).
+  Merge order = wave order; RUN-R.3.md sections merge in that order too.
+- Shared checkout `~/github/aioloxone` is parked on `wp/A.2-day-wip` (owner's
+  daytime WIP + untracked `scripts/guard/PARITY.sha256`) — untouched all
+  night; `.wt/main` is the orchestrator's merge worktree, forbidden to lanes.
+
+## Environment notes (carried, restated in every lane brief)
+
+- Worktrees at `.wt/<ID>` inside the checkout; `.wt/main` forbidden to
+  runners and reviewers as a working tree.
+- `GIT_*` scrub before any scratch `git init`/`clone` (`env -u GIT_DIR
+  -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR
+  -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX`);
+  never create a lane repository under `~/github`.
+- No lane runs `prek install` (shared hooks dir).
+- Gate role everywhere this round: no lane sets `CLEAN_ROOM`; protected files
+  land only as patches under `docs/provenance/owner-patches/`.
+- Commit-first discipline: provider sessions have died mid-draft five times
+  across previous nights; every finished artefact is committed before the
+  next long verification run.
+
+## Log
+
+| Time | Pkg | Action | Result |
+|---|---|---|---|
+| 13:01 | — | night log opened, wave-1a runners about to be dispatched | — |
