@@ -102,7 +102,10 @@ once"): consumers never handle raw dictionaries afterwards.
   "visualisation details"], kept as plain JSON for diagnostics only — the
   unsupported-block snippet a consumer may show a user "[contract]" rework
   differentiator]. `raw` is excluded from equality and from any debug
-  representation, on `Structure` and on every `Control`. Type-specific
+  representation, on `Structure` and on every `Control`, and `Structure.raw`
+  is **never serialised** by anything this layer offers — neither the lean
+  view nor the redaction hook emits it (SR-1.8; contract pending gate item
+  CG-G10-6, `docs/spec/contract-pending.md`). Type-specific
   payloads are never handed out as the serialisable model view (SR-1.8).
 - **SR-1.7 [D-derived]** Nothing inside the structure layer ever writes
   into `raw` or `details`, and no consumer may rely on the model
@@ -114,7 +117,10 @@ once"): consumers never handle raw dictionaries afterwards.
   full-document view remains available only through the session contract's
   serialiser "[contract]". The lean view contains no secrets beyond the
   personal fields listed in §7 — those follow the single redaction hook
-  (SR-7.6, pending contract-gate item CG-3).
+  (SR-7.6, whose CG-3 ruling the owner set on 2026-11-01; the payload
+  names are no longer pending). `Structure.raw` is never serialised: the
+  lean view excludes it, and so does `redacted_payload` (SR-7.5, SR-7.6;
+  contract pending gate item CG-G10-6, `docs/spec/contract-pending.md`).
 - **SR-1.9 [D + O + I, LC-R.2b-2]** Key-spelling tolerance. Lowercase `lastModified`
   is the documented marker [D v17 p. 9] and the spelling a real device
   sends [O capture 2026-10-18]. For the area unit, the *documented* key is
@@ -132,14 +138,23 @@ once"): consumers never handle raw dictionaries afterwards.
   free project text and non-UTF-8 single-byte payloads occur in Loxone
   text replies. Real files carry free names with non-ASCII letters [O
   shape]. Which code page the Miniserver writes for non-UTF-8 project
-  text is not settled here — that doubt rides on the open encoding check
-  F#8; the fallback is a prescriptive last resort so decoding itself
-  never raises.
-- **SR-1.11 [policy]** A leading UTF-8 BOM (`EF BB BF`), if present on a
-  byte input, is stripped before decoding (WP-F.9 S-46). No sender in the
-  allowed sources has been observed writing one; the rule costs one
-  comparison, makes a BOM-prefixed file parse like any other instead of
-  failing SR-1.4's fatal branch, and is pinned by vector `SP-30`.
+  text is not settled here and rides on no open entry — the credential
+  percent-encoding check F#8 asks about *auth request* escaping, not this
+  document's bytes, and pointing at it here was a citation slip (WP-G.13
+  T-77); no allowed source or open live check observes the structure
+  file's code page. The fallback therefore stands on policy alone — a
+  prescriptive last resort so decoding itself never raises — and no rule
+  below may depend on the answer.
+- **SR-1.11 [policy]** A leading BOM is stripped on **every** textual
+  input, before parsing: the three bytes `EF BB BF` at the start of a byte
+  input (removed before the SR-1.10 decode, WP-F.9 S-46), and the single
+  character U+FEFF at the start of a *text* input (removed before the JSON
+  parse — a stray codepoint no JSON parser accepts) (WP-G.13 T-43). No
+  sender in the allowed sources has been observed writing either; the rule
+  costs one comparison, makes a BOM-prefixed file parse like any other
+  instead of failing SR-1.4's fatal branch, and is pinned by vector
+  `SP-30` (text form; the byte form is the same rule on the other input
+  shape).
 - **SR-1.12 [policy]** Duplicate JSON keys in the structure text resolve
   **last occurrence wins** (WP-F.9 S-46). Every mainstream parser already
   agrees on this reading (Python's `json`, JavaScript's `JSON.parse`, Go's
@@ -184,26 +199,49 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   checkable" (`None`); the result is the integer tuple, empty input is
   "not checkable". A non-string, non-list input is "not checkable". A
   boolean is not a numeric part.
-- **SR-2.3 [D]** Minimum-firmware check: compare the first
-  three parts of SR-2.2 against the floor `(10, 2, 0)`, zero-padding
+- **SR-2.3 [P built on D v16 p. 4, 29]** Minimum-firmware check: compare the
+  first three parts of SR-2.2 against the floor `(10, 2, 0)`, zero-padding
   shorter versions; a newer major is supported; "not checkable" counts as
   *supported* — a repair must never fire for a version the code could not
-  verify. The floor is **documented**, not inferred (WP-F.9 S-35): the
-  transport logs in only through `getjwt` (`docs/spec/auth.md` §4.9) and
-  JSON Web Tokens "have been introduced in version 10.2" [D Communicating
-  v16 p. 4 banner + p. 29 "Tokens … Updated in 10.2"]. Earlier milestones
-  on the same page-sources sit below it and cannot raise the floor:
-  transport/command-layer encryption since 7.4.4.14 [D v16 p. 14], command
-  encryption since 8.1 [D v16 p. 26], token authentication since 9.0 with
-  password authentication removed in 9.3 [D v16 p. 4, p. 29]. A device
-  older than 10.2 cannot acquire the token the auth spec requires, so the
-  honest floor is where JWT acquisition begins, not where any encryption
-  tier begins. **Floor provenance:** this value follows the WP-F.7 S-18
-  decision whose default the owner set to 10.2; the owner's
-  firmware-floor ruling in the F-QUEUE owner steps is still open, and if
-  it lands elsewhere the floor constant and the `SR23-*` vectors change in
-  that one place only. The floor is one named constant in the rebuilt
-  layer (the at-or-above-floor helper).
+  verify. **The floor is this library's decision, not a Loxone statement.**
+  What the document supports: JSON Web Tokens "have been introduced in
+  version 10.2" [D Communicating v16 p. 4 banner + p. 29 "Tokens … Updated
+  in 10.2"], and JWT acquisition over `getjwt` is the *only* token path
+  this library's auth spec specifies (`docs/spec/auth.md` §4.9, cited —
+  G.11's section). What it does **not** say: that older firmware cannot
+  talk at all. The pre-JWT `gettoken`/`refreshtoken` tokens are documented
+  as superseded, **not** as removed — v16 p. 29's token section keeps the
+  pre-JWT forms in view — so a device between 7.0 and 10.2 may well speak
+  the websocket protocol; the library simply has no specified token path
+  for it, and *that* is why the floor sits where JWT acquisition begins.
+  Earlier milestones on the same page-sources sit below it and cannot
+  raise the floor: transport/command-layer encryption since 7.4.4.14 [D v16
+  p. 14], command encryption since 8.1 [D v16 p. 26], token authentication
+  since 9.0 with password authentication removed in 9.3 [D v16 p. 4, p. 29].
+  **The floor is one named constant: `MINIMUM_SUPPORTED_FIRMWARE =
+  (10, 2, 0)`** in the rebuilt layer's firmware module (the
+  at-or-above-floor helper takes it as its default). Vectors pin the
+  constant itself (`SR23-09`) and run the default-floor cases
+  (`10.1.9.0` → false, `10.2.0.0` → true) without passing a floor.
+  **Behaviour change to record:** the merged pre-rewrite constant is the
+  different value `(7, 0, 0)` carried over from the earlier implementation
+  with its own flagged-unverified comment [O, old-code claim]; this spec
+  moves the floor to
+  10.2, so the `structure` lane's rebuild is a behaviour change it must
+  record in `CHANGELOG.md` (one line: the supported-firmware floor moves to
+  10.2 because the library specifies JWT acquisition only) — this spec
+  file does not ship code and does not touch that constant itself.
+  **Missing vs unparsable — two layers, two answers:** a *missing* version
+  never reaches this check — the transport requires the `version` field of
+  the `cfg/apiKey` reply and fails the bootstrap as
+  `probe-reply-unparsable` before any floor decision (transport.md §3.4
+  probe table, cited — G.12's file). A version that is *present but
+  unparsable* (SR-2.2 "not checkable") counts as *supported* here: this
+  layer fails open because it could not verify; the transport has already
+  failed closed on what it could not parse. The floor follows the
+  WP-F.7 S-18 decision whose default the owner set to 10.2, reaffirmed by
+  the G-round owner step; if the owner's final ruling lands elsewhere the
+  floor constant and the `SR23-*` vectors change in that one place only.
 - **SR-2.4 [D + I, LC-R.2b-1]** The interplay of version strings with Gen 2
   classification: **none is specified, by rule.** `miniserverType` 0-4 is
   the documented and only classification [D v17 p. 10]. The circulated
@@ -230,8 +268,9 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
      neither check observes `changed` — the mis-tag is withdrawn, no
      observation of a different base exists, and no live check stands
      behind this rule.
-  Conversion rule (`unix_seconds()` — the one named helper): a numeric
-  Unix-second value becomes an aware UTC datetime; guards return nothing
+  Conversion rule — the one named helper is **`unix_timestamp(value)`**, a
+  *new additive* name of the rebuilt firmware module: a numeric Unix-second
+  value becomes an aware UTC datetime; guards return nothing
   (not an error) for booleans, non-numbers, non-finite floats, and values
   outside the **fixed bound** `-62135596800 ≤ x ≤ 253402300799`, i.e.
   `0001-01-01T00:00:00+00:00` through `9999-12-31T23:59:59+00:00`
@@ -239,7 +278,23 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   it replaces the earlier "the platform's datetime range" wording, which
   was platform-dependent (WP-F.9 S-49)]. A corrupt stream value therefore
   cannot take a consumer down. Fractional seconds keep their fraction where
-  representable. Vectors: `structure-firmware.json` (SR25 cases).
+  representable. **Name map (WP-G.13 T-41, one place):** the interface
+  snapshot's existing `loxone_timestamp` is the *2009-base* helper — it
+  converts a Loxone-epoch (seconds-since-2009 family) counter, the base of
+  item 1 above, and stays reserved for that; it is **not** this conversion.
+  The vector projection key `unix_seconds` names the input unit and maps to
+  `unix_timestamp()`, never to `loxone_timestamp`. Additive name, so no
+  contract-gate item: the interface check reports additions and only
+  removals or changes break (the security controls layer already ships a
+  same-named snapshot helper for its credential-event fields — same epoch
+  family, module-scoped names; they share no code and both stay).
+  **Datetimes are compared as instants** (the whole-document rule for every
+  vector file, stated once here): an expectation is an absolute UTC instant;
+  a harness parses the rendered text and compares instants, never bytes —
+  `+00:00` (the rendering `structure-firmware.json` uses) and `Z` (the
+  rendering `timebase.json` uses) are the same instant and both are
+  conforming renderings of one result. Vectors:
+  `structure-firmware.json` (SR25 cases).
 
 ## 3. Section models
 
@@ -261,13 +316,29 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   **LC-R.2b-7**), and the language code [O — documented field list
   v17 p. 9-11; `languageCode` is undocumented but delivered [O research
   note]].
+  **Field type for the rights — owner choice with the CG default binding
+  the interim (WP-G.13 T-4):** (a) CG-G10-12 default — the public field
+  is `user_rights: int | tuple[str, ...]` (the delivered value,
+  union-typed; the interface snapshot's narrower `tuple[str, ...]` is
+  regenerated as part of the CG-G10-12 snapshot ruling — that ruling is
+  itself the regeneration decision RUN-R.3 requires), and vectors
+  `SP-25`/`SP-29` read that field directly; or (b) the public field
+  stays a filtered `tuple[str, ...]` and the preserved integer rides on
+  a *private* attribute — under (b) `SP-29` asserts the private view
+  and the public projection says `()`. Until the owner rules, build
+  (a); the vectors as shipped pin (a).
   The deprecated heating/cooling-period fields are not modelled; the
   document marks them DEPRECATED and names replacement commands
   [D v17 p. 10]. All personal fields (§7).
-- **SR-3.2 [D]** Generation from `miniserverType`: 0 Miniserver (Gen 1),
+- **SR-3.2 [D + P]** Generation from `miniserverType`: 0 Miniserver (Gen 1),
   1 Miniserver Go (Gen 1), 2 Miniserver (Gen 2), 3 Miniserver Go (Gen 2),
-  4 Miniserver Compact; any other value or type is Unknown. Booleans are
-  not codes [policy].
+  4 Miniserver Compact; any other value or type is the unknown generation.
+  **The unknown label is the enum value `"Unknown type"`** — the interface
+  snapshot keeps `MiniserverType.UNKNOWN = "Unknown type"` per the CG-G10-12
+  default (keep the member; *the vectors change*, `SP-05`/`SP-08`/`SP-09`
+  expect `"Unknown type"`), and the five documented names are the five
+  sibling enum values verbatim (contract pending gate item CG-G10-12,
+  `docs/spec/contract-pending.md`). Booleans are not codes [policy].
 - **SR-3.3 [D + O]** `globalStates` is a name → state-uuid map, kept as
   delivered (undocumented names pass through — see SR-1.3). The documented
   members and their units: `sunrise` — seconds since midnight, `sunset` —
@@ -278,15 +349,22 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   `notifications`, `miniserverTime`, `favColors`, `favColorSequences`,
   `liveSearch`, `modifications` are [D v17 p. 11] and stay name → uuid;
   their payloads stream on the event tables (protocol spec of R.2a).
-- **SR-3.4 [D]** `rooms` keyed by uuid → {uuid, name, image icon,
+- **SR-3.4 [D + P]** `rooms` keyed by uuid → {uuid, name, image icon,
   default-rating number (`defaultRating`)} [D v17 p. 12]. `cats` keyed by
   uuid → {uuid, name, semantic type (`lights`, `indoortemperature`,
   `shading`, `media`, or free text [O]), colour number, colour shade
-  (since 17.0)} [D v17 p. 12]. `defaultRating` is documented under
-  **rooms only** — p. 12's category list is type, colour and colour
-  shade — and no allowed source gives it to categories, so the typed
-  category object carries **no rating field** (the rooms citation must
-  not be stretched to cover cats).
+  (since 17.0)} [D v17 p. 12]. **Categories carry a rating too** — the
+  document states it in the Controls chapter: `defaultRating` there is
+  "just like rooms and categories, controls can also be rated" [D v17
+  L496], so ratings exist for all three kinds and the category's p. 12
+  member list simply omits the key (a documentation gap [P]). The typed
+  category object therefore **carries `default_rating` (number | None,
+  missing → none)**; the earlier sentence withdrawing it ("no rating
+  field") rested on the p. 12 list alone and is withdrawn here — its
+  premise is false (WP-G.13 T-4). The interface snapshot already carries
+  `Category.default_rating`; keeping it is the CG-G10-12 default
+  (contract pending gate item, `docs/spec/contract-pending.md`), so spec
+  and interface agree without a change to either.
 - **SR-3.5 [O]** `operatingModes` maps integer ids — 0…11 and −1…−6 on the
   captured device — to project-chosen display names. The names are project
   text (the capture's project chose Dutch names): key logic on ids, never
@@ -330,6 +408,111 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   generic shape (empty type means "do not visualise" [D v17 p. 15], so
   `visualised` is exactly "the type string is not empty"), each unknown
   type logged once per process at debug level (noise control, policy).
+- **SR-3.10 [D + O + P] Section key tables (the fixture author's floor).**
+  The wave-0 synthetic house is authored from these tables — the key
+  spellings, container shapes and per-entry members below are what a
+  section carries (WP-G.13 T-19; a fixture author must not have to invent
+  a shape). `SF L` cites the *Structure File* v17 text-export line.
+  Undocumented members a real file delivers are marked [O]; unknown keys
+  are kept and ignored (SR-1.3), so the tables are what to *write*, not a
+  whitelist of what may *appear*.
+
+  **Top-level `lastModified`** — string (SF L214-219); the reload marker
+  (SR-1.9, SR-8.4).
+
+  **`msInfo`** — object keyed by field name (SF L221-306):
+
+  | key | JSON type | note | cite |
+  |---|---|---|---|
+  | `serialNr` | string | personal (SR-7.5) | SF L224 |
+  | `msName` | string | personal | SF L226 |
+  | `projectName` | string | personal | SF L228 |
+  | `localUrl` | string | personal | SF L230 |
+  | `remoteUrl` | string | personal | SF L232 |
+  | `hostname` | string | only when dhcp; since 13.3; personal | SF L234 |
+  | `tempUnit` | integer | 0 = °C, 1 = °F, else °C (SR-3.1) | SF L238 |
+  | `currency` | string | symbol text; personal | SF L242 |
+  | `squareMeasure` / `squareMeasureligh` | string | real spelling first, documented mis-spelling fallback (SR-1.9) | SF L244 + [O] |
+  | `location` | string | address text; personal | SF L246-250 |
+  | `latitude`, `longitude`, `altitude` | number | since 12.16.14; personal | SF L255-257 |
+  | `catTitle`, `roomTitle` | string | section display titles | SF L275, L278 |
+  | `miniserverType` | integer | 0-4 (SR-3.2) | SF L281-286 |
+  | `sortByRating` | boolean | rating-sort flag | SF L287-289 |
+  | `currentUser` | object | `{name, uuid, isAdmin, changePassword, userRights}` — `userRights` documented as a permission-string list (SF L296-303), delivered as an integer bitmap [O capture; SR-3.1, LC-R.2b-7] | SF L290-303 |
+  | `languageCode` | string | undocumented but delivered [O research note] | — |
+  | `heatPeriodStart/End`, `coolPeriodStart/End` | — | DEPRECATED, **not modelled** (SR-3.1) | SF L258-274 |
+
+  **`globalStates`** — object: state-name → state-uuid string (SF L309-
+  345). Documented members: `sunrise` (SF L313), `sunset` (L316) — bases
+  contradictory, never converted (SR-3.3, LC-A.8-2) — `favColorSequences`
+  (L318), `favColors` (L321), `notifications` (L323), `miniserverTime`
+  (L337), `liveSearch` (L342), `modifications` (L344). Undocumented names
+  pass through (SR-1.3); their uuid strings are counted by the index
+  (SR-4.2's `globalStates` clause).
+
+  **`rooms`** — object keyed by room uuid (SF L358); entry object:
+  `uuid` (L361), `name` (L363), `image` (icon name, L364),
+  `defaultRating` (number, L366). Names are personal (SR-7.5).
+
+  **`cats`** — object keyed by category uuid (SF L370); entry object:
+  `type` (semantic text `lights`/`indoortemperature`/`shading`/`media` or
+  free text [O], L373-378), `color` (number, L380), `colorShade` (number,
+  since V17.0, optional, L382-385), `defaultRating` (number — the
+  Controls chapter states that rooms and categories are rated: SF L496,
+  see SR-3.4).
+
+  **`operatingModes`** — object keyed by decimal-integer text with
+  project-chosen display-name strings as values (ids 0…11 and −1…−6 on
+  the captured device [O capture — SR-3.5]); keys that are not decimal
+  integers, or values that are not strings, are skipped. The document
+  names the section without enumerating members (SF L354-356).
+
+  **`weatherServer`** (present only with cloud weather, SF L388-417) —
+  object containing:
+  - `states` — object `{actual: uuid, forecast: uuid}` (SF L392-404);
+  - `format` — object quantity → C-style printf string; documented keys
+    `relativeHumidity`, `temperature`, `windSpeed`, `precipitation`,
+    `barometricPressure` (SF L405-411);
+  - `weatherTypeTexts` — **inside `weatherServer`**, object code → text:
+    decimal-integer-string keys, string values (name documented SF L412-
+    414; container shape [O capture 2026-10-18, 29 texts; the
+    repository's own kit section fixture carries exactly this shape]);
+  - `weatherFieldTypes` — **inside `weatherServer`**, an **array** of
+    entries `{id, name, analog, unit?, format?}` (name + "available since
+    Miniserver 8" line documented SF L415-417 — the line sits under
+    `weatherFieldTypes` only, SR-3.6; entry shape and array container
+    [O capture 2026-10-18, 22 entries; R units/formats note:
+    `weatherServer.weatherFieldTypes[]` with a `unit` and a `format` per
+    id]).
+
+  Everything else in the section stays raw (SR-3.6).
+
+  **`messageCenter`** — object keyed per block (SF L470-482); entry shape
+  delivered [O capture, SR-3.7]: `uuid`, `name`, `uuidAction` (falls back
+  to the key), `states` object whose one documented member is `changed`
+  ("Unixtimestamp … modified the last time", SF L481 — Unix seconds,
+  SR-2.5).
+
+  **`controls`** — object keyed by file key (SR-4.5): mandatory entry
+  fields `name`, `type`, `uuidAction`, `defaultRating`, `isSecured`
+  (SF L488-499); optional `room`, `cat`, `states`, `securedDetails`,
+  `details`, `statistic`, `restrictions` (SF L501-521) and
+  `hasControlNotes` (SF p. 16). Sub-controls nest under `subControls`
+  (identity rule SR-4.5; both sub-control id forms shown at SF
+  L4218-4220).
+
+  **Minimal synthetic house (the wave-0 floor).** A minimal house the §3/§4
+  vectors can run against must carry, at the top level: `lastModified`,
+  `msInfo` (with `tempUnit` and `miniserverType`), `globalStates` (with
+  `sunrise` and `sunset` uuids), `rooms`, `cats`, and `controls` — and
+  inside `controls`, at least: one plain control with `states`, one
+  `NfcCodeTouch`-typed control, one control carrying `restrictions`, one
+  parent with a **nested** `subControls` object and one flat
+  `<parent>/<suffix>` sibling key (SR-4.5's two shapes), every id in the
+  35-character device shape (SR-4.3). `operatingModes`, `messageCenter`
+  and `weatherServer` join as soon as a §3.5/§3.7/§3.6 or
+  `structure-index` vector runs against the same house. Names and uuids
+  invented (SR-7.5, AGENTS rule 2).
 
 ## 4. Controls, rooms resolution, and the uuid index
 
@@ -374,13 +557,23 @@ capture shapes]. Rules:
   WP-R §5.2 allows only gated, additive changes; `docs/provenance/
   contract-gate.md` carries no rating item today, so R.3 must not add the
   public field on this spec's authority.
-- **SR-4.2 [O + I, LC-R.2b-6]** Two flat indexes over the whole document, built at
-  parse time: (a) *belongs-to-this-server*: the command uuid (`uuidAction`
-  string) and every state-uuid string of every block-like object at *any
-  depth of any section* — message-center and autopilot blocks included
-  ("any section/any depth" is the inferred generalisation of the two
-  sections where it was observed: controls and message center — **[I,
-  LC-R.2b-6]**); (b) *state owner*: each string state uuid of each typed
+- **SR-4.2 [O + I + P, LC-R.2b-6]** Two flat indexes over the whole
+  document, built at parse time: (a) *belongs-to-this-server*: the command
+  uuid (`uuidAction` string) and every state-uuid string of every block-like
+  object at *any depth of any section* — message-center and autopilot blocks
+  included ("any section/any depth" is the inferred generalisation of the
+  two sections where it was observed: controls and message center — **[I,
+  LC-R.2b-6]**). **Block-like, defined (WP-G.13 T-42):** a JSON object is
+  *block-like* iff it carries a `uuidAction` member whose value is a string
+  or a `states` member whose value is an object; such an object
+  contributes its `uuidAction` string (when present) and **every string
+  found anywhere inside its `states` object** (SR-1.2's list tolerance
+  included). **Section maps (T-42):** the top-level `globalStates` object
+  is not block-like (it is a name → uuid map), and its string values are
+  **counted in index (a) too** — every one of them, documented names and
+  undocumented extras alike: these uuids stream on the event tables, so
+  "does this uuid come from this Miniserver" must answer yes (vectors
+  `SI-24`, `SI-25`). (b) *state owner*: each string state uuid of each typed
   control (sub-controls included) → (control, state name); when two
   controls bind the same state uuid the owner is the one whose file key
   sorts **first in plain lexicographic order of the key text** — no
@@ -399,37 +592,51 @@ capture shapes]. Rules:
   groups, the last 16 digits undivided) — all ids in the captured device
   file have that shape [O capture 2026-10-18]; that is **not** RFC 4122's
   `8-4-4-4-12`. **Two shapes are recognised, and only these:** the
-  35-character device shape, and the 42-character **fixture shape**
-  `8-4-4-4-18` (four dashes, the last group 18 hex digits) used by this
-  repository's synthetic fixture kit [policy: the kit's ids carry that
-  shape throughout the repository's synthetic corpora — the kit's file
-  names are not normative here, only this shape (WP-F.9 S-51 dropped a
-  pointer that named kit files by path) — and
-  recognising it keeps the shared kit usable unchanged]. The RFC shape
+  35-character device shape, and the 42-character **kit shape**
+  `8-4-4-4-18` (four dashes, the last group 18 hex digits), **accepted on
+  read only** [policy, WP-G.13 T-19: the *kit rule* is that synthetic
+  fixture material — the wave-0 house included — carries device-shaped
+  35-character ids, `8-4-4-16`; the 42-character shape stays recognised
+  when *reading* so corpora already written with it keep loading
+  unchanged, and no new fixture author uses it (the repository's live
+  structure-kit fixtures already carry the 35-character shape; the one
+  corpus file written with 42-character ids is the derived synthetic house
+  wave 0 deletes and re-authors)]. The RFC shape
   is deliberately **not** recognised: no allowed source delivers it, and
-  a leading match on it would truncate every 42-character fixture id to
+  a leading match on it would truncate every 42-character kit id to
   a 36-character prefix [policy]. The two recognised shapes are mutually
   exclusive — the device shape needs a hex digit exactly where the
-  fixture shape carries its fourth dash, so no string can match both and
+  kit shape carries its fourth dash, so no string can match both and
   no preference rule is needed or given. **Case rule (WP-F.9 S-36, one
   sentence, mirrored by the sibling specs): uuid arguments compare
   case-insensitively; other path arguments (user names, free text) are
   case-sensitive.** Extraction and comparison are therefore
-  case-insensitive with lower-cased results, backed by two observations:
-  the 2026-10-18 capture's upper/lower-case command-path test [O capture
-  2026-10-18] and the 2026-09-10 live run's finding that the websocket
-  command path is case-insensitive, recorded at `LC-A.11-2` citing F#27
-  [O]; and real files are lowercase [O]. The *other arguments* half of the
+  case-insensitive with lower-cased results, backed by the 2026-10-18
+  capture's upper/lower-case command-path test [O capture 2026-10-18]
+  and by real files being lowercase [O]. (The pointer this rule used to
+  carry — a 2026-09-10 run "recorded at `LC-A.11-2` citing F#27" — is
+  withdrawn: `LC-A.11-2` asks an AcControl mode-number question and only
+  passes the fact in passing, and no entry `F#27` exists in
+  `LIVE-CHECKS.md` (WP-G.13 T-63); the capture stands as the observation.)
+  The *other arguments* half of the
   sentence is what `protocol.md` §6.8 and `controls/README.md` already
   state as "path *arguments* are case-sensitive" — read together, uuids
-  are the named exception, and the siblings should mirror this sentence
-  verbatim (reported to WP-F.6/F.7/F.10; not edited here).
-  Two operations: *every id in a document* (walk all keys, string values
-  and nested values at any depth — ids occur as data too, e.g. linked
-  lists [D v17 p. 16, links]) and *leading id* of a string (a complete
-  recognised shape starting at position 0; used by the integration's
-  stale-entry rule, a later package). A string that contains no complete
-  recognised shape at position 0 yields no id.
+  are the named exception; this file is the single source and the sibling
+  specs mirror it (WP-G.11/G.14 carry the mirror — reported to
+  WP-F.6/F.7/F.10 and never executed there; nothing is mirrored here).
+  Two operations, and they differ in anchoring:
+  *every id in a document* — interface `structure_ids(lox_config)` —
+  walks **all keys, all string values and nested values at any depth**
+  and returns every complete recognised shape found **anywhere in each
+  string** (unanchored: a key `<id>/AI1` contributes `<id>`, and an id
+  embedded inside free text — ids occur as data, e.g. linked lists [D v17
+  p. 16, links] — contributes it too), lower-cased, deduplicated; and
+  *leading id of a string* — interface `leading_loxone_id(value)` — a
+  complete recognised shape **starting at position 0** only, used by the
+  integration's stale-entry rule (a later package). A string with no
+  complete recognised shape at position 0 yields no *leading* id even
+  when *every-id* extraction finds one inside it. Vectors: `SI-26`/`SI-27`
+  (`structure_ids`), `SI-01`…`SI-07` (shapes and leading extraction).
 - **SR-4.4 [D-derived + policy]** Command-target gate, the state-kind half. The
   model must let a later layer answer, for any uuid: *command-addressable*
   (the control's **effective command address** — a `uuidAction` value or,
@@ -442,29 +649,69 @@ capture shapes]. Rules:
   (ii) every credential state uuid (SR-7.2) even if other checks pass —
   credential states are subscribed-to (and hidden) or never emitted, never
   addressed [contract: credential states never leave the library at all].
-  A section-level uuid (globalStates, message-center `changed`) is
+  **Precedence and the unknown class (WP-G.13 T-42) [P]:** classification
+  checks the command class **first** — a uuid that is both some control's
+  effective command address and some other control's state-uuid string is
+  classified *command* (a command may still be sent; the state binding
+  stays visible to `state_owner`), and the credential check runs before
+  the state class only because it outranks it for refusal. **A uuid
+  classified `unknown` is refused as a command target too**: the gate
+  accepts a target iff it classifies *command*, and refuses *state*,
+  *credential* and *unknown* alike — fail closed, a uuid the document
+  never mentions has no business being commanded (the device-address half
+  below is the named exception path, decided elsewhere). A section-level
+  uuid (globalStates member, message-center `changed`) is
   subscribable and never a control command target [D, by the same command-
-  path citations]. The device-address half — the physical device-address
+  path citations]; it is in no command set and not in index (b) (which
+  covers typed *controls* only), so it classifies *unknown* and the gate
+  refuses it by the rule above — "never a command target" and "classifies
+  unknown" are now the same statement, which is exactly what T-42 asked
+  to reconcile. Vectors: `SI-15`…`SI-18`, `SI-21`
+  (classification), `SI-28` (dual uuid → command), `SI-25` (a section
+  uuid as target → *unknown*). The
+  device-address half — the physical device-address
   strings some command paths accept instead of uuids — belongs to the
   command-builder/transport layer of a later package and is *not* decided
   here.
-- **SR-4.5 [O + policy]** Flat `<parent>/<suffix>` keys join the parent's
-  sub-control list, deduplicated on the file key against the nested
+- **SR-4.5 [D + O + policy]** Flat `<parent>/<suffix>` keys join the parent's
+  sub-control list, deduplicated on the identity below against the nested
   `subControls` object (nested first). Orphan flat keys (no parent in the
   section) stay top-level entries instead of vanishing. The all-controls
   index is parents plus sub-controls — a captured real project holds 36
   top-level controls and 84 in total, so ignoring sub-controls under-counts
   by more than half [O capture 2026-10-18 shapes].
-  **Two-parent rule (WP-F.9 S-46).** A nested sub-control's identity is its
-  **full derived file key** `<parent file key>/<key inside subControls>`.
-  Two different parents carrying the same suffix (the classic `AI1`)
-  therefore yield two *distinct* entries, each listed under its own parent
-  and each its own `all_controls` key — there is no cross-parent collision
-  to resolve, and implementations must not key sub-controls on the bare
-  suffix. A flat key names its parent by prefix, so a flat key and a nested
-  entry with the *same derived key* are the SR-4.5 dedup case (nested
-  first), never a two-parent case. Vectors: `structure-parse.json`
-  (`SP-31`).
+  **Sub-control identity (WP-G.13 T-18, replacing the WP-F.9 S-46 rule,
+  which contradicted every vector that keys `subControls` with full ids).**
+  The *Structure File* shows both sub-control id forms side by side —
+  bare (`AI1`) and carrying the parent's `uuidAction` as prefix
+  (`uuidaction/AI2`) — in one example [D v17 L4218-4220, `setcircuitnames`
+  "Json Key must be subcontrol IDs"], so a `subControls` key is read as:
+  1. a key **containing `/`** is the identity **verbatim** — no prefix is
+     added (a file that carries `<uuid>/<suffix>` keys inside
+     `subControls`, as the captured device and every vector here do,
+     therefore yields exactly those keys);
+  2. a **bare key** (no `/`) is completed to
+     **`<parent's effective command address>/<key>`** — the parent's
+     `uuidAction`, or the parent's file key when `uuidAction` is missing
+     (SR-4.1's default) [D v17 L4219 shows the `uuidaction` prefix + P
+     for completing the bare form].
+  A bare suffix under two parents (the classic `AI1`) therefore yields two
+  *distinct* identities, each listed under its own parent and each its own
+  `all_controls` key — no cross-parent collision, and implementations must
+  not key `all_controls` on the bare suffix.
+  **Same identity under two parents [P]:** files do carry a nested entry
+  whose verbatim key names *another* parent (e.g. parent A's
+  `subControls` list carries `B/AI1` while B completes its own bare `AI1`
+  to the same identity). Both entries are **kept, each under its own
+  parent's `sub_controls` list**, with their own payloads; `all_controls`
+  resolves that identity to the entry of the **first parent in file
+  order** (the order the parents appear in the controls section) —
+  prescriptive, so every implementation ships one winner.
+  A flat key names its parent by prefix, so a flat key and a nested
+  entry with the *same identity* are the SR-4.5 dedup case (nested
+  first), never a two-parents entry pair. Vectors: `structure-parse.json`
+  (`SP-31` verbatim keys under two parents, `SP-33` bare-key completion,
+  `SP-34` same identity under two parents, `SP-35` flat-vs-nested dedup).
 
 ## 5. Units and `cfmt` formats
 
@@ -496,10 +743,17 @@ Consequences the rebuild must keep apart: **unit templates** (the closed
 
 - **SR-5.1 [D + policy, from R]** A *conversion specifier* is `%`, optional flags
   (any of `-`, `+`, space, `0`, `#`), an optional width (digits or `*`), an
-  optional precision (`.` digits or `.*`), an optional length modifier
-  (one of `h`, `l`, `ll`, `w`, `I`, `I32`, `I64`), and a conversion
+  optional precision (`.` with an optional digit run, or `.*` — a `.` with
+  **no** digits is C's precision zero: `%.f` is a float conversion at
+  precision 0 [R: C99 7.21.6.1 by analogy]), an optional length modifier
+  (one of `hh`, `h`, `ll`, `l`, `L`, `j`, `z`, `t` — the C99 set (the
+  `j`/`z`/`t`/`hh`/`L` members added by WP-G.13 T-79 so a C99-modifier
+  format classifies instead of falling through) — plus the Windows
+  extensions `w`, `I`, `I32`, `I64`), and a conversion
   character (one of `c C d i o u s x X e E f g G a A n p S Z`); `%%` is a
-  literal percent. This is the C-style grammar the document points at
+  literal percent, **never a slot and never a unit anchor** — a scan for
+  the first conversion specifier skips `%%` and keeps scanning. This is
+  the C-style grammar the document points at
   [D v17 p. 13]; the flag/width/length-modifier set is the full C-family
   form taken by analogy — a superset of everything observed [R: Config's
   own literals use only `%.Nf`, `%d`, `%s`, `%%` plus `%dms`-style
@@ -507,28 +761,51 @@ Consequences the rebuild must keep apart: **unit templates** (the closed
   never executes. Only the subset Config writes is *observed* [R]; the
   wider match is prescriptive **[policy]** — a superset is safe here
   precisely because classification never executes a format.
-- **SR-5.2 [R]** A *value placeholder* is `<v` followed by any run of
-  characters other than `<` and `>` and a closing `>`; a precision digit is
-  the run `.` digits directly after `v` (as in `<v.2>`). Recognised
-  placeholders inside display text are not part of the unit.
+- **SR-5.2 [R + policy] Template tokens and value placeholders — two
+  notions, not one (WP-G.13 T-44).** A *template token* is `<` followed by
+  any run of characters other than `<` and `>` and a closing `>` — the
+  whole angle-bracket template language. Inside display text a template
+  token is never part of the unit and is **never expanded**: rendering
+  leaves it verbatim. A *value placeholder* — the closed set of template
+  tokens this layer treats as a value slot — is **exactly** `<v>` and
+  `<v.N>` (`.` plus a digit run directly after `v`, as in `<v.2>`);
+  everything else — `<v.t>`, `<v.u>`, `<v.pr>`, `<vn>`, `<vt1>`,
+  `<v1>`…`<v3>`, namespaced tokens — is template syntax the structure
+  layer must not expand and must not read as a value [P: the documented
+  families carry other things — block name, input text, a 2009-base
+  instant (SR-5.4) — so only the two plain-value spellings are slots;
+  the earlier open grammar matched `<vn>`/`<vt1>` as values, which is
+  what this closure fixes]. Only a value placeholder makes a format
+  numeric (SR-5.5), carries precision (SR-5.4) or opens a render slot
+  (SR-5.7).
 - **SR-5.3 [policy, from R]** The **unit text** of a format is: remove all
-  value placeholders; remove every occurrence of the first conversion
+  template tokens; remove every occurrence of the first conversion
   specifier's exact text (trimmed); collapse a leftover `%%` to `%`; trim
   outer whitespace.
-  A bare `°` (U+00B0) unit is *the Miniserver's temperature unit*: replace
-  it with the caller-supplied unit name (default °C) — the caller resolves
-  it from `msInfo.tempUnit`, 0 = °C, 1 = °F [D v17 p. 9]. (Config's own
+  **The bare degree sign, defined once here (the only definition in this
+  file; §5.3's decision and SR-5.7's renderer cite it):** a `°` (U+00B0)
+  is *bare* when it does not sit immediately before a letter — the
+  spellings `°C`, `°F` and `°E` carry their own letter and are not bare,
+  `℃` is its own character and unrelated. A bare `°` **means the
+  Miniserver's temperature unit**: wherever a bare `°` stands in format
+  text it resolves to the caller-supplied temperature unit name
+  (default °C) — the caller resolves it from `msInfo.tempUnit`,
+  0 = °C, 1 = °F [D v17 p. 9]. (Config's own
   temperature literals carry no C/F letter at all [R], so a bare `°` is
   the common case, not an edge.) A string containing neither a conversion
-  nor a placeholder is not a format and is returned unchanged.
+  specifier nor a template token is not a format and is returned
+  unchanged.
 - **SR-5.4 [policy, from D/R]** The **precision** is the first digit run
-  after `.` inside a conversion specifier (a `*` width/precision yields
-  none), or, for a format whose value part is a placeholder, the digits of
-  `<v.N…>`; absent = none.
+  after `.` inside a conversion specifier — an empty digit run (bare `.`,
+  as in `%.f`) is precision **0**, matching C; a `*` width/precision
+  yields none — or, for a format whose value part is a value placeholder,
+  the digits of `<v.N>`; absent = none.
 - **SR-5.5 [policy]** The value **kind**: `integer` for conversion
   characters `d i u x X n o Z`, `float` for `e E f g G a A`, `text` for
-  `c s p C S`, `value` for a bare placeholder with no conversion, `none` for
-  neither. WP-F.9 S-47 assigns the four SR-5.1 conversions this list had
+  `c s p C S`, `value` for a *value placeholder* (SR-5.2's closed set)
+  with no conversion, `none` for
+  neither — an unlisted template token (`<v.pr>`, `<vn>`…) is not a
+  value slot and cannot make a format numeric. WP-F.9 S-47 assigns the four SR-5.1 conversions this list had
   omitted: `o` (octal integer) and `Z` (the `z`/size integer form) join
   `integer`; `C` and `S` (the wide-char/wide-string forms, the direct
   analogues of `c`/`s`) join `text`. None of the four appears in any observed
