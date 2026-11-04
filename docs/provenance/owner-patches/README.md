@@ -208,10 +208,18 @@ Non-vacuous: `git apply --exclude=scripts/guard/_lib.sh` (the chain without
 `18`'s comment) leaves `parity.sh` exiting 1 naming `scripts/guard/_lib.sh`;
 applied whole it reports `11 files match`. The known documented exception is
 `17`: while it is applied, this check fails here on `_policy.py` and
-`guard_paths.sh` — the library-only split `17` introduces, explained in
-`parity.sh`'s own header, closed in R.4 by the revert (or by mirroring `17`'s
-two guard hunks into the integration, inert there without a lane). Both
-repositories' `parity.sh` and `PARITY.sha256` are the same bytes; the proof
+`guard_paths.sh` — the library-only split `17` introduces — and the hook runs
+on every commit, so **every library commit fails for that whole window**; an
+agent may not bypass a failing hook, which makes "accept the split until
+R.4" a human-bypass-per-commit cost, not a free option. At R.3 open, pick one
+close: hold `18`/`18i` until R.4 reverts `17` (the drift the manifest would
+catch then is the documented split itself), or apply `17`'s two guard hunks
+in the integration — they apply verbatim, the trees are equal pre-`17` —
+**and** regenerate `PARITY.sha256` from the post-`17` bytes in **both**
+repositories in the same change; mirroring alone leaves both sides failing
+the manifest, which pins the pre-`17` hashes. The same close ships in
+`parity.sh`'s own header. Both repositories' `parity.sh` and `PARITY.sha256`
+are the same bytes; the proof
 that the two `scripts/guard/` directories are identical after their documented
 lists — an empty `diff -rq`, two passing `parity.sh` runs, and the non-vacuity
 above — is `docs/rework/reports/WP-G.5.md`.

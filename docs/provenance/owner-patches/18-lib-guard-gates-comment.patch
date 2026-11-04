@@ -28,7 +28,10 @@ parity.sh instead of passing quietly.
 
 Non-vacuous: leave the comment out of the chain (apply this patch with
 --exclude=scripts/guard/_lib.sh) and scripts/guard/parity.sh exits 1 naming
-scripts/guard/_lib.sh; with the patch applied it reports 11 files matching.
+scripts/guard/_lib.sh; with the patch applied on a fresh tree it reports 11
+files matching (to re-green the same tree, reverse the excluded apply first:
+it already created PARITY.sha256, so applying this patch whole trips
+"already exists").
 A copy of this file with trailing whitespace stripped - what the
 trailing-whitespace hook leaves of a blank context line - applies clean and
 yields the same tree, hash for hash.
@@ -71,7 +74,7 @@ index 0000000..397b341
 +208bb3712fcdd5e781ee9c382a09d43e81fb6d18379bc9856e17ba91396afca6  scripts/guard/gate_stop.sh
 +c52d5a0372bb473e01da72631e0c8f002fa98306885b7606e9c397e5e0912a45  scripts/guard/guard_bash.sh
 +faf5f466b5217977885d9fcb84c14b6daf18a22e263ac410a4d009cc8173260d  scripts/guard/guard_paths.sh
-+7ea4a6f49c7523a94051bae6d947e216a8ddd450c0ad3a2c193657739a4fbbde  scripts/guard/parity.sh
++b652a783d96dc7908c4e17b0055f762db0dd2836ea0c40fda25e3329c5af9a83  scripts/guard/parity.sh
 +b4d31b06a073f6360f2eb7f649bcb130cedc7cbcfca66720200d84010c2c9446  scripts/guard/protected-paths.txt
 diff --git a/scripts/guard/_lib.sh b/scripts/guard/_lib.sh
 index fec3eaf..870a83a 100644
@@ -93,10 +96,10 @@ index fec3eaf..870a83a 100644
 
 diff --git a/scripts/guard/parity.sh b/scripts/guard/parity.sh
 new file mode 100755
-index 0000000..1f42966
+index 0000000..c6e2290
 --- /dev/null
 +++ b/scripts/guard/parity.sh
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,98 @@
 +#!/usr/bin/env bash
 +# Cross-repository guard parity (WP-G.5; aioloxone finding G-13,
 +# docs/rework/reports/REVIEW-2026-11-03-lib-guards.md).
@@ -124,11 +127,15 @@ index 0000000..1f42966
 +#
 +# One documented window breaks parity by design: aioloxone patch 17 (the R.3
 +# window, library-only, reverted in R.4) rewrites _policy.py and
-+# guard_paths.sh there alone. While it is applied, this check fails in
-+# aioloxone on exactly those two files - the split 17 introduces, not a
-+# regression. Close it by mirroring 17's two guard hunks into the integration
-+# (inert there, where no clean-room lane runs) or by accepting the documented
-+# split until R.4 reverts 17.
++# guard_paths.sh there alone. While it is applied this check fails in
++# aioloxone on exactly those two files, and the hook runs on every commit,
++# so EVERY library commit fails for that whole window -- an agent may not
++# bypass a failing hook, so "accept the documented split" is not cost-free.
++# At R.3 open the owner picks one close: hold 18 and 18i until R.4 reverts
++# 17, or apply 17's two guard hunks in the integration (they apply verbatim,
++# the trees are equal pre-17) AND regenerate PARITY.sha256 from the post-17
++# bytes in BOTH repositories in the same change -- mirroring alone leaves
++# both repositories failing the manifest, which pins the pre-17 hashes.
 +#
 +# Content only: file modes are git's to keep and are not compared.
 +

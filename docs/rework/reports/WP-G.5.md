@@ -65,8 +65,8 @@ sets written against that repository's files and naming the same
 library-checkout paths (`~/github/aioloxone/src/**`, `dist/**`,
 `.wt/main/**`, `~/github/wt/aioloxone/**`); `08i-protected-files.patch` —
 `08` with the CODEOWNERS hunk *appending* to the `F.2-codeowners.patch` file
-instead of creating it, everything else verbatim (its `.pre-commit-config.yaml`
-hunk applies on that repository's config, with the G.2/G.3 entries in place);
+instead of creating it, everything else verbatim beyond index lines and hunk
+offsets (its `.pre-commit-config.yaml` hunk applies on that repository's config, with the G.2/G.3 entries in place);
 exact copies of `05`/`06`/`15`/`16`; `18i-guard-parity.patch` — the same
 `parity.sh`/`PARITY.sha256` bytes and the hook for that config, with **no**
 copy of `18`'s comment hunk (its landing there *is*
@@ -141,7 +141,12 @@ the library) and the parity check fails on exactly that file:
 $ git apply --exclude=scripts/guard/_lib.sh docs/provenance/owner-patches/18-lib-guard-gates-comment.patch
 $ bash scripts/guard/parity.sh
 guard-parity: scripts/guard/_lib.sh differs from PARITY.sha256   # exit 1
-# full chain instead:
+# re-green in the SAME tree needs the partial apply reversed first: applied
+# whole on top of it, 18 fails `PARITY.sha256: already exists` — the partial
+# apply already created that file. The green figure quoted in §8 is the
+# fresh-tree run (full chain, nothing excluded):
+$ git apply -R --exclude=scripts/guard/_lib.sh docs/provenance/owner-patches/18-lib-guard-gates-comment.patch
+$ git apply docs/provenance/owner-patches/18-lib-guard-gates-comment.patch
 $ bash scripts/guard/parity.sh
 guard-parity: 11 files match PARITY.sha256                        # exit 0
 ```
