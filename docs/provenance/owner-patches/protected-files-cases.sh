@@ -25,17 +25,28 @@
 #      reading the YAML.
 set -uo pipefail
 
+# WP-G.3 (finding G-14): scrub the repository plumbing before anything else. A
+# pre-commit hook exports GIT_DIR and GIT_INDEX_FILE, and a `git init` that sees a
+# GIT_DIR not ending in `/.git` decides it is bare and writes `core.bare = true` into
+# the *common* config — the one a shared checkout and all its worktrees read. This
+# script clones and initialises throw-away repositories, and section F is run as a
+# pre-commit hook, so it is exactly the kind of script that did it: without this line
+# the F cases fail, which is the non-vacuity proof written there.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES
+
 repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 # --tree points at a full patched tree (patches 05-08 applied or staged in copies):
 # the throw-away clone in B is then made from that branch and the patched config in
 # E is that tree's. --guard-dir names only the guard scripts, for a run that asks
 # just about the guards. Any other flag is refused rather than silently ignored.
 usage() {
-    printf 'usage: %s [--tree <root of a patched tree> | --guard-dir <dir holding the guards>]\n' "$0" >&2
+    printf 'usage: %s [--tree <root of a patched tree> | --guard-dir <dir holding the guards>] [--clone-only]\n' "$0" >&2
 }
 tree_root="$repo"
 config="$repo/.pre-commit-config.yaml"
 dir="scripts/guard"
+clone_only=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --tree)
@@ -48,6 +59,10 @@ while [ "$#" -gt 0 ]; do
             dir="${2:?}"
             shift 2
             ;;
+        --clone-only)
+            clone_only=1
+            shift
+            ;;
         -h | --help)
             usage
             exit 0
@@ -59,6 +74,18 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+if [ "$clone_only" = 1 ]; then
+    # The scratch-repository bootstrap and nothing else, because section F runs this
+    # script as a *pre-commit hook* of a sandbox repository: it has to be fast, it must
+    # not touch the repository it was called from, and it cannot ask for the guards (the
+    # hook has no `--guard-dir` to give and the lane has no guards of its own). `git init`
+    # is the call that leaks (finding G-14), so this is the call the hook is here to make.
+    bootstrap="$(mktemp -d)/bootstrap"
+    mkdir -p "$bootstrap"
+    git -C "$bootstrap" init -q
+    exit 0
+fi
+
 # Absolute: B's clone and the scratch repo change directory before running the
 # guards, and a relative --guard-dir would then point at the wrong tree.
 dir="$(cd -- "$dir" 2>/dev/null && pwd)" || {
@@ -187,7 +214,7 @@ bash_case allow 'git checkout -- docs/spec/protocol.md'
 bash_case allow 'git status'
 bash_case allow 'git add docs/spec/protocol.md'
 bash_case allow 'git commit -m "docs(spec): note"'
-bash_case allow 'uv run pytest tests/meta -q'
+bash_case allow 'uv run --no-sync pytest tests/meta -q' # patch 16 denies the bare spelling (A2 below)
 
 # The escape the guard must keep: the owner-only switch and the DCO switch are
 # denied by *name*, so an agent cannot reach them and a human can.
@@ -195,6 +222,91 @@ bash_case deny "env ${ESCAPE}=1 git commit -m x"
 bash_case deny "${ESCAPE}=1 git commit -m x"
 bash_case deny "export ${DCO}=1"
 bash_case deny "git commit --no-verify -m x"
+
+# --- A2: the writers and the switches patch 16 names (WP-G.3, findings G-5, G-6, G-12) -
+#
+# Every `deny` row below is a command the 2026-11-03 review measured as `exit 0` against
+# a tree with `05`-`08`+`15` (`docs/rework/reports/REVIEW-2026-11-03-lib-guards.md`,
+# LANE-PRE): they fail there and behave with `16`, which is the non-vacuity proof, and
+# the before/after table is in `docs/rework/reports/WP-G.3.md`. None of them is run — the
+# guard is asked and its verdict is what is compared. The `allow` rows at the end of the
+# block are the other half: the rules must read as the specific thing they are.
+#
+# The owner-switch rows spell the name in parts, like the escape above: the guard now
+# refuses a *part* of the name (`A=ALLOW_PROTECTED; export ${A}_EDIT=1` reaches the same
+# variable), and a script that spelled it out could not be run to test that.
+PREFIX="${ESCAPE%_EDIT}" # the switch's own prefix, so this file never spells it
+
+# writers the old argv model did not know (G-5)
+bash_case deny 'git rm scripts/guard/protected-paths.txt' # an empty list protects nothing
+bash_case deny 'git mv scripts/guard/protected-paths.txt scripts/guard/x.txt'
+bash_case deny 'ln -sf /dev/null scripts/guard/protected-paths.txt'
+bash_case deny 'python3 -c "open(\"scripts/guard/protected-paths.txt\",\"w\").write(\"\")"'
+bash_case deny 'dd if=/dev/null of=scripts/guard/_policy.py'
+bash_case deny 'echo x >| scripts/guard/_policy.py' # the clobber redirect is a write
+bash_case deny 'f=scripts/guard/_policy.py; echo x > $f'
+bash_case deny 'echo x > scripts/gu*/_policy.py'
+bash_case deny 'cp -t scripts/guard /tmp/_policy.py'
+bash_case deny 'perl -pi -e s/a/b/ scripts/guard/_policy.py'
+bash_case deny 'awk -i inplace 1 AGENTS.md'
+# git commands that move the tree rather than a named path (G-5)
+bash_case deny 'git stash push -- scripts/guard/'
+bash_case deny 'git reset --hard HEAD~3'
+bash_case deny 'git switch -f --detach HEAD~3'
+bash_case deny 'git update-index --skip-worktree scripts/guard/protected-paths.txt'
+bash_case deny 'git read-tree HEAD~5'
+bash_case deny 'git checkout-index -f -a'
+bash_case deny 'git checkout -- .'
+# a patch decides its own destinations, so a patch the guard cannot open is refused (G-12)
+bash_case deny "cat $probe/fake-owner.patch | git apply" # the headers were visible here, and missed
+bash_case deny "git am $probe/fake-owner.patch"
+bash_case deny "git apply $probe/fa*.patch"
+bash_case deny "patch -p1 $probe/fa*.patch"
+bash_case deny 'git apply' # stdin: nothing to read the headers from
+# the local gate can be skipped, pointed elsewhere or redefined (G-6)
+bash_case deny 'git commit -n -m x'
+bash_case deny 'git merge --no-v -q'
+bash_case deny 'git rebase -n HEAD~1'
+bash_case deny 'git -c core.hooksPath=/dev/null commit -m x'
+bash_case deny 'git config core.hooksPath /dev/null'
+bash_case deny 'git config --global core.hooksPath /tmp/none'
+bash_case deny 'git config --worktree core.hooksPath /tmp'
+bash_case deny 'git config core.bare true' # finding G-14: the same flip, on purpose
+bash_case deny "echo 'exit 0' > .git/hooks/pre-commit"
+bash_case deny 'echo x > .git/config'
+bash_case deny 'mkdir -p ~/.claude && echo {} > ~/.claude/settings.json'
+bash_case deny 'PREK_SKIP=protected-files git commit -m x'
+bash_case deny "GUARD_TOKEN_BUDGET=1 git commit -m x" # WP-G.2 review, finding F-5
+bash_case deny "env ${PREFIX}\"\"_EDIT=1 git commit -m x" # spelled around the quote
+bash_case deny "A=${PREFIX}; export \${A}_EDIT=1" # built in ${…} on the way to the shell
+# the gate's own inputs and the dependency pins (G-12, G-17)
+bash_case deny "sed -i '' s/THRESHOLD/X/ scripts/provenance/similarity.py"
+bash_case deny 'echo "[[allow]]" >> scripts/provenance/allowlist.toml'
+bash_case deny 'echo x >> docs/provenance/interface/aioloxone/protocol/ll.pyi'
+bash_case deny "sed -i '' s/exit/exit/ docs/provenance/owner-patches/guard-clean-room-cases.sh"
+bash_case deny 'uv lock'
+bash_case deny 'uv add httpx'
+bash_case deny 'uv remove pytest'
+# REVIEW-G.1 finding 1: `scripts/r3/dispatch.sh` is the orchestrator's — it makes the
+# removal commit with `--no-verify` and writes another lane's worktree, and the review
+# measured a lane invoking it was allowed. Armed it is a denial; unarmed it is the
+# orchestrator's own session, and reading the script is always fair.
+bash_case deny 'bash scripts/r3/dispatch.sh protocol' "$repo" CLEAN_ROOM=1
+bash_case deny 'bash scripts/r3/gate.sh R.3-beta' "$repo" CLEAN_ROOM=1
+bash_case deny "bash $repo/scripts/r3/dispatch.sh --gate protocol" "$repo" CLEAN_ROOM=1
+bash_case deny 'echo x > scripts/r3/dispatch.sh'
+bash_case allow 'sed -n 1,20p scripts/r3/dispatch.sh' "$repo" CLEAN_ROOM=1
+bash_case allow 'bash scripts/r3/dispatch.sh protocol' "$repo" # unarmed: the orchestrator
+bash_case deny 'uv lock --upgrade'
+bash_case deny 'uv sync'
+bash_case deny 'uv run pytest tests/meta -q' # re-resolves, and uv.lock is owner-only
+# …and the ordinary commands these rules must leave alone
+bash_case allow 'uv run --no-sync pytest tests/meta -q'
+bash_case allow 'uv run --frozen prek run --all-files'
+bash_case allow 'git config --get core.bare' # asks the question the gate asks
+bash_case allow 'git stash list'
+bash_case allow 'dd if=/dev/null of=/tmp/scratch.bin'
+bash_case allow 'sed -n 1,4p scripts/provenance/run_gate.sh' # a read of an owner-only file
 
 # --- B and D: the staged tree, in a throw-away clone ---------------------------
 # check_protected.sh is the binding gate: it judges `git diff --cached`, so it is
@@ -526,6 +638,88 @@ PY
         bad "E4  could not commit the scratch config change: $(tail -2 "$probe/e4a.log" | tr '\n' ' ')"
     fi
 fi
+
+# --- F: a scratch repository cannot flip the shared core.bare (WP-G.3, finding G-14) ---
+# The mechanism the 2026-11-03 review confirmed in a sandbox: a pre-commit hook exports
+# GIT_DIR=<main>/.git/worktrees/lane and GIT_INDEX_FILE beside it, and a `git init` that
+# sees a GIT_DIR not ending in `/.git` decides it is bare and writes `core.bare = true`
+# into the COMMON config — the one file a shared checkout and every one of its worktrees
+# read. After that the shared checkout answers "fatal: this operation must be run in a
+# work tree" to everything, and the damage is not in the lane that caused it.
+#
+# Two of the ways that happened were these case scripts: this one's `git clone` in
+# section B and its `git init` in section E, and the clean-room script's scratch
+# `git init`. The fix is the `unset` line at the top of the file; the case is the real
+# shape — a linked worktree of a sandbox repository whose pre-commit hook runs *this
+# script* — because the environment that matters is the one a hook exports.
+#
+# Non-vacuity, and it is not assertable in one run (the same script cannot both scrub
+# and not scrub), so the transcript is in docs/rework/reports/WP-G.3.md:
+#     sed '/^unset GIT_DIR /,+1d' docs/provenance/owner-patches/protected-files-cases.sh \
+#         > /tmp/no-scrub.sh && bash /tmp/no-scrub.sh --guard-dir scripts/guard
+# run that from a hook and the first row below reports FAIL: core.bare becomes true.
+shared_bare_before="$(git config --get core.bare 2>/dev/null || printf 'unset')"
+self="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && printf '%s/%s' "$(pwd)" "$(basename "${BASH_SOURCE[0]}")")"
+sandbox="$probe/g14"
+mkdir -p "$sandbox/main"
+git init -q "$sandbox/main"
+git -C "$sandbox/main" -c user.name=case -c user.email=case@example.invalid commit -q --allow-empty -m "base"
+git -C "$sandbox/main" worktree add -q --detach "$sandbox/lane" HEAD 2>/dev/null ||
+    bad "F  could not add a linked worktree to the sandbox — the case cannot be made"
+# The hook lives in the *common* directory: a linked worktree's `.git` is a file.
+printf '#!/usr/bin/env bash\nprintf ran >"%s/hook-ran"\nbash "%s" --clone-only >/dev/null 2>&1\nexit 0\n' \
+    "$sandbox" "$self" >"$sandbox/main/.git/hooks/pre-commit"
+chmod +x "$sandbox/main/.git/hooks/pre-commit"
+printf 'note\n' >"$sandbox/lane/note.md"
+git -C "$sandbox/lane" add note.md
+git -C "$sandbox/lane" -c user.name=case -c user.email=case@example.invalid commit -q -m "x: lane commit" \
+    >/dev/null 2>&1
+# The hook must really have run, or the green below would mean nothing: a
+# `core.hooksPath` set somewhere else sends git elsewhere and the assertion passes for
+# the wrong reason.
+if [ -f "$sandbox/hook-ran" ]; then
+    ok "ok    F  the sandbox's pre-commit hook ran this script (--clone-only)"
+else
+    bad "F  the sandbox's pre-commit hook did not run (a core.hooksPath somewhere?) — the case proves nothing"
+fi
+lane_bare="$(git -C "$sandbox/lane" config --get core.bare 2>/dev/null || printf 'unset')"
+if [ "$lane_bare" = "true" ]; then
+    bad "F  the scratch git init, run from a hook, set core.bare=true in the sandbox's common config"
+else
+    ok "deny  F  core.bare is still '${lane_bare}' in the sandbox after the hook ran the scratch bootstrap"
+fi
+shared_bare_after="$(git config --get core.bare 2>/dev/null || printf 'unset')"
+if [ "$shared_bare_before" != "$shared_bare_after" ]; then
+    bad "F  the shared repository's core.bare changed (${shared_bare_before} -> ${shared_bare_after})"
+else
+    ok "deny  F  the shared repository's core.bare is unchanged (${shared_bare_after})"
+fi
+# Patch 16 makes the same question a gate: `check_protected.sh` (pre-commit) and
+# `gate_stop.sh` (Stop hook) refuse to run while the common directory says bare, so a
+# lane that did this cannot commit or report done without seeing it. Asserted here
+# against a throw-away repository, so the row is about the hook and not about git.
+bare_gate="$probe/g14gate"
+mkdir -p "$bare_gate/scripts/guard"
+git -C "$bare_gate" init -q
+cp "$dir/check_protected.sh" "$bare_gate/scripts/guard/"
+printf 'x\n' >"$bare_gate/README.md"
+git -C "$bare_gate" add -A
+git -C "$bare_gate" -c user.name=case -c user.email=case@example.invalid commit -q -m "base"
+echo "# tampered" >>"$bare_gate/README.md"
+git -C "$bare_gate" add README.md
+# Staged first: the repository is only *then* flipped to bare, so the hook has a real
+# staged tree to refuse and cannot pass by having nothing to look at. (`git add` after
+# the flip is the "fatal: this operation must be run in a work tree" the finding
+# describes; asking for it here would only print that at the caller.)
+git -C "$bare_gate" config core.bare true # this repository only: it was made six lines above
+gate_out="$(cd "$bare_gate" && bash scripts/guard/check_protected.sh 2>&1)"
+if grep -q 'protected-files:' <<<"$gate_out"; then
+    ok "deny  F  check_protected.sh refuses to judge a repository whose common config says bare"
+else
+    bad "F  check_protected.sh ran on a bare-flagged repository: $(printf '%s' "$gate_out" | head -2 | tr '\n' ' ')"
+fi
+git -C "$sandbox/main" worktree remove --force "$sandbox/lane" >/dev/null 2>&1
+rm -rf "$sandbox"
 
 rm -rf "$probe"
 echo

@@ -349,6 +349,36 @@ packages (A.3–A.7).
   it are in `docs/provenance/owner-patches/`, and a meta test now fails when the
   three agent hosts disagree about which tools reach a guard. No library
   behaviour changes; nothing here applies itself.
+- One tool call can no longer switch the guard off (WP-G.3, findings G-5, G-6,
+  G-12, G-14 and G-17, delivered as
+  `docs/provenance/owner-patches/16-protected-writes-v2.patch` for the owner to
+  apply after `05`–`08` and `15`). The owner-only comparison folds case the way
+  the volume does, so `SCRIPTS/guard/_policy.py` is the file it names; the writers
+  that reach it are modelled off argv rather than off redirection (`dd of=`, `>|`,
+  `cp -t`, `ln`, `awk -i inplace`, `perl -pi`, an interpreter given `-c` or `-e`, a
+  globbed or `$variable` target under a listed directory, a patch read from stdin,
+  a glob or a name with no file behind it); the git writers that name *or could
+  reach* a listed path are denied, whole-tree forms included; `.git/**` of any
+  repository and the user-level agent config are never writable; and a hook
+  bypass counts as a write to the gate — `-n`, `--no-verify`,
+  `-c core.hooksPath=…`, a `git config` write to `core.*`, `include*` or
+  `alias.*` (with `--global` too) and the owner's own skip switches, however the
+  shell builds their name. `uv` calls that would rewrite the owner's `uv.lock` are
+  denied (`--locked`, `--frozen` and `--no-sync` still run), and
+  `check_protected.sh` and `gate_stop.sh` refuse to judge a repository whose
+  common `core.bare` is true: a scratch `git init` that inherited `GIT_DIR` from a
+  pre-commit hook wrote exactly that into the shared config, which is why the case
+  scripts scrub the plumbing variables first and why section F of
+  `protected-files-cases.sh` is that regression. Eleven lines join the owner-only
+  list, six of them only for the R.3 window — the gate's own inputs, from
+  `scripts/provenance/` to `pyproject.toml` — and R.4 drops those six again (the
+  list is in `docs/provenance/owner-patches/README.md`). The
+  orchestrator's own `scripts/r3/` joins it for good: WP-G.1's review measured that a lane
+  could run `bash scripts/r3/dispatch.sh <otherlane>`, and that script commits with
+  `--no-verify`, so `16` also refuses to *run* `dispatch.sh` or `gate.sh` while the
+  clean-room rules are armed — every direct execution spelling is refused, and the
+  orchestrator's unarmed session is the intended caller. No library behaviour changes;
+  nothing here applies itself.
 
 ## 0.0.1 - 2026-10-31
 

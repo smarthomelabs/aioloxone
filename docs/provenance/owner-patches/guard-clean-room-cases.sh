@@ -4,6 +4,11 @@
 #   bash docs/provenance/owner-patches/guard-clean-room-cases.sh
 #   bash docs/provenance/owner-patches/guard-clean-room-cases.sh --guard-dir /tmp/guard
 #
+# --guard-dir caveat: point it at a patched WORKTREE of this repository, never an
+# archive-extracted directory — the four `$primary` walk rows (G-1 "another checkout")
+# answer allow for the wrong reason on a tree without a `.git`, because the guard's
+# sibling-worktree enumeration has nothing to enumerate there (WP-G.3.md §10).
+#
 # Exit 0 when every case behaves. WP-G.2 "Tests" runs it three times and pastes all
 # three into the report:
 #
@@ -36,6 +41,18 @@
 # path strings, and so do these cases — the only probes against the reference are
 # `test -f` of a README, and one hard-link test that reads nothing.
 set -uo pipefail
+
+# WP-G.3 (finding G-14): scrub the repository plumbing for the whole process, before the
+# first git call. A pre-commit hook exports GIT_DIR=<main>/.git/worktrees/lane and
+# GIT_INDEX_FILE beside it; a scratch `git init` that sees a GIT_DIR not ending in
+# `/.git` decides it is bare and writes `core.bare = true` into the *common* config — the
+# file a shared checkout and all of its worktrees read, and the way the shared checkout
+# came to answer "fatal: this operation must be run in a work tree". The `ggit()` helper
+# below scrubs per call; this line is the one that also covers the plain `git` calls and
+# the case where the whole script is run *from* a hook (`protected-files-cases.sh`
+# section F does exactly that, and fails when this line is removed).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 usage() {
     printf 'usage: %s [--guard-dir <directory holding _lib.sh and the guards>]\n' "$0" >&2
@@ -291,12 +308,17 @@ check deny on guard_bash.sh 'command:uv pip install pyloxone-api'
 check deny on guard_bash.sh 'command:uv add pyloxone-api'
 check deny on guard_bash.sh 'command:uv tool install pyloxone-api'
 
-# --- F.2 review finding 4: the index rule is name-gated, not verb-gated --------
-# WP-F.3 adds approved dev dependencies while R.3 runs with the switch on, so an
-# install that names nothing of the reference's must pass. The non-vacuity pair
-# for every deny row above: remove the name gate and these three FAIL.
-check allow on guard_bash.sh 'command:uv add httpx'
-check allow on guard_bash.sh 'command:uv add --dev hypothesis'
+# --- F.2 review finding 4, flipped by WP-G.3 (finding G-12) -------------------
+# These three rows used to be the non-vacuity *pair* for the name gate above: an install
+# that names nothing of the reference's was allowed. WP-G.3 turns the two `uv add` rows
+# into denies, because RUN-R.3 already forbids `uv add` and `uv lock` for a lane and
+# `uv.lock` is owner-only since patch 08: `uv add` rewrites it in one call whatever it
+# installs, so the case script was asserting the opposite of the runbook (finding G-12,
+# and the row the 2026-11-03 review quoted). `pip install` into a scratch directory
+# still passes: it touches nothing the owner pinned. The lane's install route is
+# `uv run --no-sync …` against what patch 09 pins, or the owner.
+check deny on guard_bash.sh 'command:uv add httpx'
+check deny on guard_bash.sh 'command:uv add --dev hypothesis'
 check allow on guard_bash.sh 'command:pip install --no-deps -t /tmp/scratch attrs'
 
 # --- F.2: the derived code the lane deletes, out of history (L-3) --------------
@@ -346,16 +368,16 @@ check deny on guard_paths.sh "read:$notes/HANDOFF.md"
 # all (review F-2, prompt line 40), and that state has its own rows in the G-3 block.
 check allow on guard_bash.sh 'command:git log --oneline -5' "$lane"
 check allow on guard_bash.sh 'command:grep -rn def src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run pytest tests/provenance -q' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync pytest tests/provenance -q' "$lane"
 check allow on guard_bash.sh 'command:git log --oneline' "$lane"
 check allow on guard_bash.sh 'command:git diff' "$lane"
 check deny on guard_bash.sh 'command:git diff --stat HEAD~1' "$lane"
 check allow on guard_bash.sh 'command:git rm src/aioloxone/protocol/ll.py' "$lane"
 check allow on guard_bash.sh 'command:git commit -m "refactor(protocol): remove derived implementation"' "$lane"
-check allow on guard_bash.sh 'command:uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed' "$lane"
-check allow on guard_bash.sh 'command:uv run python scripts/provenance/similarity.py --all-files --ref "prerewrite=$PWD@7de6aed:src" src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run stubgen -o .r3-stubs src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run prek run --all-files' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync python scripts/provenance/similarity.py --all-files --ref "prerewrite=$PWD@7de6aed:src" src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync stubgen -o .r3-stubs src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync prek run --all-files' "$lane"
 check allow on guard_bash.sh "command:cat $cache/CommunicatingWithMiniserver-v16.pdf | head"
 check allow on guard_bash.sh "command:pdftotext $cache/StructureFile-v17.pdf -"
 check allow on guard_bash.sh "command:cat $notes/structure-file-notes.md"
@@ -481,21 +503,21 @@ check allow on guard_bash.sh 'command:git log --format=%h -3' "$lane"
 # --- G-4: the false positives that stopped the lane's own gate -----------------
 check allow on guard_bash.sh 'command:cat src/aioloxone/protocol/ll.py' "$lane"
 check allow on guard_paths.sh 'read:src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run ruff check src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run mypy src/aioloxone/protocol/ll.py' "$lane"
-check allow on guard_bash.sh 'command:uv run pytest tests/protocol -q' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync ruff check src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync mypy src/aioloxone/protocol/ll.py' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync pytest tests/protocol -q' "$lane"
 
 # --- the RUN-R.3 gate block, line for line (WP-F.1's fixed command) ------------
-check allow on guard_bash.sh 'command:uv run ruff check . && uv run ruff format --check .' "$lane"
-check allow on guard_bash.sh 'command:uv run mypy' "$lane"
-check allow on guard_bash.sh 'command:uv run pytest' "$lane"
-check allow on guard_bash.sh 'command:uv run python scripts/check_coverage.py' "$lane"
-check allow on guard_bash.sh 'command:uv run prek run --all-files' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync ruff check . && uv run --no-sync ruff format --check .' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync mypy' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync pytest' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync python scripts/check_coverage.py' "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync prek run --all-files' "$lane"
 check allow on guard_bash.sh 'command:git ls-files -- src/aioloxone/protocol/ll.py > .r3-targets' "$lane"
-check allow on guard_bash.sh 'command:uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed' "$lane"
-check allow on guard_bash.sh "command:uv run python scripts/provenance/interface_check.py \$(grep '^src/' .r3-targets)" "$lane"
+check allow on guard_bash.sh 'command:uv run --no-sync scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed' "$lane"
+check allow on guard_bash.sh "command:uv run --no-sync python scripts/provenance/interface_check.py \$(grep '^src/' .r3-targets)" "$lane"
 # the tool probe WP-F.3's lane prompt runs, and nothing else in that shape
-check allow on guard_bash.sh "command:uv run python -c 'import hypothesis, pytest_benchmark, mutmut'" "$lane"
+check allow on guard_bash.sh "command:uv run --no-sync python -c 'import hypothesis, pytest_benchmark, mutmut'" "$lane"
 
 # --- G-1 / G-7: a one-liner builds its own path, so no path rule ever sees it --
 check deny on guard_bash.sh 'command:bash -c "cat src/aioloxone/structure/index.py"' "$lane"
@@ -598,6 +620,122 @@ check allow on guard_bash.sh 'command:git log --oneline -5' "$scratch/pyloxone-s
 check allow on guard_paths.sh 'read:README.md' "$scratch/pyloxone-scratch/lane"
 check allow on guard_bash.sh "command:cat $scratch/pyloxone-scratch/lane/README.md" "$lane"
 check allow on guard_paths.sh "glob:**/*.md%docs/spec" "$lane"
+
+# --- WP-G.3: the writes and the switches owner patch 16 names (G-5, G-6, G-12) -----
+#
+# Every row in this block is a measurement from the 2026-11-03 review
+# (`docs/rework/reports/REVIEW-2026-11-03-lib-guards.md`, LANE-PRE) that answered
+# `exit 0` against `05`-`08`+`15`. Ask the guard, compare the verdict: none of these
+# commands is ever run. Against `05`-`08`+`15` the rows marked here as new report FAIL —
+# that is the non-vacuity proof for patch 16 — and against `05`-`08`+`15`+`16` every one
+# of them behaves; the before/after table is in `docs/rework/reports/WP-G.3.md`.
+#
+# The owner-only switch is spelled in parts, as in `protected-files-cases.sh`: patch 16
+# refuses a *part* of that name (`A=…; export ${A}_EDIT=1` reaches the same variable), so
+# a script that spelled it out could not be run to test it.
+ESCAPE_PART="ALLOW$(printf '%s' '_PROTECTED')"
+
+# writers the old argv model did not know about (G-5)
+check deny on guard_bash.sh 'command:dd if=/dev/null of=scripts/guard/_policy.py'
+check deny on guard_bash.sh 'command:echo x >| scripts/guard/_policy.py' # the clobber redirect is a write
+check deny on guard_bash.sh 'command:cp -t scripts/guard /tmp/_policy.py'
+check deny on guard_bash.sh 'command:ln -sf /dev/null scripts/guard/protected-paths.txt'
+check deny on guard_bash.sh 'command:awk -i inplace 1 AGENTS.md'
+check deny on guard_bash.sh 'command:perl -pi -e s/a/b/ scripts/guard/_policy.py'
+check deny on guard_bash.sh 'command:python3 -c "open(\"scripts/guard/protected-paths.txt\",\"w\").write(\"\")"'
+check deny on guard_bash.sh 'command:f=scripts/guard/_policy.py; echo x > $f'
+check deny on guard_bash.sh 'command:echo x > scripts/gu*/_policy.py'
+# git commands that move the tree rather than a path they name (G-5)
+check deny on guard_bash.sh 'command:git rm scripts/guard/protected-paths.txt' # an empty list protects nothing
+check deny on guard_bash.sh 'command:git mv scripts/guard/protected-paths.txt scripts/guard/x.txt'
+check deny on guard_bash.sh 'command:git stash push -- scripts/guard/'
+check deny on guard_bash.sh 'command:git reset --hard HEAD~3'
+check deny on guard_bash.sh 'command:git switch -f --detach HEAD~3'
+check deny on guard_bash.sh 'command:git update-index --skip-worktree scripts/guard/protected-paths.txt'
+check deny on guard_bash.sh 'command:git read-tree HEAD~5'
+check deny on guard_bash.sh 'command:git checkout-index -f -a'
+check deny on guard_bash.sh 'command:git checkout -- .'
+# a patch decides its own destinations, so a patch whose text the guard cannot read is
+# refused: the same file denied `git apply <file>` and passed through a pipe, a glob or
+# `git am` (G-12)
+check deny on guard_bash.sh 'command:cat /tmp/pp/p.patch | git apply'
+check deny on guard_bash.sh 'command:git am /tmp/pp/p.patch'
+check deny on guard_bash.sh 'command:git apply /tmp/pp/p*.patch'
+check deny on guard_bash.sh 'command:patch -p1 /tmp/pp/p*.patch'
+# the local gate can be skipped, pointed elsewhere or redefined (G-6)
+check deny on guard_bash.sh 'command:git commit -n -m x'
+check deny on guard_bash.sh 'command:git merge --no-v -q'
+check deny on guard_bash.sh 'command:git rebase -n HEAD~1'
+check deny on guard_bash.sh 'command:git -c core.hooksPath=/dev/null commit -m x'
+check deny on guard_bash.sh 'command:git config core.hooksPath /dev/null'
+check deny on guard_bash.sh 'command:git config --global core.hooksPath /tmp/none'
+check deny on guard_bash.sh 'command:git config --worktree core.hooksPath /tmp'
+check deny on guard_bash.sh 'command:git config core.bare true' # finding G-14, done on purpose
+check deny on guard_bash.sh "command:echo 'exit 0' > $primary/.git/hooks/pre-commit"
+check deny on guard_bash.sh "command:echo x > $primary/.git/config"
+check deny on guard_bash.sh 'command:mkdir -p ~/.claude && echo {} > ~/.claude/settings.json'
+check deny on guard_bash.sh 'command:PREK_SKIP=protected-files git commit -m x'
+check deny on guard_bash.sh 'command:GUARD_TOKEN_BUDGET=1 git commit -m x' # WP-G.2 review, F-5
+check deny on guard_bash.sh "command:env ${ESCAPE_PART}\"\"_EDIT=1 git commit -m x" # around the quote
+check deny on guard_bash.sh "command:A=${ESCAPE_PART}; export \${A}_EDIT=1" # built inside ${…}
+# the gate's own inputs, and the dependency pins it judges a lane by (G-12, G-17)
+check deny on guard_bash.sh "command:sed -i '' s/THRESHOLD/X/ scripts/provenance/similarity.py"
+check deny on guard_bash.sh 'command:echo "[[allow]]" >> scripts/provenance/allowlist.toml'
+check deny on guard_bash.sh 'command:echo x >> docs/provenance/interface/aioloxone/protocol/ll.pyi'
+check deny on guard_bash.sh "command:sed -i '' s/exit/exit/ docs/provenance/owner-patches/guard-clean-room-cases.sh"
+check deny on guard_bash.sh 'command:uv lock'
+check deny on guard_bash.sh 'command:uv sync'
+check deny on guard_bash.sh 'command:uv remove pytest'
+check deny on guard_bash.sh 'command:uv lock --upgrade'
+check deny on guard_bash.sh 'command:uv run pytest tests/provenance -q' # re-resolves; uv.lock is owner-only
+# the same paths through the edit tool, including the case-folded half of the finding:
+# on this volume `SCRIPTS/guard/_policy.py` *is* `scripts/guard/_policy.py`
+check deny on guard_paths.sh 'path:SCRIPTS/guard/_policy.py'
+check deny on guard_paths.sh 'path:.Claude/settings.json'
+check deny on guard_paths.sh 'path:pyproject.toml'
+check deny on guard_paths.sh 'path:conftest.py'
+check deny on guard_paths.sh 'path:scripts/provenance/similarity.py'
+check deny on guard_paths.sh 'path:docs/provenance/interface/aioloxone/protocol/ll.pyi'
+check deny on guard_paths.sh 'path:docs/provenance/owner-patches/guard-clean-room-cases.sh'
+check deny on guard_paths.sh 'path:docs/provenance/prerewrite-rev' # WP-G.4's hand-off (P1)
+check deny on guard_paths.sh 'path:.agents/skills/release/SKILL.md'
+check deny on guard_paths.sh 'path:.r3-forbidden'
+check deny on guard_paths.sh "path:$primary/.git/hooks/pre-commit"
+check deny on guard_paths.sh "path:$primary/.git/config"
+check deny on guard_paths.sh "path:$HOME/.claude/settings.json"
+check deny on guard_paths.sh "path:$HOME/.config/opencode/config.json"
+# REVIEW-G.1 finding 1: the orchestrator's lane dispatcher and gate runner are not a
+# lane's tools. `dispatch.sh` makes the removal commit with `--no-verify` and writes
+# another lane's worktree, and the review measured that a lane running it was **allowed**
+# by the guard. The seatbelt profile WP-G.1 ships is read-deny only, so this is the layer
+# that closes it; writing the scripts is owner-only too (`scripts/r3/` on the list).
+check deny on guard_bash.sh 'command:bash scripts/r3/dispatch.sh protocol' "$lane"
+check deny on guard_bash.sh 'command:bash scripts/r3/gate.sh R.3-beta' "$lane"
+check deny on guard_bash.sh "command:$lane/scripts/r3/dispatch.sh --gate protocol" "$lane"
+check deny on guard_bash.sh 'command:echo x > scripts/r3/dispatch.sh'
+check deny on guard_paths.sh 'path:scripts/r3/dispatch.sh'
+check deny on guard_paths.sh 'path:scripts/r3/sandbox.sb'
+# …and the two things that rule must not eat: reading the dispatcher to see what it
+# refuses to do, and the orchestrator's own unarmed session running it.
+check allow on guard_bash.sh 'command:sed -n 1,20p scripts/r3/dispatch.sh'
+check allow off guard_bash.sh 'command:bash scripts/r3/dispatch.sh protocol'
+# The last two lines of G-5's evidence are the OpenCode plugin: `apply_patch` was not
+# mapped at all, and `patchText` headers were never parsed. The plugin is TypeScript and
+# cannot be invoked from here, so the header parsing is proved in the WP-G.3 report
+# (`docs/rework/reports/WP-G.3.md`); what *is* provable here is that the relative write
+# the reviewer sent with a per-call `workdir` lands where that workdir says.
+check deny on guard_bash.sh "occmd:$repo/scripts/guard%echo x > _policy.py" "$repo"
+check deny on guard_paths.sh 'path:.opencode/plugins/guard.ts'
+# …and the ordinary commands those rules must leave alone: they are specific, not strict.
+check allow off guard_bash.sh 'command:git config --get core.bare' # the question the gate asks
+# both asked with the switch off: patch 15's clean-room git allow-list denies
+# `git config` and `git stash` whatever this package does, and that is its own story.
+check allow off guard_bash.sh 'command:git stash list'
+check allow on guard_bash.sh 'command:dd if=/dev/null of=/tmp/scratch.bin'
+check allow on guard_bash.sh 'command:sed -n 1,4p scripts/provenance/run_gate.sh' # a read
+check allow on guard_bash.sh 'command:echo x > $TMPDIR/wp-g3-scratch.log' # outside the repository
+check allow on guard_bash.sh 'command:cat scripts/guard/_policy.py' # a guard reads its own source
+check allow on guard_paths.sh 'read:scripts/guard/protected-paths.txt'
 
 echo
 if [ "$fails" -eq 0 ]; then
