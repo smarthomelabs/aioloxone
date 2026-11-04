@@ -5,7 +5,7 @@ Family: Message Center blocks, push notifications, sun times,
 types: nothing registers in the area registry. Shared rules:
 [README](README.md). Anchors: v17 §globalStates 309-345, §Message Center
 section 470-478; observed endpoint shapes: the RE endpoint walkthrough
-[live/README.md §11 (`/jdev/cfg/api`) and §13 (`/jdev/sys/info`)] and the
+[live run 2026-10-18 §11 (`/jdev/cfg/api`) and §13 (`/jdev/sys/info`)] and the
 field readings recorded under `LIVE-CHECKS.md` LC-A.12-6 / LC-A.12-7 /
 LC-A.8-2.
 
@@ -81,10 +81,10 @@ the *state stream* actually carries (the uuids differ from the section's
 and may carry a different base) is open: **LC-A.12-7**, with the uuid
 side under LC-A.8-2 [I].
 
-## `/jdev/sys/info` — undocumented diagnostics [R live/README.md §13]
+## `/jdev/sys/info` — undocumented diagnostics [R live run 2026-10-18 §13]
 
 The endpoint is not in the *Structure File*; everything below is
-observed behaviour of a firmware-17 device [R live/README.md §13]:
+observed behaviour of a firmware-17 device [R live run 2026-10-18 §13]:
 
 * the reply is UTF-8 XML **prefixed by a BOM** — strip before parsing;
 * refuse anything above **1 MiB** before the parser sees it [S, memory
@@ -102,7 +102,7 @@ observed behaviour of a firmware-17 device [R live/README.md §13]:
   `WeatherErrors`, `FilesystemErrors`, `ProtocolErrors`, `NTPErrors`,
   `MailErrors`, `SiaErrors`, `LastTimeChanged`, `SDerrors`, `SDlocks`,
   `MaxHeap`, `RdPerf`, `WrPerf`, `Link`, `LAN` — the frozen
-  `KNOWN_SYS_INFO_CHILDREN` set [R live/README.md §13 + research/04
+  `KNOWN_SYS_INFO_CHILDREN` set [R live run 2026-10-18 §13 + research/04
   §2.12]; the error-counters carry their count in the attribute `n`, and
   the NTP one is exposed as **`ntp_errors_n`** (that spelling only: the
   earlier `npe_errors_n` is a typo that must not return; `ctl-sy-009`)
@@ -110,22 +110,22 @@ observed behaviour of a firmware-17 device [R live/README.md §13]:
   firmware-specific and its completeness is unverified: **LC-A.12-6**
   [R + I];
 * `ContentVersion` is a **counter**, not a schema version — never cache
-  parsed trees on it [R live/README.md §13];
+  parsed trees on it [R live run 2026-10-18 §13];
 * `IP` and `Name` are personal data: redact before logging [S,
   `AGENTS.md` rule 2].
 
-## `/jdev/cfg/api` — firmware and capability flags [R live/README.md §11]
+## `/jdev/cfg/api` — firmware and capability flags [R live run 2026-10-18 §11]
 
 The reply text is **either** plain JSON **or** a Python-repr-style
 object literal carrying JS tokens (`true`/`false`/`null`) [R
-live/README.md §11]. Parse order is fixed: plain JSON first; on failure swap the
+live run 2026-10-18 §11]. Parse order is fixed: plain JSON first; on failure swap the
 three tokens for their Python spellings and read as a literal; anything
 that is still not an object is a protocol error [O + S]. The LL
 envelope (`{"LL": {"value": …}}`) is unwrapped at either depth. Fields:
 `snr` (device serial — **secret**, redaction material, never logged),
 `version` (firmware string), `hasEventSlots`, `isInTrust`, `local`
 (coerced to booleans; their meaning belongs to the auth layer's
-spec, not here) [R live/README.md §11 + S]. Key spellings stay the
+spec, not here) [R live run 2026-10-18 §11 + S]. Key spellings stay the
 documented camel-case even though routes are case-insensitive
 (`docs/spec/protocol.md` §5).
 

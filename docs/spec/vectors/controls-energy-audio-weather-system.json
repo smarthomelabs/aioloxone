@@ -700,7 +700,7 @@
     },
     {
       "id": "ctl-sy-009",
-      "source": "[R live/README.md §13 + S] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; the NTPErrors child count is exposed as ntp_errors_n (the npe_ spelling is retired); children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
+      "source": "[R live run 2026-10-18 §13 + S] the /jdev/sys/info reply carries a UTF-8 BOM (the text below starts with U+FEFF) — stripped before parsing; the NTPErrors child count is exposed as ntp_errors_n (the npe_ spelling is retired); children are grouped by tag; unknown child names are kept, never dropped (completeness: LC-A.12-6)",
       "given": {
         "op": "parse_sys_info",
         "text": "﻿<?xml version=\"1.0\"?><System Version=\"17.0.7.14\" IP=\"192.0.2.1\"><NTPErrors n=\"3\"/><BrandX v=\"9\"/></System>"
