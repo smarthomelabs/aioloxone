@@ -765,6 +765,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   issue (B.29).
 - **Result:** open
 - **Note (2026-11-04, WP-G.14):** Superseded helper pointer and current default: the decode sites are named in `docs/spec/controls/energy.md` §PowerUnit and §LoadManager and the IRCv2 masks in `docs/spec/controls/climate.md` §IRoomControllerV2 (capabilities row); vectors `ctl-en-005/010` and `ctl-cl-032`. The library default for every 1-based "Bit n"/"N Bit" list with no bit 0 is now `1 << (n − 1)`, following the document's own convention — its worked example counts the custom-temperature flag as the "5th bit" and prints it 0x10 (*Structure File* v17 §IRC Daytimer v2 L2398-2411); `docs/spec/controls/README.md` §Bit bases states the rule. This note supersedes the Ported-module paths; `1 << n` remains the flip reading this entry decides. FURTHER ASK (2026-11-04, WP-G.14): the IRCv2 `capabilities` / `details.possibleCapabilities` masks use the same "N Bit" list form (*Structure File* v17 §IRCv2 3030-3036 and 3196-3201: 1 Bit = Active Heat, 2 Bit = Active Cooling, 3 Bit = Shading, 4 Bit = ventilation). One read-only report from an IRCv2 project settles all four masks at once: the raw `capabilities` value plus which capabilities the app shows (a raw value of 1 with "Active Heat possible" displayed confirms the 1-based default; a raw 2 with the same display confirms `1 << n`). Names and uuids redacted.
+- **Note (2026-11-04, WP-G.14, anchor fix to the note above):** the two
+  IRCv2 blocks cited there are at *Structure File* v17 **L3029-3036**
+  (`possibleCapabilities` with its bit list) and **L3193-3200**
+  (`capabilities` with its bit list) — re-derived against the file; the
+  earlier pair in the note above was off by one at both ends.
 
 ### LC-A.12-3. Does the wire type name read `Wallbox2` or `Wallbox`? — any Wallbox Gen. 2 project
 
