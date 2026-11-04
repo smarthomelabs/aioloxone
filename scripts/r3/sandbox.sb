@@ -1,0 +1,43 @@
+;; WP-G.1: the R.3 lane read sandbox (finding G-7: a regex guard cannot close
+;; globs, variables and one-liners — an OS read sandbox can). The orchestrator
+;; starts the lane host through scripts/r3/sandbox-run.sh, which renders the
+;; @PLACEHOLDERS@ below into absolute paths and execs:
+;;
+;;     sandbox-exec -f <rendered> <host> …
+;;
+;; Scope is READ denial (the clean-room question is what a session *sees*) plus
+;; the fixed roots the findings name. Writes are untouched: the guard, prek and
+;; the gate own those questions.
+;;
+;; Rule order matters: in a Seatbelt profile the LAST matching rule wins, so
+;; the lane exception sits after the .wt deny and the lane's own legacy/ deny
+;; after the lane allow. The reference, the scratch-worktree root and the
+;; user-level Claude config are denied last: if anything overlaps them, the
+;; conservative answer wins.
+;;
+;; Network: a Seatbelt profile cannot allow-list a package index by hostname
+;; (it matches socket addresses, not names). Denying all egress would also cut
+;; the host's own model transport, so this profile leaves the network to the
+;; layers that can name hosts: patch 17's WebFetch/WebSearch denies, patch 06's
+;; package-index fetch rules in the guard, and the host's own permission rules
+;; (measured and recorded in docs/rework/reports/WP-G.1.md).
+(version 1)
+(allow default)
+
+;; every other checkout's derived tree: the shared checkout's own work tree
+(deny file-read* (subpath "@R3_SHARED@/src"))
+(deny file-read* (subpath "@R3_SHARED@/tests"))
+(deny file-read* (subpath "@R3_SHARED@/dist"))
+(deny file-read* (subpath "@R3_SHARED@/legacy"))
+
+;; every worktree under the shared root, then the exception for THIS lane,
+;; then the lane's own legacy/ (the branch carries it; the run never reads it)
+(deny file-read* (subpath "@R3_SHARED@/.wt"))
+(allow file-read* (subpath "@R3_LANE@"))
+(deny file-read* (subpath "@R3_LANE@/legacy"))
+
+;; the reference implementation, the scratch-worktree root, and the user-level
+;; MCP configuration the findings show loaded into every session
+(deny file-read* (subpath "@R3_REF@"))
+(deny file-read* (subpath "@R3_WT@"))
+(deny file-read* (literal "@R3_CLAUDE_JSON@"))

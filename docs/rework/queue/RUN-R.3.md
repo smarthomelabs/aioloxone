@@ -5,9 +5,17 @@ M each. Lanes in the same wave are file-disjoint and may run in parallel; wave 2
 starts when wave 1 is merged.
 
 **Before wave 0 the owner checks the list below.** The orchestrator dispatches
-one fresh runner per lane and fills in `<LANE>` from the table; it writes the two
-scratch files the guards read (Lane setup) and starts the host **inside that
-lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
+one fresh runner per lane with `scripts/r3/dispatch.sh <LANE>` (WP-G.1): the
+script refuses while the shared checkout is in a state that has already
+corrupted this repository (findings G-15, G-14), creates the lane worktree,
+writes the guard files, **makes the removal commit itself** (finding G-4: a
+single session can never receive the mid-session hand-off the old runbook
+waited for), seals the three control files read-only (finding G-3), and prints
+the host start line, which arms `CLEAN_ROOM=1` for that one host and pins the
+control files by hash — L-2's remedy, plus the OS-level read sandbox that
+closes what a regex guard cannot (findings G-7, G-8). Do the setup through the
+script, not by hand: a step `dispatch.sh` does not perform is a step this
+runbook no longer has.
 
 ## Owner checklist before wave 0 (nothing dispatches until every line holds)
 
@@ -16,30 +24,58 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
    clone shows every lane worktree as untracked dirt until this has been run
    once — and the runbook's checks lean on a clean `git status`:
    `cd ~/github/aioloxone && grep -qxF '.wt/' .git/info/exclude || echo '.wt/' >> .git/info/exclude`
-1. **The shared checkout is not anybody's project dir.** Either
-   `git -C ~/github/aioloxone switch main` (it sat on `wp/A.2-day-wip`, 170
-   commits behind, with guards that predate the clean-room block) or the owner
-   stops starting sessions and reading files in it. No lane host, reviewer host
-   or orchestrator host starts there: a session rooted in the shared checkout
-   cannot edit a lane worktree, and a session rooted in `.wt/main` cannot edit
-   anything (patch 05 judges a path in its own worktree). The orchestrator's own
-   session is the only one that touches the shared checkout, and only with the
-   setup commands below.
+1. **The shared checkout is not anybody's project dir, `main` is free, and no
+   stray worktree is registered.** Finding G-15: `~/github/aioloxone` sat on
+   `wp/A.2-day-wip`, 170 commits behind, with guards that predate the
+   clean-room block (re-measured at this writing: still parked there).
+   `git -C ~/github/aioloxone switch main` **fails while `.wt/main` holds
+   `main`** — git holds a branch in exactly one checkout — so retire that
+   worktree first: `git -C ~/github/aioloxone/.wt/main switch --detach` (or
+   `git -C ~/github/aioloxone worktree remove .wt/main`), then switch the
+   shared checkout. Or the owner stops starting sessions and reading files in
+   the shared checkout entirely. No lane host, reviewer host or orchestrator
+   host starts there: a session rooted in the shared checkout cannot edit a
+   lane worktree, and a session rooted in `.wt/main` cannot edit anything
+   (patch 05 judges a path in its own worktree). The orchestrator's own
+   session is the only one that touches the shared checkout, and only through
+   `dispatch.sh`.
+   Three worktrees outside the shared checkout are registered **as of this
+   writing** (re-check with `git -C ~/github/aioloxone worktree list`), and
+   `dispatch.sh` refuses every dispatch while any entry outside
+   `~/github/aioloxone` or its `.wt/` remains (finding G-14):
+   `$TMPDIR/opencode/G.2/aioloxone` (detached `dce0cd0`),
+   `$TMPDIR/opencode/G.3/aioloxone-05-08-15` (detached `a14db66`) and
+   `~/github/wt/aioloxone-main` (detached `cdcfdce`). Remove them:
+
+   ```bash
+   R=~/github/aioloxone
+   git -C "$R" worktree remove --force "$TMPDIR/opencode/G.2/aioloxone"
+   git -C "$R" worktree remove --force "$TMPDIR/opencode/G.3/aioloxone-05-08-15"
+   git -C "$R" worktree remove --force ~/github/wt/aioloxone-main
+   git -C "$R" worktree prune --dry-run          # must print nothing
+   ```
 2. **Merge `wp/F.2-clean-room-enforcement` into `main` first** (F-QUEUE marks
    F.2 *Before R.3?* **yes**, owner applies): patches `05`–`08` and
    `protected-files-cases.sh` are artefacts of that branch, so until it merges
    there is no file for step 2 to apply or step 3 to run. Then **apply the
    owner patches, in order, and sync:** `01`, `02a`, `03`, `04`, `05`, `06`,
    `07`, `08` (`docs/provenance/owner-patches/`; the order is not free — `05`
-   creates `scripts/guard/_policy.py` and `06`–`08` extend it), then **`09`**
+   creates `scripts/guard/_policy.py` and `06`–`08` extend it), then **`15`**
+   (WP-G.2's guard rewrite — its hunks are generated against `05`–`08`'s
+   output), then **`17`** (WP-G.1's R.3-window MCP/web-tool denies, the
+   `mcp__.*` hook through `guard_paths.sh`, the `file://` rule in `_policy.py`
+   and the sandbox block — its hunks sit on `15`'s output; measured `git apply
+   --check` clean after `05 06 07 08 15` and after `05 06 07 08 09 15`), then
+   **`09`**
    (the three R.3 dev dependencies in `uv.lock`), then `10` (the AGENTS.md
    repository map, which arrives with the already-merged WP-F.4; F-QUEUE marks
    it *recommended* — run `uv run python scripts/sync-agent-files.py` after it,
    but it is not a dispatch gate: it changes no guard, no gate and no lockfile),
    then `uv sync` and `uv run prek install --hook-type commit-msg`.
-   **`02b` and `07` are the R.3-window variants** — `02b` the unconditional
-   form of `02a` in the agent configs, `07` the agent-config read denies —
-   **and both are reverted in R.4**; `05`, `06` and `08` are permanent.
+   **`02b`, `07` and `17` are the R.3-window variants** — `02b` the unconditional
+   form of `02a` in the agent configs, `07` the agent-config read denies,
+   `17` the MCP/web-tool denies and the sandbox block —
+   **and all three are reverted in R.4**; `05`, `06` and `08` are permanent.
    Patch `09` arrives with `wp/F.3-r3-runbook-and-queue`: that branch's
    `pyproject.toml` already names `hypothesis`, `pytest-benchmark` and `mutmut`,
    so a checkout with the branch and not the lockfile fails `uv sync --locked` —
@@ -55,6 +91,11 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
    `bash docs/provenance/owner-patches/guard-clean-room-cases.sh`,
    `bash docs/provenance/owner-patches/protected-files-cases.sh`,
    `uv run pytest tests/meta -q`.
+   Measured on `05 06 07 08 15 17` (WP-G.1): all three scripts and the meta
+   suite pass; `17` also closes the hole `15` leaves — an MCP tool call whose
+   payload carries a `file://` path is denied on the `17` tree and waved
+   through on `05`–`08`+`15` (finding G-8; pinned by
+   `tests/r3/test_guard_patch17.py`).
 4. **Confirm the gate is the lane's gate:** `uv run scripts/provenance/run_gate.sh
    --help` prints the lane command below, and
    `uv run python scripts/provenance/interface_snapshot.py --check` says the
@@ -64,8 +105,13 @@ lane's worktree** with `CLEAN_ROOM=1` — that is the whole of L-2's remedy.
    (`AILOXONE_REFERENCE_REPOSITORY`, default `$HOME/github/PyLoxone`). Blocking
    mode refuses to run without it and says so — that is WP-F.1 finding L-7, and
    it is deliberate: a scan that could not run must not read as a pass. A lane
-   never reads that checkout itself; the scan script does.
-6. Only then dispatch **wave 0 lane `fixtures`**.
+   never reads that checkout itself; the scan script does. The **dispatch**
+   reads it too: `dispatch.sh` regenerates the audit through the report-only
+   gate before it writes `.r3-forbidden`, and `--gate` runs the blocking scan —
+   both orchestrator-side, outside the sandbox. `R3_AUDIT_MD=<file>` points the
+   forbidden list at a reviewed audit instead (re-dispatch of a settled lane).
+6. Only then dispatch **wave 0 lane `fixtures`**: `scripts/r3/dispatch.sh fixtures`
+   (start with `--dry-run`).
 
 ## The lane table
 
@@ -89,6 +135,14 @@ Ported/Exposed path under `src/` and `tests/` appears in exactly one row —
 had no owner, which is how two parallel wave-2 lanes ended up sharing
 `tests/controls/fixtures.py`). A lane that needs a file outside its row reports
 **BLOCKED**, it does not take it.
+
+The lane-map corrections (the new wave-2 `transport` row, the
+`controls/README.md` cell prepends, the `protocol` vector addition, the
+dispatch-after-`transport` note on `testing`) are **ready to paste in
+`docs/rework/reports/WP-G.10.md` §2** — the owner pastes them before the wave
+that needs them is dispatched; this file deliberately does not duplicate them.
+`dispatch.sh` reads the table above verbatim, so until the paste there is no
+`transport` lane to dispatch — the script refuses a name that is not a row.
 
 ### Wave 0 lane `fixtures`
 
@@ -123,86 +177,96 @@ the spec; the `testing` row now says the harness is **rebuilt** in
   spec file and section that should carry it, and leaves the old fixture in
   place. An invented shape is worse than the derived one it replaces.
 
-## Lane setup (orchestrator, before the host starts)
+## Lane setup (orchestrator, before the host starts): `scripts/r3/dispatch.sh`
 
-One worktree per lane, cut from `main`, named `.wt/<lane>` under the repository
-root — the same convention every queue file now uses. `.wt/` is excluded through
-`.git/info/exclude`, not `.gitignore`, so checklist step 0 must have run in this
-clone or every `git status` check below shows the lane worktrees as dirt.
+One worktree per lane, cut from `main`, named `.wt/R.3-<lane>` under the
+repository root — the same convention every queue file uses, kept out of
+`git status` through `.git/info/exclude` (checklist step 0; `dispatch.sh` also
+ensures the four scratch names — `.wt/`, `.r3-forbidden`, `.r3-removal`,
+`mutants/` — are listed there itself). Every step of the old hand-done setup
+is now the script's, because every one of those steps has already failed once
+(findings G-3, G-4, G-14, G-15):
 
 ```bash
-R=~/github/aioloxone                      # the shared checkout, on main, orchestrator only
-LANE=<lane>                                # fixtures | protocol | auth | structure | contract | …
-git -C "$R" worktree add "$R/.wt/R.3-$LANE" -b "wp/R.3-$LANE" main
-cd "$R/.wt/R.3-$LANE"
+scripts/r3/dispatch.sh --dry-run <lane>   # print every step, write nothing
+scripts/r3/dispatch.sh <lane>             # dispatch one lane
 ```
 
-Then, in that worktree, write the two files the guards read (patch 06) and the
-lane's own gate list. None of their content comes from a file body: the paths
-come from `docs/provenance/AUDIT.md` and from the lane's row above.
+What it does, in order (the script header carries the *why* of each step):
 
-1. **`.r3-forbidden`** — one path per line, `#` comments, a trailing `/` denies a
-   subtree. It is the list the clean-room guard enforces for **this** worktree,
-   so it holds every Ported/Exposed path under `src/` and `tests/` that still
-   carries derived code — the lane's own first (deleting, staging, rebuilding and
-   scanning a forbidden path stays allowed; reading it is not) and the other
-   lanes' too, because a lane has no reason to read a sibling's derived body and
-   every reason not to. Regenerate it from the audit, do not retype it:
+1. **Refuses** unless the shared checkout sits on `main` (G-15),
+   `core.bare` reads `false` (G-14: a leaked `GIT_DIR` flips it), and
+   `git worktree list` holds no prunable entry and no tree outside the shared
+   checkout (G-14). A refusal exits 2, names the state and writes nothing.
+2. **Creates** `.wt/R.3-<lane>` on branch `wp/R.3-<lane>` from `main`.
+3. **Writes `.r3-forbidden`** — one path per line, `#` comments, a trailing
+   `/` denies a subtree: every Ported/Exposed path under `src/` and `tests/`
+   that still carries derived code, the lane's own first (deleting, staging,
+   rebuilding and scanning a forbidden path stays allowed; reading it is not)
+   and its siblings' too, because a lane has no reason to read a sibling's
+   derived body and every reason not to. The regeneration snippet moved from
+   this runbook into the script: the audit is rebuilt through the report-only
+   gate and parsed — never retyped, never copied from a lane (G-3), because
+   the committed `docs/provenance/AUDIT.md` is the record of a *scan* and the
+   dispatch must see the current state. Each dispatch regenerates, so a
+   wave-2 dispatch sees wave 1's rebuilt modules as the clean code they now
+   are. `R3_AUDIT_MD=<file>` parses a reviewed audit instead.
+4. **Makes the removal commit**: `git rm` of exactly the paths that are in
+   both the lane's row and `.r3-forbidden` — no file opened — committed as
+   `refactor(<lane>): remove derived implementation (WP-R R.3)`. A Clean file
+   named by the row stays and is only adapted (the audit decides, not the
+   row). The commit carries `--no-verify`: the prek fast-tests hook cannot
+   judge a tree that is mid-removal by construction, and this commit is the
+   orchestrator's, outside every session. A **lane** may not skip hooks —
+   patch 16 denies `-n` there (finding G-6); only this orchestrator-side
+   removal skips, and only hooks that cannot judge this state.
+5. **Writes `.r3-removal`** (that commit id), then `.r3-targets`
+   (`git ls-files` of the row as it stands after the removal), then
+   `chmod 444` all three. With no `.r3-removal` every revision read stays
+   denied — the fail-safe default — and a file that widens the guard is not a
+   lane's own to write (G-3). The mode plus the exported hash make tampering
+   visible; patch 16 (WP-G.3) denies the write outright.
+6. **Prints the host start line**, which arms the lane and connects nothing
+   else (`$R` is the shared checkout; the script prints concrete paths):
 
-   ```bash
-   PROVENANCE_JSON_DIR="$TMPDIR/gate" uv run scripts/provenance/run_gate.sh
-   uv run python scripts/provenance/audit.py \
-       --similarity "$TMPDIR/gate/similarity.json" \
-       --citations "$TMPDIR/gate/citations.json" \
-       --targets src tests --out "$TMPDIR/AUDIT-scratch.md"   # scratch: the committed audit stays as it is
-   python3 - "$TMPDIR/AUDIT-scratch.md" <<'PY'
-   import pathlib, re, sys
-   rows = re.findall(r"^\| `([^`]+)` \| (Ported|Exposed) \|",
-                     pathlib.Path(sys.argv[1]).read_text(), re.M)
-   paths = sorted({p for p, _ in rows if p.startswith(("src/", "tests/"))})
-   pathlib.Path(".r3-forbidden").write_text("# regenerated from the audit at dispatch: never retype this\n"
-                                            + "\n".join(paths) + "\n")
-   print(len(paths), "forbidden paths written")
-   PY
+   ```
+   cd "$R/.wt/R.3-<lane>" && \
+   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<commit> R3_PREREWRITE=<pin> \
+   claude --strict-mcp-config --mcp-config '{"mcpServers":{}}'
    ```
 
-   (The audit is regenerated into scratch because the committed
-   `docs/provenance/AUDIT.md` is the record of a *scan*, and the lane that
-   rebuilds a layer is the one that restates it.)
+   Measured on Claude Code 2.1.280: both flags exist, and patch 17's
+   `sandbox` block wraps its Bash commands (Read/Edit/MCP/hooks run *outside*
+   that block and are held by patches 07/17's deny rules and the `mcp__.*`
+   hook). The OpenCode equivalent — measured, OpenCode 2.2.0 has no
+   strict-MCP flag and no sandbox block, so the whole host runs inside the
+   Seatbelt profile, which covers its bash **and** its file tools:
 
-   Wave 2 writes a fresh list, so the modules wave 1 already rebuilt drop out and
-   the lane can read them as the clean code they now are.
-2. **`.r3-targets`** — the lane's gate list, written after step 1's removal
-   commit (so it lists what the lane rebuilt, not what it deleted):
-   `git ls-files -- <the paths of its row> > .r3-targets`.
-3. **`.r3-removal`** — one commit id, the lane's `remove derived implementation`
-   commit from step 1. **The orchestrator writes it**, from the id the lane
-   reports, and only then may the lane use a git object read: with no
-   `.r3-removal` every revision read is denied, which is the fail-safe default,
-   and a file that widens the guard is not a lane's own to write.
-4. Keep the scratch out of `git status` without touching `.gitignore`: the three
-   names above plus mutmut's output are excluded once for the whole repository
-   (`$R/.git/info/exclude` is shared by every worktree):
-
-   ```bash
-   printf '.r3-forbidden\n.r3-removal\nmutants/\n' >> "$R/.git/info/exclude"
+   ```
+   cd "$R/.wt/R.3-<lane>" && \
+   env CLEAN_ROOM=1 R3_FORBIDDEN_SHA256=<sha256> R3_REMOVAL=<commit> R3_PREREWRITE=<pin> \
+   bash scripts/r3/sandbox-run.sh '<lane>' -- opencode
    ```
 
-   (`.r3-targets` and `.r3-stubs/` are already in the committed `.gitignore`.)
-5. **Start the lane host inside the worktree**, with the switch in *its*
-   environment:
+   Both start lines leave no MCP server connected and no read open outside
+   the lane (findings G-7, G-8; the probe is `scripts/r3/sandbox-probe.sh`),
+   and `R3_PREREWRITE` is the committed pin `docs/provenance/prerewrite-rev`.
+   The guard scripts are identical in every worktree and read the switch from
+   the host's own environment, so it cannot leak in from a neighbouring lane
+   — and a host started one directory up, or in the shared checkout, or in
+   `.wt/main`, is not the host this runbook assumes. **Non-lane runs —
+   reviewer, gate agent, anything started in a shared checkout — leave
+   `CLEAN_ROOM` unset**: patch 15's fail-closed rule denies every `src/` and
+   `tests/` read in a checkout without a `.r3-forbidden` (WP-G.2 review,
+   NIT-2). Never have the orchestrator edit a lane file: if the orchestrator
+   must change something in a worktree, it starts a session rooted there.
 
-   ```bash
-   cd "$R/.wt/R.3-$LANE" && env CLEAN_ROOM=1 <your-agent-host>
-   ```
-
-   The guard scripts are identical in every worktree and read the variable from
-   the host's own environment, so the switch cannot leak in from a neighbouring
-   lane — and a host started one directory up, or in the shared checkout, or in
-   `.wt/main`, is not the host this runbook assumes. Never dispatch a lane host
-   from another directory, and never have the orchestrator edit a lane file:
-   if the orchestrator must change something in a worktree, it starts a session
-   rooted there.
+The lane's **blocking gate** is the same script, run by the orchestrator
+**outside the sandbox** when the lane reports done — `scripts/r3/dispatch.sh
+--gate <lane>` — because a sandboxed lane cannot read the reference the scan
+compares against (finding G-7; see the Gate section below). Configuration:
+`R3_SHARED`, `R3_BASE_REF`, `R3_AUDIT_MD`, `R3_PREREWRITE` — see the script
+header.
 
 ## Preflight — the lane's first action
 
@@ -216,13 +280,24 @@ echo "CLEAN_ROOM=${CLEAN_ROOM:-unset}"                  # must print 1
 git rev-parse --show-toplevel                           # must print the directory your host started in,
                                                         # i.e. .../.wt/R.3-<LANE> — not the shared
                                                         # checkout, not .wt/main, not a parent
+test "$(git config --get core.bare)" = false            # must pass: a GIT_DIR leaked by a hook flips this
+                                                        # to true and every git call then lies (finding G-14)
+claude mcp list                                         # must report NO MCP server (OpenCode host:
+                                                        # `opencode mcp list`, same demand); a connected
+                                                        # server reads around every file rule the guard
+                                                        # has (finding G-8)
+shasum -a 256 .r3-forbidden                             # must equal $R3_FORBIDDEN_SHA256: you are held to
+                                                        # the deny-list dispatch wrote, not one rewritten
+                                                        # inside the session (finding G-3)
+git merge-base --is-ancestor "$R3_REMOVAL" HEAD         # must exit 0: the removal commit is in your history,
+                                                        # so none of the removed bodies sits in your tree
+                                                        # (finding G-4)
 grep -c CLEAN_ROOM scripts/guard/guard_bash.sh          # must print >= 1: patch 02a/06 is in the guard you run
 bash docs/provenance/owner-patches/guard-clean-room-cases.sh   # must pass: the guard actually enforces
 uv run python scripts/provenance/interface_snapshot.py --check # must say the snapshot is current
 uv lock --check                                  # must pass: pyproject.toml and uv.lock agree, so no later
                                                  # `uv run` re-locks the owner's file under you
 uv run python -c 'import hypothesis, pytest_benchmark, mutmut'   # must import: owner patch 09 landed
-test -s .r3-forbidden                                    # must exist: the orchestrator wrote the lane list
 ```
 
 Do **not** probe the guard by trying to read `legacy/` or a reference file: if
@@ -239,8 +314,10 @@ replaced.
 You are an **implementer** for WP-R phase **R.3, lane `<LANE>`**: rebuild one
 layer of the **aioloxone** library from its specification, without ever seeing
 the code it replaces. Your worktree is
-`~/github/aioloxone/.wt/R.3-<LANE>` and your host was started inside it with
-`CLEAN_ROOM=1`; work there, in no other checkout. Private remote `origin`; you
+`~/github/aioloxone/.wt/R.3-<LANE>` and your host was started inside it by
+`scripts/r3/dispatch.sh`, with `CLEAN_ROOM=1`, `R3_FORBIDDEN_SHA256`,
+`R3_REMOVAL` and `R3_PREREWRITE` in its environment and no MCP server
+connected; work there, in no other checkout. Private remote `origin`; you
 never push, tag or publish. You never contact the owner's live Miniserver or
 Home Assistant, and never use any `mcp__loxone__*` tool.
 
@@ -262,6 +339,14 @@ removes it from history (see the note in WP-R §3). The guards enforce all of th
 under `CLEAN_ROOM=1`; the preflight proves they are on, the gate checks what
 they cannot see.
 
+**Your own words are command text (WP-G.2 review, F-9).** The read guard scans
+each command segment outside quoted spans, so an **unquoted** mention of the
+reference project's name anywhere in a command — `echo PyLoxone is the old
+project`, a `printf`, a commit message typed through the shell — reads as a
+reference touch and is denied, while the same name inside quotes passes. Do
+not fight it: quote the name, or better, never name it — write *the reference*
+in prose, commit messages and script comments.
+
 **Lane `<LANE>`:** the row of the table in `docs/rework/queue/RUN-R.3.md`. Files
 outside that row are **BLOCKED**, not yours.
 
@@ -274,10 +359,17 @@ skills `aioloxone-lib`, `loxone-protocol`, `live-check`.
 **Step 0 — the preflight above.** Nothing else runs first; a failed line is
 `BLOCKED: guard`.
 
-**Step 1 — interface, then removal, in that order.** The interface your lane must
-keep is **committed**, not scratch-generated (finding L-10): read the `.pyi` for
-your modules under `docs/provenance/interface/` and confirm the snapshot is
-current:
+**Step 1 — the removal is already committed; read the interface snapshot.**
+`scripts/r3/dispatch.sh` made the
+`refactor(<lane>): remove derived implementation (WP-R R.3)` commit **before
+your host started** (finding G-4: the hand-off this step used to wait for is a
+message a single session can never receive), so your working tree already
+lacks the bodies the audit called Ported or Exposed. Verify, do not redo: the
+preflight proved `"$R3_REMOVAL"` is an ancestor of `HEAD`, and
+`git show --stat "$R3_REMOVAL"` lists the removal's names — read the names,
+never the deleted bodies. The interface your lane must keep is **committed**,
+not scratch-generated (finding L-10): read the `.pyi` for your modules under
+`docs/provenance/interface/` and confirm the snapshot is current:
 
 ```bash
 uv run python scripts/provenance/interface_snapshot.py --check    # drift = BLOCKED: contract moved
@@ -286,12 +378,8 @@ uv run python scripts/provenance/interface_snapshot.py --check    # drift = BLOC
 `stubgen` into `.r3-stubs/` is **not** your interface witness: it is git-ignored
 scratch a reviewer cannot re-derive, and `similarity.py --mask-interface` masks
 against the committed snapshot, so only the snapshot is the interface the gate
-uses. Then delete the module bodies and the lane's Ported/Exposed tests with
-`git rm` — do not open them first — and commit that as one
-`refactor(<layer>): remove derived implementation (WP-R R.3)` commit. Report its
-id: the orchestrator puts it in `.r3-removal`, and until it does every git object
-read stays denied. Other layers import your names, so the interface snapshot is
-binding unless a CG ruling changes it.
+uses. Other layers import your names, so the interface snapshot is binding
+unless a CG ruling changes it.
 
 **Step 2 — rebuild from the spec.** Implement every rule of your lane's specs;
 docstrings cite spec sections and Loxone pages, never the old project. Rules
@@ -329,6 +417,7 @@ uv run mypy
 uv run pytest
 uv run python scripts/check_coverage.py
 uv run prek run --all-files
+chmod u+w .r3-targets   # dispatch sealed it 444; refreshing the gate list is the lane's job — it must list what you rebuilt, not what dispatch removed
 git ls-files -- <lane paths> > .r3-targets
 uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed
 uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
@@ -340,12 +429,18 @@ these same three commands (its first line says `git ls-files -- <lane paths> > .
 run scans **only your files** against the
 reference **and** against the tree before R.3, and `interface_check.py` fails on
 a removed public name, a changed signature, a changed dataclass field, base or
-enum member, or a dropped `__all__` entry (additions are notes). `7de6aed` is the
-last commit before R.3 began; if the orchestrator dispatched from a different
-base it names the rev in the dispatch note — a lane never picks one.
-`prek run --all-files` still calls the gate **report-only** (that hook always
-exits 0 until WP-F.5 wires the blocking job): the blocking gate above is the one
-that binds you.
+enum member, or a dropped `__all__` entry (additions are notes).
+The `--prerewrite 7de6aed` written in the block **is** the dispatch pin — the
+same value your environment carries as `$R3_PREREWRITE` and git records in
+`docs/provenance/prerewrite-rev`; `run_gate.sh --help`, this runbook and the
+pin move together, and a WP-G.4 test fails if they drift. A lane never picks
+a rev. `prek run --all-files` still calls the gate **report-only** (that hook
+always exits 0 until WP-F.5 wires the blocking job). Inside your session this
+blocking run is your own loop; the verdict that **binds** when you report done
+is the orchestrator's `scripts/r3/dispatch.sh --gate <lane>` — the same command
+with the same pin, run outside the sandbox where the reference is readable
+(finding G-7). Never rewrite `.r3-forbidden` or `.r3-removal` — the mode, the
+pin and patch 16 all notice.
 
 Threshold for every file your lane **rebuilt** (Ported/Exposed): 0 % exact and
 ≤ 1 % shape after the allow-list, in **both** similarity scans. The `prerewrite`
@@ -388,8 +483,17 @@ is a lane's scope and nothing there is written:
 ```bash
 S=$(mktemp -d)/smoke
 git -C ~/github/ha-loxone-miniserver worktree add --detach "$S" main
+trap 'git -C ~/github/ha-loxone-miniserver worktree remove --force "$S"' EXIT
 cd "$S" && scripts/link-aioloxone.sh ~/github/aioloxone/.wt/R.3-<LANE> && uv sync && uv run pytest -q -x
 ```
+
+Run the block **as one shell** so the `EXIT` trap fires even when the suite
+fails (finding G-14: the old three lines left their worktree behind forever,
+and nothing on the aioloxone side ever sees it — that worktree is registered
+in the **integration** repository's `worktree list`, not this one's). If your
+host runs each command in a fresh shell, the `worktree remove` from the trap
+is your explicit last command, and you list
+`git -C ~/github/ha-loxone-miniserver worktree list` in the report.
 
 `scripts/link-aioloxone.sh` rewrites the editable `aioloxone` path to your
 worktree (WP-B.1); if it is not there yet, `uv run --with-editable
@@ -420,3 +524,24 @@ gate's summary lines verbatim; a statement that you did not open the files
 reviewer, the removal commit precedes any new code, every path `.r3-forbidden`
 listed is absent from the session's visible tool calls, every vector of the lane
 is loaded by a test, `interface_check.py` green, and the gate numbers reproduced.
+
+## Cleanup (orchestrator, as each lane closes)
+
+Nothing merges while `scripts/r3/dispatch.sh --gate <lane>` (which runs
+`scripts/r3/gate.sh <lane>` outside the sandbox, with the HEAD pin) exits
+non-zero — that verdict, not the lane's own in-sandbox run, is the binding
+one. Then, per lane:
+
+```bash
+R=~/github/aioloxone
+git -C "$R" worktree remove --force ".wt/R.3-<lane>"
+git -C "$R" worktree prune --dry-run                    # must print nothing; report what would go
+git -C "$R" branch -D "wp/R.3-<lane>"                   # only once the owner has merged or dropped it
+git -C ~/github/ha-loxone-miniserver worktree list      # no leftover integration smoke worktree (G-14)
+```
+
+A lane closed without this section is exactly the state `dispatch.sh` refuses
+to dispatch into: the next `dispatch.sh <lane>` fails on the prunable or stray
+entry and names it. The three files `.r3-*` die with the worktree; nothing
+else to clean — `.git/info/exclude` entries are one-time per clone and shared
+by every worktree.

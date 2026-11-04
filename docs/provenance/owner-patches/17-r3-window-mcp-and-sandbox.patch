@@ -1,0 +1,155 @@
+From: WP-G.1 (the R.3 window: no MCP servers, no web, and file:// URLs judged)
+Subject: [PATCH 17] agent config: deny MCP and web tools, route mcp__.* to the path guard, sandbox the lane
+
+    git apply docs/provenance/owner-patches/17-r3-window-mcp-and-sandbox.patch
+
+Apply after `05`, `06`, `07`, `08` and `15` (the `_policy.py` and `guard_paths.sh`
+hunks were generated against `05`–`08` + `15` — measured `git apply --check` clean
+on that chain, rejected without `07`'s settings hunks and without `15`'s policy
+file). It is the R.3 window and **reverted in R.4**, like `02b` and `07`: every
+file here is on patch `08`'s owner-only list, so the package proposes and the
+owner applies.
+
+  * G-8, MCP tools bypassed every path rule. The user-level servers the review
+    named (`rea`, `chrome-devtools`) read anything and the `mcp__.*` hook only
+    ran `deny_loxone_writes.sh`, which exits 0 for any non-Loxone tool. This
+    patch denies `mcp__rea`, `mcp__chrome-devtools` and `mcp__claude-in-chrome`,
+    denies `WebFetch` (moved out of ask) and `WebSearch`, and routes the
+    `mcp__.*` matcher through `guard_paths.sh` as well, so an MCP tool's
+    `path`/`file_path`/`url` argument is judged by the same rules as a file
+    tool's. `_policy.py` gains `file_url_denied`: under `CLEAN_ROOM=1` every
+    `file://` URL is a denial under any argument key — a URL is a path in
+    disguise (measured: `mcp__chrome-devtools__navigate_page` with
+    `url: "file://…"` passed the guard before this hunk and is exit 2 after).
+    `opencode.json` gets the equivalent: `webfetch` deny, and the user-level
+    MCP tool globs disabled the way `loxone_*` already was.
+  * The R.3 lane read sandbox, host-native half (WP-G.1): the `sandbox` block
+    turns on Claude Code's own Seatbelt for shell commands — `denyRead` for the
+    reference, `~/github/wt`, `~/.claude.json`, and the shared checkout's
+    `src tests dist legacy .wt`, with `allowRead: ["."]` re-opening the lane
+    worktree itself and a narrower deny keeping every `legacy/` closed inside
+    it. Network egress of sandboxed commands goes through the host's proxy and
+    is allowed for the package index only (`pypi.org`, `*pythonhosted.org`).
+    `failIfUnavailable` and `allowUnsandboxedCommands: false` make it a gate,
+    not a default-off convenience. The mechanism measurement (this host,
+    Claude Code 2.1.280 vs OpenCode 2.2.0, and the host-independent
+    `scripts/r3/sandbox.sb` profile for the OpenCode line) is in
+    `docs/rework/reports/WP-G.1.md`; the profile bites: every denied root
+    unreadable, the lane and the PDF cache readable.
+  * This is defence in depth, not the boundary the runbook trusts alone: the
+    dispatch line (`scripts/r3/dispatch.sh`) starts the host with no MCP
+    configuration at all, the preflight asserts no server is connected, and the
+    provenance gate still measures what a session actually wrote.
+
+diff --git a/.claude/settings.json b/.claude/settings.json
+index 6909a50..5226849 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -9,2 +9,5 @@
+       "mcp__loxone__control_gate",
++      "mcp__rea",
++      "mcp__chrome-devtools",
++      "mcp__claude-in-chrome",
+       "Bash(git push:*)",
+@@ -41,7 +44,8 @@
+       "Edit(./.gitleaks.toml)",
+-      "Edit(./uv.lock)"
++      "Edit(./uv.lock)",
++      "WebFetch",
++      "WebSearch"
+     ],
+     "ask": [
+-      "mcp__loxone",
+-      "WebFetch"
++      "mcp__loxone"
+     ]
+@@ -65,3 +69,4 @@
+         "hooks": [
+-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/deny_loxone_writes.sh", "timeout": 10 }
++          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/deny_loxone_writes.sh", "timeout": 10 },
++          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/guard_paths.sh", "timeout": 10 }
+         ]
+@@ -84,2 +89,24 @@
+     ]
++  },
++  "sandbox": {
++    "enabled": true,
++    "failIfUnavailable": true,
++    "allowUnsandboxedCommands": false,
++    "filesystem": {
++      "allowRead": ["."],
++      "denyRead": [
++        "~/github/PyLoxone",
++        "~/github/wt",
++        "~/.claude.json",
++        "~/github/aioloxone/src",
++        "~/github/aioloxone/tests",
++        "~/github/aioloxone/dist",
++        "~/github/aioloxone/legacy",
++        "~/github/aioloxone/.wt",
++        "~/github/aioloxone/.wt/**/legacy"
++      ]
++    },
++    "network": {
++      "allowedDomains": ["pypi.org", "files.pythonhosted.org", "*.pythonhosted.org"]
++    }
+   }
+diff --git a/opencode.json b/opencode.json
+index 099fb4d..6842df4 100644
+--- a/opencode.json
++++ b/opencode.json
+@@ -12,3 +12,3 @@
+     },
+-    "webfetch": "ask",
++    "webfetch": "deny",
+     "external_directory": {
+@@ -69,3 +69,7 @@
+     "loxone_*": false,
+-    "homeassistant_*": false
++    "homeassistant_*": false,
++    "rea_*": false,
++    "chrome-devtools_*": false,
++    "claude-in-chrome_*": false,
++    "kubernetes-mcp-server_*": false
+   },
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index dba6aed..2728ccc 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -2024,2 +2024,19 @@ CREDENTIAL_PATTERN = (
+
++def file_url_denied(args: dict[str, object]) -> str | None:
++    """Return the reason when a tool call opens a local file through a URL (finding G-8, patch 17).
++
++    MCP tools carry their target under names the path rules never see: an inspector
++    names it ``path`` (already judged), a browser-style navigator names it ``url``,
++    and a ``file://`` URL is a path in disguise — the same read, spelled for a tool
++    the guard did not know. Under a clean-room run no ``file://`` URL opens at all,
++    under any key: the lane reads its files through the file tools, whose paths are
++    judged, never through a browser or an MCP server’s URL field.
++    """
++    for key in ("url", "href", "uri", "file_path", "filePath", "path", "notebook_path"):
++        value = args.get(key)
++        if isinstance(value, str) and value.strip().lower().startswith("file://"):
++            return f"a clean-room run opens no local file through a tool URL ({value!r}): every file:// URL is denied"
++    return None
++
++
+ def mode_path() -> None:
+@@ -2027,2 +2044,6 @@ def mode_path() -> None:
+     args = _args(_payload())
++    if clean_room_armed():
++        url_deny = file_url_denied(args)
++        if url_deny:
++            deny(url_deny)
+     raw = os.environ.get("GUARD_PATH") or _first(args, "file_path", "filePath", "path", "notebook_path")
+diff --git a/scripts/guard/guard_paths.sh b/scripts/guard/guard_paths.sh
+index 4eb6814..e0a14b4 100755
+--- a/scripts/guard/guard_paths.sh
++++ b/scripts/guard/guard_paths.sh
+@@ -6,2 +6,5 @@
+ # plugin routes bash, shell, edit, write, patch, read, grep, glob and list here.
++# Claude’s mcp__.* matcher joins the file tools for the R.3 window (WP-G.1, finding
++# G-8): an MCP tool carries its target under path, file_path or url, and it is judged
++# here like any other tool’s — under CLEAN_ROOM every file:// URL is a denial too.
+ # Denies edits to protected or generated files, content that looks like a secret,
