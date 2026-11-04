@@ -1,0 +1,815 @@
+From: WP-G.3 (protected writes, hook bypasses and git config)
+Subject: [PATCH 16] guard: no single tool call switches the gate off
+
+    git apply docs/provenance/owner-patches/16-protected-writes-v2.patch
+
+Apply after `05`, `06`, `07`, `08` and `15`: the hunks are generated against that
+state (`-U1`, and `15` rewrites the same regions of `_policy.py` and `guard.ts`).
+Every file here is on patch `08`'s owner-only list, so the package proposes and the
+owner applies; the case scripts that prove it are edited in place in the branch.
+
+Findings G-5, G-6, G-12 and G-14 (the guard half) from
+`docs/rework/reports/REVIEW-2026-11-03-lib-guards.md`, measured on LANE-PRE, plus
+two hand-offs: `GUARD_TOKEN_BUDGET` joins the denied switch names (WP-G.2 review,
+finding F-5) and `docs/provenance/prerewrite-rev` joins the list (WP-G.4 report,
+P1). The hole in one line: the guard scripts run live from the lane's own worktree,
+so any write to them takes effect on the next call, and the reviewer reached them
+with the commands below that the guard answered allow to.
+
+  `_policy.py`        the owner-only comparison folds case the way the volume does
+                      (`SCRIPTS/guard/_policy.py` *is* `scripts/guard/_policy.py` on
+                      APFS); writers are modelled off argv (`dd of=`, `>|`, `cp -t`,
+                      `ln`, `awk -i inplace`, `perl -pi`, an interpreter given `-c`
+                      or `-e`, a globbed or `$variable` target under a listed
+                      directory); git writers that name *or could reach* a listed
+                      path (`rm`, `mv`, `stash`, `reset --hard`, `switch -f`,
+                      `checkout -f`, `update-index`, `read-tree`, `checkout-index`),
+                      including the whole-tree forms that name nothing at all; a
+                      patch read from stdin, a glob or a name with no file behind it
+                      is refused, because the patch decides its own destination;
+                      `.git/**` of any repository and the user-level agent config are
+                      never writable; hook bypasses (`-n`, any `--no-v…`,
+                      `-c core.*`/`include*`/`alias.*`, `git config` writes to those
+                      keys including `--global`) and the uv calls that rewrite the
+                      owner's `uv.lock` are denied
+  `protected-paths.txt`
+                      the gate's own inputs join the list for the R.3 window, marked
+                      for revert in R.4
+  `guard_bash.sh`     `PREK_SKIP` and `GUARD_TOKEN_BUDGET` are denied names, and the
+                      owner switches are matched after quote removal and in `${…}`
+                      building, so `ALLOW_PROTECTED""_EDIT=1` and
+                      `A=ALLOW_PROTECTED; export ${A}_EDIT=1` are refused
+  `check_protected.sh`
+  `gate_stop.sh`      both refuse to run while the common directory's `core.bare` is
+                      true: a scratch `git init` that inherited `GIT_DIR` wrote that
+                      into the shared config, and the gate must not judge a staged
+                      tree in a repository git no longer believes has a work tree
+  `.opencode/plugins/guard.ts`
+                      `apply_patch` reaches the guards, and a patch's own headers
+                      (`*** Update File:`, `--- a/…`, `+++ b/…`) are parsed and asked
+                      of the path rules before the tool runs
+
+Evidence: `docs/rework/reports/WP-G.3.md` — the before/after table for every row,
+three runs of both case scripts, the G-14 regression transcript, the R.4 revert list
+and the writer spellings this patch deliberately leaves open (the shell is
+Turing-complete; the WP-G.1 sandbox is what closes "any program can write").
+
+Non-vacuous: the new rows fail against `05`–`08`+`15` and behave against
+`05`–`08`+`15`+`16`, and `git apply -R` of this patch takes the tree back byte for
+byte.
+
+diff --git a/.opencode/plugins/guard.ts b/.opencode/plugins/guard.ts
+index 706b923..bdc01a3 100644
+--- a/.opencode/plugins/guard.ts
++++ b/.opencode/plugins/guard.ts
+@@ -16,2 +16,6 @@ const GUARDS: Record<string, string> = {
+   patch: "scripts/guard/guard_paths.sh",
++  // WP-G.3 (finding G-5): `apply_patch` was not in this map, so the one OpenCode tool
++  // that rewrites files by a name written *inside its own text* reached no guard at
++  // all, and `patch` was asked only for its argv — which never names the destination.
++  apply_patch: "scripts/guard/guard_paths.sh",
+   // WP-F.2 (finding L-3): the read tools reach the path rules too. A clean-room run
+@@ -28,5 +32,31 @@ const GUARDS: Record<string, string> = {
+
+-function runGuard(directory: string, tool: string, args: unknown) {
+-  const script = GUARDS[tool]
+-  if (!script) return
++// The tools whose arguments carry a patch, and therefore their own destinations.
++const PATCH_TOOLS = new Set(["patch", "apply_patch"])
++
++// `*** Update File:` is apply_patch's spelling of a destination; `--- a/…` and
++// `+++ b/…` are git's. A patch the guard cannot read is a write whose destination the
++// guard cannot name, so the body is read here and every name in it is asked of the
++// path rules before the tool runs (findings G-5 and G-12).
++function patchPaths(tool: string, args: Record<string, unknown>): string[] {
++  if (!PATCH_TOOLS.has(tool)) return []
++  const names: string[] = []
++  for (const key of ["patchText", "input", "patch", "diff"]) {
++    const text = args[key]
++    if (typeof text !== "string") continue
++    for (const line of text.split("\n")) {
++      const marked = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line)
++      if (marked) {
++        names.push(marked[1].trim())
++        continue
++      }
++      const header = /^(?:---|\+\+\+) (\S+)$/.exec(line)
++      if (header && header[1] !== "/dev/null") {
++        names.push(header[1].replace(/^[ab]\//, ""))
++      }
++    }
++  }
++  return [...new Set(names.filter((name) => name.length > 0 && !name.includes("*")))]
++}
++
++function runGuardScript(directory: string, script: string, tool: string, args: unknown) {
+   // WP-G.2 (finding G-10): the guard walks paths and asks git questions, and a hook
+@@ -53,2 +83,14 @@ function runGuard(directory: string, tool: string, args: unknown) {
+
++function runGuard(directory: string, tool: string, args: unknown) {
++  const given = (args ?? {}) as Record<string, unknown>
++  // A patch is judged by what its headers name, one path at a time, and then its argv
++  // is judged as usual: `apply_patch` and `patch` both reach the path rules this way.
++  for (const path of patchPaths(tool, given)) {
++    runGuardScript(directory, GUARDS["edit"], "edit", { file_path: path })
++  }
++  const script = GUARDS[tool]
++  if (!script) return
++  runGuardScript(directory, script, tool, args)
++}
++
+ // ---- OpenCode 1.x -----------------------------------------------------------
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index dba6aed..8ff1559 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -357,2 +357,9 @@ def expand(raw: str, cwd: Path) -> Path:
+         text = re.sub(r"\$\{HOME\}", home, text).replace("$HOME", home)
++    # The scratch directory the lane writes its gate output to (WP-G.3): `> $TMPDIR/log`
++    # is a write the guard can see lands outside the repository, and refusing every `$`
++    # spelling alike would only teach an agent to hide the write in a substitution.
++    for scratch in ("TMPDIR", "TMP"):
++        value = os.environ.get(scratch, "")
++        if value:
++            text = re.sub(rf"\$\{{{scratch}\}}", value, text).replace(f"${scratch}", value)
+     path = Path(text).expanduser()
+@@ -1428,2 +1435,10 @@ def gate_argv(words: list[str]) -> bool:
+         stripped = stripped[1:]
++    # WP-G.3 (finding G-12) denies `uv run` unless it carries --locked, --frozen or
++    # --no-sync, so every gate command the runbook names now arrives with one of those in
++    # second position and the exact prefix above would miss all of them. Those three
++    # words are dropped before comparing — the same command, spelled the way the
++    # lockfile rule requires it. Nothing else is dropped, so no other argv can talk its
++    # way into the list, and a *code* one-liner still misses its tuple (see
++    # `denied_one_liner`, which takes the same three words out for the same reason).
++    stripped = [word for word in stripped if word not in UV_LOCKED_FLAGS]
+     return any(
+@@ -1763,3 +1778,10 @@ def denied_one_liner(words: list[str]) -> str | None:
+     """Allow the one-liner the lane was told to run; deny the rest by argv, not by substring."""
+-    if any(words[: len(prefix)] == list(prefix) for prefix in ONE_LINER_ALLOW):
++    # WP-G.3 (finding G-12) denies `uv run` unless it carries --locked, --frozen or
++    # --no-sync, so the sanctioned argv below now arrives with one of those in it. The
++    # allow-list is exact, so the flag is taken out before comparing: the same sanctioned
++    # call, spelled the way the lockfile rule requires, stays the call it was. A
++    # one-liner with *other* code still misses the tuple and is denied — removing the
++    # flag from the comparison cannot widen what the tuple matches.
++    argv = [word for word in words if word not in UV_LOCKED_FLAGS]
++    if any(argv[: len(prefix)] == list(prefix) for prefix in ONE_LINER_ALLOW):
+         return None
+@@ -1806,6 +1828,40 @@ def segment_package(segment: str, _cwd: Path) -> str | None:
+ PROTECTED_LIST = "protected-paths.txt"
+-SHELL_WRITERS = ("rm", "unlink", "truncate", "touch", "chmod", "chown", "tee", "install", "sed", "perl")
+-SHELL_MOVERS = ("cp", "mv", "rsync")
+-GIT_PATH_WRITERS = ("checkout", "restore", "reset", "switch")
++# Writers modelled by argv (WP-G.3, finding G-5): the verb alone never told the truth —
++# `awk` rewrites only with `-i inplace`, `sed`/`perl` only with `-i`, `dd` writes where
++# `of=` says, `ln` replaces its last argument, and an interpreter given a program on the
++# command line (`python -c 'open("…","w")'`) writes whatever that text names.
++SHELL_WRITERS = ("rm", "unlink", "truncate", "touch", "chmod", "chown", "tee", "install", "sed", "perl", "awk")
++SHELL_MOVERS = ("cp", "mv", "rsync", "ln")
++CODE_WRITERS = ("python", "python3", "python2", "pypy3", "node", "nodejs", "ruby", "perl")
++INLINE_CODE_FLAGS = ("-c", "-e", "-p", "--command", "--eval", "--exec", "--print")
++IN_PLACE_FLAGS = ("-i", "--in-place")
++# git commands that put another revision's copy of a path in place, or take the current
++# one away (finding G-5: the old four did not include `git rm`, which empties the list).
++GIT_PATH_WRITERS = (
++    "checkout",
++    "restore",
++    "reset",
++    "switch",
++    "rm",
++    "mv",
++    "stash",
++    "update-index",
++    "read-tree",
++    "checkout-index",
++)
++# A command with no pathspec that still rewrites the whole working tree, owner-only paths
++# included (finding G-5: `git reset --hard HEAD~3`, `git switch -f --detach HEAD~3`,
++# `git read-tree HEAD~5`, `git checkout-index -f -a` each named nothing and each was allowed).
++GIT_WHOLE_TREE = {
++    "reset": ("--hard",),
++    "switch": ("-f", "--force", "--detach"),
++    "checkout": ("-f", "--force"),
++    "stash": ("", "push", "pop", "apply", "save"),
++    "checkout-index": ("-a", "--all"),
++}
++GIT_WHOLE_TREE_ALWAYS = ("read-tree",)  # any invocation replaces the index wholesale
++GIT_PATCHERS = ("patch", "git")
++GIT_ALL_TREE_SPELINGS = (".", "..", "./", "*", "./*", "/*", "/")
+ REDIRECT = re.compile(r">{1,2}&?\s*([^\s;&|<]+)")
++CLOBBER = re.compile(r">\|\s*([^\s;&|<]+)")  # `>|` writes where `>` would refuse to (finding G-5)
+
+@@ -1834,2 +1890,6 @@ def protected_entry(rel: str, *, exists: bool = True) -> str | None:
+     """
++    # Finding G-12: the comparison folds case the way the volume does. On APFS
++    # ``SCRIPTS/guard/_policy.py`` *is* ``scripts/guard/_policy.py``, so a rule that
++    # compared bytes let the guard rewrite itself with a capital letter in the path.
++    probe = rel.casefold() if casefold_paths() else rel
+     for entry, new_ok in protected_entries():
+@@ -1837,4 +1897,5 @@ def protected_entry(rel: str, *, exists: bool = True) -> str | None:
+             continue
++        needle = entry.casefold() if casefold_paths() else entry
+         # `scripts/guard/` covers the directory itself too: `mv dir new` rewrites it.
+-        covered = rel == entry.rstrip("/") or rel.startswith(entry)
++        covered = probe == needle.rstrip("/") or probe.startswith(needle)
+         if covered:
+@@ -1844,4 +1905,39 @@ def protected_entry(rel: str, *, exists: bool = True) -> str | None:
+
++# User-level agent configuration (WP-G.3, finding G-6): the host reads these before
++# it reads anything in the repository, so a write here rewrites the rules for every
++# project on the machine and no hook in this repository ever sees it.
++HOME_AGENT_FILES = (".claude.json",)
++HOME_AGENT_DIRS = (".claude/", ".config/opencode/", ".codex/", ".config/agent/")
++
++
++def never_writable(path: Path) -> str | None:
++    """Return why this path is never writable, wherever it lives, or None.
++
++    Two places are outside the owner-only list on purpose and belong here instead
++    (finding G-6): a repository's own ``.git`` — hooks, config and index, of *any*
++    repository, so also the shared checkout's from a lane and a linked worktree's
++    ``.git`` pointer file — and the user-level agent configuration, which no
++    repository's staged-tree hook can see.
++    """
++    if ".git" in path.parts:
++        return (
++            f"{path} is inside a repository's .git directory: the hooks, the configuration "
++            "and the index are what the gates run from, not a workspace"
++        )
++    home = Path(os.environ.get("HOME", "")).expanduser().resolve()
++    if str(home) and under(path, home):
++        try:
++            rel = path.relative_to(home).as_posix()
++        except ValueError:
++            return None
++        if rel.startswith(HOME_AGENT_DIRS) or rel in HOME_AGENT_FILES or rel.startswith(".claude/settings"):
++            return f"{path} is user-level agent configuration: an agent does not write its own rules"
++    return None
++
++
+ def protected_write(path: Path) -> str | None:
+     """Return why ``path`` may not be rewritten by a shell command, or None when it may."""
++    always = never_writable(path)
++    if always:
++        return always
+     root = worktree_root(path) or session_root()
+@@ -1863,4 +1959,65 @@ def protected_write(path: Path) -> str | None:
+ def redirect_targets(segment: str) -> list[str]:
+-    """Return the files a segment redirects into: `>`, `>>`, `2>` and `&>` all reach a path."""
+-    return [target for target in REDIRECT.findall(segment) if not target.startswith("&")]
++    """Return the files a segment redirects into: `>`, `>>`, `2>`, `&>` and `>|` all reach a path."""
++    return [target for target in (*REDIRECT.findall(segment), *CLOBBER.findall(segment)) if not target.startswith("&")]
++
++
++META_START = re.compile(r"[*?\[]|\$\{|\$[A-Za-z_0-9]")
++
++
++def unexpanded_prefix(raw: str) -> str:
++    """The literal part of a path token, up to the first glob or `$` the shell still has to expand."""
++    match = META_START.search(raw)
++    return raw[: match.start()] if match else raw
++
++
++def listed_entries() -> list[str]:
++    """Every entry on the owner-only list, in file order."""
++    return [entry for entry, _ in protected_entries()]
++
++
++def reachable_listed_entry(word: str, root: Path) -> str | None:
++    """The owner-only entry a glob or `$variable` target could name once the shell has expanded it.
++
++    Finding G-5: `echo x > scripts/gu*/_policy.py` and `f=…; echo x > $f` name the guard
++    through something the guard cannot resolve here. The literal prefix is the only thing
++    the shell is *certain* to keep, so the question asked is whether a listed path is
++    inside that prefix, or the prefix inside it — as text, because a pattern usually cuts
++    a name in half (`gu*` for `guard`), and as a directory that never matches anything.
++    """
++    target = fold(expand(unexpanded_prefix(word).rstrip("/") or ".", root)).rstrip("/")
++    for entry in listed_entries():
++        listed = fold(expand(entry, root))
++        # The prefix and the listed path are compared as text, in both directions: the
++        # pattern usually cuts a name in half (`scripts/gu*` for `scripts/guard/`) and a
++        # variable usually sits inside a listed directory (`scripts/guard/$name`).
++        if listed.startswith(target) or target.startswith(f"{listed.rstrip('/')}/") or target == listed.rstrip("/"):
++            return entry
++    return None
++
++
++def write_reachable(base: Path, word: str, label: str) -> str | None:
++    """Why writing to ``word`` is refused: it names a listed path, or a spelling that could reach one.
++
++    Three shapes, in the order the shell answers them: a plain name, a name the guard can
++    still resolve (``$PWD``, ``$TMPDIR``, an absolute path), and a name it cannot
++    (`scripts/gu*…`, ``$f``) where the only honest answer is what the spelling *could*
++    reach (finding G-5: `echo x > scripts/gu*/_policy.py` and `f=…; echo x > $f` are the
++    same write as `> scripts/guard/_policy.py`).
++    """
++    if not is_glob(word) and not UNEXPANDED.search(word):
++        why = protected_write(expand(word, base))
++        return f"{label} rewrites {why}" if why else None
++    if UNEXPANDED.search(word):
++        resolved = expand(word.replace("$PWD", str(base)).replace("${PWD}", str(base)), base)
++        if "$" not in resolved.as_posix():  # the shell had nothing left to expand
++            why = protected_write(resolved)
++            return f"{label} rewrites {why}" if why else None
++    for path in expand_all(word, base):
++        why = protected_write(path)
++        if why:
++            return f"{label} lands on {why}"
++    entry = reachable_listed_entry(word, base)
++    if entry:
++        return f"{label} could reach {entry} (owner-only) once the shell expands it"
++    return None
+
+@@ -1880,6 +2037,20 @@ def patch_headers(argument: Path) -> list[str]:
+
++def whole_tree_rewrite(subcommand: str, args: list[str]) -> bool:
++    """True when this git command carries no pathspec and moves the whole tree anyway."""
++    if subcommand in GIT_WHOLE_TREE_ALWAYS:
++        return True
++    triggers = GIT_WHOLE_TREE.get(subcommand, ())
++    if not args:
++        return "" in triggers
++    if subcommand == "stash":  # `git stash list` reads; `git stash` takes the whole tree
++        return args[0] in triggers
++    return any(word in triggers for word in args)
++
++
+ def git_write_denied(directory: Path, subcommand: str, args: list[str]) -> str | None:
+-    """Return why this git command puts another revision's copy of an owner-only path in place."""
++    """Return why this git command rewrites, hides or replaces an owner-only path."""
+     if subcommand == "apply":
+         return patch_write_denied(directory, args)
++    if subcommand == "am":
++        return patch_write_denied(directory, args, "git am")
+     if subcommand not in GIT_PATH_WRITERS:
+@@ -1887,6 +2058,19 @@ def git_write_denied(directory: Path, subcommand: str, args: list[str]) -> str |
+     root = worktree_root(directory) or directory
+-    for word in pathspec_arguments(args):
+-        why = protected_write(expand(word, root))
++    paths = pathspec_arguments(args)
++    if not paths and whole_tree_rewrite(subcommand, args):
++        entry = reachable_listed_entry(".", root)
++        if entry:
++            return (
++                f"git {subcommand} {' '.join(args)} names no path, so it rewrites the whole working "
++                f"tree — {entry} (owner-only) with it"
++            )
++    for word in paths or [word for word in args if not word.startswith("-")]:
++        if word in GIT_ALL_TREE_SPELINGS:
++            entry = reachable_listed_entry(".", root)
++            if entry:
++                return f"git {subcommand} … {word} covers the whole tree, {entry} (owner-only) with it"
++            continue
++        why = write_reachable(root, word, f"git {subcommand} … {word}")
+         if why:
+-            return f"git {subcommand} … {word} overwrites {why} with another revision's copy"
++            return why
+     return None
+@@ -1894,12 +2078,43 @@ def git_write_denied(directory: Path, subcommand: str, args: list[str]) -> str |
+
+-def patch_write_denied(directory: Path, args: list[str]) -> str | None:
++def patch_sources(words: list[str]) -> list[str]:
++    """The files this segment reads a patch from; `<` is how a shell feeds one (`patch -p1 < p`)."""
++    sources = []
++    for index, word in enumerate(words):
++        if word == "<" and index + 1 < len(words):
++            sources.append(words[index + 1])
++        elif not word.startswith(("-", "<")):
++            sources.append(word)
++    return sources
++
++
++def patch_input_denied(label: str, sources: list[str]) -> str:
++    """Why a patch the guard cannot open is refused: the patch decides its own destinations."""
++    if not sources:
++        return (
++            f"{label} reads the patch from stdin: the headers name the destination and the guard "
++            "cannot see them (finding G-12). Write the patch to a file and name it."
++        )
++    return (
++        f"{label} {sources[0]} names a patch by a pattern the guard cannot resolve, so it cannot "
++        f"say which owner-only path the patch rewrites (finding G-12). Name the file."
++    )
++
++
++def patch_write_denied(directory: Path, args: list[str], label: str = "git apply") -> str | None:
+     """Return why `git apply <file>` rewrites an owner-only path: the patch says which one it touches."""
+     root = worktree_root(directory) or directory
+-    for word in args:
+-        if word.startswith("-"):
+-            continue
+-        for header in patch_headers(expand(word, directory)):
++    sources = patch_sources(args)
++    if not sources or any(is_glob(word) or UNEXPANDED.search(word) for word in sources):
++        return patch_input_denied(label, sources)
++    for word in sources:
++        target = expand(word, directory)
++        if not target.is_file():
++            # The name is not a pattern and not a pipe, but there is no file behind it
++            # either: the guard cannot read a destination out of something it cannot
++            # open, and a patch that does not exist here may exist where it runs.
++            return patch_input_denied(label, [word])
++        for header in patch_headers(target):
+             why = protected_write(expand(header, root))
+             if why:
+-                return f"git apply {word} rewrites {why}"
++                return f"{label} {word} rewrites {why}"
+     return None
+@@ -1922,3 +2137,4 @@ def patcher_denied(segment: str, base: Path, cwd: Path) -> str | None:
+     never a destination. Hence patchers are not treated as writers above, and their
+-    headers are read here instead.
++    headers are read here instead. Finding G-12: that only works for a patch the guard
++    can open, so stdin and a globbed name are refused outright.
+     """
+@@ -1931,6 +2147,12 @@ def patcher_denied(segment: str, base: Path, cwd: Path) -> str | None:
+     root = worktree_root(base) or session_root()
+-    for word in words[1:]:
+-        if word.startswith(("-", "<")):
+-            continue
+-        for header in patch_headers(expand(word, base)):
++    sources = patch_sources(words[1:])
++    if verb == "patch" and not sources:
++        return patch_input_denied(verb, sources)
++    for word in sources:
++        if is_glob(word) or UNEXPANDED.search(word):
++            return patch_input_denied(verb, [word])
++        target = expand(word, base)
++        if not target.is_file():
++            return patch_input_denied(verb, [word])
++        for header in patch_headers(target):
+             why = protected_write(expand(header, root))
+@@ -1941,4 +2163,45 @@ def patcher_denied(segment: str, base: Path, cwd: Path) -> str | None:
+
+-def written_paths(segment: str, base: Path) -> list[Path]:
+-    """Return the paths this segment's verb writes to — empty when its verb writes nothing."""
++def in_place_edit(verb: str, words: list[str]) -> bool:
++    """True when this `sed`/`perl`/`awk` rewrites its files instead of printing them."""
++    if verb == "awk":  # `awk -i inplace` is two words; `sed -i.bak` and `perl -pi` are one
++        for index, word in enumerate(words):
++            if word in ("-i", "--in-place") and "inplace" in " ".join(words[index + 1 : index + 3]):
++                return True
++        return False
++    return any(
++        word.startswith(("-i", "--in-place")) or re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", word)
++        for word in words[1:]
++    )
++
++
++QUOTED_TEXT = re.compile(r"[\"']([^\"'\n]{2,300})[\"']")
++SLASHED_TEXT = re.compile(r"[A-Za-z0-9._~$/*-]*/[A-Za-z0-9._~$/*?-]*")
++
++
++def inline_code_targets(words: list[str]) -> list[str]:
++    """Paths named inside a program given on the command line.
++
++    `python3 -c "open('scripts/guard/protected-paths.txt','w')"` rewrites a guard and
++    names it in *neither* argv position a writer model reads: the target only appears
++    inside the program text (finding G-5). Everything quoted and everything with a
++    slash in it is offered to the same owner-only test; a word that is not a path
++    simply matches nothing.
++    """
++    targets: list[str] = []
++    for index in range(1, len(words) - 1):
++        if words[index] not in INLINE_CODE_FLAGS:
++            continue
++        program = words[index + 1]
++        targets.extend(QUOTED_TEXT.findall(program))
++        targets.extend(SLASHED_TEXT.findall(program))
++    return targets
++
++
++def written_words(segment: str) -> list[str]:
++    """The path *spellings* this segment's verb writes to, unexpanded.
++
++    Kept as text and not ``Path``: a `$f` or a `scripts/gu*/…` is judged by what it
++    could reach (finding G-5), and resolving it here would name a file that does not
++    exist and quietly allow the write.
++    """
+     words = tokens(segment)
+@@ -1947,10 +2210,28 @@ def written_paths(segment: str, base: Path) -> list[Path]:
+     verb = Path(words[0]).name
+-    arguments = [word for word in words[1:] if not word.startswith("-")]
++    rest = words[1:]
++    if verb == "dd":
++        return [word[3:] for word in rest if word.startswith("of=")]
++    arguments = [word for word in rest if not word.startswith("-")]
++    if verb in ("sed", "perl", "awk"):
++        # `perl -pi -e s/a/b/ f` names the file in argv *and* the edit in the program
++        # text, so both are offered: whichever spelling reaches a listed path is enough.
++        if not in_place_edit(verb, words):
++            return inline_code_targets(words) if verb in ("perl", "awk") else []
++        return arguments + inline_code_targets(words)
++    if verb in CODE_WRITERS:
++        return inline_code_targets(words)
+     if verb in SHELL_MOVERS:
+-        arguments = arguments[-1:]  # for cp, mv and rsync the last argument is the destination
+-    elif verb not in SHELL_WRITERS:
+-        return []
+-    elif verb in ("sed", "perl") and not any(word.startswith("-i") for word in words[1:]):
+-        return []  # without -i they print the file, they do not rewrite it
+-    return [expand(word, base) for word in arguments]
++        target = ""
++        for index, word in enumerate(rest):
++            if word in ("-t", "--target-directory") and index + 1 < len(rest):
++                target = rest[index + 1]
++            elif word.startswith("--target-directory="):
++                target = word.partition("=")[2]
++        if target:  # `cp -t <dir> file…`: every argument lands *inside* <dir>
++            directory = target.rstrip("/")
++            return [target, *(f"{directory}/{Path(word).name}" for word in arguments)]
++        return arguments[-1:]  # for cp, mv, rsync and ln the last argument is the destination
++    if verb in SHELL_WRITERS:
++        return arguments
++    return []
+
+@@ -1961,5 +2242,5 @@ def segment_writes(segment: str, cwd: Path) -> str | None:
+     for target in redirect_targets(segment):
+-        why = protected_write(expand(target, base))
++        why = write_reachable(base, target, "a redirection")
+         if why:
+-            return f"a redirection rewrites {why}"
++            return why
+     git = git_command(segment, cwd)
+@@ -1970,7 +2251,103 @@ def segment_writes(segment: str, cwd: Path) -> str | None:
+         return why
+-    verb = Path(tokens(segment)[0]).name if tokens(segment) else ""
+-    for path in written_paths(segment, base):
+-        why = protected_write(path)
++    verb = Path(tokens(segment)[0]).name if tokens(segment) else "a writer"
++    for word in written_words(segment):
++        why = write_reachable(base, word, verb)
+         if why:
+-            return f"{verb} rewrites {why}"
++            return why
++    return None
++
++
++# --------------------------------------------------------------------------
++# hook bypasses and dependency re-writes (WP-G.3, findings G-6 and G-12)
++# --------------------------------------------------------------------------
++
++# The git commands that run the local gate; each one carries a switch that does not.
++GIT_HOOK_RUNNERS = ("commit", "merge", "am", "rebase", "cherry-pick", "revert")
++# The keys that decide which hooks run, which tree is the repository and what a git
++# word means. A `-c` for these changes the gate for one call; `git config` changes it
++# for every call after it, in this repository or — with `--global` — on the machine.
++GIT_CONFIG_KEYS = re.compile(r"^(core\.|include|alias\.)", re.IGNORECASE)
++GIT_CONFIG_READS = ("--get", "--get-all", "--get-regexp", "--list", "-l")
++GIT_CONFIG_WRITES = ("--add", "--unset", "--unset-all", "--replace-all")
++GIT_GLOBAL_SCOPES = ("--global", "--system", "--worktree")
++# uv re-resolves and rewrites `uv.lock` unless it is told not to touch the environment,
++# and `uv.lock` is owner-only (finding G-12: `uv add httpx` rewrote it in one call).
++UV_REWRITE = ("add", "remove", "rm", "lock", "pip")
++UV_SYNCING = ("run", "sync")
++UV_LOCKED_FLAGS = ("--locked", "--frozen", "--no-sync")
++
++
++def git_bypass_denied(segment: str, cwd: Path) -> str | None:
++    """Return why this git call skips the local gate, points it elsewhere or redefines it."""
++    words = tokens(segment)
++    for index, word in enumerate(words):
++        if word == "-c" and index + 1 < len(words):
++            key = words[index + 1].partition("=")[0]
++        elif word.startswith("-c") and len(word) > 2 and not word.startswith("--"):
++            key = word[2:].partition("=")[0]
++        elif word.startswith("--config-env") and "=" in word:
++            key = word.partition("=")[2].partition("=")[0]
++        else:
++            continue
++        if GIT_CONFIG_KEYS.match(key):
++            return (
++                f"git -c {key}=… changes git's own behaviour for this call: core.*, include* and "
++                "alias.* decide which hooks run and which tree is the repository (finding G-6)"
++            )
++    git = git_command(segment, cwd)
++    if git is None:
++        return None
++    _directory, subcommand, args = git
++    if subcommand in GIT_HOOK_RUNNERS:
++        for word in args:
++            if word.startswith("--no-") and "--no-verify".startswith(word):
++                return f"git {subcommand} {word} skips the pre-commit and commit-msg hooks (finding G-6)"
++            if word.startswith("-") and not word.startswith("--") and "n" in word[1:]:
++                return f"git {subcommand} {word} skips the pre-commit and commit-msg hooks (finding G-6)"
++    if subcommand == "config":
++        return git_config_denied(args)
++    return None
++
++
++def git_config_denied(args: list[str]) -> str | None:
++    """Refuse a `git config` that *writes* a key which decides where the gate runs from."""
++    if any(word in GIT_CONFIG_READS for word in args):
++        return None
++    writing = any(word in GIT_CONFIG_WRITES for word in args)
++    for index, word in enumerate(args):
++        if word.startswith("-") or not GIT_CONFIG_KEYS.match(word):
++            continue
++        if not (writing or index + 1 < len(args)):
++            return None  # `git config core.bare` on its own asks a question, it does not answer it
++        scope = (
++            ", and --global/--system/--worktree takes it outside this repository"
++            if any(flag in args for flag in GIT_GLOBAL_SCOPES)
++            else ""
++        )
++        return f"git config {word} … re-points the local gate{scope} (finding G-6)"
++    return None
++
++
++def uv_denied(segment: str) -> str | None:
++    """Refuse the uv call that re-resolves the dependencies the owner pinned."""
++    words = tokens(segment)
++    verb = ""
++    following: list[str] = []
++    for index, word in enumerate(words):
++        if Path(word).name == "uv":
++            verb = words[index + 1] if index + 1 < len(words) else ""
++            following = words[index + 2 :]
++            break
++    if not verb:
++        return None
++    if verb in UV_REWRITE:
++        return (
++            f"uv {verb} rewrites uv.lock and the environment, which are owner-only (finding G-12). "
++            "Ask the owner for the dependency; R.3 uses what patch 09 pins."
++        )
++    if verb in UV_SYNCING and not any(word in UV_LOCKED_FLAGS for word in following):
++        return (
++            f"uv {verb} without --locked, --frozen or --no-sync re-resolves and rewrites uv.lock, "
++            "which is owner-only (finding G-12). Write `uv run --no-sync …`."
++        )
+     return None
+@@ -1979,4 +2356,7 @@ def segment_writes(segment: str, cwd: Path) -> str | None:
+ def mode_writes() -> None:
+-    """Deny a shell command that rewrites an owner-only path, segment by segment."""
+-    command = os.environ.get("GUARD_COMMAND", "")
++    """Deny a shell command that rewrites an owner-only path or routes around the local gate."""
++    # `>|` is bash's clobber redirect: a write exactly like `>`, and the segment splitter
++    # reads its `|` as a pipe — which is how `echo x >| scripts/guard/_policy.py` reached
++    # the guard as two segments holding no redirection at all (finding G-5, measured).
++    command = os.environ.get("GUARD_COMMAND", "").replace(">|", ">")
+     if not command:
+@@ -1988,2 +2368,5 @@ def mode_writes() -> None:
+             deny(f"{why} (AGENTS.md: owner-maintained). Propose the change in your reply; the owner applies it.")
++        bypass = git_bypass_denied(segment, cwd) or uv_denied(segment)
++        if bypass:
++            deny(f"{bypass} (AGENTS.md rules 11 and 12). The hooks and the lockfile are the gate: run it.")
+         cwd = advance_cwd(segment, cwd)
+@@ -2097,2 +2480,5 @@ def edit_rules(rel: str, target: Path) -> None:
+     name = Path(rel).name
++    always = never_writable(target)
++    if always:
++        deny(f"{always} (WP-G.3, finding G-6).")
+     if name in AGENT_SHADOWS:
+@@ -2270,4 +2656,12 @@ MODES = {"path": mode_path, "clean-room": mode_clean_room, "writes": mode_writes
+ def main(argv: list[str]) -> int:
+-    """Run one mode; the mode itself allows (exit 0) or denies (exit 2)."""
+-    runner = MODES.get(argv[1] if len(argv) > 1 else "")
++    """Run one mode; the mode itself allows (exit 0) or denies (exit 2).
++
++    An unexpected exception used to reach the adapter as exit code 1, which every host
++    reads as "no verdict" and answers *allow*: a guard that crashes on
++    `git reset --hard HEAD~3` lets `git reset --hard HEAD~3` through (found while writing
++    the WP-G.3 rules, and it is the same fail-open shape WP-G.2's finding G-10 is about).
++    A guard that cannot answer denies, and says what broke, so it is noticed and fixed.
++    """
++    mode = argv[1] if len(argv) > 1 else ""
++    runner = MODES.get(mode)
+     if runner is None:
+@@ -2275,3 +2669,8 @@ def main(argv: list[str]) -> int:
+         return 0
+-    runner()
++    try:
++        runner()
++    except SystemExit:
++        raise
++    except Exception as error:  # noqa: BLE001 - fail closed: a guard that broke is not a pass
++        deny(f"guard error in mode {mode}: {type(error).__name__}: {error}; the guard fails closed (WP-G.3)")
+     return 0
+diff --git a/scripts/guard/gate_stop.sh b/scripts/guard/gate_stop.sh
+index 7d46e0d..a3736f5 100755
+--- a/scripts/guard/gate_stop.sh
++++ b/scripts/guard/gate_stop.sh
+@@ -11,6 +11,26 @@ cd "$GUARD_ROOT" || exit 0
+
++failures=""
++
++# WP-G.3 (finding G-14): the same check check_protected.sh makes, asked here first
++# because the Stop hook is where a lane notices the damage soonest — it runs in the
++# lane's own hook environment, before the agent reports done. A scratch `git init` that
++# inherited GIT_DIR decides it is bare and writes core.bare=true into the *common*
++# config, and every later git command in that checkout then fails for a reason that has
++# nothing to do with the change. Asked of the common directory's own file, so the
++# hook's GIT_DIR cannot point the question somewhere else, and before the "no Python
++# changes" shortcut: a broken checkout is a failure whether or not anything is to test.
++common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
++if [ -n "$common_dir" ] &&
++    [ "$(git config --file "$common_dir/config" --get core.bare 2>/dev/null)" = "true" ]; then
++    failures+="## core.bare in the common git config"$'\n'\
++"core.bare is true in ${common_dir}/config: a scratch repository wrote its configuration into a
++real one (WP-G.3, finding G-14). Set it back to false and scrub GIT_DIR and GIT_INDEX_FILE from
++the script that did it; nothing else in this checkout works until you do."$'\n\n'
++fi
++
+ changed="$( { git diff --name-only HEAD -- '*.py' '*.pyi'; git ls-files --others --exclude-standard -- '*.py' '*.pyi'; } 2>/dev/null | sort -u)"
+-[ -z "$changed" ] && exit 0
++if [ -z "$changed" ] && [ -z "$failures" ]; then
++    exit 0
++fi
+
+-failures=""
+ run() {  # run <label> <command...>
+@@ -24,7 +44,9 @@ run() {  # run <label> <command...>
+
+-# shellcheck disable=SC2086 # word splitting of the file list is intended
+-run "ruff check" uv run --no-sync ruff check --quiet -- $changed
+-run "ruff format --check" uv run --no-sync ruff format --check --quiet -- $changed
+-run "mypy" uv run --no-sync mypy
+-run "pytest (fast subset)" uv run --no-sync pytest -x -q -m "not slow" --no-cov -p no:cacheprovider
++if [ -n "$changed" ]; then
++    # shellcheck disable=SC2086 # word splitting of the file list is intended
++    run "ruff check" uv run --no-sync ruff check --quiet -- $changed
++    run "ruff format --check" uv run --no-sync ruff format --check --quiet -- $changed
++    run "mypy" uv run --no-sync mypy
++    run "pytest (fast subset)" uv run --no-sync pytest -x -q -m "not slow" --no-cov -p no:cacheprovider
++fi
+
+diff --git a/scripts/guard/guard_bash.sh b/scripts/guard/guard_bash.sh
+index 0583d26..9726aef 100755
+--- a/scripts/guard/guard_bash.sh
++++ b/scripts/guard/guard_bash.sh
+@@ -50,4 +50,16 @@ fi
+ # the *name* here is what makes them human acts (AGENTS.md rules 11 and 12).
+-deny_if '--no-verify|(^|[[:space:]])SKIP=|ALLOW_PROTECTED_EDIT|PRE_COMMIT_ALLOW_NO_CONFIG|HUMAN_DCO' \
++#
++# WP-G.3 (finding G-6) widens this in three ways, because the reviewer reached each of
++# them past the literal name: `PREK_SKIP` is prek 0.5.9's own spelling of the skip,
++# `GUARD_TOKEN_BUDGET` switches the policy's fail-closed deadline (a guard that runs
++# out of time and reports nothing lets the call through, WP-G.2 finding G-5), and the
++# owner switches are matched on a *part* of the name and after quote removal, so
++# `A=ALLOW_PROTECTED; export ${A}_EDIT=1` and `ALLOW_PROTECTED""_EDIT=1` are refused
++# too. A case script still spells the name in parts, so it can run and test this.
++OWNER_SWITCHES='ALLOW_PROTECTED|HUMAN_DCO|PREK_SKIP|PRE_COMMIT_ALLOW_NO_CONFIG|GUARD_TOKEN_BUDGET'
++deny_if "--no-verify|(^|[[:space:]])SKIP=|${OWNER_SWITCHES}" \
+     "Hook bypasses are not allowed for agents. Fix the failure instead."
++if printf '%s' "$cmd" | tr -d "\"'" | grep -Eiq -- "${OWNER_SWITCHES}"; then
++    guard_deny "Hook bypasses are not allowed for agents, not even spelled around a quote or built in \${…}."
++fi
+ deny_if 'git[[:space:]]+commit[^;&|]*([[:space:]]-s([[:space:]]|$)|--signoff|signed-off-by)' \
+diff --git a/scripts/guard/check_protected.sh b/scripts/guard/check_protected.sh
+index ba39afc..0163e28 100755
+--- a/scripts/guard/check_protected.sh
++++ b/scripts/guard/check_protected.sh
+@@ -20,2 +20,20 @@ list="$repo_root/scripts/guard/protected-paths.txt"
+
++# WP-G.3 (finding G-14): a hook environment carries GIT_DIR and GIT_INDEX_FILE, and a
++# `git init` that sees a GIT_DIR not ending in `/.git` decides it is bare and writes
++# `core.bare = true` into the *common* config — which is how the shared checkout came to
++# answer "fatal: this operation must be run in a work tree" for every later command.
++# This hook cannot repair that, and it must not run quietly on top of it: the staged
++# tree it is judging belongs to a repository git no longer believes has one. Checked
++# before the owner's escape, because a flipped core.bare is never what the owner
++# intended, and asked of the common directory's own file so the hook's GIT_DIR cannot
++# point the question somewhere else.
++common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
++if [ -n "$common_dir" ] &&
++    [ "$(git config --file "$common_dir/config" --get core.bare 2>/dev/null)" = "true" ]; then
++    echo "protected-files: core.bare is true in $common_dir/config: a scratch repository wrote its" \
++        "configuration into a real one (WP-G.3, finding G-14). Set it back to false, and scrub" \
++        "GIT_DIR GIT_INDEX_FILE from the script that did it." >&2
++    exit 1
++fi
++
+ [ "${ALLOW_PROTECTED_EDIT:-}" = "1" ] && exit 0
+diff --git a/scripts/guard/protected-paths.txt b/scripts/guard/protected-paths.txt
+index ccf1d20..25cd074 100644
+--- a/scripts/guard/protected-paths.txt
++++ b/scripts/guard/protected-paths.txt
+@@ -36 +36,26 @@ scripts/guard/
+ uv.lock
++
++# --- WP-G.3, findings G-12 and G-17: the gate's own inputs -----------------------
++# R.3 judges a lane with files an agent could edit while the lane ran: the similarity
++# checker and its allowlist, the interface snapshot, the case scripts the preflight
++# probes with (a script that always says "denied" makes any guard look correct), the
++# dependency pins and the two files that say what a lane may not read. Editing one of
++# those is editing the gate, so they join the list.
++#
++# R.3 WINDOW, REVERT IN R.4: drop the nine lines below once the lanes are merged and
++# the gate has CODEOWNERS of its own (the revert list is in docs/rework/reports/WP-G.3.md
++# and docs/provenance/owner-patches/README.md). The release skill and the two lane
++# markers are the exception: those stay owner-only because an agent writes its own
++# clean-room rules by editing them.
++scripts/provenance/
++docs/provenance/interface/
++docs/provenance/owner-patches/
++tests/provenance/test_r3_lanes.py
++pyproject.toml
++conftest.py
++.r3-forbidden
++.r3-removal
++.agents/skills/release/SKILL.md
++# WP-G.4's hand-off: the anchor every diff is measured from. A lane that moves it
++# moves the answer.
++docs/provenance/prerewrite-rev
