@@ -432,6 +432,18 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   (one place) and its table test.
 - **Why it matters:** the read-only flag is the difference between an
   entity the user can drive and a silent no-op.
+- **Note (2026-11-04, WP-G.13):** the entry's scope widened with
+  `docs/spec/structure.md` SR-6.4's side split. Two things this survey
+  should now also settle when a marked project is found: (a) whether a
+  control marked read-only for *external* connections carries **only**
+  bit 5 or bits 1 and 5 together — the spec's per-side reading (bit 1
+  gates local, bit 5 gates external, never "either of 1/5") is [I] until
+  seen; and (b) what firmware itself does on the wrong side — a local
+  command to an external-read-only control is *allowed* by the spec's
+  library-side check, and whether the device nonetheless refuses is
+  unobserved. Library behaviour on a side the caller cannot name
+  (`is_writable(..., external=None)`, SR-6.4) is prescriptive and needs
+  no observation: it refuses when either read-only bit is set.
 - **Result:** open (needs a volunteer project with marked blocks; the
   owner's house has none)
 
@@ -1576,7 +1588,7 @@ after a password change, duplicate-entry abort) and will live in
   separator constant once each, and record which form the firmware wants.
 - **Result:** open
 
-### LC-R.2b-1. Firmware version shapes, the 7.0 floor, and the firmware-11-15-reports-8 claim — volunteer with firmware 11–15 wanted
+### LC-R.2b-1. Firmware version shapes, the 7.0 floor claim (superseded — see the 2026-11-04 note), and the firmware-11-15-reports-8 claim — volunteer with firmware 11–15 wanted
 
 - **Helpers:** the three firmware helpers of the rebuilt structure layer
   (normalise-to-string, numeric-parts, at-or-above-floor — named per
@@ -1611,6 +1623,19 @@ after a password change, duplicate-entry abort) and will live in
 - **Why it matters:** the floor drives an "unsupported firmware" repair
   issue; a wrong claim hardened into the API would mislead users of old
   devices forever.
+- **Note (2026-11-04, WP-G.13):** the floor framing of item (2) is
+  superseded on the spec side. `docs/spec/structure.md` SR-2.3 now pins
+  `MINIMUM_SUPPORTED_FIRMWARE = (10, 2, 0)` — the floor is this library's
+  decision sitting where its only specified token path (JWT acquisition,
+  `auth.md` §4.9) begins [D Communicating v16 p. 4, 29], not a claim about
+  the first firmware that served the websocket protocol; the merged
+  `(7, 0, 0)` constant is a flagged carry-over awaiting the structure
+  lane's flip. Survey items (1) (string-vs-list shapes per generation) and
+  (3) (the 11–15-reports-8 claim) stand unchanged, and SR-2.1/SR-2.4 keep
+  their [I, LC-R.2b-1] tags on exactly those two halves. The optional
+  "try one library connect on a 6.x/7.0.x device" step below is no longer
+  a floor test — it is corroborating curiosity about what old devices
+  speak, and it stays because it is read-only.
 - **Result:** open (needs volunteers; the owner's house is Gen 1, fw 17)
 
 ### LC-R.2b-2. Structure-file key spellings in the wild — read-only survey, any project per generation
