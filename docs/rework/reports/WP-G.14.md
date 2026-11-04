@@ -182,6 +182,33 @@ pass/fail pair stand:
 | **LC-G.14-1** (new) | Does a Dimmer position at/below the circuit min read as 0 %? (`position_to_percent` at-or-below-min branch, `ctl-lt-026`) |
 | **LC-G.14-2** (new) | Which free-form `details.type` strings do real Meters carry? (retired the unrecorded field-run `[O]`) |
 
+## REVIEW-G.10 R-7 (folded in, 2026-11-04)
+
+R-7 reported that the controls README still taught the top-level
+`"error"`-instead-of-`"expect"` spelling that G.10's `docs/spec/README.md`
+§3 **V-2** forbids. The offending sentence exists on G.10's own base; on
+this branch the T-80 rewrite had already replaced it (all five files were
+migrated at `9d2c2fe`). What R-7 correctly exposed was the ownership
+wording, fixed in a follow-up commit after `7c44c4f`: §Vectors now **cites** §3 V-1
+and V-2 as the single normative owner of the case shape and the failure
+spelling instead of restating them, names **V-3** for keeping vectors
+language-neutral (the §Refusal words class table binds the library, never
+a vector), and keeps **CG-G10-8** (`docs/spec/contract-pending.md`) as the
+single word→class mapping.
+
+Hand-off items for G.10 (their file, not edited here):
+
+1. **V-2's history sentence is done and slightly undercounts.** On
+   `df26724` it is **seven** top-level keys across seven cases —
+   `ctl-cl-019`, `ctl-en-008`, `ctl-au-008`, `ctl-sy-010`, `ctl-sy-012`,
+   `ctl-lt-025` (`error`) plus `ctl-ir-007` (`errors`) — not six; this
+   lane migrated all seven, so when G.14 and G.10 land together the
+   "they are history, the owning lane migrates them" clause can be
+   marked settled for the controls layer.
+2. **§2.1 rows:** this WP adds **no new vector file** (the five
+   `controls-*.json` all existed; only README §Vectors gained the fifth
+   row per T-3), so the 20/20 mapping check needs no new row from here.
+
 ## Owner items
 
 1. **Full LIVE-CHECKS restatement (T-51 remainder)**: 15 `F#…` ids are cited
