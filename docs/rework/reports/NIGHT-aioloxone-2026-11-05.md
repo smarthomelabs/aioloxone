@@ -46,4 +46,5 @@ with 10/10 merged).
 
 | Time | Pkg | Action | Result |
 |---|---|---|---|
-| 13:01 | — | night log opened, wave-1a runners about to be dispatched | — |
+| 13:01 | — | night log opened (`6546c55` = new main tip, docs-only) | — |
+| 13:03 | wave 1a | **H.1 dispatched** (apply CG-G10 ruling to contract/schema/snapshot, off `6546c55`, gate role) and **H.2 dispatched** (lane repositories with no derived code, owner patch 20; dispatch.sh regions to be reported for H.4's rebase) — both with the queue's run prompt verbatim + environment corrections (GIT_* scrub list, `.wt/main` forbidden, no `prek install`, commit-first) | running |
