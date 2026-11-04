@@ -102,3 +102,34 @@ I tested a copy of `/private/tmp/claude-501/aiolx-p19/scripts/guard` in a scratc
 4. **Sandbox scope:** deny `SHARED/.git/objects` reads to everything except git itself, or accept A-4 explicitly as relying on agent honesty. (A-4)
 5. **dispatch.sh:** fix the removal loop and assert the removal commit is the planned one. (A-8)
 6. **Runbook vs guard:** make the runbook and the guard agree. (A-13)
+
+## Same-day addendum — A-1…A-4 and A-17 addressed at the lane-layout level (WP-H.2, 2026-11-04)
+
+WP-H.2 did not narrow the guard around these findings; it removed the layout
+they measured. Lanes are no longer worktrees of the shared checkout: each is
+a fresh, separate repository built by `scripts/r3/build-lane-repo.sh` into
+`$R3_LANES/<lane>` (default `~/r3-lanes`), whose **single base commit never
+contained a derived body** (interface stubs in place, allow-listed clean
+inputs only), with a pre-commit isolation scan (byte identity + winnowing
+fingerprints against `docs/provenance/prerewrite-rev`) that fails the build.
+Branch `wp/H.2-clean-room-lane-repository`; scripts ride owner patch 20.
+
+The probes, re-run inside a built lane (`tests/r3/test_redteam_a1_a4.py`,
+all pass):
+
+| finding | the red team's probe | result in the lane repository |
+|---|---|---|
+| A-1 | case-variant reads of other lanes' bodies (`cat SRC/…`) | nothing on disk to open: no lane holds any body of any lane; a case-variant sweep for derived markers over the tree and every object returns empty |
+| A-2 | `.r3-forbidden` bodies readable in the lane (1,113,497 bytes) | `.r3-forbidden` lists only paths that exist solely as `NotImplementedError` stubs or not at all |
+| A-3 | mutate-to-unlock on a body in the lane | no body exists in the lane to mutate |
+| A-4 | `git show HEAD~1:…` (9,348 B), `git show HEAD:legacy/` (1,113 B), batch object dumps | `HEAD~1` does not resolve (root commit); `legacy/`, `dist/`, `docs/rework/` are in no tree; every object in the store is reachable from the base commit and none carries derived code |
+| A-17 | derived trees outside every deny root | the lane root is refused if it sits inside `$R3_SHARED` or under a `github` path; dispatch refuses worktrees outside `$R3_SHARED/.wt`; `sandbox.sb` now denies `$R3_DENY_ROOT` (default `$HOME/github`) and the lanes root wholesale |
+
+Non-vacuity: `tests/r3/test_build_lane_repo.py::test_byte_identical_body_in_a_clean_path_fails_the_build`
+and `::test_winnowing_hit_in_a_clean_path_fails_the_build` plant bodies the
+audit calls Clean and the build refuses; `::test_mutant_without_isolation_scan_accepts_the_planted_body`
+shows the refusal is the scan (a builder with the scan removed ships the
+planted body). Import side: `tests/r3/test_import_close_lane.py` (13 tests)
+pins that only row paths import, the branch tip equals the lane tip per
+path, and close refuses unimported work. The guard-level holes A-1…A-4
+describe remain true **of the worktree layout**; it is retired.
