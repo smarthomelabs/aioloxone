@@ -113,17 +113,113 @@ def _lane(tmp_path: Path, name: str, files: int) -> Path:
     return lane
 
 
+def _derived_lane(tmp_path: Path, name: str, *, with_list: bool = False) -> Path:
+    """A lane-shaped checkout: the derived tree, a spec directory, and optionally the marker.
+
+    ``.r3-forbidden`` is the only thing that tells the guard which bodies under ``src/`` are
+    still the imported ones, so its presence or absence is a rule, not a detail (finding G-3
+    and review F-2).
+    """
+    lane = tmp_path / name
+    for relative in ("src/aioloxone/protocol", "src/aioloxone/structure", "tests/protocol", "docs/spec"):
+        (lane / relative).mkdir(parents=True, exist_ok=True)
+    (lane / "README.md").write_text("# lane\n", encoding="utf-8")
+    (lane / "docs" / "spec" / "protocol.md").write_text("# spec\n", encoding="utf-8")
+    (lane / "src" / "aioloxone" / "protocol" / "ll.py").write_text("imported body\n", encoding="utf-8")
+    (lane / "src" / "aioloxone" / "structure" / "index.py").write_text("imported body\n", encoding="utf-8")
+    (lane / "tests" / "protocol" / "test_ll.py").write_text("imported test\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=lane, check=True, env=_guard_env())  # noqa: S607
+    if with_list:
+        (lane / ".r3-forbidden").write_text(
+            "src/aioloxone/protocol/ll.py\ntests/protocol/test_ll.py\n", encoding="utf-8"
+        )
+    return lane
+
+
+def _oc_verdict(tree: Path, cwd: Path, command: str, workdir: str, **extra: str) -> tuple[int, str]:
+    """Run the shell guard over an OpenCode-shaped call, whose ``workdir`` is per call (finding G-9)."""
+    payload = json.dumps({"tool": "bash", "args": {"command": command, "workdir": workdir}})
+    done = subprocess.run(  # the adapter under test is a shell script by design
+        ["bash", str(tree / "scripts" / "guard" / "guard_bash.sh")],  # noqa: S607 -- bash on PATH, like the hooks
+        input=payload,
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=_guard_env(**extra),
+        check=False,
+    )
+    return done.returncode, f"{done.stdout}{done.stderr}"
+
+
+def _budget_default() -> str:
+    """The path-token ceiling patch 15 states, read out of the patch text."""
+    stated = re.search(
+        r'^\+PATH_TOKEN_BUDGET = int\(os\.environ\.get\("GUARD_TOKEN_BUDGET", "(\d+)"\)\)$',
+        _patch("15-").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert stated, "patch 15 must state the path-token budget"
+    return stated.group(1)
+
+
+def test_a_lane_that_lost_its_forbidden_list_cannot_read_the_derived_tree(tmp_path: Path) -> None:
+    """Prompt line 40, with nothing exported: a missing ``.r3-forbidden`` closes ``src/`` (G-3, F-2).
+
+    The orchestrator's ``R3_FORBIDDEN_SHA256`` only exists once WP-G.1's dispatch lands, and
+    patch 16 owns writing the file, so the window after ``05``-``08`` + ``15`` is exactly the
+    one where ``rm .r3-forbidden`` had nothing to collide with. The rule is scoped: the same
+    lane still reads its README and runs git for names, because a lane that lost its list is
+    still a lane that has to finish its gate.
+    """
+    tree = _clean_room_guard(tmp_path)
+    lost = _derived_lane(tmp_path, "lane-without-list")
+    code, out = _verdict(tree, lost, "cat src/aioloxone/structure/index.py")
+    assert code == 2, f"a derived-tree read with no list must be denied, got: {out[:200]}"
+    assert ".r3-forbidden" in out, "the reason must name the file that is gone"
+    code, out = _verdict(tree, lost, "cat README.md")
+    assert code == 0, f"the fail-closed is scoped to src/ and tests/, got: {out[:200]}"
+    code, out = _verdict(tree, lost, "git status")
+    assert code == 0, f"a lane that lost its list must still run its gate, got: {out[:200]}"
+
+    # Non-vacuity: put the list back and the same unlisted file is ordinary work again.
+    listed = _derived_lane(tmp_path, "lane-with-list", with_list=True)
+    code, out = _verdict(tree, listed, "cat src/aioloxone/structure/index.py")
+    assert code == 0, f"with a list, a file the list does not name is readable, got: {out[:200]}"
+    code, out = _verdict(tree, listed, "cat src/aioloxone/protocol/ll.py")
+    assert code == 2, f"a listed body must still be denied, got: {out[:200]}"
+
+
+def test_a_workdir_outside_the_lane_is_a_denial(tmp_path: Path) -> None:
+    """The per-call ``workdir`` is where a relative path lands, so it is judged (finding G-9)."""
+    tree = _clean_room_guard(tmp_path)
+    lane = _derived_lane(tmp_path, "lane-for-workdir", with_list=True)
+    elsewhere = tmp_path / "somewhere-else"
+    elsewhere.mkdir()
+    code, out = _oc_verdict(tree, lane, "cat src/aioloxone/structure/index.py", str(elsewhere))
+    assert code == 2, f"a workdir outside the session's checkout must be denied, got: {out[:200]}"
+    assert "workdir" in out.lower() or "outside" in out.lower(), out[:200]
+    code, out = _oc_verdict(tree, lane, "cat docs/spec/protocol.md", str(lane))
+    assert code == 0, f"a workdir inside the lane is ordinary work, got: {out[:200]}"
+
+
 def test_a_command_wider_than_the_budget_is_denied_not_answered_late(tmp_path: Path) -> None:
-    """Fifty paths fit the budget and four hundred do not; the wide one is refused, not passed."""
+    """Fifty paths fit the budget and four hundred do not; the wide one is refused, not passed.
+
+    The ceiling is passed in explicitly (`GUARD_TOKEN_BUDGET`), so the test pins the knob
+    rather than the ambient default: patch 16 is meant to add that name to the list of
+    switches a lane may not set from the environment (review F-5), and a test that read the
+    default would go quiet when it does.
+    """
     tree = _clean_room_guard(tmp_path)
     assert (tree / "scripts" / "guard" / "_policy.py").is_file(), "the patches must produce the policy module"
+    budget = _budget_default()
 
     narrow = " ".join(f"docs/spec/n{index:03d}.md" for index in range(1, 51))
-    code, out = _verdict(tree, _lane(tmp_path, "lane-narrow", 50), f"cat {narrow}")
+    code, out = _verdict(tree, _lane(tmp_path, "lane-narrow", 50), f"cat {narrow}", GUARD_TOKEN_BUDGET=budget)
     assert code == 0, f"a 50-path command must be allowed, got: {out[:200]}"
 
     wide = " ".join(f"docs/spec/n{index:03d}.md" for index in range(1, 401))
-    code, out = _verdict(tree, _lane(tmp_path, "lane-wide", 400), f"cat {wide}")
+    code, out = _verdict(tree, _lane(tmp_path, "lane-wide", 400), f"cat {wide}", GUARD_TOKEN_BUDGET=budget)
     assert code == 2, "a 400-path command must be denied rather than answered after the host stopped waiting"
     assert "guard budget exceeded" in out, out[:300]
     assert "times out" in out, "the reason must say why a wide command is refused: a hook that runs long fails open"
@@ -180,9 +276,12 @@ def test_the_clean_room_case_script_covers_every_finding_the_patch_claims() -> N
     for spelling in (
         "SRC/aioloxone/protocol/ll.py",  # another case, the same file (G-1)
         "s?c/aioloxone/protocol/ll.py",  # a glob the volume resolves (G-1)
+        "grep -rn def src/aioloxone/structure",  # the subtree, after one file in it was rebuilt (F-1)
         "git diff --cached",  # the index copy (G-2)
         "git show :src/aioloxone/protocol/ll.py",  # the staged body (G-2)
+        "git log --stat HEAD~1",  # the path list of a revision (G-2, F-3)
         "R3_FORBIDDEN_SHA256",  # the marker the lane can rewrite (G-3)
+        'cat src/aioloxone/structure/index.py\' "$plain"',  # no list, no hash (F-2)
         "Py%6Loxone",  # the reference behind an escape (G-7)
         "occmd:",  # the per-call workdir (G-9)
         "cat$tokens400 README.md",  # the command too wide to check (G-10)
