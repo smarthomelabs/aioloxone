@@ -68,7 +68,10 @@ calling it a SUGGESTION rather than a PROBLEM was that dispatch never *reads* a 
 body — which is true, and not the whole risk. `16` now puts `scripts/r3/` on the owner-only
 list (a lane cannot rewrite the dispatcher and run the new version) **and** refuses to
 *run* `scripts/r3/dispatch.sh` or `scripts/r3/gate.sh` while the clean-room rules are
-armed, so the orchestrator's unarmed session is the only thing that dispatches. The rule
+armed, so the orchestrator's unarmed session is the intended caller — every direct
+execution spelling is refused, while the variable and piped spellings sit in the
+argv-blind class named in §7 and are bounded by dispatch's own refusals, the pins and
+the human gate. The rule
 matches execution — the path as the command, or as an argument of an interpreter — so
 `sed -n 1,20p scripts/r3/dispatch.sh` stays a fair read, and there is a row for both
 sides. It lives in the guard and not in WP-G.1's Seatbelt profile because that profile is

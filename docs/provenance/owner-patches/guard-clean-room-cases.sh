@@ -4,6 +4,11 @@
 #   bash docs/provenance/owner-patches/guard-clean-room-cases.sh
 #   bash docs/provenance/owner-patches/guard-clean-room-cases.sh --guard-dir /tmp/guard
 #
+# --guard-dir caveat: point it at a patched WORKTREE of this repository, never an
+# archive-extracted directory — the four `$primary` walk rows (G-1 "another checkout")
+# answer allow for the wrong reason on a tree without a `.git`, because the guard's
+# sibling-worktree enumeration has nothing to enumerate there (WP-G.3.md §10).
+#
 # Exit 0 when every case behaves. WP-G.2 "Tests" runs it three times and pastes all
 # three into the report:
 #

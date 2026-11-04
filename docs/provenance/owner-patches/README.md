@@ -129,13 +129,17 @@ with the loop above extended by `16-protected-writes-v2.patch`, or `05 06 07 08 
 with `17` last.
 
 Evidence: both case scripts, three runs each, in `docs/rework/reports/WP-G.3.md`.
-`protected-files-cases.sh` is 139 rows — against `05`–`08`+`15` **49 fail** (the G-5
+`protected-files-cases.sh` is 145 rows — against `05`–`08`+`15` **53 fail** (the G-5
 writers, the G-6 hook bypasses and owner switches, the G-12 gate inputs and `uv` rows),
-against `05`–`08`+`15`+`16` all 139 behave, with `CLEAN_ROOM` unset as well; the new
+against `05`–`08`+`15`+`16` all 145 behave, with `CLEAN_ROOM` unset as well; the new
 section F is the G-14 regression (a linked worktree whose `pre-commit` hook runs the
 script itself, then `core.bare` read back in the sandbox *and* in the shared
-repository). `guard-clean-room-cases.sh` is 319 rows — **44 fail** against
-`05`–`08`+`15`, all 319 behave with `16`, in clean-room mode and with the switch unset.
+repository). `guard-clean-room-cases.sh` is 327 rows — **54 fail** against
+`05`–`08`+`15` (44 holes and 10 `scripts/r3` rows), and with `16` all 327 behave
+**against a patched worktree**, in clean-room mode and with the switch unset; run
+`--guard-dir` against an archive-extracted tree instead and four `$primary` walk rows
+answer `allow` for the wrong reason — the guard's sibling-worktree enumeration needs a
+real checkout (the diagnosis is in `WP-G.3.md` §10).
 The 250 rows WP-G.2 measured still behave on the `16` tree: `16` denies `uv run` and
 `uv sync` unless they carry `--locked`/`--frozen`/`--no-sync`, and every lane gate
 command in those rows does, so the gate's own spelling is what the rows now use.
@@ -149,10 +153,16 @@ own clean-room rules by editing them), `.agents/skills/release/SKILL.md`,
 `scripts/r3/` — WP-G.1's review found that a lane could simply run
 `bash scripts/r3/dispatch.sh protocol`, and dispatch makes its removal commit with
 `--no-verify`, so `16` makes those scripts owner-only to edit **and** refuses to run them
-while the clean-room rules are armed, which leaves the orchestrator's own unarmed session
-as the only thing that dispatches. One consequence to know before applying:
+while the clean-room rules are armed; every direct execution spelling is refused, and the
+variable and piped spellings (`D=…; bash $D`, `cat … | bash`) sit in the argv-blind class
+the guard already names, their damage bounded by dispatch's own state refusals, the pins
+and the human gate. The intended caller is the orchestrator's unarmed session.
+One consequence to know before applying:
 `docs/provenance/owner-patches/` joins the list, so after `16` the case scripts in this
 directory are owner-only too — a later edit to them is the owner's, not a lane's.
+The one ordering that is **not** free: land `16` before, or with the opening of, the
+R.3 window — `docs/provenance/prerewrite-rev` is the pin the blocking gate reads
+(`run_gate.sh`, WP-G.4) and until `16` no rule protects it from a lane's edit.
 
 `17` is new in WP-G.1, **not applied anywhere**, and order-pinned one way: its
 hunks were generated against the `05 06 07 08 15` tree. Measured in
@@ -278,9 +288,9 @@ bash docs/provenance/owner-patches/protected-files-cases.sh --tree "$tmp"
 git worktree remove --force "$tmp"
 ```
 
-Run against the guards as `main` has them, the same scripts FAIL — measured after
-WP-G.3 added its rows: 208 of 319 clean-room rows, 98 of 135 protected-file rows
-(WP-F.2 recorded 53 and 47, before patches `15` and `16` changed what the scripts ask).
+Run against the guards as `main` has them, the same scripts FAIL — the pre-patch runs
+for the current rows are in `WP-G.3.md` §3 (WP-F.2 recorded 53 and 47 when the scripts
+were smaller, before patches `15` and `16` changed what the scripts ask).
 That is the point: it is the non-vacuity proof
 that the patches close real gaps, and the WP-F.2 report pastes all three runs
 (pre-patch, patched, and `CLEAN_ROOM` unset with the R.2 spec-team allowances).
