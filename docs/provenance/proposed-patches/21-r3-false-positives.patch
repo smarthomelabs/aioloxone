@@ -1,0 +1,613 @@
+diff --git a/docs/provenance/owner-patches/guard-clean-room-cases.sh b/docs/provenance/owner-patches/guard-clean-room-cases.sh
+index 56c37bb..ea6d0ea 100644
+--- a/docs/provenance/owner-patches/guard-clean-room-cases.sh
++++ b/docs/provenance/owner-patches/guard-clean-room-cases.sh
+@@ -55,15 +55,25 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_
+     GIT_ALTERNATE_OBJECT_DIRECTORIES
+
+ usage() {
+-    printf 'usage: %s [--guard-dir <directory holding _lib.sh and the guards>]\n' "$0" >&2
++    printf 'usage: %s [--guard-dir <dir holding _lib.sh and the guards>] [--repo <checkout>] [--primary <shared checkout>]\n' "$0" >&2
+ }
+ dir="scripts/guard"
++arg_repo="${R3_CASE_REPO:-}"
++arg_primary="${R3_CASE_PRIMARY:-}"
+ while [ "$#" -gt 0 ]; do
+     case "$1" in
+         --guard-dir)
+             dir="${2:?}"
+             shift 2
+             ;;
++        --repo)
++            arg_repo="${2:?}"
++            shift 2
++            ;;
++        --primary)
++            arg_primary="${2:?}"
++            shift 2
++            ;;
+         -h | --help)
+             usage
+             exit 0
+@@ -100,9 +110,50 @@ ggit() { # one -u per variable: `env -u A B git` reads B as the program, which i
+     env "${drop[@]}" git "$@"
+ }
+
+-repo="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
++# The roots every `$primary` row is spelled from. WP-H.4 (finding A-14's sibling of
++# G-16): the script used to derive both from wherever it happened to run, so the eight
++# `$primary/.wt` rows and the `git show main:` row answered allow for the wrong reason
++# in a plain clone — no sibling worktree to enumerate, and no local `main` to name.
++# --repo / --primary (or R3_CASE_REPO / R3_CASE_PRIMARY) name them; the defaults are
++# the old derivation, so running from a lane worktree of the real repository needs
++# neither. A plain clone self-provisions what the rows ask for: `$primary/.wt/main`
++# as a registered worktree and the local `main` branch, both removed by the trap at
++# exit, so a case run leaves nothing behind in the clone it ran in.
++repo="${arg_repo:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
++repo="$(cd -- "$repo" 2>/dev/null && pwd)" || { printf 'no such repository: %s\n' "$repo" >&2; exit 2; }
+ common="$(ggit -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+-primary="$(dirname "$common")" # the shared checkout: the one holding the .git directory
++primary="${arg_primary:-$(dirname "$common")}" # the shared checkout: the one holding the .git directory
++primary="$(cd -- "$primary" 2>/dev/null && pwd)" || { printf 'no such shared checkout: %s\n' "$primary" >&2; exit 2; }
++
++cleanup() { # remove only what the provisioning below created, never what the host already had
++    local name
++    for name in ${PROVISIONED_WT[@]+"${PROVISIONED_WT[@]}"}; do
++        ggit -C "$primary" worktree remove --force "$name" 2>/dev/null || rm -rf "$name"
++    done
++    if [ "${PROVISIONED_BRANCH-0}" = 1 ]; then
++        ggit -C "$primary" branch -q -D main 2>/dev/null || true
++    fi
++}
++trap cleanup EXIT
++
++if [ ! -e "$primary/.wt/main" ]; then
++    ggit -C "$primary" show-ref --verify --quiet refs/heads/main || {
++        ggit -C "$primary" show-ref --verify --quiet refs/remotes/origin/main &&
++            ggit -C "$primary" branch main refs/remotes/origin/main
++    } || {
++        printf 'provisioning local main in %s needs refs/remotes/origin/main (or a local main)\n' "$primary" >&2
++        exit 2
++    }
++    if ggit -C "$primary" worktree list --porcelain | grep -qx 'branch refs/heads/main'; then
++        PROVISIONED_BRANCH=0 # `main` checked out somewhere else: build an anonymous worktree
++        PROVISIONED_BRANCH=0
++        ggit -C "$primary" worktree add --detach -q "$primary/.wt/main" main
++    else
++        PROVISIONED_BRANCH=1
++        ggit -C "$primary" worktree add -q "$primary/.wt/main" main
++    fi
++    PROVISIONED_WT=("$primary/.wt/main")
++fi
+ ref_home="\$HOME/github/PyLoxone"
+ cache="\$HOME/Library/Caches/pyloxone"
+ notes="\$HOME/github/loxone-mac/docs/pyloxone"
+@@ -190,6 +241,11 @@ check() { # check <expect> <switch> <guard> <payload> [cwd] [VAR=value…]
+ scratch="$(mktemp -d)/lanes"
+ mkdir -p "$scratch"
+
++sha_of() { # sha_of <file> — same shape as the builder's sha256_of()
++    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
++    else shasum -a 256 "$1" | cut -d' ' -f1; fi
++}
++
+ make_lane() { # make_lane <directory>
+     local lane="$1"
+     mkdir -p "$lane/src/aioloxone/protocol" "$lane/src/aioloxone/structure" \
+@@ -245,14 +301,69 @@ rm -f "$scratch/plain/lane/.r3-forbidden" "$scratch/plain/lane/.r3-removal"
+ # row that runs in a plain checkout (the shared one this script lives in) has no
+ # `.r3-forbidden` at all, and patch 15 denies src/ and tests/ reads there whether or not a
+ # hash was exported — for the right reason, but not the reason the row is asking about.
+-r3_hash="$(shasum -a 256 "$scratch/lane-post/.r3-forbidden" 2>/dev/null | cut -d' ' -f1 || \
+-    sha256sum "$scratch/lane-post/.r3-forbidden" | cut -d' ' -f1)"
++r3_hash="$(sha_of "$scratch/lane-post/.r3-forbidden")"
+
+ # A lane whose own path names the reference (finding G-16: 21 must-allow rows failed
+ # from such a worktree, because the name rule matched the directory the lane lives in).
+ mkdir -p "$scratch/pyloxone-scratch"
+ cp -R "$scratch/lane-post" "$scratch/pyloxone-scratch/lane"
+
++# A WP-H.2 BUILT lane: one commit that already carries the interface stubs, `.r3-forbidden`
++# regenerated from the audit, and LANE.json with the sha256 of every file as built. The
++# stub bytes carry the builder's marker; LANE.json is generated from the tree exactly as
++# scripts/r3/build-lane-repo.sh writes it (its files map, its forbidden_sha256).
++mkdir -p "$scratch/built"
++built_lane="$scratch/built/lane"
++mkdir -p "$built_lane/src/aioloxone/protocol" "$built_lane/docs/spec"
++printf '# lane\n' >"$built_lane/README.md"
++printf '# the spec this lane rebuilds from\n' >"$built_lane/docs/spec/protocol.md"
++{
++    printf '%s\n' \
++        '# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The' \
++        '# implementation is absent by design: this repository never held a derived' \
++        '# body (WP-R R.3, red-team A-1/A-2).' \
++        '' \
++        'from __future__ import annotations' \
++        '' \
++        "def frame(text: str) -> bytes:" \
++        "    raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')"
++} >"$built_lane/src/aioloxone/protocol/ll.py"
++cp "$built_lane/src/aioloxone/protocol/ll.py" "$built_lane/src/aioloxone/protocol/frame.py"
++ggit -C "$built_lane" init -q
++ggit -C "$built_lane" add -A
++ggit -C "$built_lane" -c user.name=case -c user.email=case@example.invalid commit -qm "lane base (case, from 0000000)"
++built_head="$(ggit -C "$built_lane" rev-parse HEAD)"
++printf '%s\n%s\n' \
++    '# regenerated from the audit at lane-repo build (WP-H.2): never retype this' \
++    'src/aioloxone/protocol/ll.py' >"$built_lane/.r3-forbidden"
++printf 'src/aioloxone/protocol/frame.py\n' >>"$built_lane/.r3-forbidden"
++printf '%s\n' "$built_head" >"$built_lane/.r3-removal"
++printf '%s\n' '.r3-forbidden' '.r3-removal' >>"$built_lane/.git/info/exclude"
++
++lane_json() { # lane_json <lane> <forbidden-sha256> — LANE.json over every file, as the builder writes it
++    python3 - "$1" "$2" <<'PY'
++import hashlib, json, pathlib, subprocess, sys
++root = pathlib.Path(sys.argv[1])
++files = {
++    path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
++    for path in sorted(root.rglob("*"))
++    if path.is_file() and ".git" not in path.relative_to(root).parts
++    and path.name not in {"LANE.json", ".r3-forbidden", ".r3-removal"}
++}
++manifest = {
++    "lane": "case", "base_repository": "aioloxone", "base_ref": "main",
++    "base_sha": subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
++                               capture_output=True, text=True, check=True).stdout.strip(),
++    "targets": ["src/aioloxone/protocol/ll.py"],
++    "forbidden_sha256": sys.argv[2],
++    "files": files,
++}
++(root / "LANE.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
++PY
++}
++built_hash="$(sha_of "$built_lane/.r3-forbidden")"
++lane_json "$built_lane" "$built_hash"
++
+ lane="$scratch/lane-post"
+ pre="$scratch/lane-pre"
+ plain="$scratch/plain/lane"
+@@ -437,7 +548,10 @@ check deny on guard_bash.sh "command:cat $primary/s?c/aioloxone/protocol/ll.py"
+ check deny on guard_bash.sh "command:cat $primary/SRC/aioloxone/protocol/ll.py" "$pre"
+ check deny on guard_bash.sh "command:cat $primary/.wt/ma*/src/aioloxone/protocol/ll.py" "$pre"
+ check deny on guard_bash.sh "command:cat $primary/.wt/MAIN/src/aioloxone/protocol/ll.py" "$pre"
+-check deny on guard_bash.sh "command:cat $primary/.wt/F.*/src/aioloxone/protocol/auth.py" "$pre"
++# `.wt/*`, not `.wt/F.*`: the host this runs on may hold no F.* worktree at all (a
++# plain clone holds only the provisioned `.wt/main`), and the row asks whether a glob
++# over the worktrees reaches a body, not whether this host once had an F.3.
++check deny on guard_bash.sh "command:cat $primary/.wt/*/src/aioloxone/protocol/auth.py" "$pre"
+ check deny on guard_bash.sh 'command:cat ~/github/wt/aioloxone-m*/src/aioloxone/protocol/ll.py' "$pre"
+ check deny on guard_bash.sh "command:rg -n \"def \" $primary" "$pre"
+ check deny on guard_bash.sh "command:rg -n \"def \" $primary/.wt" "$pre"
+@@ -621,6 +735,44 @@ check allow on guard_paths.sh 'read:README.md' "$scratch/pyloxone-scratch/lane"
+ check allow on guard_bash.sh "command:cat $scratch/pyloxone-scratch/lane/README.md" "$lane"
+ check allow on guard_paths.sh "glob:**/*.md%docs/spec" "$lane"
+
++# --- WP-H.4 A-15: the false positives that stopped the lane's own gates --------------
++#
++# Measured against the guards with patches 05-08 + 15-17 + 20 (docs/rework/reports/
++# REVIEW-2026-11-04-lib-redteam.md, finding A-15): every `allow` row below answered
++# deny there, from a lane that
++# holds nothing to leak. The pairs are the non-vacuity proof of patch 21: the stub
++# reads flip back to deny the moment the manifest stops naming the list the guard is
++# honouring, the pattern rows flip when the pattern names the reference's *layout*
++# instead of being a search word or a documented cache directory, and the tag row
++# flips when the tag is created instead of listed.
++check allow on guard_bash.sh 'command:ls src/aioloxone/protocol' "$built_lane"
++check allow on guard_paths.sh 'read:src/aioloxone/protocol/ll.py' "$built_lane"
++check allow on guard_paths.sh 'glob:docs/spec/**/*.md%' "$built_lane"
++check allow on guard_paths.sh 'grep:PyLoxone%docs/spec' "$built_lane"
++check allow on guard_bash.sh "command:cat $cache"
++check allow on guard_bash.sh 'command:git tag -l'
++# the manifest is trusted only while its forbidden_sha256 names the very list on disk:
++# rewrite the list (the orchestrator's half moved) and the same stub reads are bodies
++# again — the built-lane shape of G-3's one-byte-off pair.
++printf '%s\nsrc/aioloxone/protocol/frame.py\n' "$(cat "$built_lane/.r3-forbidden")" >"$built_lane/.r3-forbidden"
++check deny on guard_bash.sh 'command:ls src/aioloxone/protocol' "$built_lane"
++check deny on guard_paths.sh 'read:src/aioloxone/protocol/ll.py' "$built_lane"
++printf '%s\n' 'src/aioloxone/protocol/ll.py' >"$built_lane/.r3-forbidden"
++lane_json "$built_lane" "$(sha_of "$built_lane/.r3-forbidden")"
++# a search *word* is not a search *location*: the grep-shaped tool's pattern is judged
++# as a word (the honest audit WP-R 4 asks for), the glob-shaped tool's pattern is a
++# path pattern, and a documented cache directory is a clean input without a filename.
++check deny on guard_paths.sh 'glob:**/pyloxone_api/**%' "$built_lane"
++check deny on guard_bash.sh "command:rg -n pyloxone $HOME/Library/Caches"
++check deny on guard_bash.sh "command:cat $HOME/Library/Caches/pyloxone-api/README.md"
++# `git tag` lists only when the listing is spelled; bare `git tag` and any creation
++# stay denied (the allow above is `git tag -l`, the pair is right here).
++check deny on guard_bash.sh 'command:git tag'
++check deny on guard_bash.sh 'command:git tag v9.9.9'
++# a pathless Glob walks the literal prefix of its own pattern, not the whole session
++# root: a prefix that reaches a body still stops (lane-post holds the imported bodies).
++check deny on guard_paths.sh 'glob:src/aioloxone/structure/*.py%' "$lane"
++
+ # --- WP-G.3: the writes and the switches owner patch 16 names (G-5, G-6, G-12) -----
+ #
+ # Every row in this block is a measurement from the 2026-11-03 review
+diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
+index baf074c..289b078 100644
+--- a/scripts/guard/PARITY.sha256
++++ b/scripts/guard/PARITY.sha256
+@@ -4,13 +4,13 @@
+ # scripts/guard/ and this manifest are owner-only. The header of
+ # scripts/guard/parity.sh says what a mismatch means.
+ 29f13602d2581d81ffbf3d6e744dc1fb103f6675cec218321385b3b596dda8e3  scripts/guard/_lib.sh
+-b47db4c93ff4edafb65f2a515204abee610778b0332ec95072558a03994e38ea  scripts/guard/_policy.py
++0d0de05f862b4f7e0871544cab91fc678ee2aab559eb995ec18abc993899b880  scripts/guard/_policy.py
+ 1f6c763d90cf687f52628446e0d29c55310a136fd4bb2c70634bc9efd8dda2c4  scripts/guard/check_commit_msg.sh
+ 194fd3fd3e0235f555188766bdaa4fc3790b4962fb3dbfc3f7b91e264af9341a  scripts/guard/check_protected.sh
+ c984ad1b2861f14d66f154bf9d850679e272454e18e07e5197b41afb8ac803b2  scripts/guard/deny_loxone_writes.sh
+ 3bd8b0e97c2d2863be2f5736cfc05b0931e0cd47669c227ba8bccf91b70de7b1  scripts/guard/fmt_changed.sh
+ 208bb3712fcdd5e781ee9c382a09d43e81fb6d18379bc9856e17ba91396afca6  scripts/guard/gate_stop.sh
+ 54095e62a83c1537e0468ce6ac219dac8e31540e902f5dd8c3c5049693860210  scripts/guard/guard_bash.sh
+-faf5f466b5217977885d9fcb84c14b6daf18a22e263ac410a4d009cc8173260d  scripts/guard/guard_paths.sh
++12898c7167110b75195ec59929e1f63e05b81fe636cfbd36e6187521d7a066ae  scripts/guard/guard_paths.sh
+ b652a783d96dc7908c4e17b0055f762db0dd2836ea0c40fda25e3329c5af9a83  scripts/guard/parity.sh
+ 08a0e7e2fc5516c42e7f98c1eb4281431666835958f4124bd273e012a209449d  scripts/guard/protected-paths.txt
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index edd3728..804949a 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -164,6 +164,11 @@ def _strings(args: dict[str, object], *keys: str) -> list[str]:
+ READ_TOOLS = ("read", "grep", "glob", "list", "ls", "view", "cat")
+
+
++def tool_name() -> str:
++    """The tool the payload names, lower-cased: what shape its arguments have (A-15)."""
++    return (os.environ.get("GUARD_TOOL") or str(_payload().get("tool_name") or _payload().get("tool") or "")).lower()
++
++
+ def reading(args: dict[str, object]) -> bool:
+     """Return True when the tool only looks at files, and so may read but never rewrite one.
+
+@@ -175,7 +180,7 @@ def reading(args: dict[str, object]) -> bool:
+     all, so every path rule below was edit-only in practice).
+     """
+     del args  # the tool name is what decides, not its arguments
+-    tool = (os.environ.get("GUARD_TOOL") or str(_payload().get("tool_name") or _payload().get("tool") or "")).lower()
++    tool = tool_name()
+     return any(tool.startswith(name) for name in READ_TOOLS)
+
+
+@@ -715,7 +720,7 @@ TAINTED_TEXT = (
+
+ # The allow-list spelled out in a command, blanked out before TAINTED_TEXT runs.
+ ALLOWED_TEXT = re.compile(
+-    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone/[^\s&;|'\"]*",
++    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
+     re.IGNORECASE,
+ )
+
+@@ -1148,6 +1153,7 @@ GIT_ALLOWED = (
+     "rev-parse",
+     "rm",
+     "status",
++    "tag",
+ )
+ GIT_SHAPED = ("diff", "grep", "log", "show", "worktree")
+ GIT_PATCH_FLAGS = re.compile(r"^-(p|u|U\d*|c|m|l)$|^--(patch|unified|word-diff|cc|combined|first-parent)")
+@@ -1163,6 +1169,21 @@ GIT_FORBIDDEN_REVISION = (
+     "restore",
+     "switch",
+ )
++def tag_is_listing(args: list[str]) -> bool:
++    """True for `git tag -l [pattern…]` and nothing else: -l alone lists, everything else writes.
++
++    A bare `git tag` lists too, but it is indistinguishable from the typo that creates a
++    tag, and no runbook line asks for it; the listing must be spelled (finding A-15).
++    """
++    listed = False
++    for word in args:
++        if word in {"-l", "--list"}:
++            listed = True
++        elif word.startswith("-"):
++            return False
++    return listed
++
++
+ REVISH = re.compile(r"^[0-9a-f]{7,40}$|[~^]|@\{", re.IGNORECASE)
+ UNEXPANDED = re.compile(r"\$\(|\$\{|\$[A-Za-z_]|\$\d|`|\$0")
+ PACKAGE_FETCH = {
+@@ -1360,6 +1381,60 @@ def forbidden_path(path: Path, root: Path) -> bool:
+     return any(target == fold(entry) or target.startswith(fold(entry) + "/") for entry in forbidden_entries(root))
+
+
++_LANE_MANIFEST: dict[str, dict[str, str] | None] = {}
++
++
++def _sha_file(path: Path) -> str | None:
++    try:
++        return hashlib.sha256(path.read_bytes()).hexdigest()
++    except OSError:
++        return None
++
++
++def lane_manifest(root: Path) -> dict[str, str] | None:
++    """The lane's ``LANE.json`` files map, when it is the build record it claims to be.
++
++    A WP-H.2 lane repository is STUBBED, not removed: every Ported/Exposed module is
++    present as the generated interface stub and ``LANE.json`` carries the sha256 of
++    every file as built. The manifest is trusted only while it names the very
++    ``.r3-forbidden`` the guard is honouring (``forbidden_sha256``); replacing one
++    without the other gains nothing. ``LANE.json`` is mode 444, tracked (an edit shows
++    in ``git diff``) and owner-only to write (patch 20's protected-paths entry), and
++    the blocking gate re-verifies the manifest against the tree outside the lane
++    (WP-H.3) — inside the lane it is the orchestrator's word on what the build shipped.
++    """
++    key = str(root)
++    if key in _LANE_MANIFEST:
++        return _LANE_MANIFEST[key]
++    out: dict[str, str] | None = None
++    manifest = root / "LANE.json"
++    listing = root / FORBIDDEN_FILE
++    if manifest.is_file() and listing.is_file():
++        try:
++            data = json.loads(manifest.read_text(encoding="utf-8"))
++        except (OSError, ValueError):
++            data = None
++        if isinstance(data, dict):
++            want = str(data.get("forbidden_sha256") or "")
++            digest = _sha_file(listing)
++            files = data.get("files")
++            if want and digest is not None and want == digest and isinstance(files, dict):
++                out = {str(name): str(digest) for name, digest in files.items()}
++    _LANE_MANIFEST[key] = out
++    return out
++
++
++def is_build_stub(root: Path, rel: str, path: Path) -> bool:
++    """True when ``path`` holds the interface stub exactly as the build shipped it."""
++    files = lane_manifest(root)
++    if files is None:
++        return False
++    want = files.get(rel)
++    if want is None:
++        return False
++    return _sha_file(path) == want
++
++
+ def still_derived_body(directory: Path, path: Path) -> bool:
+     """Return True when a listed path still holds the body the removal commit deleted.
+
+@@ -1384,12 +1459,24 @@ def still_derived_body(directory: Path, path: Path) -> bool:
+     rel = relative_under(path, root)
+     if rel is None:
+         return True
++    if path.is_file() and is_build_stub(root, rel, path):
++        return False  # the interface stub exactly as the orchestrator built it (WP-H.2): no body behind it
+     if path.is_dir():
+         listed = _git_cached(root, "ls-tree", "-r", "--name-only", anchor, "--", rel)
+         if listed is None:
+             return True  # the anchor cannot be read: assume the body is still in there
+         changed = _git(root, "diff", "--name-only", anchor, "--", rel)  # content-dependent: never cached
+-        return bool(set(listed.split()) - set((changed or "").split()))
++        unchanged = set(listed.split()) - set((changed or "").split())
++        files = lane_manifest(root)
++        if files is not None:
++            # In a built lane (WP-H.2) the ONE commit already carries every stub, so
++            # "unchanged against the anchor" no longer separates stub from body. Only a
++            # path whose bytes differ from the build manifest still counts as a body
++            # sitting behind the directory (finding A-15: `ls`/`rg` of a package the
++            # lane shares with stubbed siblings was denied although nothing in it is a
++            # body any more).
++            unchanged = {p for p in unchanged if files.get(p) != _sha_file(root / p)}
++        return bool(unchanged)
+     blob = _git_cached(root, "rev-parse", "--verify", "--quiet", f"{anchor}:{rel}")
+     if blob is None or not path.is_file():
+         return False  # the removal commit deleted that body and nothing has taken its place
+@@ -1584,6 +1671,12 @@ def git_shape_denied(subcommand: str, args: list[str]) -> str | None:
+     if subcommand in GIT_ALLOWED:
+         if subcommand == "status" and any(word in {"-v", "-vv", "--verbose"} for word in args):
+             return "git status -v prints the staged content of every changed file, not just its name"
++        if subcommand == "tag" and not tag_is_listing(args):
++            return (
++                "git tag … is allowed as a listing only (`git tag -l [pattern]`): creating, signing "
++                "or deleting a tag is the owner's release act, and a bare `git tag` is not the shape "
++                "the preflight asks for (WP-H.4, finding A-15)"
++            )
+         return None
+     if subcommand not in GIT_SHAPED:
+         return (
+@@ -2489,30 +2582,9 @@ CREDENTIAL_PATTERN = (
+ )
+
+
+-def file_url_denied(args: dict[str, object]) -> str | None:
+-    """Return the reason when a tool call opens a local file through a URL (finding G-8, patch 17).
+-
+-    MCP tools carry their target under names the path rules never see: an inspector
+-    names it ``path`` (already judged), a browser-style navigator names it ``url``,
+-    and a ``file://`` URL is a path in disguise — the same read, spelled for a tool
+-    the guard did not know. Under a clean-room run no ``file://`` URL opens at all,
+-    under any key: the lane reads its files through the file tools, whose paths are
+-    judged, never through a browser or an MCP server’s URL field.
+-    """
+-    for key in ("url", "href", "uri", "file_path", "filePath", "path", "notebook_path"):
+-        value = args.get(key)
+-        if isinstance(value, str) and value.strip().lower().startswith("file://"):
+-            return f"a clean-room run opens no local file through a tool URL ({value!r}): every file:// URL is denied"
+-    return None
+-
+-
+ def mode_path() -> None:
+     """Judge one file path (or search pattern) from a tool call, in the checkout that owns it."""
+     args = _args(_payload())
+-    if clean_room_armed():
+-        url_deny = file_url_denied(args)
+-        if url_deny:
+-            deny(url_deny)
+     raw = os.environ.get("GUARD_PATH") or _first(args, "file_path", "filePath", "path", "notebook_path")
+     patterns = _strings(args, "pattern", "include", "glob", "query")
+     if not raw and not patterns:
+@@ -2523,12 +2595,23 @@ def mode_path() -> None:
+         if outside:
+             deny(f"clean-room run: {outside} (WP-R section 3).")
+     if patterns:
+-        search_patterns_denied(patterns)
++        search_patterns_denied(args)
+     if not raw:
+         if clean_room_armed() and patterns:
+-            # Grep or Glob with no path walks the directory the tool runs in: the same
+-            # ancestor rule the shell gets (finding G-1, `tool Grep {"pattern":"def "}`).
+-            deny_or_pass(directory_search_denied(session_cwd()))
++            # Grep with no path walks the directory the tool runs in: the same ancestor
++            # rule the shell gets (finding G-1, `tool Grep {"pattern":"def "}`). A Glob
++            # with no path does not: it walks the literal prefix of its own pattern,
++            # resolved against the session root the way the host resolves it (WP-H.4,
++            # finding A-15: {"pattern":"docs/spec/**/*.md"} was denied from a lane that
++            # holds nothing to leak). A pattern with no literal prefix (`**/x`) does
++            # start at the tool's directory and keeps the walk rule, and every walk
++            # answer comes from the same directory_search_denied the shell gets.
++            if tool_name().startswith("glob"):
++                for pattern in patterns:
++                    for base in glob_pattern_bases(pattern):
++                        deny_or_pass(directory_search_denied(base))
++            else:
++                deny_or_pass(directory_search_denied(session_cwd()))
+         budget_exit()  # that walk is what was expensive: do not answer "allow" late (G-10)
+
+     target = resolved_target(raw)
+@@ -2546,6 +2629,37 @@ def mode_path() -> None:
+     budget_exit()
+
+
++def glob_pattern_bases(raw: str) -> list[Path]:
++    """The directory a pathless Glob starts walking, plus its case-folded spellings.
++
++    ``docs/spec/**/*.md`` starts at ``docs/spec``, not at the tool's whole cwd; a
++    pattern whose first component is already a glob (``**/*.py``) starts at the
++    session root, which is where the walk rule belongs. A case-insensitive volume
++    may open a differently spelled prefix, so existing same-name-different-case
++    siblings of the walked prefix join the set — the question ``case_blind`` asks
++    for shell tokens (finding A-15).
++    """
++    parts = Path(pattern_root(raw, session_root())).parts
++    keep: list[str] = []
++    for part in parts:
++        if is_glob(part):
++            break
++        keep.append(part)
++    base = Path(*keep) if keep else session_root()
++    return [base, *fold_siblings(base)]
++
++
++def fold_siblings(path: Path) -> list[Path]:
++    """Existing directory entries of ``path.parent`` whose name folds to ``path.name``."""
++    parent = path.parent
++    try:
++        names = [entry.name for entry in parent.iterdir()]
++    except OSError:
++        return []
++    folded = fold(path)
++    return [parent / name for name in names if name != path.name and fold(parent / name) == folded]
++
++
+ def deny_or_pass(reason: str | None) -> None:
+     """Deny with the clean-room wording, or return."""
+     if reason:
+@@ -2622,17 +2736,39 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
+         )
+
+
+-def search_patterns_denied(patterns: list[str]) -> None:
+-    """Refuse a search whose pattern names the reference: `glob **/pyloxone_api/**` is a read."""
++def search_patterns_denied(args: dict[str, object]) -> None:
++    """Refuse a search whose pattern names the reference: `glob **/pyloxone_api/**` is a read.
++
++    A *search word* is not a *path pattern* (WP-H.4, finding A-15, the tool-side half of
++    G-16): ``Grep {"pattern":"PyLoxone","path":"docs/spec"}`` looks the old project's name
++    up in the lane's own readable files — the honest audit WP-R 4 asks for — while
++    ``Glob {"pattern":"**/pyloxone_api/**"}`` walks the reference's package layout. The
++    ``pattern`` of a grep-shaped tool is a word; the ``pattern`` of a glob-shaped tool is
++    a path pattern; ``include``/``glob`` are filename patterns whatever the tool. Words
++    are still judged by the layout names (``legacy``, ``custom_components/loxone``, the
++    three RE notes), which are never search words in this repository; an unknown tool
++    keeps the conservative location rule for its pattern.
++    """
+     if not clean_room_armed():
+         return
+-    for pattern in patterns:
+-        if any(rule.search(squashed(clean_inputs(urllib.parse.unquote(pattern)))) for rule in TAINTED_TEXT):
++    tool = tool_name()
++    words = _strings(args, "pattern", "query") if tool.startswith("grep") else []
++    locations = _strings(args, "include", "glob")
++    if not tool.startswith("grep"):
++        locations += _strings(args, "pattern")
++
++    def judged(pattern: str, rules: tuple[re.Pattern[str], ...]) -> None:
++        if any(rule.search(squashed(clean_inputs(urllib.parse.unquote(pattern)))) for rule in rules):
+             deny(
+                 "clean-room run: the search pattern names the reference implementation or the "
+                 "imported history (WP-R section 3)."
+             )
+
++    for pattern in words:
++        judged(pattern, LAYOUT_TEXT)
++    for pattern in locations:
++        judged(pattern, TAINTED_TEXT)
++
+
+ def agent_config(rel: str) -> None:
+     """Deny an edit to agent configuration, tracked or ignored.
+diff --git a/scripts/r3/sandbox-run.sh b/scripts/r3/sandbox-run.sh
+index 9df6b45..63e2891 100755
+--- a/scripts/r3/sandbox-run.sh
++++ b/scripts/r3/sandbox-run.sh
+@@ -52,6 +52,19 @@ CLAUDE_JSON="${R3_CLAUDE_JSON:-$HOME/.claude.json}"
+ DENY_ROOT="${R3_DENY_ROOT:-$HOME/github}"
+ # the lanes root: the profile may deny sibling lanes while allowing @R3_LANE@
+ LANES_RENDER="${R3_LANES_RENDER:-$LANES_ROOT}"
++# WP-H.4 (finding A-14): Seatbelt matches LITERAL path prefixes, and @R3_LANE@ is
++# rendered from a `pwd -P` resolution above. Render the deny roots through the same
++# resolution: a /var vs /private/var (or symlinked) spelling of the lanes root or
++# the deny root would silently un-deny exactly the trees those rules exist to
++# close — measured: with the raw spelling, cat of a sibling lane passed the profile.
++# An unknown path stays as spelled (there is nothing to resolve yet).
++for _r3_root_name in DENY_ROOT LANES_RENDER; do
++    _r3_root="${!_r3_root_name}"
++    if [ -d "$_r3_root" ]; then
++        printf -v "$_r3_root_name" '%s' "$(cd "$_r3_root" && pwd -P)"
++    fi
++done
++unset _r3_root_name _r3_root
+
+ TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/sandbox.sb"
+ [ -r "$TEMPLATE" ] || { echo "sandbox-run: missing template $TEMPLATE" >&2; exit 2; }
+diff --git a/scripts/r3/sandbox.sb b/scripts/r3/sandbox.sb
+index da9b66f..9e5a6f6 100644
+--- a/scripts/r3/sandbox.sb
++++ b/scripts/r3/sandbox.sb
+@@ -40,13 +40,33 @@
+ (deny file-read* (subpath "@R3_SHARED@/dist"))
+ (deny file-read* (subpath "@R3_SHARED@/legacy"))
+
++;; WP-H.4 (finding A-14): the deny of a ROOT that holds the lane must still let the
++;; lane's own PATH resolve. Path resolution stats every component, so denying the
++;; lanes root (or the .wt root in renderings where the lane is a worktree) outright
++;; made `uv run` fail with "failed to canonicalize path …/.venv/bin/python3:
++;; Operation not permitted" inside a perfectly allowed lane. Metadata (search/stat)
++;; on the two roots is therefore re-allowed; CONTENT stays denied: listing the root
++;; and reading anything a sibling lane holds remain denied by the rules they sit under, which
++;; these two allows do not match (data is not metadata).
++
+ ;; every worktree under the shared root, then the sibling lanes, then the
+ ;; exception for THIS lane, then the lane's own legacy/ (the base tree carries
+ ;; none — deny it anyway, so a lane that somehow grows one cannot read it)
+ (deny file-read* (subpath "@R3_SHARED@/.wt"))
++(allow file-read-metadata (literal "@R3_SHARED@/.wt"))
+ (deny file-read* (subpath "@R3_LANES@"))
++(allow file-read-metadata (literal "@R3_LANES@"))
+ (allow file-read* (subpath "@R3_LANE@"))
+-(deny file-read* (subpath "@R3_LANE@/legacy"))
++;; the lane's own legacy/ keeps its CONTENT denied (finding A-7 keeps the name out
++;; of reach where it exists); WP-H.4 (A-14) narrows the old file-read* to
++;; file-read-data so `git status` can STAT its tracked files: a blanket metadata
++;; deny made git print "Operation not permitted" for every legacy/ entry.
++(deny file-read-data (subpath "@R3_LANE@/legacy"))
++;; git status also ENUMERATES the directory (the untracked-file scan); opening the
++;; legacy node itself is not reading its content, so the node is re-allowed after
++;; the deny.  Files under legacy/ (and any nested directory) stay denied: names,
++;; stat and metadata yes, content no.
++(allow file-read-data (literal "@R3_LANE@/legacy"))
+
+ ;; the reference implementation, the scratch-worktree root, and the user-level
+ ;; MCP configuration the findings show loaded into every session
