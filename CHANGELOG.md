@@ -372,8 +372,14 @@ packages (A.3–A.7).
   `protected-files-cases.sh` is that regression. Ten lines join the owner-only
   list, six of them only for the R.3 window — the gate's own inputs, from
   `scripts/provenance/` to `pyproject.toml` — and R.4 drops those six again (the
-  list is in `docs/provenance/owner-patches/README.md`). No library behaviour
-  changes; nothing here applies itself.
+  list is in `docs/provenance/owner-patches/README.md`). Eleven lines join the owner-only
+  list, six of them only for the R.3 window — the gate's own inputs, from
+  `scripts/provenance/` to `pyproject.toml` — and R.4 drops those six again. The
+  orchestrator's own `scripts/r3/` joins it for good: WP-G.1's review measured that a lane
+  could run `bash scripts/r3/dispatch.sh <otherlane>`, and that script commits with
+  `--no-verify`, so `16` also refuses to *run* `dispatch.sh` or `gate.sh` while the
+  clean-room rules are armed — the orchestrator's unarmed session is the only thing left
+  that dispatches. No library behaviour changes; nothing here applies itself.
 
 ## 0.0.1 - 2026-10-31
 

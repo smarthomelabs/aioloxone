@@ -25,7 +25,10 @@ and the owner applies. Each carries its own reason at the top.
 | `13-ci-sdist-contents.patch` | WP-F.5 L-16: the `build` job runs `scripts/check_package_contents.py dist` instead of printing twenty names and passing | now, paired with the sdist packaging commit on that branch | yes |
 | `14-release-gates.patch` | WP-F.5 L-17: `release.yaml` re-runs pytest, the coverage gate and the provenance gate on the tagged commit before `build`, re-checks artefact contents before `publish`, refuses a tag whose version does not match the artefact names, and pins every third-party action there by full commit SHA with the tag in a comment | now | yes; R.4 may replace the duplicated checks with a `workflow_call` ci.yaml — owner decision, WP-F.5 report |
 | `15-guard-clean-room-reads-v2.patch` | WP-G.2 G-1, G-2, G-3, G-7, G-9, G-10, G-16: paths judged as the volume opens them (another case, a glob, a component that holds the reference, another checkout's derived tree — a listed directory stays derived until **every** path the anchor holds under it has been rebuilt, not merely any one of them), git as an allow-list of argv shapes instead of a deny-list of flags (`git grep`, any revision in a `git diff` argv and the three path-listing flags `--stat`/`--name-only`/`--name-status` refused, as they print or name the removal's bodies), `.r3-forbidden`/`.r3-removal` judged fail-closed — with the rules armed a **missing** `.r3-forbidden` denies every read under `src/` and `tests/` whether or not a hash was exported — and arming taken from the marker as well as the switch, one-liners and `find … -exec` refused, percent-escaped and padded reference names matched, the tool's own `workdir` honoured *and* fenced, a hard link out of the lane denied, the lane's own words and gate tools no longer read as theft, and a budget (`6 s`, 150 distinct paths, checked at every mode's "allow") below every host's hook timeout with a plugin deadline whose expiry is a denial | for R.3, after `05`–`08` | yes, inert unless a lane arms it, at one more policy process per tool call (the WP-G.2 review measured +50–125 ms on an unarmed session) |
-| `16-protected-writes-v2.patch` | WP-G.3 G-5, G-6, G-12, G-14 (the guard half), G-17: the owner-only comparison folds case the way the volume does, writers modelled off argv (`dd of=`, `>|`, `cp -t`, `ln`, `awk -i inplace`, `perl -pi`, an interpreter given `-c`/`-e`, a globbed or `$variable` target under a listed directory), git writers that name **or could reach** a listed path including the whole-tree forms, a patch from stdin/glob/missing file refused, `.git/**` of any repository and the user-level agent config never writable, hook bypasses refused (`-n`, `--no-v…`, `-c core.*`/`include*`/`alias.*`, `git config` writes to those keys, `PREK_SKIP`-style owner switches matched after quote removal and in `${…}` building), `uv` calls that would rewrite `uv.lock` denied, both staged-tree gates refuse a repository whose common `core.bare` is true, and `apply_patch` plus a patch's own headers reach the path rules — with the gate's own inputs on the owner-only list for the R.3 window | now, after `05`–`08`+`15` | yes, except the six `protected-paths.txt` lines R.4 drops (list below) |
+| `16-protected-writes-v2.patch` | WP-G.3 G-5, G-6, G-12, G-14 (the guard half), G-17: the owner-only comparison folds case the way the volume does, writers modelled off argv (`dd of=`, `>|`, `cp -t`, `ln`, `awk -i inplace`, `perl -pi`, an interpreter given `-c`/`-e`, a globbed or `$variable` target under a listed directory), git writers that name **or could reach** a listed path including the whole-tree forms, a patch from stdin/glob/missing file refused, `.git/**` of any repository and the user-level agent config never writable, hook bypasses refused (`-n`, `--no-v…`, `-c core.*`/`include*`/`alias.*`, `git config` writes to those keys, `PREK_SKIP`-style owner switches matched after quote removal and in `${…}` building), `uv` calls that would rewrite `uv.lock` denied, both staged-tree gates refuse a repository whose common `core.bare` is true, and `apply_patch` plus a patch's own headers reach the path rules — with the gate's own inputs
+and the orchestrator's `scripts/r3/` on the owner-only list, and a lane that runs
+`scripts/r3/dispatch.sh` or `gate.sh` refused while the rules are armed (REVIEW-G.1
+finding 1) | now, after `05`–`08`+`15` | yes, except the six `protected-paths.txt` lines R.4 drops (list below) |
 | `17-r3-window-mcp-and-sandbox.patch` | WP-G.1 G-7, G-8: the R.3-window MCP and web-tool denies in both agent configs (the user-level MCP servers that read any file, the browser tools, `WebFetch`/`WebSearch`), the `mcp__.*` hook now runs `guard_paths.sh` (it ignored MCP tool input before), a `file://` deny in `_policy.py` for path/url-shaped tool payload keys while a lane is armed (G-8's hole with the guard's own vocabulary), and the Claude Code `sandbox` block — deny-read roots (reference checkout, other checkouts' derived trees, `legacy/`, the user MCP config), allow-read the current directory, network to the package index only | for R.3, after `05`–`08`, **with `15` before it** (its `_policy.py` hunk is generated on `15`'s output) | no — R.4 reverts it |
 
 ## State, honestly
@@ -137,15 +140,19 @@ The 250 rows WP-G.2 measured still behave on the `16` tree: `16` denies `uv run`
 `uv sync` unless they carry `--locked`/`--frozen`/`--no-sync`, and every lane gate
 command in those rows does, so the gate's own spelling is what the rows now use.
 
-Six of the ten lines `16` adds to `protected-paths.txt` are the R.3 window and **R.4
+Six of the eleven lines `16` adds to `protected-paths.txt` are the R.3 window and **R.4
 drops them**: `scripts/provenance/`, `docs/provenance/interface/`,
 `docs/provenance/owner-patches/`, `tests/provenance/test_r3_lanes.py`, `pyproject.toml`,
-`conftest.py`. Four stay for good: `.r3-forbidden` and `.r3-removal` (an agent writes its
-own clean-room rules by editing them), `.agents/skills/release/SKILL.md` and
-`docs/provenance/prerewrite-rev` (the anchor every diff is measured from). One
-consequence to know before applying: `docs/provenance/owner-patches/` joins the list, so
-after `16` the case scripts in this directory are owner-only too — a later edit to them
-is the owner's, not a lane's.
+`conftest.py`. Five stay for good: `.r3-forbidden` and `.r3-removal` (an agent writes its
+own clean-room rules by editing them), `.agents/skills/release/SKILL.md`,
+`docs/provenance/prerewrite-rev` (the anchor every diff is measured from) and
+`scripts/r3/` — WP-G.1's review found that a lane could simply run
+`bash scripts/r3/dispatch.sh protocol`, and dispatch makes its removal commit with
+`--no-verify`, so `16` makes those scripts owner-only to edit **and** refuses to run them
+while the clean-room rules are armed, which leaves the orchestrator's own unarmed session
+as the only thing that dispatches. One consequence to know before applying:
+`docs/provenance/owner-patches/` joins the list, so after `16` the case scripts in this
+directory are owner-only too — a later edit to them is the owner's, not a lane's.
 
 `17` is new in WP-G.1, **not applied anywhere**, and order-pinned one way: its
 hunks were generated against the `05 06 07 08 15` tree. Measured in
