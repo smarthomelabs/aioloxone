@@ -1,7 +1,7 @@
 From: WP-H.2 (clean-room lane repositories: a lane's history never held the derived code)
 Subject: [PATCH 20] r3: build-lane-repo / import-lane / close-lane; dispatch, gate, sandbox for lane repositories
 
-    git apply docs/provenance/owner-patches/20-r3-lane-repository-sandbox.patch
+    git apply docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch
 
 WP-H.2 delivers nothing else: every file this patch touches is on the
 owner-only list (scripts/r3/, docs/provenance/owner-patches/, .claude/,
@@ -106,15 +106,16 @@ What it does (red-team findings A-1..A-4, A-17):
     repositories, exactly as patches 22/22i do; bash scripts/guard/parity.sh
     must stay green.
 
-Delivery note: the package named docs/provenance/owner-patches/ for this
-file; that directory is itself owner-only, so an agent cannot commit the
-attachment there either. It is committed at
-docs/rework/reports/owner-patches/20-r3-lane-repository-sandbox.patch
-(same filename); the owner moves it into docs/provenance/owner-patches/ when
-accepting, next to the README table row. The diff lines are trailing-space
-stripped, the convention every numbered patch in that directory follows;
-files are ordered so the last hunk ends on a content line (end-of-file-fixer
-would otherwise trim a legitimate blank context line off the end).
+Delivery: owner ruling of 2026-11-04 - proposed patches are committed
+under docs/provenance/proposed-patches/ (not owner-only), reviewed and
+merged normally, and the owner moves each into docs/provenance/owner-patches/
+in the same commit that applies it. This file is committed at
+docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch. The
+provenance, apply order and sha256 live in docs/rework/reports/WP-H.2.md.
+The diff lines are trailing-space stripped, the convention every numbered
+patch in owner-patches/ follows; files are ordered so the last hunk ends on
+a content line (end-of-file-fixer would otherwise trim a legitimate blank
+context line off the end).
 
 diff --git a/scripts/r3/sandbox-run.sh b/scripts/r3/sandbox-run.sh
 index b0cc8c1..9df6b45 100755

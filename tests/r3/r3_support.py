@@ -30,7 +30,7 @@ from types import ModuleType
 _SIMILARITY_PATH = "scripts/provenance/similarity.py"
 
 #: The attachment that carries the WP-H.2 script changes (protected paths).
-ATTACHMENT = "docs/rework/reports/owner-patches/20-r3-lane-repository-sandbox.patch"
+ATTACHMENT = "docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch"
 
 #: Distinctive literals the synthetic derived bodies carry: a test that wants
 #: to prove a derived body is nowhere in a lane greps object dumps for these.
