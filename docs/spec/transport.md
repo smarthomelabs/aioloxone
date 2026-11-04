@@ -757,7 +757,11 @@ constant is a decision, tunable, with §10.4 as its sizing evidence].
 listen until the pass ends; every pass repeats the whole documented
 sequence (open → key exchange → auth → `enablebinstatusupdate` →
 listen) [P — contract §"Lifecycle"; consumers never see a raw socket
-error].
+error]. The supervisor is **started by `start_updates()`** (§3.7), and
+`run()` is exactly `connect()` followed by `start_updates()` — after
+§3.7's latching, every later pass re-runs the whole sequence including
+`enablebinstatusupdate` without the caller being involved [P —
+CG-G10-1's interim rule 2/6].
 
 7.2 Retryable vs fatal, and "propagate" means exactly one thing.
 Retryable: network/timeout errors, protocol framing errors, the close
@@ -765,8 +769,13 @@ codes and codes listed in the table below, **any server-sent close code
 not in that table** (the unknown-code row), and a server-initiated clean
 close. "Propagate" is reserved for **exceptions raised by this library's
 own code** — a programming error surfacing from the dispatch path — plus
-the fatal close codes 4003 and 4006 and a credentials rejection during
-password login; only those end `run()` and carry the contract error out
+the fatal close codes 4003 and 4006, the user-disabled answers that
+reach the supervisor from the machine (LL `423`, auth §4.7/§8.2 — the
+same class and event as close 4006, auth §8.4), and a credentials
+rejection during password login **that §7.5's escalation predicate has
+escalated**; below the predicate's bounds such a rejection is retried
+quietly (§7.5), and only those end `run()` and carry the contract error
+out
 [P — contract §"Errors": "the supervisor retries only the documented
 retryable set"; an unlisted *remote* code is a fact about the server,
 not a defect in this library, and stopping the supervisor for it would
@@ -783,8 +792,47 @@ schedule is vector-pinned (`backoff-*`)]. A successful pass resets the
 attempt counter; consecutive failed passes advance it [P].
 
 7.4 The policy table is **one mapping** from every known signal to a
-row `{retry, min_delay, reset_backoff, check_token, password_login,
-event, log_level}`; one test per row. A signal the table does not name
+row, and the row has **one schema**, used verbatim by the vectors
+(T-38):
+
+```
+row = {retry, fatal, min_delay, reset_backoff, password_login,
+       event, reason, error, log_level}
+```
+
+* `retry` — the supervisor schedules another pass. `false` means the
+  signal ends `run()`;
+* `fatal` — the never-retried set (`AGENTS.md`: 4003/4006 and the
+  user-disabled answers) — `retry` is `false` exactly when `fatal` is
+  true, and the pair is pinned separately so neither column can drift
+  into meaning "just slow";
+* `min_delay` — a **floor in seconds** applied after §7.3's schedule
+  and the caller's jitter; given on **every** row; `0` means the plain
+  schedule governs; `null` only on rows that never schedule a pass
+  (`fatal` and propagate rows);
+* `reset_backoff` — the attempt counter returns to 0 before the next
+  schedule is computed: the outage is treated as over. True only on the
+  rows that say so below (close 4004/4005) — everywhere else `false`,
+  consecutive failures keep advancing the schedule;
+* `password_login` — true means this signal authorises **exactly the
+  one password login of `auth.md` §4.7 in the current pass**, reached
+  only through §4.7's dead-token branch; no row ever authorises a login
+  on a *later* pass;
+* `event` — the *extra* contract event beyond the standard
+  `ConnectionChanged` flip of §1.4 (`auth_required`, `slots_exhausted`,
+  `out_of_service`, `connection_changed` when the row names a reason on
+  the flip itself); `null` = the standard flip only;
+* `reason` — the event's reason word, else `null`;
+* `error` — the contract exception carried out of `run()`, `null` when
+  nothing carries out (a propagate row carries the library's own
+  exception, not a named contract error, so `null` there too);
+* `log_level` — the level of the **one line per outage** of §9.1's
+  close-code decision rule (`"info"` / `"debug"`).
+
+**Matching is exact:** every `close-*`/`code-*` vector's `expect`
+carries all nine keys; a column that does nothing for the row is
+`null`, never absent. No subset matching, no wildcards [P].
+One test per row. A signal the table does not name
 splits two ways (§7.2): a **server-sent close code** falls to the
 unknown-close-code row below (retryable), and only an **exception raised
 by this library's own code** propagates [P]. Close-code meanings
@@ -792,24 +840,38 @@ are [D v16 p. 9, 35] and their auth-layer reading is `auth.md` §8.1;
 the actions are this library's decisions [P], and none of the
 4004/4005/4007/4008 *actions* has been exercised on hardware — they are
 client decisions, not hardware claims (auth §8.1 note). Cases:
-`vectors/transport.json` (`close-*`).
+`vectors/transport.json` (`close-*`, `code-*`).
 
-| Signal | Transport action |
-|---|---|
-| close **4003** (blocked) | **fatal — never retried**; emit `AuthRequired(reason=user-blocked)`, end `run()` raising the user-blocked error (retrying extends the lockout) [D + P; `AGENTS.md`] |
-| close **4006** (user disabled) | **fatal — never retried**; `AuthRequired(user-disabled)`, end `run()` raising the user-disabled error [D + P; `AGENTS.md`] |
-| close **4004** / **4005** (a user changed / the connected user changed) | reconnect **now** (no back-off wait), token check first (never a password login unless the check says the token is dead, auth §4.7) [D + P] |
-| close **4007** (firmware update) | back off with the schedule, floor 60 s; `ConnectionChanged(RECONNECTING, reason=firmware-update)`; **do not** reauthenticate beyond the normal pass [D + P] |
-| close **4008** / LL **901** (no event slot / connection limit) | back off and keep trying; emit `SlotsExhausted` **once per outage** (informational; the consumer raises its repair) [D + P] |
-| LL **420** (auth deadline) | retryable pass failure: reconnect with back-off [D + P] |
-| LL **503** / out-of-service header (identifier 5) | restart announced: `OutOfService`, back off, **do not** reauthenticate any differently (the pass simply restarts) [D + P — auth §8.3] |
-| LL **477** (invalid token) | drop the stored token (never kill it), password login on the next pass (auth §4.7; `477` itself is [X] and its firmware reachability is **LC-A.2-1**) [P] |
-| **LL 401 during the bootstrap auth phase with a stored token** | per auth §4.7 the token is dead: drop (never kill), one password login on this pass [P] |
-| **LL 401 during bootstrap with password credentials** — the booting-Miniserver case | §7.5 bounded window [P] |
-| close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | retryable pass failure: back off, full pass [P] |
-| close **1009** (message too big — follows §6.5's oversized frame), **1012** (restart), **1013** (try again later) | retryable pass failure: back off, full pass; 1009 logs the frame-size bound once per outage at INFO, because the bound is ours, not the server's [P] |
-| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx) | retryable pass failure: back off, full pass; `ConnectionChanged(RECONNECTING, reason=unknown-close-code)` with `close_code` set; **one INFO line per outage** naming the code (per-attempt detail at DEBUG, §9.1) [P — the supervisor must survive a code invented after this spec; the meanings of unlisted codes are unknown, so no auth action, no token decision and no password login follows] |
-| exception raised by this library's own code | propagate: end `run()`, contract error (§7.2) [P] |
+Rows whose signal is a **reply inside the auth phase** (LL `477`, LL
+`401`) are **machine signals first**: `auth.md` §4.4a/§4.7 decides them
+*inside the pass* (one fresh-key retry, then the one password login),
+and the supervisor's row below states only what the supervisor sees
+when that machinery has decided. The table deliberately contains no
+`check_token` column (T-29): the next pass runs the stored-token path
+(`authwithtoken`, never a pre-auth `checktoken` — `auth.md` §4.4), and
+a password login happens **only** through §4.7's dead-token branch — a
+"token check first" column would read as the very ordering this
+mirrors.
+
+| Signal | retry | fatal | min_delay | reset_backoff | password_login | event | reason | error | log_level |
+|---|---|---|---|---|---|---|---|---|---|
+| close **4003** (blocked) — **fatal, never retried**; retrying extends the lockout [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-blocked` | `LoxoneUserBlockedError` | `info` |
+| close **4006** (user disabled) — **fatal, never retried** [D + P; `AGENTS.md`] | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| LL **423** on a token command (requesting **user** disabled — the same user fact as close 4006, one meaning per carrier, auth §4.7/§8.2, T-31) | false | true | null | false | false | `auth_required` | `user-disabled` | `LoxoneUserDisabledError` | `info` |
+| close **4004** / **4005** (a user changed / the connected user changed) — reconnect promptly: the outage is over, so the next schedule is computed from attempt 0; the next pass runs the stored-token path (§4.7 branch decides any login) [D + P] | true | false | 0 | **true** | false | null | null | null | `info` |
+| close **4007** (firmware update) — back off with a 60 s floor; **do not** reauthenticate beyond the normal pass [D + P] | true | false | 60 | false | false | `connection_changed` | `firmware-update` | null | `info` |
+| close **4008** / LL **901** (no event slot / connection limit) — back off and keep trying; `SlotsExhausted` **once per outage** (informational; the consumer raises its repair) [D + P] | true | false | 0 | false | false | `slots_exhausted` | null | null | `info` |
+| LL **420** (auth deadline) [D + P] | true | false | 0 | false | false | null | null | null | `info` |
+| LL **503** / out-of-service header (identifier 5) — restart announced; **do not** reauthenticate any differently (auth §8.3) [D + P] | true | false | 0 | false | false | `out_of_service` | null | null | `info` |
+| LL **477** (invalid token — [X]; firmware reachability **LC-A.2-1**): the machine drops the stored token (never kills it) and runs `auth.md` §4.7's **one password login in this pass**; the supervisor keeps the pass alive (T-29: *not* "next pass") [P] | true | false | 0 | false | **true** | null | null | null | `info` |
+| **LL 401 during the bootstrap auth phase with a stored token** — machine signal: first `401` = one fresh-key retry (`auth.md` §4.4a, no supervisor action); second = §4.7's dead-token branch (that row above) | true | false | 0 | false | false | null | null | null | `debug` |
+| **LL 401 during bootstrap with password credentials**, below §7.5's bounds — retry quietly (booting Miniserver) [P] | true | false | 0 | false | false | null | null | null | `debug` |
+| **a credentials rejection during password login that §7.5's predicate has escalated** (§7.5, §7.2) [P] | false | true | null | false | false | `auth_required` | `invalid-credentials` | `LoxoneInvalidCredentialsError` | `info` |
+| close 1000 / 1001 / 1006 / 1011, TCP/network errors, watchdog timeout | true | false | 0 | false | false | null | null | null | `info` |
+| close **1009** (message too big — follows §6.5's oversized frame; the bound is ours, so the line names it once per outage) | true | false | 0 | false | false | null | null | null | `info` |
+| close **1012** (restart) / **1013** (try again later) | true | false | 0 | false | false | null | null | null | `info` |
+| **any other server-sent close code** (unlisted 4xxx — e.g. a future 4009 — or an unlisted 1xxx): the supervisor must survive a code invented after this spec; meanings unknown ⇒ no auth action, no token decision, no login (§7.2) | true | false | 0 | false | false | `connection_changed` | `unknown-close-code` | null | `info` |
+| exception raised by this library's own code — propagate (§7.2) | false | true | null | false | false | null | null | null | `info` |
 
 7.5 **Transient 401 escalation window.** A Miniserver that is booting
 answers 401 for a stretch before it is ready; treating those answers as
@@ -863,11 +925,17 @@ p. 11 §globalStates; R4 §2.9]. Rules [P + D]:
   therefore noticed at the next pass, where §3.4's version-token
   comparison runs. Whether such a deploy pushes anything at all — on
   `modifications` or on any other state — has never been observed:
-  **LC-F.12-4** [I; named flip `structure_change_push_seen`, one flag in
-  the live-watch decision]. The library **polls nothing** for it
+  **LC-F.12-4** [I] names the gate flag `structure_change_push_seen` —
+  a **gate flag, not a flip point**: it records whether such a push has
+  ever been observed, it lives in the live-watch decision, and no
+  behaviour toggles when it is set; the live rule stands either way,
+  the flag only states what the observation has evidenced (T-76). The
+  library **polls nothing** for it
   (`AGENTS.md`'s push rule); a bounded detection delay for the consumer
   would be an opt-in interval, default off, and that is a contract
-  question — **CG-F12-11** — not a timer this layer invents [P].
+  question — **CG-G10-11** (the carried opt-in item, on hold — see
+  `docs/spec/contract-pending.md`) — not a timer this layer
+  invents [P].
 
 ## 8. Token persistence
 
@@ -905,7 +973,7 @@ credential (§5.7) [P — WP-R §5.5 hygiene, the review's
 — this layer is a caller, never a second rule set); auth replies, salts,
 tokens, hashes, secured
 details, personal structure fields never appear unredacted anywhere
-[O — `AGENTS.md` never-rules; auth §9; contract §"Errors" — messages
+[P — `AGENTS.md` never-rules; auth §9; contract §"Errors" — messages
 carry no secret, host or serial].
 
 ## 10. Single sources (normative for R.3)
@@ -921,9 +989,10 @@ source or pinned by a test (WP-R §5.3):
   (WP-R §5.3);
 * the initial-tables completion predicate (§3.5) — one function, one
   window constant, and the single `CONNECTED` call site; contract
-  ordering guarantee 1's table list must be ruled against it at the
-  contract gate (WP-F.8's S-25 question, carried as gate item
-  **CG-F12-10** by WP-F.12) or a test fails on the drift;
+  ordering guarantee 1's four-table wording against it is the pending
+  ruling of **CG-G10-2** (its interim rule narrows the wait to value +
+  text and binds today; see `docs/spec/contract-pending.md`) or a test
+  fails on the drift;
 * the API-key probe field table (§2.7) — one parse function feeding the
   typed probe result, the TLS decision (§2.3) and the fake's probe
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
@@ -941,7 +1010,17 @@ source or pinned by a test (WP-R §5.3):
   credential), and the diagnostics text of `/jdev/sys/info` has exactly
   one parser, `controls/system.md`'s [P];
 * the TLS decision inputs (§2.3) — one function, both callers (client
-  construction and the config-flow probe) read it.
+  construction and the config-flow probe) read it;
+* the TLS dial rebuild (§2.6) — one step, `tls_dial_target`, the only
+  reader of the serial for dialling; `apply_redirect_target` adopts
+  verbatim and never rebuilds;
+* the §7.4 row schema — the nine columns are stated once, and the
+  `close-*`/`code-*` vectors use them verbatim with exact matching
+  (§7.4): a vector that gains or loses a key fails the completeness
+  check, not a reviewer's memory;
+* the resolved target (§5.7 `session.target`, CG-G10-13) — the only
+  surface exposing the adopted host/port/domain to consumers, so no
+  second place in the library assembles a device URL from fragments.
 
 ## Improvements (this layer, WP-R §5)
 
@@ -958,10 +1037,10 @@ source or pinned by a test (WP-R §5.3):
   {4003, 4006} is a named constant and an unreachability test
   (no retry path reaches them) [P — WP-R §5.3].
 * **Honest unknowns**: every rule above that rests on an unrun check is
-  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-2**,
-  **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**, **LC-R.2d-1**,
-  **LC-R.2d-2**); none of them hardens into the public API beyond its
-  named helper or flip point [P — CG-6].
+  tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-1**,
+  **LC-A.5-2**, **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**,
+  **LC-R.2d-1**, **LC-R.2d-2**); none of them hardens into the public
+  API beyond its named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver
   incident (§7.5) and the too-early-websocket outage (§3.2) are
   specified as rules with bounded windows and split phases — no
