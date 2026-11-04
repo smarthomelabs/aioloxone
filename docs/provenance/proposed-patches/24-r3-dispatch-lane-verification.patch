@@ -1,5 +1,5 @@
 diff --git a/scripts/r3/dispatch.sh b/scripts/r3/dispatch.sh
-index 3d85805..c815b76 100755
+index 3d85805..54f1194 100755
 --- a/scripts/r3/dispatch.sh
 +++ b/scripts/r3/dispatch.sh
 @@ -26,6 +26,13 @@
@@ -28,7 +28,7 @@ index 3d85805..c815b76 100755
  #   R3_PREREWRITE   override the pre-rewrite rev exported to the lane
  #                   (default: the committed pin docs/provenance/prerewrite-rev)
  #
-@@ -272,6 +282,218 @@ else
+@@ -272,6 +282,212 @@ else
      bash "$R3_DISPATCH_DIR/build-lane-repo.sh" "$LANE" || exit 2
  fi
 
@@ -43,7 +43,7 @@ index 3d85805..c815b76 100755
 +# `< <(printf …)` inside a loop, the stream shape that made A-8 intermittent on
 +# macOS /bin/bash 3.2.
 +# The allow-list literals must equal build-lane-repo.sh's (the drift check is
-+# tests/r3/test_dispatch_removal.py::test_the_allow_list_in_both_scripts_stays_identical):
++# tests/r3/test_dispatch_lane_verify.py::test_the_allow_list_in_both_scripts_stays_identical):
 +# a lane holding a file neither list explains is refused, so drift fails CLOSED.
 +step "verify the built lane against the row's plan (row stubs present, LANE.json consistent, nothing outside the allow-list, lane not empty/stubless)"
 +if [ "$DRY" -eq 0 ]; then
@@ -63,8 +63,7 @@ index 3d85805..c815b76 100755
 +"""Compare one built lane repository against the plan dispatch can see.
 +
 +Facts come from the runbook row (argv, carried from $BASE), the audit file
-+(argument), the orchestrator's base tree (git ls-tree) and the lane itself
-+(files + git ls-files). Anything the two disagree on is a line on stdout and a
++(argument) and the lane itself (files + git ls-files). Anything the two disagree on is a line on stdout and a
 +non-zero exit; dispatch turns lines into a refusal.
 +"""
 +
@@ -77,7 +76,7 @@ index 3d85805..c815b76 100755
 +import sys
 +from pathlib import Path
 +
-+lane, lane_dir, shared, base, base_sha, audit_md = sys.argv[1:7]
++lane, lane_dir, base_sha, audit_md = sys.argv[1:5]
 +lane_root = Path(lane_dir)
 +problems: list[str] = []
 +
@@ -93,12 +92,6 @@ index 3d85805..c815b76 100755
 +        return None
 +
 +
-+def git(*args: str) -> str:
-+    return subprocess.run(  # noqa: S603
-+        ["git", "-C", shared, *args], capture_output=True, text=True, check=False  # noqa: S607
-+    ).stdout
-+
-+
 +# the plan: what the audit calls Ported/Exposed (derived) and Clean, and the row.
 +derived: set[str] = set()
 +clean: set[str] = set()
@@ -112,7 +105,7 @@ index 3d85805..c815b76 100755
 +    elif path.startswith(("src/", "tests/")):
 +        derived.add(path)
 +
-+row_paths = [part for part in sys.argv[7].splitlines() if part] if len(sys.argv) > 7 else []
++row_paths = [part for part in sys.argv[5].splitlines() if part] if len(sys.argv) > 5 else []
 +derived_row = sorted(path for path in row_paths if path in derived)
 +
 +manifest_path = lane_root / "LANE.json"
@@ -132,7 +125,7 @@ index 3d85805..c815b76 100755
 +if str(manifest.get("lane", "")) != lane:
 +    problem(f"LANE.json names lane {manifest.get('lane')!r}, dispatch built '{lane}'")
 +if str(manifest.get("base_sha", "")) != base_sha:
-+    problem(f"LANE.json base_sha {manifest.get('base_sha')!r} is not {base} at {base_sha}")
++    problem(f"LANE.json base_sha {manifest.get('base_sha')!r} is not the base at {base_sha}")
 +if str(manifest.get("forbidden_sha256", "")) != (sha256(forbidden_path) or ""):
 +    problem("LANE.json forbidden_sha256 does not match the lane's .r3-forbidden")
 +listed = {
@@ -194,7 +187,7 @@ index 3d85805..c815b76 100755
 +    elif sha256(lane_root / name) != want:
 +        problem(f"{name}: bytes differ from what LANE.json recorded (drift after the build)")
 +for name in sorted(files):
-+    if name not in tracked_names and (lane_root / name).exists():
++    if name not in tracked_names:
 +        problem(f"{name}: in the LANE.json manifest but not tracked by the lane's base commit")
 +
 +# nothing outside the allow-list / the audit's Clean set / the stub paths.
@@ -235,13 +228,14 @@ index 3d85805..c815b76 100755
 +raise SystemExit(1 if problems else 0)
 +PY
 +    verify_base_sha="$(git_shared rev-parse "$BASE")"
-+    lane_problems="$(python3 "$verify_script" "$LANE" "$LANE_DIR" "$SHARED" "$BASE" "$verify_base_sha" "$verify_audit" "$row_paths" 2>&1)"
++    lane_problems="$(python3 "$verify_script" "$LANE" "$LANE_DIR" "$verify_base_sha" "$verify_audit" "$row_paths" 2>&1)"
 +    verify_rc="$?"
 +    if [ "$verify_rc" -ne 0 ]; then
 +        printf '%s\n' "$lane_problems" >&2
 +        rm -rf "$LANE_DIR"
 +        fail "the built lane disagrees with the plan ($(printf '%s\n' "$lane_problems" | grep -c .) problem(s) above) — $LANE_DIR removed, nothing is dispatched against it"
 +    fi
++    rm -f "$verify_script" # verified: the scratch checker has served its purpose
 +fi
 +
  # --- 2. .r3-targets: the row's Clean files as the build copied them -------------

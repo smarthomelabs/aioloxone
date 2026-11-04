@@ -296,6 +296,21 @@ def test_refuses_a_tracked_file_that_disappeared_from_the_commit(patched: Path, 
     assert not (fx["lanes"] / "alpha").exists()
 
 
+def test_refuses_a_manifest_file_that_vanished_entirely(patched: Path, fx: dict[str, Path]) -> None:
+    """REVIEW-H.4 finding 3: the same rule must hold when the file is gone from the
+    index *and* the disk. The builder wrote LANE.json from the full tree; a
+    ``git rm -f`` after it leaves the manifest promising a file that is neither
+    tracked nor on disk — the ``.exists()`` condition made that silence the
+    default, and a build that drops a promised Clean file while its manifest
+    still names it dispatched a lane on a false premise."""
+    vanish = 'git -C "$LANE_DIR" rm -q -f src/pkg/keep.py\n'
+    scripts = _mutate(patched, fx["tmp"], "vanish", _STUB_SLOT, vanish, after=True)
+    proc = dispatch(scripts, fx, "alpha")
+    assert proc.returncode == 2
+    assert "not tracked by the lane's base commit" in proc.stderr
+    assert not (fx["lanes"] / "alpha").exists(), "dispatch must remove the half-trusted tree"
+
+
 def test_refuses_when_forbidden_and_manifest_drift_apart(patched: Path, fx: dict[str, Path]) -> None:
     """.r3-forbidden is chmod 444 when the builder finishes; the manifest is the
     writable half of the pair, and a manifest that misnames the list earns the same
@@ -368,7 +383,12 @@ def test_the_allow_list_in_both_scripts_stays_identical(patched: Path) -> None:
 @pytest.mark.skipif(not Path("/bin/bash").is_file(), reason="the macOS system bash is the point")
 def test_twenty_alternating_dispatches_are_stable_under_bash_32(patched: Path, fx: dict[str, Path]) -> None:
     version = subprocess.run(["/bin/bash", "--version"], capture_output=True, text=True, check=True).stdout
-    assert "version" in version.lower(), "the macOS system bash did not answer"
+    match = re.search(r"version (\d+)\.", version)
+    assert match, f"the macOS system bash did not answer with a version: {version.splitlines()[0]!r}"
+    assert match.group(1) == "3", (
+        "the proof targets the macOS system bash 3.2 (A-8's parser); it must not silently "
+        f"degrade when macOS ships a newer /bin/bash: {version.splitlines()[0]!r}"
+    )
     anchor = 'built: $LANE_DIR"'
     bad_scripts = _mutate(
         patched,
