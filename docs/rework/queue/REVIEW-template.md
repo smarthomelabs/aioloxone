@@ -84,8 +84,9 @@ your review file:
   <lane>`, then `scripts/r3/dispatch.sh --gate <lane>`, then
   `scripts/r3/gate.sh <lane>` exits 0 on the imported branch (WP-H.3 — before
   the close, which deletes the lane tree the gate reads `LANE.json` from), and
-  its judged set equals the row's Clean files plus the branch's `src/` and
-  `tests/` additions;
+  its judged set equals the row's derived paths (the ones `.r3-forbidden`
+  names) plus every `src/`/`tests/` path the branch changed, with the row
+  paths the branch deleted named and left to review;
 - the gate numbers in the report are reproduced here, per file, in both scans
   (reference and `prerewrite`).
 

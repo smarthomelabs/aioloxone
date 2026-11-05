@@ -638,7 +638,7 @@ is loaded by a test, `interface_check.py` green, and the gate numbers reproduced
 
 Nothing merges while `scripts/r3/gate.sh <lane>` exits non-zero — that verdict,
 run by the orchestrator outside the sandbox (`scripts/r3/dispatch.sh --gate
-<lane>`, with the HEAD pin), not the lane's own in-sandbox run, is the binding
+<lane>`, against the committed prerewrite pin), not the lane's own in-sandbox run, is the binding
 one. WP-H.3 scans the imported branch, so the order is **import, then gate,
 then close**: `gate.sh` still reads `LANE.json` and `.r3-forbidden` out of the
 lane tree, which `close-lane.sh` deletes. Then, per lane (WP-H.2: the lane is a
