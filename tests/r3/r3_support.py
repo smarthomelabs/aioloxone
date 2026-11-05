@@ -33,6 +33,23 @@ _SIMILARITY_PATH = "scripts/provenance/similarity.py"
 #: The attachment that carries the WP-H.2 script changes (protected paths).
 ATTACHMENT = "docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch"
 
+#: WP-H.4's dispatch verifier, the patch that continues the apply order.
+ATTACHMENT_24 = "docs/provenance/proposed-patches/24-r3-dispatch-lane-verification.patch"
+
+#: The attachment that carries the WP-H.3 gate (``scripts/r3`` and
+#: ``scripts/provenance`` are owner-only, so the gate is delivered as a patch).
+ATTACHMENT_H3 = "docs/provenance/proposed-patches/25-r3-gate-outside-the-lane.patch"
+
+#: The files ``scripts/r3/gate.sh`` refuses to run unless they hash to the
+#: orchestrator's base-ref blobs (WP-H.3): the gate's own toolchain.
+GATE_TOOLS: tuple[str, ...] = (
+    "run_gate.sh",
+    "similarity.py",
+    "citations.py",
+    "allowlist.toml",
+    "interface_check.py",
+)
+
 #: Distinctive literals the synthetic derived bodies carry: a test that wants
 #: to prove a derived body is nowhere in a lane greps object dumps for these.
 MAGIC_ONE = "MAGIC-DERIVED-ONE"
@@ -71,19 +88,51 @@ def r3_scripts_dir(repo_root: Path) -> Path:
     return repo_root / "scripts" / "r3"
 
 
-def r3_env(**extra: str) -> dict[str, str]:
+def _scratch_root(base: Path) -> Path:
+    """The per-test scratch root every R.3 script under test is pointed at.
+
+    ``build-lane-repo.sh``, ``import-lane.sh`` and ``dispatch.sh`` write their
+    per-lane plan to lane-keyed files directly under ``${TMPDIR:-/tmp}`` (the
+    lane tree listing, ``AUDIT-lane-<lane>.md``, ``gate-lane-<lane>/``, the
+    import lists) — keyed by the LANE NAME, not by the run. Two suites
+    sharing this machine (another worktree's pytest, an owner gate replay,
+    R.3's own concurrent lanes) both say ``alpha`` and overwrite each other's
+    lists mid-build: the observed symptoms were an allow-list that "resolves
+    to nothing at main" (a clobbered tree listing), a classification that
+    judged nothing — so a build that must refuse answers 0 (a clobbered
+    ``gate-lane-<lane>`` json or lane audit), a stub missing that was never
+    missing, and a ``FileNotFoundError`` in the importer. WP-H.3 report §8
+    recorded four such reds under a concurrent run; the fix belongs in the
+    test environment, not in the protected scripts, and this helper is that
+    fix: every spawn gets a private scratch root inside its own ``tmp_path``,
+    so no two runs ever name one file. (Precedent:
+    ``test_dispatch_lane_verify.py`` already namespaced ``TMPDIR`` per
+    verification run for exactly this reason.)
+    """
+    scratch = base / ".r3-tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    return scratch
+
+
+def r3_env(*, scratch: Path | None = None, **extra: str) -> dict[str, str]:
     """Scrubbed environment for running the R.3 scripts from tests: no
     ``GIT_*`` repository pointers from the ambient repo, a fully synthetic
     git identity (the scripts' own commits — the lane's base commit, the
     import's ``git am`` — must never be signed by the owner's config), no
     user config files, and the scripts' Python pinned to the interpreter
-    running pytest (which always has ``tomllib``)."""
+    running pytest (which always has ``tomllib``).
+
+    With ``scratch`` (see :func:`_scratch_root`) the scripts' ``TMPDIR`` is
+    that private directory, so lane-keyed scratch files cannot collide with a
+    concurrent run; an explicit ``TMPDIR`` in *extra* still wins."""
     env: dict[str, str] = git_env.isolated_env()
     identity: dict[str, str] = git_env.git_identity(Path.home())
     home = env.get("HOME", str(Path.home()))
     env.update(identity)
     env["HOME"] = home  # the scripts resolve defaults ($HOME/r3-lanes) from it
     env["R3_LANE_PYTHON"] = sys.executable
+    if scratch is not None:
+        env["TMPDIR"] = str(scratch)
     env.update(extra)
     return env
 
@@ -328,7 +377,7 @@ def _plant_base(shared: Path, touch: Callable[[str, str], None]) -> None:
     touch("scripts/guard/g.sh", "#!/usr/bin/env bash\necho guard\n")
     touch("scripts/check_coverage.py", 'print("cov")\n')
     touch("LIVE-CHECKS.md", "# live\n")
-    touch("src/pkg/keep.py", "clean keep body\nx = 1\n")
+    touch("src/pkg/keep.py", '"""A Clean file the audit leaves alone."""\n\nKEEP = "clean keep body"\n')
     touch("src/pkg/__init__.py", "from pkg.a import PROTOCOL_LEVEL, CLEAN_IMPORT_MISSING\n")
     touch("src/pkg/a/one.py", _ONE)
     touch("src/pkg/a/__init__.py", "def helper(x):\n    return x + 1\n")
@@ -336,6 +385,15 @@ def _plant_base(shared: Path, touch: Callable[[str, str], None]) -> None:
     touch("tests/test_one.py", "def test_one():\n    assert encode(1, b'x')\n")
     touch("tests/test_b.py", "def test_b():\n    assert Server\n")
     touch("legacy/README.md", "old project history\n")
+    # ``run_gate.sh`` adds ``history=$REPO@HEAD:legacy`` whenever legacy/ exists,
+    # and similarity.py refuses a ref that holds no Python at all — so the corpus
+    # the gate scans against needs one old module, unrelated to every body here.
+    touch(
+        "legacy/old_transport.py",
+        '"""Pre-R.3 history: kept for R.4, never read by a lane."""\n\n'
+        "OLD_BRAND = 'imported-history'\n\n\n"
+        "def old_send(sock, payload):\n    return sock.write(payload.encode('utf-8'))\n",
+    )
     touch("dist/w.whl", "wheelbytes\n")
     touch("docs/rework/reports/rt.md", "report naming old paths\n")
 
@@ -435,10 +493,13 @@ def audit_file(tmp_path: Path, body: str | None = None) -> Path:
 def lane_env(shared: Path, lanes_root: Path, audit: Path, **extra: str) -> dict[str, str]:
     """Environment for build/import/close scripts against a synthetic repo."""
     return r3_env(
-        R3_SHARED=str(shared),
-        R3_LANES=str(lanes_root),
-        R3_AUDIT_MD=str(audit),
-        **extra,
+        scratch=_scratch_root(Path(lanes_root).parent),
+        **{
+            "R3_SHARED": str(shared),
+            "R3_LANES": str(lanes_root),
+            "R3_AUDIT_MD": str(audit),
+            **extra,
+        },
     )
 
 
@@ -590,3 +651,137 @@ def _patch_extract_new_file(att: Path, path: str) -> tuple[bytes, int | None]:
 def load_allowlist(repo_root: Path) -> list[str]:
     text = (repo_root / "scripts/r3/artifact-allowlist.txt").read_text(encoding="utf-8")
     return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+# --------------------------------------------------------------------------
+# WP-H.3: materialising the gate, and the synthetic world it judges
+# --------------------------------------------------------------------------
+
+
+def _git_apply(dest: Path, patch: Path, includes: tuple[str, ...]) -> None:
+    """``git apply`` one attachment, restricted to *includes*, inside *dest*."""
+    args = ["git", "apply", *(f"--include={entry}" for entry in includes), str(patch)]
+    done = subprocess.run(args, cwd=dest, capture_output=True, text=True, env=git_env.isolated_env(), check=False)
+    assert done.returncode == 0, f"{patch.name} does not apply onto {dest} ({includes}):\n{done.stderr}"
+
+
+def materialize_patch25(repo_root: Path, dest: Path) -> Path:
+    """The WP-H.3 artefacts, materialised in the shipped apply order.
+
+    The tests run the shipped artefact, never a drifting copy (the WP-H.2 rule).
+    Patch 25 is generated against the chain base ``main + 17 + 20 + 21 + 24``;
+    patches 17 and 21 move no file this package touches (their ``+++`` lists are
+    agent configs, guard files, the sandbox and the case script), so applying
+    ``20 → 24 → 25`` reproduces the same bytes — pinned by
+    ``test_gate_inputs.py::test_patch25_applies_on_the_reduced_chain_too``.
+
+    Returns the scratch ``scripts/r3`` directory; the gate toolchain the tests
+    plant into a synthetic repository lands in ``dest/scripts/provenance``.
+    """
+    scripts = materialize_patch20(repo_root, dest)
+    _git_apply(dest, repo_root / ATTACHMENT_24, ("scripts/r3/dispatch.sh",))
+    _git_apply(dest, repo_root / ATTACHMENT_H3, ("scripts/r3/gate.sh", "scripts/r3/dispatch.sh"))
+    prov = dest / "scripts/provenance"
+    shutil.copyfile(repo_root / "scripts/provenance/run_gate.sh", prov / "run_gate.sh")
+    _git_apply(dest, repo_root / ATTACHMENT_H3, ("scripts/provenance/run_gate.sh",))
+    for tool in GATE_TOOLS:
+        if not (prov / tool).exists():
+            shutil.copyfile(repo_root / "scripts/provenance" / tool, prov / tool)
+    return scripts
+
+
+def plant_gate_tools(scratch_scripts: Path, shared: Path) -> None:
+    """Copy the materialised gate toolchain into *shared* and commit it.
+
+    ``gate.sh`` checks out these files from the orchestrator's base ref into the
+    throw-away tree it scans, so a synthetic repository needs a real toolchain
+    for the blocking run to be the shipped one and not a stub.
+    """
+    prov = shared / "scripts/provenance"
+    prov.mkdir(parents=True, exist_ok=True)
+    for tool in GATE_TOOLS:
+        shutil.copyfile(scratch_scripts.parent / "provenance" / tool, prov / tool)
+    (prov / "run_gate.sh").chmod(0o755)
+    # uv resolves the project named by --project, and the scans run inside the
+    # gate worktree: the fixture's pyproject must therefore be valid metadata.
+    (shared / "pyproject.toml").write_text(
+        '[project]\nname = "pkg"\nversion = "0.0.0"\nrequires-python = ">=3.13"\n',
+        encoding="utf-8",
+    )
+    git(shared, "add", "-A")
+    git_commit(shared, "-q", "-m", "the gate toolchain and a resolvable project")
+
+
+def synthetic_reference(root: Path) -> tuple[Path, str]:
+    """A throw-away reference checkout under ``<root>/home/github/``.
+
+    The default corpus location is ``$HOME/github/PyLoxone`` at the pinned
+    commit (``run_gate.sh``'s own default); a test cannot read the owner's
+    reference, and blocking mode REFUSES when the configured reference is
+    missing. So the fixture builds one, unrelated to every synthetic body in the
+    repository under test, and points ``HOME`` at its parent. Returns the
+    checkout and the sha to pin (``AILOXONE_REFERENCE_COMMIT``).
+    """
+    repo = root / "home" / "github" / "PyLoxone"
+    body = repo / "custom_components" / "loxone"
+    body.mkdir(parents=True, exist_ok=True)
+    (body / "legacy_bridge.py").write_text(
+        "BRAND = 'unrelated-reference-project'\n\n\ndef old_helper(value):\n    return value * 2\n",
+        encoding="utf-8",
+    )
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git_commit(repo, "-q", "-m", "reference corpus")
+    return repo, git(repo, "rev-parse", "HEAD").strip()
+
+
+def gate_env(
+    shared: Path,
+    lanes_root: Path,
+    reference: tuple[Path, str],
+    cache: Path,
+    **extra: str,
+) -> dict[str, str]:
+    """Environment for ``gate.sh`` against a synthetic world.
+
+    The reference is located the way the runbook's owner checklist locates it
+    (``AILOXONE_REFERENCE_REPOSITORY`` / ``_COMMIT`` / ``_CURRENT``); the four
+    variables ``gate.sh`` refuses (``PROVENANCE_REFS``, ``PROVENANCE_TARGETS``,
+    ``PROVENANCE_ALLOW_MISSING_REFS``, ``R3_PREREWRITE``) are dropped, because a
+    test that inherited them from the ambient shell would not be testing the
+    gate's own inputs.
+    """
+    repo, sha = reference
+    env = r3_env(
+        scratch=_scratch_root(Path(cache).parent),
+        **{
+            "R3_SHARED": str(shared),
+            "R3_LANES": str(lanes_root),
+            "HOME": str(repo.parents[2]),
+            "AILOXONE_REFERENCE_REPOSITORY": str(repo),
+            "AILOXONE_REFERENCE_COMMIT": sha,
+            "AILOXONE_REFERENCE_CURRENT": "main",
+            "PROVENANCE_CACHE_DIR": str(cache),
+            **extra,
+        },
+    )
+    for soft in ("PROVENANCE_REFS", "PROVENANCE_TARGETS", "PROVENANCE_ALLOW_MISSING_REFS", "R3_PREREWRITE"):
+        env.pop(soft, None)
+    return env
+
+
+def run_gate(
+    scripts: Path,
+    args: list[str],
+    env: dict[str, str],
+    cwd: Path,
+) -> subprocess.CompletedProcess[str]:
+    """Run ``scripts/r3/gate.sh`` as the orchestrator would (unsandboxed)."""
+    return subprocess.run(
+        ["bash", str(scripts / "gate.sh"), *args],  # noqa: S607
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
