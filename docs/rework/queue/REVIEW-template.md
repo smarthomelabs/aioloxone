@@ -40,18 +40,25 @@ claims, scan for secrets and for AI attribution trailers in every commit
 must print nothing), and check evidence tags and `LIVE-CHECKS.md` entries for
 every protocol claim.
 
-Then run the provenance gate over the branch yourself, in the lane-scoped
-blocking form — the report's numbers are the claim, this is the measurement:
+Then run the provenance gate over the branch yourself, in the blocking form —
+the report's numbers are the claim, this is the measurement. WP-H.3 removed the
+`.r3-targets` file from the toolchain (finding A-7: it was a gate input a lane
+could rewrite), so the target list is passed in the environment, never as a
+file in the tree you are reviewing:
 
 ```bash
-git ls-files -- <the files this branch touches> > .r3-targets
-uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets \
+PROVENANCE_TARGETS='<the files this branch touches>' \
+uv run --no-sync scripts/provenance/run_gate.sh --blocking \
   --prerewrite "$(cat docs/provenance/prerewrite-rev)"
 ```
 
 Since WP-G.4, blocking mode requires `--prerewrite` matching the pin in
 `docs/provenance/prerewrite-rev` (or the dispatch rev as `R3_PREREWRITE`);
-the refusal message itself prints this command shape.
+since WP-H.3 a blocking run also refuses a target list exported through
+`PROVENANCE_TARGETS` when it comes from a lane's gate — the orchestrator's
+`scripts/r3/gate.sh <lane>` is the binding verdict there, and it refuses the
+soft variables (`PROVENANCE_REFS`, `PROVENANCE_ALLOW_MISSING_REFS`,
+`R3_PREREWRITE` in a lane's environment).
 
 `prek run --all-files` calls the same script report-only (exit 0 by design until
 WP-F.5), so it is never the provenance verdict. Read the summary lines: a
@@ -69,9 +76,17 @@ your review file:
   tool calls, and the report states the lane never opened them;
 - every vector of the lane's `docs/spec/vectors/*.json` is loaded by a test
   (`grep -rn '<vector file>' tests/` names a test, not a fixture loader alone);
-- `uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)`
-  is green, so no public name, signature, dataclass field, base or enum member
-  moved without a CG ruling;
+- `uv run --no-sync python scripts/provenance/interface_check.py <the row's src
+  paths>` is green, so no public name, signature, dataclass field, base or enum
+  member moved without a CG ruling (the paths come from the lane table's row,
+  not from a file the lane wrote);
+- the orchestrator's binding verdict is re-run, not quoted: `import-lane.sh
+  <lane>`, then `scripts/r3/dispatch.sh --gate <lane>`, then
+  `scripts/r3/gate.sh <lane>` exits 0 on the imported branch (WP-H.3 — before
+  the close, which deletes the lane tree the gate reads `LANE.json` from), and
+  its judged set equals the row's derived paths (the ones `.r3-forbidden`
+  names) plus every `src/`/`tests/` path the branch changed, with the row
+  paths the branch deleted named and left to review;
 - the gate numbers in the report are reproduced here, per file, in both scans
   (reference and `prerewrite`).
 

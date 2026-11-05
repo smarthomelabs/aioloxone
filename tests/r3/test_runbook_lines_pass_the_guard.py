@@ -20,10 +20,11 @@ runbook rewrites:
     rules), the payload ``cwd`` and ``CLAUDE_PROJECT_DIR`` set to a synthetic lane, and
     the process cwd in that lane. Exit 0 and no deny verdict is required.
 ``r3-lane-commands-deferred``
-    lane lines another package owns (today: the §Gate block, WP-H.3's, findings A-6/A-7).
-    They are *measured*, not asserted: the test records how many are still denied, so
-    WP-H.3 inherits the evidence and the marker's own flip brings the lines under this
-    test. More than the recorded maximum means the block got worse, which is a failure.
+    lane lines another package owns and that this test therefore only *measures*. WP-H.4
+    put the §Gate block here (seven denied lines, recorded in its report); WP-H.3 rewrote
+    that block and flipped its marker, so as of this writing **no block is deferred** and
+    the marker exists only as a claim a future package may not make quietly:
+    :func:`test_no_lane_block_is_deferred` fails if one appears.
 ``r3-orchestrator-commands``
     run by the orchestrator or the owner, unsandboxed, with ``CLEAN_ROOM`` unset
     (dispatch, import/close, the integration smoke, the owner checklist). The armed
@@ -63,10 +64,6 @@ LANE = "r3-lane-commands"
 DEFERRED = "r3-lane-commands-deferred"
 ORCHESTRATOR = "r3-orchestrator-commands"
 _MARKERS = (LANE, DEFERRED, ORCHESTRATOR)
-
-#: How many §Gate lines the armed guard denied when WP-H.4 measured it (its report
-#: records the list). WP-H.3 replaces the block; the number may only go DOWN.
-DEFERRED_DENIED_MAX = 7
 
 _CONTINUATION = re.compile(r"\\\s*$")
 
@@ -194,11 +191,34 @@ def test_the_lane_blocks_are_present_and_cover_the_preflight() -> None:
     assert "$R3_REMOVAL" in joined, "the lane-base-commit check left the covered set"
 
 
-def test_the_deferred_block_is_named_and_single() -> None:
-    """Only WP-H.3's §Gate block may sit deferred, and it must say so."""
+def test_no_lane_block_is_deferred() -> None:
+    """WP-H.3 closed the last deferred block: every lane line is enforced again.
+
+    WP-H.4 left the §Gate block under ``r3-lane-commands-deferred`` with seven lines
+    the armed guard denied, because rewriting it belonged to WP-H.3 (findings A-6,
+    A-7). A deferred block is a lane command nobody checks, so re-introducing one is
+    a decision the orchestrator has to see in red.
+    """
     deferred = [b for b in _blocks(RUNBOOK.read_text(encoding="utf-8")) if b.kind == DEFERRED]
-    assert len(deferred) == 1, f"expected exactly the §Gate block to be deferred, got {deferred}"
-    assert "WP-H.3" in deferred[0].reason
+    assert not deferred, f"a lane block sits unenforced again: {deferred}"
+
+
+def test_the_gate_block_is_enforced_and_covers_the_lane_loop() -> None:
+    """The §Gate block WP-H.3 rewrote is now part of what this module asserts.
+
+    It used to be measured; a rewrite that quietly dropped the gate commands would
+    otherwise leave this module green while the runbook stopped telling a lane how to
+    run the gate at all.
+    """
+    text = RUNBOOK.read_text(encoding="utf-8")
+    joined = "\n".join(command for _, command in _lane_commands(text))
+    assert "run_gate.sh --blocking" in joined, "the lane's blocking gate command left the enforced set"
+    assert "interface_check.py" in joined, "the interface check left the enforced set"
+    assert "--prerewrite" in joined, "the pinned pre-rewrite rev left the enforced set"
+    assert "PROVENANCE_TARGETS" in joined, "the runbook still tells the lane to keep a target file"
+    assert ">.r3-targets" not in joined.replace(" > .r3-targets", ">.r3-targets"), (
+        "A-7 is closed: a lane command must not write a target file the gate would read"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -386,18 +406,6 @@ def test_the_ancestry_check_shape_is_allowed_but_only_that(lane: Path) -> None:
             f"{shape} must stay denied: it answers with ids of revisions the lane may not "
             "enumerate, and the preflight no longer asks for it"
         )
-
-
-def test_the_deferred_gate_block_is_measured_and_not_silently_growing(lane: Path) -> None:
-    """WP-H.3's §Gate block: recorded, counted, and not allowed to regress quietly."""
-    text = RUNBOOK.read_text(encoding="utf-8")
-    deferred = [b for b in _blocks(text) if b.kind == DEFERRED]
-    assert deferred
-    bad = [(b.start_line + i, c) for b in deferred for i, c in enumerate(b.commands) if denied(ask_guard(c, lane))]
-    assert len(bad) <= DEFERRED_DENIED_MAX, (
-        f"the §Gate block now denies {len(bad)} lines (WP-H.4 measured {DEFERRED_DENIED_MAX}): "
-        f"{bad}\nthat block is WP-H.3's; do not fix it here, and do not let it grow"
-    )
 
 
 def test_fixture_lane_is_a_real_lane(tmp_path: Path) -> None:

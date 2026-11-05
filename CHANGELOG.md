@@ -443,6 +443,28 @@ packages (A.3–A.7).
   and passes 341/341 in a clean clone, and every fenced lane command in
   `RUN-R.3` is now fed to the armed guard by a test. No library behaviour
   changes; nothing here applies itself.
+- The blocking gate now sits outside the lane it judges (WP-H.3, red-team
+  findings A-6 and A-7, delivered as proposed patch `25` against the chain
+  `main` + `17` + `20` + `21` + `24`). `scripts/r3/gate.sh <lane>` rebuilds the
+  judged set from the orchestrator's own records — the lane table's row
+  cross-checked against `LANE.json`, the hash-verified `.r3-forbidden`, and
+  everything the imported branch changed under `src/` and `tests/` — and an
+  empty set, a row disagreement or a change outside the row refuses. It scans a
+  throw-away worktree whose toolchain comes from the base ref's own blobs
+  (hash-checked before the scan), overlaid with only the judged paths, and
+  refuses a `PROVENANCE_REFS`, `PROVENANCE_TARGETS`,
+  `PROVENANCE_ALLOW_MISSING_REFS` or `R3_PREREWRITE` that could point the scan
+  somewhere else. `.r3-targets` is out of the lane contract: `dispatch.sh` no
+  longer writes it and the runbook, the gate paragraph in §Lane setup, §Cleanup
+  and the review template say so, with the order import → gate → close because
+  the gate still reads `LANE.json` from the lane tree the close deletes. The
+  lane's own in-sandbox `uv run --no-sync scripts/provenance/run_gate.sh
+  --blocking --prerewrite <pin>` stays as the lane's self-check — it can steer
+  nothing that binds. `tests/r3/test_gate_inputs.py` runs the shipped artefact
+  over a synthetic lane: an honest lane passes, a lane with its gate input
+  re-planted is judged on the row's list, the A-6 and A-7 replays fail closed on
+  the new gate and pass on the old one, and each refusal is shown to be a real
+  refusal. Nothing applies itself; the library is untouched.
 
 ## 0.0.1 - 2026-10-31
 
