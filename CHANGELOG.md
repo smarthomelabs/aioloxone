@@ -454,15 +454,15 @@ packages (A.3–A.7).
   its shared library or its policy module is missing or not executable.
   A write now counts as named wherever it can arrive from: a move or rename
   destination (`mv`, `git mv`, `git checkout`, `rsync` — A-5), an archive
-  extract destination for `tar`, `unzip`, `7z`, `rpm2cpio` and `bsdtar`
-  (A-16, which also closes the `cpio -vardmO` mode-cluster spelling), an
-  output file for `sort -o`, `uniq` and `curl -o`/`wget -O` writing into a
-  protected path (A-16), and under an armed clean-room run a name built at
-  run time — command substitution into a filename, brace expansion, a
+  extract destination for `tar`, `unzip`, `bsdtar` and `cpio`, with `ditto`
+  judged as a mover and an `rpm2cpio` pipeline denied on its `cpio` leg
+  (A-16), an output file for `sort -o`, `uniq` and `curl -o`/`wget -O`
+  writing into a protected path (A-16), and under an armed clean-room run a
+  name built at run time — command substitution into a filename, brace expansion, a
   `VAR=` or `--git-dir=` prefix, a program name read from stdin, the ANSI-C
   `$'…'` quoting (A-9). `gh` and `git` publish verbs, the `gh api` write
-  methods and a `$(…)`-built switch can no longer slip between the
-  arguments (A-12); an MCP tool call reaches the path rules through its
+  methods and an expansion-built variable name can no longer slip between
+  the arguments (A-12); an MCP tool call reaches the path rules through its
   whole payload, and an armed lane answers allow only for servers its own
   manifest names (A-10). The opencode patch parser names every destination
   a patch writes — `*** Move to:`, CRLF bodies, indented and lower-case

@@ -5,8 +5,10 @@ Package: `docs/rework/prompts/WP-H.5-guard-defence-in-depth.md`.
 Closes red-team findings **A-5** (the R.3-gating one), **A-9, A-10, A-11,
 A-12, A-16** as defence in depth
 (`docs/rework/reports/REVIEW-2026-11-04-lib-redteam.md`).
-Status: complete on the branch; nothing pushed, nothing applied to a
-protected path — every protected change rides the proposed patches below.
+Status: round 2 — REVIEW-H.5's F-1 shipped (patch 22 re-rolled), F-2/F-3/F-4
+closed as text corrections against the shipped scope; nothing pushed, nothing
+applied to a protected path — every protected change rides the proposed
+patches below.
 
 **A-5 verdict: closed.** The hook chain answers deny (exit 2), never 127,
 when the guard or any of its parts is missing, moved or non-executable, and
@@ -37,25 +39,38 @@ directory itself and of `.r3-forbidden` / `LANE.json` denies); allow side:
 moves between own files and `cp` out stay allowed.
 
 **A-16 — tool outputs and extractions are writes.**
-`tar`/`unzip`/`7z`/`bsdtar`/`rpm2cpio` extraction destinations (`EXTRACTORS`,
-`extraction_destinations`) and output targets (`MOVE_REMOVING` model,
-`sort -o`, `uniq` output, `curl -o`/`wget -O`, `cpio -O`) that name a
-protected path or a lane-forbidden body deny, including the `cpio`
-mode-cluster spelling (`-vardmO out`, which hides the `O` flag inside three
-combined flag letters). Allow side: archives read out, `-o` into `$TMPDIR`.
+`tar`/`bsdtar`/`unzip`/`cpio` extraction destinations (`EXTRACTORS`,
+`extraction_destinations`; `ditto` rides the mover model) and output targets
+(`MOVE_REMOVING` model, `sort -o`, `uniq` output, `curl -o`/`wget -O`) that
+name a protected path or a lane-forbidden body deny; `rpm2cpio evil.rpm |
+cpio -idmv` denies on its `cpio` leg. Allow side: archives read out, `-o`
+into `$TMPDIR`. Residuals, measured allow (armed and unarmed alike, which
+the write model runs) and listed here rather than claimed closed (REVIEW-H.5
+F-2): `7z x evil.7z` — no `7z` in `EXTRACTORS` — and cpio's copy-out output
+flag `-O out`, including the mode-cluster spelling `-vardmO out`: cpio's
+extraction test reads an `i` in the first three flag letters, so an `O`
+hidden in a cluster is invisible to it. A closure would extend `EXTRACTORS`
+and add an output-flag branch, each with paired case rows; the sandbox
+refuses a lane the writes anyway.
 `git log --all --oneline -- <forbidden path>` stays **allowed** — history
 metadata, per the A-16 ruling, and documented as such in the guard comment.
 
-**A-12 — one publish rule, no expansion-built switches.**
+**A-12 — one publish rule; expansion-built switches screened where they are visible.**
 `GIT_PUBLISH_VERBS` (push, send-pack, push-to-checkout, `subtree push`, and
 `update-ref` on `refs/tags/`/`refs/heads/` namespaces), `gh` publish verbs
 and `gh api` write methods (`--method=POST/PUT/PATCH/DELETE`, including
 `--method=…` with equals, and the implicit POST of `-f`/`--field`/`--input`)
-deny; verbs fed through `xargs git|gh` deny; a switch built by `$(…)`/
-backtick/variable expansion is refused outright (`expansion_switch_denied`)
-because the guard cannot read which verb it will become. Allow side: `git
-tag -l` listing, plain `gh api` GET, `git fetch`, and the red team's push
-spellings that already denied keep denying.
+deny; verbs fed through `xargs git|gh` deny; an environment assignment whose
+*name* is built by expansion (`export ${X}IP=…`) is refused outright
+(`expansion_switch_denied`) because the guard cannot read which switch it
+becomes. An armed lane additionally denies variable-built publish arguments
+(`G=git; $G push`, `git $P`, `git ${P:-push}`) under A-9's runtime-name rule.
+Residual (REVIEW-H.5 F-3, measured allow armed *and* unarmed): a subcommand
+built by `$(…)`/backtick — `git $(echo push)`, `` git `echo push` `` — never
+enters argv for either rule; the sandbox denies a lane the network anyway,
+so it is recorded here rather than claimed closed. Allow side: `git tag -l`
+listing, plain `gh api` GET, `git fetch`, and the red team's push spellings
+that already denied keep denying.
 
 **A-9 — run-time-built names deny under an armed run.**
 `_unfirmlink` (a symlinked path is judged at its target), brace expansion
@@ -77,7 +92,12 @@ denies); unarmed runs keep the historic loxone/hass verb behaviour.
 Allow side: `mcp__docs__fetch` of the Loxone manual URL, own-file reads.
 The payload walk is limited to `mcp__` tool calls so ordinary `edit`/`Bash`
 payload text (this report's own words, for instance) is not mistaken for a
-path.
+path. Residual (REVIEW-H.5 F-4): `curl
+https://api.github.com/repositories/<id>/readme` stays allow armed — the
+web-URL rule matches the reference by *name*, and a numeric repo id names it
+only by construction, so it has no rule and no case row. The red team marked
+that class defence-in-depth (the sandbox denies a lane the network); it is
+listed here as accepted rather than claimed closed.
 
 **A-11 — the opencode parser names every destination.**
 `patchPaths` in `.opencode/plugins/guard.ts` (now exported for tests) reads
@@ -94,7 +114,7 @@ headers excluded as before.
 
 | patch | file | sha256 | base | apply |
 |---|---|---|---|---|
-| 22 | `docs/provenance/proposed-patches/22-guard-defence-in-depth.patch` | `6ef267521716e4af59c11666b66d56320a3b94862a6b6bd264dff63618b3a895` | chain **main `5837da9` + `17` (owner-patches) → `20` → `21` → `24`** | `git apply`, 24 hunks / 9 files (`scripts/guard/{_policy.py,deny_loxone_writes.sh,hook.sh*,PARITY.sha256}`, `.claude/settings.json`, `.opencode/plugins/guard.ts`, the three `docs/provenance/owner-patches/guard-*.sh` case drivers; `*` = new file) |
+| 22 | `docs/provenance/proposed-patches/22-guard-defence-in-depth.patch` | `971759d7f65dcf2a04f1357e18061f3ff9afedf6b4c5c2dba3bde18b2a28a2cb` (rerolled after REVIEW-H.5 F-1; supersedes `6ef26752…3a895`, differing from it only in the two re-pinned A-10 rows and their comment) | chain **main `5837da9` + `17` (owner-patches) → `20` → `21` → `24`** | `git apply`, 24 hunks / 9 files (`scripts/guard/{_policy.py,deny_loxone_writes.sh,hook.sh*,PARITY.sha256}`, `.claude/settings.json`, `.opencode/plugins/guard.ts`, the three `docs/provenance/owner-patches/guard-*.sh` case drivers; `*` = new file) |
 | 22i | `docs/provenance/proposed-patches/22i-guard-defence-in-depth.patch` | `8736cf5ef73c695fb03adf68c926df8224a33d2049d1319c67b10191fdfaa01b` | `ha-loxone-miniserver` main `5756ec5` | `git apply`, 32 hunks / 8 files; **standalone** (no 22i chain) |
 
 - **Apply order: 22 after 17, 20, 21, 24** (its hunks carry their bytes as
@@ -107,7 +127,12 @@ headers excluded as before.
   `bash scripts/guard/parity.sh` passes there ("12 files match"). This proof
   **caught a real defect**: the first regenerated patch carried a PARITY
   that was stale for the post-cpio `_policy.py`; fixed in scratch
-  (`guard: refresh PARITY for the cpio mode-cluster fix`) and re-proven.
+  (`guard: refresh PARITY for the cpio extraction-cluster fix`) and
+  re-proven. Round 2 (REVIEW-H.5 F-1) re-rolled 22 the same way: the
+  patch-vs-patch diff against the superseded bytes shows **only** the two
+  re-pinned A-10 rows and their comment (24 hunks / 9 files still), the
+  applied trees are `diff -r`-identical everywhere else, PARITY is
+  unchanged, and 22i is **not** re-rolled because no guard byte moved.
 - **22i and the PARITY duty**: the integration's guard directory and
   `guard.ts` are byte-identical to the library **before 17**, so 22i carries
   the combined 17+20+21+22 guard bytes rather than 22's alone — after
@@ -172,6 +197,13 @@ the hook 127-vs-2 measurement together are the **non-vacuity proof**:
 reverting the patch reintroduces exactly these failures (67 case rows fail,
 and `test_unwrapped_form_would_have_leaked_127` is the pinned 127 side).
 
+Round 2 re-measured every number above against the **rerolled** 22, on a
+fresh clone of `5837da9` (chain 17+20+21+24, then the committed rerolled
+bytes): patched 50/50, 179/179 and 387/387; base guard with only the new
+case scripts overlaid 12/25/30 wrong, all `want deny → got allow`. The two
+re-pinned A-10 rows sit in the base 30 as `{"…":"src/aioloxone/structure/index.py"}`
+answers allow — the allow→deny flip the rows are supposed to pin.
+
 ## Verification
 
 - `uv run --no-sync pytest` → **1986 passed**.
@@ -199,6 +231,29 @@ and `test_unwrapped_form_would_have_leaked_127` is the pinned 127 side).
   (`guard_paths.sh`) as part of the byte-parity duty — without it the
   integration could not run the A-10 payload walk at all.
 
+## Round 2 — REVIEW-H.5 closure
+
+| finding | choice made | where it lives |
+|---|---|---|
+| F-1 (blocker) | **Re-pinned** both MCP rows to `src/aioloxone/structure/index.py` — the body lane-post really still holds — and made the row comment name it; patch 22 re-rolled from the same chain (its patch-vs-patch diff is only these lines), PARITY and 22i untouched | `22-guard-defence-in-depth.patch`, hunk `guard-clean-room-cases.sh @@ -888,6 +893,85 @@` (two `+` rows, comment block grown by one line); provenance commit `eb30823` |
+| F-2 | **Text corrected** to the shipped scope: `EXTRACTORS = (tar, bsdtar, unzip, cpio)`, `ditto` as mover, `rpm2cpio` pipelines deny on the cpio leg; `7z x` and cpio `-O`/`-vardmO` written up as measured residuals, not claims | A-16 paragraph above; CHANGELOG entry |
+| F-3 | **Text corrected**: `expansion_switch_denied` refuses expansion-built variable **names**; armed lanes also deny `$G push`, `$P`, `${P:-push}`; `git $(echo push)`/backtick stated as the residual (measured allow both switches) | A-12 paragraph above; CHANGELOG entry |
+| F-4 | **Claim amended**: the numeric-id API `curl` is listed as an accepted residual (red team's own defence-in-depth class; sandbox covers it), no rule or row claimed | A-10 paragraph above |
+
+Final committed artefacts: 22
+`971759d7f65dcf2a04f1357e18061f3ff9afedf6b4c5c2dba3bde18b2a28a2cb`
+(re-rolled), 22i
+`8736cf5ef73c695fb03adf68c926df8224a33d2049d1319c67b10191fdfaa01b`
+(byte-unchanged, deliberately not re-rolled: no guard byte moved). 22i
+re-verified on a fresh clone of integration `5756ec5`: applies standalone,
+its `scripts/guard` and `guard.ts` land byte-identical to the library
+post-rerolled-22 tree, parity "12 files match" there. Apply order
+unchanged: 22 after 17, 20, 21, 24. H.4's disaster-class check on the
+re-roll: the patch-vs-patch diff contains no hunk outside the case-script
+block (patch 17's `file_url_denied` site and patch 21's A-14/A-15 edits are
+byte-equal in both patch generations), and the meta modules that pin those
+neighbours pass against the shipped rerolled bytes.
+
 ## For the owner
 
 1. Apply 22 **after** 17, 20, 21, 24 (chain check + apply proven); then run
@@ -216,3 +271,4 @@ and `test_unwrapped_form_would_have_leaked_127` is the pinned 127 side).
 - `ab71688` provenance: deliver integration mirror 22i for patch 22
 - `1ec5751` tests(meta): drive the WP-H.5 guard artefacts from the shipped patch
 - `a1fffc0` docs: changelog entry for the WP-H.5 guard defence in depth
+- `eb30823` provenance: re-pin the A-10 MCP body rows to the structure body - reroll 22
