@@ -443,6 +443,36 @@ packages (A.3–A.7).
   and passes 341/341 in a clean clone, and every fenced lane command in
   `RUN-R.3` is now fed to the armed guard by a test. No library behaviour
   changes; nothing here applies itself.
+- The guard now fails closed when it is removed, and refuses the writes it
+  could not name (WP-H.5, red-team A-5, A-9, A-10, A-11, A-12, A-16,
+  delivered as proposed patch `22` to apply after `17`, `20`, `21` and `24`,
+  with the integration mirror `22i`). The hook entries used to embed the
+  guard path in shell double quotes, so a moved or deleted guard made the
+  shell answer "command not found" — exit 127, which every host reads as "no
+  opinion" and answers allow. All six entries now resolve through
+  `scripts/guard/hook.sh`, which refuses (exit 2) when the script it names,
+  its shared library or its policy module is missing or not executable.
+  A write now counts as named wherever it can arrive from: a move or rename
+  destination (`mv`, `git mv`, `git checkout`, `rsync` — A-5), an archive
+  extract destination for `tar`, `unzip`, `7z`, `rpm2cpio` and `bsdtar`
+  (A-16, which also closes the `cpio -vardmO` mode-cluster spelling), an
+  output file for `sort -o`, `uniq` and `curl -o`/`wget -O` writing into a
+  protected path (A-16), and under an armed clean-room run a name built at
+  run time — command substitution into a filename, brace expansion, a
+  `VAR=` or `--git-dir=` prefix, a program name read from stdin, the ANSI-C
+  `$'…'` quoting (A-9). `gh` and `git` publish verbs, the `gh api` write
+  methods and a `$(…)`-built switch can no longer slip between the
+  arguments (A-12); an MCP tool call reaches the path rules through its
+  whole payload, and an armed lane answers allow only for servers its own
+  manifest names (A-10). The opencode patch parser names every destination
+  a patch writes — `*** Move to:`, CRLF bodies, indented and lower-case
+  markers, git headers carrying a tab and timestamp, and the pure git
+  rename that has no headers at all (A-11). `guard-push-cases.sh` passes
+  50/50, `protected-files-cases.sh` 179/179 and `guard-clean-room-cases.sh`
+  387/387 against the patched guard and fail 12, 25 and 30 of their new
+  rows against the unpatched one, and two new meta test modules drive the
+  shipped patch artefacts directly. No library behaviour changes; nothing
+  here applies itself.
 
 ## 0.0.1 - 2026-10-31
 
