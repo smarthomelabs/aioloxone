@@ -866,6 +866,44 @@ def test_g11_blocking_fails_when_the_pinned_tree_holds_no_source_to_compare(
     assert "scan prerewrite: ran, error" in result.stdout
 
 
+def _shipped_run_gate(dest: Path) -> Path:
+    """The ``run_gate.sh`` the owner's patch chain ships, in *dest*.
+
+    WP-H.3 changes the gate's help text, and that change is protected
+    (``scripts/provenance/``): it exists only as proposed patch 25, which the
+    tree never carries applied. The runbook describes the patch-applied world —
+    as it already describes the patch-20 lane repositories — so the help side of
+    this comparison is the shipped artefact, materialised the same way
+    ``tests/r3/r3_support.materialize_patch25`` does it.
+    """
+    scripts = dest / "scripts" / "provenance"
+    scripts.mkdir(parents=True, exist_ok=True)
+    gate = scripts / "run_gate.sh"
+    gate.write_bytes(
+        subprocess.run(
+            [GIT, "show", "HEAD:scripts/provenance/run_gate.sh"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout
+    )
+    gate.chmod(0o755)
+    applied = subprocess.run(
+        [
+            GIT,
+            "apply",
+            "--include=scripts/provenance/run_gate.sh",
+            str(REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "25-r3-gate-outside-the-lane.patch"),
+        ],
+        cwd=dest,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert applied.returncode == 0, f"patch 25 does not apply to run_gate.sh:\n{applied.stderr}"
+    return gate
+
+
 def _runbook_gate_block() -> list[str]:
     """RUN-R.3's fenced gate block, non-blank lines, in order."""
     text = RUNBOOK.read_text(encoding="utf-8")
@@ -873,6 +911,11 @@ def _runbook_gate_block() -> list[str]:
     fenced = after.split("```bash\n", 1)[1]
     block = fenced.split("\n```", 1)[0]
     return [line for line in block.splitlines() if line.strip()]
+
+
+def _is_lane_command(line: str) -> bool:
+    """Whether a ``--help`` line reads as one of the block's three commands."""
+    return line.startswith(("git ", "uv ", "PROVENANCE_"))
 
 
 def test_the_help_lane_command_block_is_the_runbooks_gate_block(tmp_path: Path) -> None:
@@ -884,10 +927,25 @@ def test_the_help_lane_command_block_is_the_runbooks_gate_block(tmp_path: Path) 
     ``docs/provenance/prerewrite-rev`` — the help, the runbook and the pin
     move together (S3: any future RUN-R.3 edit must keep them together).
     """
-    help_text = _run(["--help"], _env(tmp_path, tmp_path, tmp_path)).stdout
+    help_text = subprocess.run(
+        [BASH, str(_shipped_run_gate(tmp_path)), "--help"],
+        cwd=tmp_path,
+        env=_env(tmp_path, tmp_path, tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
     lines = [line.strip() for line in help_text.splitlines()]
     heading = next(i for i, line in enumerate(lines) if line.startswith("Lane command"))
-    lane_commands = [line for line in lines[heading + 1 :] if line][:3]
+    # the commands are the lines that read as commands; the block's prose — the
+    # heading line and its wrapped continuations — carries no command shape, and
+    # the block ends where "Usage:" begins
+    lane_commands: list[str] = []
+    for line in lines[heading + 1 :]:
+        if line.startswith("Usage:"):
+            break
+        if _is_lane_command(line):
+            lane_commands.append(line)
     assert len(lane_commands) == 3, lane_commands
     assert lane_commands[0].startswith("git ls-files")
     gate_block = _runbook_gate_block()

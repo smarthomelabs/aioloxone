@@ -13,22 +13,27 @@ The findings this pins, and where WP-H.2 moved them:
   registered is an unaccounted second tree.
 * **A-1..A-4** — the lane is now a fresh separate repository built by
   ``build-lane-repo.sh`` (see test_build_lane_repo.py); dispatch records the
-  lane, writes ``.r3-targets`` from the row's Clean files the build copied,
-  and prints a start line that pins the lane's control files through the
+  lane and prints a start line that pins the lane's control files through the
   environment (finding G-3): ``R3_FORBIDDEN_SHA256``, ``R3_REMOVAL`` (the
   lane's single base commit) and ``R3_PREREWRITE``.
+* **A-7** — dispatch writes **no** ``.r3-targets`` (WP-H.3 took the judged set
+  away from the lane; the blocking gate rebuilds it from the runbook row, the
+  hash-verified ``.r3-forbidden`` and the imported branch's diff).
 * **G-4** — no mid-session hand-off any more: the removal of the derived
   bodies happened when the lane repository was BUILT (its history never
   held them), and the import-side preamble commit (test_import_close_lane.py)
   is what a reviewer reads as the removal.
 
 Everything runs against the synthetic repository of ``r3_support`` and the
-scripts materialised from patch 20 — never the real repository or lanes root.
+scripts materialised from the shipped chain — 20, then 24, then 25, the order
+``docs/provenance/proposed-patches/README.md`` states — never the real
+repository or lanes root.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 
@@ -38,7 +43,7 @@ from r3_support import (
     git_commit,
     lane_env,
     make_shared_repo,
-    materialize_patch20,
+    materialize_patch25,
     parse_state,
     write_audit,
 )
@@ -48,7 +53,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="module")
 def patch20(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return materialize_patch20(REPO_ROOT, tmp_path_factory.mktemp("patch20-dispatch"))
+    """The shipped chain: patch 20, patch 24's verifier, patch 25's gate."""
+    return materialize_patch25(REPO_ROOT, tmp_path_factory.mktemp("chain-dispatch"))
 
 
 @pytest.fixture
@@ -171,13 +177,13 @@ def test_dispatch_builds_lane_records_state_and_pins_the_host(fx: dict[str, Path
     assert lane.is_dir()
     assert git(lane, "rev-list", "--all", "--count").strip() == "1"
 
-    # .r3-targets: the row's paths that are NOT forbidden and exist as copied
-    # (the audit decides: one.py is a stub, tests/test_one.py was not copied,
-    # keep.py is Clean and copied)
-    targets = (lane / ".r3-targets").read_text().splitlines()
-    assert targets == ["src/pkg/keep.py"]
-    assert lane.joinpath(".r3-targets").stat().st_mode & 0o111 == 0
-    assert ".r3-targets" in (lane / ".git/info/exclude").read_text()
+    # A-7 (WP-H.3): no target file is written into the lane and none is
+    # excluded, because the lane must hold no input to the blocking gate. Its
+    # row is still visible to it: LANE.json is tracked and mode 444.
+    assert not (lane / ".r3-targets").exists()
+    assert ".r3-targets" not in (lane / ".git/info/exclude").read_text()
+    manifest = json.loads((lane / "LANE.json").read_text())
+    assert manifest["targets"] == ["src/pkg/a/one.py", "src/pkg/keep.py", "tests/test_one.py"]
     assert git(lane, "status", "--porcelain") == ""  # markers invisible
 
     # orchestrator state

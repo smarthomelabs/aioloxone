@@ -243,13 +243,13 @@ What it does, in order (the script headers carry the *why*):
    written by the build; the markers are excluded via the **lane's own**
    `.git/info/exclude`. The shared checkout is never written to and the lane
    shares no object with it.
-3. **Writes `.r3-targets`** into the lane (the row's Clean files as the build
-   copied them — the audit decides, not the row; stubs and absent paths are
-   not targets), `chmod 444`, excluded.
-4. **Records the lane** in the orchestrator's `$R3_SHARED/.r3-lane-state/<lane>`
+3. **Records the lane** in the orchestrator's `$R3_SHARED/.r3-lane-state/<lane>`
    (repo path, base sha, lane commit, forbidden hash, pin; kept out of
-   `git status` via the shared clone's `.git/info/exclude`).
-5. **Prints the host start line**, which arms the lane and connects nothing
+   `git status` via the shared clone's `.git/info/exclude`). WP-H.3 took
+   `.r3-targets` out of the contract: the blocking gate rebuilds the judged set
+   from these records plus the row, so the lane holds no gate input to edit
+   (finding A-7).
+4. **Prints the host start line**, which arms the lane and connects nothing
    else (the script prints concrete paths):
 
    ```
@@ -287,10 +287,14 @@ What it does, in order (the script headers carry the *why*):
    lane file: if the orchestrator must change something in a lane, it starts
    a session rooted there.
 
-The lane's **blocking gate** is the same script, run by the orchestrator
-**outside the sandbox** when the lane reports done — `scripts/r3/dispatch.sh
---gate <lane>` — because a sandboxed lane cannot read the reference the scan
-compares against (finding G-7; see the Gate section below). Configuration:
+The lane's **blocking gate** is `scripts/r3/gate.sh <lane>`, run by the
+orchestrator **outside the sandbox** once the lane reports done —
+`scripts/r3/dispatch.sh --gate <lane>` — because a sandboxed lane cannot read
+the reference the scan compares against (finding G-7; see the Gate section
+below). WP-H.3 moved the whole verdict there: it takes its inputs from this
+checkout's base ref and the dispatch record, runs against the imported branch
+`wp/R.3-<lane>` (so `import-lane.sh` first, the gate second), and the lane
+supplies no input it could steer (findings A-6, A-7). Configuration:
 `R3_SHARED`, `R3_BASE_REF`, `R3_LANES`, `R3_AUDIT_MD`, `R3_PREREWRITE` — see
 the script headers.
 
@@ -468,49 +472,66 @@ lockfile disagree.
 
 **Gate — all must hold before you report:**
 
-<!-- r3-lane-commands-deferred: WP-H.3 (§Gate), findings A-6/A-7 — this block is
-     WP-H.3's to rewrite (H-QUEUE file ownership: "RUN-R.3 — H.2 §Lane setup/§Cleanup,
-     H.3 §Gate, H.4 lane lines"). tests/r3/test_runbook_lines_pass_the_guard.py
-     measures it and reports how many of its lines the armed guard still denies;
-     when WP-H.3 lands, this marker becomes `r3-lane-commands` and those lines are
-     enforced. WP-H.4 measured 8 denied lines here (no `--no-sync`, `$(grep …)`). -->
+<!-- r3-lane-commands: the §Gate block, rewritten by WP-H.3 (findings A-6, A-7).
+     It used to sit under `r3-lane-commands-deferred` with seven lines the armed
+     guard denied (no `--no-sync`, `$(grep …)`, a redirect into a file dispatch
+     had sealed 444). Every line here is fed verbatim to the guard by
+     tests/r3/test_runbook_lines_pass_the_guard.py, armed and unarmed. -->
 ```bash
-uv run ruff check . && uv run ruff format --check .
-uv run mypy
-uv run pytest
-uv run python scripts/check_coverage.py
-uv run prek run --all-files
-chmod u+w .r3-targets   # dispatch sealed it 444; refreshing the gate list is the lane's job — it must list what you rebuilt, not what dispatch removed
-git ls-files -- <lane paths> > .r3-targets
-uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed
-uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
+uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
+uv run --no-sync mypy
+uv run --no-sync pytest
+uv run --no-sync python scripts/check_coverage.py
+uv run --no-sync prek run --all-files
+git ls-files -- <lane paths>
+PROVENANCE_TARGETS='<lane paths>' uv run --no-sync scripts/provenance/run_gate.sh --blocking --prerewrite 7de6aed
+uv run --no-sync python scripts/provenance/interface_check.py <lane src paths>
 ```
 
-This is the lane's gate command, fixed by WP-F.1 — `run_gate.sh --help` prints
-these same three commands (its first line says `git ls-files -- <lane paths> > .r3-targets`;
-*lane paths* are the paths of your lane's row in the lane table): the blocking
-run scans **only your files** against the
-reference **and** against the tree before R.3, and `interface_check.py` fails on
-a removed public name, a changed signature, a changed dataclass field, base or
-enum member, or a dropped `__all__` entry (additions are notes).
+These are the lane's own loop, and they are **not** an input to the verdict: WP-H.3
+took the target list away from the lane (finding A-7 — `.r3-targets` was
+unprotected, so a lane could delete it or replace it with a list of one prose file
+and the blocking gate then scanned what the lane had chosen). There is no target
+file any more: you list your row's paths on the command line, straight from the lane
+table (*lane paths* = the `src/` and `tests/` paths of your row, *lane src paths* =
+the `src/` ones), and `run_gate.sh --help` prints these same three commands.
+`interface_check.py` fails on a removed public name, a changed signature, a changed
+dataclass field, base or enum member, or a dropped `__all__` entry (additions are
+notes).
 The `--prerewrite 7de6aed` written in the block **is** the dispatch pin — the
 same value your environment carries as `$R3_PREREWRITE` and git records in
 `docs/provenance/prerewrite-rev`; `run_gate.sh --help`, this runbook and the
 pin move together, and a WP-G.4 test fails if they drift. A lane never picks
 a rev. `prek run --all-files` still calls the gate **report-only** (that hook
-always exits 0 until WP-F.5 wires the blocking job). Inside your session this
-blocking run is your own loop; the verdict that **binds** when you report done
-is the orchestrator's `scripts/r3/dispatch.sh --gate <lane>` — the same command
-with the same pin, run outside the sandbox where the reference is readable
-(finding G-7). Never rewrite `.r3-forbidden` or `.r3-removal` — the mode, the
-pin and patch 16 all notice.
+always exits 0 until WP-F.5 wires the blocking job).
+
+The verdict that **binds** when you report done is the orchestrator's
+`scripts/r3/gate.sh <lane>` (same thing as `scripts/r3/dispatch.sh --gate <lane>`),
+run outside every sandbox where the reference is readable (finding G-7) — and, since
+WP-H.3, run **after** `scripts/r3/import-lane.sh`, because it judges the imported
+branch `wp/R.3-<lane>` in a throw-away tree it builds itself. It shares nothing with
+your session: the scan code is the orchestrator's `main` copy of
+`scripts/provenance/*` (hash-checked before it runs, so the `run_gate.sh` your tree
+carries is never the one that judges you — finding A-6), the pin is
+`main:docs/provenance/prerewrite-rev`, and the judged set is your row's derived paths
+plus every `src/`/`tests/` path your branch changed, cross-checked against
+`LANE.json`. A missing or contradictory input is a refusal (exit 2), never a pass.
+Run it again from your own report's numbers: if your loop passed and the
+orchestrator's run did not, the difference is in what each of them read, and the
+orchestrator's read is the one that counts. Never rewrite `.r3-forbidden` or
+`.r3-removal` — the mode, the pin, patch 16 and the gate's own hash check all notice.
 
 Threshold for every file your lane **rebuilt** (Ported/Exposed): 0 % exact and
 ≤ 1 % shape after the allow-list, in **both** similarity scans. The `prerewrite`
 scan masks the committed interface, so keeping a signature is not mistaken for
 copying a body; a rebuild that resembles the derived code it replaced fails just
-like one that resembles the original. Clean files your lane only adapted, and
-other lanes' files, are not measured against `prerewrite`. Run the scripts
+like one that resembles the original. The orchestrator's judged set is your row's
+**derived** paths (the ones `.r3-forbidden` lists, which it accepts only while its
+hash is the one dispatch recorded) together with everything your branch changed
+under `src/` and `tests/`: you can neither shrink it nor widen it, and a branch that
+touched a path outside its row is refused rather than scanned quietly. A row path
+your branch deleted is named in the gate's output and left to review — a deletion is
+not a provenance pass. Run the scripts
 exactly as above — their defaults locate the reference themselves, so no
 reference path ever appears on your command line (the clean-room guard denies
 commands that name it).
@@ -615,11 +636,14 @@ is loaded by a test, `interface_check.py` green, and the gate numbers reproduced
 
 ## Cleanup (orchestrator, as each lane closes)
 
-Nothing merges while `scripts/r3/dispatch.sh --gate <lane>` (which runs
-`scripts/r3/gate.sh <lane>` outside the sandbox, with the HEAD pin) exits
-non-zero — that verdict, not the lane's own in-sandbox run, is the binding
-one. Then, per lane (WP-H.2: the lane is a separate repository, so the
-exchange back is patch text and the removal of the tree is one command):
+Nothing merges while `scripts/r3/gate.sh <lane>` exits non-zero — that verdict,
+run by the orchestrator outside the sandbox (`scripts/r3/dispatch.sh --gate
+<lane>`, with the HEAD pin), not the lane's own in-sandbox run, is the binding
+one. WP-H.3 scans the imported branch, so the order is **import, then gate,
+then close**: `gate.sh` still reads `LANE.json` and `.r3-forbidden` out of the
+lane tree, which `close-lane.sh` deletes. Then, per lane (WP-H.2: the lane is a
+separate repository, so the exchange back is patch text and the removal of the
+tree is one command):
 
 <!-- r3-orchestrator-commands: the orchestrator, unsandboxed, after the lane is
      imported and reviewed (WP-H.2). Not a lane command. -->
@@ -631,6 +655,10 @@ scripts/r3/import-lane.sh <lane>       # refuses any patch outside the row
                                        # commit that removes the derived paths
                                        # and restores the stubs (the removal a
                                        # reviewer reads), then the lane's commits
+scripts/r3/dispatch.sh --gate <lane>   # the binding verdict, after the import
+                                       # (WP-H.3: it judges branch wp/R.3-<lane>
+                                       # from this checkout's base ref and the
+                                       # dispatch record, so run it before close)
 # the owner reviews and merges or drops wp/R.3-<lane> — never the orchestrator
 scripts/r3/close-lane.sh <lane>        # refuses while the lane is dirty or the
                                        # tip differs from what the import carried
