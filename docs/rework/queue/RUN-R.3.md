@@ -98,9 +98,12 @@ step this runbook no longer has.
    environment, never from this checkout's layout** (WP-H.4, finding A-18: five
    of its rows named `$R3_SHARED/.wt/main` and failed in every clone but the
    owner's, so the preflight's "must pass" step could not pass anywhere else).
-   `--help` prints the switches; the defaults build their own throw-away
-   "other checkout" in `$TMPDIR`, so the script passes in a clean clone, in a
-   worktree and in the owner's checkout alike — and `--guard-dir` still points
+   `--help` prints the switches; the defaults provision what the rows ask for
+   inside the clone they run in — a throw-away `$R3_SHARED/.wt/main` worktree
+   and, when absent, a local `main` taken from `origin/main` (it fails outright
+   if neither exists to point at) — both removed on exit, so the script passes
+   in a clean clone, in a worktree and in the owner's checkout alike — and
+   `--guard-dir` still points
    it at a patched worktree for the patch-chain runs.
    Then the two lines the lane preflight no longer owns (WP-H.4, A-13):
    `uv lock --check` (a lane may not run it — finding G-12) and
