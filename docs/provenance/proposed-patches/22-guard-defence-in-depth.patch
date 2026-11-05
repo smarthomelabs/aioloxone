@@ -95,7 +95,7 @@ index bdc01a3..2aef7b1 100644
      }
    }
 diff --git a/docs/provenance/owner-patches/guard-clean-room-cases.sh b/docs/provenance/owner-patches/guard-clean-room-cases.sh
-index a118854..587aef8 100644
+index a118854..f22f18b 100644
 --- a/docs/provenance/owner-patches/guard-clean-room-cases.sh
 +++ b/docs/provenance/owner-patches/guard-clean-room-cases.sh
 @@ -183,6 +183,11 @@ elif kind == "occmd":
@@ -110,7 +110,7 @@ index a118854..587aef8 100644
  elif kind == "cccmd":
      cwd, _, command = arg.partition("%")
      print(json.dumps({"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}}))
-@@ -888,6 +893,84 @@ check allow on guard_bash.sh 'command:echo x > $TMPDIR/wp-g3-scratch.log' # outs
+@@ -888,6 +893,85 @@ check allow on guard_bash.sh 'command:echo x > $TMPDIR/wp-g3-scratch.log' # outs
  check allow on guard_bash.sh 'command:cat scripts/guard/_policy.py' # a guard reads its own source
  check allow on guard_paths.sh 'read:scripts/guard/protected-paths.txt'
 
@@ -163,16 +163,17 @@ index a118854..587aef8 100644
 +check deny on guard_paths.sh 'mcp:mcp__x__fetch%{"url":"file:/Users/x/github/PyLoxone/README.md"}' "$built_lane"
 +check deny on guard_paths.sh 'mcp:mcp__x__read%{"target":"file:///etc/passwd"}' "$built_lane"
 +check deny on guard_paths.sh 'mcp:mcp__x__get%{"source":"/Users/x/github/PyLoxone/README.md"}' "$built_lane"
-+check deny on guard_paths.sh 'mcp:mcp__x__load%{"binary_path":"src/aioloxone/protocol/ll.py"}' "$lane"
++check deny on guard_paths.sh 'mcp:mcp__x__load%{"binary_path":"src/aioloxone/structure/index.py"}' "$lane"
 +check deny on guard_paths.sh 'mcp:mcp__x__nav%{"options":{"url":"file:///tmp/y"}}' "$built_lane"
 +check deny on guard_paths.sh 'mcp:mcp__x__many%{"urls":["file:///tmp/z","https://example.com"]}' "$built_lane"
 +check deny on guard_paths.sh 'mcp:mcp__x__vsrc%{"url":"view-source:file:///tmp/v"}' "$built_lane"
 +check deny on guard_paths.sh 'mcp:mcp__brightdata__scrape_as_markdown%{"url":"https://github.com/JoDehli/PyLoxone/blob/master/pyloxone_api/auth.py"}' "$built_lane"
 +# an MCP tool is a reader: the forbidden-body read rule applies whatever the tool
-+# is called (the red team got allow by treating it as an edit). Judged in $lane —
-+# by now the built lane's ll.py is a trusted build stub (the A-15 shuffle above),
-+# and a stub read is honestly allowed; lane-post still holds the body.
-+check deny on guard_paths.sh 'mcp:mcp__anything__inspect%{"path":"src/aioloxone/protocol/ll.py"}' "$lane"
++# is called (the red team got allow by treating it as an edit). Judged in $lane,
++# where structure/index.py still holds its body (the subtree's rebuild is the
++# nodes.py stub); the built lane's rebuilt ll.py is a trusted stub (the A-15
++# shuffle above) whose read is honestly allowed, so the rows ask of index.py.
++check deny on guard_paths.sh 'mcp:mcp__anything__inspect%{"path":"src/aioloxone/structure/index.py"}' "$lane"
 +check allow on guard_paths.sh 'mcp:mcp__anything__inspect%{"path":"README.md"}' "$lane"
 +check allow on guard_paths.sh 'mcp:mcp__docs__fetch%{"url":"https://www.loxone.com/fileadmin/manual/sps.html"}' "$built_lane"
 +# the server allow-list: armed, no server; unarmed, the historic loxone/hass verbs.
