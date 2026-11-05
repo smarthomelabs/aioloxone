@@ -98,3 +98,39 @@ with 10/10 merged).
 | ~07:20 | H.3 | review `f17e360` **MERGE-CANDIDATE** (fixer-lane, full shells): gates reproduced (2006/mypy/18 hooks/`tests/r3` 150), chain 17→20→21→24→25 clean + reverse byte-exact, A-6/A-7 poison-lane + shrink replays REFUSE on patched / pass on old shape (non-vacuity), kill-tests ×4 + runbook drift all tripped, isolation fix validated (base reproduces the flake class, branch green through 3 overlapping runs). MEDIUM = REVIEW-template judged-set prose (untested, safe direction) + LOW RUN-R.3:641 "HEAD pin" → both fixed directly on the branch (`6df097f`, runbook/gate modules re-green 65). Review cherry-picked (`2a17f20`). **MERGED** `fa38973`; README row 25 added; commit-boundary LOW (patch 25 rides the isolation commit message) recorded, not rewritten — pre-merge history rewrite not worth it; NIT 5 (`make_lane` seeds `.r3-targets`) noted as WP-H.5-territory follow-up candidate | **CLOSED** |
 | ~07:50 | H.5 | re-run 1 complete: tip `28b9b98`. F-1 **code fix**: patch 22 re-rolled (`971759d7…`, supersedes `6ef26752…`; patch-vs-patch diff = only the two re-pinned rows + comment; zero guard-byte moves ⇒ 22i `8736cf5e…` deliberately not re-rolled). F-2/F-3/F-4 **text fixes** to shipped scope with measured residuals named (`7z x` allow, `cpio -O` allow, `git $(echo push)` allow, numeric-id curl allow) — counts now true as written (387/387 on re-roll, base 12/25/30, allow→deny flip proven in base's 30). Orchestrator disk check: blob shas match, rows at `:166/:176` now `structure/index.py`, remaining `ll.py` rows are shared-tree reads/git-log allow (legit), trailers 0 | **round-2 re-review dispatched** (`review/H.5-findings-b`: round-trip, 387 reproduction, text-vs-measurement audit both directions, 22i non-interference check) |
 | ~08:30 | H.5 | round-2 re-review `f3fdad4` **MERGE-CANDIDATE**: F-1..F-4 all CLOSED, reviewer's own chain round-trip PARITY 12/12 + `diff -r` tree identity, case drivers measured 387/387 + 50/50 + 179/179 (patched) / 12/25/30 (base, all want-deny), full text-vs-measurement audit green in BOTH directions, 22i non-interference confirmed (case script not in its 8 files), gates 1986/prek/mypy reproduced. Review cherry-picked; **MERGED** `f0921a5` (three trivial conflicts resolved by orchestrator: CHANGELOG keeps both WP-H.3+WP-H.5 entries; README/night-log keep main's newer copies). README rows 22 + 22i added. Full suite on merged main: **2025 passed** | **CLOSED** |
+
+## Final state (orchestrator, 2026-11-05 ~08:45)
+
+### Packages merged (library `main`, all local — nothing pushed)
+| WP | merge | review path | note |
+|---|---|---|---|
+| H.0 infra (main test unblock) | `4ebf832` | direct | 7 red guard meta tests fixed on main |
+| H.1 CG-G10 ruling → contract | `0ea650c` | 1 round | patch 23 delivered via proposed-patches |
+| H.2 lane repositories | `32a1418` | 2 rounds (r1 NOT MERGED) | patch 20; lane-repo construction replaces shared-lane model |
+| H.4 dispatch + runbook | `4aa7c05` | 2 rounds (r1 NOT MERGED: patch 21 deleted G-8 — CRITICAL, caught by review, fixed) | patches 21 + 24 |
+| H.3 gate outside the lane | `fa38973` | 1 round MERGE-CANDIDATE | patch 25; A-6/A-7 replays refuse; isolation fix `6e1e087` |
+| H.5 guard defence in depth | `f0921a5` | 2 rounds (r1 NOT MERGED: evidence mispin 385≠387) | patches 22 + 22i; A-5 closed = R.3 gate condition met on the library side |
+
+Final validation: `uv run --no-sync pytest` **2025 passed** on merged main; prek all-Passed; mypy clean. Review branches (`review/H.*-findings*`), lane worktrees and `$TMPDIR/h[345]-backup.bundle` kept as evidence.
+
+### Owner patches waiting (apply test-first; move each into `owner-patches/` in the apply commit; details + shas in `docs/provenance/proposed-patches/README.md`)
+- Library chain: `17` (at R.3 open) → `20` → `21` → `24` → `25` → `22`; plus `23` (after `18`, independent).
+- Integration: `22i` applies standalone on integration `main` (`5756ec5`); afterwards guard bytes + `guard.ts` are byte-identical to library post-22 and both PARITYs regenerate in-patch.
+- `21` and `22` move guard bytes — the integration mirror duty rides with them (row text in the README).
+
+### Owner decisions raised
+1. **phcc is end-of-life** — `pytest-homeassistant-custom-component` declares itself broken upstream and will never pin `homeassistant==2026.11.x`; the WP-F.3 gate is dead, not delayed. Switch-over = migration to core's `pytest-homeassistant` (py≥3.14.2, prereleases only at last check; the integration's parallel probe ran the suite green on `2026.11.0b` prerelease). Needs: re-spec of the switch-over package; **WP-B.3 stays blocked** until the final release + migration package.
+2. **R.3 pre-flight**: apply the patch chain above, then run the H-QUEUE owner-step-4 red-team pass against a built lane repository before opening R.3.
+3. **14 pre-existing queue-gate citation flags** on `main` (CHANGELOG class, reproduced at base; same exit-1 precedent accepted in H.2/H.3 reviews) — clear or accept before the first R.3 lane gate.
+4. **H.5 accepted residuals** (named in report + CHANGELOG, measured allow armed): `7z x`, `cpio -O`/`-vardmO`, `git $(echo push)`/backtick subcommands, numeric-id `curl` API reads. Defence-in-depth class; owner rules whether a follow-up package closes them before R.3.
+5. **H-QUEUE owner housekeeping**: replace `@OWNER` in `.github/CODEOWNERS` (both repos); switch `~/github/aioloxone` to `main` (`dispatch.sh` refuses on a WIP branch) and delete stale `~/github/wt/aioloxone{,-main}`; cleanup candidates: integration `.wt-runbook/` (stale dir), shared-checkout `gate-out.txt`.
+6. Small follow-up candidates: `make_lane` fixture still seeds `.r3-targets` (guard-class, H.5 territory); H.1 report §Questions wording items; `sandbox.sb` deny of `$HOME/github` vs the integration-smoke step (F.3-era note).
+
+### Side tasks (owner's two, this night)
+- **HA 2026.11.0 probe**: stopped at its gate per instruction (phcc pin conflict), confirmed independently; superseded in usefulness by the parallel session's probe merged to the integration (`PROBE-ha-2026.11-0.md`, suite green on prerelease) — decision item 1 covers the path forward.
+- **Live-check runbook**: after a collision with a parallel session that had already merged a variant, the owner chose the follow-up-lane path: integration runbook now carries **65 `[WRITE ON HARDWARE — …]` markers with exact reverts** (merge `935f49f` integration, round-2 review `5756ec5`); my two-round variant branches kept as evidence.
+
+### Process notes for the next wave
+- Two runner failures and one confabulation ("repo replaced, commits lost" — every claimed object never existed) in H.4; bundle-after-every-commit discipline paid off (no loss tonight, and one H.5 fix runner's silence was recoverable from disk alone).
+- The `reviewer` subagent type landed shell-less twice; reviews of gate/patch packages must run in shell-capable lanes from the start.
+- Two H.3 session ends mid-verification with uncommitted work → future prompts should mandate an interim commit before long verification runs.
