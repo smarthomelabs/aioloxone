@@ -425,6 +425,24 @@ packages (A.3–A.7).
   the `scripts/guard/` hunks of `07`, `08`, `15`, `16` — delivered there as
   `07i`, `08i` and copies), and the `.agents/skills/release/SKILL.md` claim is
   true with its timing: it joins the owner-only list when `16` is applied.
+- The clean-room lane machinery now checks its own work (WP-H.4, delivered
+  as proposed patches `21` and `24` to apply after `17` and `20`).
+  `dispatch.sh` no longer trusts the lane builder's exit code: after a build
+  it re-verifies the lane against the plan — every row stub present and
+  tracked, the `LANE.json` manifest naming the tracked files and the real
+  `.r3-forbidden` hash, nothing outside the allow-list — and refuses with the
+  half-trusted tree removed (`24`). The clean-room guard stops flagging the
+  honest audit work it asked for (red-team A-14, A-15): a stubbed package
+  read is judged by the build manifest, a `Grep` pattern is a word rather
+  than a location, a pathless `Glob` judges its own pattern root, the cache
+  directory itself and `git tag -l` pass, and inside the lane sandbox the
+  deny roots are path-resolved so `uv run` and `git status` work in a
+  permitted lane without opening a sibling lane or any denied content
+  (`21`, which also regenerates `PARITY.sha256` for the file `17` moved).
+  `guard-clean-room-cases.sh` takes its roots from arguments or environment
+  and passes 341/341 in a clean clone, and every fenced lane command in
+  `RUN-R.3` is now fed to the armed guard by a test. No library behaviour
+  changes; nothing here applies itself.
 
 ## 0.0.1 - 2026-10-31
 

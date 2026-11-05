@@ -1,0 +1,243 @@
+diff --git a/scripts/r3/dispatch.sh b/scripts/r3/dispatch.sh
+index 3d85805..54f1194 100755
+--- a/scripts/r3/dispatch.sh
++++ b/scripts/r3/dispatch.sh
+@@ -26,6 +26,13 @@
+ #      the lane is NOT a worktree of this checkout any more, so no sibling's
+ #      body, no history of removed files and no shared object store sit
+ #      within reach of a lane command;
++#   2b. VERIFY the built lane against the plan (WP-H.4, A-8's successor): every
++#      Ported/Exposed module of the lane's row present as the generated stub,
++#      LANE.json matching the tracked tree file for file, nothing outside the
++#      allow-list, no empty or stubless lane — any difference REFUSES the
++#      dispatch and removes the half-trusted tree. One python pass over real
++#      files, no nested process substitutions (A-8's stream shape under
++#      bash 3.2);
+ #   3. record the lane in the orchestrator's state
+ #      ($R3_SHARED/.r3-lane-state/<lane>, kept out of git status), write
+ #      `.r3-targets` (the row's Clean files as the build copied them — the
+@@ -67,7 +74,10 @@
+ #   R3_AUDIT_MD     forwarded to build-lane-repo.sh: classify the lane from
+ #                   this audit instead of regenerating one through the gate
+ #                   (tests, and a re-dispatch of a lane whose audit was
+-#                   already reviewed)
++#                   already reviewed). WP-H.4's verification reads the same
++#                   audit — R3_AUDIT_MD when set, else the audit the build
++#                   regenerated at $TMPDIR/AUDIT-lane-<lane>.md — and refuses
++#                   to dispatch when neither exists
+ #   R3_PREREWRITE   override the pre-rewrite rev exported to the lane
+ #                   (default: the committed pin docs/provenance/prerewrite-rev)
+ #
+@@ -272,6 +282,212 @@ else
+     bash "$R3_DISPATCH_DIR/build-lane-repo.sh" "$LANE" || exit 2
+ fi
+
++# --- 1b. verify the built lane against the plan (WP-H.4, finding A-8's successor) -
++# A-8 was a dispatch that silently skipped its removal. WP-H.2 turned the removal
++# into a BUILD, so the same class now reads: a build that wrote no stub for the
++# lane's own row, a lane whose tree drifted from its manifest, or files the plan
++# never allowed — each would start a lane on a false premise, and the lane cannot
++# see any of it. dispatch re-derives the plan (runbook row + audit + base tree)
++# and REFUSES on any difference; it trusts nothing the builder said about itself.
++# A single python pass over real files, one argv per fact: no nested
++# `< <(printf …)` inside a loop, the stream shape that made A-8 intermittent on
++# macOS /bin/bash 3.2.
++# The allow-list literals must equal build-lane-repo.sh's (the drift check is
++# tests/r3/test_dispatch_lane_verify.py::test_the_allow_list_in_both_scripts_stays_identical):
++# a lane holding a file neither list explains is refused, so drift fails CLOSED.
++step "verify the built lane against the row's plan (row stubs present, LANE.json consistent, nothing outside the allow-list, lane not empty/stubless)"
++if [ "$DRY" -eq 0 ]; then
++    verify_audit="${R3_AUDIT_MD:-${TMPDIR:-/tmp}/AUDIT-lane-$LANE.md}"
++    if [ ! -r "$verify_audit" ]; then
++        # disagreement #0: nothing to compare the tree with. Remove the tree first —
++        # any disagreement leaves no half-trusted lane behind, audit-missing included.
++        rm -rf "$LANE_DIR"
++        fail "cannot verify the built lane: no audit to check it against (R3_AUDIT_MD unset and the build regenerated nothing at $verify_audit)"
++    fi
++    # The checker goes to a scratch FILE and runs as its own command: bash 3.2
++    # cannot parse a heredoc inside a command substitution (backticks inside it
++    # start an old-style substitution), and a checker that cannot run must
++    # refuse, not bless.
++    verify_script="${TMPDIR:-/tmp}/dispatch-lane-verify-$LANE.py"
++    cat >"$verify_script" <<'PY'
++"""Compare one built lane repository against the plan dispatch can see.
++
++Facts come from the runbook row (argv, carried from $BASE), the audit file
++(argument) and the lane itself (files + git ls-files). Anything the two disagree on is a line on stdout and a
++non-zero exit; dispatch turns lines into a refusal.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++lane, lane_dir, base_sha, audit_md = sys.argv[1:5]
++lane_root = Path(lane_dir)
++problems: list[str] = []
++
++
++def problem(msg: str) -> None:
++    problems.append(msg)
++
++
++def sha256(path: Path) -> str | None:
++    try:
++        return hashlib.sha256(path.read_bytes()).hexdigest()
++    except OSError:
++        return None
++
++
++# the plan: what the audit calls Ported/Exposed (derived) and Clean, and the row.
++derived: set[str] = set()
++clean: set[str] = set()
++for line in Path(audit_md).read_text(encoding="utf-8").splitlines():
++    row = re.match(r"^\| `([^`]+)` \| (Ported|Exposed|Clean) \|", line)
++    if not row:
++        continue
++    path, kind = row.group(1), row.group(2)
++    if kind == "Clean":
++        clean.add(path)
++    elif path.startswith(("src/", "tests/")):
++        derived.add(path)
++
++row_paths = [part for part in sys.argv[5].splitlines() if part] if len(sys.argv) > 5 else []
++derived_row = sorted(path for path in row_paths if path in derived)
++
++manifest_path = lane_root / "LANE.json"
++forbidden_path = lane_root / ".r3-forbidden"
++if not manifest_path.is_file():
++    print("LANE.json is missing from the built lane")
++    raise SystemExit(1)
++if not forbidden_path.is_file():
++    print(".r3-forbidden is missing from the built lane")
++    raise SystemExit(1)
++try:
++    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++except ValueError as exc:
++    print(f"LANE.json does not parse: {exc}")
++    raise SystemExit(1) from exc
++
++if str(manifest.get("lane", "")) != lane:
++    problem(f"LANE.json names lane {manifest.get('lane')!r}, dispatch built '{lane}'")
++if str(manifest.get("base_sha", "")) != base_sha:
++    problem(f"LANE.json base_sha {manifest.get('base_sha')!r} is not the base at {base_sha}")
++if str(manifest.get("forbidden_sha256", "")) != (sha256(forbidden_path) or ""):
++    problem("LANE.json forbidden_sha256 does not match the lane's .r3-forbidden")
++listed = {
++    line.split("#", 1)[0].strip()
++    for line in forbidden_path.read_text(encoding="utf-8").splitlines()
++    if line.split("#", 1)[0].strip()
++}
++if listed != derived:
++    only_lane = sorted(listed - derived)
++    only_audit = sorted(derived - listed)
++    problem(
++        ".r3-forbidden does not equal the audit's Ported/Exposed set "
++        f"(lane only: {only_lane[:3]}, audit only: {only_audit[:3]})"
++    )
++
++# the row's derived modules: stubs, all of them, nothing else in their place.
++STUB_MARK = "# Interface stub written by scripts/r3/build-lane-repo.sh"
++if not derived_row:
++    problem("the lane's row names no Ported/Exposed module of the audit: nothing to rebuild, refuse the dispatch")
++for path in derived_row:
++    target = lane_root / path
++    if path.startswith("src/"):
++        if not target.is_file():
++            problem(f"{path}: the row's module has NO stub in the built lane")
++        elif STUB_MARK not in target.read_text(encoding="utf-8", errors="replace"):
++            problem(f"{path}: present but it is not the generated interface stub")
++    elif target.exists():
++        problem(f"{path}: the row's derived test body was copied into the lane")
++
++# LANE.json against the tracked tree, file for file (symlinks land as links and
++# are compared by their git mode, not their bytes).
++files = manifest.get("files")
++if not isinstance(files, dict):
++    files = {}
++tracked = subprocess.run(  # noqa: S603
++    ["git", "-C", lane_dir, "ls-files", "--stage", "-z"],  # noqa: S607
++    capture_output=True,
++    text=True,
++    check=False,
++).stdout.split("\0")
++symlink_entries: set[str] = set()
++tracked_names: set[str] = set()
++for entry in tracked:
++    if not entry:
++        continue
++    meta_part, name = entry.split("\t", 1)
++    tracked_names.add(name)
++    if meta_part.split(" ", 1)[0] == "120000":
++        symlink_entries.add(name)
++
++for name in sorted(tracked_names):
++    if name in {"LANE.json", ".r3-forbidden", ".r3-removal"}:
++        continue
++    if name in symlink_entries:
++        continue
++    want = files.get(name)
++    if want is None:
++        problem(f"{name}: tracked in the lane but the LANE.json manifest does not list it")
++    elif sha256(lane_root / name) != want:
++        problem(f"{name}: bytes differ from what LANE.json recorded (drift after the build)")
++for name in sorted(files):
++    if name not in tracked_names:
++        problem(f"{name}: in the LANE.json manifest but not tracked by the lane's base commit")
++
++# nothing outside the allow-list / the audit's Clean set / the stub paths.
++allow = (
++    "docs/spec docs/contract.md docs/corpus.md docs/provenance/contract-gate.md\n"
++    "docs/spec/contract-pending.md docs/provenance/interface schema tests/corpus LIVE-CHECKS.md\n"
++    "AGENTS.md .agents/skills pyproject.toml uv.lock conftest.py scripts/guard .claude\n"
++    "opencode.json .opencode .pre-commit-config.yaml scripts/check_coverage.py"
++).split()
++
++
++def allowed(name: str) -> bool:
++    if name == "LANE.json" or name in clean:
++        return True
++    if name in derived:
++        return name.startswith("src/")  # the stub for a derived module is allowed to stand there
++    return any(name == entry or name.startswith(entry + "/") for entry in allow)
++
++
++for name in sorted(tracked_names):
++    if not allowed(name):
++        problem(f"{name}: outside the allow-list — not an audit Clean file, not a stub, not a build product")
++for name in sorted(tracked_names & derived):
++    target = lane_root / name
++    if name.startswith("src/") and target.is_file() and STUB_MARK not in target.read_text(encoding="utf-8", errors="replace"):
++        problem(f"{name}: a derived path holding something that is not the generated stub")
++    if name.startswith("tests/") and target.exists():
++        problem(f"{name}: a derived test body sits in the lane")
++
++stubs = [name for name in tracked_names if name in derived and name.startswith("src/")]
++if derived and not stubs:
++    problem("the lane holds no interface stub at all: the build wrote an empty skeleton")
++if len(tracked_names) < 5:
++    problem(f"the lane holds only {len(tracked_names)} tracked files: a lane this small is a failed build")
++
++for line in problems:
++    print(line)
++raise SystemExit(1 if problems else 0)
++PY
++    verify_base_sha="$(git_shared rev-parse "$BASE")"
++    lane_problems="$(python3 "$verify_script" "$LANE" "$LANE_DIR" "$verify_base_sha" "$verify_audit" "$row_paths" 2>&1)"
++    verify_rc="$?"
++    if [ "$verify_rc" -ne 0 ]; then
++        printf '%s\n' "$lane_problems" >&2
++        rm -rf "$LANE_DIR"
++        fail "the built lane disagrees with the plan ($(printf '%s\n' "$lane_problems" | grep -c .) problem(s) above) — $LANE_DIR removed, nothing is dispatched against it"
++    fi
++    rm -f "$verify_script" # verified: the scratch checker has served its purpose
++fi
++
+ # --- 2. .r3-targets: the row's Clean files as the build copied them -------------
+ # The audit decides, not the row (a Clean file named by the row stays and is
+ # only adapted); stubs and absent paths are not targets — the lane creates
