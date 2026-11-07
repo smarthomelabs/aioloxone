@@ -33,7 +33,7 @@ _BIT_REFERENCED_EXTERNAL = 4
 _BIT_READ_ONLY_EXTERNAL = 5
 
 #: SR-6.3 [D v16/v17 p. 16-17]: the ``locked`` codes of the ``jLocked`` state.
-_CODE_NOT_LOCKED = 0
+#: Code ``0`` needs no constant: it and every unknown code read as not locked.
 _CODE_LOCKED_BY_VISU = 1
 _CODE_LOCKED_BY_LOGIC = 2
 

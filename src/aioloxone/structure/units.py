@@ -13,6 +13,12 @@ and the bare ``°``), SR-5.4 (precision), SR-5.5 (value kind), §5.3
 (temperature-unit decision), SR-5.7/SR-5.8 (rendering).  Vectors:
 ``structure-units.json`` (parse side) and ``cfmt-render.json`` (render side).
 
+This module keeps **no copy** of the §5.4 unit-category table: a unit is text
+inside the format string, so there is no table to drift.  The table is pinned
+once, in ``tests/structure/test_units.py``, with its source tags; the rows the
+spec marks ``[I]`` (``MWh``, ``lx``, ``W/m²``, a bare ``°`` on a coordinate, the
+single-letter time suffixes) wait on the format census ``LC-R.2b-3``.
+
 Three notions stay apart here: a **template token** is any ``<…>``; a **value
 placeholder** is exactly ``<v>`` or ``<v.N>`` — the only tokens this layer
 treats as a value slot (WP-G.13 T-44); a **conversion specifier** is the

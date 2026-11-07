@@ -184,7 +184,9 @@ class StructureIndex:
 
     Attributes:
         all_uuids: Index (a) — every command uuid and every state-uuid string
-            of every block-like object at any depth of any section, plus every
+            of every block-like object at any depth of any section (**[I,
+            LC-R.2b-6]**: the generalisation is inferred from the two sections
+            where it was observed, controls and message center), plus every
             string value of the top-level ``globalStates`` map.  **Literal
             document strings only**: the file-key default of a control's
             ``uuidAction`` is a property of the typed control and is never
@@ -324,7 +326,7 @@ def _redact_element(element: Mapping[str, Any]) -> dict[str, Any]:
     if "id" in redacted and not _is_sentinel(redacted["id"]):
         redacted["id"] = REDACTION
     name = redacted.get("name")
-    if isinstance(name, str) and name:
+    if name:  # any non-empty name is user-chosen text (0, "" and null carry none)
         redacted["name"] = REDACTION
     return redacted
 
