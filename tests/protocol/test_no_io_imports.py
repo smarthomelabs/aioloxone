@@ -4,7 +4,8 @@
 two directions: ``src/aioloxone/protocol/`` may not touch the outside world, and
 §10.1 adds that it may not even *report* — diagnostics come back as values for
 the transport to log. A rule that is only written down is not a rule, so this
-module checks the lane's own source four ways:
+module checks the lane's own source four ways, and pins the values of
+``const.py`` on top of that:
 
 * **imports** — no forbidden module is imported, directly;
 * **transitive imports** — a subprocess re-imports every lane module with the
@@ -13,18 +14,26 @@ module checks the lane's own source four ways:
 * **clocks and logs** — no clock call and no logging call anywhere in the
   package, even through ``datetime``/``logging`` aliases;
 * **shape** — nothing in the package is a coroutine: an ``async def`` here would
-  mean the layer is waiting on something.
+  mean the layer is waiting on something;
+* **values** — the numbers of ``const.py``, pinned here because the WP-R.3 row
+  names no ``test_const.py``: a spec-stated constant that only a docstring pins
+  can be edited in place without a single test failing (round 2, item 7). Moving
+  these cases to a file of their own is a one-commit follow-up for whoever owns
+  the test row.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Final
 
 import pytest
+
+from aioloxone.protocol import const
 
 #: The lane's own modules, in the order of the WP-R row.
 LANE_MODULES: Final = (
@@ -219,3 +228,84 @@ def test_the_package_root_still_binds_nothing() -> None:
     """The committed snapshot binds no names at the package root; keep it that way."""
     tree = _tree(PROTOCOL_DIR / "__init__.py")
     assert [node for node in tree.body if not isinstance(node, ast.Expr)] == []
+
+
+# ---------------------------------------------------------------------------
+# ``const.py``: every value the spec states, pinned as a value
+# ---------------------------------------------------------------------------
+
+#: The worked example of D v16 p. 30, quoted by ``docs/spec/auth.md`` §4.1. An
+#: example is not an identity: ``auth.md`` §4.3 requires the client identity to
+#: be generated and never inherited, and the Miniserver looks tokens up per
+#: client id — a shipped example would be one shared token-store key.
+DOCUMENTED_EXAMPLE_UUID: Final = "098802e1-02b4-603c-ffffeee000d80cfd"
+
+#: ``(name, value, citation)`` — the rows of ``auth.md`` §10's constant table,
+#: plus the key, IV and salt lengths of that spec's §2.1 and §5.1.
+AUTH_CONSTANTS: Final = (
+    ("AES_KEY_SIZE", 32, "auth.md §2.1: a fresh AES-256 key, 32 bytes"),
+    ("IV_BYTES", 16, "auth.md §2.1 [D v16 p. 27]"),
+    ("SALT_BYTES", 2, "auth.md §5.1: a 2-byte salt printed as 4 hex digits"),
+    ("SALT_MAX_USE_COUNT", 100, "auth.md §5.2 step 3; §10 row SALT_MAX_COMMANDS"),
+    ("SALT_MAX_AGE_SECONDS", 3600, "auth.md §5.2 step 2; §10 row (1 h)"),
+    ("SECURED_COMMAND_TIMEOUT", 30, "auth.md §6.4; §10 row; transport.md §5.3"),
+    ("TOKEN_PERMISSION", 4, "auth.md §4.2 (owner decision D7); §10 row"),
+    ("MAX_REFRESH_DELAY", 86400, "auth.md §4.6; §10 row TOKEN_REFRESH_MAX_DELAY (1 day)"),
+    ("TOKEN_REFRESH_MAX_FAILURES", 3, "auth.md §4.6 and the §4.10 row; §10 row"),
+)
+
+
+@pytest.mark.parametrize(("name", "value", "citation"), AUTH_CONSTANTS)
+def test_the_auth_constants_hold_the_values_the_spec_states(name: str, value: int, citation: str) -> None:
+    """A changed number in ``const.py`` fails here, before it fails in a field report (§10.5)."""
+    assert getattr(const, name) == value, citation
+
+
+def test_the_firmware_floor_is_version_parts_not_a_display_string() -> None:
+    """``auth.md`` §4.9 puts the JSON Web Token floor at 10.2 (CG-G10-11: kept, deprecated, unused).
+
+    This library states firmware versions as tuples of integers — that is the
+    shape every floor and comparison in the structure layer takes — so the
+    constant carries ``(10, 2)``, which a comparator can consume, and not a
+    string it cannot (WP-R.3 round 2, item 8).
+    """
+    floor = const.JSON_WEB_MIN_FIRMWARE
+    assert isinstance(floor, tuple)
+    assert all(isinstance(part, int) and not isinstance(part, bool) for part in floor)
+    assert floor == (10, 2)
+
+
+def test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped() -> None:
+    """**BLOCKED-const-1**: no allowed input states this number, so the lane carries it unchanged.
+
+    The type and value are exactly the shipped interface's (``int``, ``0``).
+    ``0`` is the carried value, not a decision that the guard should be off; the
+    open check is ``LIVE-CHECKS.md`` **LC-F.7-1** and the number belongs to
+    ``auth.md`` §7.x. If this test fails, someone chose a tolerance — which is
+    the auth lane's or the owner's call, not this one's.
+    """
+    assert isinstance(const.TOKEN_REUSE_MIN_SECONDS, int)
+    assert const.TOKEN_REUSE_MIN_SECONDS == 0
+
+
+def test_the_client_identity_is_generated_and_is_not_the_documents_example() -> None:
+    """``auth.md`` §4.3: the client identity is generated, never inherited (§4.1 prints it).
+
+    Three things are pinned: the value differs from the document's worked
+    example, it is 128 bits of lower-case hex, and it is printed in Loxone's
+    **8-4-4-16** form — three dashes, the last group 16 digits with none — which
+    is not the RFC 4122 8-4-4-4-12 spelling a generic stringifier produces.
+    """
+    identity = const.CLIENT_UUID
+    assert identity != DOCUMENTED_EXAMPLE_UUID
+    assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}", identity), identity
+    assert identity.count("-") == 3
+    assert len(identity) == 35
+    assert len(identity.replace("-", "")) == 128 // 4
+
+
+def test_the_auth_word_set_is_one_object_shared_with_the_parser() -> None:
+    """§10.5: the §6.9 word set exists once — the parser and the auth machine bind the same object."""
+    from aioloxone.protocol import ll
+
+    assert const.LL_AUTH_COMMAND_WORDS is ll.AUTH_COMMANDS

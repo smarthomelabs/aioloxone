@@ -57,9 +57,15 @@ SALT_BYTES: Final[int] = 2
 #: (``SALT_MAX_COMMANDS`` is the spec-side alias; the snapshot name is kept).
 SALT_MAX_USE_COUNT: Final[int] = 100
 
-#: Rotations after this many seconds. ``auth.md`` §5.2 step 2 (1 h), which is
-#: the salt-change rule of Loxone's own client [X].
-SALT_MAX_AGE_SECONDS: Final[int] = 3600
+#: Rotations after this many seconds — 1 h, stated as the spec states it
+#: (``auth.md`` §5.2 step 2, which is the salt-change rule of Loxone's own
+#: client [X]).
+#:
+#: The annotation is a bare ``Final`` on purpose: the committed interface
+#: snapshot fixes this name's type as unknown, and this module states the value
+#: in the unit the spec gives instead of re-annotating a shipped name
+#: (WP-R.3 round 2, item 6). Consumers see ``int``.
+SALT_MAX_AGE_SECONDS: Final = 60 * 60
 
 #: Seconds a secured-command queue entry may wait for its release slot
 #: before it is dropped with reason ``secured-queue-expiry`` — ``auth.md``
@@ -71,9 +77,11 @@ SECURED_COMMAND_TIMEOUT: Final[int] = 30
 TOKEN_PERMISSION: Final[int] = 4
 
 #: Upper bound in seconds on the refresh delay computed from a token's
-#: remaining lifetime. ``auth.md`` §4.6 (1 day; the delay is ``0.9 * remaining``
-#: capped at this value) [X, ``modules/TokenHandler.js`` ``MAX_REFRESH_DELAY``].
-MAX_REFRESH_DELAY: Final[int] = 86400
+#: remaining lifetime. ``auth.md`` §4.6 and its §10 constant row: 1 day, with
+#: the delay itself ``0.9 * remaining`` capped at this value [X,
+#: ``modules/TokenHandler.js`` ``MAX_REFRESH_DELAY``]. Bare ``Final`` for the
+#: same reason as :data:`SALT_MAX_AGE_SECONDS`; consumers see ``int``.
+MAX_REFRESH_DELAY: Final = 24 * 60 * 60
 
 #: Consecutive refresh failures after which the attempt fails with the token
 #: kept. ``auth.md`` §4.6 and the §4.10 row ``refreshing.failures-exhausted``.
@@ -82,28 +90,45 @@ TOKEN_REFRESH_MAX_FAILURES: Final[int] = 3
 #: Minimum seconds between reusing a token-verification key, a reuse guard of
 #: this client.
 #:
-#: **No allowed input states this shipped number.** ``auth.md`` §
-#: ``contract-pending``'s constant map names it "an unrelated reuse guard" and
-#: warns against reading it as the refresh minimum, and
-#: ``LIVE-CHECKS.md`` LC-F.7-1 is the open check that measures how long
-#: firmware really accepts a one-time key. ``0`` therefore encodes *no*
-#: invented tolerance rather than a guessed one; the value stays 0 until the
-#: owner or the auth lane states it (WP-R.3 protocol report, BLOCKED-const-1).
+#: **No allowed input states this shipped number.** ``auth.md`` §10's constant
+#: row names it "an unrelated reuse guard" and warns against reading it as
+#: ``TOKEN_REFRESH_MIN_DELAY``, and ``LIVE-CHECKS.md`` **LC-F.7-1** is the open
+#: check that measures how long firmware really accepts a one-time key. The
+#: value and type here are exactly what the shipped interface carried
+#: (``Final[int]``, ``0``) and nothing else: ``0`` is the *carried* value, not a
+#: chosen tolerance, and this lane invents none. A consumer must not read it as
+#: "the guard is intended off" — the number is simply unstated until the owner
+#: or the auth lane states it (WP-R.3 protocol report, **BLOCKED-const-1**).
 TOKEN_REUSE_MIN_SECONDS: Final[int] = 0
 
 #: Firmware floor for JSON Web Tokens: 10.2. ``auth.md`` §4.9 [P on D v16
-#: p. 4, 29]. Kept for interface compatibility only — the floor is owned by
-#: ``auth.md`` §4.9 / ``structure.md`` SR-2.3 and this constant is deprecated
-#: and unused (contract gate CG-G10-10/CG-G10-11).
-JSON_WEB_MIN_FIRMWARE: Final[str] = "10.2"
+#: p. 4, 29], restated by that spec's §10 constant row. Kept for interface
+#: compatibility only — the floor is owned by ``auth.md`` §4.9 /
+#: ``structure.md`` SR-2.3 and this constant is deprecated and unused (contract
+#: gate CG-G10-10/CG-G10-11).
+#:
+#: A firmware version is a tuple of integers in this library — that is the shape
+#: every firmware floor and comparison uses (``MINIMUM_SUPPORTED_FIRMWARE`` and
+#: ``meets_minimum_firmware`` in the structure layer) — so 10.2 is ``(10, 2)``,
+#: not a display string no comparator can take (WP-R.3 round 2, item 8).
+JSON_WEB_MIN_FIRMWARE: Final = (10, 2)
 
 #: This client's identity, 128 bits printed in the Loxone 8-4-4-16 form
-#: (``auth.md`` §4.1/§4.3, [D v16 p. 30]). ``auth.md`` §4.3 requires the
-#: identity to be *generated*, deliberately not inherited from any earlier
-#: client, because the Miniserver looks tokens up per client id; this constant
-#: is the shipped default a session uses when no identity is configured
-#: (CG-G10-10). A deployment that persists its own identity overrides it.
-CLIENT_UUID: Final[str] = "098802e1-02b4-603c-ffffeee000d80cfd"
+#: (``auth.md`` §4.1/§4.3, [D v16 p. 30]).
+#:
+#: ``auth.md`` §4.3 requires the identity to be *generated*, deliberately not
+#: inherited from any earlier client, because the Miniserver looks tokens up per
+#: client id. The value below is therefore **this library's own** 128 random
+#: bits, drawn once for the source file and printed in §4.1's form (lower-case
+#: hex, dashes after groups 1-3, the last group 16 digits with no dash). It is
+#: emphatically not the document's worked example id, which every reader of
+#: D v16 p. 30 shares and which must never reach a Miniserver as an identity:
+#: ``tests/protocol/test_no_io_imports.py`` fails if the two ever match.
+#: This is only the shipped default a session uses when no identity is
+#: configured (CG-G10-10); a deployment generates its own at first start and
+#: persists it beside the token record, because a fresh id per start piles up
+#: one stored token per restart (§4.3).
+CLIENT_UUID: Final[str] = "4a9ec631-f3b4-3ddc-460a83cf8915b2f7"
 
 #: Free-text client description sent in the ``info`` slot of the token
 #: commands (``auth.md`` §4.1, [D v16 p. 30]).
