@@ -1,0 +1,16 @@
+--- a/.gitleaks.toml
++++ b/.gitleaks.toml
+@@ -67,6 +67,13 @@
+ ]
+
+ [[allowlists]]
++description = "Loxone state references in structure fixtures: a structure file maps every state name to the uuid of that state (8-4-4-16 hex, the Loxone object-id shape), so a state named after a key or code (keyPadAuthType) reads as an api key to the generic heuristic; the value is an object id, never a credential, and a digit-string or base64 value under the same name still reports"
++regexTarget = "line"
++regexes = [
++    '''^\s*"[A-Za-z][A-Za-z0-9]*":\s*"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}",?\s*$''',
++]
++
++[[allowlists]]
+ description = "Prose that the generic api-key heuristic reads as a credential: a sentence about an AES key and IV, not a key"
+ paths = [
+     '''^\.agents/skills/loxone-protocol/reference/transport-and-auth\.md$''',
