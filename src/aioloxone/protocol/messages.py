@@ -156,8 +156,9 @@ def to_contract_events(message: Message) -> tuple[object, ...]:
     aware UTC datetime through the single 2009 helper, while a forecast entry's
     ``timestamp`` stays raw (**LC-A.3-3**).
 
-    :func:`expected_events` is the vector-shaped projection of this same
-    mapping; the two are tested against each other so they cannot drift.
+    :func:`expected_events` renders these same rows as the corpus's
+    ``expected.jsonl`` lines; the two are tested against each other so they
+    cannot drift.
     """
     match message:
         case ValueTable(entries=entries):
@@ -184,28 +185,38 @@ def to_contract_events(message: Message) -> tuple[object, ...]:
 
 
 def expected_events(message: Message) -> list[dict[str, Any]]:
-    """Project one completed message onto the vector shape of §3.6.
+    """Render one completed message as its ``expected.jsonl`` lines (§3.6).
 
-    Same mapping as :func:`to_contract_events`, rendered as the plain objects
-    ``docs/spec/vectors/messages.json`` pins: ``{"event": ..., ...}`` per event,
-    in stream order. ``ts`` is never pinned by a vector, so the value events
-    carry ``uuid`` (the delivery key the contract keeps out of
-    :class:`aioloxone.contract.StateValue`), ``value`` and ``confirmed``.
+    The same rows as :func:`to_contract_events`, in the JSON shape
+    ``docs/corpus.md`` §"expected.jsonl" defines: one object per event in
+    delivery order, in the field shapes of ``schema/contract-v1.json`` with a
+    ``"type"`` tag. This is the shape the conformance corpus measures —
+    :func:`aioloxone.testing.replay.to_expected` appends these lines per decoded
+    message and the corpus tests compare them line for line with the entry's
+    recorded ``expected.jsonl``. It is **not** the shape of
+    ``docs/spec/vectors/messages.json``, which names each event by its contract
+    class; that file is the spec's own record of §3.6 and is projected from here
+    inside the tests, never by library code.
+
+    Two renderings follow from the corpus rules rather than from §3.6. The value
+    row takes the corpus-only ``state`` tag with ``uuid`` and ``value`` inline and
+    **no** ``confirmed`` key — the flag is implied true once the initial tables
+    are applied, so emitting it would add a field the recorded lines never
+    carried. The weather instant prints as :meth:`datetime.isoformat`, offset
+    spelled ``+00:00``, which is the ``date-time`` form the schema states; ``Z``
+    is another spelling of the same instant and is not what the corpus records.
     """
     match message:
         case ValueTable(entries=entries):
-            return [_expected_state(entry) for entry in entries]
+            return [_line_state(entry) for entry in entries]
         case TextTable(entries=entries):
-            return [
-                {"event": "TextStateEvent", "uuid": entry.uuid, "icon_uuid": entry.icon_uuid, "text": entry.text}
-                for entry in entries
-            ]
+            return [_line_text(entry) for entry in entries]
         case DaytimerTable(entries=entries):
-            return [_expected_daytimer(entry) for entry in entries]
+            return [_line_daytimer(entry) for entry in entries]
         case WeatherTable(entries=entries):
-            return [_expected_weather(entry) for entry in entries]
+            return [_line_weather(entry) for entry in entries]
         case OutOfService():
-            return [{"event": "OutOfService"}]
+            return [_line_out_of_service()]
         case TextReply() | TextFile() | BinaryFile() | KeepaliveReply():
             return []
     raise _unknown_carrier(message)
@@ -223,23 +234,33 @@ def _unknown_carrier(message: object) -> RuntimeError:
     return RuntimeError(detail)
 
 
-def _expected_state(entry: StateEntry) -> dict[str, Any]:
-    """Render one value record as a ``StateValue`` vector object (§3.6)."""
-    return {"event": "StateValue", "uuid": entry.uuid, "value": entry.value, "confirmed": True}
+def _line_state(entry: StateEntry) -> dict[str, Any]:
+    """Render one value record as a corpus ``state`` line (``docs/corpus.md``).
+
+    ``uuid`` is inline here although :class:`aioloxone.contract.StateValue` keeps
+    the delivery key out of the event: the corpus line addresses the subscriber
+    of that uuid, and it carries no ``confirmed`` field at all.
+    """
+    return {"type": "state", "uuid": entry.uuid, "value": entry.value}
 
 
-def _expected_daytimer(entry: DaytimerTableEntry) -> dict[str, Any]:
+def _line_text(entry: TextEntry) -> dict[str, Any]:
+    """Render one text record as its ``text_state`` line (§3.6, contract v1)."""
+    return {"type": "text_state", "uuid": entry.uuid, "icon_uuid": entry.icon_uuid, "text": entry.text}
+
+
+def _line_daytimer(entry: DaytimerTableEntry) -> dict[str, Any]:
     """Render one daytimer record; minutes stay raw minutes (§3.6, §9.4)."""
     return {
-        "event": "DaytimerEvent",
+        "type": "daytimer",
         "uuid": entry.uuid,
         "default_value": entry.default_value,
-        "entries": [_expected_timer(timer) for timer in entry.timers],
+        "entries": [_line_timer(timer) for timer in entry.timers],
     }
 
 
-def _expected_timer(timer: DaytimerEntry) -> dict[str, Any]:
-    """Render one daytimer timer entry (§5.3) with the vector's key names."""
+def _line_timer(timer: DaytimerEntry) -> dict[str, Any]:
+    """Render one daytimer timer entry (§5.3) with the contract's key names."""
     return {
         "mode": timer.mode,
         "from_minutes": timer.from_minutes,
@@ -249,17 +270,22 @@ def _expected_timer(timer: DaytimerEntry) -> dict[str, Any]:
     }
 
 
-def _expected_weather(entry: WeatherTableEntry) -> dict[str, Any]:
-    """Render one weather record; ``last_update`` prints ISO 8601 UTC (§3.6)."""
+def _line_weather(entry: WeatherTableEntry) -> dict[str, Any]:
+    """Render one weather record; ``last_update`` prints as ``schema``'s ``date-time`` (§3.6)."""
     return {
-        "event": "WeatherEvent",
+        "type": "weather",
         "uuid": entry.uuid,
-        "last_update": _iso_utc(entry.last_update),
-        "entries": [_expected_forecast(forecast) for forecast in entry.forecasts],
+        "last_update": entry.last_update.isoformat(),
+        "entries": [_line_forecast(forecast) for forecast in entry.forecasts],
     }
 
 
-def _expected_forecast(forecast: WeatherEntry) -> dict[str, Any]:
+def _line_out_of_service() -> dict[str, Any]:
+    """Render identifier 5's line: the tag is the whole event (§3.6, contract v1)."""
+    return {"type": "out_of_service"}
+
+
+def _line_forecast(forecast: WeatherEntry) -> dict[str, Any]:
     """Render one forecast entry, keeping ``timestamp_raw`` uninterpreted (§5.5)."""
     return {
         "timestamp_raw": forecast.timestamp_raw,
@@ -274,8 +300,3 @@ def _expected_forecast(forecast: WeatherEntry) -> dict[str, Any]:
         "wind_speed": forecast.wind_speed,
         "barometric_pressure": forecast.barometric_pressure,
     }
-
-
-def _iso_utc(moment: datetime) -> str:
-    """Print an aware datetime as the vectors' ISO 8601 UTC text."""
-    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
