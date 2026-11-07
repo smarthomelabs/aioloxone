@@ -80,19 +80,11 @@ FORBIDDEN_TERMS: tuple[str, ...] = (
 #: ships hundreds of repository files does not need every path printed.
 MAX_REPORTED_OFFENDERS = 40
 
-#: Paths still allowed, with the condition that removes them. One entry, one
-#: reason: ``tests/fixtures/structure/fork-synthetic.json`` is classified
-#: **Ported** by ``docs/provenance/AUDIT.md`` and its file name is itself a
-#: citation-lint path hit. It is deleted by the wave-0 `fixtures` lane of
-#: ``docs/rework/queue/RUN-R.3.md``, which re-authors it as
-#: ``tests/fixtures/structure/synthetic-house.json``; until that merge the
-#: content gate would otherwise be red on every push for a file this package
-#: must not touch. Anything *new* that matches still fails, and
-#: ``tests/test_package.py`` asserts this stays a one-entry list, so the
-#: exception cannot quietly grow.
-ALLOWED_UNTIL_R3: dict[str, str] = {
-    "tests/fixtures/structure/fork-synthetic.json": "deleted by RUN-R.3 wave 0 (fixtures lane); AUDIT.md: Ported",
-}
+#: Paths still allowed, with the condition that removes them. Empty since RUN-R.3
+#: wave 0 deleted the one entry it held (the derived structure fixture, re-authored
+#: as ``tests/fixtures/structure/synthetic-house.json``); ``tests/test_package.py``
+#: asserts it stays empty, so a new exception needs a reason and a test change.
+ALLOWED_UNTIL_R3: dict[str, str] = {}
 
 
 class ArchiveError(ValueError):
