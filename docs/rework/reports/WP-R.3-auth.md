@@ -29,8 +29,9 @@ LANE.json base_sha / base_ref          = 4f8feae40cfb73de8848c1c27667800af66b35c
 ```
 
 * The branch holds **exactly the one removal commit `a46acc8` plus this lane's own
-  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the nine commits
-  of §2, and `git diff --stat a46acc8 HEAD` touches only the six row files.
+  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the nine work
+  commits of §2 plus the commit that adds this report, and
+  `git diff --stat a46acc8 HEAD -- src tests` touches only the six row files.
 * **The files named in `.r3-forbidden` were never opened** — not read, not grepped,
   not listed, not diffed. Everything in §3–§6 was written from `docs/spec/auth.md`,
   `docs/spec/protocol.md`, `docs/spec/vectors/*.json`, the committed interface
@@ -46,7 +47,7 @@ LANE.json base_sha / base_ref          = 4f8feae40cfb73de8848c1c27667800af66b35c
   fixtures are the placeholder literals the spec's vectors use, and the one test that
   could echo a key asserts the key never reaches a `repr`.
 
-## 2. Commits (nine, no AI trailers, no `Signed-off-by`)
+## 2. Commits (nine work commits, no AI trailers, no `Signed-off-by`)
 
 ```
 4650b35 tests: keep the close code that the policy is read from
