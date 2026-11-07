@@ -1,0 +1,18 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -277,2 +277,14 @@
+ shape = "N ( N = True , N = True , N = True ) class N : N : N N : N [ N , N ] N :"
+ reason = "A test-local record declared with the project's mandated record decorator (@dataclass(frozen=True, slots=True, kw_only=True), docs/contract.md: every contract record is frozen/slots/kw-only) and its first annotated fields. One fingerprint, nothing wider. Added for tests/test_redaction.py (R.3 lane contract: the Leaky record of the raw-block test), which hit controls/system.py."
++
++[[allow]]
++id = "corpus-weather-forecast-row"
++snippet = """WeatherEntry(timestamp_raw=555560000, weather_type=3, wind_direction=180, solar_radiation=250, relative_humidity=64, temperature=7.5, perceived_temperature=5.25, dew_point=1.0, precipitation=0.5, wind_speed=12.5, barometric_pressure=1013.25,)"""
++reason = "The one forecast of tests/corpus/tables-weather/expected.jsonl, rebuilt field for field as the contract WeatherEntry (docs/spec/protocol.md §5.4 field order; the values are the corpus line's own). A test that must reproduce a shipped corpus line has no other data to choose. Snippet, so both passes mask exactly this eleven-field numeric call and nothing shorter. Added for tests/protocol/test_messages.py (_weather_row, the round-3 corpus regression)."
++
++[[allow]]
++id = "jsonschema-validator-factory"
++snippet = """schema = json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
++Draft202012Validator.check_schema(schema)
++return Draft202012Validator(schema, format_checker=FormatChecker())"""
++reason = "The jsonschema library's documented way to build a format-checking Draft 2020-12 validator for a schema file: load it, check_schema it, construct with a FormatChecker. schema/contract-v1.json declares Draft 2020-12, so the class is fixed. Added for tests/protocol/test_messages.py (_contract_validator)."
