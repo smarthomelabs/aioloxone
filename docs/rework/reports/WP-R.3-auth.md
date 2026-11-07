@@ -628,7 +628,8 @@ salt-age arithmetic that reads the stamp is now measured from the arrival. The t
 stores an instant, pins the stamp to the instant passed with the reply, and fails if a
 later request moves it.
 
-**10 — "The report's own claims."** Fixed in this commit. §2's commit list is
+**10 — "The report's own claims."** Fixed in the report commits (`949087a` and the
+three that followed it, which corrected the numbers those fixes invalidated). §2's list is
 regenerated from `git log` and now matches it; §0 and §8.3 no longer state an interface
 `PASS` — the lane has no `interface_check.py`, so what the substitute measured is
 reported as a substitute, with the additions listed for the owner in §12.5; the
@@ -753,7 +754,8 @@ code that has since changed in the three row modules.
 
 The committed `.pyi` files list no member that this branch removed, and no committed
 signature was changed (§8.3). Twenty-five names are *added* and the snapshots do not list
-them, so `interface_check.py` — which the lane does not have — has to be run by the owner
+them — twenty-seven counting the two `__repr__` methods the substitute does not list —
+so `interface_check.py`, which the lane does not have, has to be run by the owner
 and, if the additions are accepted, `docs/provenance/interface/aioloxone/protocol/`
 regenerated in a separate owner patch. `crypto.py`'s two entries are the round-3
 `__repr__` methods of item 7; `auth.py`'s fourteen are the diagnostic surface §4.6 and
