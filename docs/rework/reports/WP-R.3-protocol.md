@@ -883,8 +883,9 @@ spec gap is a report item, and a spec edit is out of lane):
 > answers an array value this way.
 
 Also ruled, and both are **no change** here: `/jdev/sys/info` answering XML stays `ll-unparsable` (the spec
-already says so, §6.7, and `parse_ll` still raises for it — pinned by `test_a_reply_shape_with_no_rule_is_
-refused_not_answered`), and `CLIENT_INFO` stays `"aioloxone"` (`const.py`, untouched this round).
+already says so, §6.7, and `parse_ll` still raises for it — pinned by
+`test_a_reply_shape_with_no_rule_is_refused_not_answered`), and `CLIENT_INFO` stays `"aioloxone"`
+(`const.py`, untouched this round).
 
 ### Implementation (`src/aioloxone/protocol/ll.py`, the only source file changed)
 
@@ -1019,11 +1020,11 @@ the library — the lane will not touch the integration repository either way.
 
 ### Round-4 branch claim
 
-`.r3-removal` still carries `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, and `git rev-list --count
-a503b5c..HEAD` is **14** at the tip of round 4 (twelve after round 3, plus round 4's code commit `ff49377`, its
-report commit `85cc433`, and the number-correction commit this line ships in): the branch is still exactly the
-lane base — the lane repository's one commit, whose bodies were stubs — plus this lane's own work, so no
-derived body ever preceded round 4 either (WP-H.2).
+`.r3-removal` still carries `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, and every commit after it is this
+lane's: twelve followed it through round 3 (`a10b4f1` … `fbfd7e6`) and round 4 adds its own on top — the code
+commit `ff49377` then the report commits that carry this section. Count them with `git rev-list --count
+a503b5c..HEAD` at the tip; the branch is still exactly the lane base — the lane repository's one commit, whose
+bodies were stubs — plus this lane's own work, so no derived body ever preceded round 4 either (WP-H.2).
 `R3_PREREWRITE` is `7de6aed`, matching `docs/provenance/prerewrite-rev`, and `.r3-forbidden`'s sha256 still
 equals `$R3_FORBIDDEN_SHA256`; neither file was rewritten. `git ls-files -- <the 13 lane paths>` lists all 13
 tracked, and round 4 touched only `src/aioloxone/protocol/ll.py`, `tests/protocol/test_ll.py` and this report
