@@ -168,6 +168,17 @@ def test_uuid_prints_8_4_4_16_with_the_last_group_undashed() -> None:
     assert uuid_from_bytes_le(wire).count("-") == 3
 
 
+def test_the_uuid_byte_count_is_public_surface_for_the_layers_above() -> None:
+    """WP-R.3 round 2, item 3: other modules read **this** number, so the name stays public.
+
+    The shipped interface carries ``UUID_BYTES`` outside ``__all__`` but exported
+    from the module; an underscore rename would compile here and break the
+    importer, which is exactly what a lane must not do to a sibling layer.
+    """
+    assert getattr(tables, "UUID_BYTES", None) == 16
+    assert "UUID_BYTES" not in tables.__all__
+
+
 def test_uuid_length_is_the_protocol_error() -> None:
     """§10.2: a wrong-length UUID raises the single wire type with a machine reason."""
     with pytest.raises(LoxoneProtocolError) as caught:
@@ -415,6 +426,102 @@ def test_weather_forecast_is_the_contract_entry_itself() -> None:
     (record,), _ = decode_weather_records(body)
     assert isinstance(record.forecasts[0], WeatherEntry)
     assert record.uuid == "00000001-0002-0003-0400050006000700"
+
+
+def _vector_case(case_id: str) -> dict[str, Any]:
+    """One named vector case: a test reads the file instead of retyping wire bytes (§10.3)."""
+    return next(entry for entry in _cases() if entry["id"] == case_id)
+
+
+def test_the_record_last_update_ignores_the_forecast_belief(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§5.5 and §10.5: ``lastUpdate`` is *documented* 2009-UTC; only the forecast field is [I].
+
+    ``tables.weather_entry_time`` is **LC-A.3-3**'s switch-point. This test moves
+    that belief and demands the documented field stay put: a decoder that routed
+    ``lastUpdate`` through the [I] helper would let a live-check result rewrite a
+    value the document states, and nothing else in the suite would notice.
+    """
+    case = _vector_case("weather-two-entries-68-byte")
+    body = bytes.fromhex(case["given"]["body_hex"])
+    declared = case["expect"]["entries"][0]["last_update_seconds_2009_utc"]
+    moved = EPOCH_2009_UTC + timedelta(days=365)
+    monkeypatch.setattr(tables, "forecast_time", lambda raw, *, base=None: moved)
+
+    (record,), diagnostics = decode_weather_records(body)
+
+    assert diagnostics == []
+    assert record.last_update == loxone_time_from_2009_epoch(declared)
+    assert record.last_update == EPOCH_2009_UTC + timedelta(seconds=declared)
+    assert weather_entry_time(record.forecasts[0].timestamp_raw) == moved
+
+
+@given(last_update=st.integers(min_value=0, max_value=2**32 - 1))
+def test_every_last_update_reading_uses_the_2009_helper(last_update: int) -> None:
+    """§5.4/§5.5 as a property: any ``uint32`` reading becomes base + seconds, and never an error."""
+    body = bytes.fromhex("00" * 16) + last_update.to_bytes(4, "little") + bytes(4)
+    (record,), diagnostics = decode_weather_records(body)
+    assert diagnostics == []
+    assert record.last_update == loxone_time_from_2009_epoch(last_update)
+
+
+def _daytimer_record(uuid_hex: str, default: float, timers: bytes, *, declared: int | None = None) -> bytes:
+    """One §5.3 record: ``uuid + float64 defaultValue + int32 count``, then the timer bytes."""
+    count = len(timers) // _TIMER.size if declared is None else declared
+    assert len(uuid_hex) == 32, f"a wire UUID is 16 bytes: {uuid_hex}"
+    return bytes.fromhex(uuid_hex) + _DOUBLE.pack(default) + count.to_bytes(4, "little") + timers
+
+
+def _distinct_timers(count: int) -> bytes:
+    """``count`` timer entries that all differ, so a shared or reordered entry shows up."""
+    return b"".join(
+        _pack_timer(mode=mode, started=10 * mode, ended=10 * mode + 5, need_activate=mode % 2, value=mode / 2)
+        for mode in range(1, count + 1)
+    )
+
+
+#: Two control ids, so a record can be told from the one beside it.
+_DAYTIMER_A = "443322116655887799aabbccddee0011"
+_DAYTIMER_B = "5544332277669988aabbccddee001122"
+
+
+def test_each_daytimer_record_carries_its_own_timers_in_wire_order() -> None:
+    """§5.3: a record's timers are its own bytes in order, and the cursor lands on the next record."""
+    body = _daytimer_record(_DAYTIMER_A, 0.5, _distinct_timers(3)) + _daytimer_record(
+        _DAYTIMER_B, 1.5, _distinct_timers(2)
+    )
+
+    records, diagnostics = decode_daytimer_records(body)
+
+    assert diagnostics == []
+    assert [(r.uuid, r.default_value, len(r.timers)) for r in records] == [
+        (uuid_from_bytes_le(bytes.fromhex(_DAYTIMER_A)), 0.5, 3),
+        (uuid_from_bytes_le(bytes.fromhex(_DAYTIMER_B)), 1.5, 2),
+    ]
+    assert [(t.mode, t.from_minutes, t.to_minutes, t.need_activate, t.value) for t in records[0].timers] == [
+        (1, 10, 15, 1, 0.5),
+        (2, 20, 25, 0, 1.0),
+        (3, 30, 35, 1, 1.5),
+    ]
+    assert [t.mode for t in records[1].timers] == [1, 2]
+
+
+def test_a_daytimer_record_cut_short_inside_its_timers_keeps_the_ones_before_it() -> None:
+    """§5.6 on the daytimer cursor: the break is in the third record, so the two before it stay."""
+    head = 28  # uuid(16) + float64 defaultValue + int32 count (§5.3)
+    body = (
+        _daytimer_record(_DAYTIMER_A, 0.5, _distinct_timers(3))
+        + _daytimer_record(_DAYTIMER_B, 1.5, _distinct_timers(2))
+        + _daytimer_record(_DAYTIMER_A, 2.5, _distinct_timers(1), declared=2)
+    )
+
+    records, diagnostics = decode_daytimer_records(body)
+
+    assert [len(record.timers) for record in records] == [3, 2]
+    assert [d.reason for d in diagnostics] == ["truncated-table:daytimer"]
+    assert diagnostics[0].detail == {
+        "declared_bytes": head + 2 * DAYTIMER_ENTRY_SIZE,
+        "available_bytes": head + DAYTIMER_ENTRY_SIZE,
+    }
 
 
 def _diagnostic_of(result: Any) -> dict[str, Any]:

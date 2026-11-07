@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 from aioloxone.contract import DaytimerEntry, WeatherEntry
 from aioloxone.errors import LoxoneProtocolError
 from aioloxone.protocol.const import ProtocolDiagnostic
-from aioloxone.protocol.timebase import EPOCH_2009_UTC
+from aioloxone.protocol.timebase import EPOCH_2009_UTC, loxone_time_from_2009_epoch
 from aioloxone.protocol.timebase import weather_entry_time as forecast_time
 
 __all__ = [
@@ -106,8 +106,11 @@ class WeatherTableEntry:
     forecasts: tuple[WeatherEntry, ...]
 
 
-#: A wire UUID is 16 raw bytes (§4.1).
-_UUID_BYTES: Final[int] = 16
+#: A wire UUID is 16 raw bytes (§4.1). Public, and imported as such by the
+#: layers that read UUIDs out of other binary payloads; deliberately absent from
+#: ``__all__``, which is exactly how the shipped interface carries it, so naming
+#: it here changes no exported entry (WP-R.3 round 2, item 3).
+UUID_BYTES: Final[int] = 16
 
 
 def uuid_from_bytes_le(raw: bytes) -> str:
@@ -126,11 +129,14 @@ def uuid_from_bytes_le(raw: bytes) -> str:
     UUIDs through it, so no table restates the order.
 
     Raises:
-        LoxoneProtocolError: ``raw`` is not 16 bytes (reason ``uuid-length``;
-            §10.2 allows no other error type on the wire path).
+        LoxoneProtocolError: ``raw`` is not 16 bytes. §10.2 allows no other error
+            type on the wire path; the reason **word** ``uuid-length`` is this
+            lane's own coinage — §10.6's canonical list names no reason for a
+            UUID of the wrong length — so it is declared invented in the WP-R.3
+            protocol report (round 2, item 9), not presented as spec vocabulary.
     """
-    if len(raw) != _UUID_BYTES:
-        message = f"a wire UUID is {_UUID_BYTES} bytes, got {len(raw)}"
+    if len(raw) != UUID_BYTES:
+        message = f"a wire UUID is {UUID_BYTES} bytes, got {len(raw)}"
         raise LoxoneProtocolError(message, reason="uuid-length")
     canonical = str(UUID(bytes_le=bytes(raw)))
     return f"{canonical[:23]}{canonical[24:]}"
@@ -187,9 +193,10 @@ def decode_text_records(body: bytes) -> tuple[list[TextEntry], list[ProtocolDiag
       ``truncated-table:text`` (§5.2's contrast with §5.6).
 
     Raises:
-        LoxoneProtocolError: the text bytes are present but not UTF-8 (reason
-            ``text-not-utf8``) — see the module docstring of
-            :func:`decode_text_table` and the WP-R.3 report, BLOCKED-utf8-1.
+        LoxoneProtocolError: the text bytes are present but not UTF-8. §5.2
+            refuses such a record but names no reason word for it, so
+            ``text-not-utf8`` is a second lane coinage, declared as invented in
+            the WP-R.3 protocol report beside ``uuid-length`` (round 2, item 9).
     """
     view = memoryview(body)
     records: list[TextEntry] = []
@@ -259,24 +266,34 @@ def decode_daytimer_records(body: bytes) -> tuple[list[DaytimerTableEntry], list
         needed = _DAYTIMER_HEAD.size + DAYTIMER_ENTRY_SIZE * count
         if remaining < needed:
             return records, _truncated("daytimer", needed, remaining)
-        timers = tuple(
-            DaytimerEntry(
-                mode=mode,
-                from_minutes=minutes_from,
-                to_minutes=minutes_to,
-                need_activate=need_activate,
-                value=value,
-            )
-            for mode, minutes_from, minutes_to, need_activate, value in (
-                _DAYTIMER_ENTRY.unpack_from(view, offset + _DAYTIMER_HEAD.size + index * DAYTIMER_ENTRY_SIZE)
-                for index in range(count)
-            )
-        )
+        timers: list[DaytimerEntry] = []
+        cursor = offset + _DAYTIMER_HEAD.size
+        for _ in range(count):
+            timers.append(_daytimer_entry(_DAYTIMER_ENTRY.unpack_from(view, cursor)))
+            cursor += DAYTIMER_ENTRY_SIZE
         records.append(
-            DaytimerTableEntry(uuid=uuid_from_bytes_le(raw_uuid), default_value=default_value, timers=timers)
+            DaytimerTableEntry(uuid=uuid_from_bytes_le(raw_uuid), default_value=default_value, timers=tuple(timers))
         )
         offset += needed
     return records, []
+
+
+def _daytimer_entry(fields: tuple[int, int, int, int, float]) -> DaytimerEntry:
+    """Build one :class:`aioloxone.contract.DaytimerEntry` from a 24-byte unpack.
+
+    One named place where §5.3's field order is read once, so the order of the
+    ``Struct`` and the order of the contract dataclass meet exactly here and the
+    record loop below stays about the cursor. ``from``/``to`` stay raw minutes
+    since local midnight; §9.4's helper pair renders them.
+    """
+    mode, minutes_from, minutes_to, need_activate, value = fields
+    return DaytimerEntry(
+        mode=mode,
+        from_minutes=minutes_from,
+        to_minutes=minutes_to,
+        need_activate=need_activate,
+        value=value,
+    )
 
 
 def decode_weather_records(body: bytes) -> tuple[list[WeatherTableEntry], list[ProtocolDiagnostic]]:
@@ -285,11 +302,14 @@ def decode_weather_records(body: bytes) -> tuple[list[WeatherTableEntry], list[P
     ``uuid(16) + uint32 lastUpdate + int32 count`` then ``count`` 68-byte
     entries — five ``int32`` followed by six ``float64``, ``windSpeed`` included
     [D v16 p. 23; X, ``modules/BinaryEvent.js``]. ``lastUpdate`` is unsigned
-    seconds since 2009-01-01 00:00 UTC (§9's base table) and becomes an aware
-    UTC datetime through the single 2009 helper; the per-entry ``timestamp``
-    keeps its raw value because its epoch is unverified (**LC-A.3-3**), and
-    :func:`weather_entry_time` is the named conversion. A negative ``count`` is
-    handled exactly as in :func:`decode_daytimer_records` (§5.6).
+    seconds since 2009-01-01 00:00 UTC and is converted by the documented 2009
+    helper (§5.5, §9.2): it is a *documented* base, so it goes through
+    :func:`~aioloxone.protocol.timebase.loxone_time_from_2009_epoch` and must
+    not move when **LC-A.3-3** settles the forecast belief. The per-entry
+    ``timestamp`` is the undocumented one: it keeps its raw value
+    (``timestamp_raw``) and :func:`weather_entry_time` is the single named
+    conversion for it. A negative ``count`` is handled exactly as in
+    :func:`decode_daytimer_records` (§5.6).
     """
     view = memoryview(body)
     records: list[WeatherTableEntry] = []
@@ -311,7 +331,7 @@ def decode_weather_records(body: bytes) -> tuple[list[WeatherTableEntry], list[P
         records.append(
             WeatherTableEntry(
                 uuid=uuid_from_bytes_le(raw_uuid),
-                last_update=forecast_time(int(last_update)),
+                last_update=loxone_time_from_2009_epoch(last_update),
                 forecasts=forecasts,
             )
         )
