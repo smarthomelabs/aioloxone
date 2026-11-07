@@ -281,7 +281,8 @@ Lane-tree conditions the orchestrator should know before gating:
 - The repository has no `.gitignore`, so `git add <dir>` picks up `__pycache__`
   and `.coverage`. The tests commit (`1cadea9`) carried nine `.pyc` blobs this
   way; the lane has not rewritten any commit, so how to drop them (amend, a
-  follow-up untracking commit, or a filter at import) is the owner's call.
+  follow-up untracking commit, or a filter at import) is the owner's call — the
+  three options are laid out in §11.
 - The full suite cannot run in this tree at all: `tests/r3/**`, `tests/meta/**`,
   `tests/test_package.py`, `tests/test_schema.py` and `tests/corpus/**` fail at
   collection because they load `scripts/**`, `tests/provenance/**` or schemas that
@@ -301,7 +302,7 @@ identities.
 
 For the orchestrator: import the 17 lane-owned paths onto `r3/integration` (and
 drop the nine accidental `__pycache__/*.pyc` paths that commit `1cadea9` carried
-— see §9 for why they are there and what the options are), then run in the
+— see §11 for why they are there and what the options are), then run in the
 shared tree — `scripts/lanes/lane_gate.sh` (including
 `scripts/provenance/interface_check.py`, which this lane could only approximate),
 `scripts/provenance/run_gate.sh`, `uv run prek run --all-files`, `uv run pytest`,
@@ -311,3 +312,19 @@ shared tree — `scripts/lanes/lane_gate.sh` (including
 `CHANGELOG.md` entry for the firmware floor. The six surviving mutants of §6 come
 with their arguments, so a mutmut run's survivor list can be compared against
 them rather than re-argued.
+
+## 11. One open item for the owner
+
+Nine `__pycache__/*.pyc` files are tracked in commit `1cadea9`: the lane
+repository has no `.gitignore`, so `git add tests/structure` picked the caches
+up alongside the nine test modules. All 17 lane-owned files are correct and
+complete; the blobs are pure noise. Three ways to drop them, in the order I would
+advise, and the lane has applied none of them because each rewrites a commit or
+adds one that the task did not ask for:
+
+1. amend `1cadea9` so it carries only the nine `tests/structure/*.py` files
+   (`git rm -r --cached tests/structure/__pycache__`, then rebase the two commits
+   on top); the branch history is local and unpushed;
+2. a follow-up commit that untracks them — append-only, but the blobs stay in
+   `1cadea9`;
+3. filter them at import, which costs the orchestrator one pathspec.
