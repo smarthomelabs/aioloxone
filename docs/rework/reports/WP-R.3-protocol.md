@@ -687,11 +687,11 @@ read as a source of behaviour at any point.
 
 ## 18. Round 3 — answers to the orchestrator's re-review (CHANGES)
 
-Two code commits and this report: `c31bc01` (item 1), `f9d6754` (item 2), and a `docs:` commit carrying this
-section. The lane base is unchanged — `.r3-removal` holds `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca` — and
-the branch holds exactly that one commit plus this lane's own work (nine commits in `git log` at the time of
-writing: the base, four from round 1, one from round 2's review plus its report, and round 3's two code
-commits plus this report).
+Two code commits and this report: `c31bc01` (item 1), `f9d6754` (item 2), and the `docs:` commits carrying this
+section. The lane base is unchanged — `.r3-removal` holds `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, and
+`git rev-parse a503b5c^` fails: it is the repository's root commit. Every commit above it is this lane's own
+work, so the branch holds exactly the lane base plus this work, and no derived body ever preceded it
+(WP-H.2); `git log --oneline` lists them in full.
 
 ### Item 1 (HIGH, C1) — `expected_events` renders the corpus line again, the vector view lives in the tests
 
