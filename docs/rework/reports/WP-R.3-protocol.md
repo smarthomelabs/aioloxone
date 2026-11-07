@@ -846,7 +846,8 @@ and nothing there was written; the orchestrator runs the block after `scripts/r3
 
 ### Reads the reviewer should know about (round 3)
 
-Nothing `.r3-forbidden` lists was opened this round — not that file's `meta.json`, not a reference, not
+Nothing `.r3-forbidden` lists was opened this round — not
+`tests/corpus/tables-text-alignment/meta.json` (the one entry this round wanted), not a reference, not
 `legacy/`, not another checkout's `src/` or `tests/`. What round 3 did read, all of it permitted:
 `docs/corpus.md` (§"expected.jsonl", the specification item 1 restores), `schema/contract-v1.json` and
 `schema/corpus-v1.json` (tags and field shapes), `docs/spec/protocol.md` §3.6,
