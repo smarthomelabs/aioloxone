@@ -1,137 +1,517 @@
-# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The
-# implementation is absent by design: this repository never held a derived
-# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot
-# bytes; module-level constants bind a placeholder sentinel of their type
-# (values the snapshot carries are kept verbatim) so package imports
-# resolve; every function body raises so a stale cross-lane import fails
-# loudly instead of answering None. Imports the snapshot needs only for
-# annotations may sit under TYPE_CHECKING to keep the stub import graph
-# acyclic (round 2: the snapshot import set is a superset of what the
-# real modules execute at runtime, and that superset cycles). ruff: noqa
+"""The aioloxone session contract: every shape a consumer sees (contract v1).
+
+Source of truth: `docs/contract.md` (contract v1, ruled unreleased on
+2026-11-04) and `schema/contract-v1.json`, the language-neutral mirror of the
+same shapes. `aioloxone.contract.CONTRACT_VERSION == 1` mirrors that file, and
+a document from a newer contract is rejected rather than guessed at.
+
+The contract is three operations and one ordered event stream
+(`docs/contract.md` §The three operations): :meth:`MiniserverSession.snapshot`,
+the per-uuid ``StateValue`` deliveries plus :class:`SessionEvent` objects, and
+:meth:`MiniserverSession.command` / :meth:`MiniserverSession.secured_command`.
+The behaviour of those calls — the two-phase bootstrap, the ordering
+guarantees, the auth-reason mapping, the close-code policy — belongs to the
+transport layer; this module holds the shapes, their guards and the one
+serialiser, and nothing else: it imports no ``asyncio``, no ``aiohttp``, no
+socket, no clock and no logger, and it never logs (rule 4's discipline,
+enforced for this file by ``tests/test_contract.py``).
+
+Every object that leaves the library through a callback is a frozen dataclass
+with slots, so a consumer cannot mutate what a later callback would read, and
+every one of them is hashable and shareable between threads.
+"""
 
 from __future__ import annotations
 
-SessionEvent: object = None  # stub placeholder: snapshot references it but binds nothing (WP-H.2)
-iter_expected_types: object = None  # stub placeholder: snapshot references it but binds nothing (WP-H.2)
-
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from datetime import datetime
+import re
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from dataclasses import dataclass, fields, is_dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Protocol
+from typing import Any, ClassVar, Final, Protocol, cast, runtime_checkable
 
-__all__ = ['CONTRACT_VERSION', 'Unsubscribe', 'ConnectionState', 'StateValue', 'Structure', 'Snapshot', 'VerifySpec', 'Command', 'CommandResult', 'TokenData', 'StructureStore', 'ConnectionChanged', 'StructureChanged', 'AuthRequired', 'TokenChanged', 'TextStateEvent', 'DaytimerEntry', 'DaytimerEvent', 'WeatherEntry', 'WeatherEvent', 'SlotsExhausted', 'OutOfService', 'SessionEvent', 'SessionStats', 'Target', 'MiniserverSession', 'to_jsonable']
+from aioloxone import redaction
 
-CONTRACT_VERSION: int = 0
+__all__ = [
+    "CONTRACT_VERSION",
+    "AuthRequired",
+    "Command",
+    "CommandResult",
+    "ConnectionChanged",
+    "ConnectionState",
+    "DaytimerEntry",
+    "DaytimerEvent",
+    "MiniserverSession",
+    "OutOfService",
+    "SessionEvent",
+    "SessionStats",
+    "SlotsExhausted",
+    "Snapshot",
+    "StateValue",
+    "Structure",
+    "StructureChanged",
+    "StructureStore",
+    "Target",
+    "TextStateEvent",
+    "TokenChanged",
+    "TokenData",
+    "Unsubscribe",
+    "VerifySpec",
+    "WeatherEntry",
+    "WeatherEvent",
+    "to_jsonable",
+]
+
+#: The contract this build speaks, mirroring `schema/contract-v1.json`.
+CONTRACT_VERSION: Final = 1
+
+#: An unsubscribe handle: a plain callable, safe to call twice (the second
+#: call does nothing) — `docs/contract.md` §The three operations.
 Unsubscribe = Callable[[], None]
 
+#: A callback that may be sync or async. CG-1, accepted 2026-11-01: the
+#: transport awaits what returns an awaitable and never awaits a plain
+#: function (`docs/contract.md` §Callback rule); invoking that check is the
+#: transport's job, this is the type a consumer may satisfy.
+_Callback = Callable[[Any], Any]
+
+#: The serialisation guard for the ``'OP LITERAL'`` mini-language of
+#: `docs/contract.md` §State is unknown until confirmed: one operator, one
+#: space, one literal (a signed number or a double-quoted string). A predicate
+#: outside it cannot be expressed in `schema/contract-v1.json`, so it cannot
+#: be expressed here either.
+_PREDICATE_RE: Final = re.compile(r"^(==|!=|<=|>=|<|>) (-?\d+(?:\.\d+)?|\"[^\"]*\")$")
+
+#: Fields whose ``None`` means "absent" rather than "null", so a payload keeps
+#: the shape it had before the field existed (CG-G10-9, CG-G10-10: a store or
+#: a consumer written before them is unchanged).
+_ABSENT_IS_HOLES: Final[Mapping[str, frozenset[str]]] = {
+    "TokenData": frozenset({"client_uuid", "token_rights"}),
+}
+
+
 class ConnectionState(StrEnum):
-    CONNECTING = 'connecting'
-    CONNECTED = 'connected'
-    RECONNECTING = 'reconnecting'
-    AUTH_REQUIRED = 'auth_required'
-    CLOSED = 'closed'
+    """The only availability vocabulary a consumer sees (`docs/contract.md` §Lifecycle).
+
+    Members and values match the schema enum exactly: ``CLOSED`` is reached
+    from ``connect()`` never and from ``close()`` always, and
+    ``AUTH_REQUIRED`` means a reauthentication flow, not a retry.
+    """
+
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    RECONNECTING = "reconnecting"
+    AUTH_REQUIRED = "auth_required"
+    CLOSED = "closed"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StateValue:
+    """One state value as received on the event stream.
+
+    Args:
+        value: The reading — a number, or the text of a text state [D].
+        ts: Reception time, an aware ``datetime``; naive times would let a
+            local-clock bug into a shared payload, so they are refused.
+        confirmed: True only after the Miniserver reported this value on the
+            event stream [O R4 §2.8] — never set from a command reply.
+    """
+
     value: float | str
     ts: datetime
-    confirmed: bool = ...
-    def __post_init__(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    confirmed: bool = False
 
+    def __post_init__(self) -> None:
+        """Refuse a non-reading value and a naive timestamp (`schema/contract-v1.json` date-time)."""
+        if not isinstance(self.value, (str, int, float)) or isinstance(self.value, bool):
+            msg = f"StateValue.value must be a float or a str, not {type(self.value).__name__}"
+            raise TypeError(msg)
+        if not isinstance(self.ts, datetime) or self.ts.tzinfo is None or self.ts.tzinfo.utcoffset(self.ts) is None:
+            msg = "StateValue.ts must be an aware UTC datetime, not a naive one"
+            raise ValueError(msg)
+
+
+@runtime_checkable
 class Structure(Protocol):
+    """The applied structure file, as the contract needs to see it.
+
+    The typed model arrives with the structure layer (`docs/structure.md`);
+    the contract only ever asks for the reload marker and the controls, and
+    serialises the object through its own ``to_jsonable()`` lean view
+    (`structure.md` SR-1.8), which excludes the raw document.
+    """
+
     @property
-    def last_modified(self) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def last_modified(self) -> str:
+        """Return the reload marker of the applied document [D v17 p. 9].
+
+        Returns:
+            The ``lastModified`` marker as the device sent it, ``""` when the
+            document carried none.
+        """
+        ...
+
     @property
-    def controls(self) -> Mapping[str, object]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def controls(self) -> Mapping[str, object]:
+        """Return the controls of the applied document, keyed by file-key uuid.
+
+        Returns:
+            A mapping of uuid to the typed control object; the contract never
+            reads past the uuid.
+        """
+        ...
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Snapshot:
+    """Everything needed to rebuild a consumer's view after a restart.
+
+    Args:
+        structure: The structure the session has applied.
+        states: ``{state_uuid: StateValue}``, each carrying its own
+            ``confirmed`` flag and reception ``ts``; ``snapshot()`` never goes
+            backwards, so these are the last known values
+            (`docs/contract.md` §Ordering guarantees 4).
+    """
+
     structure: Structure
     states: Mapping[str, StateValue]
 
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class VerifySpec:
+    """A declarative read-back for a write (`docs/contract.md` §State is unknown until confirmed).
+
+    Args:
+        state_uuid: The state to read back.
+        predicate: The restricted ``'OP LITERAL'`` mini-language — ``==``,
+            ``!=``, ``<``, ``>``, ``<=``, ``>=`` then one space then a signed
+            number or a double-quoted string. Nothing else is expressible in
+            `schema/contract-v1.json`, so a non-Python implementation verifies
+            the same way.
+        timeout: Seconds to wait for the predicate; must be positive.
+    """
+
     state_uuid: str
     predicate: str
-    timeout: float = ...
-    def __post_init__(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    timeout: float = 10.0
+
+    def __post_init__(self) -> None:
+        """Refuse an empty identity, a predicate outside the mini-language, or a zero timeout."""
+        if not self.state_uuid:
+            msg = "VerifySpec.state_uuid must not be empty"
+            raise ValueError(msg)
+        if not self.predicate or not _PREDICATE_RE.fullmatch(self.predicate):
+            msg = f"VerifySpec.predicate must be 'OP LITERAL', for example '== 1', got {self.predicate!r}"
+            raise ValueError(msg)
+        if self.timeout <= 0:
+            msg = f"VerifySpec.timeout must be greater than zero, got {self.timeout}"
+            raise ValueError(msg)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Command:
+    """One write to one control (`docs/contract.md` decision 3: the only write path).
+
+    Args:
+        uuid: The control's command uuid.
+        action: The action word, built by the typed command builders.
+        verify: The read-back to perform, or ``None`` for a write whose result
+            is honestly ``verified=None``.
+    """
+
     uuid: str
     action: str
-    verify: VerifySpec | None = ...
-    def __post_init__(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    verify: VerifySpec | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse an empty uuid or an empty action word."""
+        if not self.uuid:
+            msg = "Command.uuid must not be empty"
+            raise ValueError(msg)
+        if not self.action:
+            msg = "Command.action must not be empty"
+            raise ValueError(msg)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CommandResult:
+    """The reply to one command.
+
+    Args:
+        code: The LL ``Code`` of the reply [D].
+        value: The reply value, when the reply carried one.
+        verified: ``None`` when no read-back was requested or the control has
+            no state to read back; otherwise whether the read-back satisfied
+            :attr:`VerifySpec.predicate`. A ``Code 200`` reply never proves the
+            write worked [O R4 §2.8] — this field is the honest answer.
+    """
+
     code: int
     value: str | None
-    verified: bool | None = ...
+    verified: bool | None = None
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TokenData:
+    """The persistable token — with no password field, deliberately.
+
+    Args:
+        token: The token value. It is a secret: :meth:`__repr__` shows ``***``
+            and it never enters a log line.
+        valid_until: Loxone seconds since 2009-01-01 UTC [D].
+        hash_alg: The hash algorithm the token was issued for.
+        unsecure_password: The ``unsecurePass`` **flag** from ``getjwt`` [D],
+            not a credential.
+        token_rights: The raw ``tokenRights`` bitmap of the ``getjwt`` reply
+            [D v16 p. 16-17, p. 30], kept **undecoded**: the document names
+            the bits that gate access, and no rule in the library needs one,
+            so none is invented and none is interpreted (CG-G10-9).
+        client_uuid: The client identity the token was issued for, the 16-byte
+            id in Loxone's 8-4-4-16 printed form (`auth.md` §4.1). It is a
+            per-session value, persisted with the token (CG-G10-10).
+    """
+
     token: str
     valid_until: int
     hash_alg: str
-    unsecure_password: bool = ...
-    token_rights: int | None = ...
-    client_uuid: str | None = ...
-    def to_mapping(self) -> dict[str, object]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @classmethod
-    def from_mapping(cls, data: Mapping[str, Any]) -> TokenData: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    unsecure_password: bool = False
+    token_rights: int | None = None
+    client_uuid: str | None = None
 
+    def __repr__(self) -> str:
+        """Render the token as ``'***'``: the value stays in the data, never in text."""
+        return (
+            f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
+            f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
+            f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
+        )
+
+    def to_mapping(self) -> dict[str, object]:
+        """Return the token-store form: the four shipped keys, plus what is present.
+
+        Returns:
+            A plain dict. ``token_rights`` and ``client_uuid`` are omitted when
+            absent, so a store written before CG-G10-9/10 exists is unchanged
+            and never gains a guessed value.
+        """
+        out: dict[str, object] = {
+            "token": self.token,
+            "valid_until": self.valid_until,
+            "hash_alg": self.hash_alg,
+            "unsecure_password": self.unsecure_password,
+        }
+        if self.token_rights is not None:
+            out["token_rights"] = self.token_rights
+        if self.client_uuid is not None:
+            out["client_uuid"] = self.client_uuid
+        return out
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> TokenData:
+        """Rebuild a token from its token-store form.
+
+        Args:
+            data: The dict a token store persisted.
+
+        Returns:
+            The token; absent optional fields come back as ``None``, never as
+            an invented value.
+
+        Raises:
+            ValueError: If a required key is missing — a store is never
+                guessed at.
+            TypeError: If any key carries a type the contract does not carry.
+        """
+        token = _required(data, "token", str)
+        valid_until = _required(data, "valid_until", int)
+        hash_alg = _required(data, "hash_alg", str)
+        unsecure = data.get("unsecure_password", False)
+        if not isinstance(unsecure, bool):
+            msg = f"TokenData.unsecure_password must be a bool, got {type(unsecure).__name__}"
+            raise TypeError(msg)
+        rights = data.get("token_rights")
+        if rights is not None and (not isinstance(rights, int) or isinstance(rights, bool)):
+            msg = f"TokenData.token_rights must be an int or absent, got {type(rights).__name__}"
+            raise TypeError(msg)
+        client = data.get("client_uuid")
+        if client is not None and not isinstance(client, str):
+            msg = f"TokenData.client_uuid must be a str or absent, got {type(client).__name__}"
+            raise TypeError(msg)
+        return cls(
+            token=token,
+            valid_until=valid_until,
+            hash_alg=hash_alg,
+            unsecure_password=unsecure,
+            token_rights=rights,
+            client_uuid=client,
+        )
+
+
+@runtime_checkable
 class StructureStore(Protocol):
-    async def load(self) -> tuple[bytes, str] | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def save(self, body: bytes, last_modified: str) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    """The persistent structure cache — one seam, like ``token_store``.
+
+    A stored document is project data: never logged, never handed to a
+    shareable payload except through the redaction hook
+    (`docs/contract.md` §Lifecycle).
+    """
+
+    async def load(self) -> tuple[bytes, str] | None:
+        """Return ``(body, last_modified marker)``, or ``None`` when nothing is stored.
+
+        Returns:
+            The cached document and its marker, or ``None``.
+        """
+        ...
+
+    async def save(self, body: bytes, last_modified: str) -> None:
+        """Store the document and the marker it was fetched with.
+
+        Args:
+            body: The structure file bytes.
+            last_modified: The marker to compare before re-downloading [D].
+        """
+        ...
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConnectionChanged:
+    """A lifecycle transition (`docs/contract.md` §Events).
+
+    Args:
+        state: The state the session moved to.
+        reason: Machine-readable cause, when one is known.
+        close_code: The websocket close code that caused it, when a close did
+            [D, the 4003-4008 table].
+    """
+
     state: ConnectionState
-    reason: str | None = ...
-    close_code: int | None = ...
-    event_type: ClassVar[str] = ...
+    reason: str | None = None
+    close_code: int | None = None
+
+    event_type: ClassVar[str] = "connection"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StructureChanged:
+    """The structure file changed on the Miniserver [D].
+
+    Args:
+        last_modified: The new reload marker; the event precedes any state of
+            a newly-appearing control (`docs/contract.md` §Ordering
+            guarantees 3).
+    """
+
     last_modified: str
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "structure_changed"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AuthRequired:
+    """Stored credentials or the token can no longer work.
+
+    Args:
+        reason: One of the contract's four — ``invalid-credentials``,
+            ``token-invalid``, ``user-blocked``, ``user-disabled`` — reached
+            only from the mapping of `auth.md` §8.4. Every other auth failure
+            is a connection-class failure, never a reauthentication request.
+    """
+
     reason: str
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "auth_required"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TokenChanged:
+    """A token was issued or refreshed: persist it now.
+
+    Args:
+        token: The new token. Never emitted on close, never carries a password.
+    """
+
     token: TokenData
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "token_changed"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextStateEvent:
+    """A text-state table entry, binary identifier 3 [D].
+
+    Args:
+        uuid: The control the text belongs to.
+        icon_uuid: The icon state's uuid.
+        text: The text — a credential-bearing text state arrives already
+            redacted with ``[redacted]``, never raw (`docs/contract.md`
+            §Ordering guarantees 5).
+    """
+
     uuid: str
     icon_uuid: str
     text: str
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "text_state"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DaytimerEntry:
+    """One daytimer timer, identifier 4 [D, v16 p. 22].
+
+    Args:
+        mode: The mode the entry applies to.
+        from_minutes: Start, minutes since local midnight.
+        to_minutes: End, minutes since local midnight.
+        need_activate: The documented activation flag, kept raw.
+        value: The value the timer drives.
+    """
+
     mode: int
     from_minutes: int
     to_minutes: int
     need_activate: int
     value: float
 
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DaytimerEvent:
+    """A daytimer table entry, identifier 4 [D].
+
+    Args:
+        uuid: The control the table belongs to.
+        default_value: The value outside every timer.
+        entries: The timers, in the order the table carried them.
+    """
+
     uuid: str
     default_value: float
     entries: tuple[DaytimerEntry, ...]
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "daytimer"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherEntry:
+    """One weather forecast entry [D v16 p. 22-23].
+
+    Args:
+        timestamp_raw: The raw int32 as it arrived. Its epoch is unverified —
+            verification debt 4, ``LC-A.3-3`` — so no conversion is guessed
+            here and none is asserted by the tests.
+        weather_type: Loxone weather type code.
+        wind_direction: Degrees.
+        solar_radiation: Raw radiation reading.
+        relative_humidity: Percent.
+        temperature: Degrees as the device unit says.
+        perceived_temperature: Degrees.
+        dew_point: Degrees.
+        precipitation: Millimetres.
+        wind_speed: Metres per second.
+        barometric_pressure: Hectopascals.
+    """
+
     timestamp_raw: int
     weather_type: int
     wind_direction: int
@@ -144,63 +524,649 @@ class WeatherEntry:
     wind_speed: float
     barometric_pressure: float
 
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherEvent:
+    """A weather table entry, identifier 7 [D].
+
+    Weather exists only with an active weather subscription [D], so the
+    bootstrap never waits for this event.
+
+    Args:
+        uuid: The weather server's uuid.
+        last_update: When the device last updated the table.
+        entries: The forecast entries, oldest first.
+    """
+
     uuid: str
     last_update: datetime
     entries: tuple[WeatherEntry, ...]
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "weather"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SlotsExhausted:
+    """No event slot, or the connection limit is reached [D].
+
+    Args:
+        code: Close 4008 (no event slot free) or HTTP/LL 901 (maximum
+            concurrent connections). Informational: the supervisor keeps
+            trying, and a repair hint for the consumer.
+    """
+
     code: int
-    event_type: ClassVar[str] = ...
+
+    event_type: ClassVar[str] = "slots_exhausted"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OutOfService:
-    event_type: ClassVar[str] = ...
-type SessionEvent = ConnectionChanged | StructureChanged | AuthRequired | TokenChanged | TextStateEvent | DaytimerEvent | WeatherEvent | SlotsExhausted | OutOfService
+    """The Miniserver announced a restart, identifier 5 [D].
+
+    Reconnect with backoff; do not reauthenticate.
+    """
+
+    event_type: ClassVar[str] = "out_of_service"
+
+
+#: Everything ``subscribe_events`` delivers: the nine tags of
+#: `schema/contract-v1.json` `$defs/Events`, in that order.
+type SessionEvent = (
+    ConnectionChanged
+    | StructureChanged
+    | AuthRequired
+    | TokenChanged
+    | TextStateEvent
+    | DaytimerEvent
+    | WeatherEvent
+    | SlotsExhausted
+    | OutOfService
+)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Target:
+    """The resolved target the session dialled (`docs/contract.md` §Target).
+
+    A consumer that must build a URL to the same device — an intercom stream,
+    a still image — builds it from this record and from nothing else, so a
+    hard-coded domain, the constructor's host string or a journalled address
+    cannot become the answer. Refreshed every pass.
+
+    Every member is project or personal data (`structure.md` SR-7.5: the
+    addresses and the serial): the record is safe to hold and to hand to a
+    hostname builder, and :func:`to_jsonable` refuses it unredacted — only
+    ``redact=True`` (or :func:`aioloxone.redaction.redacted_payload`) produces
+    a payload of it.
+
+    Args:
+        host: The adopted host, in the form the session dials.
+        port: The adopted port.
+        serial: The device serial, when the pass resolved one.
+        cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
+    """
+
     host: str
     port: int
-    serial: int | None = ...
-    cloud_domain: str | None = ...
+    serial: int | None = None
+    cloud_domain: str | None = None
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SessionStats:
-    messages_in: int = ...
-    messages_out: int = ...
-    bytes_in: int = ...
-    bytes_out: int = ...
-    reconnects: int = ...
-    refresh_failures: int = ...
-    seconds_since_keepalive: float | None = ...
+    """The session counters a consumer may show, all zeroed at rest.
 
+    Args:
+        messages_in: Frames received.
+        messages_out: Frames sent.
+        bytes_in: Payload bytes received.
+        bytes_out: Payload bytes sent.
+        reconnects: Reconnect passes taken.
+        refresh_failures: Token refreshes that failed.
+        seconds_since_keepalive: ``None`` when no keepalive has been seen.
+    """
+
+    messages_in: int = 0
+    messages_out: int = 0
+    bytes_in: int = 0
+    bytes_out: int = 0
+    reconnects: int = 0
+    refresh_failures: int = 0
+    seconds_since_keepalive: float | None = None
+
+
+@runtime_checkable
 class MiniserverSession(Protocol):
-    @property
-    def state(self) -> ConnectionState: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def structure(self) -> Structure: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def stats(self) -> SessionStats: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def token_rights(self) -> int | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def https_status(self) -> int | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def target(self) -> Target: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def connect(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def start_updates(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def close(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def snapshot(self) -> Snapshot | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def subscribe(self, uuid: str, cb: Callable[[StateValue], None]) -> Unsubscribe: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def subscribe_events(self, cb: Callable[[SessionEvent], None]) -> Unsubscribe: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def subscribe_connection(self, cb: Callable[[ConnectionChanged], None]) -> Unsubscribe: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def subscribe_structure_changed(self, cb: Callable[[StructureChanged], None]) -> Unsubscribe: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def command(self, cmd: Command) -> CommandResult: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def secured_command(self, cmd: Command, code: str) -> CommandResult: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def secured_details(self, uuid: str) -> Mapping[str, Any]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    """What a session does, not how you build one (`docs/contract.md`).
 
-def to_jsonable(obj: object) -> Any: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    Construction — the injected ``aiohttp.ClientSession``, host, credentials,
+    ``ssl``, ``token_store``, ``structure_store`` — is the transport layer's
+    signature; this protocol is what a consumer may rely on at runtime. A
+    session is built once per device and never re-opened by hand: the
+    supervisor owns reconnection, token refresh, the keepalive watchdog and
+    state re-sync, and a consumer never sees a raw socket error.
+    """
+
+    @property
+    def state(self) -> ConnectionState:
+        """Return the lifecycle state the consumer may show.
+
+        Returns:
+            The current :class:`ConnectionState`.
+        """
+        ...
+
+    @property
+    def structure(self) -> Structure:
+        """Return the structure the session has applied.
+
+        Readable as soon as :meth:`connect` returns, and always the structure
+        a :class:`StructureChanged` announces (`docs/contract.md`
+        §`StructureChanged`).
+
+        Returns:
+            The applied structure.
+        """
+        ...
+
+    @property
+    def stats(self) -> SessionStats:
+        """Return the session counters.
+
+        Returns:
+            The counters since the session was built.
+        """
+        ...
+
+    @property
+    def token_rights(self) -> int | None:
+        """Return the current token's raw ``tokenRights`` bitmap [D].
+
+        Returns:
+            The undecoded value, or ``None`` before the first token. No rule in
+            the library keys on its bits (CG-G10-9).
+        """
+        ...
+
+    @property
+    def https_status(self) -> int | None:
+        """Return the probe's ``httpsStatus`` readout [O R4 §2.1].
+
+        Returns:
+            ``1`` when TLS is available, ``2`` when the certificate expired,
+            ``None`` when the probe carried nothing. A readout for a repair
+            flow: the TLS decision stays the constructor's ``ssl`` choice.
+        """
+        ...
+
+    @property
+    def target(self) -> Target:
+        """Return the resolved target the session dialled.
+
+        Returns:
+            The per-pass :class:`Target`: no credential, no token, and the only
+            way a consumer learns the adopted cloud domain.
+        """
+        ...
+
+    async def connect(self) -> None:
+        """Bootstrap once: probe, key exchange, authentication, the structure.
+
+        Raises:
+            LoxoneAuthError: Credentials or the stored token were refused.
+            LoxoneConnectionError: The device is unreachable, or the
+                configuration cannot be parsed (``reason="configuration"``).
+
+        After a raise nothing keeps running. ``connect()`` sends no
+        ``enablebinstatusupdate``, delivers nothing to any subscriber and
+        emits no :class:`ConnectionChanged`.
+        """
+        ...
+
+    async def start_updates(self) -> None:
+        """Arm the push stream: ``enablebinstatusupdate``, then the first ``CONNECTED``.
+
+        Raises:
+            LoxoneConnectionError: The first pass failed after arming, which
+                ends the session as :meth:`connect` does.
+
+        Idempotent, and once called every later reconnect pass re-arms itself;
+        ``close()`` does not un-latch it and calling it on a closed session is
+        refused. A session that never got this call stays ``CONNECTING`` with
+        :meth:`snapshot` returning ``None` — the documented no-information
+        branch, not an error (CG-G10-1, CG-G10-2).
+        """
+        ...
+
+    async def close(self) -> None:
+        """Close the session: idempotent, and it latches — a closed session stays closed."""
+        ...
+
+    def snapshot(self) -> Snapshot | None:
+        """Return the current structure and states.
+
+        Returns:
+            The :class:`Snapshot`, or ``None`` before the first
+            :class:`ConnectionChanged` of the pass
+            (`docs/contract.md` §Ordering guarantees 1).
+        """
+        ...
+
+    def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive every value for one uuid, in the order the device sent them.
+
+        Args:
+            uuid: The state uuid.
+            cb: Called in the event loop; may be sync or async (CG-1), must not
+                block, and must not mutate what it receives. An exception it
+                raises is logged redacted by the transport and never ends the
+                session or stops delivery to other subscribers.
+
+        Returns:
+            An unsubscribe handle; calling it twice is allowed.
+        """
+        ...
+
+    def subscribe_events(self, cb: Callable[[SessionEvent], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive everything that is not a per-uuid state value.
+
+        Args:
+            cb: Called in the event loop with a :class:`SessionEvent`; sync or
+                async (CG-1).
+
+        Returns:
+            An unsubscribe handle.
+        """
+        ...
+
+    def subscribe_connection(self, cb: Callable[[ConnectionChanged], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive the lifecycle transitions — a filtered view of :meth:`subscribe_events`.
+
+        Args:
+            cb: Called in the event loop with a :class:`ConnectionChanged`;
+                sync or async (CG-1).
+
+        Returns:
+            An unsubscribe handle.
+        """
+        ...
+
+    def subscribe_structure_changed(self, cb: Callable[[StructureChanged], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive structure reloads — a filtered view of :meth:`subscribe_events`.
+
+        Args:
+            cb: Called in the event loop with a :class:`StructureChanged`; sync
+                or async (CG-1).
+
+        Returns:
+            An unsubscribe handle.
+        """
+        ...
+
+    async def command(self, cmd: Command) -> CommandResult:
+        """Send one command and return the reply.
+
+        Args:
+            cmd: The write, with its optional read-back.
+
+        Returns:
+            The reply; ``verified`` says what the read-back proved, and
+            ``Code 200`` alone proves nothing [O R4 §2.8].
+
+        Raises:
+            LoxoneUnsupportedError: The control is marked ``isSecured`` —
+                ``reason="secured-control"``, raised before anything is sent,
+                never downgraded (CG-G10-4).
+            LoxoneLockedError: The control is ``jLocked`` or read-only.
+            LoxoneCommandRejected: The reply carried a non-success ``Code``.
+            LoxoneTimeoutError: No reply arrived in time.
+        """
+        ...
+
+    async def secured_command(self, cmd: Command, code: str) -> CommandResult:
+        """Send one command for a control the project marked ``isSecured`` [D].
+
+        Args:
+            cmd: The write.
+            code: The visualisation password. It never enters a log line, a
+                ``repr``, a :class:`CommandResult` or a diagnostic.
+
+        Returns:
+            The reply, verified the same way :meth:`command` verifies.
+
+        Raises:
+            LoxoneSecuredCodeError: The code was wrong.
+            LoxoneCommandRejected: Another non-success ``Code``.
+            LoxoneTimeoutError: No release inside the secured-command window.
+            LoxoneLockedError: The control is locked — before anything is sent.
+            LoxoneConnectionError: No open pass.
+        """
+        ...
+
+    async def secured_details(self, uuid: str) -> Mapping[str, Any]:
+        """Read one control's ``securedDetails`` [D] (owner decision 1 of 2026-11-01).
+
+        Args:
+            uuid: The control's uuid.
+
+        Returns:
+            The details as a mapping. The result is never logged, never
+            serialised by :func:`to_jsonable`, and never cached beyond the
+            session.
+        """
+        ...
+
+
+def iter_expected_types() -> Iterator[str]:
+    """Yield the contract's event type tags, in schema order.
+
+    The corpus loader pins its expected-event vocabulary to this list so the
+    enum cannot drift from `schema/contract-v1.json` unnoticed; the pinning
+    test reads the schema file itself.
+
+    Returns:
+        An iterator over the nine ``"type"`` tags of ``$defs/Events``.
+    """
+    return iter(_EVENT_TAGS)
+
+
+_EVENT_TAGS: Final[tuple[str, ...]] = (
+    ConnectionChanged.event_type,
+    StructureChanged.event_type,
+    AuthRequired.event_type,
+    TokenChanged.event_type,
+    TextStateEvent.event_type,
+    DaytimerEvent.event_type,
+    WeatherEvent.event_type,
+    SlotsExhausted.event_type,
+    OutOfService.event_type,
+)
+
+
+def _required(data: Mapping[str, Any], name: str, kind: type) -> Any:
+    """Read one required key out of a stored mapping.
+
+    Args:
+        data: The stored mapping.
+        name: The key.
+        kind: The type it must carry.
+
+    Returns:
+        The value.
+
+    Raises:
+        ValueError: If a required key is absent — a token store is never
+            guessed at.
+        TypeError: If a required key carries another type.
+    """
+    if name not in data:
+        msg = f"TokenData.from_mapping: missing required key {name!r}"
+        raise ValueError(msg)
+    value = data[name]
+    if not isinstance(value, kind) or (isinstance(value, bool) and kind is not bool):
+        msg = f"TokenData.from_mapping: {name!r} must be a {kind.__name__}, got {type(value).__name__}"
+        raise TypeError(msg)
+    return value
+
+
+def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
+    """Convert contract objects to plain JSON data (`docs/contract.md` §Serialisation).
+
+    Dataclasses become dicts and events gain their ``"type"`` tag; aware
+    datetimes become ISO 8601 UTC strings; a structure or control contributes
+    its own lean ``to_jsonable()`` view (`structure.md` SR-1.8); anything
+    outside the contract raises :class:`TypeError` rather than serialising to
+    garbage. Every output validates against `schema/contract-v1.json`, and the
+    field names are the Python field names, snake_case.
+
+    Args:
+        obj: A contract object, an event, a snapshot, a structure, or plain
+            JSON data.
+        redact: CG-3, accepted 2026-11-01: ``None`` or ``False`` keeps today's
+            output, ``True`` replaces every personal and secret value with
+            ``[redacted]`` using the one rule set in :mod:`aioloxone.redaction`
+            and leaves the whole-document blocks out. The recorder in
+            :mod:`aioloxone.testing` and the integration's diagnostics export
+            always pass ``True`` and never reach the unredacted path.
+
+    Returns:
+        Plain JSON data: dicts, lists, strs, ints, floats, bools and ``None``.
+
+    Raises:
+        TypeError: If ``obj`` is not part of the contract — including a naive
+            ``datetime``, a ``set`` or ``frozenset`` (CG-2: their order is not
+            deterministic, so a payload built from one is not reproducible),
+            ``bytes``, and a whole-document block such as ``Structure.raw`` or
+            a control's ``details``, which is never serialised (CG-G10-6).
+    """
+    return _convert(obj, redact=bool(redact), owner="", container="")
+
+
+class _Unset:
+    """Sentinel: this node is not a scalar, so the walk continues."""
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid only
+        """Return a fixed name; the sentinel carries no state."""
+        return "_NOT_A_SCALAR"
+
+
+_NOT_A_SCALAR: Final = _Unset()
+
+
+def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
+    """Convert one node of the payload; the single walk of :func:`to_jsonable`.
+
+    Args:
+        node: The value to convert.
+        redact: Whether marked values become the marker.
+        owner: The redaction owner in force, from the class or the containing key.
+        container: The field or key that led here, used for marked containers.
+
+    Returns:
+        Plain JSON data.
+
+    Raises:
+        TypeError: For anything outside the contract's shapes.
+    """
+    if redact and container and redaction.is_marked(owner, container):
+        # One marker for the whole value: a marked field is marked whatever shape
+        # it carries, and publishing part of an unexpected shape would leak it.
+        return redaction.REDACTION_MARKER
+    scalar = _convert_scalar(node)
+    if scalar is not _NOT_A_SCALAR:
+        return scalar
+    if isinstance(node, Mapping):
+        return _convert_mapping(node, redact=redact, owner=owner, container=container)
+    if isinstance(node, (tuple, list)):
+        return [_convert(item, redact=redact, owner=owner, container=container) for item in node]
+    if is_dataclass(node) and not isinstance(node, type):
+        return _convert_dataclass(node, redact=redact)
+    return _convert_foreign(node, redact=redact, owner=owner, container=container)
+
+
+def _convert_scalar(node: object) -> Any:
+    """Return the JSON scalar ``node`` already is, or :data:`_NOT_A_SCALAR`.
+
+    Args:
+        node: The value to classify.
+
+    Returns:
+        ``node`` when it is a JSON scalar — including an aware ``datetime``,
+        published as an ISO 8601 UTC string — otherwise the sentinel that tells
+        :func:`_convert` to keep walking.
+
+    Raises:
+        TypeError: For a naive ``datetime``, which cannot become an ISO 8601 UTC
+            string without inventing an offset, and for ``bytes``, which the
+            contract never publishes.
+    """
+    if isinstance(node, StrEnum):
+        return str(node)
+    if node is None or isinstance(node, (bool, int, float, str)):
+        return node
+    if isinstance(node, datetime):
+        if node.tzinfo is None or node.tzinfo.utcoffset(node) is None:
+            msg = "to_jsonable: a naive datetime would publish a local-clock reading; pass an aware UTC one"
+            raise TypeError(msg)
+        return node.astimezone(UTC).isoformat()
+    if isinstance(node, (bytes, bytearray, memoryview)):
+        msg = "to_jsonable: undecoded bytes are not part of the contract; decode them at the protocol layer"
+        raise TypeError(msg)
+    return _NOT_A_SCALAR
+
+
+def _convert_mapping(node: Mapping[Any, Any], *, redact: bool, owner: str, container: str) -> dict[str, Any]:
+    """Convert a mapping, honouring marked containers and leaving raw blocks out."""
+    if redact and container and redaction.mapping_values_are_marked(container):
+        return {_json_key(key): redaction.REDACTION_MARKER for key in node}
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        name = key if isinstance(key, str) else _json_key(key)
+        if redaction.is_raw_block(owner, name):
+            if not redact:
+                _refuse_raw(key)
+            continue
+        if redact and redaction.is_personal_section(name):
+            out[name] = _mark_every_leaf(value)
+            continue
+        out[name] = _convert(value, redact=redact, owner=redaction.owner_hint(name, owner), container=name)
+    return out
+
+
+def _mark_every_leaf(value: object) -> Any:
+    """Replace every value of a raw personal section with the marker, keeping its shape.
+
+    Args:
+        value: The section's content — the media-server section, whose every
+            member is a MAC address or a host (SR-7.5).
+
+    Returns:
+        The same shapes with every leaf replaced by the marker; a raw block
+        inside the section is left out rather than copied.
+    """
+    if isinstance(value, Mapping):
+        return {
+            _json_key(key): _mark_every_leaf(item)
+            for key, item in value.items()
+            if not redaction.is_raw_block("", _json_key(key))
+        }
+    if isinstance(value, (tuple, list)):
+        return [_mark_every_leaf(item) for item in value]
+    return redaction.REDACTION_MARKER
+
+
+def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
+    """Convert a contract dataclass (or a model dataclass) to a dict."""
+    owner = redaction.owner_of(node)
+    if not redact and redaction.refuses_unredacted(owner):
+        _refuse_unredacted(type(node).__name__)
+    out: dict[str, Any] = {}
+    tag = getattr(type(node), "event_type", None)
+    if isinstance(tag, str):
+        out["type"] = tag
+    omit = _ABSENT_IS_HOLES.get(type(node).__name__, frozenset())
+    for field_ in fields(cast("Any", node)):
+        # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
+        value = getattr(node, field_.name)
+        if value is None and field_.name in omit:
+            continue
+        if redaction.is_raw_block(owner, field_.name):
+            if not redact:
+                _refuse_raw(field_.name)
+            continue
+        out[field_.name] = _convert(value, redact=redact, owner=owner, container=field_.name)
+    return out
+
+
+def _convert_foreign(node: object, *, redact: bool, owner: str, container: str) -> Any:
+    """Convert an object the contract does not own, through its own lean view.
+
+    Args:
+        node: The object reached by the walk.
+        redact: Whether to redact marked fields in the view it contributes.
+        owner: The redaction owner in force.
+        container: The field or key that led here.
+
+    Returns:
+        The plain JSON data of that object's lean ``to_jsonable()`` view.
+
+    Raises:
+        TypeError: Always, for an object with no lean view — including
+            ``bytes`` (a payload of undecoded frames is not the contract), and
+            ``set`` or ``frozenset``, whose iteration order is not
+            deterministic, so a payload built from one could not be
+            reproduced or compared (CG-2, accepted 2026-11-01).
+    """
+    if isinstance(node, (set, frozenset)):
+        msg = (
+            f"to_jsonable: {type(node).__name__} is not part of the contract because its order is"
+            " not deterministic; pass the values in the order you mean (CG-2)"
+        )
+        raise TypeError(msg)
+    lean = getattr(node, "to_jsonable", None)
+    if callable(lean):
+        return _convert(lean(), redact=redact, owner=owner, container=container)
+    msg = f"to_jsonable: {type(node).__name__} is not part of the contract; pass contract objects or plain JSON data"
+    raise TypeError(msg)
+
+
+def _json_key(key: Any) -> str:
+    """Return a JSON object key for ``key``.
+
+    A string key passes through unchanged. An ``int`` key is spelled as the
+    decimal text a JSON encoder would write for it: that is the shape the
+    structure model really carries (``Structure.operating_modes`` is a mapping
+    of mode number to text), the rewrite is deterministic, and JSON has no
+    other way to say it.
+
+    Args:
+        key: A mapping key reached by the walk.
+
+    Returns:
+        The key as a string.
+
+    Raises:
+        TypeError: For any other key type — a float, a bool or a tuple key
+            would be rewritten in a way the reader cannot undo, which is the
+            "copy that happens to look clean" failure the contract forbids.
+    """
+    if isinstance(key, str):
+        return key
+    if isinstance(key, int) and not isinstance(key, bool):
+        return str(key)
+    msg = f"to_jsonable: a payload key must be a str or an int, got {type(key).__name__}"
+    raise TypeError(msg)
+
+
+def _refuse_unredacted(name: str) -> None:
+    """Refuse to serialise a record whose every member is personal.
+
+    Raises:
+        TypeError: Always — `docs/contract.md` §Target states the resolved
+            target record is never safe to log or serialise unredacted, so the
+            caller asks for the redacted view instead of getting an address and
+            a serial into a shareable payload.
+    """
+    msg = (
+        f"to_jsonable: a {name} is never safe to serialise it unredacted (its members are the device"
+        " address and serial, docs/contract.md §Target); pass redact=True or use"
+        " aioloxone.redaction.redacted_payload"
+    )
+    raise TypeError(msg)
+
+
+def _refuse_raw(key: object) -> None:
+    """Refuse to serialise a whole-document payload block.
+
+    Raises:
+        TypeError: Always — `docs/contract.md` §Serialisation: the raw document
+            and a control's ``details`` are never serialised, and a diagnostic
+            comes from ``redacted_payload`` instead.
+    """
+    msg = (
+        f"to_jsonable: {key!r} is the whole-document payload and is never serialised"
+        " (docs/contract.md §Serialisation, structure.md SR-1.8);"
+        " use aioloxone.redaction.redacted_payload for a shareable payload"
+    )
+    raise TypeError(msg)
