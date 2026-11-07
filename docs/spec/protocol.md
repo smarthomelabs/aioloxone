@@ -528,6 +528,16 @@ otherwise-upper envelope is a value-encoding variation of
 `upper_code_string`, not an eighth dialect — pinned by
 `vectors/ll.json` `upper-code-404-string` [P].
 
+6.5b **A value that is neither a string nor an object** (owner ruling
+2026-11-07). An enveloped reply whose `value` is a number, a boolean, an
+array or `null` is a valid reply when its control and code are valid: the
+value is carried through unchanged, never coerced to a string and never
+reported as `ll-unparsable`. For the dialect matrix it counts as the
+non-object cell of its key spelling (`upper_code_string` or
+`lower_code_string`), so the vocabulary stays the seven names above. The
+fake Miniserver's slot-list probe answers an array value this way [R:
+owner ruling, no observation].
+
 6.6 Raw control characters inside JSON string values must be tolerated
 by the parser: firmware replies of this class are **externally reported,
 not captured in this repository** (an external defect tracker predating
