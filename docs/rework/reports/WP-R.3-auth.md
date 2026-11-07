@@ -79,10 +79,12 @@ ceb1b6f tests: stop pinning the client identity to the document's example       
 b0c8016 docs: correct the round-3 gate numbers in the lane report
 ```
 
-Nine round-1 work commits, nine round-3 fix commits — items 6 and 9 share a commit
-because both edit the `getkey` reply handler, the others are one per review item —
-and four commits that only carry this report. Twenty-two in all; the commit that
-adds a line to §2 is always one behind the count, so this line is the last one.
+The list is complete as of `b0c8016`: nine round-1 work commits, nine round-3 fix
+commits — items 6 and 9 share a commit because both edit the `getkey` reply handler,
+the rest are one per review item — and two commits carrying this report. Every commit
+that later edits this report adds one to that total and cannot list itself, so count
+with `git log --oneline a46acc8..HEAD | wc -l` rather than trusting a sentence that is
+always one behind.
 
 Diff vs the removal commit: `+7224 / −121` over the six row files (`auth.py`
 1368/56, `commands.py` 636/31, `crypto.py` 590/34, `test_auth.py` 3105/0,
