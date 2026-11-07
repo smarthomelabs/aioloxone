@@ -269,12 +269,17 @@ unchanged, one rule in one place per §10.5), and `test_no_io_imports`' subproce
 | **BLOCKED-contract-stub-1** | 6 value-table mapping tests skip; 7 mutation survivors | `contract.StateValue.__post_init__` raises `NotImplementedError: lane stub` (WP-H.2) | WP-H.2 lands the real dataclass |
 | **BLOCKED-const-1** | `const.TOKEN_REUSE_MIN_SECONDS = 0` | neither `protocol.md` nor `auth.md` in this tree states the reuse window; `auth.md` §10's constant row explicitly calls it "an unrelated reuse guard" and the value belongs to auth §7.x, which the auth lane owns | the auth lane pins it; the constant is in place for that value, with its shipped type |
 | **BLOCKED-corpus-meta-1** | the corpus tests cannot run in this lane tree at all: `tests/corpus/tables-text-alignment/meta.json` is on `.r3-forbidden`, so `load_all_corpora` refuses the directory walk and every test in `tests/corpus/test_a3_framing_tables.py` errors (round 3) | the file is the testing lane's, listed as Ported, and a branch that writes outside its row is refused by the import step — the lane may neither read it nor replace it | the orchestrator's gate runs on the imported branch, where the file exists; the lane's substitute witness is `test_expected_events_reproduces_the_shipped_expected_jsonl` (eight entries run, one skips) plus the throw-away-tree run recorded in §18 |
-| **BLOCKED-value-1** | an `LL` envelope whose `value` is a number, a boolean or a list is refused as `ll-unparsable` (`ll.py`, `_reply_value`) | §6.5a's matrix is **key spelling x value type** with the value type drawn from *string | object* only, and §6.7 gives a shape outside the shapes no verdict other than "unparsable"; `vectors/ll.json` pins no numeric/boolean/array value, so no allowed input says what a `"value":1` reply should become. A missing or `null` value slot *is* named (empty text) | a spec decision: add the cell (e.g. `"value": 1` → `upper_code_string` printing `"1"`) to §6.5a and a vector case, or confirm the refusal. Until then the raise is the §6.7 default and `parse_ll` never guesses || **BLOCKED-minutes-1** | a malformed `HH:MM` is reported with reason `minutes-out-of-range` | §9.4 names the out-of-range reason but gives no separate reason for a malformed string, and §10.2 forbids inventing a reason word | a spec decision (add `minutes-not-hhmm`, or accept this) |
+| **BLOCKED-minutes-1** | a malformed `HH:MM` is reported with reason `minutes-out-of-range` | §9.4 names the out-of-range reason but gives no separate reason for a malformed string, and §10.2 forbids inventing a reason word | a spec decision (add `minutes-not-hhmm`, or accept this) |
 | un-named reason | text bytes that are not UTF-8 are refused with reason `text-not-utf8`, and a UUID that is not 16 bytes with reason `uuid-length` | **both words are this lane's coinage**: §10.6's canonical list names neither, §5.2 refuses the record without a word, and §10.2 forbids inventing an error *type* (so the type is right and only the word is mine). Declared here and in the two docstrings rather than presented as spec vocabulary (round 2, item 9) | a spec decision: add the two words to §10.6's raise list, or name the words to use — nothing on hardware decides this |
 
 Hardware questions this build depends on are **already** in `LIVE-CHECKS.md` and are not re-opened here:
 **LC-A.3-1** (estimated headers), **LC-A.3-3** (the weather forecast epoch behind `weather_entry_time`),
 **LC-F.7-2** (`authwithtoken` echoing under `fenc`). No live check was run, and none was started.
+
+**Closed by an owner ruling, so no longer a row above:** **BLOCKED-value-1** (a number, boolean, array or
+`null` in an `LL` envelope's `value` slot) was ruled on 2026-11-07 and is implemented as
+`docs/spec/protocol.md` **§6.5b**; see §19. It was a spec decision, not a guess, which is why the lane refused
+to make it in rounds 1–3.
 
 ## 9. Non-vacuity proofs
 
@@ -556,6 +561,9 @@ string. The constant stays deprecated and unused (CG-G10-10/CG-G10-11: one floor
   but "unparsable", and `vectors/ll.json` pins no numeric/boolean/array value — so this is a spec decision,
   not a guess this lane may make. A missing or `null` value slot is different: that becomes empty text, which
   §6.1 supports.
+  *(Closed in round 4 — see §19. The owner ruled the non-string non-object value valid as §6.5b, and round 4
+  also re-read the explicit `null`: it is now carried as `None`, while the **absent** slot keeps the empty-text
+  reading recorded above.)*
 * **`uuid-length` is declared invented**, in §8 and in `uuid_from_bytes_le`'s own `Raises:` block: §10.6's
   canonical raise list names `header-length` but no reason for a UUID of the wrong length, and no vector uses
   the word. `text-not-utf8` is declared invented in the same place and in `decode_text_records`' `Raises:`, so
@@ -859,3 +867,162 @@ shipped files that consume the function, `src/aioloxone/testing/replay.py` and
 `tests/test_schema.py` for how this repository builds a `jsonschema` validator. `src/aioloxone/contract.py`
 was not opened: it is still a WP-H.2 stub here, so the six pre-existing skips and the 7
 `to_contract_events` survivors remain, unchanged by round 3.
+
+## 19. Round 4 — the owner's §6.5b ruling closes BLOCKED-value-1
+
+Round 4 is one ruling, implemented, and nothing else. Rounds 1–3 refused a non-string non-object `value`
+because no allowed input said what it meant (§8); the owner has now said it. Quoted from the orchestrator's
+main copy of `docs/spec/protocol.md` §6.5b (this lane's copy predates the ruling and was **not** edited — a
+spec gap is a report item, and a spec edit is out of lane):
+
+> 6.5b A value that is neither a string nor an object (owner ruling 2026-11-07). An enveloped reply whose
+> `value` is a number, a boolean, an array or `null` is a valid reply when its control and code are valid: the
+> value is carried through unchanged, never coerced to a string and never reported as `ll-unparsable`. For the
+> dialect matrix it counts as the non-object cell of its key spelling (`upper_code_string` or
+> `lower_code_string`), so the vocabulary stays the seven names above. The fake Miniserver's slot-list probe
+> answers an array value this way.
+
+Also ruled, and both are **no change** here: `/jdev/sys/info` answering XML stays `ll-unparsable` (the spec
+already says so, §6.7, and `parse_ll` still raises for it — pinned by `test_a_reply_shape_with_no_rule_is_
+refused_not_answered`), and `CLIENT_INFO` stays `"aioloxone"` (`const.py`, untouched this round).
+
+### Implementation (`src/aioloxone/protocol/ll.py`, the only source file changed)
+
+| line | change |
+|---|---|
+| 98–106 | new public alias `type ReplyValue = str \| Mapping[str, Any] \| int \| float \| bool \| list[Any] \| None`, sitting beside the snapshot's own `type ParsedReply`, its members mirroring §6.5b's six kinds of value one-for-one rather than the minimal type lattice |
+| 125 | `LLResponse.value: str \| Mapping[str, Any]` → `value: ReplyValue` |
+| 128–148 | `__post_init__`'s dialect/value guard: same single question — *is the value an object* — with its docstring now saying that §6.5b widened only the non-object half of the cell |
+| 400–421 | `_reply_value(envelope)` — was `_reply_value(raw)`. **No validation of the value at all**: `json.loads` can only produce `None`, `bool`, `int`, `float`, `str`, `list` and `dict`, which are exactly `ReplyValue`, so the body is the presence test plus a `cast` that states that decoder contract. The `ll-unparsable` raise for a value shape is **gone**: after §6.5b the value slot is never a reason to refuse a reply, and `parse_ll`'s `Raises:` says so |
+| 400–416 | the **absent** slot keeps its earlier reading (empty text, [P]) and the docstring states why it is not the §6.5b case — there is no value to carry through — pointing at the §6.2 precedent in this same module, where an absent `code` is decidable (§6.7) and an explicit `null` code has no cell (§6.1). So `{"value": null}` is `None` and a slot that is not there is `""` |
+| 424–431 | `_cell(spelling, value: ReplyValue)` — object half decided by inspection, every other value the non-object cell of its own key spelling, which is exactly the sentence that keeps §6.5a's vocabulary at seven names |
+| 1–14, 31–40 | module docstring and `__all__` (`"ReplyValue"` added, still `RUF022`-sorted) |
+
+No other lane file changed: the ruling is about the value slot, and `framing`/`tables`/`messages`/`timebase`
+never see it (`messages.expected_events` renders `TextReply`, not a parsed `LLResponse`).
+
+### Interface delta — needs a snapshot regeneration (owner action)
+
+`scripts/provenance/interface_check.py` cannot run in this tree (§10.1, unchanged), so the witness is the
+`stubgen` diff against `docs/provenance/interface/aioloxone/protocol/`. Round 4 changes **one snapshot line**
+and adds two lines:
+
+```
+-    value: str | Mapping[str, Any]
++    value: ReplyValue
++type ReplyValue = str | Mapping[str, Any] | int | float | bool | list[Any] | None      (addition)
++__all__ = [..., 'ReplyValue', ...]                                                     (the ordering line, already an addition)
+```
+
+**The `value` line is the first changed dataclass field this lane has landed, and the orchestrator must know
+it.** A widened field annotation is a *change*, not an addition, so if `interface_check.py` compares field
+types it will report `LLResponse.value` and the blocking interface check will not pass until the owner either
+regenerates `docs/provenance/interface/aioloxone/protocol/ll.pyi` (the two lines above are exactly what
+`stubgen` now produces, alias included, so `--regenerate` is mechanical) or rules otherwise. The lane will not
+edit the snapshot: it is the mask the gate compares against, and a lane narrowing its own implementation back
+to `str | Mapping[str, Any]` would be routing around an owner ruling, which WP-R §3 forbids in the other
+direction.
+
+Runtime behaviour is **additive for every consumer that reads a reply**: no reply that used to parse now
+fails, and the inputs that used to raise `ll-unparsable` now parse. It is **type-breaking** for a consumer that
+assumed `str | Mapping` without narrowing (`.startswith(...)`, iterating the object): it must narrow with
+`isinstance(reply.value, str)` / `… , Mapping` first. That is the CG-5 additive-union shape — "consumers
+matching the union exhaustively must grow one case" — and it is the reason this note is here rather than in a
+commit message. In-tree, `tests/corpus/test_a3_framing_tables.py` already narrows with
+`isinstance(getkey.value, dict)`, and repo-wide `mypy` is byte-equal to round 3 at **538 errors in 20 files, 0
+naming a lane path**, so no shipped consumer broke. The integration repository is the place that could still
+show one; the orchestrator's smoke is the check, and it is its result — not a guess of mine — that should be
+read.
+
+### Tests (`tests/protocol/test_ll.py`: 60 → 83 tests; the lane 357 → 380 passed, skips unchanged at 7)
+
+| test | count | what it pins |
+|---|---|---|
+| `test_a_value_that_is_neither_text_nor_object_is_carried_unchanged` | 16 | the full matrix: `1`, `0`, `-17.5`, `true`, `false`, `[1,"two",null]`, `[]`, `null` × `Code`/`code`. Each asserts the reply is not refused, `reply.value` equals the decoded value **and has the same Python type** (`type(...) is type(...)`, so a `1` printed as `"1"` fails even though `"1" == 1` is False anyway, and `True` cannot pass as `1`), that it is not a string, and that the dialect is `upper_code_string` / `lower_code_string` — the non-object cell of the key spelling — via both `reply.dialect` and `ll_value_shape` |
+| `test_an_explicit_null_value_is_carried_and_not_made_into_empty_text` | 2 | `null` stays `None` under both spellings: the empty-text reading *was* a coercion |
+| `test_an_array_value_is_reply_data_and_not_an_unparsable_shape` | 1 | the ruling's own consumer — the slot-list probe answers an array — handed over whole and in order |
+| `test_a_non_object_value_in_an_object_cell_is_still_a_construction_bug` | 5 | widening the value type does not let a `…_object` dialect lie about a `1`, `1.5`, `True`, `[1]` or `None` (§6.5a's guard still bites) |
+| `test_every_json_value_is_legal_envelope_value` | 1 | `hypothesis`, over the module's recursive JSON strategy × both spellings: nothing a JSON decoder can produce is refused, the value round-trips unchanged, and *the object cell is named for an object and only for an object* |
+| `test_shapes_with_no_cell_are_unparsable` | 4 (was 5) | `{"value":[1]}` **left this list** with the ruling; the docstring names where it went, and `{"LL":{"value":1}}` stays because it fails for want of a control and a code (§6.7), not for its value |
+| `RAIS` | 3 (was 4) | the value-shape message is deleted with the raise that produced it, so the pin list cannot outlive the code |
+| `test_envelope_without_value_slot_is_empty_text` | 1 | kept, with its docstring now naming the contrast: the absent slot is not §6.5b's `null` |
+
+**Vectors:** `docs/spec/vectors/ll.json` holds 14 cases and all 14 are still loaded from the file and run
+(§4 is unchanged); the ruling arrived without a vector, so round 4's cases come from the spec text. The
+vector file's own `note` already permits `"value": <string or object or null>`, so nothing in the shipped
+vector contradicts §6.5b — the file needs a case added, which is the orchestrator's to write, not the lane's
+to invent.
+
+### Non-vacuity — four defects, each applied alone, watched failing, then restored
+
+| defect in `_reply_value` / `_cell` | result |
+|---|---|
+| **A** — the round-1/2/3 body restored (refuse anything not text/object, `null` → `""`) | **20 failed, 63 passed**: all 16 matrix cases, both null cases, the array test, and the property test |
+| **B** — `return cast("ReplyValue", str(envelope["value"]))` (the coercion §6.5b forbids) | **24 failed, 59 passed** — including the pre-existing `test_envelope_of_either_spelling_parses_and_is_classified`, so the old tests bite too |
+| **C** — `return cast("ReplyValue", envelope.get("value"))` (absent slot read as `null`) | **1 failed**: `test_envelope_without_value_slot_is_empty_text` — the absent/null distinction is measured, not asserted in prose |
+| **D** — `_cell` counting a `list` as the object half | **6 failed**: the four array matrix cases, the slot-list test, the property test |
+
+After the four, `ll.py` is byte-equal to the version verified below and `tests/protocol/test_ll.py` is 83
+passed.
+
+### Round-4 verification
+
+| check | command | result |
+|---|---|---|
+| ruff (lane) | `uv run --no-sync ruff check <7 lane sources> <6 lane tests>` | **All checks passed!** |
+| ruff format (lane) | `uv run --no-sync ruff format --check <same 13 files>` | **13 files already formatted** |
+| mypy (lane) | `uv run --no-sync mypy <7 lane sources> tests/protocol` | **Success: no issues found in 13 source files** |
+| mypy (repo) | `uv run --no-sync mypy` | **538 errors in 20 files**, `grep` over the seven lane paths and `tests/protocol/` → **0** — byte-equal to rounds 2 and 3, so the widened union broke no shipped annotation |
+| lane tests | `uv run --no-sync pytest tests/protocol -q` | **380 passed, 7 skipped** (round 3: 357 passed, 7 skipped: **+23 collected, +23 passing**) |
+| full suite | `uv run --no-sync pytest -q --continue-on-collection-errors --no-cov` | **55 failed, 492 passed, 8 skipped, 58 errors** — failure and error sets identical to round 3, passed up from 469 by exactly the 23 new tests |
+| coverage | `uv run --no-sync pytest tests/protocol -q` then `uv run --no-sync python scripts/check_coverage.py` | **100.00 %** on all seven lane modules; `ll.py` is **155 statements, 0 missing, 48 branches, 0 partial** (round 3: 159/52 — the deleted value-shape raise took four statements and four branches with it, so the lane still holds R.3's 100 %) |
+| coverage gate | `uv run --no-sync python scripts/check_coverage.py` | still exits 1 naming **32** non-lane modules, **none** of them a lane module (unchanged) |
+| prek (lane files) | `uv run --no-sync prek run <hook> --files <13 lane files + this report>` | **Passed** for `trailing-whitespace`, `end-of-file-fixer`, `check-added-large-files`, `detect-private-key`, `ruff-check`, `ruff-format`, **gitleaks**, `protected-files` and `guard-parity`; `check-yaml/json/toml/symlinks` and `agent-files*` skip (no matching files). Whole-tree `prek run --all-files` still cannot complete for the three reasons §18 records (the `0444` `LANE.json`, the report-only gate hook pointing at the absent `scripts/provenance/run_gate.sh`, `pytest-fast` collecting `tests/r3` without `tests/provenance/git_env.py`) — none of them round-4 |
+| provenance gate | `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed` | **BLOCKED — not runnable here**, unchanged: `scripts/provenance/` is absent from the lane tree by WP-H.2's allow-list (§10.1). The binding run is the orchestrator's `scripts/r3/gate.sh protocol` on the imported branch |
+| interface check | `scripts/provenance/interface_check.py src/aioloxone/protocol` | **BLOCKED** for the same reason. Substitute witness: `stubgen` over the seven lane modules, snapshot lines the rebuilt module fails to reproduce — `__init__` 0, `const` 1, `framing` 1, **`ll` 2**, `messages` 2, `tables` 1, `timebase` 1, **total 8** (round 3: 7). The one new line is `value: str \| Mapping[str, Any]`; the other `ll` line is still the `__all__` ordering. Read the delta table above: round 4 needs a snapshot regeneration |
+| benchmarks | `uv run --no-sync pytest tests/protocol -k benchmark --benchmark-only --no-cov` | 5 000-state value table **min 9.11 ms** (mean 9.76 ms), text table **min 17.68 ms** (mean 18.09 ms); round 3's mins were 9.06 / 17.59 ms. Round 4 touches no decode path (and ran alongside its own mutation job), so the floor is unchanged within noise; the §10.4 ceiling (`mean < 0.2 s`) holds with ≈ 20× headroom |
+| mutation baseline | shadow at `/tmp/r3-mut4` (working tree of round 4, `[tool.mutmut]` `only_mutate` for the six statement-carrying lane modules, `also_copy = ["schema/", "docs/spec/vectors", "docs/corpus.md"]`, `PYTHONPATH=<shadow>/mutants/src PYTEST_ADDOPTS=--no-cov mutmut run`) | **1066 mutants generated, 1046 killed (98.1 %), 2 timeouts, 18 survived** (round 3: 1068 / 1046 / 2 / 20). `ll.x__reply_value__mutmut_1…13` and every `ll.x__cell__mutmut_*` are **killed** — the new body is covered mutant-for-mutant |
+
+Survivor composition, `mutmut results --all true` (18 + 2 timeouts): **7 ×** `messages.to_contract_events`
+(**BLOCKED-contract-stub-1**, the `contract.StateValue` stub still refuses construction); **9 ×** `framing`
+equivalents — the seven `self._collected = bytearray()` → `None` resets, `"latin-1"` → `"LATIN-1"`, and the
+`>` / `>=` header-length boundary, all triaged in §7 and §14; **1 ×** `ll.x__command_word__mutmut_29`,
+`["dev", *…]` → `["DEV", *…]`, shown by `mutmut show` and equivalent because every later comparison
+lower-cases segment 0; **1 ×** `timebase.x_loxone_time_to_2009_epoch__mutmut_1` (the `or`/`and` naive-datetime
+test, equivalent, §7); **2 ×** the same `tables` cursor-step timeouts. So the two `ll` equivalents round 3
+listed for the parse path are gone with the code round 4 deleted, and **no survivor is new**. Survival budget
+stays the owner's to set (§5.4).
+
+### Round-4 reads, declared
+
+`docs/spec/protocol.md` §6 through §6.8 (and §10.6's shape list), `docs/spec/vectors/ll.json` including its
+`note`, `docs/provenance/interface/aioloxone/protocol/ll.pyi` (interface only), `pyproject.toml`,
+`scripts/check_coverage.py`, the lane's own `src/aioloxone/protocol/ll.py` and `tests/protocol/test_ll.py`,
+`tests/corpus/test_a3_framing_tables.py` (the one in-tree consumer of `LLResponse.value`, read to check the
+widening against it), `src/aioloxone/protocol/auth.py` **as it stands in this tree** — a WP-H.2 stub, whose
+two `LLResponse` annotations mypy reports on, and this report. Nothing `.r3-forbidden` lists was opened: not
+the reference, not `legacy/`, not another checkout's `src/` or `tests/`, not
+`tests/corpus/tables-text-alignment/meta.json`. No write tool, no network, no MCP, no live Miniserver. The
+spec was **not** edited; the ruling reached this lane as quoted orchestrator text, and it is applied to code,
+not to `docs/spec/`.
+
+### Integration smoke (round 4)
+
+**BLOCKED: integration smoke**, unchanged from §16 and §18 for the same two reasons (the sandbox denies the
+whole `R3_DENY_ROOT` root, and `git worktree add` is denied under `CLEAN_ROOM=1`; re-probed this round:
+`ls ~/github` → `Operation not permitted`). The orchestrator runs the block after `scripts/r3/import-lane.sh`
+and pastes the result back. This round the smoke carries one extra question the lane cannot answer for itself:
+whether any consumer in the integration repository reads `LLResponse.value` without narrowing (§19,
+"Interface delta"). If a test there fails on a union member, that is this widening and it belongs here, in
+the library — the lane will not touch the integration repository either way.
+
+### Round-4 branch claim
+
+`.r3-removal` still carries `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, and `git rev-list --count
+a503b5c..HEAD` is **13** after round 4 (twelve before it, plus round 4's code commit `ff49377` and this report
+commit): the branch is still exactly the lane base — the lane repository's one commit, whose bodies were
+stubs — plus this lane's own work, so no derived body ever preceded round 4 either (WP-H.2).
+`R3_PREREWRITE` is `7de6aed`, matching `docs/provenance/prerewrite-rev`, and `.r3-forbidden`'s sha256 still
+equals `$R3_FORBIDDEN_SHA256`; neither file was rewritten. `git ls-files -- <the 13 lane paths>` lists all 13
+tracked, and round 4 touched only `src/aioloxone/protocol/ll.py`, `tests/protocol/test_ll.py` and this report
+(`git status` clean, no path outside the row).
