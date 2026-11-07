@@ -268,17 +268,99 @@ def test_response_dialect_must_describe_its_value() -> None:
 
 
 def test_envelope_without_value_slot_is_empty_text() -> None:
-    """A code-only envelope is decidable (§6.7) and carries no text (§6.1)."""
+    """A code-only envelope is decidable (§6.7) and carries no text (§6.1).
+
+    This is the **absent** slot, which is not the §6.5b case: there is no value
+    to carry through, so the string cell holds no text rather than ``null`` (the
+    explicit ``null`` below is carried unchanged).
+    """
     reply = parse_ll('{"LL":{"control":"dev/sys/x","Code":"200"}}')
     assert isinstance(reply, LLResponse)
     assert reply.value == ""
     assert reply.code == 200
 
 
+#: §6.5b (owner ruling 2026-11-07): a ``value`` that is neither a string nor an
+#: object, as the JSON literal that arrives on the wire and the decoded Python
+#: value it has to stay.
+_SIX_FIVE_B_VALUES: list[tuple[str, object]] = [
+    ("1", 1),
+    ("0", 0),
+    ("-17.5", -17.5),
+    ("true", True),
+    ("false", False),
+    ('[1,"two",null]', [1, "two", None]),
+    ("[]", []),
+    ("null", None),
+]
+
+
+@pytest.mark.parametrize(("literal", "expected"), _SIX_FIVE_B_VALUES, ids=lambda v: json.dumps(v)[:18])
+@pytest.mark.parametrize(
+    ("spelling", "dialect"),
+    [("Code", "upper_code_string"), ("code", "lower_code_string")],
+    ids=["Code", "code"],
+)
+def test_a_value_that_is_neither_text_nor_object_is_carried_unchanged(
+    literal: str,
+    expected: object,
+    spelling: str,
+    dialect: str,
+) -> None:
+    """§6.5b: a number, boolean, array or ``null`` value is a valid reply.
+
+    Three separate promises, all on one reply: it is not refused (§6.7's
+    ``ll-unparsable`` is for shapes, not for the value slot), the value arrives
+    unchanged — same Python type, so a ``1`` is never printed as ``"1"`` and a
+    ``null`` is never ``""`` — and the dialect is the **non-object** cell of the
+    key spelling, which is what keeps §6.5a's vocabulary at seven names.
+    """
+    text = f'{{"LL":{{"control":"dev/sps/io/uuid-1/state","value":{literal},"{spelling}":"200"}}}}'
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert reply.code == 200
+    assert reply.control == "dev/sps/io/uuid-1/state"
+    assert reply.value == expected
+    assert type(reply.value) is type(expected)
+    assert not isinstance(reply.value, str)
+    assert reply.dialect.value == dialect
+    assert ll_value_shape(reply) == dialect
+
+
+@pytest.mark.parametrize("spelling", ["Code", "code"])
+def test_an_explicit_null_value_is_carried_and_not_made_into_empty_text(spelling: str) -> None:
+    """§6.5b: ``null`` is reply data, so it stays ``None`` — the empty-string reading coerced it."""
+    reply = parse_ll(f'{{"LL":{{"control":"dev/sys/x","value":null,"{spelling}":"200"}}}}')
+    assert isinstance(reply, LLResponse)
+    assert reply.value is None
+    assert reply.dialect is (Dialect.UPPER_CODE_STRING if spelling == "Code" else Dialect.LOWER_CODE_STRING)
+
+
+def test_an_array_value_is_reply_data_and_not_an_unparsable_shape() -> None:
+    """§6.5b moved the array value out of the refusal set — the slot-list probe answers this way.
+
+    The fake Miniserver's slot-list probe (§6.5b) is the consumer named by the
+    ruling, so the array case is pinned on its own: the list is handed over whole
+    and in order, not stringified, not truncated to its first entry.
+    """
+    reply = parse_ll('{"LL":{"control":"dev/sps/io/uuid-1/states","value":["a","b",3],"Code":"200"}}')
+    assert isinstance(reply, LLResponse)
+    assert reply.value == ["a", "b", 3]
+    assert isinstance(reply.value, list)
+    assert reply.dialect is Dialect.UPPER_CODE_STRING
+    assert is_auth_response(reply) is False
+
+
+@pytest.mark.parametrize("value", [1, 1.5, True, [1], None])
+def test_a_non_object_value_in_an_object_cell_is_still_a_construction_bug(value: Any) -> None:
+    """§6.5a vs §6.5b: widening the value type does not let a dialect lie about it."""
+    with pytest.raises(ValueError, match="dialect"):
+        LLResponse(control="dev/x/y", code=200, value=value, dialect=Dialect.UPPER_CODE_OBJECT)
+
+
 @pytest.mark.parametrize(
     "bad",
     [
-        '{"LL":{"control":"c","value":[1],"Code":"200"}}',
         '{"LL":{"value":1}}',
         '{"LL":{"control":"c","value":"x","Code":"OK"}}',
         '{"LL":{"control":"c","value":"x","Code":true}}',
@@ -286,7 +368,15 @@ def test_envelope_without_value_slot_is_empty_text() -> None:
     ],
 )
 def test_shapes_with_no_cell_are_unparsable(bad: str) -> None:
-    """§6.7 + §6.1: no cell for a value that is neither text nor an object, nor for a code that is no number."""
+    """§6.7 + §6.1: no control and no code, or a code that is no number.
+
+    The value slot is **not** in this list any more: ``{"value":[1]}`` with a
+    valid control and code was here until §6.5b (owner ruling 2026-11-07) ruled
+    such a reply valid, and it is pinned by
+    :func:`test_an_array_value_is_reply_data_and_not_an_unparsable_shape` instead.
+    ``{"LL":{"value":1}}`` stays: it fails for want of a control and a code
+    (§6.7), not for the value.
+    """
     with pytest.raises(LoxoneProtocolError) as caught:
         parse_ll(bad)
     assert caught.value.reason == "ll-unparsable"
@@ -353,6 +443,25 @@ def test_envelope_of_either_spelling_parses_and_is_classified(word: str, code: i
         assert is_auth_response(reply) is (word.lower() in AUTH_COMMANDS)
 
 
+@given(value=_JSON, spelling=st.sampled_from(("Code", "code")))
+def test_every_json_value_is_legal_envelope_value(value: Any, spelling: str) -> None:
+    """§6.5b with ``hypothesis``: no value a JSON decoder can produce is refused.
+
+    The property is the whole ruling in one line — carry it through, and name the
+    object cell only for an object. ``type`` is compared as well as ``==`` because
+    ``True == 1`` would otherwise let a coercion pass, and ``json.dumps`` /
+    ``json.loads`` is the round trip the wire performs.
+    """
+    text = json.dumps({"LL": {"control": "dev/sps/x/state", "value": value, spelling: "200"}})
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert reply.value == value
+    assert type(reply.value) is type(value)
+    object_cell = reply.dialect.value.endswith("_object")
+    assert object_cell is isinstance(value, dict)
+    assert ll_value_shape(reply) in DIALECT_NAMES
+
+
 #: Every raise site of this module: the call, its machine reason, and the exact
 #: opening of the human-readable message. ``reason`` is what a consumer branches
 #: on; the message is what lands in a log line, so both are pinned here (§10.2 —
@@ -373,11 +482,6 @@ RAISES: list[tuple[Any, str, str]] = [
         lambda: parse_ll('{"LL":{"control":"c","value":"x","Code":"nope"}}'),
         "ll-unparsable",
         "LL envelope carries a code that is not a number",
-    ),
-    (
-        lambda: parse_ll('{"LL":{"control":"c","value":[1],"Code":"200"}}'),
-        "ll-unparsable",
-        "LL envelope carries a value that is neither text nor an object",
     ),
     (
         lambda: command_word_of_control(""),

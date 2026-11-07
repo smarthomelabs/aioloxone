@@ -3,6 +3,10 @@
 ``docs/spec/protocol.md`` §6 lists every shape a text message can carry and
 §6.5a names the seven dialects — the cell of **key spelling (``Code`` | ``code``) x value type
 (string | object)**, plus the three envelope-less shapes.
+§6.5b (owner ruling 2026-11-07) settles the value side of that matrix for every
+reply whose value is neither a string nor an object: it is valid reply data,
+carried through unchanged, and it names the **non-object** cell of its key
+spelling, so the vocabulary stays the seven names.
 §6.7 rules that anything matching none of them raises the single protocol error
 type with reason ``ll-unparsable``, and §10.5 requires the key-spelling decision
 to live in this one function.
@@ -20,7 +24,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from aioloxone.errors import LoxoneProtocolError
 from aioloxone.protocol.const import LL_AUTH_COMMAND_WORDS
@@ -32,6 +36,7 @@ __all__ = [
     "HtmlError",
     "LLResponse",
     "ParsedReply",
+    "ReplyValue",
     "command_word_of_control",
     "is_auth_response",
     "ll_value_shape",
@@ -89,26 +94,47 @@ class Dialect(StrEnum):
     HTML_ERROR = "html_error"
 
 
+#: The value an ``LL`` envelope can carry.
+#
+#: §6.1 records a string and §6.2 an object; §6.5b (owner ruling 2026-11-07)
+#: adds every other JSON value — a number, a boolean, an array, ``null`` — as
+#: valid reply data carried through unchanged. The members below mirror that
+#: vocabulary one-for-one rather than the minimal type lattice (``int`` and
+#: ``bool`` are subtypes of ``float`` in a type checker): a reader comparing this
+#: line with §6.5b should see the same six kinds of value, and a consumer that
+#: wants text or an object still has to narrow before it uses one.
+type ReplyValue = str | Mapping[str, Any] | int | float | bool | list[Any] | None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LLResponse:
-    """An ``LL`` envelope: the route echo, the code, the value and the dialect (§6.1, §6.2).
+    """An ``LL`` envelope: the route echo, the code, the value and the dialect (§6.1, §6.2, §6.5b).
 
     ``control`` is the path echo of §6.8 exactly as it arrived — this layer does
     not rewrite the ``dev``/``jdev`` spelling, it only refuses to depend on it.
+
+    ``value`` is :data:`ReplyValue`: the reply's value exactly as it decoded,
+    never coerced and never dropped (§6.5b). A consumer that needs text or an
+    object narrows first — ``isinstance(reply.value, str)``, ``… , Mapping`` —
+    because firmware is allowed to answer either of them with a number, a
+    boolean, an array or ``null``.
     """
 
     control: str
     code: int
-    value: str | Mapping[str, Any]
+    value: ReplyValue
     dialect: Dialect
 
     def __post_init__(self) -> None:
         """Keep the dialect honest about the value it describes (§6.5a).
 
         The dialect is exactly one cell of *key spelling x value type*, so a
-        ``…_object`` dialect carrying a string value (or the reverse) is a
+        ``…_object`` dialect carrying a non-object value (or the reverse) is a
         construction bug, not wire behaviour: it is reported as an argument
         error, keeping §10.2's protocol error type for unparsable *text*.
+        §6.5b widened what the non-object half of the cell may hold — text,
+        a number, a boolean, an array and ``null`` are all string-cell values —
+        so the test here stays exactly one question: is the value an object.
         """
         object_valued = self.dialect is Dialect.UPPER_CODE_OBJECT or self.dialect is Dialect.LOWER_CODE_OBJECT
         if object_valued != isinstance(self.value, Mapping):
@@ -186,7 +212,8 @@ def parse_ll(text: str) -> ParsedReply:
     Raises:
         LoxoneProtocolError: reason ``ll-unparsable`` when the text matches none
             of §6.1-§6.5's shapes, or when an ``LL`` envelope carries neither a
-            usable ``control`` nor a code (§6.7).
+            usable ``control`` nor a code (§6.7). The ``value`` slot is never a
+            reason to refuse a reply: §6.5b makes any JSON value legal reply data.
     """
     document, decoded = _load_json(text)
     if decoded:
@@ -313,12 +340,12 @@ def _bare(document: Any) -> BareJson:
 
 
 def _parse_envelope(envelope: Mapping[str, Any]) -> LLResponse:
-    """Parse an ``LL`` envelope into the dialect cell it is (§6.1, §6.2, §6.5a).
+    """Parse an ``LL`` envelope into the dialect cell it is (§6.1, §6.2, §6.5a, §6.5b).
 
     Key spelling picks the half of the cell — ``Code`` or ``code``, branching on
-    the payload's keys (§6.2) — and the value's type picks the other. ``Code``
-    arrives as a string in the common dialect and is accepted as an integer too
-    (§6.1).
+    the payload's keys (§6.2) — and the value picks the other: an object, or
+    everything else (§6.5b). ``Code`` arrives as a string in the common dialect
+    and is accepted as an integer too (§6.1).
     """
     control = envelope.get("control")
     spelling = _code_spelling(envelope)
@@ -327,7 +354,7 @@ def _parse_envelope(envelope: Mapping[str, Any]) -> LLResponse:
         message = "LL envelope carries neither a usable control nor a code"
         raise LoxoneProtocolError(message, reason="ll-unparsable")
     text_control = control if isinstance(control, str) else ""
-    value = _reply_value(envelope.get("value"))
+    value = _reply_value(envelope)
     return LLResponse(
         control=text_control,
         code=0 if code is None else code,
@@ -370,26 +397,38 @@ def _code_value(envelope: Mapping[str, Any], spelling: str | None) -> int | None
     raise LoxoneProtocolError(message, reason="ll-unparsable")
 
 
-def _reply_value(raw: Any) -> str | Mapping[str, Any]:
-    """Reduce an envelope's ``value`` to the two types the matrix allows.
+def _reply_value(envelope: Mapping[str, Any]) -> ReplyValue:
+    """Carry an envelope's ``value`` slot through unchanged (§6.1, §6.2, §6.5b).
 
-    A missing or null value slot is empty text: §6.1's value is a string and a
-    reply that carries no text carries none [P — see the WP-R.3 protocol report,
-    BLOCKED-value-1, for the shape §6.5a's matrix leaves unnamed]. Anything
-    other than text or an object has no cell and is unparsable (§6.7).
+    §6.5b (owner ruling 2026-11-07) rules that a value which is a number, a
+    boolean, an array or ``null`` is a **valid** reply once the control and code
+    are: the value is carried through unchanged, never coerced to a string and
+    never reported as ``ll-unparsable``. So this function does not validate the
+    value at all — ``json.loads`` can only produce ``None``, ``bool``, ``int``,
+    ``float``, ``str``, ``list`` and ``dict``, which are exactly the members of
+    :data:`ReplyValue`, and the cast below states that decoder contract instead of
+    re-checking it.
+
+    A reply with **no** ``value`` slot is the other case and keeps its earlier
+    reading: §6.1's value is a string, and a reply that carries no value slot
+    carries no text, so it is empty text [P]. Absence and an explicit ``null``
+    are different facts and stay distinguishable here, exactly as §6.2's ``code``
+    slot distinguishes an absent code (decidable, §6.7) from an explicit
+    ``null`` code (no cell for it, §6.1).
     """
-    if raw is None:
+    if "value" not in envelope:
         return ""
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, Mapping):
-        return raw
-    message = "LL envelope carries a value that is neither text nor an object"
-    raise LoxoneProtocolError(message, reason="ll-unparsable")
+    return cast("ReplyValue", envelope["value"])
 
 
-def _cell(spelling: str | None, value: str | Mapping[str, Any]) -> Dialect:
-    """Name the §6.5a cell of a key spelling and a value type."""
+def _cell(spelling: str | None, value: ReplyValue) -> Dialect:
+    """Name the §6.5a cell of a key spelling and a value type.
+
+    Only the object half is decided by inspection (§6.5a); every other value —
+    including the number, boolean, array and ``null`` of §6.5b — is the
+    **non-object** cell of its own key spelling, which is what keeps the dialect
+    vocabulary at seven names instead of growing a name per JSON type.
+    """
     upper = spelling != "code"
     if isinstance(value, Mapping):
         return Dialect.UPPER_CODE_OBJECT if upper else Dialect.LOWER_CODE_OBJECT
