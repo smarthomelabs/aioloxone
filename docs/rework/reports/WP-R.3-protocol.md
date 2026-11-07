@@ -32,7 +32,7 @@ Every wire-behaviour claim below is tagged **[D]** documented, **[O]** observed,
 One table for the §2.2 identifiers, the `0x03` identifier byte, the `0x01` estimated flag, the LL `Code 200`
 value and auth spec §7.5's auth command words — each named once (§10.5). Additions over the snapshot:
 `ProtocolDiagnostic` (see **BLOCKED-diag-1**), `LL_CODE_OK`, `LL_AUTH_COMMAND_WORDS`.
-`TOKEN_REUSE_MIN_SECONDS` is a placeholder (**BLOCKED-const-1**).
+`TOKEN_REUSE_MIN_SECONDS` is the lane-stub placeholder; the value is not in the spec (**BLOCKED-const-1**).
 
 ### `framing.py` (222 statements, 46 branches)
 The 8-byte header as one `Struct("<BBBBI")`; `parse_header` refuses a short frame (`header-length`), a non-`0x03`
@@ -71,9 +71,10 @@ under `fenc` needs the transport's outstanding-request knowledge — **LC-F.7-2*
 and `recognise_html_error` keeps the page text so the unknown-route evidence survives (§6.4, §6.5).
 
 ### `messages.py` (76 statements, 24 branches)
-One mapping from §3.5's carriers to §3.6's contract events (`to_contract_events`) and one vector-shaped view of the
-same rows (`expected_events`); the tests compare the two against each other so the mapping cannot drift in one
-place only (§10.5). `UNSTAMPED_TS` is the sentinel in `StateValue.ts`: the protocol layer must not read a clock
+One mapping from §3.5's carriers to §3.6's contract events (`to_contract_events`) and one renderer of the same
+rows as the corpus's `expected.jsonl` lines (`expected_events`, the shape `docs/corpus.md` specifies and
+`aioloxone.testing.replay.to_expected` consumes); the tests project the vector file from those lines and
+compare the two against each other, so the mapping cannot drift in one place only (§10.5). `UNSTAMPED_TS` is the sentinel in `StateValue.ts`: the protocol layer must not read a clock
 (§1.4), so the transport stamps with `dataclasses.replace`. An unknown carrier raises `RuntimeError` naming the
 carrier class — a code bug, not wire behaviour, so it is deliberately not a `LoxoneProtocolError` (§10.2).
 
@@ -267,6 +268,7 @@ unchanged, one rule in one place per §10.5), and `test_no_io_imports`' subproce
 | **BLOCKED-argument-error-1** | naive-datetime refusal and the `LLResponse` dialect/value mismatch raise plain `ValueError` | `errors.py` in this tree has **no** `LoxoneArgumentError`, though `docs/provenance/interface/aioloxone/errors.pyi` and `contract-pending.md` CG-G10-8 both name it; inventing a class in `errors.py` is out of lane | land `LoxoneArgumentError(ValueError)` in `errors.py` (WP-H/contract lane) and swap the two raise sites — the tests already assert `ValueError`, so they stay green |
 | **BLOCKED-contract-stub-1** | 6 value-table mapping tests skip; 7 mutation survivors | `contract.StateValue.__post_init__` raises `NotImplementedError: lane stub` (WP-H.2) | WP-H.2 lands the real dataclass |
 | **BLOCKED-const-1** | `const.TOKEN_REUSE_MIN_SECONDS = 0` | neither `protocol.md` nor `auth.md` in this tree states the reuse window; `auth.md` §10's constant row explicitly calls it "an unrelated reuse guard" and the value belongs to auth §7.x, which the auth lane owns | the auth lane pins it; the constant is in place for that value, with its shipped type |
+| **BLOCKED-corpus-meta-1** | the corpus tests cannot run in this lane tree at all: `tests/corpus/tables-text-alignment/meta.json` is on `.r3-forbidden`, so `load_all_corpora` refuses the directory walk and every test in `tests/corpus/test_a3_framing_tables.py` errors (round 3) | the file is the testing lane's, listed as Ported, and a branch that writes outside its row is refused by the import step — the lane may neither read it nor replace it | the orchestrator's gate runs on the imported branch, where the file exists; the lane's substitute witness is `test_expected_events_reproduces_the_shipped_expected_jsonl` (eight entries run, one skips) plus the throw-away-tree run recorded in §18 |
 | **BLOCKED-value-1** | an `LL` envelope whose `value` is a number, a boolean or a list is refused as `ll-unparsable` (`ll.py`, `_reply_value`) | §6.5a's matrix is **key spelling x value type** with the value type drawn from *string | object* only, and §6.7 gives a shape outside the shapes no verdict other than "unparsable"; `vectors/ll.json` pins no numeric/boolean/array value, so no allowed input says what a `"value":1` reply should become. A missing or `null` value slot *is* named (empty text) | a spec decision: add the cell (e.g. `"value": 1` → `upper_code_string` printing `"1"`) to §6.5a and a vector case, or confirm the refusal. Until then the raise is the §6.7 default and `parse_ll` never guesses || **BLOCKED-minutes-1** | a malformed `HH:MM` is reported with reason `minutes-out-of-range` | §9.4 names the out-of-range reason but gives no separate reason for a malformed string, and §10.2 forbids inventing a reason word | a spec decision (add `minutes-not-hhmm`, or accept this) |
 | un-named reason | text bytes that are not UTF-8 are refused with reason `text-not-utf8`, and a UUID that is not 16 bytes with reason `uuid-length` | **both words are this lane's coinage**: §10.6's canonical list names neither, §5.2 refuses the record without a word, and §10.2 forbids inventing an error *type* (so the type is right and only the word is mine). Declared here and in the two docstrings rather than presented as spec vocabulary (round 2, item 9) | a spec decision: add the two words to §10.6's raise list, or name the words to use — nothing on hardware decides this |
 
@@ -300,8 +302,9 @@ Each line is a change I actually reverted or applied, watched the suite fail, an
 * leaving a stale pending header (`self._pending = None` → `""`) fails
   `test_the_decoder_is_back_at_the_header_after_each_completion`, which feeds a further message after every
   completion and resync path;
-* `to_contract_events` and `expected_events` are cross-checked against each other, so a one-sided edit to the §3.6
-  mapping fails immediately — that test is the reason the mapping cannot drift in one direction only;
+* `to_contract_events` and `expected_events` are cross-checked against each other (round 3: the vector view
+  is projected from the corpus lines inside the test), so a one-sided edit to the §3.6 mapping fails
+  immediately — that test is the reason the mapping cannot drift in one direction only;
 * the zero-copy claim is not prose: `test_bodies_are_unpacked_in_place_from_one_view` replaces every module `Struct`
   with a spy and fails if any unpack receives anything but one `memoryview` over the caller's buffer.
 
@@ -496,7 +499,9 @@ additions**. The witness bites: putting `IDENTIFIER_BYTE: Final[int] = 0x03` bac
 
 **Additions that need a snapshot regeneration** (owner action; each is §10.6-mandated or the record-level
 surface §10.1 needs — none removes anything): `const.ProtocolDiagnostic`, `const.LL_CODE_OK`,
-`const.LL_AUTH_COMMAND_WORDS`; `ll.Dialect.UPPER_CODE_OBJECT`, `ll.Dialect.LOWER_CODE_STRING`,
+`const.LL_AUTH_COMMAND_WORDS`; `framing.FrameDecoder.drain_diagnostics` (the §10.1 drain that returns the
+diagnostics as values instead of logging them, so it is required by `AGENTS.md` rule 4);
+`ll.Dialect.UPPER_CODE_OBJECT`, `ll.Dialect.LOWER_CODE_STRING`,
 `ll.Dialect.BARE_JSON_STRING`, `ll.ll_value_shape`, `ll.recognise_html_error`,
 `ll.command_word_of_control`; `messages.TextFile` and the widened `Message` union (CG-5's additive-union
 rule — consumers matching the union exhaustively must grow one case); `timebase.MINUTES_PER_DAY`,
@@ -525,11 +530,13 @@ one-commit follow-up for whoever owns the test row.
 
 ### Item 8 — `TOKEN_REUSE_MIN_SECONDS` and `JSON_WEB_MIN_FIRMWARE`
 
-`TOKEN_REUSE_MIN_SECONDS` keeps the **value and type the base commit's stub carries** — `Final[int]`, `0`
-(`git show a503b5c:src/aioloxone/protocol/const.py` binds `Final[int] = 0`; see the read note at the end of
-this section). The docstring no longer presents `0` as a chosen encoding of "no tolerance": it states that no
-allowed input states the number, that `0` is the carried value, and that a consumer must not read the guard
-as intended off. **BLOCKED-const-1 stands**, with the sections that should state it: `auth.md` §7.x (the
+`TOKEN_REUSE_MIN_SECONDS` keeps the **type the snapshot fixes and the lane-stub placeholder value** —
+`Final[int]`, `0` (`git show a503b5c:src/aioloxone/protocol/const.py` binds `Final[int] = 0`; see the read
+note at the end of this section). `0` is the **lane-stub placeholder; the value is not in the spec**. The
+docstring no longer presents `0` as a chosen encoding of "no tolerance" and no longer calls it "what the
+shipped interface carried" — the shipped module's value is unknown to this lane, and `0` is only what the
+stub it was built from held. It states that no allowed input states the number and that a consumer must not
+read the guard as intended off. **BLOCKED-const-1 stands**, with the sections that should state it: `auth.md` §7.x (the
 reuse guard) — `auth.md` §10's row explicitly warns that this is *not* `TOKEN_REFRESH_MIN_DELAY` — and
 **LC-F.7-1**, the open measurement of how long firmware accepts a one-time key. The pin test
 (`test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped`) fails if anyone picks a number
@@ -636,7 +643,7 @@ Fifteen mutations applied one at a time to the lane source, each watched failing
 | `MAX_REFRESH_DELAY` 1 day → 1 hour | `…auth_constants…[MAX_REFRESH_DELAY-…]` |
 | `TOKEN_PERMISSION` 4 → 2 | `…auth_constants…[TOKEN_PERMISSION-…]` |
 | `JSON_WEB_MIN_FIRMWARE` `(10, 2)` → `"10.2"` | `test_the_firmware_floor_is_version_parts_not_a_display_string` |
-| `TOKEN_REUSE_MIN_SECONDS` 0 → 60 | `test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped` |
+| `TOKEN_REUSE_MIN_SECONDS` 0 → 60 | `test_the_token_reuse_guard_still_carries_the_lane_stub_placeholder` |
 | LL arm returns "any word" (`word is not None`) | 2 tests in `test_ll.py -k auth` (the eleven-word parametrisation) |
 | bare-JSON arm always `True` | `test_bare_json_reply_never_claims_a_control` |
 | bare-JSON arm always `False` | `test_token_reply_is_the_bare_string_shape_and_is_auth_traffic` |
@@ -667,7 +674,8 @@ absent from the visible tool calls, and they are not:
    `raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')`.
 2. `git show a503b5c:src/aioloxone/protocol/const.py` — my own lane base's **stub** of a module I own, read
    for the same question. Its `Final[Incomplete]`/`Final[int]` lines with `= None` / `= 0` sentinels are what
-   settled item 8 (`TOKEN_REUSE_MIN_SECONDS: Final[int] = 0`) and corroborated the `Incomplete` reading in
+   settled item 8 (`TOKEN_REUSE_MIN_SECONDS: Final[int] = 0` — the lane-stub placeholder, not a shipped
+   value, as round 3 corrected) and corroborated the `Incomplete` reading in
    §12 item 6.
 
 Nothing else on that list was opened, searched, `git show`n, `git log -p`d, `git blame`d or `git diff`ed, in
@@ -676,3 +684,177 @@ either round: no reference project, no `legacy/`, no installed package, no other
 files and the allowed research copies, and the two reads above contributed placeholder sentinels only — no
 logic, no wording, no structure. Round 1's statement stands unchanged: no file listed in `.r3-forbidden` was
 read as a source of behaviour at any point.
+
+## 18. Round 3 — answers to the orchestrator's re-review (CHANGES)
+
+Two code commits and this report: `c31bc01` (item 1), `f9d6754` (item 2), and a `docs:` commit carrying this
+section. The lane base is unchanged — `.r3-removal` holds `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca` — and
+the branch holds exactly that one commit plus this lane's own work (nine commits in `git log` at the time of
+writing: the base, four from round 1, one from round 2's review plus its report, and round 3's two code
+commits plus this report).
+
+### Item 1 (HIGH, C1) — `expected_events` renders the corpus line again, the vector view lives in the tests
+
+`expected_events` is the function `aioloxone.testing.replay.to_expected` feeds into the corpus comparison, so
+its output is `expected.jsonl`, which `docs/corpus.md` §"expected.jsonl" specifies: one object per event, in
+delivery order, in the field shapes of `schema/contract-v1.json` with a `"type"` tag. Round 1 had it emitting
+the vector file's spelling — `{"event": "StateValue", …, "confirmed": true}` — which is the spec's own record
+of §3.6, not the corpus line, and the eight corpus entries that record expected lines disagreed with their
+own evidence. Restored to the documented shape (`src/aioloxone/protocol/messages.py`):
+
+| §3.6 row | line emitted by `expected_events` | note |
+|---|---|---|
+| value entry | `{"type": "state", "uuid": …, "value": …}` | corpus-only tag; **no `confirmed` key** — the flag is implied true once the initial tables are applied, so printing it would add a field the recorded lines never carried |
+| text entry | `{"type": "text_state", "uuid": …, "icon_uuid": …, "text": …}` | contract-v1 `TextStateEvent` plus the tag |
+| daytimer record | `{"type": "daytimer", "uuid": …, "default_value": …, "entries": [timers]}` | minutes still raw (§9.4) |
+| weather record | `{"type": "weather", "uuid": …, "last_update": …, "entries": [forecasts]}` | `datetime.isoformat()`, so the offset prints `+00:00` — the `date-time` form the schema states; `Z` is a different spelling and not what the corpus recorded |
+| `out_of_service` | `{"type": "out_of_service"}` | the tag is the whole event |
+| identifiers 0, 1, 6 | `[]` | unchanged |
+
+The signature is byte-identical to the snapshot (`def expected_events(message: Message) -> list[dict[str,
+Any]]: ...`), so nothing above the call changed: this is a body fix, not an interface change.
+
+The vector-shaped view did not disappear, it moved to where it belongs — a helper inside the tests.
+`tests/protocol/test_messages.py` gained `_vector_view()` (corpus line → `{"event": <contract class>, …}`,
+adding the implied `confirmed` and re-printing the weather instant `Z`) and `_TAG_TO_VECTOR_EVENT`, and the
+three vector-driven tests now run through it. The vectors are still loaded from
+`docs/spec/vectors/messages.json` and still compared key for key; only the direction of the projection
+changed, from "library renders vectors, tests compare" to "library renders corpus lines, tests project".
+
+Three new witnesses, all reading the specification rather than a copy of it:
+
+| test | what it pins | source of truth |
+|---|---|---|
+| `test_no_line_is_written_in_the_vector_spelling` | no emitted line carries `event` or `confirmed`, and every tag is in `aioloxone.testing.corpus.CORPUS_EXPECTED_TYPES` | the loader's own tag list, derived from `schema/corpus-v1.json` |
+| `test_expected_events_has_the_line_shape_docs_corpus_md_documents` | the **key set** of each documented line, parsed out of `docs/corpus.md` at test time (the fenced block under §"expected.jsonl"), plus the documented `23.5` value | `docs/corpus.md` itself |
+| `test_every_line_is_the_contract_shape_plus_its_tag[…]` | 5 params: each tagged row validates against the root `schema/contract-v1.json` `oneOf` (which has `additionalProperties: false` per event, so the vector spelling cannot pass); the `state` row is asserted to be exactly `type`/`uuid`/`value` **and** asserted to be refused by that schema, which is what "corpus-only" means | `schema/contract-v1.json` |
+
+Plus the regression witness the review asked for in effect: `test_expected_events_reproduces_the_shipped_
+expected_jsonl[<entry>]`, nine params, one per corpus entry that records expected lines. Each decodes the
+entry's `frames.jsonl` through `FrameDecoder` (via `aioloxone.testing.replay.decode_frames`, the consumer's
+own path) and compares the rendered lines with the recorded `expected.jsonl` — recorded evidence, no
+hand-written expectation.
+
+**This lane could not run the corpus tests themselves.** `tests/corpus/tables-text-alignment/meta.json` is on
+`.r3-forbidden`, WP-H.2 removed it from the lane tree, and `load_all_corpora` refuses the whole walk without
+it (`CorpusError: tables-text-alignment: meta.json is required`), so all 17 tests of
+`tests/corpus/test_a3_framing_tables.py` error here and did so before this round too. The lane may not read
+that file and may not write it (`tests/corpus/` is the testing lane's row), so this is recorded as
+**BLOCKED-corpus-meta-1** in §8, and the one param above skips for the same reason rather than being faked.
+To answer the finding anyway, the consumer comparison was run in a **throw-away tree** (`/tmp`, never in the
+repository): the nine entries copied, a stand-in `meta.json` written for that one entry from the loader's
+required keys, then `aioloxone.testing.replay.to_expected(corpus)` compared with each recorded
+`expected.jsonl` in both replay modes —
+
+```
+entries compared: 9
+mismatches: 0          # strict=True and strict=False, all nine
+```
+
+so the eight corpus comparisons that fail on `main` pass against this fix, on the shipped files, through the
+shipped consumer. The throw-away tree and its stand-in were deleted; `git status` shows no change under
+`tests/corpus/`.
+
+### Item 2 (C2) — `TOKEN_REUSE_MIN_SECONDS`: placeholder, not a shipped value
+
+Corrected where all three said otherwise, and only there:
+
+* `src/aioloxone/protocol/const.py` — the docstring now reads "`0` is the **lane-stub placeholder** this
+  repository was built with — the value is not in the spec", and drops the claim that the value and type "are
+  exactly what the shipped interface carried". The type `Final[int]` is still the snapshot's; the number is
+  nobody's measurement.
+* `tests/protocol/test_no_io_imports.py` — the test is
+  `test_the_token_reuse_guard_still_carries_the_lane_stub_placeholder` (was
+  `…_carries_the_value_the_interface_shipped`), and its docstring says the same thing. The assertions
+  (`isinstance(…, int)`, `== 0`) are unchanged, so the pin still bites if anyone picks a tolerance — §15's row
+  was re-pointed at the new name.
+* this report — §2, §12 item 8 and §17 now say *lane-stub placeholder; the value is not in the spec
+  (**BLOCKED-const-1**)*. §17's read note keeps the `git show` of the base stub (it is what the sentinel was
+  read from) but no longer presents that sentinel as a shipped value.
+
+The item stays **BLOCKED**, unchanged in §8: no allowed input states the reuse window, `LIVE-CHECKS.md`
+**LC-F.7-1** is the open measurement, and the number belongs to `auth.md` §7.x — the auth lane's or the
+owner's call.
+
+### Item 3 (C3) — `drain_diagnostics` is on the snapshot-regeneration list
+
+§12 item 6's "Additions that need a snapshot regeneration" now names
+`framing.FrameDecoder.drain_diagnostics` next to `ll.Dialect.UPPER_CODE_OBJECT`,
+`ll.Dialect.LOWER_CODE_STRING`, `ll.Dialect.BARE_JSON_STRING` and `messages.TextFile` — the four the
+orchestrator's `interface_check.py` run reports as additions — with the reason `drain_diagnostics` is not
+optional: §10.1 and `AGENTS.md` rule 4 require the layer to hand its diagnostics back as values, so the
+method is behaviour the layer above must reach, not a convenience. The paragraph's closing sentence still
+explains why `framing.decode_frame_*`, `tables.decode_*_records` and `tables.UUID_BYTES` are *not* on that
+list — they are module-level and outside `__all__`, so a regenerated stub does not carry them either.
+
+### Round-3 verification
+
+| check | command | result |
+|---|---|---|
+| ruff (lane) | `uv run --no-sync ruff check <7 lane sources> <6 lane tests>` | **All checks passed!** — the 13 files are listed explicitly, as in §13: the directory form `ruff check src/aioloxone/protocol tests/protocol` also walks the auth lane's `auth.py`, `commands.py` and `crypto.py` stubs and reports **321 errors there, none in a lane file** |
+| ruff (repo) | `uv run --no-sync ruff check .` | 3612 errors — **0 naming a lane path**; every one is another lane's WP-H.2 stub (§6, unchanged) |
+| ruff format (lane) | `uv run --no-sync ruff format --check <same 13 files>` | **13 files already formatted**; repo-wide `--check .` names 26 files, **0 lane files** |
+| mypy (lane) | `uv run --no-sync mypy <7 lane sources> tests/protocol` | **Success: no issues found in 13 source files** |
+| mypy (repo) | `uv run --no-sync mypy` | 538 errors in 20 files, **0 naming a lane path** — byte-equal to the round-2 count |
+| lane tests | `uv run --no-sync pytest tests/protocol -q` | **357 passed, 7 skipped** (round 2: 342 passed, 6 skipped — 348 collected, now 364: **+16 collected, +15 passing, +1 skip**, the new skip being **BLOCKED-corpus-meta-1**) |
+| full suite | `uv run --no-sync pytest -q --continue-on-collection-errors` | **55 failed, 469 passed, 8 skipped, 58 errors** — identical failure and error set to round 2, passed up from 454 |
+| corpus comparison | throw-away `/tmp` tree, `to_expected(corpus)` vs `expected.jsonl`, both modes | **9 entries compared, 0 mismatches** (§18 item 1); the in-tree `tests/corpus` module still errors for the missing `meta.json` |
+| coverage | `uv run --no-sync pytest tests/protocol --cov=aioloxone.protocol --cov-report=json` | **100.00 % on all seven lane modules, 0 missing statements and 0 missing branches**: `__init__` 0 stmts; `const` 24; `framing` 222/46; `ll` 159/52; `messages` **78**/24 (was 76/24: `_iso_utc` out, `_line_text` and `_line_out_of_service` in); `tables` 145/32; `timebase` 41/8 |
+| coverage gate | `uv run --no-sync python scripts/check_coverage.py` | prints all seven lane rows at **100 %**; exits 1 naming **32** non-lane modules (other lanes' stubs, `transport/`, `testing/`), none of them a lane module |
+| prek (lane files) | `uv run --no-sync prek run <hook> --files <13 lane files + this report>` | **Passed** for `trailing-whitespace`, `end-of-file-fixer`, `check-added-large-files`, `detect-private-key`, `ruff-check`, `ruff-format`, **gitleaks**, `protected-files`; `check-yaml/json/toml/symlinks`, `agent-files*` skipped (no matching files); `guard-parity` Passed |
+| prek (whole tree) | `uv run --no-sync prek run --all-files` | still cannot complete, and round 3 records a third cause: `end-of-file-fixer` gets `Permission denied` on `LANE.json` (mode `0444`), the report-only `provenance-gate` hook points at the absent `scripts/provenance/run_gate.sh`, and `pytest-fast` now aborts collecting `tests/r3` on the absent `tests/provenance/git_env.py` |
+| provenance gate | `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed` | **BLOCKED — not runnable here**: `scripts/provenance/` is absent from the lane tree by WP-H.2's allow-list (§10.1), unchanged from rounds 1–2. The binding run is the orchestrator's `scripts/r3/gate.sh protocol` on the imported branch |
+| interface check | `scripts/provenance/interface_check.py src/aioloxone/protocol` | **BLOCKED** for the same reason. Substitute witness re-run this round: `stubgen` over the seven lane modules, snapshot lines absent from the rebuilt stub — `__init__` 0, `const` 1, `framing` 1, `ll` 1, `messages` 2, `tables` 1, `timebase` 1, **total 7**, every one an `__all__` ordering, the absolute-vs-relative `Message` import, or the widened `Message` union. `def expected_events(message: Message) -> list[dict[str, Any]]: ...` is byte-identical to `docs/provenance/interface/aioloxone/protocol/messages.pyi`, so round 3 adds **no** new snapshot need |
+| benchmarks | `uv run --no-sync pytest tests/protocol -k benchmark --benchmark-only --no-cov` | 5 000-state value table **min 9.06 ms** (mean 9.77 ms), text table **min 17.59 ms** (mean 18.10 ms); round 2's mins were 9.28 / 17.93 ms. Round 3 touches no decode path, and the §10.4 ceiling (`mean < 0.2 s`) holds with ≈ 20× headroom |
+| mutation baseline | shadow copy of `HEAD`, `[tool.mutmut]` with `only_mutate` for the six lane modules, `PYTHONPATH=<shadow>/mutants/src PYTEST_ADDOPTS=--no-cov mutmut run` | **1068 mutants generated, 1046 killed (97.9 %), 2 timeouts, 20 survived** — see the table below |
+
+### Round-3 mutation baseline
+
+Shadow at `/tmp/r3-mut3` (`git archive HEAD`, same recipe as §7 and §14: whole-package `source_paths`,
+`only_mutate` for the six statement-carrying lane modules, `also_copy = ["schema/", "docs/spec/vectors",
+"docs/corpus.md"]` — the last entry is new because `test_expected_events_has_the_line_shape…` reads the spec
+document by path — and a shadow test set of `tests/protocol`, `tests/fixtures` and `tests/test_errors.py`).
+
+| count | value |
+|---|---|
+| mutants generated | **1068** (round 2: 1084 — the renderers lost `_iso_utc` and gained two one-line builders) |
+| **killed** | **1046 (97.9 %)** |
+| timeout | 2 — `tables.x_decode_value_records__mutmut_29`, `tables.x_decode_weather_records__mutmut_68`, the same two cursor-step mutations as rounds 1 and 2 |
+| **survived** | **20** — `mutmut results --all true` names the **same 20 ids as round 2** (`diff` of the two survivor lists is empty), none in code round 3 touched |
+| round-3 code specifically | `messages.expected_events` and the six `_line_*` renderers produce **87 mutants, all killed** — the tags, every key name, the implied-`confirmed` omission and the `+00:00` spelling are each covered |
+| unchanged known gap | `messages` still carries exactly the 7 `to_contract_events` survivors of **BLOCKED-contract-stub-1**; the module as a whole is 119 killed / 7 survived |
+
+Survival budget stays the owner's to set (§5.4).
+
+### Round-3 non-vacuity
+
+Three mutations applied one at a time to `messages.py`, each watched failing, each restored
+(`git status` clean afterwards; the same harness as §15):
+
+| mutation | tests that fail |
+|---|---|
+| state line back to the vector spelling (`{"event": "StateValue", …, "confirmed": True}`) | **8 failures**, including all four new witnesses: `test_no_line_is_written_in_the_vector_spelling`, `test_expected_events_has_the_line_shape_docs_corpus_md_documents`, `test_every_line_is_the_contract_shape_plus_its_tag[state]`, `test_expected_events_reproduces_the_shipped_expected_jsonl[{framing-estimated, framing-out-of-service, sample-minimal, tables-value-basic}]` |
+| state line keeps the tag but adds `"confirmed": True` | **7 failures**, the same witnesses minus the `event`-key one — the documented key set and the recorded lines both refuse an invented field |
+| weather `last_update` printed with `Z` instead of `+00:00` | **1 failure**: `test_expected_events_reproduces_the_shipped_expected_jsonl[tables-weather]` — the recorded line is the only place the spelling is pinned, which is why the recorded-evidence test exists |
+
+### Integration smoke
+
+**BLOCKED: integration smoke**, unchanged from §16 and for the same two reasons (the sandbox denies
+`R3_DENY_ROOT`, and `git worktree add` is denied under `CLEAN_ROOM=1`). Confirmed again this round with one
+probe: `ls ~/github` → `Operation not permitted`. Nothing was attempted against the integration repository
+and nothing there was written; the orchestrator runs the block after `scripts/r3/import-lane.sh`.
+
+### Reads the reviewer should know about (round 3)
+
+Nothing `.r3-forbidden` lists was opened this round — not that file's `meta.json`, not a reference, not
+`legacy/`, not another checkout's `src/` or `tests/`. What round 3 did read, all of it permitted:
+`docs/corpus.md` (§"expected.jsonl", the specification item 1 restores), `schema/contract-v1.json` and
+`schema/corpus-v1.json` (tags and field shapes), `docs/spec/protocol.md` §3.6,
+`docs/spec/vectors/messages.json`, the interface snapshot `messages.pyi` under
+`docs/provenance/interface/aioloxone/protocol/`, and — because the finding is about a consumer — the two
+shipped files that consume the function, `src/aioloxone/testing/replay.py` and
+`src/aioloxone/testing/corpus.py`, plus
+`tests/corpus/test_a3_framing_tables.py` to see the comparison the fix has to satisfy and
+`tests/test_schema.py` for how this repository builds a `jsonschema` validator. `src/aioloxone/contract.py`
+was not opened: it is still a WP-H.2 stub here, so the six pre-existing skips and the 7
+`to_contract_events` survivors remain, unchanged by round 3.
