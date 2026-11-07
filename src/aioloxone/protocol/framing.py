@@ -66,10 +66,14 @@ __all__ = [
 ]
 
 #: ``cBinType``, byte 0 of every header: always ``0x03`` (§2.1, [D v16 p. 19]).
-IDENTIFIER_BYTE: Final[int] = 0x03
+#:
+#: Deliberately un-annotated beyond the inferred ``int``: the committed interface
+#: snapshot fixes these two names as plain ``int``, so re-annotating them here
+#: would be an interface change no CG ruling grants (WP-R.3 round 2, item 6).
+IDENTIFIER_BYTE = 0x03
 
-#: The header is exactly 8 bytes (§2.1, [D v16 p. 19]).
-HEADER_LENGTH: Final[int] = 8
+#: The header is exactly 8 bytes (§2.1, [D v16 p. 19]). Snapshot annotation kept.
+HEADER_LENGTH = 8
 
 #: The packed header: ``cBinType``, ``cIdentifier``, ``cInfo``, ``cReserved``,
 #: ``nLen`` (uint32 LE) — ``<BBBBI`` (§2.1, [D v16 p. 19]).

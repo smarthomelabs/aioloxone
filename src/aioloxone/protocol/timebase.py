@@ -48,8 +48,10 @@ __all__ = [
 _SECONDS_2009_UTC: Final = 1_230_768_000
 
 #: 2009-01-01T00:00:00Z as an aware UTC datetime — the single 2009-UTC base
-#: (§9, §10.5).
-EPOCH_2009_UTC: Final[datetime] = datetime(2009, 1, 1, tzinfo=UTC)
+#: (§9, §10.5). Un-annotated like the interface snapshot carries it: the
+#: inferred type is ``datetime``, so nothing is lost, and this module adds no
+#: annotation the snapshot does not grant (WP-R.3 round 2, item 6).
+EPOCH_2009_UTC = datetime(2009, 1, 1, tzinfo=UTC)
 
 #: Minutes in a day. The daytimer ``from``/``to`` domain is closed at
 #: ``0 .. MINUTES_PER_DAY`` inclusive, where 1440 is the *end* of the day
