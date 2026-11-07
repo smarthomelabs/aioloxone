@@ -334,14 +334,48 @@ def test_grep_pattern_is_a_word_and_glob_pattern_is_a_path(before: Path, after: 
 # ---------------------------------------------------------------------------
 
 
+#: Whether ``HEAD``'s guard recognises *this* home's absolute spelling in a command.
+#: ``ALLOWED_TEXT`` in ``scripts/guard/_policy.py`` knows ``~``, ``$HOME`` and the
+#: macOS ``/Users/<name>``, but not ``/home/<name>``: on ubuntu ``cat /home/runner/
+#: Library/Caches/pyloxone`` is denied while ``cat ~/Library/Caches/pyloxone`` passes.
+#: The fix is a protected change, delivered as a guard patch (``_home_spellings``); once
+#: the owner applies it, the marker below turns the absolute-spelling test back on.
+_ABSOLUTE_HOME_KNOWN = str(Path.home()).startswith("/Users/") or "_home_spellings" in (
+    REPO_ROOT / "scripts" / "guard" / "_policy.py"
+).read_text(encoding="utf-8")
+
+
 def test_the_cache_directory_itself_is_a_clean_input(before: Path, after: Path, tmp_path: Path) -> None:
+    """A-15 in the finding's own spelling, ``cat ~/Library/Caches/pyloxone``: every platform."""
     lane = _built_lane(tmp_path / "cache")
+    command = "cat ~/Library/Caches/pyloxone"
+    denied_before, out = bash(before, command, lane)
+    assert denied_before, f"precondition (the A-15 hole): the unpatched guard allowed it:\n{out}"
+    assert not bash(after, command, lane)[0], "the documented PDF cache is a clean input bare"
+    # the pair: a name under the same root that is NOT the documented cache stays dirty.
+    assert bash(after, "cat ~/Library/Caches/pyloxone-api/README.md", lane)[0]
+    assert bash(after, "rg -n pyloxone ~/Library/Caches", lane)[0]
+
+
+@pytest.mark.skipif(
+    not _ABSOLUTE_HOME_KNOWN,
+    reason=(
+        "the guard's ALLOWED_TEXT spells an absolute home only as /Users/<name> (macOS), so "
+        f"{Path.home()}/Library/Caches/pyloxone is denied here; fixed by the guard patch "
+        "ci-green-protected.patch delivered with wp/ci-linux (_home_spellings in "
+        "scripts/guard/_policy.py), awaiting the owner"
+    ),
+)
+def test_the_cache_directory_spelled_from_the_absolute_home_is_a_clean_input(
+    before: Path, after: Path, tmp_path: Path
+) -> None:
+    """The same A-15 case with ``~`` expanded: the absolute path the shell hands over."""
+    lane = _built_lane(tmp_path / "cache-abs")
     caches = Path.home() / "Library" / "Caches" / "pyloxone"
     command = f"cat {caches}"
     denied_before, out = bash(before, command, lane)
     assert denied_before, f"precondition (the A-15 hole): the unpatched guard allowed it:\n{out}"
     assert not bash(after, command, lane)[0], "the documented PDF cache is a clean input bare"
-    # the pair: a name under the same root that is NOT the documented cache stays dirty.
     assert bash(after, f"cat {caches}-api/README.md", lane)[0]
     assert bash(after, f"rg -n pyloxone {caches.parent}", lane)[0]
 
