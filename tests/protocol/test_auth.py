@@ -2451,3 +2451,184 @@ def test_a_fresh_token_command_gets_its_own_retry_after_another_spent_one() -> N
     assert [type(a).__name__ for a in actions] == ["Send"]
     assert _word(actions[0]) == "getkey"
     assert rig.machine.token is not None
+
+
+# ------------------------------------------- what the §8.4 classes must also carry
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (401, "credentials-rejected"),
+        (403, "token-rights-denied"),
+        (420, "auth-deadline"),
+        (400, "token-acquisition-refused"),
+        (500, "token-acquisition-refused"),
+    ],
+    ids=["401", "403", "420-deadline", "400", "500"],
+)
+def test_the_answered_code_travels_in_the_error_it_came_from(code: int, reason: str) -> None:
+    """§8.2 with §8.4: a failure the device answered carries the code it answered.
+
+    The vectors pin the reason word and the class; the code is the third part of what
+    a consumer sees, and it is the only thing that tells an operator whether the
+    Miniserver said "no credentials", "no rights" or "not yet" (§8.2's code list).
+    """
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    actions = rig.reply("getjwt", code)
+    assert len(actions) == 1
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == reason
+    assert first.error.code == code
+
+
+def test_a_key_request_the_device_refused_carries_its_code() -> None:
+    """§2.5 with §8.2: ``getkey2`` refused is a connection failure naming the code."""
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    actions = rig.reply("getkey2", 401)
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "key-request-rejected"
+    assert first.error.code == 401
+
+
+def test_a_fatal_ll_code_on_a_token_command_carries_its_code() -> None:
+    """§8.2 with §4.10: ``423`` on ``checktoken`` is user-disabled, code and all."""
+    rig = Rig()
+    rig.token_login()
+    rig.check()
+    rig.reply("getkey")
+    actions = rig.reply("checktoken", 423)
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert isinstance(first.error, LoxoneUserDisabledError)
+    assert first.error.reason == "user-disabled"
+    assert first.error.code == 423
+
+
+def test_a_failure_of_shape_carries_no_code_because_nothing_answered() -> None:
+    """§8.4: a reply that is unusable names no code; only an answer has one.
+
+    Reading the machine's own 200 into the error would tell the operator the device
+    refused, when in fact it answered successfully with nothing usable in it.
+    """
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    actions = rig.reply("getjwt", 200, value={})
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "salt-unusable"
+    assert first.error.code is None
+
+
+def test_a_successful_exchange_clears_the_public_key_streak() -> None:
+    """§2.6: the streak counts consecutive failures, so success resets it.
+
+    Without the reset four exchanges spread over a day — each one fixing a transient
+    fetch failure — would reach ``PUBLIC_KEY_FAILURE_LIMIT`` and start telling the
+    user their stored key is the suspect when every key was accepted in the end.
+    """
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange", 401)
+    rig.start(token=False)
+    rig.reply("keyexchange", 401)
+    assert rig.machine.public_key_failures == 2
+    assert rig.machine.public_key_repair_hint is False
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    assert rig.machine.public_key_failures == 0
+    assert rig.machine.public_key_repair_hint is False
+
+
+@pytest.mark.parametrize(
+    ("carried", "stored"),
+    [(KEY_HEX, KEY_HEX), (None, ""), ("", ""), (0, "")],
+    ids=["text", "missing", "blank", "not-text"],
+)
+def test_the_key_stored_with_a_token_comes_from_the_reply_that_granted_it(carried: object, stored: str) -> None:
+    """§4.1 with §9.2: the key the token will be hashed with is the reply's, as text.
+
+    A grant that names no key, or names one that is not text, stores the empty
+    string: the next ``401`` then fetches a key rather than hashing the token against
+    something the device never sent (§4.4a).
+    """
+    value: dict[str, object] = {**_grant(Rig().now), "key": carried}
+    if carried is None:
+        value.pop("key")
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    rig.reply("getjwt", 200, value=value)
+    assert rig.held_token().key == stored
+
+
+def test_every_failure_the_machine_surfaces_names_a_reason_and_a_message() -> None:
+    """§8.4: every surfaced error is a reason word **and** a sentence.
+
+    The reason word is what the contract maps; the message is what a log line and a
+    UI show. A failure with an empty message is undiagnosable after the fact, and
+    these paths are reached by firmware behaviour nobody has captured.
+    """
+
+    def keyexchange_refused(rig: Rig) -> list[Action]:
+        rig.start(token=False)
+        return rig.reply("keyexchange", 400)
+
+    def key_request_refused(rig: Rig) -> list[Action]:
+        rig.start(token=False)
+        rig.reply("keyexchange")
+        return rig.reply("getkey2", 401)
+
+    def credentials_refused(rig: Rig) -> list[Action]:
+        rig.start(token=False)
+        rig.reply("keyexchange")
+        rig.reply("getkey2")
+        return rig.reply("getjwt", 403)
+
+    def user_disabled(rig: Rig) -> list[Action]:
+        rig.token_login()
+        rig.check()
+        rig.reply("getkey")
+        return rig.reply("checktoken", 423)
+
+    def blocked(rig: Rig) -> list[Action]:
+        rig.password_login()
+        return rig.close(4003)
+
+    def refresh_limit(rig: Rig) -> list[Action]:
+        rig.token_login()
+        rig.enter_refreshing()
+        rig.fail_refreshes(2)
+        return rig.reply("refreshjwt", 400, shape="upper_code_object")
+
+    def deadline(rig: Rig) -> list[Action]:
+        rig.start(token=False)
+        rig.reply("keyexchange")
+        return rig.timeout()
+
+    for drive_case, reason in [
+        (keyexchange_refused, "keyexchange-rejected"),  # §2.5: only 401 names the key
+        (key_request_refused, "key-request-rejected"),
+        (credentials_refused, "token-rights-denied"),
+        (user_disabled, "user-disabled"),
+        (blocked, "user-blocked"),
+        (refresh_limit, "token-refresh-failed"),
+        (deadline, "timeout"),
+    ]:
+        rig = Rig()
+        actions = drive_case(rig)
+        failures = [action for action in actions if isinstance(action, Fail)]
+        assert failures, reason
+        error = failures[0].error
+        assert error.reason == reason, f"{reason}: {error.reason!r}"
+        assert str(error).strip(), f"{reason}: an error with no message"
