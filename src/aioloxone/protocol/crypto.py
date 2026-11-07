@@ -22,8 +22,8 @@ What lives in this module, in one place each:
   :func:`decrypt_control`.
 
 Every secret this module touches stays out of a message, a ``repr`` and a
-diagnostic (§9.1); the dataclasses holding one mark that field
-``repr=False``.
+diagnostic (§9.1); the dataclasses holding one print the field name and a
+hidden marker instead of the value.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, unquote
@@ -303,17 +303,33 @@ def _strip_one_pad(data: bytes) -> bytes:
     return data
 
 
+#: What a secret value prints as inside a ``repr`` of this module (§9.1): the
+#: field is named, the value is not, and the mark is too short to truncate into
+#: anything useful.
+_HIDDEN_MARK: Final[str] = "<hidden>"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SessionKey:
     """The AES-256 key and IV negotiated once per socket (§2.1, §7.1).
 
     There is **no per-message IV on the wire**: the IV is the exchanged one
-    [D v16 p. 27, websocket steps 1 and 4]. Both fields are secrets (§9.1) and
-    carry ``repr=False``.
+    [D v16 p. 27, websocket steps 1 and 4]. Both fields are secrets (§9.1), so
+    :meth:`__repr__` prints the two names and no value.
     """
 
-    key: bytes = field(repr=False)
-    iv: bytes = field(repr=False)
+    key: bytes
+    iv: bytes
+
+    def __repr__(self) -> str:
+        """Return a ``repr`` naming both fields and carrying neither value (§9.1).
+
+        The interface pins ``key`` and ``iv`` as plain fields, so the hiding is
+        this method's job rather than a per-field flag: writing it here keeps the
+        pinned field list byte-for-byte and still keeps a secret out of a log line
+        that formats the whole object.
+        """
+        return f"SessionKey(key={_HIDDEN_MARK}, iv={_HIDDEN_MARK})"
 
     def __post_init__(self) -> None:
         """Reject a key or IV of a size this protocol cannot use (§2.1).
@@ -399,16 +415,21 @@ class Salt:
 
     ``hex`` is a short lower-case hex string — Loxone's own client draws two
     random bytes and prints four hex digits [X, ``generateSalt``] — and
-    ``uses`` counts the commands built under it. Both values are secrets: the
-    salt never reaches a log line, an exception message or a ``repr``
-    (§5.3, §9.1), so ``hex`` carries ``repr=False``.
+    ``uses`` counts the commands built under it. The salt is a secret: it never
+    reaches a log line, an exception message or a ``repr`` (§5.3, §9.1), which is
+    what :meth:`__repr__` exists to keep true while ``hex`` stays the plain
+    field the interface pins.
 
     ``created`` is injected: this layer reads no clock (§Improvements).
     """
 
-    hex: str = field(repr=False)
+    hex: str
     created: datetime
     uses: int = 0
+
+    def __repr__(self) -> str:
+        """Return a ``repr`` that hides the salt and keeps the schedulable fields (§5.3)."""
+        return f"Salt(hex={_HIDDEN_MARK}, created={self.created!r}, uses={self.uses!r})"
 
     @classmethod
     def generate(cls, now: datetime, *, rng: random.Random | None = None) -> Salt:

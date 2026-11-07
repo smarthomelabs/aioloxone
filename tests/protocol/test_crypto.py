@@ -25,6 +25,7 @@ import hmac as hmac_module
 import json
 import random
 from collections.abc import Callable, Mapping
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal
@@ -662,6 +663,26 @@ def test_secrets_stay_out_of_repr_and_therefore_out_of_logs() -> None:
     # never a value anything prints; what matters is that no object a consumer
     # could log renders one (§5.3).
     assert salt.hex in encryption_plaintext("cmd", salt.hex)
+
+
+def test_the_secret_fields_are_plain_and_the_repr_hides_them() -> None:
+    """§9.1 with the pinned interface: plain fields, and a repr that leaves the value out.
+
+    The interface snapshot pins ``SessionKey.key``/``iv`` and ``Salt.hex`` as plain
+    fields, so the hiding cannot be a ``field(repr=False)`` flag on a copy of the
+    field list — it is an explicit ``__repr__`` on the class. That is what this pins:
+    the fields are still there, readable and constructible by keyword, and what prints
+    is the field name and a marker.
+    """
+    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    salt = Salt.generate(NOW)
+    assert [item.name for item in fields(SessionKey)] == ["key", "iv"]
+    assert [item.name for item in fields(Salt)] == ["hex", "created", "uses"]
+    assert all(item.repr is not False for item in (*fields(SessionKey), *fields(Salt)))
+    assert repr(session) == "SessionKey(key=<hidden>, iv=<hidden>)"
+    assert repr(salt) == f"Salt(hex=<hidden>, created={salt.created!r}, uses={salt.uses!r})"
+    # A rotating salt still shows the schedulable half, which is what §5.2 reads.
+    assert "uses=1" in repr(salt.record_use())
 
 
 # ---------------------------------------------------- the refusals of §2.2 and §7.7
