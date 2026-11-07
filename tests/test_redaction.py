@@ -19,11 +19,12 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone import redaction
 from aioloxone.contract import Target, TokenChanged, TokenData, to_jsonable
 from aioloxone.redaction import (
     PERSONAL_FIELDS,
     REDACTION_MARKER,
-    SECRET_FIELDS,
+    is_marked,
     is_personal_field,
     is_personal_section,
     owner_hint,
@@ -401,18 +402,33 @@ def test_redaction_is_idempotent_and_never_leaves_a_marked_value(value: object) 
         assert once["rooms"][UUID]["name"] == REDACTION_MARKER
 
 
-def test_secret_fields_are_named_once_and_are_not_personal_fields() -> None:
-    """The secret set is a different question from SR-7.5's, and both live here."""
-    assert SECRET_FIELDS.keys() | PERSONAL_FIELDS.keys() == {
-        "ms_info",
-        "current_user",
-        "project_names",
-        "raw_personal_sections",
-        "token_data",
-        "target",
-    }
+def test_the_module_exports_one_rule_set_and_keeps_the_secrets_private() -> None:
+    """CG-G10-6 rule 1: ``PERSONAL_FIELDS`` is the only published set.
+
+    The credential and address marks are the module's private table, so a
+    consumer cannot pick the "other" list, and they stay out of
+    ``PERSONAL_FIELDS``, which is SR-7.5's list field for field. What the
+    public surface promises is one question — :func:`is_marked` — and one set.
+    """
+    published = [name for name in redaction.__all__ if name.upper().endswith("FIELDS")]
+    assert published == ["PERSONAL_FIELDS"]
+    assert not hasattr(redaction, "SECRET_FIELDS")
+    # The secret marks still hold, reached through the one public question.
+    assert is_marked("token_data", "token")
+    assert is_marked("target", "host")
+    assert is_marked("target", "serial")
     assert not is_personal_field("token_data", "token")
     assert not is_personal_field("target", "host")
+    # …and no other module in the package publishes a rule set of its own.
+    offenders: list[str] = []
+    for path in Path("src/aioloxone").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                name = node.target.id
+                if name.endswith("_FIELDS") and not name.startswith("_") and path.name != "redaction.py":
+                    offenders.append(f"{path}:{name}")
+    assert not offenders
 
 
 def test_the_contract_event_enum_is_the_schema_event_enum() -> None:

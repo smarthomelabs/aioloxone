@@ -15,19 +15,22 @@ Two sets, deliberately different in meaning:
     latitude/longitude/altitude, currency, the current user's name and uuid,
     media-server MAC/hosts, and every project-chosen name (rooms,
     categories, controls, operating-mode names). This set **is** SR-7.5's
-    list; the structure-model view of it is pinned for the whole library by
-    vector ``SI-31-personal-field-marks-pinned`` of
+    list, and it is the only rule set this module exports (CG-G10-6 rule 1,
+    T-45: exactly one such set exists library-wide); the structure-model view
+    of it is pinned for the whole library by vector
+    ``SI-31-personal-field-marks-pinned`` of
     `docs/spec/vectors/structure-index.json`, and ``tests/test_redaction.py``
     loads that vector rather than restating its values.
 
-``SECRET_FIELDS``
-    values that are not project data but a credential or a device address:
-    the persisted token value (`docs/contract.md` §TokenData — "The token
-    value is a secret ... it never enters a log line") and every member of
-    the resolved target record (`docs/contract.md` §Target — "Its members are
-    personal data ... never safe to log or serialise unredacted"). They live
-    here and nowhere else so a leak hunt has one file to read; they stay out
-    of ``PERSONAL_FIELDS`` because that name is pinned to SR-7.5's list.
+The secret values are held in the module-private ``_SECRET_FIELDS`` table:
+the persisted token value (`docs/contract.md` §TokenData — "The token value
+is a secret ... it never enters a log line") and every member of the
+resolved target record (`docs/contract.md` §Target — "Its members are
+personal data ... never safe to log or serialise unredacted"). That table is
+not a second rule set and is deliberately not exported:
+``PERSONAL_FIELDS`` stays SR-7.5's list field for field, a caller's one
+question is :func:`is_marked`, and the table still lives here and nowhere
+else so a leak hunt has one file to read.
 
 The behaviour these rules feed:
 
@@ -63,12 +66,10 @@ if TYPE_CHECKING:
 __all__ = [
     "PERSONAL_FIELDS",
     "REDACTION_MARKER",
-    "SECRET_FIELDS",
     "is_marked",
     "is_personal_field",
     "is_personal_section",
     "is_raw_block",
-    "is_secret_field",
     "mapping_values_are_marked",
     "owner_hint",
     "owner_of",
@@ -108,9 +109,10 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "raw_personal_sections": frozenset({"mediaServer"}),
 }
 
-#: Secrets that are not structure-file fields: the token value, and the
-#: address members of the resolved target record.
-SECRET_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+#: Credentials and device addresses: the private half of this module's marks,
+#: not a second exported rule set (see the module docstring and CG-G10-6 rule
+#: 1). The token value, and the address members of the resolved target record.
+_SECRET_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "token_data": frozenset({"token"}),
     "target": frozenset({"cloud_domain", "host", "port", "serial"}),
 }
@@ -135,7 +137,7 @@ _PROJECT_NAMES: Final[frozenset[str]] = PERSONAL_FIELDS["project_names"]
 _PROJECT_OWNERS: Final[frozenset[str]] = frozenset(leaf.split(".", 1)[0] for leaf in _PROJECT_NAMES)
 
 #: Group keys of both sets: what an object's own fields are looked up under.
-_OWNERS: Final[frozenset[str]] = frozenset(PERSONAL_FIELDS) | frozenset(SECRET_FIELDS) | _PROJECT_OWNERS
+_OWNERS: Final[frozenset[str]] = frozenset(PERSONAL_FIELDS) | frozenset(_SECRET_FIELDS) | _PROJECT_OWNERS
 
 
 def _snake(name: str) -> str:
@@ -194,9 +196,9 @@ def is_personal_field(owner: str, key: str) -> bool:
     return f"{owner}.{key}" in _PROJECT_NAMES
 
 
-def is_secret_field(owner: str, key: str) -> bool:
+def _is_secret_field(owner: str, key: str) -> bool:
     """Return whether ``owner.key`` carries a credential or a device address."""
-    return key in SECRET_FIELDS.get(owner, frozenset())
+    return key in _SECRET_FIELDS.get(owner, frozenset())
 
 
 def is_raw_block(owner: str, key: str) -> bool:
@@ -265,8 +267,13 @@ def _singular(key: str) -> str:
 
 
 def is_marked(owner: str, key: str) -> bool:
-    """Return whether the value behind ``owner.key`` must carry the marker."""
-    return is_personal_field(owner, key) or is_secret_field(owner, key)
+    """Return whether the value behind ``owner.key`` must carry the marker.
+
+    This is the one question a caller asks. It joins the exported personal
+    field set with the module-private secret table, so no consumer has to know
+    that two tables sit behind it, and no second rule set is published.
+    """
+    return is_personal_field(owner, key) or _is_secret_field(owner, key)
 
 
 def redacted_payload(obj: object) -> object:

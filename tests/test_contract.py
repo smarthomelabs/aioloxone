@@ -808,6 +808,198 @@ def _is_class_var(node: ast.AnnAssign) -> bool:
     return "ClassVar" in ast.unparse(node.annotation)
 
 
+def _normalise(text: str) -> str:
+    """Return the canonical spelling of one annotation, snapshot or live alike.
+
+    Args:
+        text: The annotation as written in the snapshot or in the live source.
+
+    Returns:
+        The re-unparsed expression, so spacing and bracket style cannot make a
+        difference that is not one.
+    """
+    return ast.unparse(ast.parse(text, mode="eval").body)
+
+
+def _live_annotations(fn: object) -> dict[str, str]:
+    """Return a callable's annotations, normalised, ``return`` included.
+
+    Args:
+        fn: The callable to read.
+
+    Returns:
+        Its ``__annotations__`` with every string value re-unparsed. The live
+        modules use ``from __future__ import annotations``, so the values are
+        the source text and the comparison is text to text.
+    """
+    raw = cast("dict[str, object]", getattr(fn, "__annotations__", {}))
+    return {name: _normalise(value) for name, value in raw.items() if isinstance(value, str)}
+
+
+#: Public annotations that differ from the committed interface snapshot, each
+#: with the ruling that authorised the difference. The snapshot has not been
+#: regenerated since CG-1 was accepted on 2026-11-01, so the ruled shape and the
+#: snapshot disagree; a lane never regenerates the snapshot (CG-G10-12), so the
+#: disagreement is pinned here by name. A new difference fails the test below,
+#: and one of these that has gone away fails it too — that is the owner's signal
+#: that the snapshot has caught up and the entry can go. The third pending item,
+#: CG-3's ``redact=`` keyword, is an added parameter rather than a changed
+#: annotation, so :func:`_extra_parameters` is what pins it.
+AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
+    "contract.MiniserverSession.subscribe(cb)": "CG-1: the per-uuid callback may return an awaitable",
+    "contract.MiniserverSession.subscribe_events(cb)": "CG-1: the event callback may return an awaitable",
+    "contract.MiniserverSession.subscribe_connection(cb)": "CG-1: the lifecycle callback may return an awaitable",
+    "contract.MiniserverSession.subscribe_structure_changed(cb)": (
+        "CG-1: the structure-reload callback may return an awaitable"
+    ),
+}
+
+Drift = dict[str, tuple[str, str | None]]
+
+
+def _record(drift: Drift, path: str, key: str, node: ast.expr, annotations: dict[str, str]) -> None:
+    """Add one annotation difference to ``drift``.
+
+    Args:
+        drift: The differences found so far, keyed by snapshot path.
+        path: The snapshot path, addressed as ``contract.member``,
+            ``contract.Class.member``, ``contract.Class.method(param)`` or
+            ``contract.Class.method -> return``.
+        key: The name to look up in ``annotations``.
+        node: The snapshot's annotation expression.
+        annotations: The live annotations, normalised.
+    """
+    expected = ast.unparse(node)
+    live = annotations.get(key)
+    if _normalise(expected) != live:
+        drift[path] = (expected, live)
+
+
+def _callable_drift(path: str, node: ast.FunctionDef | ast.AsyncFunctionDef, live: object | None) -> Drift:
+    """Return the annotation differences of one callable.
+
+    Args:
+        path: The snapshot path of the callable.
+        node: Its snapshot definition.
+        live: The live callable, or ``None`` when the module has no such name.
+
+    Returns:
+        One entry per parameter annotation and the return annotation that
+        differs.
+    """
+    if live is None:
+        return {path: ("the snapshot declares it", None)}
+    annotations = _live_annotations(live)
+    drift: Drift = {}
+    for arg in [*node.args.args, *node.args.kwonlyargs]:
+        if arg.arg not in ("self", "cls") and arg.annotation is not None:
+            _record(drift, f"{path}({arg.arg})", arg.arg, arg.annotation, annotations)
+    if node.returns is not None:
+        _record(drift, f"{path} -> return", "return", node.returns, annotations)
+    return drift
+
+
+def _class_drift(node: ast.ClassDef) -> Drift:
+    """Return the annotation differences of one snapshot class and its methods.
+
+    Args:
+        node: The snapshot's class definition.
+
+    Returns:
+        One entry per attribute, parameter and return annotation that differs.
+    """
+    live_class = getattr(contract_module, node.name, None)
+    if live_class is None:
+        return {f"contract.{node.name}": ("the snapshot declares it", None)}
+    annotations = _live_annotations(live_class)
+    drift: Drift = {}
+    for stmt in node.body:
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            _record(drift, f"contract.{node.name}.{stmt.target.id}", stmt.target.id, stmt.annotation, annotations)
+        elif isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
+            live_member = _live_member(live_class, stmt.name)
+            drift.update(_callable_drift(f"contract.{node.name}.{stmt.name}", stmt, live_member))
+    return drift
+
+
+def _annotation_drift(tree: ast.Module) -> Drift:
+    """Compare every annotation the snapshot spells out against the live module.
+
+    Args:
+        tree: The parsed snapshot.
+
+    Returns:
+        A mapping of snapshot path to ``(snapshot text, live annotation or
+        None)`` for every difference — module constants, class attributes and
+        ``ClassVar`` members, dataclass fields, parameters and return types.
+    """
+    module_annotations = _live_annotations(contract_module)
+    drift: Drift = {}
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            _record(drift, f"contract.{node.target.id}", node.target.id, node.annotation, module_annotations)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            drift.update(_callable_drift(f"contract.{node.name}", node, getattr(contract_module, node.name, None)))
+        elif isinstance(node, ast.ClassDef):
+            drift.update(_class_drift(node))
+    return drift
+
+
+def _live_member(live_class: type, name: str) -> object | None:
+    """Return the live callable behind a snapshot method, unwrapped.
+
+    Args:
+        live_class: The live class the snapshot describes.
+        name: The member name.
+
+    Returns:
+        The function, with a property reduced to its getter and a classmethod or
+        staticmethod to its function, or ``None`` when the class has no such
+        member.
+    """
+    member = inspect.getattr_static(live_class, name, None)
+    if member is None:
+        return None
+    if isinstance(member, property):
+        return cast("object", member.fget)
+    if isinstance(member, classmethod | staticmethod):
+        return cast("object", member.__func__)
+    return cast("object", member)
+
+
+def test_the_public_annotations_match_the_committed_snapshot() -> None:
+    """The snapshot's annotations are compared, not only its names.
+
+    A field that keeps its name and changes its type is the drift a consumer
+    cannot see coming: ``TokenData.token_rights`` becoming a ``str`` would leave
+    every name-only check green. So every annotation the snapshot spells out is
+    compared with the live one, and the only differences allowed are the named,
+    ruled entries in :data:`AUTHORED_ANNOTATION_DELTA`.
+    """
+    drift = _annotation_drift(_snapshot_tree("contract.pyi"))
+    unexpected = {path: pair for path, pair in drift.items() if path not in AUTHORED_ANNOTATION_DELTA}
+    stale = {path: drift[path] for path in AUTHORED_ANNOTATION_DELTA if path not in drift}
+    assert not unexpected, f"annotation drift with no ruling behind it: {unexpected}"
+    assert not stale, f"ruled annotation delta no longer needed (snapshot regenerated?): {stale}"
+
+
+def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
+    """CG-1's widening is implemented, and the snapshot still says otherwise.
+
+    The second half of the pin above: it fails if a live callback annotation
+    reverts to the snapshot's narrower shape — the accepted ruling would be
+    unimplemented — so the delta list cannot quietly hollow out in either
+    direction.
+    """
+    live = _annotation_drift(_snapshot_tree("contract.pyi"))
+    for path, ruling in AUTHORED_ANNOTATION_DELTA.items():
+        assert path in live, f"{path}: {ruling}"
+        snapshot_text, live_text = live[path]
+        assert live_text is not None
+        assert "Awaitable" in live_text
+        assert "Awaitable" not in snapshot_text
+
+
 def _snapshot_classes(tree: ast.Module) -> dict[str, tuple[list[str], list[str]]]:
     """Read each snapshot class as its attributes and its method signatures.
 
@@ -922,19 +1114,22 @@ def _live_methods(live: type) -> set[str]:
     return out
 
 
-#: The names R.3 adds to ``aioloxone.__all__`` beyond the committed snapshot, each
-#: with the ruling that authorises it. §5 allows an additive change and asks for
-#: the delta to be named, so the delta is pinned rather than left open.
+#: The names R.3 adds to ``aioloxone.__all__`` beyond the committed snapshot,
+#: each with the ruling that authorises it. §5 allows an additive change and
+#: asks for the delta to be named, so the delta is pinned rather than left open.
+#: Every one of the three is a public name of the module the root re-exports:
+#: the committed ``contract.pyi`` and ``errors.pyi`` list it in their own
+#: ``__all__``, so leaving it off the root would make the root an incomplete
+#: view of those two modules.
 #:
-#: * ``Target`` — CG-G10-13: "``Target`` is exported and ``__all__`` is regenerated".
-#: * ``StructureStore`` — SR-1.8: the store is part of the session surface a
-#:   consumer receives, so it has to be reachable from the package root.
-#: * ``PERSONAL_FIELDS``, ``REDACTION_MARKER``, ``SECRET_FIELDS``,
-#:   ``redacted_payload`` — CG-3: one set, one helper, and the integration may
-#:   not redefine them, so they are exported from the package root too.
-AUTHORED___ALL___DELTA: frozenset[str] = frozenset(
-    {"Target", "StructureStore", "PERSONAL_FIELDS", "REDACTION_MARKER", "SECRET_FIELDS", "redacted_payload"}
-)
+#: * ``Target`` — CG-G10-13 (the resolved target record, in ``contract.pyi.__all__``).
+#: * ``StructureStore`` — CG-G10-3 (the structure-cache seam, in ``contract.pyi.__all__``).
+#: * ``LoxoneArgumentError`` — CG-G10-8 (the refusal class, in ``errors.pyi.__all__``).
+#:
+#: The redaction names are **not** here: CG-3 and CG-G10-6 name them as members
+#: of ``aioloxone.redaction``, and ``PERSONAL_FIELDS`` is that module's single
+#: published set.
+AUTHORED___ALL___DELTA: frozenset[str] = frozenset({"Target", "StructureStore", "LoxoneArgumentError"})
 
 
 def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
@@ -993,15 +1188,87 @@ def test_the_package_exports_the_snapshot_list_plus_the_ruled_delta() -> None:
     assert live - set(snap_all) == AUTHORED___ALL___DELTA
 
 
-def test_the_redaction_names_the_contract_needs_are_exported() -> None:
-    """CG-3's single set and its two entry points are public, not buried.
+def test_the_redaction_surface_stays_in_the_module_cg_3_names() -> None:
+    """CG-3 and CG-G10-6 put the rule set in ``aioloxone.redaction`` — not here.
 
-    The package's snapshot list predates R.3, so this pins the addition the
-    ruling asks for: ``PERSONAL_FIELDS``, ``redacted_payload`` and
-    ``to_jsonable`` reachable from ``aioloxone`` itself, in one place.
+    The serialiser's entry point ``to_jsonable`` is a contract name and stays on
+    the package root; the redaction names are reached through the module the
+    ruling names, so ``PERSONAL_FIELDS`` has exactly one address in the library
+    and the root grows no redaction alias for it.
     """
-    assert "PERSONAL_FIELDS" in aioloxone.__all__
-    assert "redacted_payload" in aioloxone.__all__
     assert "to_jsonable" in aioloxone.__all__
-    assert aioloxone.PERSONAL_FIELDS is redaction_module.PERSONAL_FIELDS
-    assert aioloxone.redacted_payload is redaction_module.redacted_payload
+    for name in ("PERSONAL_FIELDS", "REDACTION_MARKER", "redacted_payload"):
+        assert name not in aioloxone.__all__, name
+        assert hasattr(redaction_module, name), name
+    assert redaction_module.redacted_payload.__module__ == "aioloxone.redaction"
+
+
+def test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked() -> None:
+    """R1 regression: a parsed ``Structure`` is a dataclass *and* has a lean view.
+
+    The structure model is a dataclass, and it holds the raw document, tag sets
+    and details no consumer may see. Walking its fields first made
+    :func:`to_jsonable` and :func:`redacted_payload` raise on exactly the
+    members their own lean view exists to leave out, so a snapshot of a real
+    parsed structure could not be serialised at all. The object's own view is
+    asked first (`structure.md` SR-1.8).
+    """
+
+    @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+    class ParsedStructure:
+        """A stand-in for the structure layer's model object."""
+
+        last_modified: str
+        tag_names: frozenset[str]
+        details: Mapping[str, object]
+
+        def to_jsonable(self) -> Mapping[str, object]:
+            return {"last_modified": self.last_modified, "ms_info": {"serial_nr": "12345678"}}
+
+    parsed = ParsedStructure(last_modified="2026-11-07T00:00:00Z", tag_names=frozenset({"heat"}), details={"raw": {}})
+    assert to_jsonable(parsed) == {
+        "last_modified": "2026-11-07T00:00:00Z",
+        "ms_info": {"serial_nr": "12345678"},
+    }
+
+    snap = Snapshot(structure=parsed, states={})  # type: ignore[arg-type]
+    assert to_jsonable(snap)["structure"] == {
+        "last_modified": "2026-11-07T00:00:00Z",
+        "ms_info": {"serial_nr": "12345678"},
+    }
+    # The view is still redacted: asking the object is not the same as trusting it.
+    assert to_jsonable(snap, redact=True)["structure"]["ms_info"] == {"serial_nr": "[redacted]"}
+    payload = cast("dict[str, object]", redaction_module.redacted_payload(snap))
+    assert cast("dict[str, object]", payload["structure"])["ms_info"] == {"serial_nr": "[redacted]"}
+    # The rule holds at depth too, not only for the object handed in.
+    nested = cast("dict[str, object]", to_jsonable([snap], redact=True)[0])
+    nested_structure = cast("dict[str, object]", nested["structure"])
+    assert nested_structure["last_modified"] == "2026-11-07T00:00:00Z"
+
+    @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+    class SameMembersNoView:
+        """The same three members with no lean view: now the walk must refuse."""
+
+        last_modified: str
+        tag_names: frozenset[str]
+        details: Mapping[str, object]
+
+    bare = SameMembersNoView(last_modified="x", tag_names=frozenset({"heat"}), details={"raw": {}})
+    with pytest.raises(TypeError, match="frozenset"):
+        to_jsonable(bare)
+
+
+def test_a_lean_view_that_returns_itself_is_refused() -> None:
+    """A ``to_jsonable()`` that says "me" says nothing, and the walk must not spin.
+
+    The contract's answer to anything it cannot express is one ``TypeError``
+    (`docs/contract.md` §Serialisation), so a self-returning view raises that
+    rather than reaching ``RecursionError`` in a consumer's log line.
+    """
+
+    class Circular:
+        def to_jsonable(self) -> object:
+            return self
+
+    with pytest.raises(TypeError, match="returned the object itself"):
+        to_jsonable(Circular())

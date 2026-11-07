@@ -9,6 +9,14 @@ Version 0.0.1 on PyPI remains a name-reserving placeholder.
 
 The library speaks HTTP and the websocket exclusively through an
 `aiohttp.ClientSession` owned by the caller and never imports Home Assistant.
+
+This package root re-exports the names the committed interface snapshot
+lists (``docs/provenance/interface/aioloxone/__init__.pyi``) plus the three
+public names the accepted CG rulings add to the contract and error surfaces —
+``Target`` (CG-G10-13), ``StructureStore`` (CG-G10-3) and
+``LoxoneArgumentError`` (CG-G10-8) — because the root re-exports every public
+name of those two modules. Nothing else is added here: the redaction rule set
+is reached through the module CG-3 names, ``aioloxone.redaction``.
 """
 
 from importlib.metadata import PackageNotFoundError, version
@@ -43,6 +51,7 @@ from .contract import (
     to_jsonable,
 )
 from .errors import (
+    LoxoneArgumentError,
     LoxoneAuthError,
     LoxoneCommandError,
     LoxoneCommandRejected,
@@ -60,14 +69,9 @@ from .errors import (
     LoxoneUserBlockedError,
     LoxoneUserDisabledError,
 )
-from .redaction import PERSONAL_FIELDS, REDACTION_MARKER, SECRET_FIELDS, redacted_payload
-
 
 __all__ = [
     "CONTRACT_VERSION",
-    "PERSONAL_FIELDS",
-    "REDACTION_MARKER",
-    "SECRET_FIELDS",
     "AuthRequired",
     "Command",
     "CommandResult",
@@ -75,6 +79,7 @@ __all__ = [
     "ConnectionState",
     "DaytimerEntry",
     "DaytimerEvent",
+    "LoxoneArgumentError",
     "LoxoneAuthError",
     "LoxoneCommandError",
     "LoxoneCommandRejected",
@@ -109,7 +114,6 @@ __all__ = [
     "VerifySpec",
     "WeatherEntry",
     "WeatherEvent",
-    "redacted_payload",
     "to_jsonable",
 ]
 
