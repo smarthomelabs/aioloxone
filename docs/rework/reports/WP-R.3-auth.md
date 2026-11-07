@@ -364,7 +364,8 @@ reverting the `public-key-stale` reason for a `401` keyexchange refusal fails
    always invoked with `--no-sync` (AGENTS.md's documented form).
 5. **`prek run --all-files` cannot complete in the lane**: `end-of-file-fixer` gets
    `Permission denied` on the 0600 `LANE.json` (§4).
-6. **One mypy error on a row file, unfixable in this row**:
+6. **One mypy error on a row file, unfixable in this row** (line 662 when this
+   section was written, 685 at the round-3 tip, same single error):
    `src/aioloxone/protocol/auth.py:662: Variable "aioloxone.protocol.ll.ParsedReply"
    is not valid as a type`. The foreign lane stub `src/aioloxone/protocol/ll.py` binds
    `ParsedReply` twice — as a module-level variable (`ParsedReply: object = None`) and
@@ -662,9 +663,15 @@ $ PYTHONPATH=src uv run --no-sync python scripts/check_coverage.py coverage.json
  100.00 %  src/aioloxone/protocol/auth.py      (statements 534, missing 0)
  100.00 %  src/aioloxone/protocol/commands.py  (statements 146, missing 0)
  100.00 %  src/aioloxone/protocol/crypto.py    (statements 178, missing 0)
- check_coverage: FAIL - 34 module(s) at or below 95.00 %
-  # every sub-floor module is a foreign stub or another lane's row (§5);
-  # branch coverage too: missing_branches 0 and num_partial_branches 0 on all three
+ check_coverage: FAIL - 12 module(s) at or below 95.00 %
+ 12 modules below the floor, all of them foreign: contract.py 79.19 %, errors.py
+ 94.00 %, the protocol stubs framing.py 70.91 %, ll.py 84.00 %, messages.py 88.89 %,
+ tables.py 73.81 %, timebase.py 55.00 %, and testing/corpus.py 25.40 %,
+ testing/pytest_plugin.py 50.00 %, testing/replay.py 20.51 %, testing/server.py
+ 73.47 %, testing/structures.py 87.50 %. None of the three row modules is in that
+ list. (§5's 34 was measured over a wider selection than this run's `tests/protocol`;
+ the row's three lines are identical in both.) Branch coverage is asserted too:
+ missing_branches 0 and num_partial_branches 0 on auth.py, commands.py and crypto.py.
 ```
 
 Citations re-audited: **831** `§` references across the six row files, **0** unresolved
