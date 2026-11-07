@@ -328,3 +328,154 @@ adds one that the task did not ask for:
 2. a follow-up commit that untracks them — append-only, but the blobs stay in
    `1cadea9`;
 3. filter them at import, which costs the orchestrator one pathspec.
+
+## 12. Round 2 — the orchestrator's eight items
+
+Round 2 review of this branch, answered by number. Each fix names the test that
+pins it and the probe that reintroduced the defect (all probes were run by
+hand-editing the source back to the reviewed defect, running
+`pytest tests/structure`, and restoring the file).
+
+**1 — `parse._whole_number` is exact now** (`src/aioloxone/structure/parse.py:585`).
+An integer field is a JSON integer and nothing else: `isinstance(value, bool)`
+returns `None` first (`true` is not the number `1`), then
+`not isinstance(value, int)` returns `None`, so `3.0` — a different JSON type,
+not a spelling of `3` — is no longer accepted. Every caller already applied the
+field default on `None`, so the change is confined to the reader.
+Pinned by `tests/structure/test_parse.py:485`
+`test_an_integer_field_is_a_json_integer_and_never_a_bool` and the widened
+ladder `:515` `test_the_rating_type_ladder_is_one_test_not_a_coercion_chain`
+(`3.0` → absent). Non-vacuous: reinstating the integral-float branch fails both.
+
+**2 — `units._as_float` reads JSON numbers, not text**
+(`src/aioloxone/structure/units.py:410`, table at `:84`). A value is numeric
+when it is a non-`bool` `int`/`float`, or one of the three exact spellings
+`NaN`, `Infinity`, `-Infinity` (`_NON_FINITE_VALUES`) — because JSON has no
+non-finite literal and those are the strings the spec's vectors carry. Numeric
+text is no longer `float(...)`-ed, so `"12.5"`, `"1e3"`, `" 7 "`, `"nan"`,
+`"Infinity "`, `"-infinity"` all render empty at `%.1f` and at `<v.N>`.
+Pinned by `tests/structure/test_units.py:268`
+`test_numeric_text_is_not_a_number_and_renders_empty` (the three the review
+named, plus four more), `:279` (the three spellings still work), `:286` (the
+`<v.N>` slot agrees with the conversion specifier). Non-vacuous: reinstating
+`float(value.strip())` fails the parametrized case list.
+
+**3 — nothing else in the structure files moved.** The full round-2 source diff
+is `git diff --stat` over four files, and every hunk belongs to an item above
+or below: `parse.py` (`_whole_number`, `_control_class`, `_note_unknown_type`,
+`_controls`, `_flat_children`), `units.py` (`_NON_FINITE_VALUES`, `_as_float`,
+imports), `model.py` (module docstring, `__all__`, the removed
+`PERSONAL_FIELD_MARKS`, the default spellings, `_serialisable_field`),
+`index.py` (one annotation, `:55`). `diff.py`, `firmware.py`, `locks.py` and
+their tests are untouched except that `__init__.pyi`-level exports are unchanged
+in this round.
+
+**4 — HIGH: the registry is consulted while parsing**
+(`parse.py:521` `_control_class`, called from `:461`). `parse_structure` builds
+each control — parent or sub-control — with `_control_class(type)`, which reads
+`aioloxone.controls.CONTROL_TYPES` and returns the registered class; unknown
+names and every unregistered name yield `Control`. The read is through a
+**function-local import** because `aioloxone.controls` imports this layer, so a
+module-level import would make `import aioloxone.controls` cycle; the lookup
+therefore happens per parse, not at import, which is also what makes a later
+registration take effect. An empty type string takes the generic shape
+silently — it means *do not visualise* [D v17 p. 15], not "unknown" — and each
+distinct unknown name logs one debug line per process naming the type and no
+project text (`_note_unknown_type`, `:548`).
+Pinned in `tests/structure/test_registry.py`: `:92`
+`test_a_registered_class_is_the_one_parsed_out` and `:126`
+`test_the_registered_class_is_read_at_parse_time_not_import_time` register a
+test class **after** `parse` was imported, `:107` covers the same rule for a
+sub-control, `:177` shows a registered name is never logged; the existing
+once-per-process and no-project-text tests still hold, and
+`test_house_types_are_all_generic_or_registered` now asserts
+`type(control) is CONTROL_TYPES.get(control.type, Control)` so it stays true
+whatever the controls lane registers. Non-vacuous: forcing the lookup to return
+`Control` fails exactly those three registry tests.
+
+**5 — HIGH: the lean view follows the class hierarchy**
+(`model.py:523` `_serialisable_field`). The exclusion set is looked up over
+`type(owner).__mro__`, not by exact type, so a registered per-type control —
+always a `Control` subclass — cannot ship `raw` or `details` in
+`to_jsonable()`. Pinned by `tests/structure/test_contract_fit.py:242`
+`test_a_subclass_lean_view_drops_raw_and_details_too`, which defines a local
+subclass and asserts neither key appears under `controls` nor `all_controls` and
+that its payload text is absent from the serialised JSON. Non-vacuous: changing
+the lookup back to `_NEVER_SERIALISED.get(type(owner))` fails that one test.
+
+**6 — `PERSONAL_FIELD_MARKS` is gone** from `model.py` (constant and `__all__`
+entry; the module docstring now points at `aioloxone.redaction.PERSONAL_FIELDS`).
+No layer-local mark list remains anywhere in `src/aioloxone/structure` or
+`tests/structure`. The `SI-31` vector now runs against the real set:
+`tests/structure/test_index.py:73` `_assert_personal_fields` (called from the
+vector case) and `:143`
+`test_the_one_personal_field_set_is_names_only_once_the_contract_lane_lands`
+both go through `pytest.importorskip("aioloxone.redaction", reason="CG-G10-6:
+the contract lane builds aioloxone.redaction")`, and accept the shipped set as
+either a grouped mapping or one flat collection. `test_contract_fit.py:126`
+reads the names out of the vector file itself rather than a copied list.
+Today both cases **skip** (`SKIPPED [2] … the contract lane builds
+aioloxone.redaction`) — they run unchanged once the contract lane is merged.
+Non-vacuous: replacing the `importorskip` with a plain import fails both cases
+in this tree, so neither passes by accident.
+
+**7 — interface snapshot fit.** `StatisticInfo.frequency` is `int = 0` again
+(`model.py:294`), `Control.details` is a plain default again (`model.py:401`, no
+`repr=`/`compare=`), `CREDENTIAL_STATE_RULES` carries no `Final`
+(`index.py:55`), and the remaining dataclass defaults are spelled as the
+snapshot spells them. Result: `model.pyi`, `diff.pyi` and `locks.pyi` are now
+**byte-identical** to `docs/provenance/interface/aioloxone/structure/`.
+Two tests keep it that way: `test_contract_fit.py:163`
+`test_every_snapshot_field_keeps_its_default_kind` parses the committed stubs
+and compares each field's default kind and its `repr`/`compare` flags against
+the live dataclasses; `:145`
+`test_the_defaults_the_snapshot_prints_as_ellipsis_are_the_documented_values`
+pins the *values* stubgen prints as `= ...` (frequency `0` = "none", per SR-5.6;
+`details` present in equality and `repr`). Non-vacuous: `frequency: int = 1`
+fails the second test; `details = field(default=_EMPTY, repr=False,
+compare=False)` fails the first.
+
+*Needs a snapshot update (owner).* Stubgen over the live lane still adds, against
+the committed snapshots, and none of it is round-2 drift:
+
+| addition | why |
+|---|---|
+| `index.command_target(uuid)` and `class CommandTarget(StrEnum)` | the review's own item: the command-address routing question, spec-pinned, not in the committed `index.pyi` |
+| `firmware.unix_timestamp(value)` | SR-2.1 unix-epoch conversion, named by the spec, absent from `firmware.pyi` |
+| `units.render_value(value, lox_format, *, unit=…, temperature_unit=…)` | SR-5.7 rendering, absent from `units.pyi` |
+| `parse._Lookup`, `units._ConversionKind` | private helper types stubgen prints; no public surface |
+| `__all__` order in `__init__.pyi`, `firmware.pyi`, `index.pyi`, `units.pyi` | same names plus the three additions above, in source order |
+
+Total stub delta this round: **+33 / −10 lines** over eight files, all of it the
+table above (`model`/`diff`/`locks` contribute 0). `scripts/provenance/` and
+`scripts/r3/` are absent from the lane repository, so
+`interface_check.py`/`run_gate.sh` cannot be run here — this comparison was made
+with `uv run stubgen` against the committed `.pyi` files.
+
+**8 — minor cleanups.** `_flat_keys(children)` is computed once per section,
+outside the control loop (`parse.py:381`), instead of once per control;
+`_flat_children` dropped the always-true `"/" not in parent` half of its
+condition (`parse.py:414`, `separator` already proves the slash). Behaviour is
+identical — same 227 vectors, same 458 tests, same coverage — so no new test
+was invented for it.
+
+### Round 2 verification
+
+| check | result |
+|---|---|
+| `uv run pytest tests/structure` | 458 passed, 2 skipped (both the `aioloxone.redaction` skip, item 6) |
+| vector cases collected | 227/227 — every id in `structure-parse/-index/-diff/-locks/-firmware/-units` and `cfmt-render` |
+| `scripts/check_coverage.py` | 100.00 % on all eight `src/aioloxone/structure/*.py` |
+| `ruff check src/aioloxone/structure tests/structure` | all checks passed; `ruff format --check`: 17 files already formatted |
+| `mypy src/aioloxone/structure tests/structure` | no issues in 17 source files |
+| whole-repo `mypy` | 450 errors, identical to the pre-round-2 baseline (all in other lanes' stubs) |
+| whole-repo `ruff check .` | 3627 pre-existing errors in other lanes' stub files, 3632 with this round's files, of which **0** are in lane files; `prek run ruff-check` on the lane files passes |
+| whole-suite `pytest --continue-on-collection-errors` | 55 failed / 570 passed / 3 skipped / 58 errors vs baseline 55 / 547 / 1 / 58 — same failures and errors (other lanes' stubs), +23 passing and +2 skipping from this round |
+| `.gitignore` | added at the repository root (`__pycache__/`, `*.py[cod]`, `.coverage`, `coverage.json`, `htmlcov/`, the three agent-override names); `git ls-files` tracks no bytecode and no coverage file |
+
+**BLOCKED: integration smoke** — it is orchestrator-run and needs the merged
+tree. Equally **BLOCKED** in this tree: the `aioloxone.redaction` half of item 6
+(runs when the contract lane merges), `scripts/provenance/run_gate.sh`
+(citations/similarity/audit) and `scripts/r3/interface_check.py`, none of which
+exist in the lane repository. Nothing was pushed, tagged, merged, or sent to a
+device.
