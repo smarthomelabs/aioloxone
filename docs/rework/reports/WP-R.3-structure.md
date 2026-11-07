@@ -1,8 +1,9 @@
 # WP-R.3 lane report — `structure`
 
 Lane `structure` of phase R.3 (WP-R §4 rebuild lanes). Written in the lane
-repository (`~/r3-lanes/structure`), branch `wp/R.3-structure`, HEAD `376ee4d` +
-the tests and report commits made after it. The orchestrator imports, gates and
+repository (`~/r3-lanes/structure`), branch `wp/R.3-structure`: lane base
+`63a5915`, then `d4a9c6f` (implementation), `376ee4d` (sweep findings),
+`1cadea9` (tests), `dcb5907` (this report). The orchestrator imports, gates and
 judges; nothing here was pushed, merged, or sent to any device.
 
 ## 1. Pins and identity
@@ -279,8 +280,8 @@ Lane-tree conditions the orchestrator should know before gating:
   `contract` lane and belongs to integration smoke.
 - The repository has no `.gitignore`, so `git add <dir>` picks up `__pycache__`
   and `.coverage`. The tests commit (`1cadea9`) carried nine `.pyc` blobs this
-  way; the lane has not rewritten any commit, so the fix (untrack them) is listed
-  in §10 for the owner or the orchestrator to choose how to apply it.
+  way; the lane has not rewritten any commit, so how to drop them (amend, a
+  follow-up untracking commit, or a filter at import) is the owner's call.
 - The full suite cannot run in this tree at all: `tests/r3/**`, `tests/meta/**`,
   `tests/test_package.py`, `tests/test_schema.py` and `tests/corpus/**` fail at
   collection because they load `scripts/**`, `tests/provenance/**` or schemas that
@@ -299,9 +300,9 @@ fixtures or this text — the fixtures use the wave-0 synthetic house's invented
 identities.
 
 For the orchestrator: import the 17 lane-owned paths onto `r3/integration` (and
-drop the nine accidental `__pycache__/*.pyc` paths that commit `1cadea9` carried,
-or the owner's chosen fix for them — see §9), then run in the shared tree —
-`scripts/lanes/lane_gate.sh` (including
+drop the nine accidental `__pycache__/*.pyc` paths that commit `1cadea9` carried
+— see §9 for why they are there and what the options are), then run in the
+shared tree — `scripts/lanes/lane_gate.sh` (including
 `scripts/provenance/interface_check.py`, which this lane could only approximate),
 `scripts/provenance/run_gate.sh`, `uv run prek run --all-files`, `uv run pytest`,
 `uv run python scripts/check_coverage.py coverage.json --min 95.0`, and
