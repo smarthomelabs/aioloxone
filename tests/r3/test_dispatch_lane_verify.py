@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -315,10 +316,17 @@ def test_refuses_when_forbidden_and_manifest_drift_apart(patched: Path, fx: dict
     """.r3-forbidden is chmod 444 when the builder finishes; the manifest is the
     writable half of the pair, and a manifest that misnames the list earns the same
     refusal as a list rewritten under the manifest (the guard's trust rule, mirrored)."""
+    # One python pass, not ``sed -i ""``: that is BSD sed's spelling, and GNU sed reads the
+    # "" as an empty script and the substitution as a file name, so on ubuntu LANE.json
+    # stayed untouched and the honest lane dispatched (the CI red). The rewrite goes
+    # through a temp file and a rename, as ``sed -i`` does, because the builder has made
+    # LANE.json read-only (chmod 444) and only its directory is writable. A mutant that
+    # cannot drift the manifest exits 97 instead of passing the build on silently.
     drift = (
-        "key=\"$(python3 -c 'import json,sys;"
-        'print(json.load(open(sys.argv[1]))["forbidden_sha256"])\' "$LANE_DIR/LANE.json")"\n'
-        'sed -i "" s/$key/0000000000000000000000000000000000000000000000000000000000000000/ "$LANE_DIR/LANE.json"\n'
+        "python3 -c 'import json,os,sys;p=sys.argv[1];m=json.load(open(p));"
+        'assert m["forbidden_sha256"] != "0" * 64;m["forbidden_sha256"] = "0" * 64;'
+        'open(p + ".drift", "w").write(json.dumps(m, indent=1, sort_keys=True) + chr(10));'
+        'os.replace(p + ".drift", p)\' "$LANE_DIR/LANE.json" || exit 97\n'
     )
     scripts = _mutate(patched, fx["tmp"], "forbidden-drift", _STUB_SLOT, drift, after=True)
     proc = dispatch(scripts, fx, "alpha")
@@ -380,6 +388,10 @@ def test_the_allow_list_in_both_scripts_stays_identical(patched: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    sys.platform != "darwin",
+    reason="A-8's parser is the macOS system bash 3.2; another OS's /bin/bash is a different shell, not the proof",
+)
 @pytest.mark.skipif(not Path("/bin/bash").is_file(), reason="the macOS system bash is the point")
 def test_twenty_alternating_dispatches_are_stable_under_bash_32(patched: Path, fx: dict[str, Path]) -> None:
     version = subprocess.run(["/bin/bash", "--version"], capture_output=True, text=True, check=True).stdout
