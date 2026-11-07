@@ -1001,8 +1001,10 @@ stays the owner's to set (§5.4).
 `note`, `docs/provenance/interface/aioloxone/protocol/ll.pyi` (interface only), `pyproject.toml`,
 `scripts/check_coverage.py`, the lane's own `src/aioloxone/protocol/ll.py` and `tests/protocol/test_ll.py`,
 `tests/corpus/test_a3_framing_tables.py` (the one in-tree consumer of `LLResponse.value`, read to check the
-widening against it), `src/aioloxone/protocol/auth.py` **as it stands in this tree** — a WP-H.2 stub, whose
-two `LLResponse` annotations mypy reports on, and this report. Nothing `.r3-forbidden` lists was opened: not
+widening against it), `src/aioloxone/protocol/auth.py` **as it stands in this tree** — a WP-H.2 stub that takes
+`LLResponse` in three of its signatures; `grep -i llresponse` over the 538 repo-wide mypy errors returns
+**nothing**, so the widening produced no new error in the auth lane's consumer stubs either. And this report.
+Nothing `.r3-forbidden` lists was opened: not
 the reference, not `legacy/`, not another checkout's `src/` or `tests/`, not
 `tests/corpus/tables-text-alignment/meta.json`. No write tool, no network, no MCP, no live Miniserver. The
 spec was **not** edited; the ruling reached this lane as quoted orchestrator text, and it is applied to code,
