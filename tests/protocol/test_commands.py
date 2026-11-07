@@ -463,13 +463,37 @@ def test_the_library_encodes_once_and_the_builder_is_verbatim() -> None:
 # --------------------------------------------------------------- §7.5 text input values
 
 
+#: The file that carries ``ctl-in-008``, the case that fixes this family's escape set.
+INPUT_VECTORS: Final[Path] = Path("docs/spec/vectors/controls-lighting-inputs.json")
+
+
+def _input_escape_case() -> tuple[list[str], list[str]]:
+    """Return the values and expected segments of ``ctl-in-008``, loaded not retyped."""
+    document = json.loads(INPUT_VECTORS.read_text(encoding="utf-8"))
+    cases = document["cases"] if isinstance(document, dict) else document
+    case = next(item for item in cases if item["id"] == "ctl-in-008")
+    values = case["given"]["values"]
+    expected = case["expect"]["actions"]
+    assert isinstance(values, list)
+    assert isinstance(expected, list)
+    assert len(values) == len(expected)
+    return [str(value) for value in values], [str(entry) for entry in expected]
+
+
 def test_text_input_value_escapes_only_the_four_delimiters() -> None:
-    """§controls: ``%`` first, then ``/``, ``?``, ``#``; everything else travels raw."""
-    assert text_input_value("SET(Ap;Fav;4)") == "SET(Ap;Fav;4)"
-    assert text_input_value("a/b?c#d") == "a%2Fb%3Fc%23d"
-    assert text_input_value("100%") == "100%25"
+    """The ``ctl-in-008`` vector: ``%``, ``/``, ``?``, ``#`` only, ``%`` handled first.
+
+    The case is the whole of the rule the spec states (``controls/inputs.md``): the
+    four characters are escaped, an escape already in the text is escaped again rather
+    than honoured, and everything else — spaces, punctuation like ``SET(Ap;Fav;4)``,
+    non-ASCII text like ``Küche 21°C`` — travels raw. Loaded from the vector file, so
+    a change in the file moves this test and a change in the helper cannot be hidden
+    by a retyped expectation.
+    """
+    values, expected = _input_escape_case()
+    assert [text_input_value(value) for value in values] == expected
     assert text_input_value("%2F") == "%252F"  # an existing escape is not honoured
-    assert text_input_value("Grüß Gott") == "Grüß Gott"  # raw non-ASCII and spaces stay
+    assert text_input_value("") == ""  # nothing to escape is not an error
 
 
 # ---------------------------------------------------------- §4.3 the client identity

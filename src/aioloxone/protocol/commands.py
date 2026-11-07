@@ -543,6 +543,15 @@ def command_for_log(command: str) -> str:
     return "/".join(out)
 
 
+#: The one-pass character map behind :func:`text_input_value`: the code point of
+#: each escaped character to the escape that replaces it. The map is a
+#: :meth:`str.translate` table, so a ``%`` in the text becomes ``%25`` in the same
+#: pass that handles ``/``, ``?`` and ``#`` — the escape it inserts can never be
+#: re-read as text to escape, which is the whole of the "% first" rule
+#: (§controls/inputs.md, ``ctl-in-008``).
+_TEXT_INPUT_ESCAPES: Final[dict[int, str]] = {ord("%"): "%25", ord("/"): "%2F", ord("?"): "%3F", ord("#"): "%23"}
+
+
 def text_input_value(value: str) -> str:
     """Return the final action segment for a ``TextInput`` set (§controls).
 
@@ -554,10 +563,7 @@ def text_input_value(value: str) -> str:
     truncation happens library-side. The builder that embeds the result is
     ``aioloxone.controls.inputs.text_input_command``.
     """
-    escaped = value.replace("%", "%25")
-    for character, replacement in (("/", "%2F"), ("?", "%3F"), ("#", "%23")):
-        escaped = escaped.replace(character, replacement)
-    return escaped
+    return value.translate(_TEXT_INPUT_ESCAPES)
 
 
 def _route_segments(control: str) -> list[str]:
