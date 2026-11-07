@@ -1,0 +1,44 @@
+diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
+index 71c9c73..9cfb202 100644
+--- a/scripts/guard/PARITY.sha256
++++ b/scripts/guard/PARITY.sha256
+@@ -4,7 +4,7 @@
+ # scripts/guard/ and this manifest are owner-only. The header of
+ # scripts/guard/parity.sh says what a mismatch means.
+ 29f13602d2581d81ffbf3d6e744dc1fb103f6675cec218321385b3b596dda8e3  scripts/guard/_lib.sh
+-ffca34bd373626c5fc79596a2e183537c04b599d42ff6c37cc21a1dc3edbdfbf  scripts/guard/_policy.py
++dc4af91d8e1ccd7df4290dbb06c29afd4420621d5cd8af95d73a3e4579ccf627  scripts/guard/_policy.py
+ 1f6c763d90cf687f52628446e0d29c55310a136fd4bb2c70634bc9efd8dda2c4  scripts/guard/check_commit_msg.sh
+ 194fd3fd3e0235f555188766bdaa4fc3790b4962fb3dbfc3f7b91e264af9341a  scripts/guard/check_protected.sh
+ 5af2d4bbebc6c7b5a3155e06138e701a5589680f0ad8dd0ab5298056812afa2e  scripts/guard/deny_loxone_writes.sh
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index 75b1f7c..4dae037 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -757,9 +757,26 @@ TAINTED_TEXT = (
+     re.compile(r"custom_components/loxone(?![\w-])", re.IGNORECASE),
+ )
+
++
++def _home_spellings() -> str:
++    """Every way a command spells the caller's home, as one regex alternation.
++
++    ``~`` and ``$HOME`` everywhere, the macOS ``/Users/<name>`` form, and the literal
++    ``$HOME`` this process runs under — on Linux that is ``/home/<name>``, which the
++    macOS-only form never matched, so the absolute spelling of an allow-listed input
++    was denied there while ``expand()`` (which reads ``$HOME``) already allowed the
++    same path (ubuntu CI, test_the_cache_directory_itself_is_a_clean_input).
++    """
++    spellings = [r"~", r"\$\{?HOME\}?", r"/Users/[^/\s&;|]+"]
++    home = os.environ.get("HOME", "").rstrip("/")
++    if home:
++        spellings.append(re.escape(home))
++    return "|".join(spellings)
++
++
+ # The allow-list spelled out in a command, blanked out before TAINTED_TEXT runs.
+ ALLOWED_TEXT = re.compile(
+-    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
++    rf"(?:{_home_spellings()})/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
+     re.IGNORECASE,
+ )
