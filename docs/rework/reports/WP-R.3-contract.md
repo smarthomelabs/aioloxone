@@ -836,9 +836,10 @@ because `scripts/provenance/run_gate.sh` is not in the lane (§6.6), and the
   untouched evidence. `date` stays the entry's build date (2026-11-01, matching
   its siblings); the metadata file itself is new in this commit.
 * `tests/corpus/tables-daytimer/meta.json`, `tests/corpus/tables-weather/meta.json`
-  — sentences only. Both closed with "The fork returned {} for this table.", a
-  claim about the implementation under rewrite that this lane may not read and so
-  cannot cite. The notes now give the documented layout, the [D] pages, and the
+  — sentences only. Both closed with "The earlier code returned {} for this
+  table.", a claim about the implementation under rewrite that this lane may
+  not read and so cannot cite. The notes now give the documented layout, the
+  [D] pages, and the
   open live check (LC-A.3-2) for daytimer.
 * `tests/fixtures/controls/A.9.json`, `tests/fixtures/controls/A.11.json` — the
   synthetic project name in `msInfo.projectName` named the implementation under
@@ -897,3 +898,105 @@ provenance gate and `interface_check.py` (`scripts/provenance/` absent),
 lane (`scripts/check_package_contents.py` and `docs/rework/queue/RUN-R.3.md`
 absent), and **BLOCKED: integration smoke** — no session or transport layer is
 built in this lane, so the orchestrator runs it.
+
+## R3.1 The three citation hits (`src/aioloxone/errors.py`)
+
+The orchestrator's round-2 gate flagged lines 89, 157 and 176 for the evidence tag
+`[O, old fork]` — a tag that names the project under rewrite, which no lane may
+cite. All three sentences are behaviour my own specs carry, so each now cites the
+spec section and, where the spec gives one, the Loxone page:
+
+| Line (now) | Before | After |
+|---|---|---|
+| 87-90 `LoxoneTimeoutError` | "…as this error `[O, old fork]`" | "The Miniserver closes a silent socket after 5 minutes `[D v16 p. 32]`; the library's keepalive (30 s) and read watchdog (90 s) surface violations of that as this error `[P]` (``docs/spec/transport.md`` 6.1-6.3; the cadence and the window are tuning constants)." |
+| 158-161 `LoxoneUserBlockedError` | "Close code 4003 `[D]`, `[O, old fork]`. Fatal: no retry `[O, old fork]` …" | "Close code 4003 `[D v16 p. 9]`: blocked after too many failed logins, and the socket closes right after it opens. Fatal: never retried `[P]` — retrying extends the lockout (``docs/spec/auth.md`` 8.1, ``docs/contract.md`` Errors)." |
+| 178-180 `LoxoneUserDisabledError` | "Close code 4006 `[D]`, `[O, old fork]`. Fatal: no retry." | "Close code 4006 `[D v16 p. 35]`: the connecting user is disabled on the Miniserver. Fatal: never retried `[P]` (``docs/spec/auth.md`` 8.1, ``docs/contract.md`` Errors)." |
+
+Where the evidence comes from, per row:
+
+* The 5-minute idle-socket rule and the keepalive frame are `[D v16 p. 32, p. 20]`
+  in `docs/spec/transport.md` §6.1; the 30 s cadence is §6.2 and the 90 s read
+  window is §6.3, both explicitly tuning constants — a decision of this library,
+  so `[P]` (`skill loxone-protocol` tag table: `[P]` = policy, not a hardware
+  claim). Nothing here is an observation I am entitled to claim as `[O]`.
+* Close 4003 meaning and the "closes right after it opens" wording are
+  `docs/spec/auth.md` §8.1 `[D v16 p. 9]`, restated in §4.10's `close` rule.
+* Close 4006 meaning is `docs/spec/auth.md` §8.1 `[D v16 p. 35 (4004-4008)]`.
+* "Never retried" is policy in both places: §8.1 marks the meanings `[D]` and the
+  policy column `[P]`, and `docs/contract.md` §Errors carries the two rows
+  (`LoxoneUserBlockedError` / `LoxoneUserDisabledError`, fatal) plus the sentence
+  "Fatal close codes 4003/4006 are never retried". `AGENTS.md` states it as a hard
+  rule. So the fatal half is tagged `[P]` with the spec named, not `[D]` — the
+  code meaning is Loxone's, the no-retry decision is ours.
+
+Bracket spellings follow what this row already shipped and the gate accepted
+(`[D v16 p. 16-17, p. 30]`, `[D, v16 p. 22]`): short brackets, the reference in
+prose outside them.
+
+## R3.2 Sweep for other forbidden naming in the row
+
+`grep -rniE "fork|pyloxone|old project|previous implementation"` over the twelve row
+paths (`contract.py`, `errors.py`, `redaction.py`, `__init__.py`, the three test
+files, the three corpus `meta.json`, the two control fixtures) returns **no
+matches**, in code, docstrings, comments, test names and JSON prose.
+
+Evidence tags now in `errors.py` (all from the vocabulary in
+`skill loxone-protocol`): `[D]`, `[D v16 p. 9]`, `[D v16 p. 32]`, `[D v16 p. 35]`,
+`[D/O]`, `[O]` (the fabricated-salt and `Code 404` behaviours, which the specs
+carry as `[O]` — `skill loxone-protocol` rule 5 and `docs/spec/protocol.md`),
+`[X]` (lxcommunicator for 477, MIT, cited not transcribed), `[I]` (slots-exhausted
+repair hint, LC-A.2-1), `[P]` (the two re-tagged policy sentences). No tag names a
+project.
+
+One prose mention of the same word survived in this report itself (§R2.8 quoted the
+sentence I deleted from `tests/corpus/tables-text-alignment/meta.json`); it is now
+paraphrased as "The earlier code returned {} for this table." No other file in the
+row, and no commit message, names it. Commit messages and this report say "the
+reference" or "the implementation under rewrite" — the read guard also treats an
+unquoted name in a command as a reference touch, so the sweep was run with the
+pattern in quotes.
+
+## R3.3 Verification, round 3
+
+Docstring text only: no signature, field, base, member or behaviour changed, so the
+interface check has nothing new to drift on and `tests/test_errors.py` asserts the
+names, bases, `close_code`/`code`/`reason` fields and the fatal-set membership, not
+the prose.
+
+```
+uv run --no-sync ruff check <seven files>              All checks passed!
+uv run --no-sync ruff format --check <seven files>     7 files already formatted
+uv run --no-sync mypy <seven files>                    Success: no issues found in 7 source files
+uv run --no-sync pytest tests/test_errors.py tests/test_contract.py tests/test_redaction.py -q
+                                                       174 passed in 1.50s
+grep -nE "\[O, old fork\]" src/aioloxone/errors.py     (no output; 3 hits at the round-2 tip)
+```
+
+Non-vacuity for this round is the grep line: the exact pattern the round-2 gate
+named returns three hits before the change and none after. The provenance gate,
+`interface_check.py` and `prek run --all-files` stay **BLOCKED** for the reason in
+§6.6 — `scripts/provenance/` is not in a lane repository — so the citation scan is
+the orchestrator's to re-run; nothing about a docstring can be asserted locally
+beyond the pattern sweep above. Lane-wide `ruff check .` still reports 3689 errors
+and lane-wide `mypy` still reports errors in the other rows' stubs (§R2.7):
+unchanged by this commit, and not this row's to fix.
+
+## R3.4 Commits and status, round 3
+
+| Commit | Subject |
+|---|---|
+| `df95c63` | `errors: cite the spec sections for the fatal close codes` |
+| (this commit) | `docs: record the round-3 citation fixes` |
+
+The lane repository still holds the base commit `1a3cc87` (id in `.r3-removal`) as
+its first commit, with this lane's work above it and nothing else; no other branch,
+no push, no tag. Out-of-row paths are untouched: `git status --short` shows only
+`src/aioloxone/errors.py` and this report (plus unignored `__pycache__`,
+`.coverage`, `coverage.json`, which stay uncommitted).
+
+The BLOCKED list is unchanged from round 2: the provenance gate and
+`interface_check.py` (§6.6), `prek run --all-files` (same missing hook target),
+lane-wide `uv run pytest` (`scripts/check_package_contents.py` absent), lane-wide
+`check_coverage.py` on the whole tree, and **BLOCKED: integration smoke** — this
+lane has no transport or session layer, so the orchestrator runs the smoke against
+the imported branch and pastes the result back.
