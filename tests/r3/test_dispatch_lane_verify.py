@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 from r3_support import (
+    ATTACHMENT_24,
     git,
     git_commit,
     lane_env,
@@ -37,8 +38,7 @@ from r3_support import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PATCH20 = REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "20-r3-lane-repository-sandbox.patch"
-PATCH24 = REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "24-r3-dispatch-lane-verification.patch"
+PATCH24 = REPO_ROOT / ATTACHMENT_24
 
 WIDE_COUNT = 30
 

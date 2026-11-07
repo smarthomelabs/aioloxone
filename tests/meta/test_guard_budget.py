@@ -14,8 +14,10 @@ how far later patches moved the context lines. The guard is therefore judged on
 HEAD itself; on a checkout where the chain is not applied yet, the tests rebuild
 ``HEAD`` plus ``05 06 07 08 15`` in a throw-away tree, which is the state the
 case script ``docs/provenance/owner-patches/guard-clean-room-cases.sh`` was run
-against too. Only the apply-order test still needs the un-patched world, and it
-takes its base from the pre-apply snapshot (``PRE_APPLY_BASE``).
+against too. The apply-order test reads the order from the patches alone
+(``tests/meta/guard_chain.py`` rebuilds ``_policy.py`` from 05 on and checks every
+hop's blob ids), so it needs no history; its whole-tree twin still replays onto the
+pre-apply snapshot (``PRE_APPLY_BASE``) and skips where a shallow checkout lacks it.
 
 Non-vacuous: raise the budget through the supported knob — the second half of the
 first test does exactly that with ``GUARD_TOKEN_BUDGET=500`` and the 400-path
@@ -33,6 +35,9 @@ import re
 import subprocess
 import tarfile
 from pathlib import Path
+
+import guard_chain
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
@@ -336,6 +341,35 @@ def test_the_clean_room_case_script_covers_every_finding_the_patch_claims() -> N
 
 def test_the_guard_patches_apply_in_the_numbered_order(tmp_path: Path) -> None:
     """``05 06 07 08 15`` is the order the hunks were generated in, and ``15`` needs all of them.
+
+    Read from the patches alone, so it holds in a shallow checkout: ``_policy.py`` is
+    born in 05, and each later patch's section is applied in turn
+    (``tests/meta/guard_chain.py``). Every hop has to start on the blob its ``index``
+    line says it was cut against and make the blob it says it makes, so the order is
+    the generator's own record, checked byte for byte. Patch 15 must then fail on the
+    policy as 05 alone left it: it rewrites what 06-08 added.
+    """
+    work = tmp_path / "chain"
+    work.mkdir()
+    hops = guard_chain.rebuild_policy(work, ("05-", "06-", "07-", "08-", "15-"))
+    assert [hop.patch[:3] for hop in hops] == ["05-", "06-", "07-", "08-", "15-"]
+    for hop in hops[1:]:
+        assert hop.on_its_base, f"{hop.patch} was not cut against the previous patch's output"
+        assert hop.made_its_claim, f"{hop.patch} is not byte-what it claims to be"
+
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    guard_chain.rebuild_policy(alone, ("05-",))
+    early = guard_chain.apply_section(alone, _patch("15-"), check=True)
+    assert early.returncode != 0, "patch 15 must not apply to a guard without the WP-F.2 rules it rewrites"
+
+
+@pytest.mark.skipif(
+    _chain_applied() and not guard_chain.commit_present(PRE_APPLY_BASE),
+    reason=f"{PRE_APPLY_BASE} is not in this checkout (shallow clone): the un-patched tree is history-only",
+)
+def test_the_guard_patches_apply_in_the_numbered_order_on_the_whole_tree(tmp_path: Path) -> None:
+    """The same order on whole trees, where this checkout still holds the un-patched one.
 
     The base is the un-patched world: HEAD while the chain sat undelivered-in-tree,
     ``ec3e6f1^`` now that the owner has applied it — replaying onto applied HEAD

@@ -10,12 +10,15 @@ the two halves are pinned together here.
 
 The config is owner-only (``scripts/guard/guard_paths.sh`` lists it in
 ``OWNER_ONLY``), so the allowlists are not edited in place on a branch: they ship
-as ``docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch``. This
-file therefore tests the **effective** config - the tree's own, with patch `12b`
-replayed onto it in a throw-away copy when the owner has not applied it yet, and
-the tree's own as it stands once they have. It passes in both worlds and fails if
-the two ever disagree, which is also what keeps a branch from slipping a different
-allowlist into the protected file: that config matches neither state.
+as ``docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch``, and
+``26-gitleaks-loxone-state-uuids.patch`` is cut on top of it. This file therefore
+tests the **effective** config - the tree's own once the owner has applied the
+chain (main carries both since ``c875d3b``), or the tree's own with the rest of the
+chain replayed onto it in a throw-away copy before that. The applied world is
+proved, not assumed: the chain is taken back off a copy and replayed, and the
+result has to be the tree's config byte for byte. A config that fits no state of
+the chain fails, which is also what keeps a branch from slipping a different
+allowlist into the protected file.
 
 The rules are read from the config rather than copied, and the flagged lines are
 read from the files rather than quoted, so drift on either side fails a test
@@ -30,8 +33,9 @@ Non-vacuity, four ways, each measured in WP-F.5:
   :func:`test_named_synthetic_keys_stay_allowlisted`) fails;
 * widen the ``FAKE_*`` regex and :func:`test_an_unmarked_key_is_not_allowlisted`
   fails;
-* change ``.gitleaks.toml`` in place so it is neither the pre-patch file nor the
-  patch's output, and :func:`test_the_allowlist_arrives_as_the_owner_patch` fails;
+* change ``.gitleaks.toml`` in place so it is no state of the ``12b -> 26`` chain
+  (even by only appending an entry), and every test here fails at
+  :func:`carried_patches`;
 * drop the ``unreachable from main`` clause from the ``commits`` entry and
   :func:`test_every_allowlisted_path_and_commit_still_exists` fails in any checkout
   that does not carry the branch holding that commit - which is every CI checkout.
@@ -55,7 +59,11 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = REPO_ROOT / ".gitleaks.toml"
 #: The delivery route for the allowlists: owner-only file, so a patch, not an edit.
-PATCH_PATH = REPO_ROOT / "docs" / "provenance" / "owner-patches" / "12b-gitleaks-history-allowlists.patch"
+PATCH_DIR = REPO_ROOT / "docs" / "provenance" / "owner-patches"
+PATCH_PATH = PATCH_DIR / "12b-gitleaks-history-allowlists.patch"
+#: Every patch that moves the config, in apply order: ``26`` (the Loxone state-uuid
+#: entry) is cut against ``12b``'s output.
+PATCH_CHAIN = (PATCH_PATH, PATCH_DIR / "26-gitleaks-loxone-state-uuids.patch")
 
 #: Files holding synthetic NFC codes; the allowlist must keep covering them.
 NFC_FILES = (
@@ -78,68 +86,77 @@ REAL_SHAPED_NFC = '"' + NFC_FIELD + '": "' + FAKE_DIGIT_CODE + '"'
 REAL_SHAPED_KEY = "aes_key = " + '"' + FAKE_AES_KEY + '"'
 
 
-def _try_git_apply(root: Path, patch: Path, *, reverse: bool) -> bool:
-    """Ask ``git apply`` (check-only) whether *patch* fits the copy of the config in *root*."""
+def _git_apply(root: Path, patch: Path, *, reverse: bool) -> bool:
+    """``git apply`` *patch* to the copy of the config in *root*; whether it fit."""
     command = ["git", "apply"]
     command += ["-R"] if reverse else []
-    command += ["--check", "-p1", patch.name]
-    return (
-        subprocess.run(
-            command,
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).returncode
-        == 0
-    )
+    command += ["-p1", str(patch)]
+    return subprocess.run(command, cwd=root, capture_output=True, text=True, check=False).returncode == 0
 
 
-def _staged_copy(root: Path) -> None:
-    """Put a copy of the tree's config and of the shipped patch into *root*."""
-    shutil.copy(CONFIG_PATH, root / CONFIG_PATH.name)
-    shutil.copy(PATCH_PATH, root / PATCH_PATH.name)
+def _replayed(applied: int) -> str | None:
+    """The effective config if the tree carries the first *applied* patches of the chain.
 
-
-def patch_state() -> str:
-    """Return ``"pending"`` or ``"applied"``: has the owner applied patch `12b` yet?
-
-    Anything else is a divergence - a config edited in place, or a patch that no
-    longer fits the file it claims to change - and is a failure, not a skip.
+    In a throw-away copy of the tree's config: take the carried patches back off,
+    newest first, then replay the whole chain forward. ``None`` when either step does
+    not fit - the tree is not that state of the chain. The forward replay is not a
+    formality: it proves the carried patches are byte-what they claim, because it has
+    to rebuild a config that then matches the tree's own.
     """
-    if not PATCH_PATH.is_file():
-        pytest.fail(f"{PATCH_PATH.relative_to(REPO_ROOT)} is gone: the allowlists have no route")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _staged_copy(root)
-        if _try_git_apply(root, root / PATCH_PATH.name, reverse=False):
-            return "pending"
-        if _try_git_apply(root, root / PATCH_PATH.name, reverse=True):
-            return "applied"
+        shutil.copy(CONFIG_PATH, root / CONFIG_PATH.name)
+        for patch in reversed(PATCH_CHAIN[:applied]):
+            if not _git_apply(root, patch, reverse=True):
+                return None
+        for patch in PATCH_CHAIN:
+            if not _git_apply(root, patch, reverse=False):
+                return None
+        return (root / CONFIG_PATH.name).read_text(encoding="utf-8")
+
+
+def carried_patches() -> int:
+    """How many patches of :data:`PATCH_CHAIN` the tree's config already carries.
+
+    The owner applied ``12b`` and ``26`` to main together (``c875d3b``), so today that
+    is the whole chain; ``0`` is the world before, and anything in between is a
+    partial application. Each count is checked by taking those patches off and
+    replaying the chain (:func:`_replayed`), and the applied world must rebuild the
+    tree's config byte for byte. A config that fits no count is a divergence - edited
+    in place, or a patch that no longer fits the file it claims to change - and is a
+    failure, not a skip.
+    """
+    for patch in PATCH_CHAIN:
+        if not patch.is_file():
+            pytest.fail(f"{patch.relative_to(REPO_ROOT)} is gone: the allowlists have no route")
+    in_tree = CONFIG_PATH.read_text(encoding="utf-8")
+    for applied in range(len(PATCH_CHAIN), -1, -1):
+        rebuilt = _replayed(applied)
+        if rebuilt is None:
+            continue
+        if applied == len(PATCH_CHAIN) and rebuilt != in_tree:
+            continue
+        return applied
     pytest.fail(
-        ".gitleaks.toml matches neither patch 12b's input nor its output: the config is "
-        "owner-only, so change it by amending the patch (or apply the patch) - never by "
+        ".gitleaks.toml matches no state of the 12b -> 26 chain: the config is "
+        "owner-only, so change it by amending a patch (or apply the patch) - never by "
         "editing the file on a branch"
     )
 
 
 def effective_config_text() -> str:
-    """The config the CI scan will read, whether or not the owner has applied `12b`.
+    """The config the CI scan will read, whether or not the owner has applied the chain.
 
-    Applied: the tree's own file. Pending: the tree's file with the shipped patch
-    replayed onto it in a throw-away directory - the real tree is never touched.
+    Applied: the tree's own file. Pending: the tree's file with the rest of the
+    shipped chain replayed onto it in a throw-away directory - the real tree is never
+    touched.
     """
-    if patch_state() == "applied":
+    applied = carried_patches()
+    if applied == len(PATCH_CHAIN):
         return CONFIG_PATH.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        _staged_copy(root)
-        subprocess.run(
-            ["git", "apply", "-p1", PATCH_PATH.name],  # noqa: S607 - git from PATH; writes only in the temp dir
-            cwd=root,
-            check=True,
-        )
-        return (root / CONFIG_PATH.name).read_text(encoding="utf-8")
+    rebuilt = _replayed(applied)
+    assert rebuilt is not None
+    return rebuilt
 
 
 def config() -> dict[str, Any]:
@@ -234,10 +251,10 @@ def test_the_allowlist_arrives_as_the_owner_patch() -> None:
     config on a branch that no owner ever agreed to, which is the delivery route
     WP-F.5 review finding 2 rules out.
     """
-    state = patch_state()
-    assert state in {"pending", "applied"}
+    applied = carried_patches()
+    assert 0 <= applied <= len(PATCH_CHAIN)
     in_tree = CONFIG_PATH.read_text(encoding="utf-8")
-    if state == "pending":
+    if applied == 0:
         assert "[allowlist]" in in_tree, "the pre-patch config lost the table 12b starts from"
         assert "[[allowlists]]" not in in_tree, (
             "the tree already carries the array form but the patch does not fit it: the "

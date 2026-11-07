@@ -21,26 +21,33 @@ the same tree: the manifest that stops naming the list the guard honours closes 
 stub reads again; a pattern naming the reference's *layout* is still a read; a tag
 that is created instead of listed is still the owner's act.
 
-The *before* world is HEAD plus the patches the owner has not applied (17, 20):
-those are also delivered, so the before tree materialises them the way
-``test_guard_patch17.py`` does, and the after tree is that tree plus patch 21.
+The owner has applied 17, 20, 21 and 22 to main (``bf31da7``), so the *after* world is
+``HEAD``'s own guard. The *before* world is ``HEAD`` with ``_policy.py`` rebuilt from
+the delivered patches alone through ``05``-``08``, ``15``, ``16`` and ``17``
+(``tests/meta/guard_chain.py``; patch 20 moves no policy byte) — the guard right
+before 21. It cannot come from replaying 21 backwards off ``HEAD``: 22 and the owner's
+``ruff format`` moved its context, and a shallow CI checkout holds no pre-apply commit.
 
 REVIEW-H.4 finding 1 adds the rule patch 21 must not cross: rewriting ``mode_path``
 may not delete patch 17's G-8 ``file://`` denial — the last test block re-proves it
-denies on the patched tree, and pins every PARITY.sha256 line against the patched
-bytes (finding 4: patch 21 rewrites two of them).
+denies on the patched tree (once on ``HEAD``, once on the rebuilt policy with only 21
+on top, where 22's later MCP walk cannot stand in for it), and pins every
+PARITY.sha256 line against the committed bytes (finding 4: patch 21 rewrites two of
+them).
 """
 
 from __future__ import annotations
 
 import hashlib
-import io
+import importlib.util
 import json
 import os
 import subprocess
-import tarfile
+import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -61,9 +68,33 @@ def frame(text: str) -> bytes:\n\
     raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')\n"""
 )
 
-STACK = tuple(OWNER.glob("17-*.patch"))
-TOPPLED = (PROPOSED / "20-r3-lane-repository-sandbox.patch",)
-PATCH21 = PROPOSED / "21-r3-false-positives.patch"
+PATCH21 = (
+    PROPOSED / "21-r3-false-positives.patch"
+    if (PROPOSED / "21-r3-false-positives.patch").is_file()
+    else (OWNER / "21-r3-false-positives.patch")
+)
+
+
+def _guard_chain() -> ModuleType:
+    """``tests/meta/guard_chain.py``, loaded by path (it lives beside the meta tests)."""
+    if "guard_chain" in sys.modules:
+        return sys.modules["guard_chain"]
+    found = importlib.util.spec_from_file_location("guard_chain", REPO_ROOT / "tests" / "meta" / "guard_chain.py")
+    assert found is not None
+    assert found.loader is not None
+    module = importlib.util.module_from_spec(found)
+    sys.modules["guard_chain"] = module
+    found.loader.exec_module(module)
+    return module
+
+
+guard_chain = _guard_chain()
+
+#: The guard policy, repository-relative.
+POLICY = "scripts/guard/_policy.py"
+
+#: ``_policy.py``'s delivered chain up to the patch under test: everything before 21.
+BEFORE_21 = (*guard_chain.PRE_WINDOW, "17-")
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -79,27 +110,35 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout
 
 
-def _tree(tmp_path: Path, name: str, *, patches: tuple[Path, ...]) -> Path:
-    """HEAD unpacked into ``tmp_path/name`` as its own repository, with patches applied."""
-    tree = tmp_path / name
-    tree.mkdir(parents=True, exist_ok=True)
-    archive = subprocess.run(["git", "-C", str(REPO_ROOT), "archive", "HEAD"], check=True, capture_output=True)  # noqa: S607
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as bundle:
-        bundle.extractall(tree, filter="data")
-    _git(tree, "init", "-q")
-    for patch in patches:
-        subprocess.run(["git", "apply", str(patch)], cwd=tree, check=True)  # noqa: S607
-    return tree
+def _policy_with_21() -> bytes:
+    """The rebuilt pre-21 policy with patch 21's ``_policy.py`` section on top (and nothing later)."""
+    with tempfile.TemporaryDirectory(prefix="p21-policy-") as scratch:
+        work = Path(scratch)
+        guard_chain.rebuild_policy(work, BEFORE_21)
+        done = guard_chain.apply_section(work, PATCH21)
+        assert done.returncode == 0, f"patch 21 does not apply to the rebuilt pre-21 policy: {done.stderr}"
+        return (work / POLICY).read_bytes()
 
 
 @pytest.fixture(scope="module")
 def before(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _tree(tmp_path_factory.mktemp("p21-before"), "tree", patches=STACK + TOPPLED)
+    tree: Path = guard_chain.head_tree(
+        tmp_path_factory.mktemp("p21-before"), "tree", policy=guard_chain.policy_bytes(BEFORE_21)
+    )
+    return tree
 
 
 @pytest.fixture(scope="module")
 def after(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _tree(tmp_path_factory.mktemp("p21-after"), "tree", patches=STACK + TOPPLED + (PATCH21,))
+    tree: Path = guard_chain.head_tree(tmp_path_factory.mktemp("p21-after"), "tree")
+    return tree
+
+
+@pytest.fixture(scope="module")
+def only_21(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """``HEAD`` with the rebuilt policy plus 21 alone: 21's own effect, before 22 existed."""
+    tree: Path = guard_chain.head_tree(tmp_path_factory.mktemp("p21-only"), "tree", policy=_policy_with_21())
+    return tree
 
 
 # ---------------------------------------------------------------------------
@@ -331,22 +370,27 @@ def test_git_tag_lists_only_when_the_listing_is_spelled(before: Path, after: Pat
 
 
 @pytest.mark.parametrize("key", ["url", "href", "uri"])
-def test_a_file_url_is_still_denied_on_the_patched_tree(after: Path, tmp_path: Path, key: str) -> None:
+@pytest.mark.parametrize("world", ["after", "only_21"])
+def test_a_file_url_is_still_denied_on_the_patched_tree(
+    world: str, request: pytest.FixtureRequest, tmp_path: Path, key: str
+) -> None:
     """REVIEW-H.4 finding 1: patch 21 rewrote ``mode_path``; patch 17's G-8 rule — under a
     clean-room run no ``file://`` URL opens at all, under any argument key — must survive
-    the rewrite on the patched tree. (The review caught patch 21's first delivery deleting
-    it; patch 24 only touches ``scripts/r3/dispatch.sh``, so the guard bytes of this
-    17+20+21 tree are the guard bytes of the full chain.)"""
+    the rewrite. (The review caught patch 21's first delivery deleting it.) ``after`` is
+    ``HEAD``, the guard that ships; ``only_21`` is the rebuilt policy with 21 alone on top,
+    where patch 22's later MCP payload walk — a second, independent ``file:`` denial —
+    does not exist yet and cannot hide a 21 that dropped 17's rule."""
+    tree: Path = request.getfixturevalue(world)
     lane = _built_lane(tmp_path / f"g8-{key}")
     payload: dict[str, object] = {
         "tool_name": "mcp__chrome-devtools__navigate_page",
         "tool_input": {key: "file:///tmp/x/README.md"},
     }
-    denied, out = _verdict(after, "guard_paths.sh", payload, lane)
+    denied, out = _verdict(tree, "guard_paths.sh", payload, lane)
     assert denied, f"patch 21 deleted patch 17's file:// denial (key {key}):\n{out}"
     assert "file://" in out, f"the denial must name what it denies:\n{out}"
     # the restoration must not break the honest shapes: an in-lane path read stays open.
-    assert not tool(after, "Read", {"file_path": "README.md"}, lane)[0]
+    assert not tool(tree, "Read", {"file_path": "README.md"}, lane)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -355,23 +399,50 @@ def test_a_file_url_is_still_denied_on_the_patched_tree(after: Path, tmp_path: P
 
 
 def test_patch_21_is_byte_what_it_claims_and_records_the_new_parity(after: Path) -> None:
-    reverse = subprocess.run(
-        ["git", "apply", "--reverse", "--check", str(PATCH21)],  # noqa: S607
+    """``HEAD`` carries 21, and every PARITY line names the committed bytes.
+
+    21's non-policy sections still take back off ``HEAD`` cleanly: the Seatbelt pair (21
+    is the last patch to touch it) and the clean-room case script once 22's later rows
+    are taken off first. Its ``_policy.py`` section cannot be checked that way — the
+    owner ran ``ruff format`` over the file when applying — so the policy half is the
+    ``only_21`` fixture, which has to apply 21's section to the rebuilt pre-21 policy.
+    """
+    sandbox = subprocess.run(
+        ["git", "apply", "--reverse", "--check", "--include=scripts/r3/*", str(PATCH21)],  # noqa: S607
         cwd=after,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert reverse.returncode == 0, f"patch 21 is not byte-what it claims to be: {reverse.stderr}"
+    assert sandbox.returncode == 0, f"HEAD's Seatbelt pair does not carry patch 21: {sandbox.stderr}"
+    cases = "--include=docs/provenance/owner-patches/guard-clean-room-cases.sh"
+    patch22 = guard_chain.find_patch("22-guard-defence-in-depth")
+    probe = after.parent / "cases-probe"
+    probe.mkdir(exist_ok=True)
+    target = probe / "docs/provenance/owner-patches/guard-clean-room-cases.sh"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes((after / "docs/provenance/owner-patches/guard-clean-room-cases.sh").read_bytes())
+    for patch, flags in ((patch22, ["--reverse"]), (PATCH21, ["--reverse", "--check"])):
+        done = subprocess.run(
+            ["git", "apply", *flags, cases, str(patch)],  # noqa: S607
+            cwd=probe,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, f"HEAD's case script does not carry {patch.name}: {done.stderr}"
     # Every PARITY line, not just _policy.py: patch 21 rewrites the guard_paths.sh entry
     # too (patch 17 moved that file without regenerating the list), and a stale line in
     # either makes the guard-parity hook fail on the owner's applied tree (REVIEW-H.4
-    # finding 4). The tree under test is the real chain apply — this hashes the bytes
-    # the patch actually installs.
+    # finding 4). The tree under test is the committed one — this hashes the bytes the
+    # owner actually installed.
     manifest = (after / "scripts" / "guard" / "PARITY.sha256").read_text(encoding="utf-8")
+    checked = 0
     for line in manifest.splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         listed, path = line.split()
         digest = hashlib.sha256((after / path).read_bytes()).hexdigest()
-        assert listed == digest, f"the patched tree moved {path} without regenerating its PARITY.sha256 line"
+        assert listed == digest, f"the committed tree moved {path} without regenerating its PARITY.sha256 line"
+        checked += 1
+    assert checked >= 10, f"PARITY.sha256 lists only {checked} files: the manifest lost lines"

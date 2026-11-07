@@ -870,11 +870,14 @@ def _shipped_run_gate(dest: Path) -> Path:
     """The ``run_gate.sh`` the owner's patch chain ships, in *dest*.
 
     WP-H.3 changes the gate's help text, and that change is protected
-    (``scripts/provenance/``): it exists only as proposed patch 25, which the
-    tree never carries applied. The runbook describes the patch-applied world —
-    as it already describes the patch-20 lane repositories — so the help side of
-    this comparison is the shipped artefact, materialised the same way
-    ``tests/r3/r3_support.materialize_patch25`` does it.
+    (``scripts/provenance/``): it was delivered as proposed patch 25, and the owner
+    has since applied it to main (``bf31da7``). The committed ``run_gate.sh`` is
+    therefore the shipped artefact itself. That is checked, not assumed: patch 25
+    has to take back off the committed bytes (``git apply --reverse --check``), so
+    a ``run_gate.sh`` that lost the WP-H.3 help, or a patch file that no longer
+    describes it, fails here instead of comparing the runbook with the wrong text.
+    Looking for the patch in both delivery homes keeps the test green when the
+    owner moves it into ``owner-patches/``.
     """
     scripts = dest / "scripts" / "provenance"
     scripts.mkdir(parents=True, exist_ok=True)
@@ -888,19 +891,18 @@ def _shipped_run_gate(dest: Path) -> Path:
         ).stdout
     )
     gate.chmod(0o755)
-    applied = subprocess.run(
-        [
-            GIT,
-            "apply",
-            "--include=scripts/provenance/run_gate.sh",
-            str(REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "25-r3-gate-outside-the-lane.patch"),
-        ],
+    name = "25-r3-gate-outside-the-lane.patch"
+    homes = [REPO_ROOT / "docs" / "provenance" / home / name for home in ("proposed-patches", "owner-patches")]
+    patch = next((path for path in homes if path.is_file()), homes[0])
+    assert patch.is_file(), f"patch 25 is missing from both delivery homes: {homes}"
+    carried = subprocess.run(
+        [GIT, "apply", "--reverse", "--check", "--include=scripts/provenance/run_gate.sh", str(patch)],
         cwd=dest,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert applied.returncode == 0, f"patch 25 does not apply to run_gate.sh:\n{applied.stderr}"
+    assert carried.returncode == 0, f"the committed run_gate.sh does not carry patch 25:\n{carried.stderr}"
     return gate
 
 

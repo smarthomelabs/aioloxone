@@ -67,6 +67,7 @@ from r3_support import (
     materialize_patch25,
     patch_state,
     plant_gate_tools,
+    pre_chain_base,
     run_gate,
     synthetic_reference,
     write_audit,
@@ -323,14 +324,15 @@ def test_the_a6_replay_fails_the_gate(world: World) -> None:
 def test_the_pre_h3_gate_shape_passes_that_same_lane(world: World) -> None:
     """Non-vacuity: the defect, reintroduced.
 
-    ``main``'s ``gate.sh`` is the shape A-6 attacked — it ``cd``s into the lane and
+    The pre-chain ``gate.sh`` (``main``'s bytes with the applied chain reverse-applied,
+    :func:`r3_support.pre_chain_base`) is the shape A-6 attacked — it ``cd``s into the lane and
     runs the *lane's* ``scripts/provenance/run_gate.sh`` over the lane's
     ``.r3-targets``. Over the lane WP-H.3's gate refuses, it reports the mutant's
     pass, which is exactly the ``gate: pass`` the red team recorded.
     """
     world.rewrite_branch("the red team's rebuild", lambda tree: _a6_poison(tree, world.derived_body()))
     legacy_script = world.scripts / "gate-pre-h3.sh"
-    legacy_script.write_text(git(REPO_ROOT, "show", "HEAD:scripts/r3/gate.sh"), encoding="utf-8")
+    legacy_script.write_bytes(pre_chain_base(REPO_ROOT, "scripts/r3/gate.sh"))
     managed = world.shared / ".wt" / f"R.3-{LANE}"
     managed.mkdir(parents=True)
     git(world.shared, "worktree", "add", "--detach", str(managed), BRANCH)
@@ -397,7 +399,8 @@ def test_the_pre_h3_gate_shape_passes_a_lane_that_shrank_its_list(world: World) 
     """A-7's non-vacuity: the old shape obeys the lane's list, the new one does not.
 
     The lane plants a `.r3-targets` naming one prose file and commits an honest
-    rebuild. The pre-WP-H.3 gate scanned the list sitting in the tree it was
+    rebuild. The pre-WP-H.3 gate (the pre-chain ``gate.sh``, derived by reverse-applying
+    the applied chain to ``main``'s bytes) scanned the list sitting in the tree it was
     pointed at, so the shrink leaves the row's module unjudged: the old shape
     reports `scan similarity: skipped` / `scan prerewrite: skipped` and still
     exits 0 in blocking mode — a gate that judged nothing, which is what A-7
@@ -408,7 +411,7 @@ def test_the_pre_h3_gate_shape_passes_a_lane_that_shrank_its_list(world: World) 
     planted.write_text("docs/spec/one.md\n", encoding="utf-8")
     planted.chmod(0o444)
     legacy_script = world.scripts / "gate-pre-h3.sh"
-    legacy_script.write_text(git(REPO_ROOT, "show", "HEAD:scripts/r3/gate.sh"), encoding="utf-8")
+    legacy_script.write_bytes(pre_chain_base(REPO_ROOT, "scripts/r3/gate.sh"))
     managed = world.shared / ".wt" / f"R.3-{LANE}"
     managed.mkdir(parents=True)
     git(world.shared, "worktree", "add", "--detach", str(managed), BRANCH)
@@ -664,10 +667,11 @@ def test_the_shipped_chain_is_replayed_from_the_committed_base(tmp_path: Path) -
     The repository holds the applied chain, so the working copy is no longer a base any
     attachment applies onto: ``dispatch.sh`` on the tree is patch 20's *output* rewritten
     by 24 and 25, which matches neither ``--check`` nor ``--reverse --check``. The
-    materialiser therefore walks each file from ``HEAD`` — the tree the hunks were cut
-    against — and the byte comparison below is what says the walk is the shipped state
-    and not a replay that stopped early. Delete a hop and this fails; replay onto the
-    working copy and the helper refuses with ``drift``.
+    materialiser therefore derives each file's pre-chain base (``HEAD`` with the chain
+    reverse-applied, :func:`r3_support.pre_chain_base`) and walks the chain forward from
+    it; the byte comparison below is what says the walk is the shipped state and not a
+    replay that stopped early. Delete a hop and this fails; replay onto the working copy
+    and the helper refuses with ``drift``.
     """
     built = materialize_patch25(REPO_ROOT, tmp_path)
     shipped = REPO_ROOT / "scripts" / "r3"
