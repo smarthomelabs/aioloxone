@@ -1,0 +1,120 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index 6b11505..e4c81f6 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -54,3 +54,115 @@ pass = "shape"
+ tokens = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
+ shape = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
+ reason = "A run of annotated, empty-container constants (Final[...] = () style). Added for src/aioloxone/structure/diff.py."
++
++[[allow]]
++id = "auth-command-word-set"
++pass = "exact"
++tokens = '"keyexchange" , "getkey" , "getkey2" , "getvisusalt" , "getjwt" , "gettoken" , "checktoken" , "refreshjwt" , "refreshtoken" , "authwithtoken" , "killtoken" ,'
++shape = '"keyexchange" , "getkey" , "getkey2" , "getvisusalt" , "getjwt" , "gettoken" , "checktoken" , "refreshjwt" , "refreshtoken" , "authwithtoken" , "killtoken" ,'
++reason = "The eleven auth command words docs/spec/protocol.md §6.9 lists, in the spec's own order: a protocol fact, not expression. Added for src/aioloxone/protocol/const.py (LL_AUTH_COMMAND_WORDS, the one constant §6.9/§10.5 require) and tests/protocol/test_ll.py, which restates the documented set to pin the constant against the spec."
++
++[[allow]]
++id = "frozenset-of-strings"
++pass = "shape"
++tokens = "N ( { S , S , S , S , S , S , S , S ,"
++shape = "N ( { S , S , S , S , S , S , S , S ,"
++reason = "The opening of a frozenset({...}) of eight or more string literals: a word list or a module-name list held as an immutable set. Data only, no logic; deliberately anchored on the `N ( {` opener so plain __all__ lists and other string sequences are not excused by it. Added for src/aioloxone/protocol/const.py (the docs/spec/protocol.md §6.9 auth word set) and tests/protocol/test_no_io_imports.py (the forbidden-module list)."
++
++[[allow]]
++id = "parenthesised-import-list"
++pass = "shape"
++tokens = "import ( N , N , N , N , N ,"
++shape = "import ( N , N , N , N , N ,"
++reason = "The opening of any parenthesised import list (`from a.b import (` and `from a.b.c import (` alike; ruff TID252 bans the relative form, so the A.2 package layout is spelt absolutely). It names modules and names, no logic: the absolute twin of relative-import-header. Added for src/aioloxone/protocol/framing.py, messages.py and tests/protocol/test_framing.py, test_ll.py, test_timebase.py."
++
++[[allow]]
++id = "single-name-import-pair"
++pass = "shape"
++tokens = "from N . N . N import N from N . N . N import N"
++shape = "from N . N . N import N from N . N . N import N"
++reason = "Two consecutive one-name absolute imports from sibling subpackage modules (`from aioloxone.protocol.x import Y`). Package layout, not expression. Added for src/aioloxone/protocol/tables.py, whose import block hit on the shape alone."
++
++[[allow]]
++id = "string-keyed-attribute-dict"
++pass = "shape"
++tokens = "S : N . N , S : N . N , S : N . N , S : N . N ,"
++shape = "S : N . N , S : N . N , S : N . N , S : N . N ,"
++reason = "A dict literal whose values are plain attribute reads, one key per field: the shape of rendering a dataclass under the vector key names docs/spec/vectors pins. No logic, only a field-to-key table. Added for src/aioloxone/protocol/messages.py (the expected_events projection) and tests/protocol/test_framing.py."
++
++[[allow]]
++id = "messages-pinned-tables-import"
++pass = "exact"
++tokens = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
++shape = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
++reason = "The import docs/provenance/interface/aioloxone/protocol/messages.pyi pins verbatim (the four table-entry names, sorted), spelt in its parenthesised TYPE_CHECKING form so the interface mask does not see it. Added for src/aioloxone/protocol/messages.py."
++
++[[allow]]
++id = "text-state-event-field-map"
++pass = "exact"
++tokens = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
++shape = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
++reason = "One TextStateEvent per text-table entry, field for field: docs/spec/protocol.md §3's field-name map fixes every name on both sides (TextEntry.icon_uuid/.text -> TextStateEvent.icon_uuid/.text) and the contract fixes the keyword form. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
++
++[[allow]]
++id = "daytimer-event-field-map"
++pass = "exact"
++tokens = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
++shape = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
++reason = "One DaytimerEvent per daytimer record, field for field: docs/spec/protocol.md §3's field-name map fixes DaytimerTableEntry.timers -> DaytimerEvent.entries and the contract fixes the other names. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
++
++[[allow]]
++id = "weather-event-field-map"
++pass = "exact"
++tokens = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
++shape = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
++reason = "One WeatherEvent per weather record, field for field: docs/spec/protocol.md §3's field-name map fixes WeatherTableEntry.forecasts -> WeatherEvent.entries and .last_update -> .last_update. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
++
++[[allow]]
++id = "framing-public-names-import"
++pass = "exact"
++tokens = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
++shape = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
++reason = "Public names of docs/provenance/interface/aioloxone/protocol/framing.pyi in the order ruff's isort gives them: a test importing the module under test. Added for tests/protocol/test_framing.py."
++
++[[allow]]
++id = "test-file-repo-root"
++pass = "exact"
++tokens = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
++shape = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
++reason = "The stock pathlib idiom for the repository root from a file two directories down (tests/<pkg>/test_x.py). Added for tests/protocol/test_no_io_imports.py, which locates src/aioloxone/protocol with it."
++
++[[allow]]
++id = "ast-walk-import-filter"
++pass = "exact"
++tokens = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
++shape = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
++reason = "The stdlib ast module's own iteration idiom (walk every node, pick the Import ones), as the ast documentation spells it. Exact pass only, so no other walk is excused by shape. Added for tests/protocol/test_no_io_imports.py."
++
++[[allow]]
++id = "parametrize-string-pair-rows"
++pass = "shape"
++tokens = "( S , S ) , ( S , S ) ,"
++shape = "( S , S ) , ( S , S ) ,"
++reason = "Rows of a pytest.mark.parametrize table of (input, expected) string pairs: test data, no logic. Added for tests/protocol/test_ll.py (the command-word extraction table)."
++
++[[allow]]
++id = "pytest-raises-opening"
++pass = "shape"
++tokens = "def N ( ) -> None : with N . N ( N , N = S ) :"
++shape = "def N ( ) -> None : with N . N ( N , N = S ) :"
++reason = "A test function that opens with `with pytest.raises(Error, match=...):` — the pytest idiom for 'this call refuses', no logic. Added for tests/protocol/test_timebase.py and tests/protocol/test_ll.py."
++
++[[allow]]
++id = "parse-then-isinstance-test"
++pass = "shape"
++tokens = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
++shape = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
++reason = "A test that feeds one literal to the function under test and asserts the result's type first (`reply = parse_ll('...'); assert isinstance(reply, X)`): pytest arrangement, no logic. Added for tests/protocol/test_ll.py."
++
++[[allow]]
++id = "keyword-name-argument-run"
++pass = "shape"
++tokens = "N = N , N = N , N = N , N = N , N = N , N = N ,"
++shape = "N = N , N = N , N = N , N = N , N = N , N = N ,"
++reason = "Six or more `field=name` keyword arguments in a row: constructing a wide contract dataclass from already-bound locals. Only bare names qualify (no call, attribute or arithmetic in a value), so no computation is excused. Added for src/aioloxone/protocol/tables.py (_weather_entry builds the eleven-field contract WeatherEntry in docs/spec/protocol.md §5.4's order)."
