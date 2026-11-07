@@ -2075,6 +2075,23 @@ def test_the_token_record_persists_what_the_contract_needs_and_no_more() -> None
     assert back.key == ""  # §4.4a: a restarted client asks for a fresh key
     assert back.valid_until == token.valid_until
     assert back.hash_alg is HashAlg.SHA256
+    assert back.rights == 7  # §9.2: the rights the grant carried, not a default
+    assert back.unsecure_password is True  # the weak-password warning survives restart
+
+
+def test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag() -> None:
+    """§9.2 with §4.1: a record with no rights and no warning reloads as both.
+
+    A restart must not invent rights the grant did not give, nor drop the zero
+    that a limited token really has: ``rights`` is an int the consumer compares,
+    and ``None`` where ``0`` was stored turns a comparison into a crash.
+    """
+    token = Token(token=TOKEN_TEXT, valid_until=BASE + TOKEN_LIFETIME, rights=0)
+    data = token.to_data()
+    assert data.token_rights == 0
+    back = Token.from_data(data)
+    assert back.rights == 0
+    assert back.unsecure_password is False
 
 
 def test_remaining_is_the_expiry_minus_the_instant() -> None:
