@@ -757,3 +757,40 @@ def test_a_payload_that_is_only_a_salt_envelope_leaves_nothing_behind() -> None:
     the empty command — the transport, not §7.4, decides what to do with that.
     """
     assert strip_salt_prefix("salt/a") == ""
+
+
+def test_every_refusal_the_cipher_makes_names_a_reason_and_a_sentence() -> None:
+    """§8.4 read as a log line: each refusal carries a reason word **and** a message.
+
+    The reason word is what the contract maps and what these tests compare; the
+    sentence is what an operator has when the reason word means nothing to them.
+    A refusal with an empty message is a number with no explanation, and every one
+    of these paths is reached by firmware behaviour nobody has captured.
+    """
+    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    cipher = Cipher(algorithms.AES(session.key), modes.CBC(session.iv)).encryptor()
+    undecodable = cipher.update(b"\xff\xfe\xfd\xfc" + b"\x00" * 12) + cipher.finalize()
+
+    def refused(call: Callable[[], object]) -> LoxoneError:
+        with pytest.raises(LoxoneError) as caught:
+            call()
+        return caught.value
+
+    cases: list[tuple[LoxoneError, str]] = [
+        (refused(lambda: HashAlg.parse("SMO")), "hash-alg-unsupported"),
+        (refused(lambda: HashAlg.parse("SHA512")), "hash-alg-unsupported"),
+        (refused(lambda: load_miniserver_public_key("")), "public-key-not-spki"),
+        (
+            refused(lambda: load_miniserver_public_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----")),
+            "public-key-not-spki",
+        ),
+        (refused(lambda: session.aes_decrypt(b"")), "fenc-reply-unusable"),
+        (
+            refused(lambda: decrypt_control(session, base64.b64encode(undecodable).decode("ascii"))),
+            "fenc-reply-unusable",
+        ),
+        (refused(lambda: decrypt_control(session, "not base64 at all!!")), "fenc-reply-unusable"),
+    ]
+    for error, reason in cases:
+        assert error.reason == reason, f"{reason}: {error.reason!r}"
+        assert str(error).strip(), f"{reason}: a refusal with no message"

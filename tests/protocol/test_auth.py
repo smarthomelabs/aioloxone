@@ -2649,3 +2649,102 @@ def test_every_failure_the_machine_surfaces_names_a_reason_and_a_message() -> No
         error = failures[0].error
         assert error.reason == reason, f"{reason}: {error.reason!r}"
         assert str(error).strip(), f"{reason}: an error with no message"
+
+
+def test_a_key_exchange_refusal_carries_the_code_that_refused_it() -> None:
+    """§2.5 with §8.2: both keyexchange refusals keep the code the device answered.
+
+    401 and 400 are different diagnoses — the stored key against the command itself —
+    and the reason words say which; the code is what lets an operator match the line
+    to the Miniserver's own log of the same pass.
+    """
+    for code, reason in [(401, "public-key-stale"), (400, "keyexchange-rejected")]:
+        rig = Rig()
+        rig.start(token=False)
+        actions = rig.reply("keyexchange", code)
+        first = actions[0]
+        assert isinstance(first, Fail)
+        assert first.error.reason == reason
+        assert first.error.code == code
+
+
+def test_a_key_refused_for_a_token_command_carries_its_code() -> None:
+    """§4.4a / row ``token-key.500``: a refused key request reports the code, not 200."""
+    rig = Rig()
+    rig.token_login()
+    rig.request_key("refresh")
+    actions = rig.reply("getkey", 500)
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "key-request-rejected"
+    assert first.error.code == 500
+
+
+def test_the_refresh_that_gives_up_carries_the_code_that_finished_it() -> None:
+    """Rows ``refreshing.fail-reply``/``failures-exhausted``: the counted codes, too.
+
+    A refusal below the limit is counted silently and the token is kept, so the code
+    only surfaces once the retry line is reached — and then it is the code of the
+    refusal that finished the line, which is what the transport logs with the
+    ``RECONNECTING`` report (§4.6, §8.2).
+    """
+    rig = Rig()
+    rig.token_login()
+    rig.enter_refreshing()
+    rig.fail_refreshes(2)
+    actions = rig.reply("refreshjwt", 500, shape="upper_code_object")
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "token-refresh-failed"
+    assert first.error.code == 500
+
+
+def test_a_fatal_close_code_is_the_code_the_error_carries() -> None:
+    """§8.1: the two codes that are never retried say which of them it was."""
+    for code, reason in [(4003, "user-blocked"), (4006, "user-disabled")]:
+        rig = Rig()
+        rig.password_login()
+        actions = rig.close(code)
+        first = actions[0]
+        assert isinstance(first, Fail)
+        assert first.error.reason == reason
+        assert first.error.code == code
+
+
+def test_a_token_refusal_recorded_on_the_way_out_carries_its_code() -> None:
+    """§4.10 row ``authwithtoken.477``: the recorded error is the one to report later.
+
+    The pass does not fail — the machine drops the token and logs in again — so the
+    only trace of the refused token is what it recorded. Without the code in it the
+    transport cannot tell a dead token (477) from a key that expired (401) when it
+    reports the reconnect.
+    """
+    rig = Rig()
+    rig.start(token=True)  # a stored token: key exchange, then a key, then the token
+    rig.reply("keyexchange")
+    rig.reply("getkey")  # authwithtoken is out there, unanswered
+    actions = rig.reply("authwithtoken", 477)
+    assert any(isinstance(action, Send) and "getkey2" in str(action.command) for action in actions)
+    error = rig.machine.recorded_error
+    assert error is not None
+    assert error.reason == "token-invalid"
+    assert error.code == 477
+
+
+def test_an_unusable_challenge_names_its_reason_and_its_message() -> None:
+    """§2.4: a challenge with nothing usable in it is a protocol failure with both.
+
+    This is the one failure the machine reports with no code — the device answered
+    successfully, so 200 is not the answer's diagnosis either. The reason word and
+    the sentence are all the operator gets, so both have to be there.
+    """
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2")
+    actions = rig.reply("getjwt", 200, value={})
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "salt-unusable"
+    assert first.error.code is None
+    assert str(first.error).strip()
