@@ -297,10 +297,26 @@ class Send:
     which wrapper, ``enc`` or ``fenc``, is one read of
     :func:`aioloxone.protocol.commands.command_encryption_form`, so this action
     carries no second copy of that decision.
+
+    The text can hold a secret slot (a login hash, a token hash, the ``ios``
+    hash), so :meth:`__repr__` prints the redacted line (§9.1).
     """
 
     command: str
     encrypted: bool
+
+    def __repr__(self) -> str:
+        """Return a ``repr`` of the command line with every secret slot hidden (§9.1).
+
+        ``command`` is a plain field because the interface pins it so, and a
+        ``Send`` lives long enough to be formatted: the transport's reconnect
+        report, a pytest assertion message and a debugger all print it. The
+        ``getjwt`` login hash, the token hashes and the ``jdev/sps/ios`` hash are
+        therefore hidden here by the same rule :func:`aioloxone.protocol.commands.command_for_log`
+        applies to a log line (§9.1) — nothing in this class reimplements a second
+        redaction rule.
+        """
+        return f"Send(command={command_builders.command_for_log(self.command)!r}, encrypted={self.encrypted!r})"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

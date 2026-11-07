@@ -2101,6 +2101,51 @@ def test_remaining_is_the_expiry_minus_the_instant() -> None:
     assert token.remaining(BASE + timedelta(hours=1)) == timedelta(minutes=-55)
 
 
+def test_no_hash_survives_the_repr_of_a_send() -> None:
+    """§9.1: the action a transport prints carries no hash of any kind.
+
+    Three commands reach the consumer inside a :class:`Send`, and each carries a hash
+    in its first slot: the ``getjwt`` login hash of §3.2 and §4.1, the token hash of
+    §4.4a that every token command carries, and the ``jdev/sps/ios`` hash of §6.2. The
+    dataclass repr would print all three whole into a reconnect report or a failed
+    assertion, so ``Send`` renders its command through the same redactor the log line
+    uses (§9.1) — the secret is hidden, the line that diagnoses it is kept.
+    """
+    password_login = Rig()
+    password_login.start(token=False)
+    password_login.reply("keyexchange")
+    (login_send,) = password_login.reply("getkey2")
+    assert isinstance(login_send, Send)
+    login_hash = _login_hash(HashAlg.SHA256, SALT_HEX, KEY_HEX)
+
+    token_login = Rig()
+    token_login.start(token=True)
+    token_login.reply("keyexchange")
+    (token_send,) = token_login.reply("getkey")
+    assert isinstance(token_send, Send)
+    token_hash = _token_hash(HashAlg.SHA1, TOKEN_TEXT)
+
+    secured = Send(command=commands.ios(login_hash, CONTROL, "on"), encrypted=True)
+    exchange = Send(command=KEYEXCHANGE_COMMAND, encrypted=False)
+
+    for action, secret in (
+        (login_send, login_hash),
+        (token_send, token_hash),
+        (secured, login_hash),
+        (exchange, KEYEXCHANGE_B64),
+    ):
+        rendered = repr(action)
+        assert secret not in rendered, rendered
+        assert secret[:8] not in rendered, "a prefix of a secret is still the secret (§9.1)"
+        assert "***" in rendered, rendered
+    # What the report needs stays readable: the command, its form, the flags.
+    assert "getjwt" in repr(login_send)
+    assert "encrypted=True" in repr(login_send)
+    assert "authwithtoken" in repr(token_send)
+    assert "jdev/sys/keyexchange" in repr(exchange)
+    assert "encrypted=False" in repr(exchange)
+
+
 def test_secrets_stay_out_of_every_repr_the_machine_hands_out() -> None:
     """§9.1: tokens, keys and salts print as nothing."""
     token = Token(token=TOKEN_TEXT, key=KEY_HEX, valid_until=BASE)
