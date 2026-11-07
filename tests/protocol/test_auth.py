@@ -2811,3 +2811,21 @@ def test_a_refresh_grant_replaces_every_field_it_carries() -> None:
     assert held.valid_until == expiry
     assert held.rights == 9
     assert held.unsecure_password is True
+
+
+def test_a_plain_close_carries_the_code_that_closed_the_socket() -> None:
+    """§8.1: an ordinary close keeps its code, because the policy is read from it.
+
+    1006 and 1011 both mean "socket went away" to the machine and both keep the
+    token; which of them it was is what the transport logs beside its backoff step,
+    and the two 4003/4006 codes that never come back this way are asserted in the
+    fatal-close test above.
+    """
+    for code in (1006, 1011, 4007):
+        rig = Rig()
+        rig.password_login()
+        actions = rig.close(code)
+        first = actions[0]
+        assert isinstance(first, Fail)
+        assert first.error.reason == "connection-lost"
+        assert first.error.close_code == code
