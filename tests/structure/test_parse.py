@@ -482,8 +482,15 @@ def test_sub_controls_that_are_not_objects_or_carry_an_empty_key_are_dropped() -
     assert [child.name for child in parent.sub_controls] == ["Child"]
 
 
-def test_a_boolean_is_not_a_number_and_an_integral_float_is() -> None:
-    """SR-1.9 [policy]: ``true`` is never the number ``1``; ``3.0`` is the number ``3``."""
+def test_an_integer_field_is_a_json_integer_and_never_a_bool() -> None:
+    """SR-1.4: the exact type test for every integer field of the control entry.
+
+    One rule, one spelling: an integer field is a **JSON integer**.  ``true``
+    is not the number ``1``, and ``3.0`` is a JSON *float* — SR-1.4 gives a
+    wrong-typed field its default (``0``/absent for integers), so neither a bool
+    nor an integral float reaches the model, and no ladder of coercions exists
+    to re-derive.
+    """
     parsed = parse_structure(
         {
             "controls": {
@@ -498,7 +505,26 @@ def test_a_boolean_is_not_a_number_and_an_integral_float_is() -> None:
     )
     control = parsed.controls["a1000000-0000-0000-ffff000000000001"]
     assert control.restrictions.bits == 0  # a bool is no bit map
-    assert control._rating == 3  # noqa: SLF001 - the internal view is what SR-4.1 pins here
+    assert control._rating is None  # noqa: SLF001 - the internal view is what SR-4.1 pins here
+
+
+@pytest.mark.parametrize(
+    ("default_rating", "expected"),
+    [(3, 3), (0, 0), (-2, -2), (True, None), (False, None), (3.0, None), (3.5, None), ("3", None), (None, None)],
+)
+def test_the_rating_type_ladder_is_one_test_not_a_coercion_chain(default_rating: object, expected: int | None) -> None:
+    """SR-1.4: the integer view in one table — JSON integers pass, everything else is absent."""
+    document: dict[str, Any] = {
+        "controls": {
+            "a1000000-0000-0000-ffff000000000001": {
+                "name": "Rating",
+                "type": "Switch",
+                "defaultRating": default_rating,
+            }
+        }
+    }
+    control = parse_structure(document).controls["a1000000-0000-0000-ffff000000000001"]
+    assert control._rating == expected  # noqa: SLF001 - SR-4.1 keeps the rating internal
 
 
 def test_a_mapping_that_is_not_a_dict_is_snapshotted_into_raw() -> None:

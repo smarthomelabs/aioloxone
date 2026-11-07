@@ -378,10 +378,11 @@ def _controls(section: Mapping[str, Any], lookup: _Lookup) -> tuple[Mapping[str,
     """
     entries = {key: entry for key, entry in section.items() if isinstance(entry, Mapping)}  # SR-1.4
     children = _flat_children(entries)
+    flat_keys = _flat_keys(children)
     parents: dict[str, Control] = {}
     all_controls: dict[str, Control] = {}
     for key, entry in entries.items():
-        if key in _flat_keys(children):
+        if key in flat_keys:
             continue  # a flat ``<parent>/<suffix>`` key is its parent's sub-control
         sub_controls = _sub_controls(key, entry, children.get(key, {}), lookup)
         control = _control(key, entry, lookup, sub_controls=sub_controls)
@@ -410,7 +411,7 @@ def _flat_children(entries: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     children: dict[str, dict[str, Any]] = {}
     for key, entry in entries.items():
         parent, separator, _suffix = key.partition("/")
-        if separator and "/" not in parent and parent in entries:
+        if separator and parent in entries:
             children.setdefault(parent, {})[key] = entry
     return children
 
@@ -457,8 +458,8 @@ def _control(
     details = entry.get("details")
     details = details if isinstance(details, Mapping) else {}
     control_type = _text(entry.get("type")) or ""
-    _note_generic_type(control_type)
-    return Control(
+    control_class = _control_class(control_type)
+    return control_class(
         uuid=key,
         uuid_action=_text(entry.get("uuidAction")) or key,
         name=_text(entry.get("name")) or "",
@@ -517,23 +518,38 @@ def _statistic_output(member: Mapping[str, Any]) -> StatisticOutput:
     )
 
 
-def _note_generic_type(control_type: str) -> None:
-    """Log each distinct type string once per process at debug level (SR-3.9).
+def _control_class(control_type: str) -> type[Control]:
+    """Return the registered class for a Loxone type name, or the generic control (SR-3.9).
 
-    SR-3.9 asks for "each **unknown** type logged once per process at debug
-    level" and hands this layer the registry hook — but the table that decides
-    which Loxone type names are typed lives in ``aioloxone.controls`` (R.2c),
-    which imports this layer, so structure cannot consult it without an import
-    cycle, and the interface snapshot gives structure no registry hook to be
-    told.  This layer therefore logs each distinct type string it can resolve
-    to nothing but the generic control — one bounded debug line per distinct
-    type, which is the noise-control half of the rule; the "unknown versus
-    known" half needs the registry owner or a named hook (reported as a spec
-    gap by this lane).
+    SR-3.9 hands this layer the registry hook and `docs/spec/controls/README.md`
+    §Registration says where the table lives: ``aioloxone.controls.CONTROL_TYPES``,
+    filled by each family module through the shared module.  That package
+    imports this layer, so the table is read **at parse time** through a
+    function-local import — a module-level import would make
+    ``import aioloxone.controls`` fail on a cycle whenever the controls package
+    is the entry point.
+
+    An empty type string means *do not visualise* [D Structure File v17 p. 15],
+    not "unknown", so it takes the generic shape without a word about it; a
+    name the table does not hold is unknown and is noted once per process at
+    debug level (SR-3.9's noise control), naming the type and no project text.
     """
-    if control_type and control_type not in _LOGGED_TYPES:
+    if not control_type:
+        return Control
+    from aioloxone.controls import CONTROL_TYPES  # noqa: PLC0415 - parse-time on purpose: controls imports this layer
+
+    control_class = CONTROL_TYPES.get(control_type)
+    if control_class is not None:
+        return control_class
+    _note_unknown_type(control_type)
+    return Control
+
+
+def _note_unknown_type(control_type: str) -> None:
+    """Log each distinct unknown type string once per process at debug level (SR-3.9)."""
+    if control_type not in _LOGGED_TYPES:
         _LOGGED_TYPES.add(control_type)
-        _LOGGER.debug("control type %r has no typed class in the structure layer: generic control", control_type)
+        _LOGGER.debug("control type %r has no registered class: generic control", control_type)
 
 
 def _string_map(states: object) -> Mapping[str, str]:
@@ -567,14 +583,17 @@ def _number(value: object) -> float | None:
 
 
 def _whole_number(value: object) -> int | None:
-    """Return an integer field, accepting an integral float; ``None`` otherwise."""
-    if isinstance(value, bool):
+    """Return an integer field: a JSON integer and never a bool, else ``None`` (SR-1.4).
+
+    SR-1.4 gives a wrong-typed field one answer — fall back to the field's
+    default — and states the integer default as ``0``/absent.  A JSON integer
+    is what an integer field *is*; ``true`` is not the number ``1`` [policy]
+    and ``3.0`` is a different JSON type, not a spelling of ``3``, so neither
+    reaches the model.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return None
+    return value
 
 
 def _read_only[K, V](values: Mapping[K, V]) -> Mapping[K, V]:

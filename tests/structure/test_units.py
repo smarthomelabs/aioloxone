@@ -252,6 +252,43 @@ def test_a_literal_percent_is_skipped_before_the_first_specifier() -> None:
     assert units.parse_format("100%: %.1f").precision == 1  # a "%" that is no specifier at all
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12.5",  # numeric text: a string in the document, not a JSON number
+        "1e3",  # exponent notation is still text
+        " 7 ",  # a padded number is still text — the renderer strips nothing
+        "7",
+        "0x10",
+        "nan",  # only the three exact spellings below are a number
+        "Infinity ",
+        "-infinity",
+    ],
+)
+def test_numeric_text_is_not_a_number_and_renders_empty(text: str) -> None:
+    """SR-5.7 step 2: only a JSON number (or an exact non-finite spelling) is a number.
+
+    A format never re-interprets a display string as a quantity, so the render
+    of ``"12.5"`` at ``%.1f`` is empty — the defect this pins is a reader that
+    calls ``float()`` on whatever text the document carried.
+    """
+    assert units.render_value(text, "%.1f") == ""
+    assert units.render_value(text, "<v.2>") == ""
+
+
+def test_the_three_non_finite_spellings_are_the_only_text_that_counts() -> None:
+    """SR-5.8 with ``CR-26``/``CR-27``/``CR-28``: JSON has no non-finite literal, so these do."""
+    assert units.render_value("NaN", "%.1f") == "nan"
+    assert units.render_value("Infinity", "%.1f") == "inf"
+    assert units.render_value("-Infinity", "%.1f") == "-inf"
+
+
+def test_a_value_placeholder_uses_the_same_number_rule() -> None:
+    """SR-5.4/SR-5.7: the ``<v.N>`` slot and the conversion specifier agree on "a number"."""
+    assert units.render_value("12.5", "<v.1>") == ""
+    assert units.render_value(12.5, "<v.1>") == "12.5"
+
+
 def test_a_spec_this_helper_cannot_execute_renders_empty() -> None:
     """SR-5.7 step 2: an unusable spec is no output — the renderer never raises."""
     assert units.render_value(3.5, "%99999999999999999999.2f") == ""

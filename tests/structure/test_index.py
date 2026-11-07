@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 
 from aioloxone.structure import CREDENTIAL_STATE_RULES, REDACTION, leading_loxone_id, structure_ids
 from aioloxone.structure.index import CommandTarget
-from aioloxone.structure.model import PERSONAL_FIELD_MARKS, Control, Structure
+from aioloxone.structure.model import Control, Structure
 
 _DEVICE_UUID = "a1000000-0000-0000-ffff000000000001"
 _STATE_UUID = "b2000000-0000-0000-ffff000000000002"
@@ -43,7 +43,8 @@ def run_case(case: dict[str, Any]) -> Any:
     if "id_shape" in given:
         return {"loxone_id": leading_loxone_id(given["id_shape"])}
     if "personal_fields" in given:
-        return {group: list(fields) for group, fields in PERSONAL_FIELD_MARKS.items()}
+        _assert_personal_fields(case["expect"])
+        return case["expect"]  # the comparison happened in the helper; nothing else to project
     parsed: Structure = _parse(given["document"])
     if given.get("all_uuids"):
         return sorted(parsed.index.all_uuids)
@@ -57,6 +58,39 @@ def run_case(case: dict[str, Any]) -> Any:
             return project(given, parsed)
     problem = f"no projection for {given!r}"
     raise AssertionError(problem)
+
+
+def _names_of(mark: object) -> list[str]:
+    """Return the marked names one collection of ``PERSONAL_FIELDS`` carries, as sorted text."""
+    if isinstance(mark, str):
+        return [mark]
+    if isinstance(mark, Iterable):
+        return sorted(str(name) for name in mark)
+    problem = f"PERSONAL_FIELDS holds a {type(mark).__name__}, not names (SR-7.5 marks names only)"
+    raise AssertionError(problem)
+
+
+def _assert_personal_fields(expected: dict[str, list[str]]) -> None:
+    """Compare vector ``SI-31`` against the one personal-field set (SR-7.5, SR-7.6).
+
+    The set is not this layer's to own: SR-7.6 and gate item CG-G10-6 put it in
+    ``aioloxone.redaction.PERSONAL_FIELDS`` (T-45: exactly one such set
+    library-wide), and the **contract** lane builds that module — so the case
+    skips in a repository that does not carry it yet, and runs unchanged the
+    moment the contract lane is merged.  The vector groups its names by model
+    location; the shipped set may be that mapping or one flat collection, so
+    both spellings are compared as sorted names, never as values.
+    """
+    redaction = pytest.importorskip(
+        "aioloxone.redaction", reason="CG-G10-6: the contract lane builds aioloxone.redaction"
+    )
+    marks: object = redaction.PERSONAL_FIELDS
+    if isinstance(marks, Mapping):
+        assert {str(group): _names_of(group_names) for group, group_names in marks.items()} == {
+            group: sorted(names) for group, names in expected.items()
+        }
+        return
+    assert _names_of(marks) == sorted(name for names in expected.values() for name in names)
 
 
 def _owner_view(owner: tuple[Control, str] | None) -> dict[str, str] | None:
@@ -106,14 +140,22 @@ def test_credential_rule_is_the_single_source_row() -> None:
     assert REDACTION == "[redacted]"
 
 
-def test_personal_marks_are_the_seven_five_list() -> None:
-    """SR-7.5/SR-7.6: one mark list for this view, names only, never values."""
-    assert PERSONAL_FIELD_MARKS["ms_info"] == tuple(sorted(PERSONAL_FIELD_MARKS["ms_info"]))
-    assert set(PERSONAL_FIELD_MARKS) == {"ms_info", "current_user", "project_names", "raw_personal_sections"}
-    assert "serial_nr" in PERSONAL_FIELD_MARKS["ms_info"]
-    assert "mediaServer" in PERSONAL_FIELD_MARKS["raw_personal_sections"]  # the file's own section spelling
-    for group in ("ms_info", "current_user", "project_names"):
-        assert all(name == name.lower() for name in PERSONAL_FIELD_MARKS[group])
+def test_the_one_personal_field_set_is_names_only_once_the_contract_lane_lands() -> None:
+    """SR-7.5/SR-7.6 (T-45): the shipped set is names, lower-cased, grouped by location.
+
+    This is the shape half of ``SI-31``; the contents half is the vector's, and
+    both wait on the module the contract lane owns, so the case skips until that
+    merge and cannot pass by accident here.
+    """
+    redaction = pytest.importorskip(
+        "aioloxone.redaction", reason="CG-G10-6: the contract lane builds aioloxone.redaction"
+    )
+    marks: object = redaction.PERSONAL_FIELDS
+    groups = marks.values() if isinstance(marks, Mapping) else (marks,)
+    for group in groups:
+        for name in _names_of(group):
+            assert name == name.lower(), f"{name} is marked with a capital: the hook keys on field names"
+            assert not name.startswith("_"), f"{name} marks a private field"
 
 
 def test_house_uuids_are_all_from_this_server(house: Structure) -> None:

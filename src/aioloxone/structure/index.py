@@ -52,7 +52,7 @@ REDACTION: Final[str] = "[redacted]"
 # client's reader-state list names [X] — a name in this table costs nothing and
 # a missing name leaks a tag id into every diagnostic.  The [T] tag on the rule
 # waits on the F#21 live observation; the row is never relaxed before it lands.
-CREDENTIAL_STATE_RULES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+CREDENTIAL_STATE_RULES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "NfcCodeTouch": frozenset({"lastcode", "lasttag", "events", "nfcLearnResult", "lastid"}),
     }

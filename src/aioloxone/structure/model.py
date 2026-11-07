@@ -10,9 +10,10 @@ document it came from (SR-1.7).
 Personal data (SR-7.5): the serial number, Miniserver name, project name,
 URLs, hostname, location, coordinates, currency, the current user's name and
 uuid, and every project-chosen name are project or personal data.  They are
-**marked**, never logged by this layer, and :data:`PERSONAL_FIELD_MARKS` is
-the single mark list of this view — synthetic fixtures use invented names and
-ids only [AGENTS rule 2].
+**marked** and never logged by this layer; the one mark list lives in
+:mod:`aioloxone.redaction` as ``PERSONAL_FIELDS`` (SR-7.6, T-45: exactly one
+such set library-wide), and vector ``SI-31`` pins its contents.  Synthetic
+fixtures use invented names and ids only [AGENTS rule 2].
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ from .locks import Restrictions
 from .units import TemperatureUnit
 
 __all__ = [
-    "PERSONAL_FIELD_MARKS",
     "Category",
     "Control",
     "CurrentUser",
@@ -53,33 +53,6 @@ type JsonObject = dict[str, Any]
 #: is ``Any`` on purpose: one empty view serves the uuid-keyed collections and
 #: the operating-mode map, which is keyed by integer.
 _EMPTY: Final[Mapping[Any, Any]] = MappingProxyType({})
-
-# SR-7.5 [D + policy]: the mark list of this view, one set, grouped by model
-# location, names only and never values.  Vector SI-31 pins it; the payload
-# side is `aioloxone.redaction`'s single hook (SR-7.6, gate item CG-G10-6),
-# so no second list exists library-wide (T-45).  `raw_personal_sections`
-# names whole raw sections that carry personal data (media-server MACs and
-# hosts, SR-7.5) and must be dropped, not field-masked.
-PERSONAL_FIELD_MARKS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
-    {
-        "ms_info": (
-            "altitude",
-            "currency",
-            "hostname",
-            "latitude",
-            "local_url",
-            "location",
-            "longitude",
-            "ms_name",
-            "project_name",
-            "remote_url",
-            "serial_nr",
-        ),
-        "current_user": ("name", "uuid"),
-        "project_names": ("category.name", "control.name", "operating_mode.text", "room.name"),
-        "raw_personal_sections": ("mediaServer",),
-    }
-)
 
 
 class MiniserverType(StrEnum):
@@ -276,7 +249,7 @@ class GlobalStates:
         states: State name → state uuid; a non-string value is skipped.
     """
 
-    states: Mapping[str, str] = field(default=_EMPTY)
+    states: Mapping[str, str] = _EMPTY
 
     def sun_times(self) -> SunTimes:
         """Return the sunrise/sunset uuids by name (SR-3.3, no unit conversion)."""
@@ -318,7 +291,7 @@ class StatisticInfo:
     it; its formats feed the same unit rules (SR-5.6).
     """
 
-    frequency: int
+    frequency: int = 0
     outputs: tuple[StatisticOutput, ...] = ()
 
 
@@ -336,8 +309,8 @@ class WeatherServerInfo:
             excluded from equality and the debug representation.
     """
 
-    states: Mapping[str, str] = field(default=_EMPTY)
-    formats: Mapping[str, str] = field(default=_EMPTY)
+    states: Mapping[str, str] = _EMPTY
+    formats: Mapping[str, str] = _EMPTY
     raw: Mapping[str, JsonValue] = field(default=_EMPTY, repr=False, compare=False)
 
 
@@ -361,7 +334,7 @@ class MessageCenterEntry:
     uuid: str
     name: str = ""
     uuid_action: str = ""
-    states: Mapping[str, str] = field(default=_EMPTY)
+    states: Mapping[str, str] = _EMPTY
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -393,8 +366,9 @@ class Control:
         states: State-name → uuid map; a non-string value is never placed here
             (SR-1.2) though its uuids are still counted by the index.
         details: The type-specific visualisation payload, raw by policy
-            (SR-1.6), excluded from equality and the debug representation, and
-            never handed out as the serialisable model view (SR-1.8).
+            (SR-1.6) and never handed out as the serialisable model view
+            (SR-1.8); unlike :attr:`raw` it is a plain field, in equality and
+            the debug representation alike (SR-1.6 excludes ``raw`` only).
         sub_controls: The control's sub-controls, nested first then flat
             (SR-4.5), in file order.
         parent: The **parent's file key** for a sub-control, ``None`` for a
@@ -423,8 +397,8 @@ class Control:
     type: str = ""
     room: Room | None = None
     category: Category | None = None
-    states: Mapping[str, str] = field(default=_EMPTY)
-    details: Mapping[str, JsonValue] = field(default=_EMPTY, repr=False, compare=False)
+    states: Mapping[str, str] = _EMPTY
+    details: Mapping[str, JsonValue] = _EMPTY
     sub_controls: tuple[Control, ...] = ()
     parent: str | None = None
     is_secured: bool = False
@@ -481,16 +455,18 @@ class Structure:
     """
 
     last_modified: str = ""
-    ms_info: MsInfo = field(default_factory=MsInfo)
-    global_states: GlobalStates = field(default_factory=GlobalStates)
-    rooms: Mapping[str, Room] = field(default=_EMPTY)
-    categories: Mapping[str, Category] = field(default=_EMPTY)
-    operating_modes: Mapping[int, str] = field(default=_EMPTY)
-    controls: Mapping[str, Control] = field(default=_EMPTY)
-    all_controls: Mapping[str, Control] = field(default=_EMPTY)
+    ms_info: MsInfo = MsInfo()
+    global_states: GlobalStates = GlobalStates()
+    rooms: Mapping[str, Room] = _EMPTY
+    categories: Mapping[str, Category] = _EMPTY
+    operating_modes: Mapping[int, str] = _EMPTY
+    controls: Mapping[str, Control] = _EMPTY
+    all_controls: Mapping[str, Control] = _EMPTY
     weather_server: WeatherServerInfo | None = None
     message_center: Mapping[str, MessageCenterEntry] | None = None
-    index: StructureIndex = field(default_factory=StructureIndex)
+    # The snapshot spells this default `field(default_factory=Incomplete)`, which is what
+    # stubgen writes for a lambda: the factory is a lambda here, not a named function.
+    index: StructureIndex = field(default_factory=lambda: StructureIndex())  # noqa: PLW0108
     raw: Mapping[str, JsonValue] = field(default=_EMPTY, repr=False, compare=False)
 
     def to_jsonable(self) -> dict[str, Any]:
@@ -545,8 +521,14 @@ def _lean(value: object) -> Any:
 
 
 def _serialisable_field(owner: object, name: str) -> bool:
-    """Return whether one dataclass field belongs in the lean view (SR-1.6/SR-1.8)."""
-    return name not in _NEVER_SERIALISED.get(type(owner), frozenset())
+    """Return whether one dataclass field belongs in the lean view (SR-1.6/SR-1.8).
+
+    The exclusion is matched on the whole class hierarchy, not on the exact
+    type: SR-1.6 excludes ``raw`` (and the ``details`` payload) from *every*
+    control, and a registered per-type control is a subclass of ``Control``, so
+    a lookup by exact type would hand every subclass its raw payload.
+    """
+    return not any(name in _NEVER_SERIALISED.get(klass, frozenset()) for klass in type(owner).__mro__)
 
 
 #: Raw payloads and the index are never serialised: neither the lean view nor

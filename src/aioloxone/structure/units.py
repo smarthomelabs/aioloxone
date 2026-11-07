@@ -31,9 +31,11 @@ import math
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:  # annotation-only: model imports units, so units must not import model at runtime
+    from collections.abc import Mapping
+
     from .model import MsInfo
 
 __all__ = ["FormatInfo", "TemperatureUnit", "clean_unit", "parse_format", "render_value", "temperature_unit"]
@@ -70,9 +72,20 @@ _TEXT_CONVERSIONS = frozenset("cspCS")
 
 # SR-5.8 [policy]: the fixed platform-neutral non-finite spellings, used for
 # every conversion with precision and width ignored.
+#: SR-5.8 [policy]: the fixed renderings of a non-finite value, one spelling
+#: per value for every conversion.
 _NAN = "nan"
 _INF = "inf"
 _NEG_INF = "-inf"
+
+#: SR-5.7 step 2: the input spellings of those three values, and the only text
+#: this module reads as a number (JSON has no non-finite literal, so the
+#: vectors name them this way).
+_NON_FINITE_VALUES: Final[Mapping[str, float]] = {
+    "NaN": math.nan,
+    "Infinity": math.inf,
+    "-Infinity": -math.inf,
+}
 
 # SR-5.8: a floating conversion carrying no precision prints six decimals.
 _DEFAULT_PRECISION = 6
@@ -395,21 +408,24 @@ def _non_finite_text(number: float) -> str:
 
 
 def _as_float(value: object) -> float | None:
-    """Return ``value`` as a float, or ``None`` when it is not a number.
+    """Return ``value`` as a float, or ``None`` when it is not a number (SR-5.7 step 2).
 
-    A boolean is never a number here — the same policy SR-2.1, SR-3.2 and
-    SR-6.3 apply to version parts, generation codes and lock codes.  Numeric
-    *text* is accepted because JSON has no non-finite literals, which is how
-    ``cfmt-render.json`` names ``NaN`` and ``Infinity`` (vectors ``CR-26`` to
-    ``CR-28``).
+    SR-5.7 step 2 makes a numeric conversion of a non-number render empty, and
+    a number here is exactly what JSON can carry as one — an ``int`` or a
+    ``float``, and never a ``bool``, the same policy SR-2.1, SR-3.2 and SR-6.3
+    apply to version parts, generation codes and lock codes.  The three
+    non-finite values are the one exception, because JSON has no literal for
+    them and ``cfmt-render.json`` names them by these exact spellings
+    (``CR-26``, ``CR-27``, ``CR-28``).
+
+    Numeric *text* is not a number: ``"12.5"``, ``"1e3"`` and ``" 7 "`` are
+    project text under SR-5.7 step 2 and render empty, so a format never
+    re-interprets a display string as a quantity.
     """
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
+        return _NON_FINITE_VALUES.get(value)
     return None
