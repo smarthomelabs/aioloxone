@@ -503,9 +503,9 @@ PR description non-vacuity line: the §7 gate line, plus §12.4's round-3 line
 
 The orchestrator's review of this branch came back `CHANGES` with eleven numbered
 items. Every one is answered below and fixed in its own commit (the list is §2); the
-review's own wording is quoted, not paraphrased. Nothing outside the six row files
-moved, no dependency changed, nothing was pushed, and no live device, reference
-repository or `loxone` MCP tool was touched.
+review's own wording is quoted, not paraphrased. Nothing outside the six row files and
+this report moved, no dependency changed, nothing was pushed, and no live device,
+reference repository or `loxone` MCP tool was touched.
 
 ### 12.1 Item by item
 
