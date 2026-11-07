@@ -471,7 +471,8 @@ was invented for it.
 | whole-repo `mypy` | 450 errors, identical to the pre-round-2 baseline (all in other lanes' stubs) |
 | whole-repo `ruff check .` | 3627 pre-existing errors in other lanes' stub files, 3632 with this round's files, of which **0** are in lane files; `prek run ruff-check` on the lane files passes |
 | whole-suite `pytest --continue-on-collection-errors` | 55 failed / 570 passed / 3 skipped / 58 errors vs baseline 55 / 547 / 1 / 58 — same failures and errors (other lanes' stubs), +23 passing and +2 skipping from this round |
-| `.gitignore` | added at the repository root (`__pycache__/`, `*.py[cod]`, `.coverage`, `coverage.json`, `htmlcov/`, the three agent-override names); `git ls-files` tracks no bytecode and no coverage file |
+| `.gitignore` | added at the repository root (`__pycache__/`, `*.py[cod]`, `.coverage`, `coverage.json`, `htmlcov/`, the three agent-override names); `git ls-files` tracks no bytecode and no coverage file, and it fixes the one pre-existing meta failure `tests/meta/test_agent_files.py::test_override_files_are_gitignored` (meta failures in this tree go 14 → 13, the other 13 are pre-existing stub-dependent) |
+| `prek run <id> --files <lane files>` | check-added-large-files, detect-private-key, end-of-file-fixer, trailing-whitespace, ruff-check, ruff-format, gitleaks, protected-files all Passed; the `mypy` hook runs repo-wide and reports the same 450 pre-existing errors; `agent-files` skips (AGENTS.md unchanged) |
 
 **BLOCKED: integration smoke** — it is orchestrator-run and needs the merged
 tree. Equally **BLOCKED** in this tree: the `aioloxone.redaction` half of item 6
