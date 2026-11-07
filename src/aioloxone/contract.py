@@ -63,7 +63,10 @@ __all__ = [
 ]
 
 #: The contract this build speaks, mirroring `schema/contract-v1.json`.
-CONTRACT_VERSION: Final = 1
+#: The annotation is the interface snapshot's (`int`), not ``Final[int]``: the
+#: committed snapshot is the binding shape and `interface_check.py` compares
+#: annotations.
+CONTRACT_VERSION: int = 1
 
 #: An unsubscribe handle: a plain callable, safe to call twice (the second
 #: call does nothing) — `docs/contract.md` §The three operations.
@@ -914,11 +917,14 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     """Convert contract objects to plain JSON data (`docs/contract.md` §Serialisation).
 
     Dataclasses become dicts and events gain their ``"type"`` tag; aware
-    datetimes become ISO 8601 UTC strings; a structure or control contributes
-    its own lean ``to_jsonable()`` view (`structure.md` SR-1.8); anything
-    outside the contract raises :class:`TypeError` rather than serialising to
-    garbage. Every output validates against `schema/contract-v1.json`, and the
-    field names are the Python field names, snake_case.
+    datetimes become ISO 8601 UTC strings; an object outside the contract that
+    contributes its own lean ``to_jsonable()`` view is asked for it **before**
+    anything is walked (`structure.md` SR-1.8), so a parsed structure or a
+    control publishes what it says it publishes and never its raw document;
+    anything outside the contract raises :class:`TypeError` rather than
+    serialising to garbage. Every output validates against
+    `schema/contract-v1.json`, and the field names are the Python field names,
+    snake_case.
 
     Args:
         obj: A contract object, an event, a snapshot, a structure, or plain
@@ -980,9 +986,60 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
         return _convert_mapping(node, redact=redact, owner=owner, container=container)
     if isinstance(node, (tuple, list)):
         return [_convert(item, redact=redact, owner=owner, container=container) for item in node]
+    return _convert_object(node, redact=redact, owner=owner, container=container)
+
+
+def _convert_object(node: object, *, redact: bool, owner: str, container: str) -> Any:
+    """Convert an object: its own lean view, then its fields, then refuse.
+
+    An object that says how it is published is asked **first**, before anything
+    of it is walked: a parsed structure or a control carries the raw document,
+    sets and unparsable details on purpose, and its lean view is the promise
+    about what leaves the library (`structure.md` SR-1.8). Asking it later made
+    a snapshot of a real parsed structure unserialisable, because the members
+    the view exists to leave out were reached before the view was.
+
+    Args:
+        node: The object reached by the walk.
+        redact: Whether marked values become the marker.
+        owner: The redaction owner in force.
+        container: The field or key that led here.
+
+    Returns:
+        Plain JSON data.
+
+    Raises:
+        TypeError: For anything outside the contract's shapes, including a
+            ``to_jsonable()`` that returns the object itself.
+    """
+    lean = _own_lean_view(node)
+    if lean is not None:
+        view = lean()
+        if view is node:
+            _refuse_self_view(type(node).__name__)
+        return _convert(view, redact=redact, owner=owner, container=container)
     if is_dataclass(node) and not isinstance(node, type):
         return _convert_dataclass(node, redact=redact)
-    return _convert_foreign(node, redact=redact, owner=owner, container=container)
+    return _refuse_foreign(node)
+
+
+def _own_lean_view(node: object) -> Callable[[], object] | None:
+    """Return the node's own ``to_jsonable()`` when it contributes one.
+
+    Args:
+        node: The object reached by the walk.
+
+    Returns:
+        The bound method, or ``None`` when the object has no view of its own.
+        The contract's own shapes are excluded: their field names are the
+        schema's field names, so they are walked by :func:`_convert_dataclass`
+        and a ``to_jsonable`` added to one of them could not bypass the shape
+        `schema/contract-v1.json` pins.
+    """
+    if type(node).__module__ == __name__:
+        return None
+    lean = getattr(node, "to_jsonable", None)
+    return cast("Callable[[], object]", lean) if callable(lean) else None
 
 
 def _convert_scalar(node: object) -> Any:
@@ -1079,24 +1136,21 @@ def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
     return out
 
 
-def _convert_foreign(node: object, *, redact: bool, owner: str, container: str) -> Any:
-    """Convert an object the contract does not own, through its own lean view.
+def _refuse_foreign(node: object) -> Any:
+    """Refuse an object that contributes no view of its own.
 
     Args:
-        node: The object reached by the walk.
-        redact: Whether to redact marked fields in the view it contributes.
-        owner: The redaction owner in force.
-        container: The field or key that led here.
+        node: The object the walk could not publish.
 
     Returns:
-        The plain JSON data of that object's lean ``to_jsonable()`` view.
+        Never; this function only raises.
 
     Raises:
-        TypeError: Always, for an object with no lean view — including
-            ``bytes`` (a payload of undecoded frames is not the contract), and
-            ``set`` or ``frozenset``, whose iteration order is not
-            deterministic, so a payload built from one could not be
-            reproduced or compared (CG-2, accepted 2026-11-01).
+        TypeError: Always — including for ``bytes`` (a payload of undecoded
+            frames is not the contract), and for ``set`` or ``frozenset``,
+            whose iteration order is not deterministic, so a payload built
+            from one could not be reproduced or compared (CG-2, accepted
+            2026-11-01).
     """
     if isinstance(node, (set, frozenset)):
         msg = (
@@ -1104,10 +1158,20 @@ def _convert_foreign(node: object, *, redact: bool, owner: str, container: str) 
             " not deterministic; pass the values in the order you mean (CG-2)"
         )
         raise TypeError(msg)
-    lean = getattr(node, "to_jsonable", None)
-    if callable(lean):
-        return _convert(lean(), redact=redact, owner=owner, container=container)
     msg = f"to_jsonable: {type(node).__name__} is not part of the contract; pass contract objects or plain JSON data"
+    raise TypeError(msg)
+
+
+def _refuse_self_view(name: str) -> None:
+    """Refuse an object whose own lean view is the object itself.
+
+    Raises:
+        TypeError: Always — a ``to_jsonable()`` that returns its own object
+            says nothing about how to publish it, and walking it again would
+            not terminate. The contract's rule for anything it cannot express
+            is one ``TypeError`` (`docs/contract.md` §Serialisation).
+    """
+    msg = f"to_jsonable: {name}.to_jsonable() returned the object itself; return plain JSON data"
     raise TypeError(msg)
 
 
