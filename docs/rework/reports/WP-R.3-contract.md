@@ -1,8 +1,17 @@
 # WP-R phase R.3 — lane `contract`
 
 Lane repository: `~/r3-lanes/contract`, branch `wp/R.3-contract`.
-Lane base commit: `d13e9558c7c31b1a183575a4dcf9134fd87f34ce`
-(`lane base (contract, from 4f8feae40cfb73de8848c1c27667800af66b35c2)`).
+Lane base commit: `1a3cc870b1677d989f312d85c6b5f9c8b99ea89d`
+(`lane base (contract, from e6458312f57d1ab8a082d00b639ad076c0958056)`) — the
+first commit of this lane repository, as the round-2 review item 5 requires.
+
+> **Round 1's shas are history.** Round 1 was written against an earlier lane
+> build whose base and `.r3-removal` were `d13e9558c7c31b1a183575a4dcf9134fd87f34ce`
+> (`lane base (contract, from 4f8feae…)`) and whose `R3_REMOVAL` was that same sha.
+> That repository no longer exists. The lane was rebuilt before round 2: base and
+> `.r3-removal` are now `1a3cc87…`, `R3_PREREWRITE` is unchanged at `7de6aed…` and
+> still matches the runbook pin. Sections 1 to 10 keep round 1's wording and
+> numbers; §R2 restates what changed.
 
 The branch holds exactly that base commit plus this lane's own work: one commit
 on top of the base, touching only the paths in this lane's row (§1.3). `.r3-removal`
@@ -16,12 +25,12 @@ is `d13e9558…` — the same commit — so nothing was removed after the lane o
 | `redaction.py` (CG-3) created | done |
 | CG-1 callback annotations | done |
 | CG-2 `set`/`frozenset` refused | done |
-| `__init__.py` exports | done, with one authored interface delta (§4.3) |
-| Own-module tests | 161 passed (`test_contract.py`, `test_errors.py`, `test_redaction.py`) |
-| Coverage of own modules | `contract.py` 100 %, `redaction.py` 100 %, `errors.py` 100 % |
-| Hand-run mutation sweep (17 reverted rulings) | 17/17 caught |
+| `__init__.py` exports | done; delta is three ruled names (§R2.4 supersedes §4.3) |
+| Own-module tests | 174 passed in round 2 (`test_contract.py`, `test_errors.py`, `test_redaction.py`); 161 in round 1 |
+| Coverage of own modules | `contract.py` 100 %, `redaction.py` 100 %, `errors.py` 100 %, `__init__.py` 100 % (statements and branches) |
+| Hand-run mutation sweep (17 reverted rulings) | 17/17 caught; round 2 adds 11 more, 11/11 (§R2.9) |
 | `mutmut` baseline | run in a scratch copy; 56 + 19 + 1 survivors in my modules, dispositioned in §5.4 |
-| ruff / ruff-format / mypy on my six files | clean |
+| ruff / ruff-format / mypy on the seven row files | clean |
 | `uv run pytest` for the whole lane | **BLOCKED — lane build gap** (§6.4) |
 | `prek run --all-files` | **BLOCKED — lane build gap** (§6.5) |
 | Provenance gate (`run_gate.sh --prerewrite 7de6aed`) | **BLOCKED — `scripts/provenance/` is not in the lane** (§6.6) |
@@ -188,7 +197,14 @@ because pruning kept the signatures — the honest reading is that the shape tes
 proves the rebuild did not drift, while the behaviour is proved by the tests that
 failed at base (§5.2).
 
-### 4.3 Authored interface delta
+### 4.3 Authored interface delta (superseded by §R2.4)
+
+> **Round 2 withdrew most of this section.** CG-G10-8 forbids a package-root name
+> that no ruling names, so `PERSONAL_FIELDS`, `REDACTION_MARKER` and
+> `redacted_payload` are no longer exported from `aioloxone` and `SECRET_FIELDS`
+> is not public at all. The delta is three names — `Target`, `StructureStore`,
+> `LoxoneArgumentError` — each named by a ruling. §R2.4 is the current text and
+> `test_the_package_exports_the_snapshot_list_plus_the_ruled_delta` pins it.
 
 `aioloxone.__all__` grows six names over the snapshot: `Target`,
 `StructureStore`, `PERSONAL_FIELDS`, `REDACTION_MARKER`, `SECRET_FIELDS`,
@@ -419,7 +435,13 @@ this row's tests. The R.3 lane target (100 %) holds for every module in this row
 
 ## 7. BLOCKED items and questions for the owner
 
-### 7.1 `LoxoneArgumentError` — write set contradicts the ruling (BLOCKED)
+### 7.1 `LoxoneArgumentError` — write set contradicted the ruling (RESOLVED in round 2)
+
+> **Resolved.** The re-scoped row lists `src/aioloxone/errors.py` and
+> `tests/test_errors.py`, so the contradiction this item reported is gone; the
+> class, the `reason` keyword and the gap-pin were handled in `85cc66c`. See
+> §R2.2 for what shipped and §R2.9 for the reverted-ruling runs. The text below
+> is kept as the record of why round 1 did not add it.
 
 CG-G10-8 (accepted 2026-11-04) puts `LoxoneArgumentError` in `errors.py` and
 assigns it to the `contract` lane, and the interface snapshot carries it.
@@ -489,16 +511,21 @@ for the orchestrator to apply under `## Unreleased`:
 
 ## 8. AUDIT entries for this row
 
-`docs/provenance/AUDIT.md` is not present in the lane, so the entries are stated
-here for the orchestrator to paste, using the class vocabulary that
-`docs/provenance/contract-gate.md` uses (R-D1: *Exposed counts as Ported*).
+`docs/provenance/AUDIT.md` is not present in the lane. The inputs and the gate
+numbers are stated here for the orchestrator to paste; **the classification is
+not assigned by this lane** (round 2 item 5) — the AUDIT owner applies the class
+vocabulary of `docs/provenance/contract-gate.md`, including R-D1 (*Exposed counts
+as Ported*), and this row has no view on whether these modules are `Clean` or
+something else. Numbers are as of round 2.
 
-| Module | Class | Inputs | Gate numbers |
-|---|---|---|---|
-| `src/aioloxone/contract.py` | Clean (rebuilt from spec, spec-only inputs) | `docs/contract.md`, `docs/spec/contract-pending.md` CG-G10-1/6/9/10/12/13, `schema/contract-v1.json`, `docs/spec/structure.md` SR-1.8, `docs/provenance/interface/aioloxone/contract.pyi` | ruff/format/mypy clean; 161 own-row tests pass; 100 % stmt+branch; 17/17 hand mutations killed; interface conformance test passes, fails on a field rename |
-| `src/aioloxone/redaction.py` | Clean | `docs/spec/structure.md` SR-7.1/7.2/7.5/7.6, `docs/spec/contract-pending.md` CG-G10-6, `docs/provenance/contract-gate.md` CG-3, vector `SI-31`, `docs/contract.md` §Target/§Ordering guarantees | same, plus `mutmut`: 1 survivor, dispositioned §5.4 |
-| `src/aioloxone/__init__.py` | Clean (export list; delta authorised) | `docs/provenance/interface/aioloxone/__init__.pyi`, CG-G10-13, CG-3 | exports pinned by test; delta = 6 names, §4.3 |
-| `tests/test_contract.py`, `tests/test_errors.py`, `tests/test_redaction.py` | Clean | the same specs and vectors; `docs/contract.md` §Errors | 161 pass; 7 properties; the CG-3 leak hunt; vector and schema mirrors loaded, not retyped |
+| Module | Inputs read while writing it | Gate numbers |
+|---|---|---|
+| `src/aioloxone/contract.py` | `docs/contract.md`, `docs/spec/contract-pending.md` CG-G10-1/6/9/10/12/13, `schema/contract-v1.json`, `docs/spec/structure.md` SR-1.8, `docs/provenance/interface/aioloxone/contract.pyi` | ruff/format/mypy clean; 174 own-row tests pass; 100 % stmt+branch; 11/11 round-2 mutations killed (§R2.9) plus the 17 of §5.4; annotation conformance test passes and fails on a reverted annotation |
+| `src/aioloxone/errors.py` | `docs/contract.md` §Errors, `docs/spec/contract-pending.md` CG-G10-8, `docs/provenance/interface/aioloxone/errors.pyi` | ruff/format/mypy clean; 80 tests; 100 % stmt+branch; snapshot conformance on names, bases and `__init__` signatures |
+| `src/aioloxone/redaction.py` | `docs/spec/structure.md` SR-7.1/7.2/7.5/7.6, `docs/spec/contract-pending.md` CG-G10-6, `docs/provenance/contract-gate.md` CG-3, vector `SI-31`, `docs/contract.md` §Target/§Ordering guarantees | as above; `mutmut` survivor dispositioned §5.4; one exported rule set (§R2.4) |
+| `src/aioloxone/__init__.py` | `docs/provenance/interface/aioloxone/__init__.pyi`, CG-G10-3/8/13 | exports pinned by test; delta = 3 names (§R2.4 supersedes §4.3) |
+| `tests/test_contract.py`, `tests/test_errors.py`, `tests/test_redaction.py` | the same specs and vectors; `docs/contract.md` §Errors; both interface snapshots | 174 pass; 7 properties; the CG-3 leak hunt; vector and schema mirrors loaded, not retyped |
+| `tests/corpus/tables-text-alignment/meta.json` and the three sentence-only files of §R2.8 | `docs/corpus.md`, `docs/spec/protocol.md` §5.2–§5.4, `schema/corpus-v1.json`, the entry's own decoded frame | `tests/test_corpus_schema.py` 67 passed; corpus replay blocked only on the protocol row's stubs |
 
 ## 9. Integration smoke
 
@@ -524,3 +551,339 @@ python3 /tmp/wpR3/mutations.py                           # 17/17, §5.4
 cd /tmp/wpR3/mutmut-run && mutmut run                    # §5.4 baseline
 uv run --no-sync python /tmp/wpR3/interface_selfcheck.py # §4.2 substitute
 ```
+
+---
+
+# Round 2 (2026-11-07) — review returned CHANGES
+
+The lane repository was rebuilt between rounds. Current lane facts:
+
+```
+lane base   1a3cc87  lane base (contract, from e6458312f57d1ab8a082d00b639ad076c0958056)
+.r3-removal 1a3cc870b1677d989f312d85c6b5f9c8b99ea89d
+R3_PREREWRITE 7de6aed75b09b207b42765b6d30e8892c51f94ef  (matches the runbook pin)
+```
+
+Round 1 measured its "before" numbers against `d13e9558` (that lane build is
+replaced); every "lane base" number below is `1a3cc87`, the first commit of *this*
+lane repository, as item 5 requires. `.r3-removal` holds that same sha, so in this
+build the removal *is* the base: the tree opened already stripped, and nothing was
+removed after the lane opened. `R3_PREREWRITE` is unchanged from round 1 at `7de6aed`. The runbook is not in this
+lane (`docs/rework/` holds `reports/` only, §6.4), so the value is taken from the
+environment as the dispatch sets it; nothing in the lane contradicts it.
+
+This round's row also owns `src/aioloxone/errors.py`, `tests/test_errors.py`,
+`tests/corpus/tables-text-alignment/meta.json` (Ported) and the sentence-only
+files `tests/corpus/tables-daytimer/meta.json`,
+`tests/corpus/tables-weather/meta.json`, `tests/fixtures/controls/A.9.json`,
+`tests/fixtures/controls/A.11.json`.
+
+## R2.1 Item 1 (HIGH) — the walk reached a dataclass's fields before its own lean view
+
+Confirmed by reproduction, not by reading: `to_jsonable` tried `isinstance(node,
+dataclass)` before `to_jsonable` on the object, so any object that is *both* —
+which is what a parsed structure is — never got asked. With a dataclass carrying
+one `frozenset` member and its own view, the pre-fix walk raised
+
+```
+TypeError: to_jsonable: frozenset is not part of the contract because its order
+is not deterministic; pass the values in the order you mean (CG-2)
+```
+
+which is the exact symptom the review described for a snapshot of a real parsed
+`Structure`: the members the lean view exists to leave out were reached first.
+
+Fixed by ordering the rules explicitly. `_convert` now handles scalars, mappings
+and sequences inline and hands everything else to `_convert_object`, which asks
+`_own_lean_view(node)` before it looks at fields. `_own_lean_view` returns the
+object's own `to_jsonable` when it carries one and returns `None` for the
+contract's own shapes — their field names *are* the schema's field names, so a
+`to_jsonable` bolted onto `Snapshot` must not become a way around
+`schema/contract-v1.json`. `_convert_object` calls the view, refuses one that
+returns the object itself (`_refuse_self_view`, which is what made the old
+identity shortcut recurse forever), and walks the result back through `_convert`.
+That last step is what keeps redaction whole: the view arrives with the owner in
+force, so marked fields inside it become `[redacted]`
+(`test_…_is_asked_before_its_fields_are_walked`) and a whole-document key inside a
+view is still refused (`test_snapshot_structure_uses_the_lean_view_only`, unchanged
+from round 1). `redacted_payload` shares the code path, so the same test pins both
+entry points, at depth inside a container as well as at the top.
+
+* Files: `src/aioloxone/contract.py`, `tests/test_contract.py`.
+* Non-vacuity: reverting the order (`lean = None`) fails
+  `test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked`; removing
+  the self-view guard fails
+  `test_a_lean_view_that_returns_itself_is_refused`. Both in §R2.7.
+
+## R2.2 Item 2 (CG-G10-8) — `LoxoneArgumentError` and the `reason` keyword
+
+Implemented exactly as `docs/provenance/interface/aioloxone/errors.pyi` gives
+them:
+
+```python
+class LoxoneArgumentError(LoxoneCommandError, ValueError):
+    def __init__(self, message: str, *, reason: str) -> None: ...
+
+class LoxoneUnsupportedError(LoxoneCommandError):
+    def __init__(self, feature: str, *, reason: str | None = None) -> None: ...
+```
+
+The two bases are not decoration: `LoxoneCommandError` keeps it inside the
+command family `docs/contract.md` §Errors documents, and `ValueError` is what a
+caller already catches when they pass an argument that does not exist. `reason` is
+required on the argument error — the refusal word is the whole point of the class
+— and optional on the unsupported error, whose old positional `feature` behaviour
+is unchanged so nothing written against round 1 breaks.
+
+Round 1's BLOCKED item is dropped. It said the write set contradicted the ruling:
+
+> `LANE.json`'s `targets` for this lane do not list `errors.py`, and the row's
+> instruction is sentences-only for that file.
+
+The re-scoped row now lists `errors.py` and `tests/test_errors.py`, so the
+contradiction is resolved by the owner and the gap-pin (`DOCUMENTED_AND_MISSING`)
+is deleted rather than left to fail.
+
+* Files: `src/aioloxone/errors.py`, `tests/test_errors.py`.
+* New tests: the class is in the hierarchy table with both bases; both refusal
+  words (`argument_out_of_range`, `no_such_command`) are pinned as the words CG-G10-8
+  names; building without `reason` raises `TypeError`; `reason=` is accepted by
+  `LoxoneUnsupportedError`; and `test_the_error_module_matches_the_committed_interface_snapshot`
+  compares the module to the snapshot's class list, bases and `__init__`
+  parameters (names, kinds, defaults).
+* Non-vacuity: dropping the name from `__all__`, widening `reason` to a defaulted
+  parameter, deleting the `reason` keyword from the unsupported error and dropping
+  the class from the hierarchy each fail a named test (§R2.7).
+
+## R2.3 Item 3 — interface drift, annotations, and `CONTRACT_VERSION`
+
+`CONTRACT_VERSION` is back to the snapshot's annotation: `CONTRACT_VERSION: int = 1`,
+not `Final[int]`. `interface_check.py` compares annotations, and CG-G10-12 forbids
+a lane regenerating the snapshot to match its own code, so where the two disagree
+the code moves. The rule still holds in substance — nothing in the library
+assigns to it, and `test_contract_version_matches_the_schema` keeps it equal to
+`schema/contract-v1.json`.
+
+Conformance now compares annotations, not only names.
+`test_the_public_annotations_match_the_committed_snapshot` parses
+`contract.pyi` and walks it: module-level annotated constants, class attributes
+(including `ClassVar`s such as `MiniserverSession.stats_schema_version`) and
+dataclass fields, every parameter annotation of every method and function, and
+every return annotation. Snapshot text and live text are each re-unparsed through
+`ast` (`_normalise`) so spacing, brackets and `Optional` spelling cannot make a
+difference that is not one. Two tests read the drift map:
+
+* unexpected drift fails — a name that kept its shape is how a consumer gets
+  surprised, e.g. `TokenData.token_rights` becoming `str`;
+* listed drift must still be drift —
+  `test_the_ruled_widening_is_what_the_snapshot_still_lacks` re-reads the live
+  annotation and requires `Awaitable` in it and not in the snapshot, so the list
+  cannot hollow out in either direction.
+
+The three pending deltas are listed in §R2.6. `CG-3`'s `redact=` is a *parameter
+addition*, not a changed annotation, so it is pinned where additions belong —
+`_extra_parameters`, which already requires every extra live parameter to be
+keyword-only with a default (round 1 §4.2).
+
+* Files: `src/aioloxone/contract.py`, `tests/test_contract.py`.
+* Non-vacuity: writing `Final` back fails the annotation test; narrowing
+  `subscribe`'s callback to the snapshot's shape fails the widening test (§R2.7).
+
+## R2.4 Item 4 — one rule set, and the package root
+
+`SECRET_FIELDS` is now `_SECRET_FIELDS` and `is_secret_field` is gone: the module
+exports one rule set, `PERSONAL_FIELDS`, and one public question, `is_marked`,
+which is the only thing that joins the two tables. The secret names are still the
+second half of the decision — `_UNREDACTABLE_OWNERS` cannot lean on the `personal`
+marker, because a real project names a field `personal` and means "personality",
+so the unredactable-owner rule is keyed on the names themselves and not on a
+marker a project can define away — but they are an internal table now, and there
+is no second exported rule set beside `PERSONAL_FIELDS`. No module in `src/`
+imports the redaction module but `contract.py`, so nothing had to change;
+`PERSONAL_FIELDS` keeps its single address in `aioloxone.redaction` and the test
+asserts the old public names are gone.
+
+The package root stops growing aliases. `PERSONAL_FIELDS`, `REDACTION_MARKER` and
+`redacted_payload` are no longer exported from `aioloxone`; `to_jsonable` stays,
+because the contract puts it there. The root is now the committed snapshot plus
+exactly the three names a ruling names — `Target` (CG-G10-13: "`Target` is
+exported and `__all__` is regenerated", and `MiniserverSession.target` cannot
+spell a Protocol it does not export), `StructureStore` (CG-G10-3, named in the
+session signature) and `LoxoneArgumentError` (CG-G10-8). This supersedes §4.3:
+the delta is three names, not six, and `test_the_redaction_surface_stays_in_the_module_cg_3_names`
+asserts the redaction names are absent from the root and present in the module.
+
+* Files: `src/aioloxone/redaction.py`, `src/aioloxone/__init__.py`,
+  `tests/test_redaction.py`, `tests/test_contract.py`.
+* Non-vacuity: re-exporting `SECRET_FIELDS` fails
+  `test_the_module_exports_one_rule_set_and_keeps_the_secrets_private`; adding
+  `PERSONAL_FIELDS` or `redacted_payload` to the root fails the export delta test
+  (§R2.7).
+
+## R2.5 Item 5 — report and lint fixes
+
+* **Lane base.** §R2's preamble states the correction: the base is `1a3cc87`, the
+  first commit of this lane repository, and every round-2 number is measured
+  there or at HEAD. Round 1's `d13e9558` comparison is left in place as history
+  with this pointer.
+* **`I001`.** `src/aioloxone/__init__.py` sorts clean; `ruff check` over the seven
+  round-2 files exits 0 (§R2.7).
+* **AUDIT classes.** §8 assigned classes (`Clean`, with inputs and gate numbers).
+  That is not a lane's call, so the class column is withdrawn and §8 now carries
+  inputs and gate numbers only, for whoever fills `docs/provenance/AUDIT.md`.
+
+## R2.6 Needs snapshot update (owner)
+
+`docs/provenance/interface/aioloxone/` predates the rulings accepted after
+2026-11-01 and no lane may regenerate it (CG-G10-12). Six items, all implemented
+in the lane and pinned by name in the tests so the snapshot cannot drift twice:
+
+| # | Snapshot says | Ruling says | Test that pins it |
+|---|---|---|---|
+| 1 | `MiniserverSession.subscribe(cb: Callable[[StateValue], None])` | CG-1: the callback may return `None \| Awaitable[None]` | `AUTHORED_ANNOTATION_DELTA["contract.MiniserverSession.subscribe(cb)"]` |
+| 2 | `subscribe_events(cb: Callable[[TextStateEvent], None])` | CG-1, same widening | `…subscribe_events(cb)` |
+| 3 | `subscribe_connection(cb: Callable[[ConnectionChanged], None])` | CG-1, same widening | `…subscribe_connection(cb)` |
+| 4 | `subscribe_structure_changed(cb: Callable[[], None])` | CG-1, same widening | `…subscribe_structure_changed(cb)` |
+| 5 | `to_jsonable(obj)` | CG-3: `redact: bool \| None = None`, keyword-only | `_extra_parameters` in the module conformance test |
+| 6 | `__init__.pyi` exports no `Target`, `StructureStore` or `LoxoneArgumentError` | CG-G10-13, CG-G10-3, CG-G10-8 each name one | `AUTHORED___ALL___DELTA` |
+
+Item 5 is a parameter addition rather than a changed annotation, and 6 is the root
+list; both are additive in the sense §5 of the interface note allows. When the
+owner regenerates the snapshot, `AUTHORED_ANNOTATION_DELTA` and
+`AUTHORED___ALL___DELTA` become non-empty-failures on purpose: a listed delta that
+has gone away fails the conformance test, which is the signal to delete the entry.
+
+## R2.7 Verification, round 2
+
+Seven files in this row's code and tests, all `--no-sync`:
+
+```
+uv run --no-sync pytest tests/test_contract.py tests/test_errors.py tests/test_redaction.py -q
+  174 passed          (64 + 80 + 30)
+uv run --no-sync ruff check   <seven files>   exit 0, no findings
+uv run --no-sync ruff format --check <seven files>   7 files already formatted
+uv run --no-sync mypy         <seven files>   Success: no issues found in 7 source files
+```
+
+Coverage of the lane's modules, statement *and* branch, from the run above:
+
+| Module | Stmts | Branches | Coverage |
+|---|---|---|---|
+| `src/aioloxone/contract.py` | 335 | 86 | 100 % |
+| `src/aioloxone/errors.py` | 47 | 6 | 100 % |
+| `src/aioloxone/redaction.py` | 59 | 20 | 100 % |
+| `src/aioloxone/__init__.py` | 6 | 0 | 100 % |
+
+`scripts/check_coverage.py` still reports FAIL for the lane as a whole — 34
+modules at or below the floor, every one of them another row's stub — and the
+four rows above are 100.00 % in its own table.
+
+Corpus and schema, the part of the suite my row feeds:
+
+```
+uv run --no-sync pytest tests/test_corpus_schema.py -q            67 passed
+uv run --no-sync pytest tests/corpus tests/test_corpus_schema.py  17 failed, 70 passed
+```
+
+Before §R2.8 those two commands were 19 broken: the absent
+`tables-text-alignment/meta.json` made `load_all_corpora` raise
+`CorpusError: tables-text-alignment: meta.json is required` for the whole set.
+The 17 that remain all end in `NotImplementedError: lane stub: implementation
+absent by design (WP-H.2)` inside `protocol/framing.py` and `protocol/tables.py` —
+the protocol row's rebuild, not data.
+
+Whole-lane suite, excluding the two modules that import the pruned `scripts/**`
+(`tests/test_package.py`, `tests/r3/**` — §6.4):
+
+```
+40 failed, 297 passed, 1 skipped, 19 errors
+  17 tests/corpus/test_a3_framing_tables.py       lane stubs (protocol row)
+  11 tests/meta/test_hook_wrappers.py             pruned root files
+   9 tests/test_gitleaks_allowlist.py            owner patch 12b absent
+   8 tests/meta/test_opencode_patch_parser.py    pruned root files
+   7 tests/meta/test_agent_files.py              root CLAUDE.md absent
+   6 tests/meta/test_guard_budget.py             pruned root files
+   1 tests/meta/test_repo_hygiene.py             .gitignore absent
+```
+
+None of the 59 is in this row's files; the causes are the lane build gaps of §6.4
+and §7.4. Lane-wide `mypy` reports 529 errors in 25 files — every other row's
+stub, as in round 1 — while the seven files above are clean. `prek run --files`
+on the row passes `end-of-file-fixer`, `trailing-whitespace`, `ruff-check`,
+`ruff-format`, `gitleaks`, `protected-files` and skips `agent-files`; the
+aggregate `prek run --all-files` still aborts at the `provenance-gate` hook,
+because `scripts/provenance/run_gate.sh` is not in the lane (§6.6), and the
+`mypy` hook fails lane-wide on the other rows' stubs. The provenance gate and
+`interface_check.py` therefore remain the orchestrator's runs.
+
+## R2.8 Row files the review added
+
+* `tests/corpus/tables-text-alignment/meta.json` — written from `docs/corpus.md`
+  (format, field table, synthetic-versus-recorded) and `docs/spec/protocol.md`
+  §5.2, after decoding the entry's own frame: identifier 3, declared length 124,
+  `textLength` 0 then 5 then 7, pad bytes `—`/`000000`/`00`, and the third record
+  ending exactly on the declared length. `frames.jsonl` and `expected.jsonl` are
+  untouched evidence. `date` stays the entry's build date (2026-11-01, matching
+  its siblings); the metadata file itself is new in this commit.
+* `tests/corpus/tables-daytimer/meta.json`, `tests/corpus/tables-weather/meta.json`
+  — sentences only. Both closed with "The fork returned {} for this table.", a
+  claim about the implementation under rewrite that this lane may not read and so
+  cannot cite. The notes now give the documented layout, the [D] pages, and the
+  open live check (LC-A.3-2) for daytimer.
+* `tests/fixtures/controls/A.9.json`, `tests/fixtures/controls/A.11.json` — the
+  synthetic project name in `msInfo.projectName` named the implementation under
+  rewrite. Nothing in the repository reads that field (`grep -rn projectName
+  tests/ src/ --include="*.py"` finds no reader), and `A.12.json` already uses a
+  neutral `msName`, so both now read `WP A9 Test Project` / `WP A11 Test Project`.
+  Every other byte, including `serialNr`, is unchanged.
+
+## R2.9 Non-vacuity runs, round 2
+
+`/tmp/wpR3/nonvacuity.py` (outside the repository) reverts one ruled behaviour at
+a time, runs the named test, restores the file, and prints the verdict. Eleven for
+eleven killed:
+
+| Reverted ruling | Test that fails |
+|---|---|
+| lean view asked first | `test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked` |
+| self-view guard | `test_a_lean_view_that_returns_itself_is_refused` |
+| `CONTRACT_VERSION: int` | `test_the_public_annotations_match_the_committed_snapshot` |
+| CG-1 widening on `subscribe` | `test_the_ruled_widening_is_what_the_snapshot_still_lacks` |
+| `SECRET_FIELDS` exported | `test_the_module_exports_one_rule_set_and_keeps_the_secrets_private` |
+| `PERSONAL_FIELDS` on the root | `test_the_redaction_surface_stays_in_the_module_cg_3_names` |
+| `redacted_payload` on the root | `test_the_package_exports_the_snapshot_list_plus_the_ruled_delta` |
+| `LoxoneArgumentError` out of `__all__` | `test_the_documented_error_table_is_the_shipped_hierarchy` |
+| `reason` keyword removed | `test_the_unsupported_error_takes_the_refusal_word_as_a_keyword` |
+| `reason: str \| None = None` | `test_the_error_module_matches_the_committed_interface_snapshot` |
+| `reason` defaulted at runtime | `test_the_argument_error_refuses_to_build_without_a_word` |
+
+Two runs are not in the script because they are deletions, not mutations: removing
+`tests/corpus/tables-text-alignment/meta.json` puts 19 corpus and schema tests back
+to error (§R2.7), and the prose changes in §R2.8 are pinned by nothing — no test
+reads `projectName`, and `notes` is free text — so they are reported as prose
+fixes rather than as tested behaviour.
+
+## R2.10 Commits and status
+
+| Commit | Subject |
+|---|---|
+| `85cc66c` | `errors: add the argument-refusal error the interface names` |
+| `d48da65` | `contract: ask an object for its own lean view before walking its fields` |
+| `051df89` | `redaction: publish one rule set and keep it out of the package root` |
+| `1b53e41` | `corpus: write the text-alignment entry metadata and clean the owned prose` |
+| (this commit) | `docs: answer the contract lane review` |
+
+Each commit is one review item's code with its own message; the four code and
+data commits are not individually green, because the package root, the error
+table and the export test form one invariant — `tests/test_contract.py` cannot
+pass until the root and the delta list change together. The verification in §R2.7
+is reported at the tip, which is what AGENTS.md rule 12 means by done. No
+`Co-Authored-By`, no `Assisted-by`, no `Signed-off-by`: the human sending the PR
+signs it and discloses the AI help in the description.
+
+Still BLOCKED, unchanged from round 1 except where the re-scope fixed them: the
+provenance gate and `interface_check.py` (`scripts/provenance/` absent),
+`prek run --all-files` (same missing hook target), `uv run pytest` for the whole
+lane (`scripts/check_package_contents.py` and `docs/rework/queue/RUN-R.3.md`
+absent), and **BLOCKED: integration smoke** — no session or transport layer is
+built in this lane, so the orchestrator runs it.
