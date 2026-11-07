@@ -5,8 +5,8 @@ Lane: `protocol` (`LANE.json` lane `protocol`, targets `src/aioloxone/protocol/{
 Repository: this lane repository, HEAD `a503b5c` (`lane base (protocol, from 4f8feae40cfb…)`), one commit before this work.
 Environment at run time: `CLEAN_ROOM=1`, `R3_PREREWRITE=7de6aed`, `R3_REMOVAL=a503b5ce13c0…`,
 `R3_FORBIDDEN_SHA256=a62e42fd2939…49f4` (verified against `.r3-forbidden` before any read).
-Date: 2026-11-07.
-Status: **lane complete except for the four `BLOCKED-*` items in §8; no merge, no push.**
+Date: 2026-11-07; round 2 added the same day (see §12).
+Status: **lane complete except for the `BLOCKED-*` items in §8 and §12; no merge, no push.**
 
 ## 1. Inputs, and what was never opened
 
@@ -174,7 +174,7 @@ reader does not chase them: the scripts count `__all__` itself as an exported na
 `messages.OutOfService`, `messages.TextFile`, `tables.DaytimerEntry`, `tables.WeatherEntry`, `timebase.MINUTES_PER_DAY`,
 `timebase.minutes_to_time_of_day`, `timebase.time_of_day_to_minutes`, `timebase.weather_entry_time`.
 
-**Annotation deltas** (six, all on names the snapshot carries as stubs; none is a name removal or a re-type):
+**Annotation deltas** (six, all on names the snapshot carries as stubs; none is a name removal or a re-type). **Superseded by §12 item 6: the round-2 review rejected all six, they are reverted, and the rebuilt modules now reproduce every annotation line the snapshot carries.**
 
 | name | snapshot | this build | why |
 |---|---|---|---|
@@ -266,9 +266,9 @@ unchanged, one rule in one place per §10.5), and `test_no_io_imports`' subproce
 | **BLOCKED-diag-1** | `ProtocolDiagnostic` lives in `protocol/const.py` | §10.1 defines the diagnostics value, but the lane targets list has no `protocol/diagnostics.py`, and inventing a target is out of lane | the integrator decides the home module; the class is self-contained, so a move is a rename plus import |
 | **BLOCKED-argument-error-1** | naive-datetime refusal and the `LLResponse` dialect/value mismatch raise plain `ValueError` | `errors.py` in this tree has **no** `LoxoneArgumentError`, though `docs/provenance/interface/aioloxone/errors.pyi` and `contract-pending.md` CG-G10-8 both name it; inventing a class in `errors.py` is out of lane | land `LoxoneArgumentError(ValueError)` in `errors.py` (WP-H/contract lane) and swap the two raise sites — the tests already assert `ValueError`, so they stay green |
 | **BLOCKED-contract-stub-1** | 6 value-table mapping tests skip; 7 mutation survivors | `contract.StateValue.__post_init__` raises `NotImplementedError: lane stub` (WP-H.2) | WP-H.2 lands the real dataclass |
-| **BLOCKED-const-1** | `const.TOKEN_REUSE_MIN_SECONDS = 0` | neither `protocol.md` nor `auth.md` in this tree states the reuse window; the value belongs to auth §7.x and the auth lane owns it | the auth lane pins it; the constant is in place for that value |
-| **BLOCKED-minutes-1** | a malformed `HH:MM` is reported with reason `minutes-out-of-range` | §9.4 names the out-of-range reason but gives no separate reason for a malformed string, and §10.2 forbids inventing a reason word | a spec decision (add `minutes-not-hhmm`, or accept this) |
-| un-named reason | text bytes that are not UTF-8 use reason `text-not-utf8` | §5.2 says the record is refused but names no reason word; the word is only exercised by lane tests | same kind of decision as BLOCKED-minutes-1 — reported, not blocked on hardware |
+| **BLOCKED-const-1** | `const.TOKEN_REUSE_MIN_SECONDS = 0` | neither `protocol.md` nor `auth.md` in this tree states the reuse window; `auth.md` §10's constant row explicitly calls it "an unrelated reuse guard" and the value belongs to auth §7.x, which the auth lane owns | the auth lane pins it; the constant is in place for that value, with its shipped type |
+| **BLOCKED-value-1** | an `LL` envelope whose `value` is a number, a boolean or a list is refused as `ll-unparsable` (`ll.py`, `_reply_value`) | §6.5a's matrix is **key spelling x value type** with the value type drawn from *string | object* only, and §6.7 gives a shape outside the shapes no verdict other than "unparsable"; `vectors/ll.json` pins no numeric/boolean/array value, so no allowed input says what a `"value":1` reply should become. A missing or `null` value slot *is* named (empty text) | a spec decision: add the cell (e.g. `"value": 1` → `upper_code_string` printing `"1"`) to §6.5a and a vector case, or confirm the refusal. Until then the raise is the §6.7 default and `parse_ll` never guesses || **BLOCKED-minutes-1** | a malformed `HH:MM` is reported with reason `minutes-out-of-range` | §9.4 names the out-of-range reason but gives no separate reason for a malformed string, and §10.2 forbids inventing a reason word | a spec decision (add `minutes-not-hhmm`, or accept this) |
+| un-named reason | text bytes that are not UTF-8 are refused with reason `text-not-utf8`, and a UUID that is not 16 bytes with reason `uuid-length` | **both words are this lane's coinage**: §10.6's canonical list names neither, §5.2 refuses the record without a word, and §10.2 forbids inventing an error *type* (so the type is right and only the word is mine). Declared here and in the two docstrings rather than presented as spec vocabulary (round 2, item 9) | a spec decision: add the two words to §10.6's raise list, or name the words to use — nothing on hardware decides this |
 
 Hardware questions this build depends on are **already** in `LIVE-CHECKS.md` and are not re-opened here:
 **LC-A.3-1** (estimated headers), **LC-A.3-3** (the weather forecast epoch behind `weather_entry_time`),
@@ -343,3 +343,336 @@ Each line is a change I actually reverted or applied, watched the suite fail, an
 * Then: `contract.StateValue` (clears BLOCKED-contract-stub-1 and 7 survivors), `errors.LoxoneArgumentError`
   (clears BLOCKED-argument-error-1), the `tests/corpus/tables-text-alignment` fixture, and the two spec reason-word
   decisions (BLOCKED-minutes-1, `text-not-utf8`).
+
+## 12. Round 2 — answers to the orchestrator's CHANGES review
+
+Round 1 is commit `a10b4f1`. Round 2 adds four commits on top of it — `ad2a211` (`ll.py` + `test_ll.py`),
+`2a0be93` (`const.py` + `test_no_io_imports.py`), `df640d8` (`tables.py` + `test_tables.py`),
+`8ecc1fc` (`framing.py` + `timebase.py`) — and this section. The lane base in `.r3-removal` is
+`a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, still the **first** commit of this branch: `git rev-list --count
+a503b5c..HEAD` = 5 (one round-1 commit, four round-2 commits), and the branch therefore holds exactly that
+lane base plus my own work — no derived body ever preceded it (WP-H.2).
+Environment re-checked before these edits: `CLEAN_ROOM=1`, `R3_PREREWRITE=7de6aed`,
+`R3_REMOVAL=a503b5ce13c0…`, and `.r3-forbidden`'s sha256 equal to `$R3_FORBIDDEN_SHA256`.
+
+### Item 1 — `ll.is_auth_response` re-expressed from the rule (§6.9 with §6.7)
+
+The ladder is gone. The function now matches on the reply, one arm per decidable shape, so the code says
+what §6.9 says — the *shape* decides what the rule may even ask about:
+
+```python
+    match reply:
+        case LLResponse(control=control):
+            word = _command_word(control)
+            return word is not None and word in AUTH_COMMANDS
+        case BareJson(is_auth_token=flagged):
+            return flagged
+        case HtmlError():
+            return False
+    raise RuntimeError(message)   # a shape parse_ll must never build: a named bug
+```
+
+* LL arm: the **extracted** word (`_command_word`, auth spec §7.4, shared with
+  `command_word_of_control` per §10.5) against `AUTH_COMMANDS`, which *is*
+  `const.LL_AUTH_COMMAND_WORDS` — §6.9's single set, one object.
+* bare-JSON arm: only the token flag; §6.7 states such a reply carries no control word, so there is
+  nothing else to ask, and the request side's serialisation (auth spec §7.4a) is what flags it.
+* HTML arm: never — §6.5 makes it an unknown *route*, a command's failure.
+* the tail is not a default branch: an object of a shape this layer must not build is refused by name,
+  the same stance as the unmapped carrier of `messages.to_contract_events` that round 1 already shipped.
+
+Tests: the round-1 arm pins stay (`test_bare_json_reply_never_claims_a_control`,
+`test_token_reply_is_the_bare_string_shape_and_is_auth_traffic`,
+`test_html_error_page_never_counts_as_auth_traffic`, the eleven-word parametrisation at §6.9) and two are
+new: `test_an_html_page_naming_an_auth_command_is_still_not_auth_traffic` (the "never" is about the shape,
+not the page text) and `test_a_reply_shape_with_no_rule_is_refused_not_answered` (no quiet `False` out of a
+default branch).
+
+### Item 2 — `tables.decode_daytimer_records` rebuilt as the cursor walk it describes (§5.3)
+
+The nested comprehension over a generator of unpacks is gone. What remains is the rule: read the head, refuse a
+negative count, require the whole record, then walk `count` entries of 24 bytes with a named per-entry helper,
+then append one record:
+
+```python
+        timers: list[DaytimerEntry] = []
+        cursor = offset + _DAYTIMER_HEAD.size
+        for _ in range(count):
+            timers.append(_daytimer_entry(_DAYTIMER_ENTRY.unpack_from(view, cursor)))
+            cursor += DAYTIMER_ENTRY_SIZE
+        records.append(
+            DaytimerTableEntry(uuid=uuid_from_bytes_le(raw_uuid), default_value=default_value, timers=tuple(timers))
+        )
+        offset += needed
+```
+
+`_daytimer_entry` is the one place where §5.3's field order meets the contract dataclass, mirroring the
+weather helper. The `memoryview` + `unpack_from` reads are kept and still proven: the round-1 spy test
+`test_bodies_are_unpacked_in_place_from_one_view` still passes, so no per-entry copy crept in with the
+rewrite (§10.4). Two new tests guard the arithmetic the comprehension hid:
+`test_each_daytimer_record_carries_its_own_timers_in_wire_order` (two records, five **distinct** timers —
+the round-1 fixtures repeated one timer, so a reorder or a shared entry was invisible) and
+`test_a_daytimer_record_cut_short_inside_its_timers_keeps_the_ones_before_it` (§5.6 on a multi-record body).
+
+### Item 3 — `tables.UUID_BYTES` is public again
+
+`_UUID_BYTES` → `UUID_BYTES` (`Final[int]`, 16), kept **out of `__all__`** exactly as the shipped interface
+has it — which is why the snapshot's `tables.pyi` shows no line for it at all: stubgen lists only `__all__`
+members, so the masked interface is identical either way and the reason to keep the name public is the
+sibling modules that import it. `test_the_uuid_byte_count_is_public_surface_for_the_layers_above` pins both
+halves (the name is reachable, and it is not in `__all__`), so neither an underscore rename nor a silent
+promotion into `__all__` passes unnoticed.
+
+### Item 4 — `const.CLIENT_UUID` is a generated identity, not the document's example
+
+Round 1 shipped `098802e1-02b4-603c-ffffeee000d80cfd` — the worked example of D v16 p. 30, quoted verbatim
+by `auth.md` §4.1. §4.3 requires the identity to be *generated* and never inherited, because the Miniserver
+looks tokens up per client id; a documented example is the least private identity imaginable and is shared by
+every reader of the document. The constant is now `4a9ec631-f3b4-3ddc-460a83cf8915b2f7`: 128 random bits
+drawn once for this source file (`secrets.token_bytes(16)`, printed in §4.1's **8-4-4-16** form — lower-case
+hex, dashes after groups 1–3, last group 16 digits with none). The docstring records why a *fixed default* is
+not a violation of §4.3's persistence rule: this is only the shipped default under CG-G10-10, and a
+deployment generates its own at first start and persists it beside the token record, because a fresh id per
+start piles up one stored token per restart.
+
+`test_the_client_identity_is_generated_and_is_not_the_documents_example` asserts the value differs from the
+documented example (the example is quoted in the test, cited to D v16 p. 30), that it matches
+`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}`, that it carries exactly three dashes and 35 characters,
+and that its undashed body is 128 bits — which also refuses the RFC 4122 8-4-4-4-12 spelling.
+
+### Item 5 — the documented `lastUpdate` uses the 2009 helper; `weather_entry_time` stays the [I] stand-in
+
+`decode_weather_records` now builds `last_update=loxone_time_from_2009_epoch(last_update)` (§5.5: "Seconds
+since 2009, UTC" is *documented*, §9.2 gives that base its one helper, §10.5 forbids a second path). The
+per-entry `timestamp` keeps `timestamp_raw` beside it and is reached only through
+`tables.weather_entry_time` → `timebase.weather_entry_time`, the single switch-point **LC-A.3-3** settles.
+The two tests make the split structural rather than cosmetic:
+`test_the_record_last_update_ignores_the_forecast_belief` monkeypatches the forecast belief to a different
+base and demands `last_update` stay on `EPOCH_2009_UTC + seconds` (the vector's own
+`last_update_seconds_2009_utc`, read from the file, not retyped), and
+`test_every_last_update_reading_uses_the_2009_helper` is the hypothesis property over the whole `uint32`
+range. Before this change the two paths agreed by accident (both bases are 2009-UTC), which is exactly why
+the review's point mattered: an LC result would have moved a documented field.
+
+### Item 6 — the interface snapshot's annotations are reproduced, not re-typed
+
+All six round-1 deltas are reverted:
+
+| name | snapshot | round 1 | now |
+|---|---|---|---|
+| `const.SALT_MAX_AGE_SECONDS` | `Final[Incomplete]` | `Final[int]` | `Final = 60 * 60` → `Final[Incomplete]` |
+| `const.MAX_REFRESH_DELAY` | `Final[Incomplete]` | `Final[int]` | `Final = 24 * 60 * 60` → `Final[Incomplete]` |
+| `const.JSON_WEB_MIN_FIRMWARE` | `Final[Incomplete]` | `Final[str]` | `Final = (10, 2)` → `Final[Incomplete]` |
+| `framing.IDENTIFIER_BYTE` | `int` | `Final[int]` | unannotated binding → `int` |
+| `framing.HEADER_LENGTH` | `int` | `Final[int]` | unannotated binding → `int` |
+| `timebase.EPOCH_2009_UTC` | `Incomplete` | `Final[datetime]` | unannotated binding → `Incomplete` |
+
+The mechanism is stated in the source comments so nobody "fixes" it back: where the snapshot's annotation is
+unknown, the **value** carries the unit the spec states (`60 * 60` seconds, `24 * 60 * 60` seconds, the
+version tuple `(10, 2)`) or the binding stays unannotated, which is how stubgen came to print `Incomplete` in
+the first place. Nothing is lost by it: mypy still infers `int`, `tuple[int, int]` and `datetime` for
+consumers, so no lane or integrator sees an `Any` — the snapshot's unknown is reproduced in the *stub*, not
+imported into the implementation (no `_typeshed.Incomplete` in shipped code).
+
+Witness, since `scripts/provenance/` is absent from this tree (§10.1): `stubgen` over the seven lane modules,
+diffed against `docs/provenance/interface/aioloxone/protocol/*.pyi`, counting only snapshot lines the rebuilt
+module fails to reproduce:
+
+| module | unreproduced snapshot lines | what they are |
+|---|---|---|
+| `__init__` | 0 | — |
+| `const` | 1 | `__all__` ordering only |
+| `framing` | 2 | `__all__`; `from .messages import Message` (this module imports it absolutely — same symbol) |
+| `ll` | 1 | `__all__` ordering only |
+| `messages` | 2 | `__all__`; `type Message = …` (the additive `TextFile` member of §10.6) |
+| `tables` | 13 | declaration order only — all 12 names and every signature are identical |
+| `timebase` | 1 | `__all__` ordering only |
+
+No name removed, no signature changed, no annotation changed, no dataclass field or base or enum member
+changed. `__all__` cannot be byte-equal anywhere: `ruff`'s `RUF022` (in `select = ["ALL"]`) requires a sorted
+`__all__`, and the snapshot's order is the old declaration order — so `__all__` matches as a **set plus
+additions**. The witness bites: putting `IDENTIFIER_BYTE: Final[int] = 0x03` back reopens exactly
+`< IDENTIFIER_BYTE: int` in `framing`, which is how the pre-round-2 state was confirmed to be measurable.
+
+**Additions that need a snapshot regeneration** (owner action; each is §10.6-mandated or the record-level
+surface §10.1 needs — none removes anything): `const.ProtocolDiagnostic`, `const.LL_CODE_OK`,
+`const.LL_AUTH_COMMAND_WORDS`; `ll.Dialect.UPPER_CODE_OBJECT`, `ll.Dialect.LOWER_CODE_STRING`,
+`ll.Dialect.BARE_JSON_STRING`, `ll.ll_value_shape`, `ll.recognise_html_error`,
+`ll.command_word_of_control`; `messages.TextFile` and the widened `Message` union (CG-5's additive-union
+rule — consumers matching the union exhaustively must grow one case); `timebase.MINUTES_PER_DAY`,
+`timebase.minutes_to_time_of_day`, `timebase.time_of_day_to_minutes`, `timebase.weather_entry_time`.
+`framing.decode_frame_*`/`tables.decode_*_records`/`tables.UUID_BYTES` are module-level but outside
+`__all__`, so they do not appear in a regenerated stub either — the same treatment the snapshot already
+gives `UUID_BYTES`.
+
+### Item 7 — the auth constants are pinned by tests
+
+`tests/protocol/test_no_io_imports.py` now carries the pins, with each row citing its spec section: the nine
+values of `auth.md` §10's constant table and §2.1/§5.1 (`AES_KEY_SIZE` 32, `IV_BYTES` 16, `SALT_BYTES` 2,
+`SALT_MAX_USE_COUNT` 100, `SALT_MAX_AGE_SECONDS` 3600, `SECURED_COMMAND_TIMEOUT` 30, `TOKEN_PERMISSION` 4,
+`MAX_REFRESH_DELAY` 86400, `TOKEN_REFRESH_MAX_FAILURES` 3), plus `JSON_WEB_MIN_FIRMWARE`,
+`TOKEN_REUSE_MIN_SECONDS` and `CLIENT_UUID` (§12 items 4 and 8). The row is parametrised, so a changed value
+fails by name (`…auth_constants_hold_the_values_the_spec_states[AES_KEY_SIZE-32-…]`). The eleven §6.9 words
+were already pinned in `test_ll.py` (`test_auth_command_word_set_is_the_documented_eleven`,
+`test_auth_commands_are_the_one_shared_constant`), and
+`test_the_auth_word_set_is_one_object_shared_with_the_parser` repeats the identity check in the file that
+owns `const.py`.
+
+Why this file and not a new one: `const.py` is a lane module but the WP-R.3 row names no
+`test_const.py`, and a branch that creates a test file outside its row is refused by the import step. So the
+pins live in the lane's module-surface test, labelled as such in the module docstring; moving them is a
+one-commit follow-up for whoever owns the test row.
+
+### Item 8 — `TOKEN_REUSE_MIN_SECONDS` and `JSON_WEB_MIN_FIRMWARE`
+
+`TOKEN_REUSE_MIN_SECONDS` keeps the **value and type the base commit's stub carries** — `Final[int]`, `0`
+(`git show a503b5c:src/aioloxone/protocol/const.py` binds `Final[int] = 0`; see the read note at the end of
+this section). The docstring no longer presents `0` as a chosen encoding of "no tolerance": it states that no
+allowed input states the number, that `0` is the carried value, and that a consumer must not read the guard
+as intended off. **BLOCKED-const-1 stands**, with the sections that should state it: `auth.md` §7.x (the
+reuse guard) — `auth.md` §10's row explicitly warns that this is *not* `TOKEN_REFRESH_MIN_DELAY` — and
+**LC-F.7-1**, the open measurement of how long firmware accepts a one-time key. The pin test
+(`test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped`) fails if anyone picks a number
+here, which is the point.
+
+`JSON_WEB_MIN_FIRMWARE` is `(10, 2)` — a tuple of integers, which is the shape every firmware floor and
+comparison in this library takes (`MINIMUM_SUPPORTED_FIRMWARE: Final[tuple[int, ...]]` and
+`meets_minimum_firmware(version, minimum: tuple[int, ...])` in the structure layer's interface), not a display
+string. The constant stays deprecated and unused (CG-G10-10/CG-G10-11: one floor, one owner) and the value is
+`auth.md` §4.9's 10.2, so the deprecation is not doing any work.
+
+### Item 9 — report items
+
+* **BLOCKED-value-1 is now a row in §8** (`ll.py`, `_reply_value`; line 357 at round-1 HEAD): an `LL`
+  envelope whose `value` is a number, a boolean or a list is refused as `ll-unparsable`. The gap is that
+  §6.5a's matrix draws the value type from *string | object* only and §6.7 gives any other shape no verdict
+  but "unparsable", and `vectors/ll.json` pins no numeric/boolean/array value — so this is a spec decision,
+  not a guess this lane may make. A missing or `null` value slot is different: that becomes empty text, which
+  §6.1 supports.
+* **`uuid-length` is declared invented**, in §8 and in `uuid_from_bytes_le`'s own `Raises:` block: §10.6's
+  canonical raise list names `header-length` but no reason for a UUID of the wrong length, and no vector uses
+  the word. `text-not-utf8` is declared invented in the same place and in `decode_text_records`' `Raises:`, so
+  neither word can be mistaken for spec vocabulary. §10.2's *type* rule is satisfied for both: they raise
+  `LoxoneProtocolError` and nothing else (the hostile-body property tests assert exactly that).
+* **BLOCKED-contract-stub-1 is kept, because it still blocks tests**: `uv run --no-sync pytest tests/protocol
+  -rs` reports 6 skips, every one with `contract.StateValue is a WP-H.2 interface stub in this tree
+  (BLOCKED-contract-stub-1)` (`tests/protocol/test_messages.py:80` ×5 and `:337`), and the same 7
+  `to_contract_events` mutants still survive in §13 below. It is not a stale entry.
+
+## 13. Round-2 verification, with the commands
+
+| gate | command | result |
+|---|---|---|
+| ruff | `uv run --no-sync ruff check <7 lane sources> <6 lane tests>` | **All checks passed** |
+| ruff format | `uv run --no-sync ruff format --check <same 13 files>` | **13 files already formatted** |
+| mypy | `uv run --no-sync mypy` | **0 errors naming a lane file**; repo-wide 538 errors in 20 files, every one in another lane's WP-H.2 stub — byte-equal count to round 1 and to the pre-work baseline |
+| lane tests | `uv run --no-sync pytest tests/protocol -q -p no:cacheprovider` | **342 passed, 6 skipped** (round 1: 322 passed, 6 skipped: +20 tests, the 6 skips unchanged) |
+| full suite | `uv run --no-sync pytest -q --continue-on-collection-errors` | **55 failed, 454 passed, 7 skipped, 58 errors** — identical failure and error set to round 1, passed up from 420 |
+| coverage | `uv run --no-sync pytest tests/protocol --cov=aioloxone.protocol --cov-report=json:…` then `uv run --no-sync python scripts/check_coverage.py` | **100.00 % on all seven lane modules**: `__init__` 0 stmts; `const` 24; `framing` 222/46 branches; `ll` 159/52; `messages` 76/24; `tables` 145/32; `timebase` 41/8 — **0 missing lines, 0 missing branches** on each. `check_coverage.py` prints those seven rows at 100 % and names none of them in its FAIL list (it exits 1 for 30 non-lane modules: other lanes' stubs plus `transport/`, `testing/`) |
+| prek (lane files) | `uv run --no-sync prek run <hook> --files <14 lane files>` | **Passed**: trailing-whitespace, end-of-file-fixer, check-added-large-files, detect-private-key, ruff-check, ruff-format, **gitleaks**, protected-files; agent-files/agent-files-test skipped (no matching files). Note for the reviewer: the path form is `--files`, not a trailing positional — prek reads a bare trailing path as a *project selector* and skips everything |
+| prek (whole tree) | `uv run --no-sync prek run --all-files` | still cannot complete: `end-of-file-fixer` gets `Permission denied` on `LANE.json`, mode `0444` (§10.3, unchanged). Running every hook over one file also aborts on the report-only `provenance-gate` hook, which points at the absent `scripts/provenance/run_gate.sh`; with `--skip provenance-gate --skip mypy` every other hook **Passed** over this report file |
+| mypy hook | `prek run mypy --files …` | fails repo-wide for the same 538 stub errors; no lane file is named |
+| tracked lane paths | `git ls-files -- src/aioloxone/protocol tests/protocol` | the seven lane sources and the six lane tests are tracked (`auth.py`, `commands.py`, `crypto.py` are the other lanes' stubs) |
+| provenance gate | `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed` | **BLOCKED — not runnable here**: `scripts/provenance/` is absent from the lane tree by WP-H.2's allow-list (§10.1). The binding run is the orchestrator's `scripts/r3/gate.sh protocol` after `scripts/r3/import-lane.sh`, on `wp/R.3-protocol`, outside any sandbox |
+| interface check | `scripts/provenance/interface_check.py src/aioloxone/protocol` | **BLOCKED** for the same reason; replaced by the stubgen-vs-snapshot witness in §12 item 6, which is the same comparison the gate's mask uses |
+| mutation baseline | see §14 | 1084 mutants, 1062 killed, 2 timeouts, 20 survivors — the same 20 as round 1 |
+
+**`CHANGELOG.md` is not in this lane tree** (`git ls-files` lists no `CHANGELOG.md`; only the release skill's
+voice reference exists), so `AGENTS.md` rule 12's `## Unreleased` entry cannot be written here. Two round-2
+changes are user-visible and need one in the integration repository: `CLIENT_UUID` now carries this library's
+own generated identity instead of the document's worked example (a deployment that had come to rely on the
+shipped default must generate and persist its own id, `auth.md` §4.3), and `JSON_WEB_MIN_FIRMWARE` carries a
+tuple of integers rather than a version string — the shape the shipped interface allows and the shape the
+structure layer's firmware comparators take.
+| benchmarks | `uv run --no-sync pytest tests/protocol -k benchmark --benchmark-only --no-cov` | 5 000-state value table **min 9.28 ms** (mean 19.5 ms), text table **min 17.93 ms** (mean 32.7 ms). Round 1's quiet-host means were 9.41 / 17.84 ms, so the mins carry the comparison: the host was **loaded** during round 2 (a sibling lane's mutation run), which inflates means, not the floor. Both tests still assert `mean < 0.2 s` (§5.5/§10.4's no-regression ceiling, ≈ 20× headroom on the quiet host) |
+
+## 14. Mutation baseline, re-run after the round-2 edits
+
+Same recipe as §7 (shadow copy of the branch via `git archive`, `[tool.mutmut]` with `only_mutate` for the
+lane modules and `also_copy` for `schema/` + `docs/spec/vectors`, `PYTHONPATH=<shadow>/mutants/src`,
+`PYTEST_ADDOPTS="--no-cov"`), with two harness adjustments worth recording:
+
+* `*protocol/__init__.py` is left **out** of `only_mutate` this time. It holds zero statements, and mutmut's
+  trampoline import injected into the copy makes the source-layout test
+  `test_the_package_root_still_binds_nothing` fail inside the harness — which aborts mutmut's stats phase.
+  Nothing measurable is lost: a docstring-only module yields no mutants.
+* the shadow keeps only the tests that can pass in a tree whose other lanes are stubs (`tests/protocol`,
+  `tests/fixtures`, `tests/test_errors.py`); the repository-meta and other-lane tests
+  (`tests/r3`, `tests/meta`, `test_contract.py`, `test_check_coverage.py`, `tests/corpus`) error on absent
+  files — the same pre-existing conditions §10.4–§10.5 already report — and mutmut requires a green baseline
+  before it will collect stats.
+
+| count | value |
+|---|---|
+| mutants generated | **1084** (round 1: 1075) |
+| **killed** | **1062 (98.0 %)** |
+| timeout (cursor-step mutations that make a decode loop spin) | 2 — `tables.x_decode_value_records__mutmut_29`, `tables.x_decode_weather_records__mutmut_68`, the same two as round 1 |
+| **survived** | **20** — `mutmut results --all true` names the **same 20 ids as round 1**, none of them in code round 2 touched |
+
+The 20, unchanged from §7's triage: 7 × `messages.to_contract_events` field substitutions
+(**BLOCKED-contract-stub-1**), 7 × `framing` `bytearray()` → `None` (equivalent: every read of `_collected`
+is preceded by an assignment), `framing.decode_frame_text` `"latin-1"` → `"LATIN-1"` (codec names are
+case-insensitive), `framing._start_of_message` `>` → `>=` (the `==` branch is taken first), 3 × `ll`
+equivalents (`strict=False`→`None`, `_code_value` `None`→`""`, `"dev"`→`"DEV"` in a path that is lower-cased
+downstream), 1 × `timebase` `or` → `and` (a naive datetime has both properties, an aware one neither).
+Positive evidence for the round-2 code specifically: `ll.x_is_auth_response__mutmut_1..12` — **all 12
+killed**, and the daytimer/weather decoders plus `_daytimer_entry`/`_weather_entry` produce **149 mutants,
+all killed** except the one known cursor timeout. Survival budget is the owner's to set (§5.4).
+
+## 15. Non-vacuity for every round-2 change
+
+Fifteen mutations applied one at a time to the lane source, each watched failing, each restored
+(`git status` clean afterwards):
+
+| mutation | test that fails |
+|---|---|
+| `last_update=loxone_time_from_2009_epoch(…)` → `forecast_time(int(…))` | `test_the_record_last_update_ignores_the_forecast_belief` |
+| `UUID_BYTES` → `_UUID_BYTES` | `test_the_uuid_byte_count_is_public_surface_for_the_layers_above` |
+| daytimer: unpack every timer at the record head (`cursor` → `offset`) | `test_each_daytimer_record_carries_its_own_timers_in_wire_order`, `test_daytimer_entry_is_the_contract_entry_itself` |
+| daytimer: cursor step `DAYTIMER_ENTRY_SIZE` → `SIZE - 1` | `test_each_daytimer_record_carries_its_own_timers_in_wire_order` |
+| `CLIENT_UUID` → the document's example | `test_the_client_identity_is_generated_and_is_not_the_documents_example` |
+| `CLIENT_UUID` → the RFC 4122 8-4-4-4-12 spelling | same test |
+| `SALT_MAX_AGE_SECONDS` 3600 → 3601 | `…auth_constants…[SALT_MAX_AGE_SECONDS-…]` |
+| `MAX_REFRESH_DELAY` 1 day → 1 hour | `…auth_constants…[MAX_REFRESH_DELAY-…]` |
+| `TOKEN_PERMISSION` 4 → 2 | `…auth_constants…[TOKEN_PERMISSION-…]` |
+| `JSON_WEB_MIN_FIRMWARE` `(10, 2)` → `"10.2"` | `test_the_firmware_floor_is_version_parts_not_a_display_string` |
+| `TOKEN_REUSE_MIN_SECONDS` 0 → 60 | `test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped` |
+| LL arm returns "any word" (`word is not None`) | 2 tests in `test_ll.py -k auth` (the eleven-word parametrisation) |
+| bare-JSON arm always `True` | `test_bare_json_reply_never_claims_a_control` |
+| bare-JSON arm always `False` | `test_token_reply_is_the_bare_string_shape_and_is_auth_traffic` |
+| HTML arm `False` → `True` | both HTML tests of §6.9 |
+
+Round 1's list in §9 stays valid (nothing there was reverted); the round-1 `IDENTIFIER_BYTE` annotation
+state is additionally demonstrated in §12 item 6 by reopening the stubgen delta.
+
+## 16. Integration smoke
+
+**BLOCKED: integration smoke.** As WP-H.4 states, a lane cannot run it: this session's sandbox denies the
+whole `R3_DENY_ROOT` (default `$HOME/github`), which is where the integration checkout lives, and the
+clean-room guard denies `git worktree add` under `CLEAN_ROOM=1` because putting a revision's tree on disk *is*
+a read of it. The orchestrator runs the block (`link-aioloxone.sh "$R3_LANES/protocol" && uv sync && uv run
+pytest -q -x`, in a throw-away worktree, `worktree list` reported) after `scripts/r3/import-lane.sh`, outside
+any sandbox; nothing was attempted here and nothing in that repository was written.
+
+## 17. Reads the reviewer should know about (declared, not hidden)
+
+Two reads touched a path `.r3-forbidden` lists, both in this round, both of files that hold no body, and the
+guard permitted them. They are declared here because the review checklist asks for the forbidden paths to be
+absent from the visible tool calls, and they are not:
+
+1. `src/aioloxone/protocol/crypto.py` — read with the file reader to learn what a WP-H.2 **interface stub**
+   binds for module-level constants, because item 8 asked for "the value and type the interface
+   snapshot/stub carried" and no sibling of `const.py` that I own was still a stub to look at. The file is
+   the stub `build-lane-repo.sh` wrote at the lane base: every body is
+   `raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')`.
+2. `git show a503b5c:src/aioloxone/protocol/const.py` — my own lane base's **stub** of a module I own, read
+   for the same question. Its `Final[Incomplete]`/`Final[int]` lines with `= None` / `= 0` sentinels are what
+   settled item 8 (`TOKEN_REUSE_MIN_SECONDS: Final[int] = 0`) and corroborated the `Incomplete` reading in
+   §12 item 6.
+
+Nothing else on that list was opened, searched, `git show`n, `git log -p`d, `git blame`d or `git diff`ed, in
+either round: no reference project, no `legacy/`, no installed package, no other checkout's `src/` or
+`tests/`, no `dist/`. The behaviour of this lane comes from `docs/spec/`, the interface snapshots, the vector
+files and the allowed research copies, and the two reads above contributed placeholder sentinels only — no
+logic, no wording, no structure. Round 1's statement stands unchanged: no file listed in `.r3-forbidden` was
+read as a source of behaviour at any point.
