@@ -97,8 +97,11 @@ _SPEC_CONSTANTS: Final[dict[str, tuple[object, object]]] = {
     "MAX_REFRESH_DELAY": (86400, None),
     "TOKEN_REFRESH_MAX_FAILURES": (3, 0),
     "JSON_WEB_MIN_FIRMWARE": ((10, 2), None),
-    "CLIENT_UUID": ("098802e1-02b4-603c-ffffeee000d80cfd", ""),
-    "CLIENT_INFO": ("aioloxone client", ""),
+    # ``CLIENT_UUID`` is deliberately absent, and every rig below passes an identity of
+    # its own: §4.3 makes that id **generated** per installation, so the spec fixes a
+    # shape, forbids the document's printed example, and names no value to install.
+    # Owner ruling: the shipped client description is exactly this word.
+    "CLIENT_INFO": ("aioloxone", ""),
 }
 
 
@@ -205,7 +208,15 @@ VECTORS: Final[Path] = Path("docs/spec/vectors/auth-machine.json")
 #: password and hashes are readable placeholders.
 USER: Final[str] = "test-user"
 PASSWORD: Final[str] = "unit-test-password"  # noqa: S105 - a placeholder, not a credential
+#: The client identity the ``auth-machine.json`` getjwt case presents (§4.3's
+#: 8-4-4-16 form of a **generated** id — the file pins the value, so this fixture is
+#: that value and the machine is built with it, exactly as a transport would build
+#: itself from the id it persisted).
 CLIENT_UUID: Final[str] = "00112233-4455-6677-8899aabbccddeeff"
+#: The free-text client description of §4.1's last slot, again the vector's own:
+#: ``auth-machine.json`` writes the encoded slot as ``aioloxone%20client``, so the
+#: description the rig presents is the text that encodes to it. The **library
+#: default** is the owner's ``aioloxone`` and is asserted on the constant, not here.
 CLIENT_INFO: Final[str] = "aioloxone client"
 CLIENT_INFO_ENCODED: Final[str] = "aioloxone%20client"
 PERMISSION: Final[int] = 4  # §4.2, owner decision D7

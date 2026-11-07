@@ -61,6 +61,11 @@ from aioloxone.protocol.crypto import encryption_plaintext
 
 VECTORS: Final[Path] = Path("docs/spec/vectors/auth-commands.json")
 UUID: Final[str] = "00112233-4455-66FF-AAFF-BBCCDDEEFF00"
+#: A client identity for command-shape fixtures: §4.3's 8-4-4-16 form, generated
+#: rather than copied. The document prints ``098802e1-…`` as an *example* of that
+#: shape, and §4.3 forbids using it: every installation that did would share one
+#: identity in the Miniserver's token store. So no fixture here is that text.
+FIXTURE_IDENTITY: Final[str] = "00112233-4455-6677-8899aabbccddeeff"
 TOKEN_SLOT: Final[str] = "TOKEN-HASH-PLACEHOLDER"  # noqa: S105 - a readable placeholder, not a credential
 
 #: §7.6's table as the spec writes it, restated here so a silent edit of
@@ -362,7 +367,7 @@ _BUILDER_SAMPLES: Final[dict[str, Callable[[], str]]] = {
     "getkey": getkey,
     "getkey2": lambda: getkey2("u"),
     "getvisusalt": lambda: commands.getvisusalt("u"),
-    "getjwt": lambda: getjwt("H", "u", 4, "098802e1-02b4-603c-ffffeee000d80cfd", "i"),
+    "getjwt": lambda: getjwt("H", "u", 4, FIXTURE_IDENTITY, "i"),
     "authwithtoken": lambda: authwithtoken("H", "u"),
     "checktoken": lambda: checktoken("H", "u"),
     "refreshjwt": lambda: refreshjwt("H", "u"),
@@ -388,8 +393,8 @@ def test_command_for_log_masks_every_secret_slot_and_keeps_the_rest() -> None:
         checktoken(TOKEN_SLOT, "u"): "jdev/sys/checktoken/***/u",
         refreshjwt(TOKEN_SLOT, "u"): "jdev/sys/refreshjwt/***/u",
         killtoken(TOKEN_SLOT, "u"): "jdev/sys/killtoken/***/u",
-        getjwt("LOGIN-HASH", "u", 4, "098802e1-02b4-603c-ffffeee000d80cfd", "aioloxone"): (
-            "jdev/sys/getjwt/***/u/4/098802e1-02b4-603c-ffffeee000d80cfd/aioloxone"
+        getjwt("LOGIN-HASH", "u", 4, FIXTURE_IDENTITY, "aioloxone"): (
+            f"jdev/sys/getjwt/***/u/4/{FIXTURE_IDENTITY}/aioloxone"
         ),
         ios("VISU-HASH", UUID, "On"): f"jdev/sps/ios/***/{UUID}/On",
         checkuservisupwd("VISU-HASH"): "jdev/sps/checkuservisupwd/***",
@@ -509,6 +514,21 @@ def test_new_client_uuid_is_the_loxone_wire_form() -> None:
     assert new_client_uuid() != new_client_uuid()
 
 
+def test_a_generated_identity_is_never_the_documentations_example() -> None:
+    """§4.3: the shape is 8-4-4-16 and the value is generated — so not the printed one.
+
+    The document's example of the form is the one text this library must not ship as a
+    default: the identity is 128 fresh bits per installation, and a shared id is the
+    failure §4.3 exists to prevent. Printing those same bytes back is the only way to
+    produce the example text, which is what this pins from both sides.
+    """
+    example = "098802e1-02b4-603c-ffffeee000d80cfd"
+    assert new_client_uuid() != example
+    assert new_client_uuid() != new_client_uuid()
+    assert format_client_uuid(bytes.fromhex(example.replace("-", ""))) == example
+    assert example != FIXTURE_IDENTITY
+
+
 def test_format_client_uuid_reads_exactly_sixteen_bytes() -> None:
     """§4.3: the form is defined on 16 bytes; anything else is a programming error."""
     with pytest.raises(ValueError, match="16 bytes"):
@@ -567,7 +587,7 @@ def test_every_builder_starts_where_the_document_starts() -> None:
         keyexchange("B64"),
         getkey(),
         getkey2("u"),
-        getjwt("H", "u", 4, "098802e1-02b4-603c-ffffeee000d80cfd", "info"),
+        getjwt("H", "u", 4, FIXTURE_IDENTITY, "info"),
         authwithtoken("H", "u"),
         checktoken("H", "u"),
         refreshjwt("H", "u"),

@@ -46,6 +46,7 @@ from aioloxone.errors import (
     LoxoneUnsupportedError,
 )
 from aioloxone.protocol import const, crypto
+from aioloxone.protocol.commands import new_client_uuid
 from aioloxone.protocol.crypto import (
     CREDENTIAL_ENCODING,
     ENCRYPTED_COMMAND_NUL_TERMINATED,
@@ -83,8 +84,13 @@ _SPEC_CONSTANTS: Final[dict[str, tuple[object, object]]] = {
     "SALT_BYTES": (2, 0),
     "SALT_MAX_AGE_SECONDS": (3600, None),
     "SALT_MAX_USE_COUNT": (100, 0),
-    "CLIENT_UUID": ("098802e1-02b4-603c-ffffeee000d80cfd", ""),
-    "CLIENT_INFO": ("aioloxone client", ""),
+    # No client-identity value is installed for ``CLIENT_UUID``: §4.3 makes that id
+    # generated per installation, so the spec states a *shape* and no text — the
+    # shape, and the refusal of the document's printed example, are what
+    # ``test_a_client_identity_is_generated_and_shaped`` pins.
+    # Owner ruling: the shipped client description is exactly this word — the text
+    # a consumer sees beside this installation's id in the Miniserver's token list.
+    "CLIENT_INFO": ("aioloxone", ""),
 }
 
 
@@ -557,18 +563,47 @@ def test_only_the_two_envelopes_of_7_4_step_1_come_off() -> None:
     assert strip_salt_prefix("saltiness/4f3a/cmd") == "saltiness/4f3a/cmd"
 
 
-def test_client_identity_is_the_loxone_wire_form() -> None:
-    """§4.3: 8-4-4-16 lower-case hex (35 characters), and the info says aioloxone.
+#: What the interface stub of ``const.py`` holds where a client identity belongs:
+#: no text at all, which no identity of §4.3 can be.
+_MISSING_IDENTITY: Final[str] = ""
 
-    The §4.3 pinned identity is the document's own example; the *shape* is what a
-    generated identity must match too, so both halves are asserted.
+
+#: The identity Loxone's own document prints as an example of the 8-4-4-16 form
+#: [D v16 p. 30]. §4.3 asks for 128 **fresh** bits per installation, so this value is
+#: an illustration of the shape and must never be the shipped one: a library whose
+#: every installation presented it would be one shared key in the Miniserver's token
+#: store, which is the failure §4.3 exists to avoid.
+LOXONE_EXAMPLE_IDENTITY: Final[str] = "098802e1-02b4-603c-ffffeee000d80cfd"
+
+
+def test_a_client_identity_is_generated_and_shaped() -> None:
+    """§4.3: 8-4-4-16 lower-case hex, and **not** the document's printed example.
+
+    The shape is the whole of what §4.3 fixes — the bits are generated per
+    installation, so no text is the correct value and the document's own example is
+    explicitly the wrong one. Both halves are asserted, because the failure this
+    closes is exactly "a constant was copied from the document".
     """
-    groups = const.CLIENT_UUID.split("-")
-    assert [len(group) for group in groups] == [8, 4, 4, 16]  # not RFC 4122's 8-4-4-4-12
-    assert "".join(groups) == "098802e102b4603cffffeee000d80cfd"
-    assert not any(character.isupper() for character in const.CLIENT_UUID)
-    assert len(const.CLIENT_UUID) == 35
-    assert "aioloxone" in const.CLIENT_INFO.lower()
+    identities = [new_client_uuid(), new_client_uuid()]
+    shipped = const.CLIENT_UUID
+    if shipped != _MISSING_IDENTITY:
+        # In this repository ``const.py`` is an interface stub and holds no identity
+        # at all; in the shipped library it holds the value the machine defaults to,
+        # and that one is judged here too.
+        identities.append(shipped)
+    for value in identities:
+        groups = value.split("-")
+        assert [len(group) for group in groups] == [8, 4, 4, 16], value  # not 8-4-4-4-12
+        assert len(value) == 35, value
+        assert value == value.lower(), value
+        assert all(character in "0123456789abcdef" for character in "".join(groups)), value
+        assert value != LOXONE_EXAMPLE_IDENTITY, value
+    # The one assertion that runs whatever ``const.py`` holds: an identity copied from
+    # the document is wrong even before it is shaped.
+    assert shipped != LOXONE_EXAMPLE_IDENTITY
+    # The owner's client description, and nothing else: it is the text a consumer
+    # sees in the Miniserver's token list next to this installation's id (§4.1).
+    assert const.CLIENT_INFO == "aioloxone"
 
 
 # ---------------------------------------------- property and shape invariants (§3, §7)
