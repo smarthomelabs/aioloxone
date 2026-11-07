@@ -93,12 +93,12 @@ TOKEN_REFRESH_MAX_FAILURES: Final[int] = 3
 #: **No allowed input states this shipped number.** ``auth.md`` §10's constant
 #: row names it "an unrelated reuse guard" and warns against reading it as
 #: ``TOKEN_REFRESH_MIN_DELAY``, and ``LIVE-CHECKS.md`` **LC-F.7-1** is the open
-#: check that measures how long firmware really accepts a one-time key. The
-#: value and type here are exactly what the shipped interface carried
-#: (``Final[int]``, ``0``) and nothing else: ``0`` is the *carried* value, not a
-#: chosen tolerance, and this lane invents none. A consumer must not read it as
-#: "the guard is intended off" — the number is simply unstated until the owner
-#: or the auth lane states it (WP-R.3 protocol report, **BLOCKED-const-1**).
+#: check that measures how long firmware really accepts a one-time key. ``0`` is
+#: the **lane-stub placeholder** this repository was built with — the value is
+#: not in the spec, and it is neither a measured tolerance nor a decision that
+#: the guard should read as off. This lane invents none, so the placeholder
+#: stands with the shipped type (``Final[int]``) until the owner or the auth lane
+#: states the number (WP-R.3 protocol report, **BLOCKED-const-1**).
 TOKEN_REUSE_MIN_SECONDS: Final[int] = 0
 
 #: Firmware floor for JSON Web Tokens: 10.2. ``auth.md`` §4.9 [P on D v16

@@ -275,13 +275,14 @@ def test_the_firmware_floor_is_version_parts_not_a_display_string() -> None:
     assert floor == (10, 2)
 
 
-def test_the_token_reuse_guard_still_carries_the_value_the_interface_shipped() -> None:
-    """**BLOCKED-const-1**: no allowed input states this number, so the lane carries it unchanged.
+def test_the_token_reuse_guard_still_carries_the_lane_stub_placeholder() -> None:
+    """**BLOCKED-const-1**: no allowed input states this number, so the placeholder stands.
 
-    The type and value are exactly the shipped interface's (``int``, ``0``).
-    ``0`` is the carried value, not a decision that the guard should be off; the
-    open check is ``LIVE-CHECKS.md`` **LC-F.7-1** and the number belongs to
-    ``auth.md`` §7.x. If this test fails, someone chose a tolerance — which is
+    The type is the snapshot's (``int``); the value ``0`` is the **lane-stub
+    placeholder** this repository was built with — the value is not in the spec.
+    It is not a measured tolerance and not a decision that the guard reads as
+    off; the open check is ``LIVE-CHECKS.md`` **LC-F.7-1** and the number belongs
+    to ``auth.md`` §7.x. If this test fails, someone chose a tolerance — which is
     the auth lane's or the owner's call, not this one's.
     """
     assert isinstance(const.TOKEN_REUSE_MIN_SECONDS, int)
