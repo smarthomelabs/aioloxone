@@ -16,7 +16,7 @@ judges; nothing here was pushed, merged, or sent to any device.
 | `git rev-list --count` at base | `1` (single squashed lane-base commit) |
 | environment | `CLEAN_ROOM=1`, `R3_PREREWRITE=7de6aed`, `R3_REMOVAL=63a5915f…` |
 | `.r3-forbidden` sha256 | `eee85f8b0c7af57d111a171abbf4d7b5b466ebcc721e525cc29f997f332f617d`, equal to `LANE.json.forbidden_sha256` and to `$R3_FORBIDDEN_SHA256` |
-| commits on the branch | lane base + `d4a9c6f` (implementation), `376ee4d` (three sweep findings), `1cadea9` (tests), plus this report |
+| commits on the branch | lane base + `d4a9c6f` (implementation), `376ee4d` (three sweep findings), `1cadea9` (tests), then the commits that carry this report |
 | files touched | only the 17 `LANE.json` targets: the 8 `src/aioloxone/structure/*.py` and the 9 `tests/structure/*.py` |
 
 No protected path (`scripts/guard/protected-paths.txt`) was edited: the
