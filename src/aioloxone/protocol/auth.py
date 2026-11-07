@@ -748,11 +748,12 @@ class AuthMachine:
         Nothing is outstanding in ``IDLE``, ``AUTHENTICATED`` or ``FAILED``, so a
         timeout there is dropped with ``input-in-wrong-state``. A refresh timeout
         counts one failure, keeps the token and returns to ``AUTHENTICATED``
-        (§4.6) — it never fails the pass and never kills anything.
+        (§4.6) — it never kills anything, and only the third counted failure ends
+        the attempt, with the exhausted reason (§4.6, T-70).
         """
         self._diagnostics = ()
         if self._state is AuthState.REFRESHING:
-            return self._refresh_failed(reason="timeout", code=None, now=now)
+            return self._refresh_failed(code=None, now=now)
         if self._state in _WAITING_STATES:
             return self._fail_pass(LoxoneTimeoutError(reason="timeout"))
         return self._note("input-in-wrong-state")
@@ -976,7 +977,7 @@ class AuthMachine:
             return failure
         value = reply.value if isinstance(reply, LLResponse) else None
         if code != _CODE_OK or not isinstance(value, Mapping) or not value.get("token"):
-            return self._refresh_failed(reason="token-refresh-failed", code=code, now=now)
+            return self._refresh_failed(code=code, now=now)
         self._store_new_token(value, now=now)
         self._refresh_failures = 0  # the only reset of the per-session counter (T-70)
         self._state = AuthState.AUTHENTICATED
@@ -1049,51 +1050,63 @@ class AuthMachine:
         self._next_refresh = None
         # The token is kept in every non-fatal close (§4.10's ``*.close`` rows); a
         # close during a refresh additionally counts one failure (§4.6).
-        return [Fail(error=LoxoneConnectionError(reason="connection-lost", close_code=code))]
+        if not counting or not self._refresh_exhausted():
+            return [Fail(error=LoxoneConnectionError(reason="connection-lost", close_code=code))]
+        # The close ended the third counted attempt, so row
+        # ``refreshing.failures-exhausted`` outranks ``refreshing.fail-close``: §4.6
+        # counts a close exactly as it counts a timeout or a refused code, and after
+        # ``TOKEN_REFRESH_MAX_FAILURES`` of them the attempt fails with the token
+        # still kept. The reason is the exhausted one, not ``connection-lost``,
+        # because the transport maps the exhausted word to ``RECONNECTING`` (T-70).
+        self._state = AuthState.FAILED
+        return [Fail(error=LoxoneConnectionError(reason="token-refresh-failed", close_code=code))]
 
-    def _refresh_failed(self, *, reason: str, code: int | None, now: datetime) -> list[Action]:
+    def _refresh_failed(self, *, code: int | None, now: datetime) -> list[Action]:
         """Count one refresh failure; exhaust the limit or wait for the next point.
 
         Every kind in this branch — an answered code that says nothing about the
-        token, a timeout, a close — **keeps the stored token** (§4.6). At
-        ``TOKEN_REFRESH_MAX_FAILURES`` the attempt fails with the token still
-        kept: the transport reports ``RECONNECTING`` and never ``AUTH_REQUIRED``,
-        because an auth prompt would invite the user to destroy a working
-        credential (row ``refreshing.failures-exhausted``).
+        token, a 200 that carried no token, a timeout — **keeps the stored token**
+        (§4.6). At ``TOKEN_REFRESH_MAX_FAILURES`` the attempt fails with the token
+        still kept, and the reason is ``token-refresh-failed`` whatever ended the
+        last attempt: §4.6 names one reason for the exhausted line, because the
+        transport maps *that* word to ``RECONNECTING`` and must never map a
+        timeout-shaped end to ``AUTH_REQUIRED`` — an auth prompt would invite the
+        user to destroy a working credential (rows ``refreshing.failures-exhausted``,
+        §8.4).
         """
         self._refresh_failures += 1
-        error: LoxoneError = (
-            LoxoneTimeoutError(reason="timeout")
-            if reason == "timeout"
-            else LoxoneConnectionError(reason=reason, code=code)
-        )
-        if self._refresh_failures >= const.TOKEN_REFRESH_MAX_FAILURES:
-            self._state = AuthState.FAILED
+        if not self._refresh_exhausted():
+            # Rows ``refreshing.fail-reply`` and ``refreshing.fail-timeout``: the token
+            # is kept, the next refresh point is recomputed and **nothing** is handed
+            # to the consumer — the connection is healthy, so a refresh that will be
+            # retried is not an error to report (review F-1).
+            self._state = AuthState.AUTHENTICATED
             self._purpose = None
-            return [Fail(error=error)]
-        # Rows ``refreshing.fail-reply`` and ``refreshing.fail-timeout``: the token is
-        # kept, the next refresh point is recomputed and **nothing** is handed to the
-        # consumer — the connection is healthy, so a refresh that will be retried is
-        # not an error to report (review F-1).
-        self._state = AuthState.AUTHENTICATED
+            self._schedule_refresh(now)
+            return []
+        self._state = AuthState.FAILED
         self._purpose = None
-        self._schedule_refresh(now)
-        return []
+        return [Fail(error=LoxoneConnectionError(reason="token-refresh-failed", code=code))]
+
+    def _refresh_exhausted(self) -> bool:
+        """Return whether the counted refresh failures have reached the §4.6 limit."""
+        return self._refresh_failures >= const.TOKEN_REFRESH_MAX_FAILURES
 
     # ------------------------------------------------------------- transition parts
 
     def _request_key(self, purpose: str, now: datetime, *, retry: bool = False) -> list[Action]:
         """Send the ``getkey`` that must immediately precede a token command (§4.4a).
 
-        The request's instant is stored as :attr:`key_issued_at` — diagnostic
-        metadata since T-28 retired the age gate. A request that is *not* the
-        spent-retry re-issue begins a new command chain, and the fresh-key retry
-        flag is per chain, not per token (§4.7); a retry keeps the flag set so the
-        second ``401`` on the re-issued command drops the token.
+        :attr:`key_issued_at` is **not** stamped here: every row that stores it is a
+        ``token-key.200-*`` row, so the stamp waits for the reply that carries the
+        issued key (§4.4a). A request that is *not* the spent-retry re-issue begins
+        a new command chain, and the fresh-key retry flag is per chain, not per
+        token (§4.7); a retry keeps the flag set so the second ``401`` on the
+        re-issued command drops the token.
         """
+        del now  # this row stores no instant: the issue stamp belongs to the key reply (§4.4a)
         self._purpose = purpose
         self._state = AuthState.TOKEN_KEY
-        self._key_issued_at = now
         if not retry:
             self._stale_retry_used = False
         return [self._send("getkey", command_builders.getkey(), pre_auth=purpose == _PRE_AUTH_PURPOSE)]

@@ -2817,11 +2817,93 @@ def test_the_refresh_that_gives_up_carries_the_code_that_finished_it() -> None:
     rig.token_login()
     rig.enter_refreshing()
     rig.fail_refreshes(2)
-    actions = rig.reply("refreshjwt", 500, shape="upper_code_object")
+    actions = rig.reply("refreshjwt", 500)
     first = actions[0]
     assert isinstance(first, Fail)
     assert first.error.reason == "token-refresh-failed"
     assert first.error.code == 500
+
+
+def test_a_refresh_timeout_at_the_limit_reports_the_exhausted_reason() -> None:
+    """Rows ``refreshing.fail-timeout`` and ``refreshing.failures-exhausted``.
+
+    Under the limit a timeout is counted silently; **at** the limit the reason is
+    ``token-refresh-failed``, not ``timeout``. The transport maps one word to
+    ``RECONNECTING`` and the other to a retry of the same pass, and §8.4 is explicit
+    that an exhausted refresh line is never an ``AUTH_REQUIRED``: an auth prompt
+    invites the user to destroy the token that still works (§4.6).
+    """
+    rig = Rig()
+    rig.token_login()
+    rig.fail_refreshes(const.TOKEN_REFRESH_MAX_FAILURES - 1)
+    actions = rig.timeout()
+    assert rig.machine.state is AuthState.FAILED
+    assert rig.machine.token is not None, "§4.6: the exhausted line keeps the token"
+    (first,) = actions
+    assert isinstance(first, Fail)
+    assert first.error.reason == "token-refresh-failed"
+    assert isinstance(first.error, LoxoneConnectionError)
+    assert not isinstance(first.error, LoxoneTimeoutError), "the exhausted word, not the timeout"
+    assert rig.machine.refresh_failures == const.TOKEN_REFRESH_MAX_FAILURES
+
+
+def test_a_close_that_ends_the_last_refresh_attempt_fails_the_attempt() -> None:
+    """§4.6 counts a close like a code or a timeout, so the last one exhausts (T-70).
+
+    Below the limit ``refreshing.fail-close`` owns the reply: back to ``IDLE`` with
+    ``connection-lost``, which is what a reconnect looks like. The close that brings
+    the counter to ``TOKEN_REFRESH_MAX_FAILURES`` is the exhausted row instead: the
+    attempt fails, the token stays, and the reason says the refresh line is spent
+    rather than that the socket moved.
+    """
+    below = Rig()
+    below.token_login()
+    below.enter_refreshing()
+    (lost,) = below.close(1006)
+    assert isinstance(lost, Fail)
+    assert lost.error.reason == "connection-lost"
+    assert below.machine.state is AuthState.IDLE
+    assert below.machine.refresh_failures == 1
+
+    exhausted = Rig()
+    exhausted.token_login()
+    exhausted.fail_refreshes(const.TOKEN_REFRESH_MAX_FAILURES - 1)
+    (final,) = exhausted.close(1006)
+    assert isinstance(final, Fail)
+    assert final.error.reason == "token-refresh-failed"
+    assert isinstance(final.error, LoxoneConnectionError)
+    assert final.error.close_code == 1006, "the close that finished the line is named"
+    assert exhausted.machine.state is AuthState.FAILED
+    assert exhausted.machine.token is not None
+    assert exhausted.machine.refresh_failures == const.TOKEN_REFRESH_MAX_FAILURES
+
+
+def test_three_passes_that_each_close_during_a_refresh_end_the_attempt() -> None:
+    """§4.6 / T-70: closes accumulate across passes, and the third one bites.
+
+    A device that drops the socket during every refresh never reaches the answered-code
+    row at all, so a per-pass counter would refresh forever. Each pass restarts
+    normally; the count does not, and the third close fails the attempt with the
+    exhausted word instead of starting a fourth pass.
+    """
+    rig = Rig()
+    rig.token_login()
+    for attempt in range(1, const.TOKEN_REFRESH_MAX_FAILURES + 1):
+        rig.enter_refreshing()
+        (action,) = rig.close(1006)
+        assert isinstance(action, Fail)
+        assert rig.machine.refresh_failures == attempt
+        if attempt < const.TOKEN_REFRESH_MAX_FAILURES:
+            assert action.error.reason == "connection-lost"
+            assert rig.machine.state is AuthState.IDLE
+            rig.start(token=True)  # row ``failed.new-pass``/``idle.start``: the next pass
+            rig.reply("keyexchange")
+            rig.reply("getkey")
+            rig.reply("authwithtoken")
+        else:
+            assert action.error.reason == "token-refresh-failed"
+            assert rig.machine.state is AuthState.FAILED
+            assert rig.machine.token is not None
 
 
 def test_a_fatal_close_code_is_the_code_the_error_carries() -> None:
