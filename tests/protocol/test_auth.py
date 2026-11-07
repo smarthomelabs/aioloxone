@@ -2748,3 +2748,66 @@ def test_an_unusable_challenge_names_its_reason_and_its_message() -> None:
     assert first.error.reason == "salt-unusable"
     assert first.error.code is None
     assert str(first.error).strip()
+
+
+def test_the_grant_sets_every_field_of_the_stored_token() -> None:
+    """§4.1 with §9.2: expiry, rights, the weak flag and the algorithm are the reply's.
+
+    The vectors say a token was stored; this says *as what*. An expiry the machine
+    invented renews at the wrong minute (§4.6) and can outlive the device's own
+    validity; rights that are not the grant's make the consumer's rights check wrong
+    in the unsafe direction; the flag the device raised is the warning the user has
+    to see (§4.5); and the algorithm is the challenge's, because the token is hashed
+    with it from now on (§3.1a).
+    """
+    expiry = Rig().now + timedelta(hours=9)
+    rig = Rig()
+    rig.start(token=False)
+    rig.reply("keyexchange")
+    rig.reply("getkey2", 200, value=_challenge(algorithm="SHA1"))
+    rig.reply(
+        "getjwt",
+        200,
+        value={
+            "token": TOKEN_TEXT,
+            "validUntil": _to_2009(expiry),
+            "tokenRights": 5,
+            "unsecurePass": False,
+        },
+    )
+    held = rig.held_token()
+    assert held.token == TOKEN_TEXT
+    assert held.valid_until == expiry
+    assert held.rights == 5
+    assert held.unsecure_password is False
+    assert held.hash_alg is HashAlg.SHA1
+    assert rig.machine.weak_password is False
+
+
+def test_a_refresh_grant_replaces_every_field_it_carries() -> None:
+    """Row ``refreshing.200``: a renewal is a whole record, not a new token text.
+
+    The point of renewing is a later expiry and the rights that go with it; a renew
+    that kept the old expiry would schedule the next refresh against a lifetime the
+    device has already replaced, and the following one would arrive after the token
+    died (§4.6). A field the reply omits stands — asserted in the §4.5 renewal tests.
+    """
+    rig = Rig()
+    rig.token_login()
+    rig.enter_refreshing()
+    expiry = rig.now + timedelta(days=3)
+    rig.reply(
+        "refreshjwt",
+        200,
+        value={
+            "token": RENEWED_TOKEN_TEXT,
+            "validUntil": _to_2009(expiry),
+            "tokenRights": 9,
+            "unsecurePass": True,
+        },
+    )
+    held = rig.held_token()
+    assert held.token == RENEWED_TOKEN_TEXT
+    assert held.valid_until == expiry
+    assert held.rights == 9
+    assert held.unsecure_password is True
