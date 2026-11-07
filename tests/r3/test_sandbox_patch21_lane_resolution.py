@@ -33,10 +33,20 @@ import time
 from pathlib import Path
 
 import pytest
+from r3_support import SANDBOX_FILES, apply_chain, materialize_sandbox_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 R3 = REPO_ROOT / "scripts" / "r3"
 PATCH21 = REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "21-r3-false-positives.patch"
+#: The two attachments that build the Seatbelt files, in the order
+#: ``docs/provenance/proposed-patches/README.md`` states: patch 20 rewrites both and
+#: patch 21's hunks carry those bytes as context, so only the pair answers "is the
+#: chain in?" — one attachment at a time does not (WP-H.4 re-rolled patch 21 over
+#: patch 20's own comment lines).
+SHIPPED_SANDBOX_PATCHES: tuple[Path, ...] = (
+    next(iter(sorted((REPO_ROOT / "docs" / "provenance" / "proposed-patches").glob("20-r3-*.patch")))),
+    PATCH21,
+)
 
 pytestmark = pytest.mark.skipif(
     not (os.uname().sysname == "Darwin" and shutil.which("sandbox-exec")),
@@ -54,30 +64,21 @@ _REALPATH_SRC = (
 
 @pytest.fixture(scope="module")
 def patched_scripts(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """``scripts/r3`` with patches 20 then 21 applied to the sandbox files in a
-    scratch copy (the shipped artefact, in the owner's apply order).
+    """``scripts/r3`` as owner patches 20 and 21 leave the two Seatbelt files.
 
-    The tree itself is never patched (scripts/r3 is a protected path).  Patch
-    20 rewrites the sandbox wrapper and profile, so patch 21's hunks only
-    apply on top of it; the other r3 scripts stay at their tree bytes because
-    these probes only ever run ``sandbox-run.sh``.
+    The shipped artefacts, judged in the owner's apply order (the WP-H.2 rule: run the
+    chain, never a drifting copy). Neither file is ever patched in the tree —
+    ``scripts/r3`` is a protected path — so the working bytes are copied out and
+    :func:`r3_support.apply_chain` decides which world this is: they already carry the
+    chain (the owner applied it, which is the state of this repository today) or they
+    are the base it was cut against, and then the chain is replayed onto them in order.
+    Bytes that are neither are a failure, not a skip. Only these two files are
+    materialised because the probes run ``sandbox-run.sh``.
     """
     root = tmp_path_factory.mktemp("p21-sandbox")
-    dest = root / "scripts" / "r3"
-    dest.parent.mkdir()
-    shutil.copytree(R3, dest)
-    patch20 = next(iter(sorted((REPO_ROOT / "docs" / "provenance" / "proposed-patches").glob("20-r3-*.patch"))))
-    includes = ["--include=scripts/r3/sandbox.sb", "--include=scripts/r3/sandbox-run.sh"]
-    for patch in (patch20, PATCH21):
-        done = subprocess.run(
-            ["git", "apply", *includes, str(patch)],  # noqa: S607
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert done.returncode == 0, f"patch {patch.name} does not apply onto the tree's r3 scripts: {done.stderr}"
-    return dest
+    scripts = materialize_sandbox_files(REPO_ROOT, root)
+    apply_chain(root, SHIPPED_SANDBOX_PATCHES, SANDBOX_FILES)
+    return scripts
 
 
 def _fixture(tmp_path: Path, *, worktree_layout: bool) -> dict[str, str]:
@@ -265,12 +266,42 @@ def test_the_normalisation_is_what_closes_it(patched_scripts: Path, tmp_path: Pa
     )
 
 
-def test_patch_21_carries_the_profile_and_wrapper_hunks() -> None:
+def test_patch_21_carries_the_profile_and_wrapper_hunks(tmp_path: Path) -> None:
+    """The shipped attachment holds both A-14 hunks, and the bytes the probes run agree.
+
+    This test was written while patch 21 was delivered but not applied, so it asked the
+    working tree to stay un-patched. The owner has applied the chain since, and that
+    assertion can no longer be true without lying about the tree; what the test really
+    guards is drift between the attachment and the bytes this module's probes run. So:
+    the attachment carries both hunks, and the working bytes sit on one side of the
+    chain or the other. ``carried`` — this repository today — must show both of A-14's
+    fixes: the metadata allow on each deny root (without it Seatbelt cannot resolve a
+    path under a denied root, which is the finding) and the ``pwd -p`` normalisation of
+    the deny roots (without it a ``/var`` spelling un-denies the sibling lanes). The
+    other side is the pre-A-14 profile, which must still have no metadata allow at all.
+    Half-applied bytes are neither side: the chain cannot be taken back off them, they
+    are not the base it was cut against, and :func:`r3_support.apply_chain` refuses.
+    """
     text = PATCH21.read_text(encoding="utf-8")
     assert "scripts/r3/sandbox.sb" in text
     assert "scripts/r3/sandbox-run.sh" in text
-    profile = (R3 / "sandbox.sb").read_text(encoding="utf-8")
-    assert "file-read-metadata" not in profile, (
-        "the tree bytes must stay the UNPATCHED profile — patch 21 is delivered, not "
-        "applied; the tests run the patch, not a drifting copy of the tree"
+    scripts = materialize_sandbox_files(REPO_ROOT, tmp_path)
+    state = apply_chain(tmp_path, SHIPPED_SANDBOX_PATCHES, SANDBOX_FILES)
+    profile = (scripts / "sandbox.sb").read_text(encoding="utf-8")
+    wrapper = (scripts / "sandbox-run.sh").read_text(encoding="utf-8")
+    if state != "carried":
+        assert "file-read-metadata" not in profile, (
+            "the sandbox bytes are neither the un-patched profile nor a clean "
+            "application of the shipped chain — the tests run the chain, not a "
+            "drifting copy of the tree"
+        )
+        return
+    for root in ("@R3_SHARED@/.wt", "@R3_LANES@"):
+        assert f'(allow file-read-metadata (literal "{root}"))' in profile, (
+            f"the chain says it is applied, but the profile cannot resolve {root}: "
+            "denying a root that holds a lane also denies the metadata of that root"
+        )
+    assert "for _r3_root_name in DENY_ROOT LANES_RENDER" in wrapper, (
+        "the chain says it is applied, but sandbox-run.sh still renders the deny roots "
+        "un-normalised: a /var spelling of them silently un-denies the sibling lanes"
     )

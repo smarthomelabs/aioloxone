@@ -280,11 +280,17 @@ def test_claude_settings_deny_production_writes_and_wire_existing_guards() -> No
     commands = [hook["command"] for groups in settings["hooks"].values() for group in groups for hook in group["hooks"]]
     assert commands
     for command in commands:
-        match = re.search(r"scripts/guard/[A-Za-z0-9_]+\.sh", command)
-        assert match, f"hook command does not call a guard script: {command}"
-        script = REPO_ROOT / match.group(0)
-        assert script.is_file(), f"{script} is missing"
-        assert script.stat().st_mode & stat.S_IXUSR, f"{script} is not executable"
+        wrapper = re.search(r"scripts/guard/[A-Za-z0-9_]+\.sh", command)
+        assert wrapper, f"hook command does not call a guard script: {command}"
+        chain = [wrapper.group(0)]
+        guard = _claude_guard_for_command(command)
+        assert guard, f"hook command resolves through the wrapper but execs no guard: {command}"
+        if guard != wrapper.group(0).removeprefix("scripts/guard/"):
+            chain.append(f"scripts/guard/{guard}")
+        for rel in chain:
+            script = REPO_ROOT / rel
+            assert script.is_file(), f"{script} is missing"
+            assert script.stat().st_mode & stat.S_IXUSR, f"{script} is not executable"
 
 
 # --- guard hook parity (WP-F.2, finding L-3) -----------------------------------
@@ -295,17 +301,19 @@ def _claude_guard_tools(settings_text: str) -> dict[str, set[str]]:
 
     Only PreToolUse matchers count: they decide which tool calls reach a guard, and
     a matcher is a regex over the tool name (`"Edit|Write|Read"`), so a tool is
-    covered when the matcher matches its name.
+    covered when the matcher matches its name. The guard a command reaches is read by
+    :func:`_claude_guard_for_command`, which knows patch 22's `exec "$p" <guard>.sh`
+    wrapper: counting the wrapper itself would report every capability as unrouted.
     """
     settings = json.loads(settings_text)
     covered: dict[str, set[str]] = {}
     for group in settings["hooks"].get("PreToolUse", []):
         matcher = re.compile(group.get("matcher", ""))
         for hook in group["hooks"]:
-            found = re.search(r"scripts/guard/([A-Za-z0-9_]+\.sh)", hook["command"])
-            if found is None:
+            guard = _claude_guard_for_command(hook["command"])
+            if guard is None:
                 continue
-            names = covered.setdefault(found.group(1), set())
+            names = covered.setdefault(guard, set())
             for capability, per_host in GUARD_CAPABILITIES.items():
                 del capability
                 names.update(name for name in per_host["claude"] if matcher.fullmatch(name))
@@ -339,6 +347,39 @@ def _copilot_covers_all_tools() -> bool:
         if found is not None:
             guards.add(found.group(1))
     return {GUARD_FOR_CAPABILITY[c] for c in GUARD_CAPABILITIES} <= guards
+
+
+# --- the two shapes a Claude hook command can take (WP-H.5, owner patch 22) -----
+# Before patch 22 the hook embedded the guard path in shell-double quotes, so the
+# guard's own path was the text of the command. Patch 22 wrapped every hook in
+# scripts/guard/hook.sh, which fails closed (`[ -x "$p" ] || exit 2`, never the 127 a
+# missing command returns — finding A-5) and then `exec`s the guard. The command now
+# names the *wrapper*, and the wrapper is not a guard: the guard is the last argument
+# of `exec "$p"`. Reading the wrapper as the guard would report every capability as
+# unrouted on this host while the guards were in fact running.
+GUARD_PATH_RE = re.compile(r"scripts/guard/([A-Za-z0-9_]+\.sh)")
+#: The tail of the wrapper: `exec "$p" <guard>.sh`, optionally inside the closing
+#: single quote of the `/bin/sh -c '…'` the host hands to a shell.
+GUARD_EXEC_RE = re.compile(r'"\$p"\s+([A-Za-z0-9_]+\.sh)\s*\'?\s*$')
+#: Patch 22's fail-closed wrapper. It reaches a guard; it is not one.
+HOOK_WRAPPER = "hook.sh"
+
+
+def _claude_guard_for_command(command: str) -> str | None:
+    """The guard script one `.claude/settings.json` hook command actually reaches.
+
+    Two forms ship. The direct form names ``scripts/guard/<guard>.sh`` itself. The
+    patch-22 wrapper resolves ``scripts/guard/hook.sh`` and ends in
+    `exec "$p" <guard>.sh`, so the guard is that last argument. A command that names
+    only the wrapper — an `exec "$p"` with no guard, or a wrapper whose exec is
+    rewritten to run the wrapper again — reaches no guard and answers None, which is
+    what makes the parity rule below fail on a broken chain instead of shrugging.
+    """
+    wrapper = re.search(r"scripts/guard/([A-Za-z0-9_]+\.sh)", command)
+    if wrapper is not None and wrapper.group(1) == HOOK_WRAPPER:
+        guard = GUARD_EXEC_RE.search(command)
+        return guard.group(1) if guard is not None else None
+    return wrapper.group(1) if wrapper is not None else None
 
 
 GUARD_TABLE_KEY = {"Claude": "claude", "OpenCode": "opencode"}

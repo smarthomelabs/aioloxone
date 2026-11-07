@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -36,6 +37,11 @@ ATTACHMENT = "docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.pat
 #: WP-H.4's dispatch verifier, the patch that continues the apply order.
 ATTACHMENT_24 = "docs/provenance/proposed-patches/24-r3-dispatch-lane-verification.patch"
 
+#: WP-H.4's false-positive package. It re-rolls the two Seatbelt files, so the pair at
+#: ``HEAD`` is patch 21's output sitting on patch 20's — a chain walk that skips 21
+#: reads that as drift and refuses to run.
+ATTACHMENT_21 = "docs/provenance/proposed-patches/21-r3-false-positives.patch"
+
 #: The attachment that carries the WP-H.3 gate (``scripts/r3`` and
 #: ``scripts/provenance`` are owner-only, so the gate is delivered as a patch).
 ATTACHMENT_H3 = "docs/provenance/proposed-patches/25-r3-gate-outside-the-lane.patch"
@@ -49,6 +55,10 @@ GATE_TOOLS: tuple[str, ...] = (
     "allowlist.toml",
     "interface_check.py",
 )
+
+#: The two Seatbelt files patches 20 and 21 both rewrite: patch 21's A-14 fix is
+#: made of nothing else, so a probe of the sandbox needs exactly these.
+SANDBOX_FILES: tuple[str, ...] = ("scripts/r3/sandbox.sb", "scripts/r3/sandbox-run.sh")
 
 #: Distinctive literals the synthetic derived bodies carry: a test that wants
 #: to prove a derived body is nowhere in a lane greps object dumps for these.
@@ -549,6 +559,114 @@ def make_lane_repo(root: Path, patch_dir: Path, lane: str = "alpha") -> dict[str
 # --------------------------------------------------------------------------
 
 
+def _reverse_chain_ok(dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) -> bool:
+    """Whether the whole chain can be taken back off the copy of *dest*'s files under ``probe``.
+
+    Newest hunk first: that is the only order that survives overlapping hunks. Patch 21
+    re-rolls lines patch 20 wrote a few lines above, so asking one patch at a time
+    "are you applied?" fails on a correctly patched tree — the probe is what makes the
+    question about the chain, not about one attachment.
+    """
+    probe = dest / ".chain-probe"
+    if probe.exists():
+        shutil.rmtree(probe)
+    probe.mkdir(parents=True)
+    try:
+        for relative in includes:
+            target = probe / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dest / relative, target)
+        for patch in reversed(patches):
+            args = ["git", "apply", "--reverse", *(f"--include={entry}" for entry in includes), str(patch.resolve())]
+            done = subprocess.run(
+                args, cwd=probe, capture_output=True, text=True, env=git_env.isolated_env(), check=False
+            )
+            if done.returncode != 0:
+                return False
+        return True
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+
+def apply_chain(dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) -> str:
+    """Replay *patches* into *dest* in order, or recognise that *dest* already carries them.
+
+    Two worlds are real for a delivered-and-applied chain (the WP-H.0 rule the guard
+    tests use, ``tests/meta/test_guard_budget.py``): the owner has applied the chain, so
+    the tree holds its output and replaying it would only fail "does not apply"; or the
+    owner has not, so the tree is the base the hunks were cut against. ``"carried"`` is
+    the first, proven by reverse-applying the whole chain from a probe copy of the
+    files; ``"replayed"`` is the second, and each hunk goes through :func:`apply_patch`,
+    which still refuses a base that is neither the pre-image nor the output.
+    """
+    if _reverse_chain_ok(dest, patches, includes):
+        return "carried"
+    for patch in patches:
+        apply_patch(dest, patch, includes)
+    return "replayed"
+
+
+def chain_scripts(repo_root: Path, dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) -> Path:
+    """The committed version of each file in *includes*, with *patches* replayed on them in order.
+
+    The base is ``git show`` — the tree the hunks were cut against — never the working
+    copy, which already carries the delivered chain (the WP-H.2 rule). Only files the
+    given attachments actually carry a ``diff`` for are laid down or replayed, so two
+    calls into the same ``dest`` cannot clobber each other's work: ``materialize_patch25``
+    builds ``dispatch.sh`` from one chain and ``gate.sh`` from another. Each replay is
+    restricted to the intersection, so an attachment that also carries agent configs or
+    guard files is not asked about them here. Returns *dest*; the files sit at their
+    repository-relative paths under it.
+    """
+    wanted: set[str] = set()
+    carried: dict[Path, set[str]] = {}
+    for patch in patches:
+        files = set(re.findall(r"(?m)^diff --git a/(\S+)", patch.read_text(encoding="utf-8")))
+        carried[patch] = files
+        wanted |= files
+    for relative in includes:
+        if relative not in wanted:
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shown = subprocess.run(
+            ["git", "show", f"HEAD:{relative}"],  # noqa: S607 -- git on PATH: ask *this* repo for the committed blob
+            cwd=repo_root,
+            capture_output=True,
+            env=git_env.isolated_env(),
+            check=True,
+        )
+        target.write_bytes(shown.stdout)
+        target.chmod(0o755 if relative.endswith(".sh") else 0o644)
+    for patch in patches:
+        # An attachment in the chain that moves none of these files is skipped, not
+        # applied empty: `git apply --include=<path>` on a patch with no such section
+        # is an error ("No valid patches in input"), not a no-op.
+        carry = tuple(entry for entry in includes if entry in carried[patch])
+        if carry:
+            apply_patch(dest, patch, carry)
+    return dest
+
+
+def materialize_sandbox_files(repo_root: Path, dest: Path) -> Path:
+    """The sandbox wrapper and profile as the working tree holds them, under ``dest/scripts/r3``.
+
+    Both files are protected (``scripts/r3`` is owner-only), so a test must never patch
+    the tree; it copies these bytes out and asks the chain about them.
+    :func:`materialize_patch20` is the helper that wants the whole ``scripts/r3``, and it
+    takes its base from ``git show`` because patch 20's diff is against the committed
+    tree.
+    """
+    scripts = dest / "scripts/r3"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for relative in SANDBOX_FILES:
+        target = scripts / Path(relative).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repo_root / relative, target)
+        target.chmod(0o755 if relative.endswith(".sh") else 0o644)
+    return scripts
+
+
 def materialize_patch20(repo_root: Path, dest: Path) -> Path:
     """Apply the WP-H.2 attachment into a scratch copy of the scripts.
 
@@ -568,29 +686,13 @@ def materialize_patch20(repo_root: Path, dest: Path) -> Path:
     scripts.mkdir(parents=True, exist_ok=True)
 
     modified = ("dispatch.sh", "gate.sh", "sandbox-run.sh", "sandbox.sb")
+    # Each file walks the shipped chain from the committed version it was cut
+    # against. They are not all in the same place: ``dispatch.sh`` is still
+    # patch 20's base, while the Seatbelt pair and ``gate.sh`` already carry
+    # patch 20 inside a later rewrite, which ``replay_chain`` reads as carried
+    # rather than as drift.
     for name in modified:
-        # the COMMITTED version, not the working tree: the patch is a diff
-        # against HEAD and the working tree already carries it applied
-        shown = subprocess.run(
-            ["git", "show", f"HEAD:scripts/r3/{name}"],  # noqa: S607
-            cwd=repo_root,
-            capture_output=True,
-            env=git_env.isolated_env(),
-            check=True,
-        )
-        (scripts / name).write_bytes(shown.stdout)
-    for name in modified:
-        (scripts / name).chmod(0o755 if name.endswith(".sh") else 0o644)
-    includes = [f"--include=scripts/r3/{name}" for name in modified]
-    applied = subprocess.run(
-        ["git", "apply", *includes, str(att)],  # noqa: S607
-        cwd=dest,
-        capture_output=True,
-        text=True,
-        env=git_env.isolated_env(),
-        check=False,
-    )
-    assert applied.returncode == 0, f"git apply failed: {applied.stderr}"
+        replay_chain(repo_root, dest, f"scripts/r3/{name}", (ATTACHMENT, ATTACHMENT_21))
 
     # The patch's NEW files cannot be applied onto an absent base: extract
     # their full content (and mode) straight out of the unified diff.
@@ -658,32 +760,226 @@ def load_allowlist(repo_root: Path) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def _git_apply(dest: Path, patch: Path, includes: tuple[str, ...]) -> None:
-    """``git apply`` one attachment, restricted to *includes*, inside *dest*."""
-    args = ["git", "apply", *(f"--include={entry}" for entry in includes), str(patch)]
+def _patch_paths(patch: Path) -> set[str]:
+    """Every path *patch* carries, read from its own ``diff --git`` headers.
+
+    ``git apply --include=<path>`` exits 0 when the patch carries no such file: it has
+    simply found nothing to do. A helper that asked "does patch 21 apply to
+    ``dispatch.sh``?" would get "yes" for a patch that never mentions the file, so the
+    question has to be asked of the diff itself first.
+    """
+    out: set[str] = set()
+    for line in patch.read_text(encoding="utf-8").splitlines():
+        if line.startswith("diff --git "):
+            out.add(line.split(" b/", 1)[1])
+    return out
+
+
+def _patch_section_lines(patch: Path, relative: str) -> list[str]:
+    """The ``+`` body lines *patch* adds to *relative* — its observable claim."""
+    out: list[str] = []
+    in_target = False
+    in_body = False
+    for line in patch.read_text(encoding="utf-8").splitlines():
+        if line.startswith("diff --git "):
+            in_target = line.split(" b/", 1)[1] == relative
+            in_body = False
+            continue
+        if not in_target:
+            continue
+        if line.startswith("+++ "):
+            in_body = True
+            continue
+        if line.startswith(("--- ", "index ", "@@")):
+            continue
+        if in_body and line.startswith("+"):
+            out.append(line[1:])
+    return out
+
+
+def _carries_added_lines(dest: Path, patch: Path, relative: str) -> bool:
+    """True when every line *patch* adds to *relative* is already in the file at *dest*.
+
+    This is the state the shipped chain actually leaves behind: the owner applies each
+    attachment and the next one re-rolls the same region, so the file holds patch 20's
+    lines *as amended by* patch 21 and patch 25. Neither ``--check`` (the base is gone)
+    nor ``--reverse --check`` (the context is gone) then matches, and a trichotomy of
+    "pre-patch / applied / drift" would call that drift and refuse to run. It is not
+    drift — the hunk landed and was later edited — so the added lines are the thing to
+    look for. Every added line has to be there; one missing line is drift.
+    """
+    held = (dest / relative).read_text(encoding="utf-8").splitlines()
+    added = _patch_section_lines(patch, relative)
+    return bool(added) and all(line in held for line in added)
+
+
+def _apply_probe(dest: Path, patch: Path, includes: tuple[str, ...]) -> tuple[str, str, str]:
+    """``(state, pre-patch probe, apply attempt)`` for *patch* against the tree at *dest*.
+
+    The state is ``"applied"``, ``"pre-patch"`` or ``"drift"``; the two texts are
+    git's own words, kept only so a failure can quote them. Both probes are dry runs
+    (``--check``) and ``includes`` restricts each to the paths the helper
+    materialises, so a patch that also carries agent configs or guard files is not
+    asked about them here. Nothing is written anywhere.
+
+    The verdicts read the exit status, never stderr: a mode mismatch ("has type
+    100644, expected 100755") is a warning on a *successful* check, and a helper that
+    read the text would call a clean pre-patch tree drifted. The patch path is
+    resolved first because ``git apply`` opens a relative operand against *dest*, not
+    against the caller's directory.
+    """
+
+    def run(*flags: str) -> subprocess.CompletedProcess[str]:
+        args = ["git", "apply", *flags, *(f"--include={entry}" for entry in includes), str(patch.resolve())]
+        return subprocess.run(args, cwd=dest, capture_output=True, text=True, env=git_env.isolated_env(), check=False)
+
+    forward = run("--check")
+    if forward.returncode == 0:
+        return "pre-patch", "", ""
+    # The tree is not the pre-image. Is it the patch's own output? The owner applies
+    # the delivered chain as well as shipping it (WP-H.0's rule in
+    # tests/meta/test_guard_budget.py: replaying a hunk over its own output fails
+    # "does not apply" and judges nothing), so a clean --reverse --check says the
+    # tree already carries it and the tests may use the bytes as they stand.
+    if run("--reverse", "--check").returncode == 0:
+        return "applied", forward.stderr.strip(), ""
+    attempt = run()
+    return "drift", forward.stderr.strip(), attempt.stderr.strip()
+
+
+def patch_state(dest: Path, patch: Path, includes: tuple[str, ...]) -> str:
+    """Which side of *patch* the tree at *dest* holds.
+
+    ``"absent"`` — the patch carries none of *includes*, so it says nothing about this
+    file (:func:`_patch_paths` reads the headers; ``git apply --include`` on a file the
+    patch never mentions is a vacuous success).
+
+    ``"pre-patch"`` — the base the patch was cut against; it can be replayed.
+
+    ``"applied"`` — the patch's own output; use it as it stands (WP-H.0's rule in
+    ``tests/meta/test_guard_budget.py``: replaying a hunk over its own output fails
+    "does not apply" and judges nothing).
+
+    ``"carried"`` — neither probe matches because a later attachment re-rolled the same
+    region, yet every line this patch added is still in the file. The shipped chain
+    leaves ``gate.sh``, ``sandbox-run.sh`` and ``sandbox.sb`` in exactly this state at
+    ``HEAD``: patch 20 landed, then 21 and 25 rewrote around it.
+
+    ``"drift"`` — the remaining case: the base is gone, the output is gone, and some
+    added line is missing. That is the one state a patch-replay test must refuse to
+    judge, and :func:`apply_patch` raises on it rather than skipping.
+    """
+    carried = _patch_paths(patch)
+    asked = tuple(entry for entry in includes if entry in carried)
+    if not asked:
+        return "absent"
+    state, _, _ = _apply_probe(dest, patch, asked)
+    if state != "drift":
+        return state
+    if all(_carries_added_lines(dest, patch, entry) for entry in asked):
+        return "carried"
+    return "drift"
+
+
+def apply_patch(dest: Path, patch: Path, includes: tuple[str, ...]) -> str:
+    """``git apply`` one attachment, restricted to *includes*, inside *dest*.
+
+    Returns the state the tree was in beforehand — ``"absent"``, ``"applied"``,
+    ``"carried"`` or ``"pre-patch"``, see :func:`patch_state`. Only ``"pre-patch"``
+    writes anything; the other three say the bytes already hold what this attachment
+    claims. ``"drift"`` is an assertion failure naming the patch, the destination and
+    git's own words — never a silent skip.
+    """
+    state = patch_state(dest, patch, includes)
+    if state != "pre-patch":
+        if state == "drift":
+            _, forward_error, apply_error = _apply_probe(dest, patch, includes)
+            msg = (
+                f"{patch.name} matches neither side of {dest} ({includes}): it is neither the "
+                f"un-patched base nor the patch's output, and none of the lines it adds are "
+                f"left in the file either.\n--check says:\n{forward_error}\ngit apply says:\n{apply_error}"
+            )
+            raise AssertionError(msg)
+        return state
+    args = ["git", "apply", *(f"--include={entry}" for entry in includes), str(patch.resolve())]
     done = subprocess.run(args, cwd=dest, capture_output=True, text=True, env=git_env.isolated_env(), check=False)
-    assert done.returncode == 0, f"{patch.name} does not apply onto {dest} ({includes}):\n{done.stderr}"
+    assert done.returncode == 0, (
+        f"{patch.name} stopped applying between the probe and the apply on {dest}: {done.stderr}"
+    )
+    return state
+
+
+def replay_chain(
+    repo_root: Path,
+    dest: Path,
+    relative: str,
+    chain: tuple[str, ...],
+    *,
+    base: str = "HEAD",
+) -> list[tuple[str, str]]:
+    """Lay *relative* as committed at *base* and walk *chain* over it, in shipped order.
+
+    Each attachment is asked the same four questions (:func:`patch_state`); only a
+    ``pre-patch`` one writes. The returned journal — ``(attachment, state)`` per hop —
+    is what the tests assert on, so "the reduced chain is equivalent" is a checked
+    statement about each hop and not a hope. A hop that matches neither side raises from
+    :func:`apply_patch`; nothing is silently skipped.
+    """
+    target = dest / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shown = subprocess.run(
+        ["git", "show", f"{base}:{relative}"],  # noqa: S607
+        cwd=repo_root,
+        capture_output=True,
+        env=git_env.isolated_env(),
+        check=True,
+    )
+    target.write_bytes(shown.stdout)
+    mode = None
+    listed = subprocess.run(
+        ["git", "ls-tree", base, "--", relative],  # noqa: S607
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        env=git_env.isolated_env(),
+        check=False,
+    )
+    if listed.returncode == 0 and listed.stdout.split():
+        mode = int(listed.stdout.split()[0], 8)
+    target.chmod(mode if mode is not None else 0o644)
+    journal: list[tuple[str, str]] = []
+    for attachment in chain:
+        patch = repo_root / attachment
+        assert patch.exists(), f"shipped attachment missing: {attachment}"
+        journal.append((Path(attachment).name, apply_patch(dest, patch, (relative,))))
+    return journal
 
 
 def materialize_patch25(repo_root: Path, dest: Path) -> Path:
     """The WP-H.3 artefacts, materialised in the shipped apply order.
 
-    The tests run the shipped artefact, never a drifting copy (the WP-H.2 rule).
-    Patch 25 is generated against the chain base ``main + 17 + 20 + 21 + 24``;
-    patches 17 and 21 move no file this package touches (their ``+++`` lists are
-    agent configs, guard files, the sandbox and the case script), so applying
-    ``20 → 24 → 25`` reproduces the same bytes — pinned by
-    ``test_gate_inputs.py::test_patch25_applies_on_the_reduced_chain_too``.
+    The tests run the shipped artefact, never a drifting copy (the WP-H.2 rule). The
+    order is the one ``docs/provenance/proposed-patches/README.md`` states:
+    ``17 → 20 → 21 → 24 → 25``. Patch 17 and patch 21 carry no hunk for any file this
+    helper builds (17 is agent configs and the guard; 21 is the guard, the case script
+    and the two Seatbelt files), so ``20 → 24 → 25`` reproduces the same bytes — and
+    :func:`test_patch25_applies_on_the_reduced_chain_too` fails the day that stops
+    being true.
+
+    The owner applies the delivered chain to the repository as well as shipping it, so
+    a base that already holds an attachment's output is used as it stands
+    (:func:`apply_patch`, WP-H.0's rule in ``tests/meta/test_guard_budget.py``); a base
+    that matches neither side is refused.
 
     Returns the scratch ``scripts/r3`` directory; the gate toolchain the tests
     plant into a synthetic repository lands in ``dest/scripts/provenance``.
     """
     scripts = materialize_patch20(repo_root, dest)
-    _git_apply(dest, repo_root / ATTACHMENT_24, ("scripts/r3/dispatch.sh",))
-    _git_apply(dest, repo_root / ATTACHMENT_H3, ("scripts/r3/gate.sh", "scripts/r3/dispatch.sh"))
+    apply_patch(dest, repo_root / ATTACHMENT_24, ("scripts/r3/dispatch.sh",))
+    apply_patch(dest, repo_root / ATTACHMENT_H3, ("scripts/r3/gate.sh", "scripts/r3/dispatch.sh"))
     prov = dest / "scripts/provenance"
     shutil.copyfile(repo_root / "scripts/provenance/run_gate.sh", prov / "run_gate.sh")
-    _git_apply(dest, repo_root / ATTACHMENT_H3, ("scripts/provenance/run_gate.sh",))
+    apply_patch(dest, repo_root / ATTACHMENT_H3, ("scripts/provenance/run_gate.sh",))
     for tool in GATE_TOOLS:
         if not (prov / tool).exists():
             shutil.copyfile(repo_root / "scripts/provenance" / tool, prov / tool)

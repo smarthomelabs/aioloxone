@@ -14,6 +14,25 @@ rebuilt module against it, and `similarity.py --mask-interface` uses it
 to hide these same signatures from the pre-rewrite scan so keeping the
 interface is not mistaken for copying the body (finding L-1).
 
+## The CG-G10-12 ruling shapes (WP-H.1, owner ruling 2026-11-04)
+
+Since owner patch `23` (moved by the owner into `docs/provenance/owner-patches/`
+when applied, from `docs/provenance/proposed-patches/`),
+this snapshot carries the **CG-G10-12 ruling column**, not the shapes of the
+pre-rewrite code: `analog_value -> float | None`, the mood ids as `str`
+(`lcv2_mood_id`, `Mood.id`, `OFF_MOOD_IDS`, `ALL_ON_MOOD_ID`, and the widened
+`command_change_mood` / `command_learn`), `is_writable` with its keyword-only
+`external` override, `user_rights: int | tuple[str, ...]`, and the additions
+the accepted items define (`StructureStore`, `TokenData.token_rights` and
+`.client_uuid`, `MiniserverSession.start_updates` / `.token_rights` /
+`.https_status` / `.target`, `Target`, `LoxoneArgumentError`, the
+`LoxoneUnsupportedError` `reason` keyword). Kept-and-deprecated names
+(`LOXONE_ERROR_VALUE`, `refreshtoken_legacy`, `Category.default_rating`,
+`MiniserverType.UNKNOWN`, `CLIENT_UUID`, `JSON_WEB_MIN_FIRMWARE`) are still
+here. **R.3 lanes build to these shapes**; the pre-rewrite modules that still
+carry the old ones are the drift `interface_check.py` reports until the lanes
+rebuild them. Do not "fix" a row by regenerating from today's code.
+
 ## How it was generated
 
 Commit `cdcfdce` (the pre-R.3 tree), from the repository root:

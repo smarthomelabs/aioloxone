@@ -35,12 +35,36 @@ command -v sandbox-exec >/dev/null 2>&1 || { echo "sandbox-run: sandbox-exec is 
 SHARED="${R3_SHARED:-$HOME/github/aioloxone}"
 [ -d "$SHARED" ] || { echo "sandbox-run: no shared checkout at ${SHARED} (set R3_SHARED)" >&2; exit 2; }
 SHARED="$(cd "$SHARED" && pwd -P)"
-LANE_DIR="${R3_LANE_DIR:-$SHARED/.wt/R.3-$LANE}"
-[ -d "$LANE_DIR" ] || { echo "sandbox-run: no lane worktree at $LANE_DIR" >&2; exit 2; }
+# WP-H.2: the lane is a separate repository under the lanes root, not a
+# worktree of $SHARED. Its parent directory is no longer $SHARED/.wt, so the
+# A-14 false positive (the .wt deny covering the lane's own parent metadata)
+# goes away with the layout.
+LANES_ROOT="${R3_LANES:-$HOME/r3-lanes}"
+LANE_DIR="${R3_LANE_DIR:-$LANES_ROOT/$LANE}"
+[ -d "$LANE_DIR" ] || { echo "sandbox-run: no lane repository at $LANE_DIR" >&2; exit 2; }
 LANE_DIR="$(cd "$LANE_DIR" && pwd -P)"
 REF="${AILOXONE_REFERENCE_REPOSITORY:-$HOME/github/PyLoxone}"
 WT="${R3_SCRATCH_WORKTREES:-$HOME/github/wt}"
 CLAUDE_JSON="${R3_CLAUDE_JSON:-$HOME/.claude.json}"
+# owner patch 20 (WP-H.2): the rendered profile denies this whole root to the
+# lane — the shared checkout, the reference, the integration and every other
+# tree under it. The lane needs none of it; its own repository is allowed.
+DENY_ROOT="${R3_DENY_ROOT:-$HOME/github}"
+# the lanes root: the profile may deny sibling lanes while allowing @R3_LANE@
+LANES_RENDER="${R3_LANES_RENDER:-$LANES_ROOT}"
+# WP-H.4 (finding A-14): Seatbelt matches LITERAL path prefixes, and @R3_LANE@ is
+# rendered from a `pwd -P` resolution above. Render the deny roots through the same
+# resolution: a /var vs /private/var (or symlinked) spelling of the lanes root or
+# the deny root would silently un-deny exactly the trees those rules exist to
+# close — measured: with the raw spelling, cat of a sibling lane passed the profile.
+# An unknown path stays as spelled (there is nothing to resolve yet).
+for _r3_root_name in DENY_ROOT LANES_RENDER; do
+    _r3_root="${!_r3_root_name}"
+    if [ -d "$_r3_root" ]; then
+        printf -v "$_r3_root_name" '%s' "$(cd "$_r3_root" && pwd -P)"
+    fi
+done
+unset _r3_root_name _r3_root
 
 TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/sandbox.sb"
 [ -r "$TEMPLATE" ] || { echo "sandbox-run: missing template $TEMPLATE" >&2; exit 2; }
@@ -52,6 +76,8 @@ sed -e "s|@R3_SHARED@|$SHARED|g" \
     -e "s|@R3_REF@|$REF|g" \
     -e "s|@R3_WT@|$WT|g" \
     -e "s|@R3_CLAUDE_JSON@|$CLAUDE_JSON|g" \
+    -e "s|@R3_DENY_ROOT@|$DENY_ROOT|g" \
+    -e "s|@R3_LANES@|$LANES_RENDER|g" \
     "$TEMPLATE" >"$PROFILE" || { echo "sandbox-run: render failed" >&2; exit 2; }
 chmod 600 "$PROFILE"
 

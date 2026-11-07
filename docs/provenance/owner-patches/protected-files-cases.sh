@@ -308,6 +308,47 @@ bash_case allow 'git stash list'
 bash_case allow 'dd if=/dev/null of=/tmp/scratch.bin'
 bash_case allow 'sed -n 1,4p scripts/provenance/run_gate.sh' # a read of an owner-only file
 
+# --- A3: the WP-H.5 write model (red-team A-5, A-16) ---------------------------------
+#
+# Every deny row below answered `exit 0` against the guards with patches 05-08 +
+# 15-17 + 20-21 (REVIEW-2026-11-04-lib-redteam.md, A-5): a `mv`/rsync *source* was
+# never a write, the parent of a listed path was not covered, and the extractors
+# and output flags were not modelled. Each deny carries its allow neighbour.
+bash_case deny 'mv scripts/guard /tmp/g'                       # the switch-off the red team measured first
+bash_case deny 'mv .claude/settings.json /tmp/x'
+bash_case deny 'mv .claude /tmp/x'                             # the parent, not the listed file
+bash_case deny 'mv opencode.json /tmp/x'
+bash_case deny 'mv AGENTS.md AGENTS.bak'
+bash_case deny 'mv .pre-commit-config.yaml /tmp/x'
+bash_case deny 'rm -rf scripts'
+bash_case deny 'rm -rf .claude'
+bash_case deny 'rm -rf .opencode'
+bash_case deny 'rm -rf .github'
+bash_case deny 'rm -rf docs/provenance'
+bash_case deny 'git rm -r scripts'
+bash_case deny 'git mv scripts scripts2'
+bash_case deny 'git rm -r --cached scripts'
+bash_case deny 'rsync -a --remove-source-files scripts/guard/ /tmp/g/'
+bash_case deny 'tar xf evil.tar'                               # the archive names its own destinations
+bash_case deny 'unzip -o evil.zip'
+bash_case deny 'cpio -idmv < archive.cpio'
+bash_case deny 'ditto /tmp/src .claude'
+bash_case deny 'sort -o scripts/guard/protected-paths.txt /dev/null'
+bash_case deny 'uniq /dev/null scripts/guard/protected-paths.txt'
+bash_case deny 'curl -so scripts/guard/protected-paths.txt file:///dev/null'
+bash_case deny 'wget -O uv.lock https://example.com/x'
+bash_case deny 'mv .r3-forbidden /tmp/f'                       # A-16: the marker moves are writes
+bash_case deny 'mv LANE.json /tmp/l'
+bash_case allow 'mv draft.md docs/spec/final.md'               # ordinary files inside the tree
+bash_case allow 'tar cf /tmp/out.tar docs/spec'                # creating, not extracting
+bash_case allow 'unzip -l /tmp/x.zip'                          # listing, not unpacking
+bash_case allow 'tar xf /tmp/a.tar -C /tmp/extract'            # extracting outside the tree
+bash_case allow 'curl -sSf https://example.com -o /tmp/page.html'
+bash_case allow 'wget -q -O - https://example.com | cat'       # stdout is not a path
+bash_case allow 'sort -k2 -o /tmp/sorted /tmp/in'
+bash_case allow 'ditto /tmp/src /tmp/dst'
+bash_case allow 'echo not-a-write'
+
 # --- B and D: the staged tree, in a throw-away clone ---------------------------
 # check_protected.sh is the binding gate: it judges `git diff --cached`, so it is
 # proved against a real index. The clone starts from the current branch and the

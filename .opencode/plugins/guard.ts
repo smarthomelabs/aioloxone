@@ -37,21 +37,40 @@ const PATCH_TOOLS = new Set(["patch", "apply_patch"])
 // `+++ b/…` are git's. A patch the guard cannot read is a write whose destination the
 // guard cannot name, so the body is read here and every name in it is asked of the
 // path rules before the tool runs (findings G-5 and G-12).
-function patchPaths(tool: string, args: Record<string, unknown>): string[] {
+// Exported for tests/meta/test_opencode_patch_parser.py, which round-trips real
+// `git diff` output and generated apply_patch bodies through this parser.
+export function patchPaths(tool: string, args: Record<string, unknown>): string[] {
   if (!PATCH_TOOLS.has(tool)) return []
   const names: string[] = []
   for (const key of ["patchText", "input", "patch", "diff"]) {
     const text = args[key]
     if (typeof text !== "string") continue
-    for (const line of text.split("\n")) {
-      const marked = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line)
+    // `\r?` first: a CRLF patch left the `\r` on every name (red-team A-11) — the
+    // destination was then a file that does not exist, so the path rules allowed it.
+    for (const line of text.split(/\r?\n/)) {
+      // apply_patch names destinations in `*** Update|Add|Delete File:` markers and,
+      // for a rename, an additional `*** Move to:` line — none of which the old
+      // pattern matched: `*** Move to: scripts/guard/_policy.py` parsed as nothing,
+      // and leading whitespace or lower-case markers did too (finding A-11).
+      const marked = /^\s*\*\*\*\s+(?:(update|add|delete) file|move to):\s*(.+?)\s*$/i.exec(line)
       if (marked) {
-        names.push(marked[1].trim())
+        names.push(marked[2].trim())
         continue
       }
-      const header = /^(?:---|\+\+\+) (\S+)$/.exec(line)
+      // git headers carry a tab and a timestamp after the name
+      // (`--- scripts/guard/_policy.py\t2026-11-04 …`); the old anchored `\S+$`
+      // refused to match those lines at all (finding A-11).
+      const header = /^\s*(?:---|\+\+\+)\s+(\S+?)(?:[\t ].*)?$/.exec(line)
       if (header && header[1] !== "/dev/null") {
         names.push(header[1].replace(/^[ab]\//, ""))
+        continue
+      }
+      // a pure git rename (similarity 100 %) carries no --- / +++ headers at
+      // all, only `rename from` / `rename to` lines (same class as the
+      // `*** Move to:` bypass, finding A-11)
+      const renamed = /^rename (?:from|to) (\S+)$/.exec(line)
+      if (renamed) {
+        names.push(renamed[1])
       }
     }
   }

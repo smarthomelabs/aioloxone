@@ -10,7 +10,7 @@
       "~/github/wt/**PyLoxone*": "deny",
       "~/github/wt/aioloxone/**": "deny"
     },
-    "webfetch": "ask",
+    "webfetch": "deny",
     "external_directory": {
       "*": "deny",
       "~/Library/Caches/pyloxone/**": "allow",
@@ -19,7 +19,8 @@
       "~/github/loxone-mac/docs/pyloxone/upstream-proposal.md": "deny",
       "~/github/loxone-mac/docs/pyloxone/HANDOFF.md": "deny",
       "~/github/PyLoxone/**": "deny",
-      "~/github/wt/**PyLoxone*": "deny"
+      "~/github/wt/**PyLoxone*": "deny",
+      "~/github/wt/**": "deny"
     },
     "read": {
       "*": "allow",
@@ -29,6 +30,7 @@
       "~/github/PyLoxone/**": "deny",
       "~/github/wt/*PyLoxone*": "deny",
       "~/github/wt/aioloxone/**": "deny",
+      "~/github/wt/**": "deny",
       "~/github/aioloxone/.wt/main/**": "deny",
       "~/github/aioloxone/src/**": "deny",
       "~/github/aioloxone/dist/**": "deny"
@@ -67,7 +69,11 @@
   },
   "tools": {
     "loxone_*": false,
-    "homeassistant_*": false
+    "homeassistant_*": false,
+    "rea_*": false,
+    "chrome-devtools_*": false,
+    "claude-in-chrome_*": false,
+    "kubernetes-mcp-server_*": false
   },
   "agent": {
     "reviewer": {

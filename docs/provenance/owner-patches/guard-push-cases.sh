@@ -64,6 +64,38 @@ CASES=(
     "allow|git pull --ff-only"
     "allow|git log --oneline -3"
     "allow|echo not-a-push"
+    # --- WP-H.5 (finding A-12): one publish rule over argv. Every `deny` row below
+    # answered allow against the guards with patches 05-08 + 15-17 + 20-21
+    # (REVIEW-2026-11-04-lib-redteam.md, A-12 and the patch-19 section); each has
+    # its neighbour-shaped allow: same tool, no publish.
+    "deny|git send-pack origin HEAD:main"
+    "deny|git push-to-checkout /srv/repo"
+    "deny|git subtree push --prefix x origin main"
+    "deny|git update-ref refs/tags/v1 HEAD"
+    "deny|git update-ref refs/heads/main HEAD~1"
+    "deny|git update-ref refs/remotes/origin/main HEAD"
+    "allow|git update-ref refs/backup/pre-rebuild HEAD"
+    "deny|gh api --method=POST repos/o/r/git/refs"
+    "deny|gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=deadbeef"
+    "deny|gh api -X POST repos/o/r/issues"
+    "deny|gh api --input body.json repos/o/r"
+    "deny|gh release create v1"
+    "allow|gh pr view 12"
+    "allow|gh api repos/o/r"
+    "deny|twine upload dist/*"
+    "allow|twine check dist/*"
+    "deny|uv publish"
+    "allow|uv run --no-sync pytest tests/meta -q"
+    # the subcommand arrives from stdin, so no argv rule can see it: git/gh must
+    # not be fed through xargs at all. Its allow pair is xargs without them.
+    "deny|xargs git <<< push"
+    "deny|echo push | xargs git"
+    "allow|xargs -n1 basename"
+    # an environment variable whose *name* is built by expansion hides prek's skip
+    # (`X=SK; export ${X}IP=…`); spelled in parts here, like the escape in
+    # protected-files-cases.sh, so running this script is not itself a bypass.
+    'deny|X=SK; export ${X}IP=protected-files'
+    'allow|X=SK; export X_NOTE=notes'
 )
 
 fails=0

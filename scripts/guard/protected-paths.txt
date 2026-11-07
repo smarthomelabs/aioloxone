@@ -69,3 +69,11 @@ docs/provenance/prerewrite-rev
 # is editing the orchestrator, and `_policy.py` also refuses to *run* them while the
 # clean-room rules are armed. Permanent, not an R.3 window.
 scripts/r3/
+
+# WP-H.2 (lane repositories): the lane manifest and the dispatcher's lane-state
+# records are orchestrator-authored inside the shared repository. An agent that
+# could commit a LANE.json or a .r3-lane-state/ row could fake a lane's
+# provenance or forge its removal state. Both live in the lane or in $SHARED,
+# never in a work tree an agent edits, so protecting them here costs nothing.
+LANE.json
+.r3-lane-state/

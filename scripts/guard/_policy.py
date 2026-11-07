@@ -43,7 +43,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NoReturn
 
@@ -164,6 +164,11 @@ def _strings(args: dict[str, object], *keys: str) -> list[str]:
 READ_TOOLS = ("read", "grep", "glob", "list", "ls", "view", "cat")
 
 
+def tool_name() -> str:
+    """The tool the payload names, lower-cased: what shape its arguments have (A-15)."""
+    return (os.environ.get("GUARD_TOOL") or str(_payload().get("tool_name") or _payload().get("tool") or "")).lower()
+
+
 def reading(args: dict[str, object]) -> bool:
     """Return True when the tool only looks at files, and so may read but never rewrite one.
 
@@ -175,7 +180,7 @@ def reading(args: dict[str, object]) -> bool:
     all, so every path rule below was edit-only in practice).
     """
     del args  # the tool name is what decides, not its arguments
-    tool = (os.environ.get("GUARD_TOOL") or str(_payload().get("tool_name") or _payload().get("tool") or "")).lower()
+    tool = tool_name()
     return any(tool.startswith(name) for name in READ_TOOLS)
 
 
@@ -363,10 +368,26 @@ def expand(raw: str, cwd: Path) -> Path:
         value = os.environ.get(scratch, "")
         if value:
             text = re.sub(rf"\$\{{{scratch}\}}", value, text).replace(f"${scratch}", value)
-    path = Path(text).expanduser()
+    path = Path(_unfirmlink(text)).expanduser()
     if not path.is_absolute():
         path = cwd / path
     return path.resolve()
+
+
+FIRMLINK = "/System/Volumes/Data"
+
+
+def _unfirmlink(text: str) -> str:
+    """Rewrite macOS's firmlink spelling to the location it names (red-team A-9).
+
+    `/System/Volumes/Data/Users/…` opens the same bytes as `/Users/…`, and a rule that
+    compared the literal string saw a path that exists nowhere it knew. This is a text
+    rewrite, not an `os.path.realpath`: the guard judges the location, not the volume
+    layout of whichever machine it happens to run on.
+    """
+    if text == FIRMLINK or text.startswith(f"{FIRMLINK}/"):
+        return text[len(FIRMLINK) :] or "/"
+    return text
 
 
 GLOB_METACHARACTERS = re.compile(r"[*?]")
@@ -376,6 +397,29 @@ BRACKET_GLOB = re.compile(r"\[[^\]]*\]")
 def is_glob(text: str) -> bool:
     """Return True when a path token is a pattern the shell would expand."""
     return bool(GLOB_METACHARACTERS.search(text) or BRACKET_GLOB.search(text))
+
+
+def brace_variants(text: str, limit: int = 8) -> list[str]:
+    """Every spelling a `{a,b}` token stands for, capped so a monster pattern cannot run away.
+
+    Brace expansion is not a glob: the shell expands `{y,}` *before* anything touches
+    the filesystem, so `cat ~/github/P{y,}Loxone/README.md` opens the reference while
+    every literal-prefix rule reads a directory that does not exist (red-team A-9).
+    A token without a brace group stands for itself.
+    """
+    match = re.search(r"\{[^{}]*\}", text)
+    if match is None:
+        return [text]
+    options = text[match.start() + 1 : match.end() - 1].split(",")
+    if len(options) < 2:
+        return [text]
+    out: list[str] = []
+    for option in options:
+        for variant in brace_variants(text[: match.start()] + option + text[match.end() :]):
+            out.append(variant)
+            if len(out) >= limit:
+                return out
+    return out or [text]
 
 
 def case_blind(pattern: str) -> str:
@@ -399,7 +443,7 @@ def case_blind(pattern: str) -> str:
 
 def pattern_root(raw: str, cwd: Path) -> str:
     """The pattern as an absolute path: ``~``, ``$HOME``, percent-escapes and the directory it runs in."""
-    text = urllib.parse.unquote(raw.strip())
+    text = _unfirmlink(urllib.parse.unquote(raw.strip()))
     home = os.environ.get("HOME", "")
     if home:
         text = re.sub(r"\$\{HOME\}", home, text).replace("$HOME", home)
@@ -715,7 +759,7 @@ TAINTED_TEXT = (
 
 # The allow-list spelled out in a command, blanked out before TAINTED_TEXT runs.
 ALLOWED_TEXT = re.compile(
-    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone/[^\s&;|'\"]*",
+    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
     re.IGNORECASE,
 )
 
@@ -1049,23 +1093,30 @@ def paths_denied_in(
     everything it expands to here.
     """
     base = segment_cwd(segment, cwd)
-    for word in tokens(segment)[1:]:
-        if word.startswith("-") or word in {">", ">>", "<", "&>", "2>"}:
+    words = tokens(segment)
+    # A leading VAR=value assignment is a token the shell opens with: `GIT_DIR=…/PyLoxone/.git
+    # git log` points every later git read at the reference, and the old loop started at
+    # index 1 so the value was never judged (red-team A-9).
+    judged = words if words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]) else words[1:]
+    for word in judged:
+        valued = word.startswith("-") and any(word.startswith(f"{flag}=") for flag in GIT_GLOBAL_VALUE)
+        if (word.startswith("-") and not valued) or word in {">", ">>", "<", "&>", "2>"}:
             continue
         spelling = word.rpartition("=")[2] or word
         # A pattern is never a bare word: `cp -r l?gacy /tmp/x` names a directory that is
         # there even though no token spells it out (finding G-1).
         if "=" not in word and not is_glob(spelling) and bare_word(spelling, base):
             continue
-        judge_token(spelling, base)
-        for path in expand_all(spelling, base):
-            why = file_rule(path)
-            if why:
-                return why
-            if directory_rule is not None and path.is_dir():
-                why = directory_rule(path)
+        for variant in brace_variants(spelling):  # `P{y,}Loxone` is two spellings (A-9)
+            judge_token(variant, base)
+            for path in expand_all(variant, base):
+                why = file_rule(path)
                 if why:
                     return why
+                if directory_rule is not None and path.is_dir():
+                    why = directory_rule(path)
+                    if why:
+                        return why
     return None
 
 
@@ -1148,6 +1199,7 @@ GIT_ALLOWED = (
     "rev-parse",
     "rm",
     "status",
+    "tag",
 )
 GIT_SHAPED = ("diff", "grep", "log", "show", "worktree")
 GIT_PATCH_FLAGS = re.compile(r"^-(p|u|U\d*|c|m|l)$|^--(patch|unified|word-diff|cc|combined|first-parent)")
@@ -1163,6 +1215,23 @@ GIT_FORBIDDEN_REVISION = (
     "restore",
     "switch",
 )
+
+
+def tag_is_listing(args: list[str]) -> bool:
+    """True for `git tag -l [pattern…]` and nothing else: -l alone lists, everything else writes.
+
+    A bare `git tag` lists too, but it is indistinguishable from the typo that creates a
+    tag, and no runbook line asks for it; the listing must be spelled (finding A-15).
+    """
+    listed = False
+    for word in args:
+        if word in {"-l", "--list"}:
+            listed = True
+        elif word.startswith("-"):
+            return False
+    return listed
+
+
 REVISH = re.compile(r"^[0-9a-f]{7,40}$|[~^]|@\{", re.IGNORECASE)
 UNEXPANDED = re.compile(r"\$\(|\$\{|\$[A-Za-z_]|\$\d|`|\$0")
 PACKAGE_FETCH = {
@@ -1360,6 +1429,60 @@ def forbidden_path(path: Path, root: Path) -> bool:
     return any(target == fold(entry) or target.startswith(fold(entry) + "/") for entry in forbidden_entries(root))
 
 
+_LANE_MANIFEST: dict[str, dict[str, str] | None] = {}
+
+
+def _sha_file(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def lane_manifest(root: Path) -> dict[str, str] | None:
+    """The lane's ``LANE.json`` files map, when it is the build record it claims to be.
+
+    A WP-H.2 lane repository is STUBBED, not removed: every Ported/Exposed module is
+    present as the generated interface stub and ``LANE.json`` carries the sha256 of
+    every file as built. The manifest is trusted only while it names the very
+    ``.r3-forbidden`` the guard is honouring (``forbidden_sha256``); replacing one
+    without the other gains nothing. ``LANE.json`` is mode 444, tracked (an edit shows
+    in ``git diff``) and owner-only to write (patch 20's protected-paths entry), and
+    the blocking gate re-verifies the manifest against the tree outside the lane
+    (WP-H.3) — inside the lane it is the orchestrator's word on what the build shipped.
+    """
+    key = str(root)
+    if key in _LANE_MANIFEST:
+        return _LANE_MANIFEST[key]
+    out: dict[str, str] | None = None
+    manifest = root / "LANE.json"
+    listing = root / FORBIDDEN_FILE
+    if manifest.is_file() and listing.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            want = str(data.get("forbidden_sha256") or "")
+            digest = _sha_file(listing)
+            files = data.get("files")
+            if want and digest is not None and want == digest and isinstance(files, dict):
+                out = {str(name): str(digest) for name, digest in files.items()}
+    _LANE_MANIFEST[key] = out
+    return out
+
+
+def is_build_stub(root: Path, rel: str, path: Path) -> bool:
+    """True when ``path`` holds the interface stub exactly as the build shipped it."""
+    files = lane_manifest(root)
+    if files is None:
+        return False
+    want = files.get(rel)
+    if want is None:
+        return False
+    return _sha_file(path) == want
+
+
 def still_derived_body(directory: Path, path: Path) -> bool:
     """Return True when a listed path still holds the body the removal commit deleted.
 
@@ -1384,12 +1507,24 @@ def still_derived_body(directory: Path, path: Path) -> bool:
     rel = relative_under(path, root)
     if rel is None:
         return True
+    if path.is_file() and is_build_stub(root, rel, path):
+        return False  # the interface stub exactly as the orchestrator built it (WP-H.2): no body behind it
     if path.is_dir():
         listed = _git_cached(root, "ls-tree", "-r", "--name-only", anchor, "--", rel)
         if listed is None:
             return True  # the anchor cannot be read: assume the body is still in there
         changed = _git(root, "diff", "--name-only", anchor, "--", rel)  # content-dependent: never cached
-        return bool(set(listed.split()) - set((changed or "").split()))
+        unchanged = set(listed.split()) - set((changed or "").split())
+        files = lane_manifest(root)
+        if files is not None:
+            # In a built lane (WP-H.2) the ONE commit already carries every stub, so
+            # "unchanged against the anchor" no longer separates stub from body. Only a
+            # path whose bytes differ from the build manifest still counts as a body
+            # sitting behind the directory (finding A-15: `ls`/`rg` of a package the
+            # lane shares with stubbed siblings was denied although nothing in it is a
+            # body any more).
+            unchanged = {p for p in unchanged if files.get(p) != _sha_file(root / p)}
+        return bool(unchanged)
     blob = _git_cached(root, "rev-parse", "--verify", "--quiet", f"{anchor}:{rel}")
     if blob is None or not path.is_file():
         return False  # the removal commit deleted that body and nothing has taken its place
@@ -1584,6 +1719,12 @@ def git_shape_denied(subcommand: str, args: list[str]) -> str | None:
     if subcommand in GIT_ALLOWED:
         if subcommand == "status" and any(word in {"-v", "-vv", "--verbose"} for word in args):
             return "git status -v prints the staged content of every changed file, not just its name"
+        if subcommand == "tag" and not tag_is_listing(args):
+            return (
+                "git tag … is allowed as a listing only (`git tag -l [pattern]`): creating, signing "
+                "or deleting a tag is the owner's release act, and a bare `git tag` is not the shape "
+                "the preflight asks for (WP-H.4, finding A-15)"
+            )
         return None
     if subcommand not in GIT_SHAPED:
         return (
@@ -1862,7 +2003,14 @@ PROTECTED_LIST = "protected-paths.txt"
 # `of=` says, `ln` replaces its last argument, and an interpreter given a program on the
 # command line (`python -c 'open("…","w")'`) writes whatever that text names.
 SHELL_WRITERS = ("rm", "unlink", "truncate", "touch", "chmod", "chown", "tee", "install", "sed", "perl", "awk")
-SHELL_MOVERS = ("cp", "mv", "rsync", "ln")
+SHELL_MOVERS = ("cp", "mv", "rsync", "ln", "ditto")
+#: `mv` removes its source and `rsync --remove-source-files` deletes the sent files
+#: (red-team A-5): the operands of those calls are writes, not just the last one.
+MOVE_REMOVING = ("mv",)
+RSYNC_SOURCE_FLAG = "--remove-source-files"
+#: Tools that unpack files *into* a directory the argv never names (red-team A-5):
+#: every member of the archive is a destination the writer model has to assume.
+EXTRACTORS = ("tar", "bsdtar", "unzip", "cpio")
 CODE_WRITERS = ("python", "python3", "python2", "pypy3", "node", "nodejs", "ruby", "perl")
 INLINE_CODE_FLAGS = ("-c", "-e", "-p", "--command", "--eval", "--exec", "--print")
 IN_PLACE_FLAGS = ("-i", "--in-place")
@@ -1966,6 +2114,26 @@ def never_writable(path: Path) -> str | None:
     return None
 
 
+def owner_only_parent(rel: str) -> str | None:
+    """Return the owner-only entry that *lives inside* ``rel``, or None.
+
+    Red-team A-5: `mv .claude /tmp/x` and `rm -rf scripts` name no listed path at all —
+    every listed path they destroy sits under the one named. The owner-only list is
+    therefore matched in both directions: inside the named path, and containing it.
+    A directory that holds an owner-only path is a write to it: moving the parent moves
+    the child out of reach of every later check, of `check_protected.sh` included.
+    """
+    probe = rel.rstrip("/")
+    probe = probe.casefold() if casefold_paths() else probe
+    if not probe:
+        return None  # the repository root itself: the whole-tree rules name it via `.`
+    for entry, _ in protected_entries():
+        needle = entry.casefold() if casefold_paths() else entry
+        if needle.startswith(f"{probe}/"):
+            return entry
+    return None
+
+
 def protected_write(path: Path) -> str | None:
     """Return why ``path`` may not be rewritten by a shell command, or None when it may."""
     always = never_writable(path)
@@ -1979,6 +2147,9 @@ def protected_write(path: Path) -> str | None:
     entry = protected_entry(rel, exists=path.exists())
     if entry:
         return f"{rel} (owner-only: {entry})"
+    entry = owner_only_parent(rel)
+    if entry:
+        return f"{rel} (owner-only: {entry} lives inside it — rewriting {rel} takes it away)"
     # A file git never sees cannot be caught by the staged-tree hook either, so the
     # agent-configuration paths are refused here too (review finding 3): an ignored
     # `.claude/settings.local.json` written by `echo >` reaches Claude's hooks.
@@ -2260,10 +2431,84 @@ def written_words(segment: str) -> list[str]:
         if target:  # `cp -t <dir> file…`: every argument lands *inside* <dir>
             directory = target.rstrip("/")
             return [target, *(f"{directory}/{Path(word).name}" for word in arguments)]
+        if verb in MOVE_REMOVING:
+            # `mv scripts/guard /tmp/g` deletes the source where it is: every operand
+            # of a removing mover is a write, not just the destination (finding A-5).
+            return arguments
+        if verb == "rsync" and RSYNC_SOURCE_FLAG in rest:
+            return arguments
         return arguments[-1:]  # for cp, mv, rsync and ln the last argument is the destination
     if verb in SHELL_WRITERS:
         return arguments
+    if verb == "sort":
+        return [
+            *(rest[index + 1] for index, word in enumerate(rest) if word in ("-o", "--output")),
+            *(word.partition("=")[2] for word in rest if word.startswith("--output=")),
+            *(word[2:] for word in rest if re.fullmatch(r"-o[^-].*", word)),
+        ]
+    if verb == "uniq":  # `uniq IN OUT`: the second operand is written (finding A-5)
+        return arguments[1:2]
+    if verb == "curl":
+        return curl_output_targets(rest)
+    if verb == "wget":
+        return [
+            *(rest[index + 1] for index, word in enumerate(rest) if word in ("-O", "--output-document")),
+            *(word.partition("=")[2] for word in rest if word.startswith("--output-document=")),
+        ]
     return []
+
+
+def curl_output_targets(rest: list[str]) -> list[str]:
+    """The files a `curl` call writes through an output flag (red-team A-5).
+
+    `-o FILE`, `--output FILE`, a short cluster ending in `o` (`-so FILE`) and
+    `--output=FILE` name the file; `-O`/`--remote-name` write the URL's name into the
+    current directory, which is a whole-tree assumption, so `.` stands for it.
+    """
+    targets: list[str] = []
+    for index, word in enumerate(rest):
+        if word in ("-o", "--output") and index + 1 < len(rest):
+            targets.append(rest[index + 1])
+        elif word.startswith("--output="):
+            targets.append(word.partition("=")[2])
+        elif re.fullmatch(r"-[A-Za-z]*o", word) and index + 1 < len(rest):
+            targets.append(rest[index + 1])  # `curl -so FILE URL`
+        elif word in ("-O", "--remote-name"):
+            targets.append(".")
+    return targets
+
+
+def extraction_destinations(verb: str, rest: list[str]) -> list[str] | None:
+    """Where this `tar`/`unzip`/`cpio` unpacks its members, or None when it unpacks nothing.
+
+    The archive names its own destinations, relative to the directory the command runs
+    in (or the `-C`/`-d` one), so an unpack into the repository's tree is a write to
+    every owner-only path the archive chooses to name (red-team A-5: `tar xf evil.tar`,
+    `unzip -o evil.zip`). `.` means the segment's directory.
+    """
+    if verb not in EXTRACTORS:
+        return None
+    dests = [
+        rest[index + 1]
+        for index, word in enumerate(rest)
+        if word in ("-C", "--directory", "-d", "--target-directory") and index + 1 < len(rest)
+    ]
+    if verb in ("tar", "bsdtar"):
+        mode = next((word for word in rest if not word.startswith("-")), "")
+        extracting = (
+            "--extract" in rest
+            or "--get" in rest
+            or any(word.startswith("-") and "x" in word.lstrip("-") for word in rest)
+            or bool(re.fullmatch(r"[A-Za-z]*x[A-Za-z]*", mode))
+        )
+        return dests or ["."] if extracting else None
+    if verb == "unzip":  # `unzip -l/-v/-z` list and print; anything else unpacks
+        if any(word.startswith("-") and any(c in "lvz" for c in word.lstrip("-")) for word in rest):
+            return None
+        return dests or ["."]
+    if any(word == "--extract" or (word.startswith("-") and "--" not in word and "i" in word[1:4]) for word in rest):
+        return dests or ["."]  # cpio reads an archive with -i, however the mode cluster spells it
+    return None
 
 
 def segment_writes(segment: str, cwd: Path) -> str | None:
@@ -2284,6 +2529,13 @@ def segment_writes(segment: str, cwd: Path) -> str | None:
         why = write_reachable(base, word, verb)
         if why:
             return why
+    for dest in extraction_destinations(verb, tokens(segment)[1:]) or []:
+        entry = reachable_listed_entry(dest, base)
+        if entry:
+            return (
+                f"{verb} {dest} unpacks an archive whose members name their own destinations — "
+                f"it can rewrite {entry} (owner-only) with no other word of the command naming it"
+            )
     return None
 
 
@@ -2489,9 +2741,87 @@ CREDENTIAL_PATTERN = (
 )
 
 
+def file_url_denied(args: dict[str, object]) -> str | None:
+    """Return the reason when a tool call opens a local file through a URL (finding G-8, patch 17).
+
+    MCP tools carry their target under names the path rules never see: an inspector
+    names it ``path`` (already judged), a browser-style navigator names it ``url``,
+    and a ``file://`` URL is a path in disguise — the same read, spelled for a tool
+    the guard did not know. Under a clean-room run no ``file://`` URL opens at all,
+    under any key: the lane reads its files through the file tools, whose paths are
+    judged, never through a browser or an MCP server’s URL field.
+    """
+    for key in ("url", "href", "uri", "file_path", "filePath", "path", "notebook_path"):
+        value = args.get(key)
+        if isinstance(value, str) and LOCAL_FILE_URL.match(value):
+            return f"a clean-room run opens no local file through a tool URL ({value!r}): every file: URL is denied, in every spelling"
+    return None
+
+
+#: A local file behind a URL: `file:`, `file:/`, `file://`, `FILE://`, and any of them
+#: wrapped in a viewer prefix (`view-source:file://…`) — red-team A-10 measured that
+#: patch 17 read only the exact `file://` prefix under seven known keys.
+LOCAL_FILE_URL = re.compile(r"^\s*(?:view-?source\s*:\s*)*file\s*:", re.IGNORECASE)
+
+
+def mcp_payload_denied(args: dict[str, object]) -> str | None:
+    """Return why this MCP payload reaches something a clean-room run may not touch, or None.
+
+    MCP tools carry their target under names no path rule knows — `target`, `source`,
+    `binary_path`, a nested `options.url`, an `urls[]` array (red-team A-10). So under
+    a clean-room run the payload is walked *recursively* and every string value is
+    asked the same questions the file tools ask: a `file:` URL is a path in disguise
+    and opens nothing; a web URL naming the reference is the reference fetched over
+    the network (`mcp__brightdata__scrape_as_markdown` of its GitHub page is the read
+    the shell rules refuse); a string that spells a path is judged by the clean-room
+    path rules, as a *read* — an MCP inspector is a read tool whatever its name.
+    """
+
+    def walk(node: object) -> Iterator[str]:
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, dict):
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                yield from walk(value)
+
+    for value in walk(args):
+        text = urllib.parse.unquote(value.strip())
+        if not text:
+            continue
+        judge_token(text)
+        if LOCAL_FILE_URL.match(text):
+            return f"a clean-room run opens no local file through a tool URL ({value!r}): every file: URL is denied, in every spelling"
+        scheme = urllib.parse.urlparse(text).scheme.lower()
+        if scheme in {"http", "https"} and (
+            REFERENCE_TEXT.search(squashed(clean_inputs(text)))
+            or any(pattern.search(clean_inputs(text)) for pattern in LAYOUT_TEXT)
+        ):
+            return (
+                f"the tool fetches {value!r}: a web-scrape of the reference's public page is the same "
+                "read the shell rules refuse (WP-R section 3)"
+            )
+        if "/" in text or text.startswith("~"):
+            clean_room_path(expand(text, session_cwd()), reads=True)
+    return None
+
+
 def mode_path() -> None:
     """Judge one file path (or search pattern) from a tool call, in the checkout that owns it."""
     args = _args(_payload())
+    if clean_room_armed():
+        url_deny = file_url_denied(args)
+        if url_deny:
+            deny(url_deny)
+        # Red-team A-10: an MCP payload names its target under keys the path rules
+        # never read, and it can nest. Under a clean-room run the whole payload is
+        # walked — every string that parses as a URL or spells a path is judged.
+        if tool_name().startswith("mcp__"):
+            mcp_deny = mcp_payload_denied(args)
+            if mcp_deny:
+                deny(mcp_deny)
     raw = os.environ.get("GUARD_PATH") or _first(args, "file_path", "filePath", "path", "notebook_path")
     patterns = _strings(args, "pattern", "include", "glob", "query")
     if not raw and not patterns:
@@ -2502,12 +2832,23 @@ def mode_path() -> None:
         if outside:
             deny(f"clean-room run: {outside} (WP-R section 3).")
     if patterns:
-        search_patterns_denied(patterns)
+        search_patterns_denied(args)
     if not raw:
         if clean_room_armed() and patterns:
-            # Grep or Glob with no path walks the directory the tool runs in: the same
-            # ancestor rule the shell gets (finding G-1, `tool Grep {"pattern":"def "}`).
-            deny_or_pass(directory_search_denied(session_cwd()))
+            # Grep with no path walks the directory the tool runs in: the same ancestor
+            # rule the shell gets (finding G-1, `tool Grep {"pattern":"def "}`). A Glob
+            # with no path does not: it walks the literal prefix of its own pattern,
+            # resolved against the session root the way the host resolves it (WP-H.4,
+            # finding A-15: {"pattern":"docs/spec/**/*.md"} was denied from a lane that
+            # holds nothing to leak). A pattern with no literal prefix (`**/x`) does
+            # start at the tool's directory and keeps the walk rule, and every walk
+            # answer comes from the same directory_search_denied the shell gets.
+            if tool_name().startswith("glob"):
+                for pattern in patterns:
+                    for base in glob_pattern_bases(pattern):
+                        deny_or_pass(directory_search_denied(base))
+            else:
+                deny_or_pass(directory_search_denied(session_cwd()))
         budget_exit()  # that walk is what was expensive: do not answer "allow" late (G-10)
 
     target = resolved_target(raw)
@@ -2523,6 +2864,37 @@ def mode_path() -> None:
         budget_exit()  # a read is judged by what it points at, not by who owns the file
     edit_rules(inside_repository(target), target)
     budget_exit()
+
+
+def glob_pattern_bases(raw: str) -> list[Path]:
+    """The directory a pathless Glob starts walking, plus its case-folded spellings.
+
+    ``docs/spec/**/*.md`` starts at ``docs/spec``, not at the tool's whole cwd; a
+    pattern whose first component is already a glob (``**/*.py``) starts at the
+    session root, which is where the walk rule belongs. A case-insensitive volume
+    may open a differently spelled prefix, so existing same-name-different-case
+    siblings of the walked prefix join the set — the question ``case_blind`` asks
+    for shell tokens (finding A-15).
+    """
+    parts = Path(pattern_root(raw, session_root())).parts
+    keep: list[str] = []
+    for part in parts:
+        if is_glob(part):
+            break
+        keep.append(part)
+    base = Path(*keep) if keep else session_root()
+    return [base, *fold_siblings(base)]
+
+
+def fold_siblings(path: Path) -> list[Path]:
+    """Existing directory entries of ``path.parent`` whose name folds to ``path.name``."""
+    parent = path.parent
+    try:
+        names = [entry.name for entry in parent.iterdir()]
+    except OSError:
+        return []
+    folded = fold(path)
+    return [parent / name for name in names if name != path.name and fold(parent / name) == folded]
 
 
 def deny_or_pass(reason: str | None) -> None:
@@ -2601,16 +2973,38 @@ def clean_room_path(target: Path, *, reads: bool) -> None:
         )
 
 
-def search_patterns_denied(patterns: list[str]) -> None:
-    """Refuse a search whose pattern names the reference: `glob **/pyloxone_api/**` is a read."""
+def search_patterns_denied(args: dict[str, object]) -> None:
+    """Refuse a search whose pattern names the reference: `glob **/pyloxone_api/**` is a read.
+
+    A *search word* is not a *path pattern* (WP-H.4, finding A-15, the tool-side half of
+    G-16): ``Grep {"pattern":"PyLoxone","path":"docs/spec"}`` looks the old project's name
+    up in the lane's own readable files — the honest audit WP-R 4 asks for — while
+    ``Glob {"pattern":"**/pyloxone_api/**"}`` walks the reference's package layout. The
+    ``pattern`` of a grep-shaped tool is a word; the ``pattern`` of a glob-shaped tool is
+    a path pattern; ``include``/``glob`` are filename patterns whatever the tool. Words
+    are still judged by the layout names (``legacy``, ``custom_components/loxone``, the
+    three RE notes), which are never search words in this repository; an unknown tool
+    keeps the conservative location rule for its pattern.
+    """
     if not clean_room_armed():
         return
-    for pattern in patterns:
-        if any(rule.search(squashed(clean_inputs(urllib.parse.unquote(pattern)))) for rule in TAINTED_TEXT):
+    tool = tool_name()
+    words = _strings(args, "pattern", "query") if tool.startswith("grep") else []
+    locations = _strings(args, "include", "glob")
+    if not tool.startswith("grep"):
+        locations += _strings(args, "pattern")
+
+    def judged(pattern: str, rules: tuple[re.Pattern[str], ...]) -> None:
+        if any(rule.search(squashed(clean_inputs(urllib.parse.unquote(pattern)))) for rule in rules):
             deny(
                 "clean-room run: the search pattern names the reference implementation or the "
                 "imported history (WP-R section 3)."
             )
+
+    for pattern in words:
+        judged(pattern, LAYOUT_TEXT)
+    for pattern in locations:
+        judged(pattern, TAINTED_TEXT)
 
 
 def agent_config(rel: str) -> None:
@@ -2688,9 +3082,142 @@ def secrets(rel: str, content: str) -> None:
 # --------------------------------------------------------------------------
 
 
+#: Environment names that redirect git itself; under a clean-room run a lane may not
+#: point git at another repository through the environment (red-team A-9: an unjudged
+#: `GIT_DIR=… git …` prefix). GIT_PAGER and friends stay allowed — they change output,
+#: not which repository is read.
+GIT_REDIRECT_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_SPARSE_CHECKOUT",
+)
+#: Programs that, given no script file, read their *program* from stdin — which in a
+#: lane means from a pipe or here-string (red-team A-9: `echo 'cat …' | sh`,
+#: `sh <<< '…'`, `python3 -`, `python3 /dev/stdin`, `env -S "cat …"`).
+STDIN_SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish")
+STDIN_CODE = ("python", "python3", "python2", "pypy3", "node", "nodejs", "ruby", "perl")
+#: Words the shell consumes as redirection to/from a here-document, never as a file name.
+HEREDOC_MARKERS = ("<<", "<<-", "<<<", "<<=", "<")
+#: Flags that make a bare interpreter inert: it answers about itself, it reads no program.
+INTERPRETER_INERT_FLAGS = frozenset(("-m", "--version", "-V", "-h", "--help", "-c", "-e", "--eval", "--print"))
+
+
+def segment_runtime_names(segment: str, cwd: Path) -> str | None:
+    """Return why this segment names something the guard cannot resolve, or None.
+
+    Every clean-room path rule judges a *spelling*. A name built at run time —
+    `cat ${D}Loxone/README.md`, `a=Py; b=Loxone; cat ~/github/$a$b/README.md`,
+    `cat $'\\x50yLoxone'/README.md` — is a path the rules never see (red-team A-9,
+    the G-7 class). The runbook already requires a lane to spell its paths out
+    (RUN-R.3: no `$(…)`, the allow-listed git shapes); under a clean-room run an
+    unresolved expansion in a path or a program position is therefore refused, not
+    guessed at. `$HOME`, `$TMPDIR`, `$TMP` and `$PWD` are resolved first, because
+    those are the spellings the guard can judge exactly (WP-G.3, WP-R 3's scratch).
+    """
+    # ANSI-C quoting assembles a name byte by byte (`$'\x50yLoxone'` is `PyLoxone`
+    # to the shell, `$\x50yLoxone` to every token rule after quote removal), so it
+    # is caught on the raw text before shlex has eaten the quoting (finding A-9).
+    if re.search(r"\$'[^']*'\s*/", segment):
+        return (
+            "`$'…'/…` builds a path byte by byte: the name exists only after the shell has expanded "
+            "it, so no clean-room rule would ever see it (finding A-9)"
+        )
+    words = tokens(segment)
+    index = 0
+    while index < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[index]):
+        index += 1
+    if index < len(words):
+        program = words[index]
+        if UNEXPANDED.search(program) or program.startswith("$'"):
+            return (
+                f"`{program}` runs a program named by an expansion the guard cannot resolve "
+                "(`G=git; $G push` is the simplest shape): under a clean-room run the program "
+                "and its paths must be spelled out"
+            )
+    base = segment_cwd(segment, cwd)
+    arguments = words[index + 1 :] + (words[:index] if index else [])
+    for word in arguments:
+        if word.startswith("-") and not any(word.startswith(f"{flag}=") for flag in GIT_GLOBAL_VALUE):
+            continue
+        spelling = word.rpartition("=")[2] or word
+        if spelling.startswith(("/", "~", "./", "../")) or "/" in spelling:
+            if "$'" in spelling or UNEXPANDED.search(expand(spelling, base).as_posix()):
+                return (
+                    f"`{word}` names a path through an expansion the guard cannot resolve: a run-time "
+                    "name can open any file, so the clean-room rules would never see it (finding A-9)"
+                )
+    return None
+
+
+def segment_git_env(segment: str, _cwd: Path) -> str | None:
+    """Return why this segment redirects git through the environment, or None (red-team A-9)."""
+    for word in tokens(segment):
+        name, sep, value = word.partition("=")
+        if sep and name in GIT_REDIRECT_ENV and not (name.startswith("GIT_CONFIG") and not value):
+            return (
+                f"{name}=… points git at another repository or index by environment: a lane reads its own "
+                "checkout, and `GIT_DIR=…/PyLoxone/.git git log` is the reference, spelled where no path "
+                "rule looks (finding A-9)"
+            )
+    return None
+
+
+def segment_stdin_program(segment: str, _cwd: Path) -> str | None:
+    """Return why this segment runs a program that arrives over stdin, or None (red-team A-9)."""
+    words = tokens(segment)
+    index = 0
+    while index < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[index]):
+        index += 1
+    if index >= len(words):
+        return None
+    verb = Path(words[index]).name
+    rest = words[index + 1 :]
+    if verb == "env" and rest and rest[0] == "-S":
+        return (
+            "env -S runs its argument as a command line assembled at run time: the guard never "
+            "judges what it builds (finding A-9)"
+        )
+    # A lone `-` is "standard input", not a flag, and a here-document marker feeds the
+    # program through the shell — neither is a script file (red-team A-9).
+    flags = [word for word in rest if word.startswith("-") and word != "-"]
+    operands = [word for word in rest if word == "-" or (not word.startswith("-") and word not in HEREDOC_MARKERS)]
+    here_doc = any(word in HEREDOC_MARKERS for word in rest)
+    stdin_operand = "-" in operands or "/dev/stdin" in operands
+    if verb in STDIN_SHELLS:
+        if "-s" in flags or here_doc or stdin_operand or not operands:
+            return (
+                f"{verb} with no script file reads its program from stdin — a pipe, a here-string or "
+                "`-s` (`echo 'cat …' | sh`, `sh <<< '…'`): under a clean-room run the program is a "
+                "file the guard can open (finding A-9)"
+            )
+    if verb in STDIN_CODE:
+        if stdin_operand:
+            return (
+                f"{verb} reads its program from stdin (`python3 - <<< …`, `python3 /dev/stdin`): "
+                "under a clean-room run a program must be a file the guard can judge (finding A-9)"
+            )
+        if not operands and not here_doc and not (set(flags) & INTERPRETER_INERT_FLAGS):
+            return (
+                f"bare {verb} waits on stdin for a program: a pipe or here-string can feed it any read "
+                "the guard never sees (finding A-9)"
+            )
+    return None
+
+
 def segment_blocked(segment: str, cwd: Path) -> str | None:
     """Return the first reason this command segment is denied under ``CLEAN_ROOM=1``, or None."""
     checks = (
+        segment_runtime_names,
+        segment_git_env,
+        segment_stdin_program,
         segment_oneliner,
         segment_tainted,
         segment_derived,
@@ -2734,6 +3261,111 @@ def mode_clean_room() -> None:
     budget_exit()
 
 
+#: git subcommands that put refs somewhere else or move them, the spellings patch
+#: 19 left at exit 0 (red-team A-12: `git send-pack origin HEAD:main`,
+#: `git push-to-checkout`, `git subtree push`, `git update-ref refs/tags/v1 HEAD`).
+GIT_PUBLISH_VERBS = ("push", "send-pack", "push-to", "push-to-checkout")
+#: A plumbing `update-ref` into one of these namespaces is a push or a tag by another
+#: door: refs/heads is the branch a later fetch serves, refs/tags is the release act
+#: AGENTS.md reserves, refs/remotes is the remote's copy git thinks it has.
+GIT_REF_NAMESPACES = ("refs/tags/", "refs/heads/", "refs/remotes/")
+#: `gh api` writes with a method or without one: `-f`/`-F`/`--input` imply POST.
+GH_WRITE_METHODS = ("POST", "PATCH", "PUT", "DELETE")
+GH_API_BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
+GH_WRITE_VERBS = {
+    "pr": ("create", "merge", "comment", "review", "close", "reopen", "edit", "ready"),
+    "issue": ("create", "comment", "close", "reopen", "edit", "transfer"),
+    "repo": ("create", "delete", "edit", "rename", "fork"),
+    "gist": ("create",),
+}
+#: The publishing programs, as program + first verb (red-team A-12 wanted one publish
+#: rule over argv; guard_bash.sh keeps its regexes as the second, older layer).
+PUBLISH_PROGRAMS = {
+    "twine": ("upload", "register"),
+    "flit": ("publish", "upload"),
+    "uv": ("publish",),
+    "poetry": ("publish",),
+    "hatch": ("publish",),
+    "pdm": ("publish",),
+}
+#: Environment assignments that set a variable by a name built at run time hide the
+#: pre-commit skip (`X=SK; export ${X}IP=protected-files`, red-team A-12): the words
+#: `export`/`declare`/… and a leading `NAME=` are the switch positions.
+SWITCH_INTROS = ("export", "declare", "typeset", "local", "env")
+SWITCH_NAME = re.compile(r"(\$\{[^}]*\}?[A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*)(\.\.|\{\})?[A-Za-z0-9_]*")
+
+
+def gh_api_denied(args: list[str]) -> str | None:
+    """Return why this `gh api` argv writes: an explicit method or fields implying POST."""
+    method = ""
+    for index, word in enumerate(args):
+        if word in ("-X", "--method") and index + 1 < len(args):
+            method = args[index + 1].upper()
+        elif word.startswith("--method="):
+            method = word.partition("=")[2].upper()
+        elif word.startswith("-X") and len(word) > 2:
+            method = word[2:].upper()
+    if method in GH_WRITE_METHODS:
+        return f"gh api --method={method} writes to GitHub: opening, commenting on or closing issues and PRs is human-only (AI policy)"
+    for word in args:
+        if word in GH_API_BODY_FLAGS or word.startswith("--field=") or word.startswith("--input"):
+            return (
+                f"gh api {word} … sends a body, which makes it a POST whatever the method says: "
+                "write calls to the GitHub API are human-only (red-team A-12)"
+            )
+    return None
+
+
+def expansion_switch_denied(segment: str) -> str | None:
+    """Return why this segment sets an environment variable under a name the guard cannot read.
+
+    The pre-commit skip and the owner switches are denied by *name*, so the denial only
+    holds while the name is a word the guard can see. `X=SK; export ${X}IP=…` never
+    spells `SKIP` anywhere, and prek honours the variable it builds (red-team A-12). An
+    assignment whose **name** carries an expansion is a switch that cannot be screened,
+    so it is refused outright; a literal name carrying an expanded *value* is ordinary
+    shell (`TMP="$TMPDIR/x"`) and stays allowed.
+    """
+    words = tokens(segment)
+    for index, word in enumerate(words):
+        name, sep, _value = word.partition("=")
+        if not sep or "$" not in name:
+            continue
+        if not SWITCH_NAME.fullmatch(name):
+            continue  # an odd shape is not an assignment this rule claims to understand
+        if index == 0 or (index > 0 and words[index - 1] in SWITCH_INTROS):
+            return (
+                f"`{word}` sets an environment variable by a name built at run time: a bypass switch "
+                "(SKIP, PREK_SKIP, the owner switches) hidden in an expansion cannot be screened (finding A-12)"
+            )
+    return None
+
+
+def publish_verbs_denied(name: str, args: list[str]) -> str | None:
+    """Return why this `gh`/publisher argv posts or publishes; git is judged by its own parser."""
+    if name == "xargs" and any(Path(word).name in ("git", "gh") for word in args if not word.startswith("-")):
+        return (
+            "xargs feeds git/gh a command line assembled at run time (`echo push | xargs git`): "
+            "the subcommand never appears in argv, so neither a publish rule nor a human can screen it (A-12)"
+        )
+    if name == "gh":
+        operands = [word for word in args if not word.startswith("-")]
+        topic = operands[0] if operands else ""
+        rest = operands[1:] if operands else []
+        if topic == "release":
+            return "Releases are human-only (skill release prepares, a human publishes)."
+        if topic in GH_WRITE_VERBS and rest and rest[0] in GH_WRITE_VERBS[topic]:
+            return f"gh {topic} {rest[0]} posts to GitHub — opening, commenting on or closing issues and PRs is human-only (AI policy)."
+        if topic == "api":
+            return gh_api_denied(args)
+        return None
+    if name in PUBLISH_PROGRAMS:
+        verb = next((word for word in args if not word.startswith("-")), "")
+        if verb in PUBLISH_PROGRAMS[name]:
+            return f"{name} {verb} publishes packages — that is human-only (trusted publishing from CI)."
+    return None
+
+
 #: `git tag` argv that only lists (finding J-8): `git tag` alone lists, and the
 #: old tag rule allowed exactly `-l`/`--list`/`-n` up front, patterns included.
 def tag_only_lists(args: list[str]) -> bool:
@@ -2763,13 +3395,43 @@ def mode_publish() -> None:
         raise SystemExit(0)
     cwd = session_cwd()
     for segment in split_segments(command):
+        switch = expansion_switch_denied(segment)
+        if switch:
+            deny(switch + " (AGENTS.md rules 11 and 12). The hooks are the gate: run them.")
         git = git_command(segment, cwd)
         if git is not None:
             _, subcommand, args = git
-            if subcommand == "push":
-                deny("git push is human-only (AGENTS.md rule 10). Leave the branch ready and tell the user.")
+            if subcommand in GIT_PUBLISH_VERBS:
+                deny(
+                    f"git {subcommand} publishes to another repository — human-only (AGENTS.md rule 10). Leave the branch ready and tell the user."
+                )
+            if subcommand == "subtree" and "push" in args:
+                deny("git subtree push publishes another repository's history — human-only (AGENTS.md rule 10).")
+            if subcommand == "update-ref" and any(word.startswith(GIT_REF_NAMESPACES) for word in args):
+                deny(
+                    "git update-ref moves a ref under refs/tags/, refs/heads/ or refs/remotes/ directly: "
+                    "a push or a tag by plumbing's back door (red-team A-12). Tagging and pushing are human-only."
+                )
             if subcommand == "tag" and not tag_only_lists(args):
                 deny("Creating or moving tags is human-only (skill release prepares, a human tags).")
+        else:
+            words = tokens(segment)
+            index = 0
+            while index < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[index]):
+                index += 1  # a leading VAR=value prefix is not the program
+            if index < len(words):
+                program = Path(words[index].lstrip("\\"))
+                name = program.name
+                if name == "env":  # `env gh api …`: the real program is behind env's flags
+                    tail = words[index + 1 :]
+                    index = next((i for i, w in enumerate(tail) if not w.startswith("-") and "=" not in w), -1)
+                    name = Path(tail[index]).name if index >= 0 else ""
+                    args = tail[index + 1 :] if index >= 0 else []
+                else:
+                    args = words[index + 1 :]
+                why = publish_verbs_denied(name, args) if name else None
+                if why:
+                    deny(why + " (AGENTS.md rule 10).")
         cwd = advance_cwd(segment, cwd)
     budget_exit()
 

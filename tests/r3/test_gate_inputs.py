@@ -54,12 +54,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 from r3_support import (
+    ATTACHMENT,
+    ATTACHMENT_21,
+    ATTACHMENT_24,
+    ATTACHMENT_H3,
     GATE_TOOLS,
+    apply_patch,
     gate_env,
     git,
     git_commit,
     make_shared_repo,
     materialize_patch25,
+    patch_state,
     plant_gate_tools,
     run_gate,
     synthetic_reference,
@@ -635,9 +641,9 @@ def test_the_gate_toolchain_is_hash_checked_before_it_runs(world: World) -> None
 
 
 def test_patch25_applies_on_the_reduced_chain_too(tmp_path: Path) -> None:
-    """The shipped apply order is 17 → 20 → 21 → 24 → 25; 17 and 21 move no file
-    patch 25 touches, so the materialiser applies 20 → 24 → 25. This test fails
-    the day that stops being true."""
+    """The shipped apply order is 17 → 20 → 21 → 24 → 25; 17 moves no file patch 25
+    touches, so the materialiser walks ``20 → 24 → 25`` from the committed base. This
+    test fails the day that stops being true."""
     scripts = materialize_patch25(REPO_ROOT, tmp_path)
     gate = (scripts / "gate.sh").read_text(encoding="utf-8")
     assert "WP-H.3: the blocking provenance gate" in gate
@@ -650,3 +656,85 @@ def test_patch25_applies_on_the_reduced_chain_too(tmp_path: Path) -> None:
     ).stdout
     assert ".r3-targets" in help_text, "the help must say why the lane keeps no target file"
     assert "PROVENANCE_TARGETS='<lane paths>'" in help_text
+
+
+def test_the_shipped_chain_is_replayed_from_the_committed_base(tmp_path: Path) -> None:
+    """Every WP-H.3 artefact is the chain's own output, byte for byte.
+
+    The repository holds the applied chain, so the working copy is no longer a base any
+    attachment applies onto: ``dispatch.sh`` on the tree is patch 20's *output* rewritten
+    by 24 and 25, which matches neither ``--check`` nor ``--reverse --check``. The
+    materialiser therefore walks each file from ``HEAD`` — the tree the hunks were cut
+    against — and the byte comparison below is what says the walk is the shipped state
+    and not a replay that stopped early. Delete a hop and this fails; replay onto the
+    working copy and the helper refuses with ``drift``.
+    """
+    built = materialize_patch25(REPO_ROOT, tmp_path)
+    shipped = REPO_ROOT / "scripts" / "r3"
+    for name in ("dispatch.sh", "gate.sh", "sandbox-run.sh", "sandbox.sb"):
+        assert (built / name).read_bytes() == (shipped / name).read_bytes(), (
+            f"{name}: the replayed chain is not the shipped artefact"
+        )
+    gate_tool = tmp_path / "scripts" / "provenance" / "run_gate.sh"
+    assert gate_tool.read_bytes() == (REPO_ROOT / "scripts/provenance/run_gate.sh").read_bytes()
+
+
+def test_a_base_that_matches_neither_side_is_refused(tmp_path: Path) -> None:
+    """``drift`` is an assertion, never a silent skip.
+
+    The working copy is the case that matters: it holds the whole chain, so patch 20
+    finds neither its base (the lines are there) nor its output (patches 24 and 25
+    rewrote around it). Replaying it is impossible and pretending otherwise would let
+    every script test below judge an artefact nobody shipped — so the helper says so.
+    """
+    scripts = tmp_path / "scripts" / "r3"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "scripts/r3/dispatch.sh", scripts / "dispatch.sh")
+    assert patch_state(tmp_path, REPO_ROOT / ATTACHMENT, ("scripts/r3/dispatch.sh",)) == "drift"
+    with pytest.raises(AssertionError, match="matches neither side"):
+        apply_patch(tmp_path, REPO_ROOT / ATTACHMENT, ("scripts/r3/dispatch.sh",))
+
+
+def test_a_tree_that_already_carries_the_chain_is_walked_not_replayed(tmp_path: Path) -> None:
+    """The chain as a whole still explains a tree that took the chain.
+
+    ``dispatch.sh`` in the working copy is patch 20's output re-rolled by 24 and 25, so
+    no hop can apply and none may refuse: every hop has to report a state that writes
+    nothing (WP-H.0's ``applied``, or the ``carried`` state of a hunk that survives
+    inside a later rewrite), and the bytes have to come back unchanged. A helper that
+    treated either state as drift would refuse to run the whole WP-H.3 suite; one that
+    treated either as pre-patch would rewrite a shipped artefact from a stale base.
+    """
+    scripts = tmp_path / "scripts" / "r3"
+    scripts.mkdir(parents=True)
+    held = REPO_ROOT / "scripts" / "r3" / "dispatch.sh"
+    shutil.copyfile(held, scripts / "dispatch.sh")
+    before = (scripts / "dispatch.sh").read_bytes()
+    journal = [
+        (Path(a).name, apply_patch(tmp_path, REPO_ROOT / a, ("scripts/r3/dispatch.sh",)))
+        for a in (ATTACHMENT_24, ATTACHMENT_H3)
+    ]
+    assert [state for _, state in journal] == ["carried", "applied"], journal
+    assert (scripts / "dispatch.sh").read_bytes() == before, "a carried chain was rewritten"
+
+
+def test_a_hunk_the_tree_already_carries_is_not_replayed(tmp_path: Path) -> None:
+    """The WP-H.0 rule, on the WP-H.3 chain: an applied hunk is used, not re-applied.
+
+    ``applied`` and ``carried`` are the states a repository that already took the chain
+    presents; both must return without writing, and a base an attachment says nothing
+    about is ``absent`` rather than a vacuous ``git apply`` success.
+    """
+    materialize_patch25(REPO_ROOT, tmp_path)
+    dispatch = tmp_path / "scripts" / "r3" / "dispatch.sh"
+    before = dispatch.read_bytes()
+    assert apply_patch(tmp_path, REPO_ROOT / ATTACHMENT_H3, ("scripts/r3/dispatch.sh",)) == "applied"
+    assert dispatch.read_bytes() == before, "an applied attachment was replayed over its own output"
+    sandbox = tmp_path / "scripts" / "r3" / "sandbox.sb"
+    assert patch_state(tmp_path, REPO_ROOT / ATTACHMENT, ("scripts/r3/sandbox.sb",)) == "carried", (
+        "patch 20 sits inside patch 21's rewrite of the Seatbelt profile; that is carried, not drift"
+    )
+    assert sandbox.exists()
+    assert patch_state(tmp_path, REPO_ROOT / ATTACHMENT_21, ("scripts/r3/dispatch.sh",)) == "absent", (
+        "git apply --include reports success for a file the patch never mentions; the helper must not"
+    )

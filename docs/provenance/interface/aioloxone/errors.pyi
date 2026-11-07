@@ -1,6 +1,6 @@
 from _typeshed import Incomplete
 
-__all__ = ['LoxoneError', 'LoxoneConnectionError', 'LoxoneTimeoutError', 'LoxoneOutOfServiceError', 'LoxoneSlotsExhaustedError', 'LoxoneProtocolError', 'LoxoneAuthError', 'LoxoneInvalidCredentialsError', 'LoxoneTokenError', 'LoxoneUserBlockedError', 'LoxoneUserDisabledError', 'LoxoneCommandError', 'LoxoneCommandRejected', 'LoxoneSecuredCodeError', 'LoxoneLockedError', 'LoxoneUnsupportedError']
+__all__ = ['LoxoneError', 'LoxoneConnectionError', 'LoxoneTimeoutError', 'LoxoneOutOfServiceError', 'LoxoneSlotsExhaustedError', 'LoxoneProtocolError', 'LoxoneAuthError', 'LoxoneInvalidCredentialsError', 'LoxoneTokenError', 'LoxoneUserBlockedError', 'LoxoneUserDisabledError', 'LoxoneCommandError', 'LoxoneArgumentError', 'LoxoneCommandRejected', 'LoxoneSecuredCodeError', 'LoxoneLockedError', 'LoxoneUnsupportedError']
 
 class LoxoneError(Exception):
     close_code: Incomplete
@@ -25,6 +25,9 @@ class LoxoneUserDisabledError(LoxoneAuthError):
 
 class LoxoneCommandError(LoxoneError): ...
 
+class LoxoneArgumentError(LoxoneCommandError, ValueError):
+    def __init__(self, message: str, *, reason: str) -> None: ...
+
 class LoxoneCommandRejected(LoxoneCommandError):
     def __init__(self, code: int, message: str = 'command rejected', *, reason: str | None = None) -> None: ...
 
@@ -35,4 +38,4 @@ class LoxoneLockedError(LoxoneCommandError):
     def __init__(self, reason: str, message: str = 'control is locked or read-only') -> None: ...
 
 class LoxoneUnsupportedError(LoxoneError):
-    def __init__(self, feature: str, message: str = 'not supported') -> None: ...
+    def __init__(self, feature: str, message: str = 'not supported', *, reason: str | None = None) -> None: ...

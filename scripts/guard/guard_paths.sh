@@ -4,6 +4,9 @@
 # a clean-room run is about what an agent *sees*, and the read tools never reached
 # this guard at all); Copilot runs it for every call that carries a path; OpenCode's
 # plugin routes bash, shell, edit, write, patch, read, grep, glob and list here.
+# Claude’s mcp__.* matcher joins the file tools for the R.3 window (WP-G.1, finding
+# G-8): an MCP tool carries its target under path, file_path or url, and it is judged
+# here like any other tool’s — under CLEAN_ROOM every file:// URL is a denial too.
 # Denies edits to protected or generated files, content that looks like a secret,
 # and — with CLEAN_ROOM=1 — any path a clean-room run may not look at.
 #

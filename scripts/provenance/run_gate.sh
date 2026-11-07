@@ -19,11 +19,16 @@
 #   Anything a lane could use to soften the run — a later --report-only, a
 #   self-chosen --prerewrite — is a usage error: exit 2 (finding G-11, WP-G.4).
 #
-# Lane command (RUN-R.3 runs exactly this; one path per line, rebuilt files only):
+# Lane command (RUN-R.3 runs exactly this). <lane paths> are the paths of the
+# lane's row in the lane table; the lane lists them straight from the table and
+# keeps no target file — WP-H.3 removed `.r3-targets`, because the red team
+# rewrote that file inside a live lane and the blocking gate then scanned what
+# the lane had chosen (finding A-7). The verdict that binds is the orchestrator's
+# `scripts/r3/gate.sh <lane>`, which rebuilds the same list from its own records:
 #
-#   git ls-files -- <lane paths> > .r3-targets
-#   uv run scripts/provenance/run_gate.sh --blocking --targets-file .r3-targets --prerewrite 7de6aed
-#   uv run python scripts/provenance/interface_check.py $(grep '^src/' .r3-targets)
+#   git ls-files -- <lane paths>
+#   PROVENANCE_TARGETS='<lane paths>' uv run --no-sync scripts/provenance/run_gate.sh --blocking --prerewrite 7de6aed
+#   uv run --no-sync python scripts/provenance/interface_check.py <lane src paths>
 #
 # Usage:
 #

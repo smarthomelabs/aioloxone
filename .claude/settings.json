@@ -7,6 +7,9 @@
       "mcp__loxone__set_switch",
       "mcp__loxone__activate_scene",
       "mcp__loxone__control_gate",
+      "mcp__rea",
+      "mcp__chrome-devtools",
+      "mcp__claude-in-chrome",
       "Bash(git push:*)",
       "Bash(git tag:*)",
       "Bash(gh pr create:*)",
@@ -20,6 +23,7 @@
       "Read(./legacy/**)",
       "Read(**/legacy/**)",
       "Read(~/github/PyLoxone/**)",
+      "Read(~/github/wt/**)",
       "Read(~/github/wt/**PyLoxone*)",
       "Read(~/github/wt/aioloxone/**)",
       "Read(~/github/aioloxone/.wt/main/**)",
@@ -39,11 +43,12 @@
       "Edit(./opencode.json)",
       "Edit(./.pre-commit-config.yaml)",
       "Edit(./.gitleaks.toml)",
-      "Edit(./uv.lock)"
+      "Edit(./uv.lock)",
+      "WebFetch",
+      "WebSearch"
     ],
     "ask": [
-      "mcp__loxone",
-      "WebFetch"
+      "mcp__loxone"
     ]
   },
   "hooks": {
@@ -51,19 +56,20 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/guard_bash.sh", "timeout": 10 }
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" guard_bash.sh'", "timeout": 10 }
         ]
       },
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/guard_paths.sh", "timeout": 10 }
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" guard_paths.sh'", "timeout": 10 }
         ]
       },
       {
         "matcher": "mcp__.*",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/deny_loxone_writes.sh", "timeout": 10 }
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" deny_loxone_writes.sh'", "timeout": 10 },
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" guard_paths.sh'", "timeout": 10 }
         ]
       }
     ],
@@ -71,16 +77,38 @@
       {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/fmt_changed.sh", "timeout": 120 }
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" fmt_changed.sh'", "timeout": 120 }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard/gate_stop.sh", "timeout": 600 }
+          { "type": "command", "command": "/bin/sh -c 'p=\"${CLAUDE_PROJECT_DIR:-$PWD}/scripts/guard/hook.sh\"; [ -x \"$p\" ] || exit 2; exec \"$p\" gate_stop.sh'", "timeout": 600 }
         ]
       }
     ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "allowRead": ["."],
+      "denyRead": [
+        "~/github/PyLoxone",
+        "~/github/wt",
+        "~/.claude.json",
+        "~/github/aioloxone/src",
+        "~/github/aioloxone/tests",
+        "~/github/aioloxone/dist",
+        "~/github/aioloxone/legacy",
+        "~/github/aioloxone/.wt",
+        "~/github/aioloxone/.wt/**/legacy"
+      ]
+    },
+    "network": {
+      "allowedDomains": ["pypi.org", "files.pythonhosted.org", "*.pythonhosted.org"]
+    }
   }
 }

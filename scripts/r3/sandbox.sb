@@ -10,10 +10,10 @@
 ;; the gate own those questions.
 ;;
 ;; Rule order matters: in a Seatbelt profile the LAST matching rule wins, so
-;; the lane exception sits after the .wt deny and the lane's own legacy/ deny
-;; after the lane allow. The reference, the scratch-worktree root and the
-;; user-level Claude config are denied last: if anything overlaps them, the
-;; conservative answer wins.
+;; the lane exception sits after the shared/.wt and sibling-lane denies and
+;; the lane's own legacy/ deny after the lane allow. The reference, the
+;; scratch-worktree root and the user-level Claude config are denied last: if
+;; anything overlaps them, the conservative answer wins.
 ;;
 ;; Network: a Seatbelt profile cannot allow-list a package index by hostname
 ;; (it matches socket addresses, not names). Denying all egress would also cut
@@ -24,17 +24,49 @@
 (version 1)
 (allow default)
 
+;; WP-H.2 (owner patch 20): the lane is a separate repository OUTSIDE ~/github
+;; (~/r3-lanes/<lane>), and EVERYTHING under @R3_DENY_ROOT@ — the shared
+;; checkout with its whole derived tree and history, the reference, the
+;; integration, any scratch worktree — is denied to the lane host. The lane
+;; needs none of it: its own repository holds every clean input, and the
+;; guards stay on top as defence in depth. The per-root denies below stay for
+;; renderings where the lane root and the shared checkout are laid out
+;; differently (the WP-G.1 probe tests build such a layout under tmp).
+(deny file-read* (subpath "@R3_DENY_ROOT@"))
+
 ;; every other checkout's derived tree: the shared checkout's own work tree
 (deny file-read* (subpath "@R3_SHARED@/src"))
 (deny file-read* (subpath "@R3_SHARED@/tests"))
 (deny file-read* (subpath "@R3_SHARED@/dist"))
 (deny file-read* (subpath "@R3_SHARED@/legacy"))
 
-;; every worktree under the shared root, then the exception for THIS lane,
-;; then the lane's own legacy/ (the branch carries it; the run never reads it)
+;; WP-H.4 (finding A-14): the deny of a ROOT that holds the lane must still let the
+;; lane's own PATH resolve. Path resolution stats every component, so denying the
+;; lanes root (or the .wt root in renderings where the lane is a worktree) outright
+;; made `uv run` fail with "failed to canonicalize path …/.venv/bin/python3:
+;; Operation not permitted" inside a perfectly allowed lane. Metadata (search/stat)
+;; on the two roots is therefore re-allowed; CONTENT stays denied: listing the root
+;; and reading anything a sibling lane holds remain denied by the rules they sit under, which
+;; these two allows do not match (data is not metadata).
+
+;; every worktree under the shared root, then the sibling lanes, then the
+;; exception for THIS lane, then the lane's own legacy/ (the base tree carries
+;; none — deny it anyway, so a lane that somehow grows one cannot read it)
 (deny file-read* (subpath "@R3_SHARED@/.wt"))
+(allow file-read-metadata (literal "@R3_SHARED@/.wt"))
+(deny file-read* (subpath "@R3_LANES@"))
+(allow file-read-metadata (literal "@R3_LANES@"))
 (allow file-read* (subpath "@R3_LANE@"))
-(deny file-read* (subpath "@R3_LANE@/legacy"))
+;; the lane's own legacy/ keeps its CONTENT denied (finding A-7 keeps the name out
+;; of reach where it exists); WP-H.4 (A-14) narrows the old file-read* to
+;; file-read-data so `git status` can STAT its tracked files: a blanket metadata
+;; deny made git print "Operation not permitted" for every legacy/ entry.
+(deny file-read-data (subpath "@R3_LANE@/legacy"))
+;; git status also ENUMERATES the directory (the untracked-file scan); opening the
+;; legacy node itself is not reading its content, so the node is re-allowed after
+;; the deny.  Files under legacy/ (and any nested directory) stay denied: names,
+;; stat and metadata yes, content no.
+(allow file-read-data (literal "@R3_LANE@/legacy"))
 
 ;; the reference implementation, the scratch-worktree root, and the user-level
 ;; MCP configuration the findings show loaded into every session
