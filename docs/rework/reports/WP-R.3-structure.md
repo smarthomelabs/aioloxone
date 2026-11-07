@@ -3,8 +3,8 @@
 Lane `structure` of phase R.3 (WP-R §4 rebuild lanes). Written in the lane
 repository (`~/r3-lanes/structure`), branch `wp/R.3-structure`: lane base
 `63a5915`, then `d4a9c6f` (implementation), `376ee4d` (sweep findings),
-`1cadea9` (tests), `dcb5907` (this report). The orchestrator imports, gates and
-judges; nothing here was pushed, merged, or sent to any device.
+`1cadea9` (tests), then the commits carrying this report. The orchestrator
+imports, gates and judges; nothing here was pushed, merged, or sent to any device.
 
 ## 1. Pins and identity
 
