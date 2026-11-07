@@ -159,7 +159,7 @@ def secured_details(uuid: str) -> str:
     on a plain ``ws`` Gen 1 socket]. The result is never logged, serialised or
     cached beyond the session.
     """
-    return f"{io(uuid, _SECURED_DETAILS_ACTION)}"
+    return io(uuid, _SECURED_DETAILS_ACTION)
 
 
 def ios(hmac_hash: str, uuid: str, action: str) -> str:
