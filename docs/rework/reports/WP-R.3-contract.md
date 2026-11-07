@@ -561,7 +561,7 @@ The lane repository was rebuilt between rounds. Current lane facts:
 ```
 lane base   1a3cc87  lane base (contract, from e6458312f57d1ab8a082d00b639ad076c0958056)
 .r3-removal 1a3cc870b1677d989f312d85c6b5f9c8b99ea89d
-R3_PREREWRITE 7de6aed75b09b207b42765b6d30e8892c51f94ef  (matches the runbook pin)
+R3_PREREWRITE 7de6aed75b09b207b42765b6d30e8892c51f94ef  (as the dispatch sets it)
 ```
 
 Round 1 measured its "before" numbers against `d13e9558` (that lane build is
@@ -613,7 +613,7 @@ entry points, at depth inside a container as well as at the top.
 * Non-vacuity: reverting the order (`lean = None`) fails
   `test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked`; removing
   the self-view guard fails
-  `test_a_lean_view_that_returns_itself_is_refused`. Both in §R2.7.
+  `test_a_lean_view_that_returns_itself_is_refused`. Both in §R2.9.
 
 ## R2.2 Item 2 (CG-G10-8) — `LoxoneArgumentError` and the `reason` keyword
 
@@ -653,7 +653,7 @@ is deleted rather than left to fail.
   parameters (names, kinds, defaults).
 * Non-vacuity: dropping the name from `__all__`, widening `reason` to a defaulted
   parameter, deleting the `reason` keyword from the unsupported error and dropping
-  the class from the hierarchy each fail a named test (§R2.7).
+  the class from the hierarchy each fail a named test (§R2.9).
 
 ## R2.3 Item 3 — interface drift, annotations, and `CONTRACT_VERSION`
 
@@ -680,14 +680,14 @@ difference that is not one. Two tests read the drift map:
   annotation and requires `Awaitable` in it and not in the snapshot, so the list
   cannot hollow out in either direction.
 
-The three pending deltas are listed in §R2.6. `CG-3`'s `redact=` is a *parameter
+The deltas this leaves with the owner are listed in §R2.6. `CG-3`'s `redact=` is a *parameter
 addition*, not a changed annotation, so it is pinned where additions belong —
 `_extra_parameters`, which already requires every extra live parameter to be
 keyword-only with a default (round 1 §4.2).
 
 * Files: `src/aioloxone/contract.py`, `tests/test_contract.py`.
 * Non-vacuity: writing `Final` back fails the annotation test; narrowing
-  `subscribe`'s callback to the snapshot's shape fails the widening test (§R2.7).
+  `subscribe`'s callback to the snapshot's shape fails the widening test (§R2.9).
 
 ## R2.4 Item 4 — one rule set, and the package root
 
@@ -718,7 +718,7 @@ asserts the redaction names are absent from the root and present in the module.
 * Non-vacuity: re-exporting `SECRET_FIELDS` fails
   `test_the_module_exports_one_rule_set_and_keeps_the_secrets_private`; adding
   `PERSONAL_FIELDS` or `redacted_payload` to the root fails the export delta test
-  (§R2.7).
+  (§R2.9).
 
 ## R2.5 Item 5 — report and lint fixes
 
@@ -741,17 +741,27 @@ in the lane and pinned by name in the tests so the snapshot cannot drift twice:
 | # | Snapshot says | Ruling says | Test that pins it |
 |---|---|---|---|
 | 1 | `MiniserverSession.subscribe(cb: Callable[[StateValue], None])` | CG-1: the callback may return `None \| Awaitable[None]` | `AUTHORED_ANNOTATION_DELTA["contract.MiniserverSession.subscribe(cb)"]` |
-| 2 | `subscribe_events(cb: Callable[[TextStateEvent], None])` | CG-1, same widening | `…subscribe_events(cb)` |
+| 2 | `subscribe_events(cb: Callable[[SessionEvent], None])` | CG-1, same widening | `…subscribe_events(cb)` |
 | 3 | `subscribe_connection(cb: Callable[[ConnectionChanged], None])` | CG-1, same widening | `…subscribe_connection(cb)` |
-| 4 | `subscribe_structure_changed(cb: Callable[[], None])` | CG-1, same widening | `…subscribe_structure_changed(cb)` |
+| 4 | `subscribe_structure_changed(cb: Callable[[StructureChanged], None])` | CG-1, same widening | `…subscribe_structure_changed(cb)` |
 | 5 | `to_jsonable(obj)` | CG-3: `redact: bool \| None = None`, keyword-only | `_extra_parameters` in the module conformance test |
 | 6 | `__init__.pyi` exports no `Target`, `StructureStore` or `LoxoneArgumentError` | CG-G10-13, CG-G10-3, CG-G10-8 each name one | `AUTHORED___ALL___DELTA` |
 
-Item 5 is a parameter addition rather than a changed annotation, and 6 is the root
-list; both are additive in the sense §5 of the interface note allows. When the
-owner regenerates the snapshot, `AUTHORED_ANNOTATION_DELTA` and
-`AUTHORED___ALL___DELTA` become non-empty-failures on purpose: a listed delta that
-has gone away fails the conformance test, which is the signal to delete the entry.
+Items 1 to 4 are annotations the snapshot does not carry; 5 is a parameter
+addition and 6 is the root list, and both are additive in the sense
+`docs/contract.md` §Versioning gives (quoted at `docs/spec/contract-pending.md`
+line 33: additive = a new member, nothing removed or renamed). The interface note
+says the snapshot is regenerated "only when a contract ruling changes a public
+signature" and that the diff of that regeneration *is* the review of the ruling —
+which is an owner action, not a lane one (CG-G10-12, and the note's own "Do not
+`fix` a row by regenerating from today's code"). The README also lists what the
+snapshot *does* already carry from CG-G10-12 (`Target`, `StructureStore`,
+`LoxoneArgumentError`, the `LoxoneUnsupportedError` `reason` keyword): those are
+implemented here, not requested above.
+
+When the owner regenerates, the two delta lists fail on purpose: a listed delta
+that has gone away fails `test_the_public_annotations_match_the_committed_snapshot`,
+which is the signal to delete the entry.
 
 ## R2.7 Verification, round 2
 
