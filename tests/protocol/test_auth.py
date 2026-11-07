@@ -219,6 +219,10 @@ NOT_A_TOKEN_TEXT: Final[str] = "plain-text-reply-not-a-jwt"  # noqa: S105 - a pl
 KEY_HEX: Final[str] = "30313233343536373839616263646566"  # the crypto.json chain key
 SALT_HEX: Final[str] = "4f3a"
 KEYEXCHANGE_B64: Final[str] = "UkVQTEFDRU1FTlQ="
+#: The finished key-exchange command - route plus RSA payload - which is what
+#: :meth:`AuthMachine.start` is handed (row ``idle.start``, owner ruling): the
+#: machine holds no public key and builds no route, it sends what it was given.
+KEYEXCHANGE_COMMAND: Final[str] = commands.keyexchange(KEYEXCHANGE_B64)
 BASE: Final[datetime] = datetime(2026, 11, 4, 12, 0, tzinfo=UTC)
 TOKEN_LIFETIME: Final[timedelta] = timedelta(hours=2)
 #: A grant outlives the stored fixture token, so "the reply's ``validUntil`` was
@@ -498,7 +502,7 @@ class Rig:
         actions = self.machine.start(
             self.now,
             self.record() if token else None,
-            keyexchange=KEYEXCHANGE_B64,
+            keyexchange=KEYEXCHANGE_COMMAND,
         )
         return self._track(actions)
 
@@ -1804,10 +1808,34 @@ def test_a_restart_with_an_expired_token_still_tries_it() -> None:
     """§4.4: the restart path compares no lifetimes — the Miniserver decides (§4.4)."""
     rig = Rig()
     expired = Token(token=TOKEN_TEXT, valid_until=rig.now - timedelta(days=1))
-    actions = rig.machine.start(rig.now, expired, keyexchange=KEYEXCHANGE_B64)
+    actions = rig.machine.start(rig.now, expired, keyexchange=KEYEXCHANGE_COMMAND)
     assert rig.machine.state is AuthState.KEY_EXCHANGE
     assert rig.machine.token is expired
     assert actions == [Send(command=commands.keyexchange(KEYEXCHANGE_B64), encrypted=False)]
+
+
+def test_start_sends_the_key_exchange_command_it_was_handed() -> None:
+    """``start`` takes the **finished** command: it sends, it does not build (§4.10).
+
+    The transport owns the Miniserver public key and the RSA step (§2.6), so it builds
+    ``jdev/sys/keyexchange/{b64}`` with the command builder and hands that text here.
+    Prepending the route again would put the route in the payload and send a command
+    no Miniserver recognises on every single pass, so both halves are pinned: the
+    command is sent verbatim, and a text that is only a payload is *not* completed
+    into one — a caller that forgot the route has to be visible, not half-patched.
+    """
+    machine = AuthMachine(user=USER, password=PASSWORD)
+    (action,) = machine.start(BASE, None, keyexchange=KEYEXCHANGE_COMMAND)
+    assert isinstance(action, Send)
+    assert action.command == KEYEXCHANGE_COMMAND
+    assert action.command.count("keyexchange") == 1, action.command
+    assert action.encrypted is False  # §7.6: the key exchange is one of the plain set
+    assert action.command == commands.keyexchange(KEYEXCHANGE_B64)  # the transport's text
+
+    bare = AuthMachine(user=USER, password=PASSWORD)
+    (verbatim,) = bare.start(BASE, None, keyexchange=KEYEXCHANGE_B64)
+    assert isinstance(verbatim, Send)
+    assert verbatim.command == KEYEXCHANGE_B64, "no route is added on the machine's side"
 
 
 def test_refresh_failures_are_per_session_across_passes() -> None:

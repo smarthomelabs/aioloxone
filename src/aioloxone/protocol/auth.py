@@ -649,13 +649,14 @@ class AuthMachine:
     def start(self, now: datetime, token: Token | None = None, *, keyexchange: str) -> list[Action]:
         """Begin a pass: adopt the stored ``token`` and send the key exchange (§4.10).
 
-        ``keyexchange`` is the base64 RSA payload of the session key
-        (:func:`aioloxone.protocol.crypto.rsa_encrypt_session_key`) — this machine
-        holds no public key and does no RSA; the transport fetches the key (§2.6)
-        and hands the payload here. The row is ``idle.start`` from ``IDLE`` and
-        ``failed.new-pass`` from ``FAILED``: a new pass goes straight to
-        ``KEY_EXCHANGE``, because landing in ``IDLE`` first would need a second
-        input no transport sends (T-16).
+        ``keyexchange`` is the **finished** key-exchange command —
+        ``jdev/sys/keyexchange/{b64}``, the text
+        :func:`aioloxone.protocol.commands.keyexchange` builds from
+        :func:`aioloxone.protocol.crypto.rsa_encrypt_session_key` — and it is sent
+        verbatim. This machine holds no public key and does no RSA, so it cannot
+        build the route either: the transport fetches the Miniserver key (§2.6),
+        encrypts the session key and hands the command here (§4.10 row
+        ``idle.start``, which sends ``keyexchange`` plain).
 
         Per-pass counters reset here; :attr:`refresh_failures` and
         :attr:`public_key_failures` are per-session and carry over (T-16, T-70).
@@ -673,7 +674,7 @@ class AuthMachine:
         if token is not None:
             self._adopt(token)
         self._state = AuthState.KEY_EXCHANGE
-        return [self._send("keyexchange", command_builders.keyexchange(keyexchange))]
+        return [self._send("keyexchange", keyexchange)]
 
     def on_reply(self, reply: ParsedReply, now: datetime) -> list[Action]:
         """Feed one parsed reply and return the actions it triggers.
