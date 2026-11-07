@@ -4,7 +4,7 @@ Lane repository: `~/r3-lanes/fixtures`, branch `wp/R.3-fixtures`.
 Lane base commit (`.r3-removal`): `f9de45562125547b9060519e9f7c985cbf0f85e2` (`f9de455`, "lane base (fixtures, from bf31da72…)").
 Dispatch pin: `R3_PREREWRITE=7de6aed`. `.r3-forbidden` sha256 `a62e42fd29396a99aee97883113cf77f69f3c842119280eff5d27c8e3a5649f4`, equal to `$R3_FORBIDDEN_SHA256` and to `LANE.json → forbidden_sha256`.
 
-**The branch holds exactly the lane base commit plus my own work**: `git rev-list --count HEAD` = 3 — `f9de455` (lane base, the only commit that repository ever had) → `6e22545` → `4dc83b3`. `git diff --stat f9de455 HEAD` is three files, 1920 insertions, no deletions, no path outside the row.
+**The branch holds exactly the lane base commit plus my own work**: `f9de455` (lane base — the only commit that repository ever had, and its only root commit) → `6e22545` (house + helper) → `4dc83b3` (mapping test) → this report. `git diff --stat f9de455 HEAD` is the three row files plus this report, insertions only, no deletions, and no path outside the row except the report the runbook asks for under `docs/rework/reports/`.
 
 ## 1. What this lane owns and what it rebuilt
 
