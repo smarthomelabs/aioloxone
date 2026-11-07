@@ -1,0 +1,76 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index e4c81f6..de62e9f 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -166,3 +166,71 @@ pass = "shape"
+ tokens = "N = N , N = N , N = N , N = N , N = N , N = N ,"
+ shape = "N = N , N = N , N = N , N = N , N = N , N = N ,"
+ reason = "Six or more `field=name` keyword arguments in a row: constructing a wide contract dataclass from already-bound locals. Only bare names qualify (no call, attribute or arithmetic in a value), so no computation is excused. Added for src/aioloxone/protocol/tables.py (_weather_entry builds the eleven-field contract WeatherEntry in docs/spec/protocol.md §5.4's order)."
++
++# --- R.3 lane `auth` (patch 30): windows the R.3 auth review judged FORCED (spec,
++# vectors, interface snapshot or library calling convention), branch wp/R.3-auth
++# at 297b35b. The lane's DERIVED window (commands.py text_input_value body) is
++# deliberately not excused here: the lane rewrites it. ---
++
++[[allow]]
++id = "cryptography-cipher-and-der-imports"
++pass = "exact"
++tokens = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
++shape = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
++reason = "The two `cryptography` imports AES-256-CBC (docs/spec/auth.md §7.1) and the DER SPKI public-key load (§2.3) need, in the module paths the library publishes and the order ruff's isort writes. Names only, no logic. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
++
++[[allow]]
++id = "aes-cbc-session-cipher"
++pass = "exact"
++tokens = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
++shape = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
++reason = "The `cryptography` library's one spelling of an AES-CBC cipher, built from the `key` and `iv` fields crypto.pyi pins on SessionKey (docs/spec/auth.md §7.1). The call expression only: what is done with the encryptor/decryptor (padding, final-block handling) stays scanned. Exact pass only. Added for src/aioloxone/protocol/crypto.py (SessionKey.aes_encrypt and aes_decrypt, R.3 lane auth)."
++
++[[allow]]
++id = "keyexchange-hex-key-iv-payload"
++pass = "exact"
++tokens = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
++shape = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
++reason = "The key-exchange plaintext docs/spec/auth.md §2.1 fixes as `{hex(key)}:{hex(iv)}`, written over the `session` parameter crypto.pyi pins on rsa_encrypt_session_key and the SessionKey fields it pins. The f-string only, not the statement around it. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
++
++[[allow]]
++id = "token-to-tokendata-field-map"
++pass = "exact"
++tokens = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
++shape = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
++reason = "The first three fields of Token.to_data(): each TokenData field (contract.pyi order) from the Token field of the same name, `valid_until` through the timebase helper docs/spec/auth.md §9.2 and protocol.md §9 name for the 2009 base, and the StrEnum's `.value` because TokenData.hash_alg is `str`. A field table, no logic (the twin of text-state-event-field-map). Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
++
++[[allow]]
++id = "auth-machine-identity-fields"
++pass = "exact"
++tokens = "self . _client_uuid = client_uuid self . _client_info = client_info"
++shape = "self . _client_uuid = client_uuid self . _client_info = client_info"
++reason = "AuthMachine.__init__ storing two of the keyword parameters auth.pyi pins (`client_uuid`, `client_info`, §4.3) under their own names with the private-attribute underscore: Python's constructor idiom, no logic. Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
++
++[[allow]]
++id = "test-auth-public-names-import"
++pass = "exact"
++tokens = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
++shape = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
++reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth)."
++
++[[allow]]
++id = "spki-der-public-bytes"
++pass = "exact"
++tokens = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
++shape = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
++reason = "The `cryptography` call that serialises a public key as DER SubjectPublicKeyInfo, the form docs/spec/auth.md §2.3 and the crypto.json public-key cases digest: the library's calling convention, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
++
++[[allow]]
++id = "aes-256-test-session-key"
++pass = "exact"
++tokens = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
++shape = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
++reason = "A fixed, non-secret SessionKey for a test: the 32-byte key and 16-byte IV sizes docs/spec/auth.md §2.1 fixes, in the `key`/`iv` fields crypto.pyi pins, filled with the counting pattern `bytes(range(n))`. Test data, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
++
++[[allow]]
++id = "three-segment-command-builder"
++pass = "shape"
++fingerprint = 3300487303915940571
++shape = "( N : N , N : N , N : N ) -> N : return S S { N } S { N } S { N }"
++reason = "One shape window of a three-argument command builder that returns its path as one f-string: commands.ios(hmac_hash, uuid, action) -> f\"jdev/sps/ios/{hmac_hash}/{uuid}/{action}\", signature pinned by commands.pyi, string fixed by docs/spec/auth.md §6.1. One fingerprint, shape pass only; the two sibling builder windows of the same file stay counted. Added for src/aioloxone/protocol/commands.py (R.3 lane auth, reference scan)."
