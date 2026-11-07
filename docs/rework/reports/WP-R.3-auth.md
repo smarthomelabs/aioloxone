@@ -30,9 +30,9 @@ LANE.json base_sha / base_ref          = 4f8feae40cfb73de8848c1c27667800af66b35c
 ```
 
 * The branch holds **exactly the one removal commit `a46acc8` plus this lane's own
-  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the twenty-two
-  commits of §2 (nine round-1 work commits, four report commits, nine round-3 fix
-  commits), and
+  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the commits of §2
+  — nine round-1 work commits, nine round-3 fix commits, and the commits that carry
+  this report — and
   `git diff --stat a46acc8 HEAD -- src tests` touches only the six row files.
 * **The files named in `.r3-forbidden` were never opened** — not read, not grepped,
   not listed, not diffed. Everything in §3–§6 was written from `docs/spec/auth.md`,
