@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
@@ -197,6 +197,36 @@ def test_html_error_page_never_counts_as_auth_traffic() -> None:
     assert isinstance(page, HtmlError)
     assert page.code == 404
     assert is_auth_response(page) is False
+
+
+def test_an_html_page_naming_an_auth_command_is_still_not_auth_traffic() -> None:
+    """§6.9's "never" for the HTML arm is about the **shape**, not about its text.
+
+    An error page can quote the route that failed, and a 404 page for
+    ``getjwt`` is still an unknown *route* (§6.5), which is a command's failure
+    and not connection traffic. The rule reads the shape, so nothing here
+    pattern-matches the page body.
+    """
+    page = HtmlError(code=404, text="<html><body>unknown route dev/svp/json/getjwt</body></html>")
+    assert is_auth_response(page) is False
+
+
+def test_a_reply_shape_with_no_rule_is_refused_not_answered() -> None:
+    """§6.9's rule has one arm per decidable shape; a fourth object is a bug and says so.
+
+    The answer is never a quiet ``False``: a reply this layer cannot describe
+    must not be sorted into "safe to deliver to subscribers" or "auth traffic"
+    by a default branch (§6.7's decidability rule, read as a duty on this
+    function too).
+    """
+
+    class _ShapeNoOneKnows:
+        """A reply object :func:`parse_ll` must never build."""
+
+    stranger = cast("ParsedReply", _ShapeNoOneKnows())
+    with pytest.raises(RuntimeError) as caught:
+        is_auth_response(stranger)
+    assert str(caught.value) == "is_auth_response has no §6.9 rule for reply shape _ShapeNoOneKnows"
 
 
 def test_html_recognition_needs_a_document() -> None:

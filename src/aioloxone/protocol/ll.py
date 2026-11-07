@@ -258,19 +258,40 @@ def command_word_of_control(control: str) -> str:
 def is_auth_response(reply: ParsedReply) -> bool:
     """Say whether a parsed reply is connection traffic that must never reach subscribers (§6.9).
 
-    The blocklist is :data:`AUTH_COMMANDS` — one set for the parser and the auth
-    machine — matched against the *extracted* word, so a ``getkey2`` reply is
-    auth traffic under either spelling. A reply with no control word at all is
-    not auth traffic by this rule: an envelope-less or HTML body is routed by
-    §6.7's oldest-outstanding rule, where the auth commands' serialisation and
-    the request side's own knowledge of what it sent decide (auth spec §7.5).
+    One arm per decidable shape, which is how §6.9 and §6.7 read: the test is
+    not "what class is this", it is "what does this shape carry".
+
+    * an ``LL`` envelope is auth traffic when its **extracted** command word is
+      on :data:`AUTH_COMMANDS` — the set §6.9 names once, shared with the auth
+      state machine (§10.5). Extraction, not substring: the word is what
+      §7.4's steps produce, so a ``getkey2`` reply is auth traffic under either
+      key spelling, with or without the leading ``j``, inside or outside a salt
+      envelope (§6.8);
+    * an envelope-less JSON body is auth traffic **only** when it is flagged a
+      token reply (§6.4). §6.7 states that such a reply carries no control word,
+      so there is nothing here to test: the request side knows what it sent
+      (auth spec §7.4a serialises those commands) and flags the reply;
+    * an HTML error page is never auth traffic — §6.5 makes it an unknown
+      *route*, a command's failure, not the connection's.
+
+    Anything else is a shape :func:`parse_ll` must never produce, and is refused
+    by name rather than answered by a default branch.
     """
-    if isinstance(reply, BareJson):
-        return reply.is_auth_token
-    if isinstance(reply, HtmlError):
-        return False
-    word = _command_word(reply.control)
-    return word is not None and word in AUTH_COMMANDS
+    match reply:
+        case LLResponse(control=control):
+            word = _command_word(control)
+            return word is not None and word in AUTH_COMMANDS
+        case BareJson(is_auth_token=flagged):
+            return flagged
+        case HtmlError():
+            return False
+    # The three arms above are the three decidable shapes of §6, so reaching here
+    # means this layer built something it cannot describe: a code bug, named — not
+    # a guess, and not a wire failure either (§10.2 reserves the protocol error
+    # type for what came off the socket). Same stance as the unmapped carrier of
+    # :func:`aioloxone.protocol.messages.to_contract_events`.
+    message = f"is_auth_response has no §6.9 rule for reply shape {type(reply).__name__}"
+    raise RuntimeError(message)
 
 
 def _load_json(text: str) -> tuple[Any, bool]:
