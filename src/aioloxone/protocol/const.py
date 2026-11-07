@@ -1,89 +1,30 @@
-"""Protocol constants for crypto, auth and secured commands (WP-A.4).
-
-Every value carries a source comment; evidence tags follow skill
-``loxone-protocol``. Fork paths are relative to ``PyLoxone@d266d8e``,
-``custom_components/loxone/pyloxone_api/``.
-"""
+# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The
+# implementation is absent by design: this repository never held a derived
+# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot
+# bytes; module-level constants bind a placeholder sentinel of their type
+# (values the snapshot carries are kept verbatim) so package imports
+# resolve; every function body raises so a stale cross-lane import fails
+# loudly instead of answering None. Imports the snapshot needs only for
+# annotations may sit under TYPE_CHECKING to keep the stub import graph
+# acyclic (round 2: the snapshot import set is a superset of what the
+# real modules execute at runtime, and that superset cycles). ruff: noqa
 
 from __future__ import annotations
 
 from typing import Final
 
-__all__ = [
-    "AES_KEY_SIZE",
-    "CLIENT_INFO",
-    "CLIENT_UUID",
-    "IV_BYTES",
-    "JSON_WEB_MIN_FIRMWARE",
-    "MAX_REFRESH_DELAY",
-    "SALT_BYTES",
-    "SALT_MAX_AGE_SECONDS",
-    "SALT_MAX_USE_COUNT",
-    "SECURED_COMMAND_TIMEOUT",
-    "TOKEN_PERMISSION",
-    "TOKEN_REFRESH_MAX_FAILURES",
-    "TOKEN_REUSE_MIN_SECONDS",
-]
+__all__ = ['AES_KEY_SIZE', 'IV_BYTES', 'SALT_BYTES', 'SALT_MAX_USE_COUNT', 'SALT_MAX_AGE_SECONDS', 'SECURED_COMMAND_TIMEOUT', 'TOKEN_PERMISSION', 'MAX_REFRESH_DELAY', 'TOKEN_REFRESH_MAX_FAILURES', 'TOKEN_REUSE_MIN_SECONDS', 'JSON_WEB_MIN_FIRMWARE', 'CLIENT_UUID', 'CLIENT_INFO']
 
-#: [D] AES-256 session key size in bytes (Communicating with the Miniserver
-#: v16.0 p. 27 "AES-256 key"; fork ``const.py:41``).
-AES_KEY_SIZE: Final = 32
-
-#: [D] AES-CBC initialisation vector size in bytes (fork ``const.py:40``).
-IV_BYTES: Final = 16
-
-#: [O] Size of the rotating command salt in bytes (fork ``const.py:43``;
-#: the Miniserver accepts any hex salt, this is the value that worked).
-SALT_BYTES: Final = 16
-
-#: [O] Rotate the command salt after this many uses (fork ``const.py:45``,
-#: ``connection.py:777-788``).
-SALT_MAX_USE_COUNT: Final = 100
-
-#: [O] Rotate the command salt after this many seconds (1 h; fork
-#: ``const.py:44``).
-SALT_MAX_AGE_SECONDS: Final = 60 * 60
-
-#: [policy] Seconds a secured command may wait for its ``getvisusalt``
-#: reply before it is dropped instead of sent late — a gate must never
-#: open long after the user asked (fork ``const.py:48``,
-#: ``connection.py:886-905``).
-SECURED_COMMAND_TIMEOUT: Final = 30
-
-#: [D] JWT token permission to request. 2 = web permission (hours),
-#: 4 = app permission (weeks). Decided 2026-11-01 (decision D7,
-#: docs/contract.md "Decisions from the owner's contract review"): we ask
-#: for 4, persist the token, keep it across reloads and kill it only on
-#: entry removal. The fork asked for 2 (``const.py:56``).
-TOKEN_PERMISSION: Final = 4
-
-#: [X] Refresh at ``min(0.9 * remaining, 1 day)`` — the day cap is
-#: lxcommunicator's ``MAX_REFRESH_DELAY`` (R4 §6.1; fork ``const.py:58``
-#: carried the same cap).
-MAX_REFRESH_DELAY: Final = 60 * 60 * 24
-
-#: [policy] Failed token refreshes tolerated before the session gives up
-#: (fork ``const.py:25``). Failing never kills the stored token (M11).
-TOKEN_REFRESH_MAX_FAILURES: Final = 3
-
-#: [O] A stored token is reused only while it has more than this many
-#: seconds to live; otherwise log in with the password (fork
-#: ``connection.py:2203``).
-TOKEN_REUSE_MIN_SECONDS: Final = 100
-
-#: [D] Firmware that introduced the JSON-web token commands
-#: (``getjwt``/``refreshjwt``); older firmware refreshes with the legacy
-#: ``jdev/sys/refreshtoken/`` — note the trailing slash, without it the
-#: hash glued straight onto the command word (fork ``const.py:75``,
-#: R4 §2.5). Communicating with the Miniserver v16.0 p. 29.
-JSON_WEB_MIN_FIRMWARE: Final = (10, 2)
-
-#: Fixed client identity for token requests [D p. 30: the ``{uuid}``
-#: identifies the client and must be stable per client installation].
-#: Generated once for aioloxone (v4) and committed; deliberately *not*
-#: the fork's ``edfc5f9a-…`` id (R8 §1.1: a token issued to another
-#: client is never reused across the domain switch).
-CLIENT_UUID: Final = "61fd02e3-4736-4e9a-9ec6-66cfe1751a3f"
-
-#: [D p. 30] URL-encoded client description sent with ``getjwt``.
-CLIENT_INFO: Final = "aioloxone"
+AES_KEY_SIZE: Final[int] = 0
+IV_BYTES: Final[int] = 0
+SALT_BYTES: Final[int] = 0
+SALT_MAX_USE_COUNT: Final[int] = 0
+SALT_MAX_AGE_SECONDS: Final[Incomplete] = None
+SECURED_COMMAND_TIMEOUT: Final[int] = 0
+TOKEN_PERMISSION: Final[int] = 0
+MAX_REFRESH_DELAY: Final[Incomplete] = None
+TOKEN_REFRESH_MAX_FAILURES: Final[int] = 0
+TOKEN_REUSE_MIN_SECONDS: Final[int] = 0
+JSON_WEB_MIN_FIRMWARE: Final[Incomplete] = None
+CLIENT_UUID: Final[str] = ''
+CLIENT_INFO: Final[str] = ''
