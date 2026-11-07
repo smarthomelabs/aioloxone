@@ -303,38 +303,84 @@ _PURPOSE_WORD: Final[dict[str, str]] = {
 # ------------------------------------------------------------- building the replies
 
 
+#: The routes whose reply carries ``code`` rather than ``Code`` (§6.2, [O]): the two
+#: login-side challenges. Every other route of this file answers ``Code``.
+_LOWER_CODE_ROUTES: Final[tuple[str, ...]] = ("getkey2", "getvisusalt")
+
+
+def _dialect_name(control: str, value: str | Mapping[str, object]) -> str:
+    """Return the §6.5a dialect name of one reply, derived from what it carries.
+
+    §6.5a makes a dialect exactly one cell of **key spelling** (``Code`` | ``code``)
+    times **value type** (string | object), so the cell is a fact about the reply, not
+    a choice the fixture may make: the two login-side challenges answer in the
+    lowercase ``code`` spelling [O protocol spec §6.2] and every other route here in
+    ``Code``, and an object value is the ``*_object`` cell while a text is the
+    ``*_string`` one.
+
+    The cell is therefore *computed* everywhere a reply is built. ``ll.py``'s own
+    validation rejects an envelope whose dialect disagrees with its content, so a
+    fixture that picked a dialect by hand would build a reply this library's parser
+    cannot produce — the reason the parameter this helper replaces is gone.
+    """
+    lowered = control.lower()
+    spelling = "lower" if any(route in lowered for route in _LOWER_CODE_ROUTES) else "upper"
+    kind = "object" if isinstance(value, Mapping) else "string"
+    return f"{spelling}_code_{kind}"
+
+
 def _dialect(name: str) -> Dialect:
     """Return the ``Dialect`` member §6.5a names ``name``.
 
     The interface snapshot's ``Dialect`` carries only ``upper_code_string``,
     ``lower_code_object``, ``bare_json`` and ``html_error``; §6.5a makes the other
-    two spellings *additive* members the ll lane adds. ``auth`` reads no dialect
-    at all (§7.4 classifies by command word and code), so until the member exists
-    the closest existing one stands in and nothing about a transition changes.
+    two spellings *additive* members the ``ll`` lane adds. Until the member exists
+    the closest existing one stands in — the dialect is read by nothing in this
+    lane's code (auth §7.4 classifies by command word and code), so the stand-in
+    cannot bend a transition, and it disappears the moment the member does.
     """
     return getattr(Dialect, name.upper(), Dialect.UPPER_CODE_STRING)
 
 
-def _reply_for(
-    word: str,
-    code: int,
-    value: str | Mapping[str, object],
-    *,
-    shape: str = "upper_code_string",
-) -> LLResponse:
-    """Return the reply a case names, in the dialect its ``value_shape`` names."""
-    return _raw_reply(_CONTROLS[word], code, value, shape=shape)
+#: The four envelope cells of the §6.5a table, with the route and payload that spell
+#: each: key spelling (``Code`` | ``code``) times value type (string | object).
+_DIALECT_CELLS: Final[tuple[tuple[str, str | Mapping[str, object], str], ...]] = (
+    ("dev/sys/getkey", KEY_HEX, "upper_code_string"),
+    ("dev/sys/getjwt/HASH/test-user", {"token": TOKEN_TEXT}, "upper_code_object"),
+    ("dev/sys/getkey2/test-user", {"key": KEY_HEX, "salt": SALT_HEX}, "lower_code_object"),
+    ("dev/sys/getvisusalt/test-user", "denied", "lower_code_string"),
+)
+
+
+@pytest.mark.parametrize(("control", "value", "cell"), _DIALECT_CELLS)
+def test_the_six_5a_table_is_what_the_fixtures_build(
+    control: str, value: str | Mapping[str, object], cell: str
+) -> None:
+    """§6.5a: a dialect is one cell of key spelling times value type, never a choice.
+
+    ``ll.py`` rejects an envelope whose dialect disagrees with its content, so the
+    fixtures cannot be allowed to name a dialect freely: this pins the table itself,
+    then checks that the reply handed to the machine carries the cell it spells. The
+    cells the interface snapshot lacks as enum members stand in with the closest one
+    here, which is why the member is compared through :func:`_dialect`.
+    """
+    assert _dialect_name(control, value) == cell
+    reply = _raw_reply(control, 200, value)
+    assert reply.dialect is _dialect(cell)
+
+
+def _reply_for(word: str, code: int, value: str | Mapping[str, object]) -> LLResponse:
+    """Return the reply a case names, in the dialect its content fixes (§6.5a)."""
+    return _raw_reply(_CONTROLS[word], code, value)
 
 
 def _raw_reply(
     control: str,
     code: int = 200,
     value: str | Mapping[str, object] = "OK",
-    *,
-    shape: str = "upper_code_string",
 ) -> LLResponse:
     """Return a reply carrying an arbitrary ``control`` text (§7.4's step 5 cases)."""
-    dialect = _dialect(shape)
+    dialect = _dialect(_dialect_name(control, value))
     try:
         return LLResponse(control=control, code=code, value=value, dialect=dialect)
     except NotImplementedError:  # the lane stub: ll.py is not this row
@@ -412,10 +458,12 @@ def _value_for(word: str, code: int, at: datetime) -> str | Mapping[str, object]
     return build(at)
 
 
-# The replies whose success payload is a plain string. ``getkey`` is the string
-# shape of a shape that is itself unpinned (**LC-F.7-3**); the object shape is read
-# in test_getkey_reply_object_shape_is_read_too.
-_PLAIN_SUCCESS_VALUES: Final[Mapping[str, str]] = {"getkey": KEY_HEX}
+# The replies whose success payload is a plain string, so their §6.5a cell is the
+# common ``Code`` + string one (§6.1). ``getkey`` is the string shape of a shape that
+# is itself unpinned (**LC-F.7-3**); the object shape is read in
+# test_getkey_reply_object_shape_is_read_too. ``keyexchange`` answers the document's
+# plain reply and §4.10 reads only its code, so no case here needs an object.
+_PLAIN_SUCCESS_VALUES: Final[Mapping[str, str]] = {"getkey": KEY_HEX, "keyexchange": "OK"}
 
 # The replies whose success payload is an object, by the shape §4 names for each.
 _GRANT_VALUES: Final[Mapping[str, Callable[[datetime], Mapping[str, object]]]] = {
@@ -512,12 +560,16 @@ class Rig:
         code: int = 200,
         *,
         value: str | Mapping[str, object] | None = None,
-        shape: str = "upper_code_string",
     ) -> list[Action]:
-        """Feed the reply of one command at the current instant."""
+        """Feed the reply of one command at the current instant.
+
+        There is no dialect argument: §6.5a makes the dialect a fact about the
+        envelope's key spelling and value type, and :func:`_reply_for` reads it from
+        the payload built here.
+        """
         payload = _value_for(word, code, self.now) if value is None else value
         self.fed = payload if isinstance(payload, Mapping) else {}
-        return self.reply_object(_reply_for(word, code, payload, shape=shape))
+        return self.reply_object(_reply_for(word, code, payload))
 
     def reply_object(self, reply: LLResponse | BareJson | HtmlError) -> list[Action]:
         """Feed one already-built parsed reply."""
@@ -567,15 +619,15 @@ class Rig:
         """Walk the password path of §1/§4.1 to ``AUTHENTICATED``."""
         self.start(token=False)
         self.reply("keyexchange")
-        self.reply("getkey2", shape="lower_code_object")
-        self.reply("getjwt", shape="upper_code_object")
+        self.reply("getkey2")
+        self.reply("getjwt")
 
     def token_login(self) -> None:
         """Walk the token path of §4.4/§4.5 to ``AUTHENTICATED``."""
         self.start(token=True)
         self.reply("keyexchange")
         self.reply("getkey")
-        self.reply("authwithtoken", shape="upper_code_object")
+        self.reply("authwithtoken")
 
     def request_key(self, purpose: str) -> list[Action]:
         """Ask for the fresh key of one purpose (§4.4a) and stop in ``TOKEN_KEY``.
@@ -622,7 +674,7 @@ class Rig:
         """
         for _ in range(count):
             self.enter_refreshing()
-            self.reply("refreshjwt", 400, shape="upper_code_object")
+            self.reply("refreshjwt", 400)
         if self.machine.state is AuthState.AUTHENTICATED:
             self.enter_refreshing()
 
@@ -771,7 +823,7 @@ class Rig:
         del given
         self.start(token=False)
         self.reply("keyexchange")
-        self.reply("getkey2", shape="lower_code_object")
+        self.reply("getkey2")
 
     def to_authenticated(self, given: Mapping[str, object]) -> None:
         """``AUTHENTICATED``: a completed password login."""
@@ -803,8 +855,8 @@ class Rig:
                 return
         self.start(token=False)
         self.reply("keyexchange")
-        self.reply("getkey2", shape="lower_code_object")
-        self.reply("getjwt", 500, shape="upper_code_object")
+        self.reply("getkey2")
+        self.reply("getjwt", 500)
 
 
 def _purpose_of(given: Mapping[str, object]) -> str | None:
@@ -954,7 +1006,7 @@ def _apply_reply(rig: Rig, inp: Mapping[str, object]) -> list[Action]:
     """Feed one parsed reply and return its actions."""
     word = str(inp["reply"])
     code = int(str(inp["code"]))
-    shape = str(inp.get("value_shape", "upper_code_string"))
+    shape = str(inp.get("value_shape") or "")
     if shape == "bare_json_string":
         # The bare string is the token text repeated (§4.5): the same text, so no
         # rotation and no event — which is what this case's expect block says.
@@ -965,7 +1017,16 @@ def _apply_reply(rig: Rig, inp: Mapping[str, object]) -> list[Action]:
             payload: str | Mapping[str, object] = _usable_challenge(_mapping(supplied))
         else:
             payload = _value_for(word, code, rig.now)
-        reply = _reply_for(word, code, payload, shape=shape)
+        # The case names a §6.5a cell and the payload decides it (§6.5a): checking
+        # the two against each other keeps the vector's own dialect claim meaningful
+        # instead of letting this file paste whatever cell it was handed onto a
+        # payload that spells something else.
+        # The cell is the payload's own (§6.5a); a case that declares one declares
+        # the same fact, so the two are checked against each other rather than one
+        # of them pasted over the other.
+        derived = _dialect_name(_CONTROLS[word], payload)
+        assert shape in ("", derived), f"{word}: declared {shape}, the payload spells {derived}"
+        reply = _reply_for(word, code, payload)
     return rig.reply_object(reply)
 
 
@@ -1697,9 +1758,9 @@ def test_an_unlisted_code_never_becomes_an_auth_failure(code: int) -> None:
     rig = Rig()
     rig.start(token=False)
     rig.reply("keyexchange")
-    rig.reply("getkey2", shape="lower_code_object")
+    rig.reply("getkey2")
     assert rig.machine.state is AuthState.ACQUIRING
-    actions = rig.reply("getjwt", code, shape="upper_code_object")
+    actions = rig.reply("getjwt", code)
     assert len(actions) == 1
     first = actions[0]
     assert isinstance(first, Fail)
@@ -1852,12 +1913,12 @@ def test_refresh_failures_are_per_session_across_passes() -> None:
     assert rig.machine.refresh_failures == 3
     rig.reply("keyexchange")  # the token branch: a key first, then the token (§4.4a)
     rig.reply("getkey")
-    rig.reply("authwithtoken", shape="upper_code_object")
+    rig.reply("authwithtoken")
     assert _state_of(rig) is AuthState.AUTHENTICATED
     assert rig.machine.refresh_failures == 3  # a successful login is not the reset
     rig.request_key("refresh")
     rig.reply("getkey")
-    rig.reply("refreshjwt", shape="upper_code_object")
+    rig.reply("refreshjwt")
     assert rig.machine.refresh_failures == 0  # the only reset (§4.6)
 
 
@@ -1898,7 +1959,6 @@ def test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits() -> None:
     assert (
         rig.reply(
             "authwithtoken",
-            shape="upper_code_object",
             value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "tokenRights": 4},
         )
         == []
@@ -1909,7 +1969,6 @@ def test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits() -> None:
     rig.reply("getkey")
     actions = rig.reply(
         "checktoken",
-        shape="upper_code_object",
         value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": ROTTEN_TOKEN_TEXT},
     )
     assert [type(a) for a in actions] == [Emit]
@@ -1950,7 +2009,6 @@ def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
     rig.reply("getkey")
     actions = rig.reply(
         "authwithtoken",
-        shape="upper_code_object",
         value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": TOKEN_TEXT},
     )
     assert actions == []
@@ -1963,9 +2021,9 @@ def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
 
 def test_parse_key_salt_reads_the_documented_object() -> None:
     """§3.1/§3.1a: ``{key, salt, hashAlg}`` in the lowercase-``code`` dialect."""
-    salt = parse_key_salt(_reply_for("getkey2", 200, _challenge(), shape="lower_code_object"))
+    salt = parse_key_salt(_reply_for("getkey2", 200, _challenge()))
     assert salt == KeySalt(key=KEY_HEX, salt=SALT_HEX, hash_alg=HashAlg.SHA256)
-    sha1 = parse_key_salt(_reply_for("getkey2", 200, _challenge(algorithm=None), shape="lower_code_object"))
+    sha1 = parse_key_salt(_reply_for("getkey2", 200, _challenge(algorithm=None)))
     assert sha1.hash_alg is HashAlg.SHA1  # absent means SHA1 [X + P]
 
 
@@ -1982,13 +2040,13 @@ def test_parse_key_salt_names_an_unusable_challenge_and_never_guesses() -> None:
     ]
     for value in cases:
         with pytest.raises(LoxoneProtocolError) as caught:
-            parse_key_salt(_reply_for("getkey2", 200, value, shape="lower_code_object"))
+            parse_key_salt(_reply_for("getkey2", 200, value))
         assert caught.value.reason == "salt-unusable"
     with pytest.raises(LoxoneProtocolError) as caught:
-        parse_key_salt(_reply_for("getkey2", 200, "a bare string", shape="lower_code_object"))
+        parse_key_salt(_reply_for("getkey2", 200, "a bare string"))
     assert caught.value.reason == "salt-unusable"
     with pytest.raises(LoxoneUnsupportedError) as unsupported:
-        parse_key_salt(_reply_for("getkey2", 200, _challenge(algorithm="MD5"), shape="lower_code_object"))
+        parse_key_salt(_reply_for("getkey2", 200, _challenge(algorithm="MD5")))
     assert unsupported.value.reason == "hash-alg-unsupported"
 
 
@@ -1997,9 +2055,7 @@ def test_a_non_hex_challenge_key_fails_the_pass_as_connection_class() -> None:
     rig = Rig()
     rig.start(token=False)
     rig.reply("keyexchange")
-    actions = rig.reply(
-        "getkey2", value={"key": "3031...", "salt": SALT_HEX, "hashAlg": "SHA256"}, shape="lower_code_object"
-    )
+    actions = rig.reply("getkey2", value={"key": "3031...", "salt": SALT_HEX, "hashAlg": "SHA256"})
     assert len(actions) == 1
     first = actions[0]
     assert isinstance(first, Fail)
@@ -2252,7 +2308,7 @@ def _secured_request(created: datetime = BASE) -> SecuredRequest:
 
 def _salt_reply() -> LLResponse:
     """Return a ``getvisusalt`` success in §3.1's dialect."""
-    return _reply_for("getvisusalt", 200, _challenge(), shape="lower_code_object")
+    return _reply_for("getvisusalt", 200, _challenge())
 
 
 def test_the_queue_releases_exactly_one_entry_per_salt_reply() -> None:
@@ -2364,7 +2420,7 @@ def test_an_absent_or_unusable_valid_until_means_an_unknown_lifespan() -> None:
     rig2.start(token=True)
     rig2.reply("keyexchange")
     rig2.reply("getkey")
-    rig2.reply("authwithtoken", shape="upper_code_object", value={"tokenRights": 4})
+    rig2.reply("authwithtoken", value={"tokenRights": 4})
     assert rig2.machine.token is not None
     assert rig2.machine.next_refresh == rig2.now + auth.TOKEN_REFRESH_MIN_DELAY
 
@@ -2375,7 +2431,7 @@ def test_a_refresh_point_in_the_past_still_starts_the_refresh() -> None:
     rig.start(token=True)
     rig.reply("keyexchange")
     rig.reply("getkey")
-    rig.reply("authwithtoken", shape="upper_code_object", value={"tokenRights": 4})
+    rig.reply("authwithtoken", value={"tokenRights": 4})
     actions = rig.tick_due()
     assert len(actions) == 1
     first = actions[0]
@@ -2414,7 +2470,7 @@ def test_an_acquisition_reply_with_no_token_text_fails_the_pass(value: dict[str,
     rig = Rig()
     rig.start(token=False)
     rig.reply("keyexchange")
-    rig.reply("getkey2", shape="lower_code_object")
+    rig.reply("getkey2")
     assert _state_of(rig) is AuthState.ACQUIRING
     actions = rig.reply("getjwt", 200, value=value)
     assert len(actions) == 1
@@ -2436,7 +2492,7 @@ def test_the_weak_password_flag_is_stored_without_a_second_warning() -> None:
     rig = Rig()
     rig.start(token=False)
     rig.reply("keyexchange")
-    rig.reply("getkey2", shape="lower_code_object")
+    rig.reply("getkey2")
     rig.reply("getjwt", 200, value={**_grant(rig.now, text=ROTTEN_TOKEN_TEXT), "unsecurePass": False})
     assert rig.machine.weak_password is False
     assert rig.machine.weak_password_reported is False
@@ -2583,7 +2639,7 @@ def test_a_fresh_token_command_gets_its_own_retry_after_another_spent_one() -> N
     rig.reply("checktoken", 401)
     assert rig.machine.stale_key_retry_used is True
     rig.reply("getkey")
-    rig.reply("checktoken", 200, shape="upper_code_object")
+    rig.reply("checktoken", 200)
     assert _state_of(rig) is AuthState.AUTHENTICATED
     assert rig.machine.stale_key_retry_used is True  # still the last chain's reading
     rig.check()
@@ -2751,7 +2807,7 @@ def test_every_failure_the_machine_surfaces_names_a_reason_and_a_message() -> No
         rig.token_login()
         rig.enter_refreshing()
         rig.fail_refreshes(2)
-        return rig.reply("refreshjwt", 400, shape="upper_code_object")
+        return rig.reply("refreshjwt", 400)
 
     def deadline(rig: Rig) -> list[Action]:
         rig.start(token=False)
