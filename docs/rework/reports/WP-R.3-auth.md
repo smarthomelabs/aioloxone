@@ -30,8 +30,8 @@ LANE.json base_sha / base_ref          = 4f8feae40cfb73de8848c1c27667800af66b35c
 ```
 
 * The branch holds **exactly the one removal commit `a46acc8` plus this lane's own
-  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the twenty
-  commits of §2 (nine round-1 work commits, two report commits, nine round-3 fix
+  work** and nothing else: `git log --oneline a46acc8..HEAD` lists the twenty-two
+  commits of §2 (nine round-1 work commits, four report commits, nine round-3 fix
   commits), and
   `git diff --stat a46acc8 HEAD -- src tests` touches only the six row files.
 * **The files named in `.r3-forbidden` were never opened** — not read, not grepped,
@@ -75,11 +75,14 @@ ab95d69 commands: escape a text input in one pass                               
 8929b72 commands: drop the redundant f-string in secured_details                 # item 11
 c7f9899 tests: derive each fixture reply's dialect from its content              # item 4
 ceb1b6f tests: stop pinning the client identity to the document's example        # item 5
+949087a docs: answer the round-3 review of the auth lane
+b0c8016 docs: correct the round-3 gate numbers in the lane report
 ```
 
-Nine round-1 work commits, two report commits, nine round-3 fix commits — items 6
-and 9 share a commit because both edit the `getkey` reply handler, the others are
-one per review item. Twenty commits, twenty-one with this report's.
+Nine round-1 work commits, nine round-3 fix commits — items 6 and 9 share a commit
+because both edit the `getkey` reply handler, the others are one per review item —
+and four commits that only carry this report. Twenty-two in all; the commit that
+adds a line to §2 is always one behind the count, so this line is the last one.
 
 Diff vs the removal commit: `+7224 / −121` over the six row files (`auth.py`
 1368/56, `commands.py` 636/31, `crypto.py` 590/34, `test_auth.py` 3105/0,
