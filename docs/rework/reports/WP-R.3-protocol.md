@@ -969,14 +969,15 @@ passed.
 
 | check | command | result |
 |---|---|---|
-| ruff (lane) | `uv run --no-sync ruff check <7 lane sources> <6 lane tests>` | **All checks passed!** |
-| ruff format (lane) | `uv run --no-sync ruff format --check <same 13 files>` | **13 files already formatted** |
+| ruff (lane) | `uv run --no-sync ruff check <7 lane sources> <6 lane tests>` | **All checks passed!** — the 13 files are listed explicitly, as in §13: the directory form also walks the auth lane's stubs |
+| ruff (repo) | `uv run --no-sync ruff check . --output-format=concise` | **3613 findings, 0 naming a lane path** — all of them another lane's WP-H.2 stub, as in §6/§13 |
+| ruff format (lane) | `uv run --no-sync ruff format --check <same 13 files>` | **13 files already formatted**; repo-wide `--check .` names **26** files, **0** of them a lane file |
 | mypy (lane) | `uv run --no-sync mypy <7 lane sources> tests/protocol` | **Success: no issues found in 13 source files** |
 | mypy (repo) | `uv run --no-sync mypy` | **538 errors in 20 files**, `grep` over the seven lane paths and `tests/protocol/` → **0** — byte-equal to rounds 2 and 3, so the widened union broke no shipped annotation |
 | lane tests | `uv run --no-sync pytest tests/protocol -q` | **380 passed, 7 skipped** (round 3: 357 passed, 7 skipped: **+23 collected, +23 passing**) |
 | full suite | `uv run --no-sync pytest -q --continue-on-collection-errors --no-cov` | **55 failed, 492 passed, 8 skipped, 58 errors** — failure and error sets identical to round 3, passed up from 469 by exactly the 23 new tests |
 | coverage | `uv run --no-sync pytest tests/protocol -q` then `uv run --no-sync python scripts/check_coverage.py` | **100.00 %** on all seven lane modules; `ll.py` is **155 statements, 0 missing, 48 branches, 0 partial** (round 3: 159/52 — the deleted value-shape raise took four statements and four branches with it, so the lane still holds R.3's 100 %) |
-| coverage gate | `uv run --no-sync python scripts/check_coverage.py` | still exits 1 naming **32** non-lane modules, **none** of them a lane module (unchanged) |
+| coverage gate | `uv run --no-sync pytest -q --continue-on-collection-errors` (writes `coverage.json`) then `uv run --no-sync python scripts/check_coverage.py` | exits **1** naming **30** modules at or below 95 %, **0** of them a lane module — the 30 are `contract.py` (1), the `controls/` stubs (13), the `structure/` stubs (8), five `testing/` modules (`encoding`, `pytest_plugin`, `replay`, `server`, `structures`), and the three `src/aioloxone/protocol/` rows the **auth** lane owns (`auth.py`, `commands.py`, `crypto.py`). Round 3 recorded 32 for the same command; the count moves with which stubs the current suite imports, and no row of either list is a lane module |
 | prek (lane files) | `uv run --no-sync prek run <hook> --files <13 lane files + this report>` | **Passed** for `trailing-whitespace`, `end-of-file-fixer`, `check-added-large-files`, `detect-private-key`, `ruff-check`, `ruff-format`, **gitleaks**, `protected-files` and `guard-parity`; `check-yaml/json/toml/symlinks` and `agent-files*` skip (no matching files). Whole-tree `prek run --all-files` still cannot complete for the three reasons §18 records (the `0444` `LANE.json`, the report-only gate hook pointing at the absent `scripts/provenance/run_gate.sh`, `pytest-fast` collecting `tests/r3` without `tests/provenance/git_env.py`) — none of them round-4 |
 | provenance gate | `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed` | **BLOCKED — not runnable here**, unchanged: `scripts/provenance/` is absent from the lane tree by WP-H.2's allow-list (§10.1). The binding run is the orchestrator's `scripts/r3/gate.sh protocol` on the imported branch |
 | interface check | `scripts/provenance/interface_check.py src/aioloxone/protocol` | **BLOCKED** for the same reason. Substitute witness: `stubgen` over the seven lane modules, snapshot lines the rebuilt module fails to reproduce — `__init__` 0, `const` 1, `framing` 1, **`ll` 2**, `messages` 2, `tables` 1, `timebase` 1, **total 8** (round 3: 7). The one new line is `value: str \| Mapping[str, Any]`; the other `ll` line is still the `__all__` ordering. Read the delta table above: round 4 needs a snapshot regeneration |
@@ -1019,10 +1020,18 @@ the library — the lane will not touch the integration repository either way.
 ### Round-4 branch claim
 
 `.r3-removal` still carries `a503b5ce13c0bc048f23ec6b2ae9a4df43ed1fca`, and `git rev-list --count
-a503b5c..HEAD` is **13** after round 4 (twelve before it, plus round 4's code commit `ff49377` and this report
-commit): the branch is still exactly the lane base — the lane repository's one commit, whose bodies were
-stubs — plus this lane's own work, so no derived body ever preceded round 4 either (WP-H.2).
+a503b5c..HEAD` is **14** at the tip of round 4 (twelve after round 3, plus round 4's code commit `ff49377`, its
+report commit `85cc433`, and the number-correction commit this line ships in): the branch is still exactly the
+lane base — the lane repository's one commit, whose bodies were stubs — plus this lane's own work, so no
+derived body ever preceded round 4 either (WP-H.2).
 `R3_PREREWRITE` is `7de6aed`, matching `docs/provenance/prerewrite-rev`, and `.r3-forbidden`'s sha256 still
 equals `$R3_FORBIDDEN_SHA256`; neither file was rewritten. `git ls-files -- <the 13 lane paths>` lists all 13
 tracked, and round 4 touched only `src/aioloxone/protocol/ll.py`, `tests/protocol/test_ll.py` and this report
 (`git status` clean, no path outside the row).
+
+Two runbook lines could not run here and are not engineered around: `scripts/provenance/run_gate.sh
+--blocking --prerewrite 7de6aed` and `scripts/provenance/interface_check.py src/aioloxone/protocol` — the lane
+tree carries no `scripts/provenance/` (WP-H.2's allow-list; `ls scripts/provenance` → `No such file or
+directory`, re-confirmed this round). Both belong to the orchestrator's `scripts/r3/gate.sh protocol` on the
+imported branch, and the interface line there is the one place the `LLResponse.value` delta above will be
+judged.
