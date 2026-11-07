@@ -1,0 +1,49 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -234,3 +234,45 @@
+ fingerprint = 3300487303915940571
+ shape = "( N : N , N : N , N : N ) -> N : return S S { N } S { N } S { N }"
+ reason = "One shape window of a three-argument command builder that returns its path as one f-string: commands.ios(hmac_hash, uuid, action) -> f\"jdev/sps/ios/{hmac_hash}/{uuid}/{action}\", signature pinned by commands.pyi, string fixed by docs/spec/auth.md §6.1. One fingerprint, shape pass only; the two sibling builder windows of the same file stay counted. Added for src/aioloxone/protocol/commands.py (R.3 lane auth, reference scan)."
++
++# --- R.3 lane `contract` (patch 29): spans the contract fixes, judged FORCED or
++# boilerplate by the R.3 contract review (§2; round 3 at 5f74021). ---
++
++[[allow]]
++id = "tokendata-masked-repr"
++snippet = '''
++return (
++    f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
++    f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
++    f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
++)
++'''
++reason = "TokenData.__repr__ as docs/contract.md §TokenData forces it: the token value shown as '***', every other field as name=value!r in the order contract.pyi pins — the dataclass repr convention with one field masked. Verbatim (exact pass) and as this exact six-field f-string layout (shape pass) only. Added for src/aioloxone/contract.py (R.3 lane contract)."
++
++[[allow]]
++id = "tokendata-store-keys"
++pass = "exact"
++tokens = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
++shape = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
++reason = "The four shipped token-store keys of TokenData.to_mapping(), each the field of the same name: docs/contract.md §TokenData requires a store written before CG-G10-9/10 to load unchanged, so the keys are the field names in contract.pyi order. Exact pass only. Added for src/aioloxone/contract.py (R.3 lane contract)."
++
++[[allow]]
++id = "ast-parse-file-utf8"
++pass = "exact"
++tokens = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
++shape = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
++reason = "Parse one source file for an AST check: the stdlib idiom, with the explicit encoding ruff's unspecified-encoding rule requires. Exact pass only. Added for tests/test_redaction.py (R.3 lane contract: the no-second-personal-field-set check), which hit tests/protocol/test_no_io_imports.py."
++
++[[allow]]
++id = "parametrize-triple-table-close"
++pass = "shape"
++tokens = "] , ) def N ( N : N , N : N , N : N ) -> None :"
++shape = "] , ) def N ( N : N , N : N , N : N ) -> None :"
++reason = "The close of a parametrize table followed by the three-parameter test function it feeds: pytest arrangement, no logic. Added for tests/test_redaction.py (R.3 lane contract: the owner_hint table), which hit tests/structure/test_units.py."
++
++[[allow]]
++id = "local-record-dataclass-header"
++pass = "shape"
++fingerprint = 1665462505904297035
++shape = "N ( N = True , N = True , N = True ) class N : N : N N : N [ N , N ] N :"
++reason = "A test-local record declared with the project's mandated record decorator (@dataclass(frozen=True, slots=True, kw_only=True), docs/contract.md: every contract record is frozen/slots/kw-only) and its first annotated fields. One fingerprint, nothing wider. Added for tests/test_redaction.py (R.3 lane contract: the Leaky record of the raw-block test), which hit controls/system.py."
