@@ -84,9 +84,10 @@ class LoxoneConnectionError(LoxoneError):
 class LoxoneTimeoutError(LoxoneConnectionError):
     """A reply or keepalive did not arrive in time.
 
-    The Miniserver closes a silent socket after 5 minutes [D]; the library's
-    keepalive (30 s) and read watchdog (90 s) surface violations of that as
-    this error [O, old fork].
+    The Miniserver closes a silent socket after 5 minutes [D v16 p. 32]; the
+    library's keepalive (30 s) and read watchdog (90 s) surface violations of
+    that as this error [P] (``docs/spec/transport.md`` 6.1-6.3; the cadence
+    and the window are tuning constants).
     """
 
 
@@ -154,9 +155,10 @@ class LoxoneTokenError(LoxoneAuthError):
 class LoxoneUserBlockedError(LoxoneAuthError):
     """The user is blocked after too many failed logins.
 
-    Close code 4003 [D], [O, old fork]. Fatal: no retry [O, old fork] —
-    retrying extends the lockout. The device closes the socket right after
-    opening it.
+    Close code 4003 [D v16 p. 9]: blocked after too many failed logins, and
+    the socket closes right after it opens. Fatal: never retried [P] —
+    retrying extends the lockout (``docs/spec/auth.md`` 8.1,
+    ``docs/contract.md`` Errors).
     """
 
     def __init__(
@@ -173,7 +175,9 @@ class LoxoneUserBlockedError(LoxoneAuthError):
 class LoxoneUserDisabledError(LoxoneAuthError):
     """The connecting user was disabled on the Miniserver.
 
-    Close code 4006 [D], [O, old fork]. Fatal: no retry.
+    Close code 4006 [D v16 p. 35]: the connecting user is disabled on the
+    Miniserver. Fatal: never retried [P] (``docs/spec/auth.md`` 8.1,
+    ``docs/contract.md`` Errors).
     """
 
     def __init__(
