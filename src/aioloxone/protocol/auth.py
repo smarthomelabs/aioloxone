@@ -439,18 +439,23 @@ def _jwt_text(value: str) -> str | None:
     return value if all(_JWT_SEGMENT.fullmatch(segment) for segment in segments) else None
 
 
+#: The hex text both chains decode: whole byte pairs of hex digits, nothing else.
+_HEX_TEXT: Final[re.Pattern[str]] = re.compile(r"(?:[0-9a-fA-F]{2})+")
+
+
 def _is_hex(value: str) -> bool:
     """Return whether ``value`` is the hex text both chains decode (§3.2, §6.1).
 
     A challenge key that is not hex cannot be decoded by either chain, so it is
     **no usable key** — the ``salt-unusable`` reading of §6.4 — rather than a
     ``ValueError`` escaping the machine, which raises nothing past itself (§4.10).
+
+    Stricter than :meth:`bytes.fromhex` on purpose, in two ways the decode would
+    otherwise forgive: ASCII spaces are ignored there, and an odd digit count decodes
+    only to fail later. A key printed with a space in it, or with half a byte, is a
+    malformed reply and answers no key.
     """
-    try:
-        bytes.fromhex(value)
-    except ValueError:
-        return False
-    return True
+    return _HEX_TEXT.fullmatch(value) is not None
 
 
 def unknown_user_suspected(first: KeySalt, second: KeySalt) -> bool:
@@ -593,9 +598,10 @@ class AuthMachine:
 
     @property
     def key_issued_at(self) -> datetime | None:
-        """Return when the outstanding token key was issued (§4.4a).
+        """Return when the outstanding token key was **issued** (§4.4a).
 
-        Stored with every issued token key and **read by no rule** since T-28
+        Stored by the ``token-key.200-*`` rows, on the reply that carries the key,
+        not by the request that asked for it, and **read by no rule** since T-28
         retired the age gate: diagnostic metadata only, kept so a repair
         conversation can say when a key was fetched.
         """
@@ -812,12 +818,17 @@ class AuthMachine:
 
     def _token_key_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
         """Issue the command the fresh key was fetched for (§4.4a, ``token-key.200-*``)."""
-        del now  # the issue instant was stored when the key was requested (§4.4a)
         if code != _CODE_OK:
             return self._fail_pass(LoxoneConnectionError(reason="key-request-rejected", code=code))
         key = _key_from_value(reply)
-        if key is None:
-            return self._fail_pass(LoxoneProtocolError(reason="salt-unusable"))
+        if key is None or not _is_hex(key):
+            # Same reading as a ``getkey2`` challenge that carries no decodable key
+            # (§3.1a, §6.1): a key neither chain can decode is no usable key, and it
+            # must not escape this machine as the ``ValueError`` of the hex decode.
+            return self._fail_pass(_unusable_challenge())
+        # Rows ``token-key.200-*`` store the instant with the *issued* key, so the
+        # stamp belongs to this reply, not to the request that fetched it (§4.4a).
+        self._key_issued_at = now
         token = self._token
         if token is None:  # pragma: no cover - no §4.10 transition holds TOKEN_KEY
             # without a token: every key request is issued for a purpose that needs
@@ -1011,7 +1022,12 @@ class AuthMachine:
         return [self._send("getkey2", command_builders.getkey2(self._encoded_user()))]
 
     def _close(self, code: int | None) -> list[Action]:
-        """Route a close: fatal for ``4003``/``4006`` in any state, else ``IDLE``."""
+        """Route a close: fatal for ``4003``/``4006`` in any state, else ``IDLE``.
+
+        A close during a refresh also counts one failure and can be the failure that
+        exhausts the §4.6 limit, which fails the attempt instead of returning to
+        ``IDLE``.
+        """
         self._diagnostics = ()
         reason = _FATAL_CLOSE_CODES.get(code) if code is not None else None
         if reason is not None:

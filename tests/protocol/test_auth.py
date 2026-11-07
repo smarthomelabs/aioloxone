@@ -2033,6 +2033,58 @@ def test_a_getkey_reply_with_no_key_is_not_read_as_an_empty_key() -> None:
         assert first.error.reason == "salt-unusable"
 
 
+@pytest.mark.parametrize("value", ["0", "zz", "3031...", "  ", "00 11", KEY_HEX + "z"])
+def test_a_getkey_key_that_is_not_hex_is_no_usable_key(value: str) -> None:
+    """§4.4a, §3.2: a key neither chain can decode fails as a challenge does.
+
+    The token commands hash the token under ``bytes.fromhex(key)``, so a key that is
+    not hex text is not a key: the ``getkey2`` reading of §3.1a and §6.1 makes it
+    ``salt-unusable`` and returns it as an action. Letting the hex decode run instead
+    would push a bare ``ValueError`` past a machine that promises to raise nothing
+    (§4.10), and a transport that does not expect one would die on a device quirk.
+    """
+    rig = Rig()
+    rig.start(token=True)
+    rig.reply("keyexchange")
+    actions = rig.reply("getkey", value=value)
+    assert len(actions) == 1, value
+    first = actions[0]
+    assert isinstance(first, Fail)
+    assert first.error.reason == "salt-unusable", value
+    assert isinstance(first.error, LoxoneProtocolError), value
+    assert rig.machine.state is AuthState.FAILED
+    assert rig.machine.token is not None  # a bad key says nothing about the token (§4.6)
+    # The key never becomes part of a command, so nothing printable carries it.
+    assert str(value) not in repr(first)
+
+
+def test_the_key_stamp_is_the_instant_the_key_reply_arrived() -> None:
+    """Rows ``token-key.200-*``: ``now`` is the reply's instant, not the request's.
+
+    ``key_issued_at`` is the diagnostic that lets a repair conversation say how old a
+    spent key is (§4.4a, T-28 retired the age *gate* but kept the stamp). Stamped on
+    the request it would report the age of a round trip that had not happened yet, so
+    every row that stores it is a reply row.
+    """
+    rig = Rig()
+    rig.start(token=True)
+    rig.reply("keyexchange")
+    issued = rig.now + timedelta(seconds=3)
+    rig.at(issued)
+    rig.reply("getkey")
+    assert rig.machine.key_issued_at == issued
+    rig.reply("authwithtoken")
+    # The next chain, one minute later: asking for a key stores nothing, and the stamp
+    # moves exactly when the second key arrives.
+    rig.at(issued + timedelta(minutes=1))
+    rig.tick_due()
+    assert rig.machine.key_issued_at == issued, "a request out there stores no instant"
+    later = rig.now + timedelta(seconds=5)
+    rig.at(later)
+    rig.reply("getkey")
+    assert rig.machine.key_issued_at == later
+
+
 @given(
     value=st.one_of(
         st.none(),
