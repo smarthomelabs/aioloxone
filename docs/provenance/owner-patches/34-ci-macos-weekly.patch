@@ -1,0 +1,21 @@
+diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
+index 4c36501..97e6502 100644
+--- a/.github/workflows/ci.yaml
++++ b/.github/workflows/ci.yaml
+@@ -7,4 +7,8 @@ on:
+   pull_request:
+   workflow_dispatch:
++  schedule:
++    # Weekly full matrix (macOS included): macOS minutes are billed at 10x on a
++    # private repository, so pushes and pull requests run Linux only.
++    - cron: "41 4 * * 1"
+
+ concurrency:
+@@ -76,5 +80,6 @@ jobs:
+       matrix:
+         python: ["3.13", "3.14"]
+-        os: [ubuntu-latest, macos-latest]
++        # macOS only for tags, manual runs and the weekly schedule (10x billing).
++        os: ${{ fromJSON(((github.event_name == 'push' && github.ref_type != 'tag') || github.event_name == 'pull_request') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+     steps:
+       - uses: actions/checkout@v7

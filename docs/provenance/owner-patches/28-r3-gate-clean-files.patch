@@ -1,0 +1,742 @@
+diff --git a/scripts/provenance/run_gate.sh b/scripts/provenance/run_gate.sh
+index 5e3e6ae..1738c33 100755
+--- a/scripts/provenance/run_gate.sh
++++ b/scripts/provenance/run_gate.sh
+@@ -470,6 +470,16 @@ fi
+
+ # The pre-rewrite comparison (finding L-5): the same targets against this
+ # repository at the pre-R.3 commit, interface masked, bodies and tests compared.
++# --clean-baseline (patch 28): a file the pin's own docs/provenance/AUDIT.md
++# classes Clean is in that corpus itself, so its untouched lines matched by
++# construction (RUN-R.3: a Clean file "stays and is only adapted"). It is judged
++# on the lines changed since the pin instead; windows verbatim in its pin
++# version are inherited, and everything else — a paste from any other
++# pre-rewrite file included — is judged as before. The pin's Clean files also
++# leave the prerewrite corpus: they are the lanes' copy input, so only derived
++# pre-rewrite code is evidence there. Classification and baseline
++# both come from the pin, which blocking mode has just verified, never from a
++# tree or a flag the judged process controls.
+ if [ -n "$PREREWRITE" ]; then
+     pre_src="${REPO}@${PREREWRITE}:src"
+     pre_tests="${REPO}@${PREREWRITE}:tests"
+@@ -480,7 +490,8 @@ if [ -n "$PREREWRITE" ]; then
+         else
+             pre_args=(uv run --no-sync python scripts/provenance/similarity.py
+                 --ref "prerewrite=${pre_src}" --ref "prerewrite-tests=${pre_tests}"
+-                --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST")
++                --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST"
++                --clean-baseline "$PREREWRITE")
+             [ -n "${PROVENANCE_CACHE_DIR:-}" ] && pre_args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
+             [ -n "${PROVENANCE_JSON_DIR:-}" ] && pre_args+=(--json "${PROVENANCE_JSON_DIR}/prerewrite.json")
+             if [ "$MODE" = "report" ]; then
+diff --git a/scripts/provenance/similarity.py b/scripts/provenance/similarity.py
+index 0c00f8d..714608e 100755
+--- a/scripts/provenance/similarity.py
++++ b/scripts/provenance/similarity.py
+@@ -46,6 +46,16 @@ Pass one ``--ref`` per corpus::
+ Extraction is read-only over the given repositories: the script never writes to
+ them and never talks to a remote.
+
++``--clean-baseline REV`` (the pre-rewrite scan) judges a file that ``REV``'s
++own ``docs/provenance/AUDIT.md`` classes *Clean* only on what changed since
++``REV``: a winnowed window counts only when it touches a line added or edited
++since the file's ``REV`` version, and a window that version itself produces (in
++the same pass) is inherited, not a hit. A Clean file compared with its own
++pre-rewrite copy is otherwise a match by construction; anything a lane adds —
++pasted from any other pre-rewrite file — is still judged in full. The Clean
++files of ``REV`` also leave a corpus read at ``REV`` (they are copy input), so
++only the derived pre-rewrite files are evidence.
++
+ Exit codes: ``0`` clean (or with ``--report-only``), ``1`` a file is over
+ threshold, ``2`` a usage or configuration error (bad ref, unreadable corpus,
+ bad allow-list).
+@@ -55,6 +65,7 @@ from __future__ import annotations
+
+ import argparse
+ import ast
++import difflib
+ import json
+ import keyword
+ import os
+@@ -684,6 +695,98 @@ def load_interface_mask(directory: Path) -> InterfaceMask:
+     return InterfaceMask(directory=directory, entries=entries)
+
+
++# --------------------------------------------------------------------------- #
++# Clean baseline (``--clean-baseline``)
++# --------------------------------------------------------------------------- #
++
++#: An AUDIT.md row that classes a path Clean: ``| `path` | Clean | ...``.
++_CLEAN_ROW = re.compile(r"^\| `([^`]+)` \| Clean \|", re.MULTILINE)
++AUDIT_PATH = "docs/provenance/AUDIT.md"
++
++
++@dataclass(frozen=True, slots=True, kw_only=True)
++class CleanBaselines:
++    """The Clean files of one revision and their sources at it.
++
++    Both the classification and the sources are read from the same commit —
++    in the gate that is the pre-rewrite pin, an ancestor of ``main`` that no
++    lane can rewrite — so the judged process chooses neither which files are
++    Clean nor what they looked like.
++    """
++
++    repo: Path
++    rev: str
++    clean: frozenset[str]
++
++    def covers(self, ref: RefSpec, resolved: str) -> bool:
++        """Return True when *ref* reads this baseline's repository at its revision."""
++        try:
++            same_repo = ref.repo.resolve() == self.repo
++        except OSError:
++            return False
++        return same_repo and resolved == self.rev
++
++    def source_for(self, path: Path) -> str | None:
++        """Return *path*'s source at the revision when the revision classes it Clean."""
++        try:
++            relative = path.resolve().relative_to(self.repo).as_posix()
++        except ValueError:
++            return None
++        if relative not in self.clean:
++            return None
++        try:
++            return _git(self.repo, "show", f"{self.rev}:{relative}")
++        except ScanError:
++            return None  # Clean at the revision but not a file there: judged in full
++
++
++def load_clean_baselines(repo: Path, rev: str) -> CleanBaselines:
++    """Read the Clean rows of *rev*'s ``AUDIT.md`` in *repo*.
++
++    Raises :class:`ScanError` when the revision does not resolve or carries no
++    audit: a baseline that cannot be read is a configuration error, never a
++    silent full or empty judgement.
++    """
++    top = Path(_git(repo, "rev-parse", "--show-toplevel").strip()).resolve()
++    resolved = _git(top, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
++    audit = _git(top, "show", f"{resolved}:{AUDIT_PATH}")
++    return CleanBaselines(repo=top, rev=resolved, clean=frozenset(_CLEAN_ROW.findall(audit)))
++
++
++def changed_lines(baseline: str, source: str) -> frozenset[int]:
++    """Return the 1-based lines of *source* that are not an unchanged line of *baseline*."""
++    old = baseline.splitlines()
++    new = source.splitlines()
++    changed: set[int] = set()
++    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
++        if tag in {"replace", "insert"}:
++            changed.update(range(j1 + 1, j2 + 1))
++    return frozenset(changed)
++
++
++def baseline_fingerprints(baseline: str, pass_name: str) -> frozenset[int]:
++    """Return every ``k``-token fingerprint of *baseline* in one pass, before winnowing."""
++    return frozenset(gram.fp for gram in grams_for(tokenise(baseline, pass_name), pass_name=pass_name))
++
++
++def _against_baseline(
++    selected: Sequence[Gram], *, source: str, baseline: str, pass_name: str
++) -> tuple[list[Gram], frozenset[int]]:
++    """Split *selected* for a Clean file: the judged grams, and the fingerprints it inherits.
++
++    A gram is judged when it touches a line changed since *baseline* (an edit,
++    an insertion). A judged gram whose fingerprint *baseline* already produced in
++    the same pass is inherited rather than a hit: the file's own Clean version
++    explains it as well as any other corpus file could — a moved block in the
++    exact pass, a Clean test adapted with new names in the shape pass. Nothing
++    else is inherited, so a window pasted from another pre-rewrite file that the
++    Clean version did not already contain is judged as it always was.
++    """
++    changed = changed_lines(baseline, source)
++    judged = [gram for gram in selected if any(line in changed for line in range(gram.first_line, gram.last_line + 1))]
++    return judged, baseline_fingerprints(baseline, pass_name)
++
++
+ def drop_masked(grams: Sequence[Gram], spans: Sequence[tuple[int, int]]) -> list[Gram]:
+     """Return the grams that touch no masked token range."""
+     if not spans:
+@@ -1015,12 +1118,19 @@ def cache_path(directory: Path, ref: RefSpec, resolved: str, pass_name: str) ->
+     )
+
+
+-def build_corpus(refs: Sequence[RefSpec], *, directory: Path, offline: bool = False) -> Corpus:
++def build_corpus(
++    refs: Sequence[RefSpec], *, directory: Path, offline: bool = False, clean: CleanBaselines | None = None
++) -> Corpus:
+     """Build both pass corpora from *refs*, reading the cache when it is valid.
+
+     A cache entry is keyed by the *resolved* revision, so a ref that moved
+     rebuilds by itself. Only fingerprint sets are cached, never source text.
+
++    With *clean*, a ref of the baseline repository at the baseline revision
++    leaves out the files that revision classes Clean: they are the lanes' copy
++    input (RUN-R.3), so a window shared with one is no evidence of derivation —
++    a window that a derived file of the same tree also holds still is.
++
+     Raises :class:`ScanError` when a reference cannot be read, or when *offline*
+     is set and a corpus is not cached yet.
+     """
+@@ -1040,7 +1150,10 @@ def build_corpus(refs: Sequence[RefSpec], *, directory: Path, offline: bool = Fa
+                     )
+                     raise ScanError(message)
+                 payload = _fingerprint_ref(ref, pass_name=pass_name, directory=directory, resolved=resolved)
++            skipped = clean.clean if clean is not None and clean.covers(ref, resolved) else frozenset()
+             for name, values in payload.items():
++                if name in skipped:
++                    continue
+                 if pass_name == EXACT:
+                     files.append(f"{ref.label}:{name}")
+                 owners.update((fp, f"{ref.label}:{name}") for fp in values if fp not in owners)
+@@ -1094,6 +1207,10 @@ class PassResult:
+     sources: tuple[str, ...]
+     masked: int = 0
+     excused: int = 0
++    #: Clean baseline: winnowed windows on unchanged lines (not judged) and
++    #: judged windows the baseline itself produces (not hits).
++    inherited: int = 0
++    baseline_excused: int = 0
+
+     @property
+     def percent(self) -> float:
+@@ -1117,6 +1234,8 @@ class FileResult:
+
+     path: str
+     passes: tuple[PassResult, ...]
++    #: The Clean-baseline revision this file was judged against, if any.
++    baseline: str | None = None
+
+     @property
+     def violated(self) -> bool:
+@@ -1137,13 +1256,14 @@ class FileResult:
+         return any(result.scannable for result in self.passes)
+
+
+-def scan_source(
++def scan_source(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
+     source: str,
+     *,
+     pass_name: str,
+     corpus: Corpus,
+     entries: Sequence[AllowEntry] = (),
+     interface: InterfaceSlice | None = None,
++    baseline: str | None = None,
+ ) -> PassResult:
+     """Run one pass over *source* and report its similarity to *corpus*.
+
+@@ -1154,6 +1274,10 @@ def scan_source(
+     *interface* (from ``--mask-interface``) additionally masks the interface the
+     snapshot pins for this module; see :func:`interface_spans`. Both masks count
+     towards ``masked``.
++
++    *baseline* (from ``--clean-baseline``) is a Clean file's own source at the
++    pre-rewrite revision: only what changed since then is judged, see
++    :func:`_against_baseline`.
+     """
+     tokens = tokenise(source, pass_name)
+     sequences = [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)]
+@@ -1163,9 +1287,15 @@ def scan_source(
+     all_grams = grams_for(tokens, pass_name=pass_name)
+     grams = drop_masked(all_grams, spans)
+     selected = winnow(grams)
++    inherited_total = 0
++    from_baseline: frozenset[int] = frozenset()
++    if baseline is not None:
++        judged, from_baseline = _against_baseline(selected, source=source, baseline=baseline, pass_name=pass_name)
++        inherited_total = len(selected) - len(judged)
++        selected = judged
+     excused = allowed_fingerprints(entries, pass_name)
+     owners = corpus.owners(pass_name)
+-    in_corpus = [gram for gram in selected if gram.fp in owners]
++    in_corpus = [gram for gram in selected if gram.fp in owners and gram.fp not in from_baseline]
+     hits = [gram for gram in in_corpus if gram.fp not in excused]
+     return PassResult(
+         pass_name=pass_name,
+@@ -1176,16 +1306,19 @@ def scan_source(
+         sources=tuple(sorted({owners[gram.fp] for gram in hits})),
+         masked=len(all_grams) - len(grams),
+         excused=len(in_corpus) - len(hits),
++        inherited=inherited_total,
++        baseline_excused=sum(1 for gram in selected if gram.fp in from_baseline and gram.fp in owners),
+     )
+
+
+-def hit_shapes(
++def hit_shapes(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
+     source: str,
+     *,
+     pass_name: str,
+     corpus: Corpus,
+     entries: Sequence[AllowEntry] = (),
+     interface: InterfaceSlice | None = None,
++    baseline: str | None = None,
+ ) -> list[tuple[tuple[int, int], str, int, str]]:
+     """Return ``(line range, token text, fingerprint, corpus file)`` for each hit window.
+
+@@ -1201,8 +1334,12 @@ def hit_shapes(
+     excused = allowed_fingerprints(entries, pass_name)
+     owners = corpus.owners(pass_name)
+     found: list[tuple[tuple[int, int], str, int, str]] = []
+-    for gram in winnow(grams):
+-        if gram.fp not in owners or gram.fp in excused:
++    selected = winnow(grams)
++    from_baseline: frozenset[int] = frozenset()
++    if baseline is not None:
++        selected, from_baseline = _against_baseline(selected, source=source, baseline=baseline, pass_name=pass_name)
++    for gram in selected:
++        if gram.fp not in owners or gram.fp in excused or gram.fp in from_baseline:
+             continue
+         text = " ".join(token.text for token in tokens[gram.start : gram.end + 1])
+         found.append(((gram.first_line, gram.last_line), text, gram.fp, owners[gram.fp]))
+@@ -1217,6 +1354,7 @@ def shape_report(  # noqa: PLR0913 - the scan context is what callers already ho
+     entries: Sequence[AllowEntry],
+     root: Path | None,
+     mask: InterfaceMask | None = None,
++    clean: CleanBaselines | None = None,
+ ) -> str:
+     """Print every hit window of one file, for a reviewer writing an allow-list entry."""
+     by_display = {_display(path, root=root): path for path in files}
+@@ -1228,10 +1366,11 @@ def shape_report(  # noqa: PLR0913 - the scan context is what callers already ho
+     except OSError:
+         return ""
+     names = mask.interface_for(path) if mask is not None else None
++    baseline = clean.source_for(path) if clean is not None else None
+     lines = []
+     for pass_name in PASSES:
+         for (first, last), text, fp, owner in hit_shapes(
+-            source, pass_name=pass_name, corpus=corpus, entries=entries, interface=names
++            source, pass_name=pass_name, corpus=corpus, entries=entries, interface=names, baseline=baseline
+         ):
+             lines.append(f"      {pass_name} {first}-{last}  {owner}\n        fingerprint {fp}\n        tokens {text}")
+     return "\n".join(lines)
+@@ -1253,23 +1392,30 @@ def target_files(paths: Sequence[Path]) -> list[Path]:
+     return sorted(set(found))
+
+
+-def scan_file(
++def scan_file(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
+     path: Path,
+     *,
+     corpus: Corpus,
+     entries: Sequence[AllowEntry] = (),
+     root: Path | None = None,
+     mask: InterfaceMask | None = None,
++    clean: CleanBaselines | None = None,
+ ) -> FileResult:
+-    """Scan one target file in both passes, masked by *mask* when it has a snapshot."""
++    """Scan one target file in both passes, masked by *mask* when it has a snapshot.
++
++    With *clean*, a file the baseline revision classes Clean is judged only on
++    what changed since that revision (``--clean-baseline``).
++    """
+     try:
+         source = path.read_text(encoding="utf-8")
+     except OSError as exc:
+         message = f"cannot read {path}: {exc}"
+         raise ScanError(message) from exc
+     names = mask.interface_for(path) if mask is not None else None
++    baseline = clean.source_for(path) if clean is not None else None
+     return FileResult(
+         path=_display(path, root=root),
++        baseline=clean.rev if baseline is not None and clean is not None else None,
+         passes=tuple(
+             scan_source(
+                 source,
+@@ -1277,6 +1423,7 @@ def scan_file(
+                 corpus=corpus,
+                 entries=entries,
+                 interface=names,
++                baseline=baseline,
+             )
+             for name in PASSES
+         ),
+@@ -1321,6 +1468,12 @@ def format_result(result: FileResult) -> str:
+     if sources:
+         more = f" (+{len(sources) - MAX_SOURCES_SHOWN} more)" if len(sources) > MAX_SOURCES_SHOWN else ""
+         row += f"\n      reference: {', '.join(sources[:MAX_SOURCES_SHOWN])}{more}"
++    if result.baseline is not None:
++        row += (
++            f"\n      clean baseline {result.baseline[:12]}: judged on changed lines only "
++            f"(exact {exact.inherited} / shape {shape.inherited} unchanged window(s) not judged, "
++            f"{exact.baseline_excused} / {shape.baseline_excused} already in the baseline)"
++        )
+     if not result.scannable:
+         row += "\n      note: shorter than the token window in both passes, nothing to compare"
+     return row
+@@ -1359,6 +1512,7 @@ def results_to_json(results: Sequence[FileResult], corpus: Corpus, refs: Sequenc
+             {
+                 "path": result.path,
+                 "violated": result.violated,
++                "clean_baseline": result.baseline,
+                 "scannable": result.scannable,
+                 "passes": {
+                     item.pass_name: {
+@@ -1367,6 +1521,8 @@ def results_to_json(results: Sequence[FileResult], corpus: Corpus, refs: Sequenc
+                         "hits": item.hits,
+                         "masked": item.masked,
+                         "excused": item.excused,
++                        "inherited": item.inherited,
++                        "baseline_excused": item.baseline_excused,
+                         "lines": [list(span) for span in item.lines],
+                         "reference": list(item.sources),
+                     }
+@@ -1444,15 +1600,25 @@ def main(argv: Sequence[str] | None = None) -> int:
+         "(declaration heads, pinned fields/aliases/imports): a byte-identical public "
+         "interface is required by CG-5 and is not evidence of derivation",
+     )
++    parser.add_argument(
++        "--clean-baseline",
++        dest="clean_baseline",
++        default=None,
++        metavar="REV",
++        help=f"judge a target that REV's own {AUDIT_PATH} classes Clean only on the lines it changed "
++        "since REV (windows its REV version already has are inherited, not hits); read from the "
++        "repository of the current directory. The pre-rewrite scan passes the pin",
++    )
+     args = parser.parse_args(argv)
+
+     try:
+         specs, entries, paths, directory = _config(args)
+         mask = load_interface_mask(Path(args.mask_interface)) if args.mask_interface else None
+-        corpus = build_corpus(specs, directory=directory, offline=args.offline)
++        clean = load_clean_baselines(Path.cwd(), args.clean_baseline) if args.clean_baseline else None
++        corpus = build_corpus(specs, directory=directory, offline=args.offline, clean=clean)
+         files = target_files(paths)
+         root = Path(args.root) if args.root else None
+-        results = [scan_file(path, corpus=corpus, entries=entries, root=root, mask=mask) for path in files]
++        results = [scan_file(path, corpus=corpus, entries=entries, root=root, mask=mask, clean=clean) for path in files]
+     except ScanError as exc:
+         print(f"{MODULE}: error: {exc}", file=sys.stderr)
+         return 2
+@@ -1470,11 +1636,17 @@ def main(argv: Sequence[str] | None = None) -> int:
+             f"  interface mask: {args.mask_interface} ({len(mask.entries)} snapshot(s), "
+             f"{covered} target file(s) masked)"
+         )
++    if clean is not None:
++        judged = [result.path for result in results if result.baseline is not None]
++        print(
++            f"  clean baseline: {AUDIT_PATH} at {clean.rev[:12]} ({len(clean.clean)} Clean path(s); "
++            f"{len(judged)} target file(s) judged on their changes only: {', '.join(judged) or '-'})"
++        )
+     for result in results:
+         if args.all_files or result.violated or result.pass_result(EXACT).hits or result.pass_result(SHAPE).hits:
+             print(format_result(result))
+             if args.show_shapes:
+-                print(shape_report(files, result, corpus=corpus, entries=entries, root=root, mask=mask))
++                print(shape_report(files, result, corpus=corpus, entries=entries, root=root, mask=mask, clean=clean))
+     print(summary(results))
+     if args.json_out:
+         Path(args.json_out).write_text(
+diff --git a/tests/provenance/test_run_gate.py b/tests/provenance/test_run_gate.py
+index 7956eae..c156d20 100644
+--- a/tests/provenance/test_run_gate.py
++++ b/tests/provenance/test_run_gate.py
+@@ -999,3 +999,61 @@ def test_a_shallow_clone_skips_the_pin_bound_tests(tmp_path: Path, pin: str) ->
+     assert probe.returncode == 0, combined
+     assert "1 skipped" in combined
+     assert f"pin {pin} not present in this clone" in combined
++
++
++def test_patch28_an_adapted_clean_file_is_judged_on_its_changes_only(
++    branch_clone: Path, reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
++) -> None:
++    """Patch 28: a file the pin's AUDIT.md classes Clean is not judged against itself.
++
++    R.3 lane ``contract`` failed its gate on ``tests/test_errors.py`` (41 %
++    exact) although the lane only appended to it: the pin copy of the same
++    file is in the prerewrite corpus. The Clean file as the pin carries it,
++    plus a new test of the lane's own, must pass the blocking run.
++    """
++    body = _git_ok(["show", f"{pin}:tests/test_errors.py"], branch_clone)
++    lane_test = (
++        '\n\ndef test_patch28_lane_work() -> None:\n    """New lane work."""\n'
++        "    marks = [n * 3 + 1 for n in range(9) if n % 4]\n    assert sum(marks) == 82\n"
++    )
++    (branch_clone / "tests" / "test_errors.py").write_text(body + lane_test, encoding="utf-8")
++    env = _env(reference_repository, tmp_path / "lane", real_cache) | {"PROVENANCE_TARGETS": ""}
++    targets = tmp_path / "targets"
++    targets.write_text("tests/test_errors.py\n", encoding="utf-8")
++    result = _run(["--blocking", "--targets-file", str(targets), "--prerewrite", pin], env, repo=branch_clone)
++    combined = result.stdout + result.stderr
++    assert result.returncode == 0, combined
++    assert "judged on their changes only: tests/test_errors.py" in result.stdout
++    assert "scan prerewrite: ran, flagged 0" in result.stdout
++
++
++def test_patch28_a_clean_file_still_flags_a_paste_from_a_ported_file(
++    branch_clone: Path, reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
++) -> None:
++    """Patch 28's abuse case: a Clean file is no hiding place for derived code.
++
++    The Clean ``tests/test_errors.py`` gains the body of the pin's *Ported*
++    ``tests/protocol/test_ll.py``: changed lines, windows the Clean version
++    never had, so the prerewrite scan flags it as it would any new file.
++    """
++    body = _git_ok(["show", f"{pin}:tests/test_errors.py"], branch_clone)
++    ported = _git_ok(["show", f"{pin}:tests/protocol/test_ll.py"], branch_clone)
++    (branch_clone / "tests" / "test_errors.py").write_text(body + "\n\n" + ported, encoding="utf-8")
++    env = _env(reference_repository, tmp_path / "lane", real_cache) | {
++        "PROVENANCE_TARGETS": "",
++        "PROVENANCE_JSON_DIR": str(tmp_path / "json"),
++    }
++    targets = tmp_path / "targets"
++    targets.write_text("tests/test_errors.py\n", encoding="utf-8")
++    result = _run(["--blocking", "--targets-file", str(targets), "--prerewrite", pin], env, repo=branch_clone)
++    combined = result.stdout + result.stderr
++    assert result.returncode == 1, combined
++    assert "scan prerewrite: ran, flagged 1" in result.stdout
++    report = json.loads((tmp_path / "json" / "prerewrite.json").read_text(encoding="utf-8"))
++    (entry,) = report["files"]
++    assert entry["clean_baseline"], "the Clean file was judged against its baseline"
++    pasted_from = body.count("\n") + 1
++    for pass_name in ("exact", "shape"):
++        result_pass = entry["passes"][pass_name]
++        assert result_pass["hits"] > 0, pass_name
++        assert all(first >= pasted_from for first, _ in result_pass["lines"]), "only the pasted lines are hits"
+diff --git a/tests/provenance/test_similarity.py b/tests/provenance/test_similarity.py
+index 5230c0c..ef93e9c 100644
+--- a/tests/provenance/test_similarity.py
++++ b/tests/provenance/test_similarity.py
+@@ -867,3 +867,241 @@ def test_main_with_mask_passes_and_without_mask_fails(
+     base = ["--ref", f"golden={reference_repository}@HEAD:reference_impl.py", "--cache-dir", str(corpus_cache)]
+     assert similarity.main([*base, "--mask-interface", str(snapshot_dir), str(target)]) == 0
+     assert similarity.main([*base, str(target)]) == 1, "without the mask the interface itself flags"
++
++
++# --------------------------------------------------------------------------- #
++# --clean-baseline: a Clean file is judged on what changed since the pin (patch 28)
++# --------------------------------------------------------------------------- #
++
++#: A Clean harness module for the baseline repository: written for these tests,
++#: shaped nothing like the golden reference, long enough for both windows.
++_CLEAN_HARNESS = '''"""A Clean harness module: present at the pin, classed Clean there."""
++
++
++def tally(rows: list[tuple[str, int]], floor: int) -> dict[str, int]:
++    """Sum the counts per key, dropping rows under the floor."""
++    out: dict[str, int] = {}
++    for key, count in rows:
++        if count < floor:
++            continue
++        out[key] = out.get(key, 0) + count
++    return out
++
++
++def widest(names: list[str]) -> str:
++    """Return the longest name, the first one on a tie."""
++    best = ""
++    for name in names:
++        if len(name) > len(best):
++            best = name
++    return best
++
++
++def describe(rows: list[tuple[str, int]], floor: int) -> str:
++    """Render the tally as one sorted line."""
++    totals = tally(rows, floor)
++    head = widest(list(totals))
++    parts = [f"{key}={totals[key]}" for key in sorted(totals)]
++    return head + ": " + ", ".join(parts)
++'''
++
++_AUDIT = """# Provenance audit
++
++| file | class | package | exact / shape | cit | evidence |
++|---|---|---|---|---|---|
++| `src/pkg/clean.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 0 | none |
++| `src/pkg/ported.py` | Ported | A.3 | 9.9 / 9.9 | 1 | a file:line citation |
++"""
++
++
++@pytest.fixture
++def pin_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
++    """A repository whose pin carries an audit, one Clean and one Ported file.
++
++    The scan reads the baseline from the repository of the current directory,
++    as ``run_gate.sh`` runs it, so the test changes into it.
++    """
++    repo = tmp_path / "repo"
++    (repo / "src" / "pkg").mkdir(parents=True)
++    (repo / "docs" / "provenance").mkdir(parents=True)
++    (repo / "src" / "pkg" / "clean.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
++    (repo / "src" / "pkg" / "ported.py").write_text(_golden("reference_impl.py"), encoding="utf-8")
++    (repo / "docs" / "provenance" / "AUDIT.md").write_text(_AUDIT, encoding="utf-8")
++    _git(repo, "init", "-q")
++    _git(repo, "add", "-A")
++    _git(repo, "commit", "-q", "-m", "pin")
++    pin = subprocess.run(
++        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
++        cwd=repo,
++        env=isolated_env(),
++        capture_output=True,
++        text=True,
++        check=True,
++    ).stdout.strip()
++    monkeypatch.chdir(repo)
++    return repo, pin
++
++
++def _pin_args(repo: Path, pin: str, tmp_path: Path, *extra: str) -> list[str]:
++    return [
++        "--ref",
++        f"pre={repo}@{pin}:src",
++        "--cache-dir",
++        str(tmp_path / "cache"),
++        "--allowlist",
++        str(ALLOWLIST),
++        "--json",
++        str(tmp_path / "report.json"),
++        *extra,
++    ]
++
++
++def _file_report(tmp_path: Path, path: str) -> dict[str, Any]:
++    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
++    return next(item for item in report["files"] if item["path"] == path)
++
++
++def test_clean_baseline_judges_an_untouched_clean_file_on_nothing(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """The R.3 false positive: a Clean file compared with its own pin copy.
++
++    The control run without the option is the defect (100 % exact against
++    itself); with the pin as baseline nothing changed, so nothing is judged.
++    """
++    repo, pin = pin_repository
++    target = "src/pkg/clean.py"
++    assert similarity.main(_pin_args(repo, pin, tmp_path, target)) == 1, "control: the self-match flags"
++    assert _file_report(tmp_path, target)["passes"][similarity.EXACT]["share"] == pytest.approx(1.0)
++    capsys.readouterr()
++
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, target)) == 0
++    out = capsys.readouterr().out
++    assert "1 target file(s) judged on their changes only: src/pkg/clean.py" in out
++    entry = _file_report(tmp_path, target)
++    assert entry["clean_baseline"] == pin
++    assert entry["passes"][similarity.EXACT]["grams"] == 0
++    assert entry["passes"][similarity.EXACT]["inherited"] > 0
++
++
++def test_clean_baseline_still_flags_a_paste_from_another_pre_rewrite_file(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """The abuse case: derived code pasted into a Clean file is judged in full.
++
++    The paste is the golden *renamed* copy of the Ported file, so it is caught
++    by the shape pass alone — inheritance never reaches a window the Clean
++    version did not have.
++    """
++    repo, pin = pin_repository
++    clean = repo / "src" / "pkg" / "clean.py"
++    clean.write_text(_CLEAN_HARNESS + "\n\n" + _golden("renamed_copy.py"), encoding="utf-8")
++    first_pasted = _CLEAN_HARNESS.count("\n") + 3
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/clean.py")) == 1
++    out = capsys.readouterr().out
++    assert "FLAG src/pkg/clean.py" in out
++    shape = _file_report(tmp_path, "src/pkg/clean.py")["passes"][similarity.SHAPE]
++    assert shape["share"] > similarity.SHARE_MAX[similarity.SHAPE]
++    assert shape["reference"] == ["pre:src/pkg/ported.py"]
++    assert all(first >= first_pasted for first, _ in shape["lines"]), "only the pasted lines are hits"
++
++
++def test_clean_baseline_inherits_a_moved_and_renamed_clean_body(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """Adapting a Clean file — reordering it, renaming inside it — is not derivation.
++
++    The pin here also holds a *Ported* twin of the Clean module (the R.3 case:
++    ``tests/test_contract.py`` shares windows with the Ported
++    ``tests/protocol/test_ll.py``), so the twin keeps every window in the
++    corpus. Every line of the adapted version differs from the pin, yet each
++    window it produces is one the Clean version already produced in the same
++    pass: inherited, not a hit.
++    """
++    repo, _ = pin_repository
++    (repo / "src" / "pkg" / "twin.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
++    audit = repo / "docs" / "provenance" / "AUDIT.md"
++    audit.write_text(
++        audit.read_text(encoding="utf-8") + "| `src/pkg/twin.py` | Ported | A.3 | 9.9 / 9.9 | 0 | none |\n",
++        encoding="utf-8",
++    )
++    _git(repo, "add", "-A")
++    _git(repo, "commit", "-q", "-m", "a ported twin")
++    pin = subprocess.run(
++        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
++        cwd=repo,
++        env=isolated_env(),
++        capture_output=True,
++        text=True,
++        check=True,
++    ).stdout.strip()
++    blocks = _CLEAN_HARNESS.split("\n\n\n")
++    adapted = "\n\n\n".join([blocks[0], blocks[3], blocks[2], blocks[1]])
++    adapted = adapted.replace("rows", "entries").replace("floor", "minimum").replace("totals", "sums")
++    (repo / "src" / "pkg" / "clean.py").write_text(adapted, encoding="utf-8")
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "src/pkg/clean.py")) == 1, "control: the shape pass sees it"
++    capsys.readouterr()
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/clean.py")) == 0
++    shape = _file_report(tmp_path, "src/pkg/clean.py")["passes"][similarity.SHAPE]
++    assert shape["grams"] > 0, "the changed lines were judged"
++    assert shape["baseline_excused"] > 0, "the twin's windows were found and inherited"
++    assert shape["hits"] == 0
++
++
++def test_clean_baseline_never_covers_a_file_the_pin_does_not_class_clean(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """Only the pin's own audit decides what is Clean, never the working tree's.
++
++    A working-tree ``AUDIT.md`` that reclassifies the Ported file is what a
++    judged process could write; the scan reads the classification from the
++    baseline revision, so the untouched Ported file still flags in full.
++    """
++    repo, pin = pin_repository
++    audit = repo / "docs" / "provenance" / "AUDIT.md"
++    audit.write_text(audit.read_text(encoding="utf-8").replace("| Ported |", "| Clean |"), encoding="utf-8")
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/ported.py")) == 1
++    out = capsys.readouterr().out
++    assert "0 target file(s) judged on their changes only" in out
++    entry = _file_report(tmp_path, "src/pkg/ported.py")
++    assert entry["clean_baseline"] is None
++    assert entry["passes"][similarity.EXACT]["share"] == pytest.approx(1.0)
++
++
++def test_clean_baseline_without_an_audit_is_a_configuration_error(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """A baseline revision with no audit to read is exit 2, never a silent pass or full scan."""
++    repo, pin = pin_repository
++    _git(repo, "rm", "-q", "docs/provenance/AUDIT.md")
++    _git(repo, "commit", "-q", "-m", "no audit")
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", "HEAD", "src/pkg/clean.py")) == 2
++    assert "docs/provenance/AUDIT.md" in capsys.readouterr().err
++
++
++def test_changed_lines_marks_edits_and_inserts_only() -> None:
++    before = "a\nb\nc\nd\n"
++    after = "a\nB\nc\nnew\nd\n"
++    assert similarity.changed_lines(before, after) == frozenset({2, 4})
++    assert similarity.changed_lines(before, before) == frozenset()
++
++
++def test_clean_baseline_takes_the_clean_files_out_of_the_corpus_only(
++    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    """A new file that reuses Clean pin code is not flagged; one that reuses Ported code is.
++
++    The Clean files are what the lane build copies in (RUN-R.3), so they are no
++    evidence in the prerewrite corpus — the derived files stay in it.
++    """
++    repo, pin = pin_repository
++    (repo / "src" / "pkg" / "from_clean.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
++    (repo / "src" / "pkg" / "from_ported.py").write_text(_golden("renamed_copy.py"), encoding="utf-8")
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "src/pkg/from_clean.py")) == 1, "control"
++    capsys.readouterr()
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/from_clean.py")) == 0
++    capsys.readouterr()
++    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/from_ported.py")) == 1
++    entry = _file_report(tmp_path, "src/pkg/from_ported.py")
++    assert entry["clean_baseline"] is None, "a new path is never Clean"
++    assert entry["passes"][similarity.SHAPE]["reference"] == ["pre:src/pkg/ported.py"]

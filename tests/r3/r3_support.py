@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -31,20 +32,74 @@ from types import ModuleType
 # tests/provenance/conftest.py pattern).
 _SIMILARITY_PATH = "scripts/provenance/similarity.py"
 
+#: This checkout's root: the patch files are looked up in it, wherever they now live.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: The two homes of a delivered patch. A proposed patch sits under ``proposed-patches/``
+#: until the owner applies it; the owner may then move it into ``owner-patches/``
+#: (``proposed-patches/README.md``). The tests name a patch by file name and take it
+#: from whichever directory holds it, so the move is not a red build.
+PATCH_HOMES: tuple[str, ...] = ("docs/provenance/proposed-patches", "docs/provenance/owner-patches")
+
+
+def shipped_patch(name: str, repo_root: Path = _REPO_ROOT) -> str:
+    """The repository-relative path of the delivered patch *name*, in either home.
+
+    Falls back to the ``proposed-patches/`` spelling when neither home holds it, so a
+    caller's own ``exists()`` assertion names the path it expected.
+    """
+    for home in PATCH_HOMES:
+        if (repo_root / home / name).is_file():
+            return f"{home}/{name}"
+    return f"{PATCH_HOMES[0]}/{name}"
+
+
 #: The attachment that carries the WP-H.2 script changes (protected paths).
-ATTACHMENT = "docs/provenance/proposed-patches/20-r3-lane-repository-sandbox.patch"
+ATTACHMENT = shipped_patch("20-r3-lane-repository-sandbox.patch")
 
 #: WP-H.4's dispatch verifier, the patch that continues the apply order.
-ATTACHMENT_24 = "docs/provenance/proposed-patches/24-r3-dispatch-lane-verification.patch"
+ATTACHMENT_24 = shipped_patch("24-r3-dispatch-lane-verification.patch")
 
 #: WP-H.4's false-positive package. It re-rolls the two Seatbelt files, so the pair at
 #: ``HEAD`` is patch 21's output sitting on patch 20's — a chain walk that skips 21
 #: reads that as drift and refuses to run.
-ATTACHMENT_21 = "docs/provenance/proposed-patches/21-r3-false-positives.patch"
+ATTACHMENT_21 = shipped_patch("21-r3-false-positives.patch")
 
 #: The attachment that carries the WP-H.3 gate (``scripts/r3`` and
 #: ``scripts/provenance`` are owner-only, so the gate is delivered as a patch).
-ATTACHMENT_H3 = "docs/provenance/proposed-patches/25-r3-gate-outside-the-lane.patch"
+ATTACHMENT_H3 = shipped_patch("25-r3-gate-outside-the-lane.patch")
+
+#: The protocol lane's allowlist entries (``scripts/provenance/allowlist.toml``).
+ATTACHMENT_27 = shipped_patch("27-r3-protocol-allowlist.patch")
+
+#: The gate's Clean-file judgement (``similarity.py``, ``run_gate.sh``) and the
+#: allowlist entries of the contract, auth, protocol-tests and structure lanes,
+#: applied together in the owner's second R.3 batch in the order 28 → 30 → 29 → 32 → 33.
+ATTACHMENT_28 = shipped_patch("28-r3-gate-clean-files.patch")
+ATTACHMENT_30 = shipped_patch("30-r3-auth-allowlist.patch")
+ATTACHMENT_29 = shipped_patch("29-r3-contract-allowlist.patch")
+ATTACHMENT_32 = shipped_patch("32-r3-protocol-tests-allowlist.patch")
+ATTACHMENT_33 = shipped_patch("33-r3-structure-allowlist.patch")
+
+#: Every applied attachment that moves a file under ``scripts/r3`` or
+#: ``scripts/provenance``, in the order the owner applied them (``bf31da7`` for
+#: 20 → 21 → 24 → 25, then 27, then 28 → 30 → 29 → 32 → 33). ``main`` carries their output: the pre-chain base of
+#: such a file is what is left after taking these off ``HEAD``'s blob, newest first
+#: (:func:`pre_chain_base`). The guard patches (17, 22) are not here: the owner ran
+#: ``ruff format`` over ``scripts/guard/_policy.py`` when applying them, so they no
+#: longer reverse-apply byte for byte, and no script these helpers build is a guard file.
+SCRIPT_CHAIN: tuple[str, ...] = (
+    ATTACHMENT,
+    ATTACHMENT_21,
+    ATTACHMENT_24,
+    ATTACHMENT_H3,
+    ATTACHMENT_27,
+    ATTACHMENT_28,
+    ATTACHMENT_30,
+    ATTACHMENT_29,
+    ATTACHMENT_32,
+    ATTACHMENT_33,
+)
 
 #: The files ``scripts/r3/gate.sh`` refuses to run unless they hash to the
 #: orchestrator's base-ref blobs (WP-H.3): the gate's own toolchain.
@@ -606,11 +661,62 @@ def apply_chain(dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) 
     return "replayed"
 
 
-def chain_scripts(repo_root: Path, dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) -> Path:
-    """The committed version of each file in *includes*, with *patches* replayed on them in order.
+def pre_chain_base(repo_root: Path, relative: str, *, base: str = "") -> bytes:
+    """*relative* as it stood before the applied :data:`SCRIPT_CHAIN`, derived from *base*.
 
-    The base is ``git show`` — the tree the hunks were cut against — never the working
-    copy, which already carries the delivered chain (the WP-H.2 rule). Only files the
+    ``main`` carries the chain's output (the owner applied 20, 21, 24 and 25 in
+    ``bf31da7`` and 27 in ``54d65d6``), so the committed blob is no longer the tree
+    the hunks were cut against. The base is recovered without reading history: lay the
+    blob in a scratch directory and ``git apply --reverse`` every chain attachment that
+    carries a hunk for *relative*, newest first (the only order that survives patch 21
+    and 25 re-rolling lines patch 20 wrote). A reverse step that does not apply means
+    *base* is not the chain's output for this file — the shipped patches and the shipped
+    scripts have drifted apart — and that is an assertion failure, never a silent
+    fallback to the committed bytes.
+
+    The default *base* ``""`` reads the index (``git show :<path>``), not ``HEAD``: in
+    the pre-commit hook the owner's staged patch application is what is being judged,
+    and after the commit the index equals ``HEAD``.
+    """
+    shown = subprocess.run(
+        ["git", "show", f"{base}:{relative}"],  # noqa: S607 -- git on PATH: ask *this* repo for the committed blob
+        cwd=repo_root,
+        capture_output=True,
+        env=git_env.isolated_env(),
+        check=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="r3-pre-chain-") as scratch:
+        work = Path(scratch)
+        target = work / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(shown.stdout)
+        for attachment in reversed(SCRIPT_CHAIN):
+            patch = repo_root / attachment
+            assert patch.exists(), f"shipped attachment missing: {attachment}"
+            if relative not in _patch_paths(patch):
+                continue
+            done = subprocess.run(
+                ["git", "apply", "--reverse", f"--include={relative}", str(patch.resolve())],  # noqa: S607
+                cwd=work,
+                capture_output=True,
+                text=True,
+                env=git_env.isolated_env(),
+                check=False,
+            )
+            assert done.returncode == 0, (
+                f"{base}:{relative} does not carry {Path(attachment).name}: taking the chain back off "
+                f"failed at that hop, so the shipped patch and the shipped file have drifted apart.\n{done.stderr}"
+            )
+        assert target.exists(), f"{relative} did not exist before the chain; it has no pre-chain base"
+        return target.read_bytes()
+
+
+def chain_scripts(repo_root: Path, dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) -> Path:
+    """The pre-chain version of each file in *includes*, with *patches* replayed on them in order.
+
+    The base is :func:`pre_chain_base` — ``HEAD``'s blob with the applied chain taken
+    back off, i.e. the tree the hunks were cut against — never the committed bytes as
+    they stand, which already carry the delivered chain. Only files the
     given attachments actually carry a ``diff`` for are laid down or replayed, so two
     calls into the same ``dest`` cannot clobber each other's work: ``materialize_patch25``
     builds ``dispatch.sh`` from one chain and ``gate.sh`` from another. Each replay is
@@ -629,14 +735,7 @@ def chain_scripts(repo_root: Path, dest: Path, patches: Sequence[Path], includes
             continue
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shown = subprocess.run(
-            ["git", "show", f"HEAD:{relative}"],  # noqa: S607 -- git on PATH: ask *this* repo for the committed blob
-            cwd=repo_root,
-            capture_output=True,
-            env=git_env.isolated_env(),
-            check=True,
-        )
-        target.write_bytes(shown.stdout)
+        target.write_bytes(pre_chain_base(repo_root, relative))
         target.chmod(0o755 if relative.endswith(".sh") else 0o644)
     for patch in patches:
         # An attachment in the chain that moves none of these files is skipped, not
@@ -686,11 +785,10 @@ def materialize_patch20(repo_root: Path, dest: Path) -> Path:
     scripts.mkdir(parents=True, exist_ok=True)
 
     modified = ("dispatch.sh", "gate.sh", "sandbox-run.sh", "sandbox.sb")
-    # Each file walks the shipped chain from the committed version it was cut
-    # against. They are not all in the same place: ``dispatch.sh`` is still
-    # patch 20's base, while the Seatbelt pair and ``gate.sh`` already carry
-    # patch 20 inside a later rewrite, which ``replay_chain`` reads as carried
-    # rather than as drift.
+    # Each file walks 20 -> 21 from its pre-chain base (``HEAD`` with the applied
+    # chain reverse-applied, :func:`pre_chain_base`), so both hops apply for real and
+    # the result is the state right after patch 21 — before 24 and 25 re-roll
+    # ``dispatch.sh`` and ``gate.sh``.
     for name in modified:
         replay_chain(repo_root, dest, f"scripts/r3/{name}", (ATTACHMENT, ATTACHMENT_21))
 
@@ -917,7 +1015,11 @@ def replay_chain(
     *,
     base: str = "HEAD",
 ) -> list[tuple[str, str]]:
-    """Lay *relative* as committed at *base* and walk *chain* over it, in shipped order.
+    """Lay *relative*'s pre-chain base and walk *chain* over it, in shipped order.
+
+    The base is :func:`pre_chain_base`: the blob at *base* with every applied
+    :data:`SCRIPT_CHAIN` attachment taken back off, so each hop of *chain* meets the
+    pre-image it was cut against and has to apply for real.
 
     Each attachment is asked the same four questions (:func:`patch_state`); only a
     ``pre-patch`` one writes. The returned journal — ``(attachment, state)`` per hop —
@@ -927,14 +1029,7 @@ def replay_chain(
     """
     target = dest / relative
     target.parent.mkdir(parents=True, exist_ok=True)
-    shown = subprocess.run(
-        ["git", "show", f"{base}:{relative}"],  # noqa: S607
-        cwd=repo_root,
-        capture_output=True,
-        env=git_env.isolated_env(),
-        check=True,
-    )
-    target.write_bytes(shown.stdout)
+    target.write_bytes(pre_chain_base(repo_root, relative, base=base))
     mode = None
     listed = subprocess.run(
         ["git", "ls-tree", base, "--", relative],  # noqa: S607
@@ -966,10 +1061,10 @@ def materialize_patch25(repo_root: Path, dest: Path) -> Path:
     :func:`test_patch25_applies_on_the_reduced_chain_too` fails the day that stops
     being true.
 
-    The owner applies the delivered chain to the repository as well as shipping it, so
-    a base that already holds an attachment's output is used as it stands
-    (:func:`apply_patch`, WP-H.0's rule in ``tests/meta/test_guard_budget.py``); a base
-    that matches neither side is refused.
+    The owner has applied the chain to ``main``, so every hop starts from the pre-chain
+    base :func:`pre_chain_base` derives by reverse-applying it; each hop therefore
+    applies for real, and :func:`test_the_shipped_chain_is_replayed_from_the_committed_base`
+    checks the walk lands on the committed bytes.
 
     Returns the scratch ``scripts/r3`` directory; the gate toolchain the tests
     plant into a synthetic repository lands in ``dest/scripts/provenance``.
@@ -978,8 +1073,10 @@ def materialize_patch25(repo_root: Path, dest: Path) -> Path:
     apply_patch(dest, repo_root / ATTACHMENT_24, ("scripts/r3/dispatch.sh",))
     apply_patch(dest, repo_root / ATTACHMENT_H3, ("scripts/r3/gate.sh", "scripts/r3/dispatch.sh"))
     prov = dest / "scripts/provenance"
-    shutil.copyfile(repo_root / "scripts/provenance/run_gate.sh", prov / "run_gate.sh")
+    (prov / "run_gate.sh").write_bytes(pre_chain_base(repo_root, "scripts/provenance/run_gate.sh"))
+    (prov / "run_gate.sh").chmod(0o755)
     apply_patch(dest, repo_root / ATTACHMENT_H3, ("scripts/provenance/run_gate.sh",))
+    apply_patch(dest, repo_root / ATTACHMENT_28, ("scripts/provenance/run_gate.sh",))
     for tool in GATE_TOOLS:
         if not (prov / tool).exists():
             shutil.copyfile(repo_root / "scripts/provenance" / tool, prov / tool)

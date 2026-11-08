@@ -54,3 +54,500 @@ pass = "shape"
 tokens = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
 shape = "N [ N , ... ] = ( ) N : N [ N , ... ] = ( )"
 reason = "A run of annotated, empty-container constants (Final[...] = () style). Added for src/aioloxone/structure/diff.py."
+
+[[allow]]
+id = "auth-command-word-set"
+pass = "exact"
+tokens = '"keyexchange" , "getkey" , "getkey2" , "getvisusalt" , "getjwt" , "gettoken" , "checktoken" , "refreshjwt" , "refreshtoken" , "authwithtoken" , "killtoken" ,'
+shape = '"keyexchange" , "getkey" , "getkey2" , "getvisusalt" , "getjwt" , "gettoken" , "checktoken" , "refreshjwt" , "refreshtoken" , "authwithtoken" , "killtoken" ,'
+reason = "The eleven auth command words docs/spec/protocol.md §6.9 lists, in the spec's own order: a protocol fact, not expression. Added for src/aioloxone/protocol/const.py (LL_AUTH_COMMAND_WORDS, the one constant §6.9/§10.5 require) and tests/protocol/test_ll.py, which restates the documented set to pin the constant against the spec."
+
+[[allow]]
+id = "frozenset-of-strings"
+pass = "shape"
+tokens = "N ( { S , S , S , S , S , S , S , S ,"
+shape = "N ( { S , S , S , S , S , S , S , S ,"
+reason = "The opening of a frozenset({...}) of eight or more string literals: a word list or a module-name list held as an immutable set. Data only, no logic; deliberately anchored on the `N ( {` opener so plain __all__ lists and other string sequences are not excused by it. Added for src/aioloxone/protocol/const.py (the docs/spec/protocol.md §6.9 auth word set) and tests/protocol/test_no_io_imports.py (the forbidden-module list)."
+
+[[allow]]
+id = "parenthesised-import-list"
+pass = "shape"
+tokens = "import ( N , N , N , N , N ,"
+shape = "import ( N , N , N , N , N ,"
+reason = "The opening of any parenthesised import list (`from a.b import (` and `from a.b.c import (` alike; ruff TID252 bans the relative form, so the A.2 package layout is spelt absolutely). It names modules and names, no logic: the absolute twin of relative-import-header. Added for src/aioloxone/protocol/framing.py, messages.py and tests/protocol/test_framing.py, test_ll.py, test_timebase.py."
+
+[[allow]]
+id = "single-name-import-pair"
+pass = "shape"
+tokens = "from N . N . N import N from N . N . N import N"
+shape = "from N . N . N import N from N . N . N import N"
+reason = "Two consecutive one-name absolute imports from sibling subpackage modules (`from aioloxone.protocol.x import Y`). Package layout, not expression. Added for src/aioloxone/protocol/tables.py, whose import block hit on the shape alone."
+
+[[allow]]
+id = "string-keyed-attribute-dict"
+pass = "shape"
+tokens = "S : N . N , S : N . N , S : N . N , S : N . N ,"
+shape = "S : N . N , S : N . N , S : N . N , S : N . N ,"
+reason = "A dict literal whose values are plain attribute reads, one key per field: the shape of rendering a dataclass under the vector key names docs/spec/vectors pins. No logic, only a field-to-key table. Added for src/aioloxone/protocol/messages.py (the expected_events projection) and tests/protocol/test_framing.py."
+
+[[allow]]
+id = "messages-pinned-tables-import"
+pass = "exact"
+tokens = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
+shape = "from aioloxone . protocol . tables import ( DaytimerTableEntry , StateEntry , TextEntry , WeatherTableEntry ,"
+reason = "The import docs/provenance/interface/aioloxone/protocol/messages.pyi pins verbatim (the four table-entry names, sorted), spelt in its parenthesised TYPE_CHECKING form so the interface mask does not see it. Added for src/aioloxone/protocol/messages.py."
+
+[[allow]]
+id = "text-state-event-field-map"
+pass = "exact"
+tokens = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
+shape = "TextStateEvent ( uuid = entry . uuid , icon_uuid = entry . icon_uuid , text = entry . text )"
+reason = "One TextStateEvent per text-table entry, field for field: docs/spec/protocol.md §3's field-name map fixes every name on both sides (TextEntry.icon_uuid/.text -> TextStateEvent.icon_uuid/.text) and the contract fixes the keyword form. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
+
+[[allow]]
+id = "daytimer-event-field-map"
+pass = "exact"
+tokens = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
+shape = "DaytimerEvent ( uuid = entry . uuid , default_value = entry . default_value , entries = entry . timers )"
+reason = "One DaytimerEvent per daytimer record, field for field: docs/spec/protocol.md §3's field-name map fixes DaytimerTableEntry.timers -> DaytimerEvent.entries and the contract fixes the other names. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
+
+[[allow]]
+id = "weather-event-field-map"
+pass = "exact"
+tokens = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
+shape = "WeatherEvent ( uuid = entry . uuid , last_update = entry . last_update , entries = entry . forecasts )"
+reason = "One WeatherEvent per weather record, field for field: docs/spec/protocol.md §3's field-name map fixes WeatherTableEntry.forecasts -> WeatherEvent.entries and .last_update -> .last_update. Added for src/aioloxone/protocol/messages.py (to_contract_events)."
+
+[[allow]]
+id = "framing-public-names-import"
+pass = "exact"
+tokens = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
+shape = "FrameDecoder , FrameState , MessageHeader , MessageType , decode_frame_text , header_carries_body , header_is_estimated , parse_header ,"
+reason = "Public names of docs/provenance/interface/aioloxone/protocol/framing.pyi in the order ruff's isort gives them: a test importing the module under test. Added for tests/protocol/test_framing.py."
+
+[[allow]]
+id = "test-file-repo-root"
+pass = "exact"
+tokens = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
+shape = "Path ( __file__ ) . resolve ( ) . parents [ 2 ]"
+reason = "The stock pathlib idiom for the repository root from a file two directories down (tests/<pkg>/test_x.py). Added for tests/protocol/test_no_io_imports.py, which locates src/aioloxone/protocol with it."
+
+[[allow]]
+id = "ast-walk-import-filter"
+pass = "exact"
+tokens = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
+shape = "for node in ast . walk ( tree ) : if isinstance ( node , ast . Import )"
+reason = "The stdlib ast module's own iteration idiom (walk every node, pick the Import ones), as the ast documentation spells it. Exact pass only, so no other walk is excused by shape. Added for tests/protocol/test_no_io_imports.py."
+
+[[allow]]
+id = "parametrize-string-pair-rows"
+pass = "shape"
+tokens = "( S , S ) , ( S , S ) ,"
+shape = "( S , S ) , ( S , S ) ,"
+reason = "Rows of a pytest.mark.parametrize table of (input, expected) string pairs: test data, no logic. Added for tests/protocol/test_ll.py (the command-word extraction table)."
+
+[[allow]]
+id = "pytest-raises-opening"
+pass = "shape"
+tokens = "def N ( ) -> None : with N . N ( N , N = S ) :"
+shape = "def N ( ) -> None : with N . N ( N , N = S ) :"
+reason = "A test function that opens with `with pytest.raises(Error, match=...):` — the pytest idiom for 'this call refuses', no logic. Added for tests/protocol/test_timebase.py and tests/protocol/test_ll.py."
+
+[[allow]]
+id = "parse-then-isinstance-test"
+pass = "shape"
+tokens = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
+shape = "def N ( ) -> None : N = N ( S ) assert N ( N , N )"
+reason = "A test that feeds one literal to the function under test and asserts the result's type first (`reply = parse_ll('...'); assert isinstance(reply, X)`): pytest arrangement, no logic. Added for tests/protocol/test_ll.py."
+
+[[allow]]
+id = "keyword-name-argument-run"
+pass = "shape"
+tokens = "N = N , N = N , N = N , N = N , N = N , N = N ,"
+shape = "N = N , N = N , N = N , N = N , N = N , N = N ,"
+reason = "Six or more `field=name` keyword arguments in a row: constructing a wide contract dataclass from already-bound locals. Only bare names qualify (no call, attribute or arithmetic in a value), so no computation is excused. Added for src/aioloxone/protocol/tables.py (_weather_entry builds the eleven-field contract WeatherEntry in docs/spec/protocol.md §5.4's order)."
+
+# --- R.3 lane `auth` (patch 30): windows the R.3 auth review judged FORCED (spec,
+# vectors, interface snapshot or library calling convention), branch wp/R.3-auth
+# at 297b35b. The lane's DERIVED window (commands.py text_input_value body) is
+# deliberately not excused here: the lane rewrites it. ---
+
+[[allow]]
+id = "cryptography-cipher-and-der-imports"
+pass = "exact"
+tokens = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
+shape = "from cryptography . hazmat . primitives . ciphers import Cipher , algorithms , modes from cryptography . hazmat . primitives . serialization import load_der_public_key"
+reason = "The two `cryptography` imports AES-256-CBC (docs/spec/auth.md §7.1) and the DER SPKI public-key load (§2.3) need, in the module paths the library publishes and the order ruff's isort writes. Names only, no logic. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
+
+[[allow]]
+id = "aes-cbc-session-cipher"
+pass = "exact"
+tokens = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
+shape = "Cipher ( algorithms . AES ( self . key ) , modes . CBC ( self . iv ) )"
+reason = "The `cryptography` library's one spelling of an AES-CBC cipher, built from the `key` and `iv` fields crypto.pyi pins on SessionKey (docs/spec/auth.md §7.1). The call expression only: what is done with the encryptor/decryptor (padding, final-block handling) stays scanned. Exact pass only. Added for src/aioloxone/protocol/crypto.py (SessionKey.aes_encrypt and aes_decrypt, R.3 lane auth)."
+
+[[allow]]
+id = "keyexchange-hex-key-iv-payload"
+pass = "exact"
+tokens = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
+shape = 'f" { session . key . hex ( ) } : { session . iv . hex ( ) } "'
+reason = "The key-exchange plaintext docs/spec/auth.md §2.1 fixes as `{hex(key)}:{hex(iv)}`, written over the `session` parameter crypto.pyi pins on rsa_encrypt_session_key and the SessionKey fields it pins. The f-string only, not the statement around it. Exact pass only. Added for src/aioloxone/protocol/crypto.py (R.3 lane auth)."
+
+[[allow]]
+id = "token-to-tokendata-field-map"
+pass = "exact"
+tokens = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
+shape = "TokenData ( token = self . token , valid_until = loxone_time_to_2009_epoch ( self . valid_until ) , hash_alg = self . hash_alg . value ,"
+reason = "The first three fields of Token.to_data(): each TokenData field (contract.pyi order) from the Token field of the same name, `valid_until` through the timebase helper docs/spec/auth.md §9.2 and protocol.md §9 name for the 2009 base, and the StrEnum's `.value` because TokenData.hash_alg is `str`. A field table, no logic (the twin of text-state-event-field-map). Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
+
+[[allow]]
+id = "auth-machine-identity-fields"
+pass = "exact"
+tokens = "self . _client_uuid = client_uuid self . _client_info = client_info"
+shape = "self . _client_uuid = client_uuid self . _client_info = client_info"
+reason = "AuthMachine.__init__ storing two of the keyword parameters auth.pyi pins (`client_uuid`, `client_info`, §4.3) under their own names with the private-attribute underscore: Python's constructor idiom, no logic. Exact pass only. Added for src/aioloxone/protocol/auth.py (R.3 lane auth)."
+
+[[allow]]
+id = "test-auth-public-names-import"
+pass = "exact"
+tokens = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+shape = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth)."
+
+[[allow]]
+id = "spki-der-public-bytes"
+pass = "exact"
+tokens = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
+shape = ". public_bytes ( encoding = serialization . Encoding . DER , format = serialization . PublicFormat . SubjectPublicKeyInfo , )"
+reason = "The `cryptography` call that serialises a public key as DER SubjectPublicKeyInfo, the form docs/spec/auth.md §2.3 and the crypto.json public-key cases digest: the library's calling convention, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
+
+[[allow]]
+id = "aes-256-test-session-key"
+pass = "exact"
+tokens = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
+shape = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
+reason = "A fixed, non-secret SessionKey for a test: the 32-byte key and 16-byte IV sizes docs/spec/auth.md §2.1 fixes, in the `key`/`iv` fields crypto.pyi pins, filled with the counting pattern `bytes(range(n))`. Test data, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
+
+[[allow]]
+id = "three-segment-command-builder"
+pass = "shape"
+fingerprint = 3300487303915940571
+shape = "( N : N , N : N , N : N ) -> N : return S S { N } S { N } S { N }"
+reason = "One shape window of a three-argument command builder that returns its path as one f-string: commands.ios(hmac_hash, uuid, action) -> f\"jdev/sps/ios/{hmac_hash}/{uuid}/{action}\", signature pinned by commands.pyi, string fixed by docs/spec/auth.md §6.1. One fingerprint, shape pass only; the two sibling builder windows of the same file stay counted. Added for src/aioloxone/protocol/commands.py (R.3 lane auth, reference scan)."
+
+# --- R.3 lane `contract` (patch 29): spans the contract fixes, judged FORCED or
+# boilerplate by the R.3 contract review (§2; round 3 at 5f74021). ---
+
+[[allow]]
+id = "tokendata-masked-repr"
+snippet = '''
+return (
+    f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
+    f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
+    f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
+)
+'''
+reason = "TokenData.__repr__ as docs/contract.md §TokenData forces it: the token value shown as '***', every other field as name=value!r in the order contract.pyi pins — the dataclass repr convention with one field masked. Verbatim (exact pass) and as this exact six-field f-string layout (shape pass) only. Added for src/aioloxone/contract.py (R.3 lane contract)."
+
+[[allow]]
+id = "tokendata-store-keys"
+pass = "exact"
+tokens = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
+shape = '"token" : self . token , "valid_until" : self . valid_until , "hash_alg" : self . hash_alg , "unsecure_password" : self . unsecure_password ,'
+reason = "The four shipped token-store keys of TokenData.to_mapping(), each the field of the same name: docs/contract.md §TokenData requires a store written before CG-G10-9/10 to load unchanged, so the keys are the field names in contract.pyi order. Exact pass only. Added for src/aioloxone/contract.py (R.3 lane contract)."
+
+[[allow]]
+id = "ast-parse-file-utf8"
+pass = "exact"
+tokens = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
+shape = 'tree = ast . parse ( path . read_text ( encoding = "utf-8" ) )'
+reason = "Parse one source file for an AST check: the stdlib idiom, with the explicit encoding ruff's unspecified-encoding rule requires. Exact pass only. Added for tests/test_redaction.py (R.3 lane contract: the no-second-personal-field-set check), which hit tests/protocol/test_no_io_imports.py."
+
+[[allow]]
+id = "parametrize-triple-table-close"
+pass = "shape"
+tokens = "] , ) def N ( N : N , N : N , N : N ) -> None :"
+shape = "] , ) def N ( N : N , N : N , N : N ) -> None :"
+reason = "The close of a parametrize table followed by the three-parameter test function it feeds: pytest arrangement, no logic. Added for tests/test_redaction.py (R.3 lane contract: the owner_hint table), which hit tests/structure/test_units.py."
+
+[[allow]]
+id = "local-record-dataclass-header"
+pass = "shape"
+fingerprint = 1665462505904297035
+shape = "N ( N = True , N = True , N = True ) class N : N : N N : N [ N , N ] N :"
+reason = "A test-local record declared with the project's mandated record decorator (@dataclass(frozen=True, slots=True, kw_only=True), docs/contract.md: every contract record is frozen/slots/kw-only) and its first annotated fields. One fingerprint, nothing wider. Added for tests/test_redaction.py (R.3 lane contract: the Leaky record of the raw-block test), which hit controls/system.py."
+
+[[allow]]
+id = "corpus-weather-forecast-row"
+snippet = """WeatherEntry(timestamp_raw=555560000, weather_type=3, wind_direction=180, solar_radiation=250, relative_humidity=64, temperature=7.5, perceived_temperature=5.25, dew_point=1.0, precipitation=0.5, wind_speed=12.5, barometric_pressure=1013.25,)"""
+reason = "The one forecast of tests/corpus/tables-weather/expected.jsonl, rebuilt field for field as the contract WeatherEntry (docs/spec/protocol.md §5.4 field order; the values are the corpus line's own). A test that must reproduce a shipped corpus line has no other data to choose. Snippet, so both passes mask exactly this eleven-field numeric call and nothing shorter. Added for tests/protocol/test_messages.py (_weather_row, the round-3 corpus regression)."
+
+[[allow]]
+id = "jsonschema-validator-factory"
+snippet = """schema = json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
+Draft202012Validator.check_schema(schema)
+return Draft202012Validator(schema, format_checker=FormatChecker())"""
+reason = "The jsonschema library's documented way to build a format-checking Draft 2020-12 validator for a schema file: load it, check_schema it, construct with a FormatChecker. schema/contract-v1.json declares Draft 2020-12, so the class is fixed. Added for tests/protocol/test_messages.py (_contract_validator)."
+
+# --- R.3 lane `structure` (patch 33): windows the R.3 structure review judged FORCED
+# (docs/spec/structure.md, the structure-* vectors, docs/provenance/interface/aioloxone/
+# structure/*.pyi, Loxone's structure-file keys) or boilerplate. Each entry is
+# necessary: dropping any one re-flags a lane file. The DERIVED spans (parse.py
+# _whole_number, units.py _as_float) are not excused here; they go back to the lane. ---
+
+[[allow]]
+id = "structure-version-text-cases"
+pass = "exact"
+tokens = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
+shape = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
+reason = "The first three cases of docs/spec/structure.md SR-2.1 in the spec's own order: None is the empty string, a string is stripped, a list or tuple is joined. structure/firmware.pyi pins the parameter name. Exact pass only. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the reference helpers.py and the pin firmware.py."
+
+[[allow]]
+id = "structure-diff-visible-fields"
+snippet = '''
+return (
+    control.type,
+    control.name,
+    control.room.uuid if control.room is not None else "",
+    control.category.uuid if control.category is not None else "",
+    dict(control.states),
+    dict(control.details),
+)
+'''
+reason = "SR-8.2 transcribed: the six things whose difference makes a control changed, in the spec's order (type, name, resolved-room uuid with empty when absent, resolved-category uuid, the state-name map, the details payload). Verbatim and as this exact six-member shape. Added for src/aioloxone/structure/diff.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin diff.py."
+
+[[allow]]
+id = "structure-diff-result"
+snippet = '''
+return StructureDiff(
+    added=tuple(added),
+    removed=tuple(removed),
+    changed=tuple(changed),
+    last_modified_changed=old.last_modified != new.last_modified,
+)
+'''
+reason = "The StructureDiff result: the four members SR-8.3 names and structure/diff.pyi pins, each sorted key list as the pinned tuple type and the marker comparison of SR-8.4. Verbatim and as this exact four-keyword shape. Added for src/aioloxone/structure/diff.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "structure-json-text-or-redact"
+pass = "exact"
+tokens = "if isinstance ( payload , str ) : try : payload = json . loads ( payload ) except ValueError :"
+shape = "if isinstance ( payload , str ) : try : payload = json . loads ( payload ) except ValueError :"
+reason = "SR-7.2: a credential value delivered as text is parsed as JSON, and text that does not parse is replaced whole. The stdlib json.loads/ValueError idiom on the named payload. Exact pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/intercom.py."
+
+[[allow]]
+id = "structure-json-walk-recursion-shape"
+pass = "shape"
+tokens = ") for N in N . N ( ) : N ( N , N ) elif N ( N , N | N ) : for N in N : N ( N , N )"
+shape = ") for N in N . N ( ) : N ( N , N ) elif N ( N , N | N ) : for N in N : N ( N , N )"
+reason = "The list/tuple arm of a recursive walk over a parsed JSON tree (mapping values, then list items, each recursed with the accumulator): SR-4.2 requires collecting uuids at any depth. Shape pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin index.py."
+
+[[allow]]
+id = "structure-sun-times"
+pass = "exact"
+tokens = 'return SunTimes ( sunrise = self . states . get ( "sunrise" ) , sunset = self . states . get ( "sunset" ) )'
+shape = 'return SunTimes ( sunrise = self . states . get ( "sunrise" ) , sunset = self . states . get ( "sunset" ) )'
+reason = "GlobalStates.sun_times() as SR-3.3 and structure/model.pyi force it: the SunTimes fields sunrise/sunset read from the global-state names of the same spelling. Exact pass only. Added for src/aioloxone/structure/model.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin model.py."
+
+[[allow]]
+id = "structure-int-keyed-member-table"
+pass = "shape"
+tokens = "] = { # : N . N , # : N . N , # : N . N , # : N . N , # : N . N , }"
+shape = "] = { # : N . N , # : N . N , # : N . N , # : N . N , # : N . N , }"
+reason = "The documented miniserverType code table of SR-3.2 (codes 0-4 to the five MiniserverType members) as an annotated dict literal: data only, the codes are Loxone facts. Shape pass only. Added for src/aioloxone/structure/model.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/climate.py."
+
+[[allow]]
+id = "structure-parse-imports"
+pass = "exact"
+tokens = "from types import MappingProxyType from typing import Any , Final from aioloxone . errors import LoxoneUnsupportedError from . index import build_index from . locks import Restrictions from . model import ( Category , Control , CurrentUser , GlobalStates , MessageCenterEntry , MiniserverType , MsInfo , Room , StatisticInfo , StatisticOutput , Structure , WeatherServerInfo , )"
+shape = "from types import MappingProxyType from typing import Any , Final from aioloxone . errors import LoxoneUnsupportedError from . index import build_index from . locks import Restrictions from . model import ( Category , Control , CurrentUser , GlobalStates , MessageCenterEntry , MiniserverType , MsInfo , Room , StatisticInfo , StatisticOutput , Structure , WeatherServerInfo , )"
+reason = "The import block of structure/parse.py: the model names parse.pyi's return type needs, in isort order. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-parse-load-signature"
+pass = "exact"
+tokens = "( data : bytes | str | Mapping [ str , Any ] ) -> Mapping [ str , Any ] : if isinstance ( data , Mapping ) : return data"
+shape = "( data : bytes | str | Mapping [ str , Any ] ) -> Mapping [ str , Any ] : if isinstance ( data , Mapping ) : return data"
+reason = "The document loader's parameter is parse.pyi's own `bytes | str | Mapping[str, Any]` and SR-1 says an already-loaded mapping is used as given. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-optional-text-reader"
+pass = "exact"
+tokens = "( value : object ) -> str | None : return value if isinstance ( value , str ) else None"
+shape = "( value : object ) -> str | None : return value if isinstance ( value , str ) else None"
+reason = "SR-1.4's text-field rule as a one-line reader: a string or None. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
+
+[[allow]]
+id = "structure-optional-number-reader"
+pass = "exact"
+tokens = "( value : object ) -> float | None : if isinstance ( value , bool ) or not isinstance ( value , int | float ) : return None"
+shape = "( value : object ) -> float | None : if isinstance ( value , bool ) or not isinstance ( value , int | float ) : return None"
+reason = "SR-1.4 with the spec's 'a boolean is not a number' policy (SR-2.1, SR-3.2, SR-6.3): the guard that rejects a bool before accepting int or float. Exact pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin firmware.py."
+
+[[allow]]
+id = "structure-parse-structure-fill"
+pass = "shape"
+tokens = "N = N ( N = N ( N ) , N = N ( N ( N , S ) ) , N = N ( N = N ( N . N ( S ) ) ) , N = N . N , N = N . N , N = N ( N ( N , S ) ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
+shape = "N = N ( N = N ( N ) , N = N ( N ( N , S ) ) , N = N ( N = N ( N . N ( S ) ) ) , N = N . N , N = N . N , N = N ( N ( N , S ) ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
+reason = "parse_structure's Structure(...) call: every keyword is a structure/model.pyi field in pyi order, each filled from the section SR-3/SR-4 assign it. Shape pass only, this exact twelve-keyword shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "structure-parse-load-errors"
+pass = "shape"
+tokens = "N = S try : N = N . N ( N ( N ) ) except ( N . N , N ) as N : N = S { N } S { N } S S raise N ( N , N ) from N if not N ( N , N ) : N = S { N } S S raise N ( N , N ) return N"
+shape = "N = S try : N = N . N ( N ( N ) ) except ( N . N , N ) as N : N = S { N } S { N } S S raise N ( N , N ) from N if not N ( N , N ) : N = S { N } S S raise N ( N , N ) return N"
+reason = "SR-1.4's one fatal case in its two forms (not JSON, not a JSON object), each raised as LoxoneUnsupportedError with the message bound first as ruff EM101/EM102 require. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-parse-msinfo-fill"
+pass = "shape"
+tokens = "return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N . N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) if N ( N , N ) else None , N = N ( N . N ( S ) ) , )"
+shape = "return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N . N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) if N ( N , N ) else None , N = N ( N . N ( S ) ) , )"
+reason = "The MsInfo(...) fill: nineteen keywords in structure/model.pyi field order, each read from the msInfo key SR-3.1 names. Shape pass only, this exact shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/climate.py and parse.py."
+
+[[allow]]
+id = "structure-parse-current-user-fill"
+pass = "shape"
+tokens = "return N ( N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , )"
+shape = "return N ( N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , )"
+reason = "The CurrentUser(...) fill: the five model.pyi fields from the currentUser keys SR-3.1 names. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
+
+[[allow]]
+id = "structure-parse-room-fill"
+pass = "shape"
+tokens = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
+shape = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
+reason = "The rooms section loop of SR-3.4 (skip a non-object entry, SR-1.4) filling the four Room fields of model.pyi. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "structure-parse-operating-modes"
+pass = "shape"
+tokens = "N : N [ N , N ] = { } for N , N in N . N ( ) : N = N ( N ) if N is not None and N ( N , N ) : N [ N ] = N return N ( N )"
+shape = "N : N [ N , N ] = { } for N , N in N . N ( ) : N = N ( N ) if N is not None and N ( N , N ) : N [ N ] = N return N ( N )"
+reason = "The operatingModes loop of SR-3.5: keep an entry only when its key is a canonical id and its value is text. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/inputs.py."
+
+[[allow]]
+id = "structure-parse-weather-server"
+pass = "shape"
+tokens = "if not N ( N , N ) : return None return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
+shape = "if not N ( N , N ) : return None return N ( N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , )"
+reason = "SR-3.6: None when the weatherServer section is absent, else the three WeatherServerInfo fields of model.pyi (states, formats from `format`, raw). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-parse-message-center"
+pass = "shape"
+tokens = "if not N ( N , N ) : return None N : N [ N , N ] = { } for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) , ) return N ( N )"
+shape = "if not N ( N , N ) : return None N : N [ N , N ] = { } for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) , ) return N ( N )"
+reason = "SR-3.7: None when messageCenter is absent, else one MessageCenterEntry per object entry with the four model.pyi fields. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-parse-lookup-record"
+pass = "shape"
+tokens = "@ N ( N = True , N = True , N = True ) class N : N : N [ N , N ] N : N [ N , N ]"
+shape = "@ N ( N = True , N = True , N = True ) class N : N : N [ N , N ] N : N [ N , N ]"
+reason = "A two-mapping internal record declared with the project's mandated record decorator (frozen, slots, kw_only). Declaration only, no logic. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/system.py and weather.py."
+
+[[allow]]
+id = "structure-parse-control-fill"
+pass = "shape"
+tokens = "return N ( N = N , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N = N ( N . N ( S ) ) or # ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N ) , N = N ( N . N ( S ) ) , )"
+shape = "return N ( N = N , N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) , N . N ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N , N = N , N = N ( N . N ( S ) ) , N = N ( N = N ( N . N ( S ) ) or # ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N ) , N = N ( N ) , N = N ( N . N ( S ) ) , )"
+reason = "The Control(...) fill: the structure/model.pyi fields in pyi order from the control keys SR-4.1 names (details.jLockable and details.hasHistory per SR-6.2). Shape pass only, this exact shape. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-parse-statistic-output-fill"
+pass = "shape"
+tokens = "return N ( N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , )"
+shape = "return N ( N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , )"
+reason = "The StatisticOutput(...) fill: the five model.pyi fields from the statistic output members SR-5.6 lists. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py."
+
+[[allow]]
+id = "structure-parse-string-map"
+pass = "shape"
+tokens = "if not N ( N , N ) : return N ( { } ) return N ( { N : N for N , N in N . N ( ) if N ( N , N ) and N ( N , N ) } )"
+shape = "if not N ( N , N ) : return N ( { } ) return N ( { N : N for N , N in N . N ( ) if N ( N , N ) and N ( N , N ) } )"
+reason = "SR-1.2's state-map rule: a non-mapping is the empty read-only map, else keep only string-to-string pairs, read-only (SR-1.5). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin parse.py."
+
+[[allow]]
+id = "structure-json-walk-accumulator-head"
+pass = "exact"
+tokens = "( node : object , found : set [ str ] ) -> None : if isinstance ( node , Mapping ) :"
+shape = "( node : object , found : set [ str ] ) -> None : if isinstance ( node , Mapping ) :"
+reason = "The head of a recursive JSON walk that adds into a caller-owned string set and branches on a mapping first (SR-4.2, any depth). Exact pass only. Added for src/aioloxone/structure/index.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin index.py in two walkers."
+
+[[allow]]
+id = "structure-parse-load-signature-shape"
+pass = "shape"
+tokens = "( N : N | N | N [ N , N ] ) -> N [ N , N ] : if N ( N , N ) : return N"
+shape = "( N : N | N | N [ N , N ] ) -> N [ N , N ] : if N ( N , N ) : return N"
+reason = "The shape twin of structure-parse-load-signature (a three-member union parameter returning the mapping it was given). Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "structure-parse-category-fill"
+pass = "shape"
+tokens = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
+shape = "for N , N in N . N ( ) : if N ( N , N ) : N [ N ] = N ( N = N ( N . N ( S ) ) or N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , ) return N ( N )"
+reason = "The cats section loop of SR-3.4 filling the six Category fields of model.pyi. Shape pass only. Added for src/aioloxone/structure/parse.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin controls/energy.py and climate.py."
+
+[[allow]]
+id = "conftest-repo-root-paths"
+pass = "shape"
+fingerprint = 439590284266342286
+shape = ". N import N N = N ( N ) . N ( ) . N [ # ] N = N / S / S / S N ="
+reason = "One shape window of a test conftest's repository-root and data-directory constants (Path(__file__).resolve().parents[2] / 'docs' / 'spec' / 'vectors'). One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit tests/provenance/test_run_gate.py."
+
+[[allow]]
+id = "conftest-session-fixture-a"
+pass = "shape"
+fingerprint = 891674921241384330
+shape = "N . N ( N = S ) def N ( N : N [ N , N ] ) -> N : return N ( N ) @ N"
+reason = "One shape window of two chained session-scoped pytest fixtures (load the synthetic house, parse it once). One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "conftest-session-fixture-b"
+pass = "shape"
+fingerprint = 1143343300224061628
+shape = "def N ( N : N [ N , N ] ) -> N : return N ( N ) @ N . N ( N = S ) def"
+reason = "The next shape window of the same two session-scoped pytest fixtures. One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "conftest-session-fixture-c"
+pass = "shape"
+fingerprint = 1326477135887361927
+shape = ": N [ N , N ] ) -> N : return N ( N ) @ N . N ( N = S ) def N ( ) ->"
+reason = "The last shape window of the same two session-scoped pytest fixtures. One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+[[allow]]
+id = "firmware-version-text-cases-shape-a"
+pass = "shape"
+fingerprint = 925300266118514634
+shape = ": return S if N ( N , N ) : return N . N ( ) if N ( N , ( N , N ) ) : return"
+reason = "One shape window of the SR-2.1 case list (see structure-version-text-cases). One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan (helpers.py)."
+
+[[allow]]
+id = "firmware-version-text-cases-shape-b"
+pass = "shape"
+fingerprint = 3521156632770562563
+shape = "N ) : return N . N ( ) if N ( N , ( N , N ) ) : return S . N ( N ( N )"
+reason = "The next shape window of the same SR-2.1 case list, through the list join. One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan."
+
+[[allow]]
+id = "parametrize-quad-row-number"
+pass = "shape"
+tokens = "( S , S , # , S ) ,"
+shape = "( S , S , # , S ) ,"
+reason = "One parametrize row of four values (str, str, number, str), here a format and its expected unit, precision and kind, the column order of FormatInfo in structure/units.pyi. Data only. Shape pass. Added for tests/structure/test_units.py (R.3 lane structure), which hit the pin test_units.py."
+
+[[allow]]
+id = "parametrize-quad-row-none"
+pass = "shape"
+tokens = "( S , S , None , S ) ,"
+shape = "( S , S , None , S ) ,"
+reason = "The same four-value parametrize row with None in the third place (a format with no precision). Data only. Shape pass. Added for tests/structure/test_units.py (R.3 lane structure)."
+
+[[allow]]
+id = "test-units-format-sample-list"
+pass = "shape"
+fingerprint = 4054362026526815018
+shape = ", S , S , S , S , S , S , S , S , S , S , S , S , S , S , S"
+reason = "One shape window of a list of sample format strings fed to a hypothesis strategy. Data only. One fingerprint. Added for tests/structure/test_units.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin contract.py."

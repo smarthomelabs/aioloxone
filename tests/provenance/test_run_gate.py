@@ -870,11 +870,14 @@ def _shipped_run_gate(dest: Path) -> Path:
     """The ``run_gate.sh`` the owner's patch chain ships, in *dest*.
 
     WP-H.3 changes the gate's help text, and that change is protected
-    (``scripts/provenance/``): it exists only as proposed patch 25, which the
-    tree never carries applied. The runbook describes the patch-applied world —
-    as it already describes the patch-20 lane repositories — so the help side of
-    this comparison is the shipped artefact, materialised the same way
-    ``tests/r3/r3_support.materialize_patch25`` does it.
+    (``scripts/provenance/``): it was delivered as proposed patch 25, and the owner
+    has since applied it to main (``bf31da7``). The committed ``run_gate.sh`` is
+    therefore the shipped artefact itself. That is checked, not assumed: patch 25
+    has to take back off the committed bytes (``git apply --reverse --check``), so
+    a ``run_gate.sh`` that lost the WP-H.3 help, or a patch file that no longer
+    describes it, fails here instead of comparing the runbook with the wrong text.
+    Looking for the patch in both delivery homes keeps the test green when the
+    owner moves it into ``owner-patches/``.
     """
     scripts = dest / "scripts" / "provenance"
     scripts.mkdir(parents=True, exist_ok=True)
@@ -888,19 +891,18 @@ def _shipped_run_gate(dest: Path) -> Path:
         ).stdout
     )
     gate.chmod(0o755)
-    applied = subprocess.run(
-        [
-            GIT,
-            "apply",
-            "--include=scripts/provenance/run_gate.sh",
-            str(REPO_ROOT / "docs" / "provenance" / "proposed-patches" / "25-r3-gate-outside-the-lane.patch"),
-        ],
+    name = "25-r3-gate-outside-the-lane.patch"
+    homes = [REPO_ROOT / "docs" / "provenance" / home / name for home in ("proposed-patches", "owner-patches")]
+    patch = next((path for path in homes if path.is_file()), homes[0])
+    assert patch.is_file(), f"patch 25 is missing from both delivery homes: {homes}"
+    carried = subprocess.run(
+        [GIT, "apply", "--reverse", "--check", "--include=scripts/provenance/run_gate.sh", str(patch)],
         cwd=dest,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert applied.returncode == 0, f"patch 25 does not apply to run_gate.sh:\n{applied.stderr}"
+    assert carried.returncode == 0, f"the committed run_gate.sh does not carry patch 25:\n{carried.stderr}"
     return gate
 
 
@@ -999,3 +1001,61 @@ def test_a_shallow_clone_skips_the_pin_bound_tests(tmp_path: Path, pin: str) -> 
     assert probe.returncode == 0, combined
     assert "1 skipped" in combined
     assert f"pin {pin} not present in this clone" in combined
+
+
+def test_patch28_an_adapted_clean_file_is_judged_on_its_changes_only(
+    branch_clone: Path, reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
+) -> None:
+    """Patch 28: a file the pin's AUDIT.md classes Clean is not judged against itself.
+
+    R.3 lane ``contract`` failed its gate on ``tests/test_errors.py`` (41 %
+    exact) although the lane only appended to it: the pin copy of the same
+    file is in the prerewrite corpus. The Clean file as the pin carries it,
+    plus a new test of the lane's own, must pass the blocking run.
+    """
+    body = _git_ok(["show", f"{pin}:tests/test_errors.py"], branch_clone)
+    lane_test = (
+        '\n\ndef test_patch28_lane_work() -> None:\n    """New lane work."""\n'
+        "    marks = [n * 3 + 1 for n in range(9) if n % 4]\n    assert sum(marks) == 82\n"
+    )
+    (branch_clone / "tests" / "test_errors.py").write_text(body + lane_test, encoding="utf-8")
+    env = _env(reference_repository, tmp_path / "lane", real_cache) | {"PROVENANCE_TARGETS": ""}
+    targets = tmp_path / "targets"
+    targets.write_text("tests/test_errors.py\n", encoding="utf-8")
+    result = _run(["--blocking", "--targets-file", str(targets), "--prerewrite", pin], env, repo=branch_clone)
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "judged on their changes only: tests/test_errors.py" in result.stdout
+    assert "scan prerewrite: ran, flagged 0" in result.stdout
+
+
+def test_patch28_a_clean_file_still_flags_a_paste_from_a_ported_file(
+    branch_clone: Path, reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
+) -> None:
+    """Patch 28's abuse case: a Clean file is no hiding place for derived code.
+
+    The Clean ``tests/test_errors.py`` gains the body of the pin's *Ported*
+    ``tests/protocol/test_ll.py``: changed lines, windows the Clean version
+    never had, so the prerewrite scan flags it as it would any new file.
+    """
+    body = _git_ok(["show", f"{pin}:tests/test_errors.py"], branch_clone)
+    ported = _git_ok(["show", f"{pin}:tests/protocol/test_ll.py"], branch_clone)
+    (branch_clone / "tests" / "test_errors.py").write_text(body + "\n\n" + ported, encoding="utf-8")
+    env = _env(reference_repository, tmp_path / "lane", real_cache) | {
+        "PROVENANCE_TARGETS": "",
+        "PROVENANCE_JSON_DIR": str(tmp_path / "json"),
+    }
+    targets = tmp_path / "targets"
+    targets.write_text("tests/test_errors.py\n", encoding="utf-8")
+    result = _run(["--blocking", "--targets-file", str(targets), "--prerewrite", pin], env, repo=branch_clone)
+    combined = result.stdout + result.stderr
+    assert result.returncode == 1, combined
+    assert "scan prerewrite: ran, flagged 1" in result.stdout
+    report = json.loads((tmp_path / "json" / "prerewrite.json").read_text(encoding="utf-8"))
+    (entry,) = report["files"]
+    assert entry["clean_baseline"], "the Clean file was judged against its baseline"
+    pasted_from = body.count("\n") + 1
+    for pass_name in ("exact", "shape"):
+        result_pass = entry["passes"][pass_name]
+        assert result_pass["hits"] > 0, pass_name
+        assert all(first >= pasted_from for first, _ in result_pass["lines"]), "only the pasted lines are hits"

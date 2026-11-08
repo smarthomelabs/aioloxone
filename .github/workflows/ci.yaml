@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Weekly full matrix (macOS included): macOS minutes are billed at 10x on a
+    # private repository, so pushes and pull requests run Linux only.
+    - cron: "41 4 * * 1"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -75,7 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14"]
-        os: [ubuntu-latest, macos-latest]
+        # macOS only for tags, manual runs and the weekly schedule (10x billing).
+        os: ${{ fromJSON(((github.event_name == 'push' && github.ref_type != 'tag') || github.event_name == 'pull_request') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7

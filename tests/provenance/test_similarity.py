@@ -867,3 +867,241 @@ def test_main_with_mask_passes_and_without_mask_fails(
     base = ["--ref", f"golden={reference_repository}@HEAD:reference_impl.py", "--cache-dir", str(corpus_cache)]
     assert similarity.main([*base, "--mask-interface", str(snapshot_dir), str(target)]) == 0
     assert similarity.main([*base, str(target)]) == 1, "without the mask the interface itself flags"
+
+
+# --------------------------------------------------------------------------- #
+# --clean-baseline: a Clean file is judged on what changed since the pin (patch 28)
+# --------------------------------------------------------------------------- #
+
+#: A Clean harness module for the baseline repository: written for these tests,
+#: shaped nothing like the golden reference, long enough for both windows.
+_CLEAN_HARNESS = '''"""A Clean harness module: present at the pin, classed Clean there."""
+
+
+def tally(rows: list[tuple[str, int]], floor: int) -> dict[str, int]:
+    """Sum the counts per key, dropping rows under the floor."""
+    out: dict[str, int] = {}
+    for key, count in rows:
+        if count < floor:
+            continue
+        out[key] = out.get(key, 0) + count
+    return out
+
+
+def widest(names: list[str]) -> str:
+    """Return the longest name, the first one on a tie."""
+    best = ""
+    for name in names:
+        if len(name) > len(best):
+            best = name
+    return best
+
+
+def describe(rows: list[tuple[str, int]], floor: int) -> str:
+    """Render the tally as one sorted line."""
+    totals = tally(rows, floor)
+    head = widest(list(totals))
+    parts = [f"{key}={totals[key]}" for key in sorted(totals)]
+    return head + ": " + ", ".join(parts)
+'''
+
+_AUDIT = """# Provenance audit
+
+| file | class | package | exact / shape | cit | evidence |
+|---|---|---|---|---|---|
+| `src/pkg/clean.py` | Clean | A.2 (bootstrap) | 0.0 / 0.0 | 0 | none |
+| `src/pkg/ported.py` | Ported | A.3 | 9.9 / 9.9 | 1 | a file:line citation |
+"""
+
+
+@pytest.fixture
+def pin_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    """A repository whose pin carries an audit, one Clean and one Ported file.
+
+    The scan reads the baseline from the repository of the current directory,
+    as ``run_gate.sh`` runs it, so the test changes into it.
+    """
+    repo = tmp_path / "repo"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "docs" / "provenance").mkdir(parents=True)
+    (repo / "src" / "pkg" / "clean.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
+    (repo / "src" / "pkg" / "ported.py").write_text(_golden("reference_impl.py"), encoding="utf-8")
+    (repo / "docs" / "provenance" / "AUDIT.md").write_text(_AUDIT, encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "pin")
+    pin = subprocess.run(
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
+        cwd=repo,
+        env=isolated_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    monkeypatch.chdir(repo)
+    return repo, pin
+
+
+def _pin_args(repo: Path, pin: str, tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "--ref",
+        f"pre={repo}@{pin}:src",
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        "--allowlist",
+        str(ALLOWLIST),
+        "--json",
+        str(tmp_path / "report.json"),
+        *extra,
+    ]
+
+
+def _file_report(tmp_path: Path, path: str) -> dict[str, Any]:
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    return next(item for item in report["files"] if item["path"] == path)
+
+
+def test_clean_baseline_judges_an_untouched_clean_file_on_nothing(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The R.3 false positive: a Clean file compared with its own pin copy.
+
+    The control run without the option is the defect (100 % exact against
+    itself); with the pin as baseline nothing changed, so nothing is judged.
+    """
+    repo, pin = pin_repository
+    target = "src/pkg/clean.py"
+    assert similarity.main(_pin_args(repo, pin, tmp_path, target)) == 1, "control: the self-match flags"
+    assert _file_report(tmp_path, target)["passes"][similarity.EXACT]["share"] == pytest.approx(1.0)
+    capsys.readouterr()
+
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, target)) == 0
+    out = capsys.readouterr().out
+    assert "1 target file(s) judged on their changes only: src/pkg/clean.py" in out
+    entry = _file_report(tmp_path, target)
+    assert entry["clean_baseline"] == pin
+    assert entry["passes"][similarity.EXACT]["grams"] == 0
+    assert entry["passes"][similarity.EXACT]["inherited"] > 0
+
+
+def test_clean_baseline_still_flags_a_paste_from_another_pre_rewrite_file(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The abuse case: derived code pasted into a Clean file is judged in full.
+
+    The paste is the golden *renamed* copy of the Ported file, so it is caught
+    by the shape pass alone — inheritance never reaches a window the Clean
+    version did not have.
+    """
+    repo, pin = pin_repository
+    clean = repo / "src" / "pkg" / "clean.py"
+    clean.write_text(_CLEAN_HARNESS + "\n\n" + _golden("renamed_copy.py"), encoding="utf-8")
+    first_pasted = _CLEAN_HARNESS.count("\n") + 3
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/clean.py")) == 1
+    out = capsys.readouterr().out
+    assert "FLAG src/pkg/clean.py" in out
+    shape = _file_report(tmp_path, "src/pkg/clean.py")["passes"][similarity.SHAPE]
+    assert shape["share"] > similarity.SHARE_MAX[similarity.SHAPE]
+    assert shape["reference"] == ["pre:src/pkg/ported.py"]
+    assert all(first >= first_pasted for first, _ in shape["lines"]), "only the pasted lines are hits"
+
+
+def test_clean_baseline_inherits_a_moved_and_renamed_clean_body(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Adapting a Clean file — reordering it, renaming inside it — is not derivation.
+
+    The pin here also holds a *Ported* twin of the Clean module (the R.3 case:
+    ``tests/test_contract.py`` shares windows with the Ported
+    ``tests/protocol/test_ll.py``), so the twin keeps every window in the
+    corpus. Every line of the adapted version differs from the pin, yet each
+    window it produces is one the Clean version already produced in the same
+    pass: inherited, not a hit.
+    """
+    repo, _ = pin_repository
+    (repo / "src" / "pkg" / "twin.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
+    audit = repo / "docs" / "provenance" / "AUDIT.md"
+    audit.write_text(
+        audit.read_text(encoding="utf-8") + "| `src/pkg/twin.py` | Ported | A.3 | 9.9 / 9.9 | 0 | none |\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "a ported twin")
+    pin = subprocess.run(
+        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
+        cwd=repo,
+        env=isolated_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    blocks = _CLEAN_HARNESS.split("\n\n\n")
+    adapted = "\n\n\n".join([blocks[0], blocks[3], blocks[2], blocks[1]])
+    adapted = adapted.replace("rows", "entries").replace("floor", "minimum").replace("totals", "sums")
+    (repo / "src" / "pkg" / "clean.py").write_text(adapted, encoding="utf-8")
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "src/pkg/clean.py")) == 1, "control: the shape pass sees it"
+    capsys.readouterr()
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/clean.py")) == 0
+    shape = _file_report(tmp_path, "src/pkg/clean.py")["passes"][similarity.SHAPE]
+    assert shape["grams"] > 0, "the changed lines were judged"
+    assert shape["baseline_excused"] > 0, "the twin's windows were found and inherited"
+    assert shape["hits"] == 0
+
+
+def test_clean_baseline_never_covers_a_file_the_pin_does_not_class_clean(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the pin's own audit decides what is Clean, never the working tree's.
+
+    A working-tree ``AUDIT.md`` that reclassifies the Ported file is what a
+    judged process could write; the scan reads the classification from the
+    baseline revision, so the untouched Ported file still flags in full.
+    """
+    repo, pin = pin_repository
+    audit = repo / "docs" / "provenance" / "AUDIT.md"
+    audit.write_text(audit.read_text(encoding="utf-8").replace("| Ported |", "| Clean |"), encoding="utf-8")
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/ported.py")) == 1
+    out = capsys.readouterr().out
+    assert "0 target file(s) judged on their changes only" in out
+    entry = _file_report(tmp_path, "src/pkg/ported.py")
+    assert entry["clean_baseline"] is None
+    assert entry["passes"][similarity.EXACT]["share"] == pytest.approx(1.0)
+
+
+def test_clean_baseline_without_an_audit_is_a_configuration_error(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A baseline revision with no audit to read is exit 2, never a silent pass or full scan."""
+    repo, pin = pin_repository
+    _git(repo, "rm", "-q", "docs/provenance/AUDIT.md")
+    _git(repo, "commit", "-q", "-m", "no audit")
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", "HEAD", "src/pkg/clean.py")) == 2
+    assert "docs/provenance/AUDIT.md" in capsys.readouterr().err
+
+
+def test_changed_lines_marks_edits_and_inserts_only() -> None:
+    before = "a\nb\nc\nd\n"
+    after = "a\nB\nc\nnew\nd\n"
+    assert similarity.changed_lines(before, after) == frozenset({2, 4})
+    assert similarity.changed_lines(before, before) == frozenset()
+
+
+def test_clean_baseline_takes_the_clean_files_out_of_the_corpus_only(
+    pin_repository: tuple[Path, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A new file that reuses Clean pin code is not flagged; one that reuses Ported code is.
+
+    The Clean files are what the lane build copies in (RUN-R.3), so they are no
+    evidence in the prerewrite corpus — the derived files stay in it.
+    """
+    repo, pin = pin_repository
+    (repo / "src" / "pkg" / "from_clean.py").write_text(_CLEAN_HARNESS, encoding="utf-8")
+    (repo / "src" / "pkg" / "from_ported.py").write_text(_golden("renamed_copy.py"), encoding="utf-8")
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "src/pkg/from_clean.py")) == 1, "control"
+    capsys.readouterr()
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/from_clean.py")) == 0
+    capsys.readouterr()
+    assert similarity.main(_pin_args(repo, pin, tmp_path, "--clean-baseline", pin, "src/pkg/from_ported.py")) == 1
+    entry = _file_report(tmp_path, "src/pkg/from_ported.py")
+    assert entry["clean_baseline"] is None, "a new path is never Clean"
+    assert entry["passes"][similarity.SHAPE]["reference"] == ["pre:src/pkg/ported.py"]
