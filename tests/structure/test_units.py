@@ -11,6 +11,8 @@ template token as a value slot.
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import Any
 
@@ -281,6 +283,22 @@ def test_the_three_non_finite_spellings_are_the_only_text_that_counts() -> None:
     assert units.render_value("NaN", "%.1f") == "nan"
     assert units.render_value("Infinity", "%.1f") == "inf"
     assert units.render_value("-Infinity", "%.1f") == "-inf"
+
+
+def test_the_non_finite_spelling_table_cannot_be_rewritten_at_runtime() -> None:
+    """SR-5.7 step 2: that table decides what counts as a number, so it is read-only.
+
+    ``Final[Mapping]`` is a promise, not an enforcement; the module binds a
+    ``MappingProxyType``, so no caller can widen the accepted spellings (and
+    therefore the rendered text) by mutating it.  A plain dict fails here.
+    """
+    table = units._NON_FINITE_VALUES  # noqa: SLF001 - the module's own table is the subject
+    assert list(table) == ["NaN", "Infinity", "-Infinity"]
+    assert math.isnan(table["NaN"])
+    assert table["Infinity"] == math.inf
+    assert table["-Infinity"] == -math.inf
+    assert isinstance(table, Mapping)  # the annotation is true at runtime, not only to mypy
+    assert not isinstance(table, MutableMapping), "the accepted-spelling table is writable"
 
 
 def test_a_value_placeholder_uses_the_same_number_rule() -> None:

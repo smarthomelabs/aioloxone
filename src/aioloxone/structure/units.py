@@ -31,6 +31,7 @@ import math
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:  # annotation-only: model imports units, so units must not import model at runtime
@@ -81,11 +82,13 @@ _NEG_INF = "-inf"
 #: SR-5.7 step 2: the input spellings of those three values, and the only text
 #: this module reads as a number (JSON has no non-finite literal, so the
 #: vectors name them this way).
-_NON_FINITE_VALUES: Final[Mapping[str, float]] = {
-    "NaN": math.nan,
-    "Infinity": math.inf,
-    "-Infinity": -math.inf,
-}
+_NON_FINITE_VALUES: Final[Mapping[str, float]] = MappingProxyType(
+    {
+        "NaN": math.nan,
+        "Infinity": math.inf,
+        "-Infinity": -math.inf,
+    }
+)
 
 # SR-5.8: a floating conversion carrying no precision prints six decimals.
 _DEFAULT_PRECISION = 6
