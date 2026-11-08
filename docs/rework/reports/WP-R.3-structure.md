@@ -480,3 +480,143 @@ tree. Equally **BLOCKED** in this tree: the `aioloxone.redaction` half of item 6
 (citations/similarity/audit) and `scripts/r3/interface_check.py`, none of which
 exist in the lane repository. Nothing was pushed, tagged, merged, or sent to a
 device.
+
+## 13. Round 3 — two lane-only tests and the report's numbers
+
+The re-review ran this lane's tests in the **shared** repository, where
+`aioloxone.controls.CONTROL_TYPES` carries 56 rows and the contract lane's
+`aioloxone.redaction` exists. Two of my tests were green only in the lane tree,
+where the registry is the empty stub and `aioloxone.redaction` is absent. Both
+are fixed in new commits; nothing was amended, and the round-1/round-2 history
+is untouched.
+
+| commit | change |
+|---|---|
+| `760eee9` | `structure: bind the accepted non-finite spellings to a read-only mapping` |
+| `127fc8f` | `tests: exempt the raw-section marks from the lower-case field rule` |
+| `853380a` | `tests: let the registry, not the parser, decide each control's class` |
+
+### Item 1 — the parse-side "every control is the generic Control" sweep
+
+`tests/structure/test_parse.py::test_generic_control_is_the_shape_for_every_type`
+asserted `type(control) is Control` for every control of the synthetic house.
+That sentence stopped being true in round 2, when parsing began to consult
+`aioloxone.controls.CONTROL_TYPES`; in the shared repository a registered family
+class (e.g. `Alarm`) makes it fail while the parser is correct.
+
+**Disposition: deleted, not rewritten.** `tests/structure/test_registry.py::test_house_types_are_all_generic_or_registered`
+already states the same claim over the same `house` fixture in the correct form,
+`type(control) is CONTROL_TYPES.get(control.type, Control)`, and adds that the
+fixture really carries more than ten distinct types. A second copy of one
+assertion would only add a second place to update. The companion registry cases
+(`test_an_unknown_type_yields_the_generic_control`,
+`test_an_empty_type_yields_the_generic_control_and_is_not_visualised`) still pin
+the generic fallback itself, so nothing became untested; `test_parse.py` keeps
+its own SR-3.9 coverage of `visualised` (`test_empty_type_is_not_visualised_and_unknown_type_is`).
+
+**Non-vacuous (direction of the fix proven locally).** With one row injected into
+the registry — `{Alarm: _Probe}`, `_Probe(Control)` — over the house fixture:
+
+```text
+probe type 'Alarm': old assertion (type is Control) -> False; registry assertion -> True
+```
+
+so the deleted sweep really did contradict the hook, and the form that survives
+in `test_registry.py` really follows it.
+
+### Item 2 — the personal-field shape test rejected a contract-lane set
+
+`tests/structure/test_index.py::test_the_one_personal_field_set_is_names_only_once_the_contract_lane_lands`
+applied "every mark is lower-case" to every entry of
+`aioloxone.redaction.PERSONAL_FIELDS`. Vector `SI-31-personal-field-marks-pinned`
+itself pins `"raw_personal_sections": ["mediaServer"]`: SR-7.5 marks everything
+the raw mediaServer section carries **by rule**, so that entry is a document key
+spelling, not a model attribute name, and the lower-case rule (which exists
+because the hook keys on attribute names) does not reach it.
+
+The test now reads the exempt names out of the vector (`_vector_raw_section_names()`
+→ `SI-31`'s `raw_personal_sections`) instead of hard-coding them, so a spec
+change moves the exemption by moving the vector. The private-field assertion
+still covers **every** entry, exempt ones included, and a missing `SI-31` is an
+assertion failure rather than a silently widened check.
+
+**Non-vacuous.** The lane tree has no `aioloxone.redaction`, so the case skips
+here by design; the three outcomes were driven with a stub module in `sys.modules`
+(`/tmp/nv_redaction.py`, scratch only, not committed):
+
+```text
+raw-only helper sanity: ['mediaServer']
+good set        : pass                       # {"control": [...lower...], "raw_personal_sections": ["mediaServer"]}
+capital field   : FAIL: lastCode is marked with a capital: the hook keys on field names
+private field   : FAIL: _lastcode marks a private field
+```
+
+The first line is the point of this round: the same `PERSONAL_FIELDS` that failed
+the shared run now passes, while a capitalised **field** still fails.
+
+### Item 3 — the verification numbers below are this suite's, now
+
+Stated plainly: the **shared repository is the binding run**. Before these
+fixes the orchestrator measured **457 passed, 1 failed** there; the lane numbers
+in §4 and §12 were produced in a tree that cannot see the 56-row registry or
+`aioloxone.redaction`, and the two tests above were the visible cost of that.
+The table below is what this tree reports now.
+
+### Item 4 — `_NON_FINITE_VALUES` is a read-only view
+
+`src/aioloxone/structure/units.py` annotated the table `Final[Mapping[str, float]]`
+and bound a plain dict. It now binds `types.MappingProxyType` over the same three
+entries, with the same content; `_as_float` and the surrounding lines are
+unchanged. `tests/structure/test_units.py::test_the_non_finite_spelling_table_cannot_be_rewritten_at_runtime`
+pins the content and `not isinstance(table, MutableMapping)`.
+
+**Non-vacuous.** With the binding replaced by `dict({...})`:
+
+```text
+FAILED tests/structure/test_units.py::test_the_non_finite_spelling_table_cannot_be_rewritten_at_runtime
+1 failed, 124 deselected in 0.66s
+```
+
+The constant is private and absent from `units.pyi`, so the interface is
+unaffected (see the stub check below).
+
+### Round 3 verification (this tree, `uv run --no-sync …`)
+
+| check | result |
+|---|---|
+| `pytest tests/structure` | **458 passed, 2 skipped** (both skips are the `aioloxone.redaction` gate on item 6; 458 = 457 + the new units case − the deleted parse sweep) |
+| vector cases collected | **227/227** — every id of `structure-parse/-index/-diff/-locks/-firmware/-units` and `cfmt-render` appears as a parametrized test id |
+| `ruff check src/aioloxone/structure tests/structure` | all checks passed; `ruff format --check`: 17 files already formatted |
+| `mypy src/aioloxone/structure tests/structure` | no issues in 17 source files |
+| `python scripts/check_coverage.py` | **100.00 % on all eight** `src/aioloxone/structure/*.py` (statements 8/23/85/159/81/152/217/157, missing 0 each); the script exits 1 for other lanes' stub modules, as in rounds 1–2 |
+| `prek run <id> --files <lane files>` | `ruff-check`, `ruff-format`, `gitleaks`, `protected-files` Passed; `agent-files` Skipped (AGENTS.md unchanged) |
+| whole-repo `ruff check .` | 3627 pre-existing errors, **0** of them in lane files (unchanged from the round-2 baseline) |
+| whole-repo `mypy` | 450 pre-existing errors, all in other lanes' stubs (unchanged) |
+| whole-suite `pytest --continue-on-collection-errors` | 55 failed / 570 passed / 3 skipped / 58 errors — identical to the round-2 baseline (every failure and error in another lane's stub) |
+| `tests/meta` | 13 failed, 19 errors, all stub/agent-file-dependent, none naming a lane file; `test_override_files_are_gitignored` needs a root `.gitignore`, which exists here **untracked** and in no commit |
+| interface delta | `stubgen` vs `docs/provenance/interface/aioloxone/structure/*.pyi`: **+33 / −10 lines, unchanged from round 2** — round 3 touched no signature, no dataclass field, no enum member, no `__all__` entry |
+| `git ls-files -- <lane paths>` | 17 files tracked (8 `src/`, 9 `tests/`), i.e. exactly the row |
+
+**Mutation baseline not re-run.** Round 2's `mutmut` numbers stand: the only
+source change this round wraps three literals in `MappingProxyType` and adds one
+import — no operator, comparison, boolean or constant that the configured rules
+mutate, and the new test targets read-only-ness, which is not a mutation class
+`mutmut` generates here.
+
+### Identity, and what is still blocked
+
+`.r3-removal` holds `63a5915fa8cd6789be518cd2e6edb5818f0ed56a`; `git rev-list
+--count 63a5915..HEAD` is 14 before this report's commit, and `wp/R.3-structure`
+holds exactly that lane base plus my own work — no derived body ever preceded
+it. I did not open, `grep`, `show`, `log -p`, `blame` or `diff` any path
+`.r3-forbidden` lists.
+
+Still **BLOCKED** here, unchanged from §9 and §12: `scripts/provenance/run_gate.sh`
+and `scripts/provenance/interface_check.py` are absent from the lane repository
+(WP-H.2's allow-list), so the two gate commands and the citations/similarity
+scans are the orchestrator's `scripts/r3/gate.sh structure` on the imported
+branch, and **BLOCKED: integration smoke** remains orchestrator-run — this
+worktree's sandbox denies the whole `$R3_DENY_ROOT` and `git worktree add` is
+denied under `CLEAN_ROOM=1`. Nothing was pushed, tagged, merged, or sent to a
+device; no `.gitignore`, `__pycache__/`, `.coverage` or `coverage.json` is in
+any commit.
