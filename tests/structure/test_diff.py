@@ -94,11 +94,11 @@ def test_room_rename_is_not_a_control_change(house: Structure, house_document: d
 def test_sub_control_appearing_is_an_addition(house: Structure, house_document: dict[str, Any]) -> None:
     """SR-8.1: the join covers parents plus sub-controls, not just the parents."""
     grown = json.loads(json.dumps(house_document))
-    parent_key = "da1ef7db-0f74-a786-1b516938b99468e4"
-    grown["controls"][parent_key]["subControls"]["newborn"] = {"name": "New", "type": "InfoOnlyAnalog"}
+    parent_uuid = "da1ef7db-0f74-a786-1b516938b99468e4"
+    grown["controls"][parent_uuid]["subControls"]["newborn"] = {"name": "New", "type": "InfoOnlyAnalog"}
     delta = diff(house, parse_structure(grown))
-    assert f"{parent_key}/newborn" in delta.added
-    assert parent_key not in delta.changed  # the parent's own view did not move
+    assert f"{parent_uuid}/newborn" in delta.added
+    assert parent_uuid not in delta.changed  # the parent's own view did not move
 
 
 def test_raw_only_drift_is_not_a_change(house: Structure, house_document: dict[str, Any]) -> None:

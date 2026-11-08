@@ -622,3 +622,107 @@ worktree's sandbox denies the whole `$R3_DENY_ROOT` and `git worktree add` is
 denied under `CLEAN_ROOM=1`. Nothing was pushed, tagged, merged, or sent to a
 device; no `.gitignore`, `__pycache__/`, `.coverage` or `coverage.json` is in
 any commit.
+
+## 14. Round 4 — two test lines that tripped the gitleaks hook
+
+The orchestrator's item: the repository's gitleaks hook (`generic-api-key`) reads
+a variable whose name contains `key` holding a quoted 36-character fixture UUID
+as a secret, and the hook runs on the owner's merge commit. It flagged
+`tests/structure/test_diff.py:97` and `tests/structure/test_parse.py:261`, where
+the local holding the house fixture's parent-control identity was named
+`parent_key`.
+
+### The change
+
+Renamed that local to `parent_uuid` in both files — no value, assertion or
+comment semantics moved, only the identifier:
+
+| file | lines that changed | what moved |
+|---|---|---|
+| `tests/structure/test_diff.py` | 97, 98, 100, 101 | `parent_key` → `parent_uuid` in `test_sub_control_appearing_is_an_addition` (SR-8.1) |
+| `tests/structure/test_parse.py` | 261–266 | same rename in `test_house_sub_controls_keep_both_file_shapes` (SR-4.5) |
+| `tests/structure/test_parse.py` | 337, 342 | the unrelated local in `test_every_identity_is_unique_and_resolves` renamed too, so one name means one thing in the file |
+
+The fixture UUID literal itself is untouched and still loaded from
+`tests/fixtures/structure/synthetic-house.json` semantics, not retyped — the
+value stays a real fixture identity so the sub-control join is still exercised
+against the shipped house, not a made-up identity.
+
+I did not widen the gitleaks allow-list: `.gitleaks.toml` is a protected
+guard/config file, owner-only, and it is not in the lane tree at all (see
+"Observation" below). Renaming a local in my own row is the fix.
+
+### Grep for the same shape in the rest of the lane
+
+Over every file in the row (`src/aioloxone/structure/*.py`,
+`tests/structure/*.py`) with the rule's own shape — a name containing
+`key`/`token`/`secret`/`pass`/`pwd`, ≤ 40 non-quote characters, then `=` or `:`
+and a 20+ character literal:
+
+```bash
+grep -rn -iE '(key|token|secret|pass|pwd)[^,"'"'"']{0,40}[=:][[:space:]]*["'"'"']?[0-9a-zA-Z_-]{20,}' \
+  tests/structure/*.py src/aioloxone/structure/*.py
+```
+
+Before the rename it returned exactly the two lines the orchestrator named;
+after it returns nothing (exit 1). Other `*key*` locals in the row
+(`room_key`, the loop `key` in `test_raw_only_drift_is_not_a_change`) are bound
+from `next(iter(...))`, so no quoted literal follows them and the rule cannot
+reach them; they are unchanged.
+
+### Non-vacuous: the flag reproduced, then it disappeared
+
+The lane's `prek run gitleaks --files <untracked path>` reports *no files to
+check*, so I ran the same gitleaks the hook installs (v8.28.0, the binary under
+`~/.cache/prek/hooks/…/bin/gitleaks`) directly, `detect --no-git`, which is what
+the owner's merge-commit run sees:
+
+| target | result |
+|---|---|
+| the two files as they were at `HEAD` before this round (copies in `/tmp`) | **2 findings**, `generic-api-key` at `test_diff.py` line 97 and `test_parse.py` line 261 — the orchestrator's two, verbatim |
+| `tests/structure/` after the rename | **0 findings** |
+| `src/aioloxone/structure/` after the rename | **0 findings** |
+| `docs/rework/reports/WP-R.3-structure.md` (this file, round 4 included) | **0 findings** |
+| `uv run --no-sync prek run gitleaks --files $(git ls-files 'tests/structure/*.py' 'src/aioloxone/structure/*.py')` | `Detect hardcoded secrets…Passed` |
+
+Deliberately, this report does **not** quote the flagged assignment: writing the
+old line back into a tracked `.md` would re-trip the same rule on the report.
+
+### Round 4 verification (this tree, `uv run --no-sync …`)
+
+| check | result |
+|---|---|
+| `pytest tests/structure` | **458 passed, 2 skipped** — identical to round 3 (the skips are still the `aioloxone.redaction` gate on improvement item 6) |
+| `ruff check src/aioloxone/structure tests/structure` | All checks passed! |
+| `ruff format --check …` | 17 files already formatted |
+| `mypy src/aioloxone/structure tests/structure` | no issues in 17 source files |
+| `python scripts/check_coverage.py` | **100.00 % on all eight** `src/aioloxone/structure/*.py` (statements 8/23/85/159/81/152/217/157, missing 0 each); still exits 1 on other lanes' stubs, e.g. `src/aioloxone/testing/structures.py` at 87.50 % |
+| interface delta | none — round 4 touched test locals only, so `docs/provenance/interface/aioloxone/structure/*.pyi` still matches (round 3's +33 / −10 stands) |
+
+Nothing in `src/aioloxone/structure/` changed this round, so the provenance
+numbers of §4 and §12 are unchanged and the mutation baseline of §6 still
+applies.
+
+### Observation for the orchestrator, not an action
+
+This tree carries **no `.gitleaks.toml`**, although `.pre-commit-config.yaml`
+line 41 promises "default rules + Loxone rules in `.gitleaks.toml`" — the
+lane-repository allow-list omitted it, as it omitted `scripts/provenance/`. So a
+raw scan of *this* tree flags tracked files outside my row that the owner's
+allow-listed configuration does not: `LANE.json` (8 hits),
+`tests/test_gitleaks_allowlist.py:76` (the repository's own canary, which that
+file pins against the allow-list),
+`.agents/skills/loxone-protocol/reference/transport-and-auth.md:58` and
+`tests/fixtures/structure/synthetic-house.json:266` (the same fixture identity,
+which the owner's run did **not** flag). I opened none of them for editing —
+all four are outside the row and two are protected — and changed nothing there.
+
+### Identity, round 4
+
+`.r3-removal` still holds `63a5915fa8cd6789be518cd2e6edb5818f0ed56a`; the branch
+is that lane base plus my round 1–4 commits and nothing else, so no derived body
+ever preceded the work. I did not open, `grep`, `show`, `log -p`, `blame` or
+`diff` any path `.r3-forbidden` lists, and I pushed, tagged, merged and published
+nothing. `.gitignore`, `__pycache__/`, `.coverage` and `coverage.json` remain
+untracked. Integration smoke stays **BLOCKED: integration smoke** for the reasons
+in §12 — orchestrator-run, outside this sandbox.

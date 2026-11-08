@@ -258,12 +258,12 @@ def test_house_marker_and_current_user(house: Structure) -> None:
 
 def test_house_sub_controls_keep_both_file_shapes(house: Structure) -> None:
     """SR-4.5: nested ``subControls`` and flat ``<parent>/<suffix>`` siblings merge."""
-    parent_key = "da1ef7db-0f74-a786-1b516938b99468e4"
-    parent = house.controls[parent_key]
+    parent_uuid = "da1ef7db-0f74-a786-1b516938b99468e4"
+    parent = house.controls[parent_uuid]
     identities = [sub.uuid for sub in parent.sub_controls]
-    assert f"{parent_key}/AI1" in identities  # nested, verbatim key
-    assert f"{parent_key}/AI2" in identities  # the flat sibling joined the parent
-    assert all(sub.parent == parent_key for sub in parent.sub_controls)
+    assert f"{parent_uuid}/AI1" in identities  # nested, verbatim key
+    assert f"{parent_uuid}/AI2" in identities  # the flat sibling joined the parent
+    assert all(sub.parent == parent_uuid for sub in parent.sub_controls)
     assert len(house.all_controls) > len(house.controls)
     for sub in parent.sub_controls:
         assert house.all_controls[sub.uuid] is sub
@@ -334,12 +334,12 @@ def test_flat_subcontrols_fixture_completes_bare_keys(structure_fixture: Any) ->
     """SR-4.5 on the fixture built for it: bare keys complete against ``uuidAction``."""
     document = structure_fixture("flat-subcontrols")
     parsed = parse_structure(document)
-    parent_key, entry = next(iter(document["controls"].items()))
+    parent_uuid, entry = next(iter(document["controls"].items()))
     prefix = entry["uuidAction"]
     for key in entry["subControls"]:
         identity = key if "/" in key else f"{prefix}/{key}"
         assert identity in parsed.all_controls
-        assert parsed.all_controls[identity].parent == parent_key
+        assert parsed.all_controls[identity].parent == parent_uuid
 
 
 def test_statistic_block_reads_both_documented_output_spellings() -> None:
