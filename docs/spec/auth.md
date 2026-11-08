@@ -9,7 +9,11 @@ out instead of implied. Revised again by WP-G.11 (findings T-14–T-17,
 T-22–T-34, T-59–T-70): the first-`401` retry no longer reads the key's
 age, the challenge commands ride `fenc` (owner decision), fatal closes
 and LL `423` are any-state fatal, `tokenRights` is stored, and §8.4 maps
-every machine reason to the contract. This file specifies the whole authentication
+every machine reason to the contract. Revised by the owner rulings of
+2026-11-08: the machine emits `Authenticated` on every entry into
+`AUTHENTICATED`, after `TokenChanged` (§4.10), `key_issued_at` is
+stamped only when a key reply arrives (§4.4a), and `CLIENT_INFO` is
+`aioloxone` (§10). This file specifies the whole authentication
 surface of the websocket protocol: key exchange, credential hashing, the
 token lifecycle, per-message salts, secured (visualisation-password)
 commands, command encryption, close-code policy and the authentication
@@ -31,7 +35,7 @@ client                                    Miniserver
   │   jdev/sys/getkey           ────────▶   (plain — the one plain getkey, §7.6;
   │                                          fresh key, this command only)
   │   authwithtoken/{tokenHash}/{user}      (fenc — request and response value)
-  │     ├─ ok ═══════════════════════▶ AUTHENTICATED
+  │     ├─ ok ═══════════════════════▶ AUTHENTICATED (Authenticated)
   │     │      (expiry refreshed from validUntil when the reply carries one, §4.5)
   │     ├─ 401, this command's one retry unused ──▶ retry this command ONCE
   │     │                               with a fresh key; the token stays alive,
@@ -44,7 +48,8 @@ client                                    Miniserver
   │                                          key + salt + hashAlg)
   │   jdev/sys/getjwt/{loginHash}/{user}/{perm}/{clientUuid}/{info}   (fenc)
   │     ◀── {token, validUntil, tokenRights, unsecurePass, key}
-  │                                   ══▶ AUTHENTICATED (TokenChanged)
+  │                                   ══▶ AUTHENTICATED (TokenChanged, then
+  │                                        Authenticated — §4.10)
   ⋮ clock reaches the refresh point (§4.6):
   │   jdev/sys/getkey           ────────▶   (fenc — the socket is authenticated,
   │                                          §7.6; a fresh key again)
@@ -451,7 +456,9 @@ value) **or** the bare-JSON-string shape.
   and emits `TokenChanged` **only when the token text actually changed**
   (a re-authentication on the same token persists nothing and must not
   look like a rotation) [P]. `unsecurePass`, when present, refreshes the
-  weak-password flag (§4.1) [D p. 30 + P].
+  weak-password flag (§4.1) [D p. 30 + P]. Whether or not the token text
+  changed, the row ends by emitting `Authenticated` (§4.10) [P — owner
+  ruling 2026-11-08].
 * A bare-string reply carries no `validUntil`: the stored expiry stands
   and the next refresh point is computed from it (§4.6) [P].
 
@@ -476,7 +483,9 @@ value) **or** the bare-JSON-string shape.
   (§7.6) [D v16 p. 31 + P]; a successful refresh yields a new `token`,
   `validUntil` and `unsecurePass` [D p. 31], the machine stores them and
   emits `TokenChanged` (a successful refresh always changes the token
-  text, so the event is unconditional there) [P + D p. 31];
+  text, so the event is unconditional there) and then `Authenticated`,
+  because the row re-enters `AUTHENTICATED` (§4.10) [P + D p. 31; P —
+  owner ruling 2026-11-08];
 * **failures split in two kinds, and only one of them can lose a token:**
   * the **first** answered `401` → the single retry of §4.4a (token
     kept); an answered `401`/`477` **once that retry is used up** → the
@@ -614,6 +623,36 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
   p. 9 says the blocked-after-failed-logins socket "closes right after
   it opens" with 4003, so an IDLE/KEY_EXCHANGE machine is exactly where
   that close lands (WP-G.11 T-15) [P — AGENTS hard rule].
+* **Outputs** are ordered actions: `Send` a command, `Emit` an event —
+  `TokenChanged`, `Authenticated` or `TokenKilled`, the three `AuthEvent`
+  members of the interface snapshot — and `Fail` with a reason (§8.4).
+  Stores, counters and diagnostics are the machine's own bookkeeping and
+  are listed in each row in the order the row performs them [P].
+* **`Authenticated` is emitted on every entry into `AUTHENTICATED`**
+  [P — owner ruling 2026-11-08]. Every row whose state is not
+  `AUTHENTICATED` and whose next state is emits `Authenticated` exactly
+  once: `token-check.200-check`, `token-check.200-auth-envelope`,
+  `token-check.200-auth-bare-string`, `acquire.200`, `refreshing.200`,
+  `refreshing.fail-reply` and `refreshing.fail-timeout`. A row that
+  stays in `AUTHENTICATED` (`authenticated.stray-reply`) or leaves it
+  emits nothing: remaining authenticated is not an entry. The event
+  carries **no fields** — the interface snapshot declares
+  `aioloxone.protocol.auth.Authenticated` empty; the entry it reports
+  is the whole message, and the token travels only in `TokenChanged`.
+  It is an `AuthEvent`, not a contract `SessionEvent`: the transport
+  consumes it as its one signal that the socket is authenticated
+  (transport §3.1) and never forwards it to a subscriber.
+* **Order: `TokenChanged` first, then `Authenticated`, and
+  `Authenticated` is the last action of its row** — after every store,
+  counter reset and weak-password report [P — owner ruling 2026-11-08].
+  Why: the token is the one artefact a consumer must not lose. A
+  consumer that persists on `TokenChanged` and starts work on
+  `Authenticated` (download the structure, subscribe, report
+  connected) has the new token stored before anything it does because
+  of the login can fail; a crash between the two events leaves a saved
+  token and one more token login, never a session that ran on a token
+  nobody saved. Last-in-row also means a consumer reacting to
+  `Authenticated` sees the machine's final state for that input.
 
 | id | state | input | next state | actions | reason / class |
 |---|---|---|---|---|---|
@@ -632,9 +671,9 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `token-key.other` | TOKEN_KEY | 401 / 400 / other code | FAILED | fail the pass, token kept | `key-request-rejected`, connection class |
 | `token-key.timeout` | TOKEN_KEY | timeout | FAILED | fail the pass, token kept | `timeout`, connection class |
 | `token-key.close` | TOKEN_KEY | close | IDLE | fail the pass, token kept | `connection-lost`, connection class |
-| `token-check.200-check` | TOKEN_CHECK | `checktoken` 200 (object value) | **AUTHENTICATED** | store `validUntil`, `unsecurePass` and, when present, `tokenRights` (§4.4 documents these fields [D v16 p. 32], §9.2); refresh the weak-password flag; **no** `TokenChanged` (token text unchanged); **no** follow-up `authwithtoken` — `check` is only ever sent from AUTHENTICATED (§4.4), so its `200` confirms the state it stands in (T-27) | — |
-| `token-check.200-auth-envelope` | TOKEN_CHECK | `authwithtoken` 200, object value | AUTHENTICATED | update expiry from `validUntil`; refresh the weak-password flag; emit `TokenChanged` only if the token text changed (§4.5) | — |
-| `token-check.200-auth-bare-string` | TOKEN_CHECK | `authwithtoken` 200 as a bare JSON string | AUTHENTICATED | accepted **[I]** variant (LC-F.6-1): keep the stored expiry, no `TokenChanged` (same token text) | — |
+| `token-check.200-check` | TOKEN_CHECK | `checktoken` 200 (object value) | **AUTHENTICATED** | store `validUntil`, `unsecurePass` and, when present, `tokenRights` (§4.4 documents these fields [D v16 p. 32], §9.2); refresh the weak-password flag; **no** `TokenChanged` (token text unchanged); **no** follow-up `authwithtoken` — `check` is only ever sent from AUTHENTICATED (§4.4), so its `200` confirms the state it stands in (T-27); emit `Authenticated` (re-entry) | — |
+| `token-check.200-auth-envelope` | TOKEN_CHECK | `authwithtoken` 200, object value | AUTHENTICATED | update expiry from `validUntil`; refresh the weak-password flag; emit `TokenChanged` only if the token text changed (§4.5); emit `Authenticated` | — |
+| `token-check.200-auth-bare-string` | TOKEN_CHECK | `authwithtoken` 200 as a bare JSON string | AUTHENTICATED | accepted **[I]** variant (LC-F.6-1): keep the stored expiry, no `TokenChanged` (same token text); emit `Authenticated` | — |
 | `token-check.401-first` | TOKEN_CHECK | 401, this command's retry unused — **the key's age decides nothing** | TOKEN_KEY | fresh `getkey` for the same purpose (no `key_issued_at` stamp here — the `token-key.200-*` row stamps it when the reply arrives), retry that command **once**; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
 | `token-check.401-second` | TOKEN_CHECK | 401 with `stale_key_retry_used` already true — the **second** 401 | GET_KEY | **drop** the token (never kill), send `getkey2/{user}` **fenc** — the one password login of §4.7 | `token-invalid`, recorded |
 | `token-check.477` | TOKEN_CHECK | 477 (unverified member, LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
@@ -648,7 +687,7 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `get-key.other` | GET_KEY | 401 / 400 / other code | FAILED | fail the pass | `key-request-rejected`, connection class |
 | `get-key.timeout` | GET_KEY | timeout | FAILED | fail the pass | `timeout`, connection class |
 | `get-key.close` | GET_KEY | close | IDLE | fail the pass | `connection-lost`, connection class |
-| `acquire.200` | ACQUIRING | `getjwt` 200 | AUTHENTICATED | store token, `validUntil`, `tokenRights` **as the integer the reply gives** (§9.2 — the bitmap is documented, v16 p. 16–17 + p. 30; T-32), `hashAlg`, `unsecurePass`; emit `TokenChanged`; weak-password warning when flagged | — |
+| `acquire.200` | ACQUIRING | `getjwt` 200 | AUTHENTICATED | store token, `validUntil`, `tokenRights` **as the integer the reply gives** (§9.2 — the bitmap is documented, v16 p. 16–17 + p. 30; T-32), `hashAlg`, `unsecurePass`; weak-password warning when flagged; emit `TokenChanged`, then `Authenticated` | — |
 | `acquire.401` | ACQUIRING | 401 | FAILED | fail the attempt | `credentials-rejected`, auth class |
 | `acquire.400` | ACQUIRING | 400 | FAILED | fail retryable — the documented cause is an **unencrypted** `getjwt` (§1.1), so this row also means the builder regressed | `token-acquisition-refused`, connection class |
 | `acquire.403` | ACQUIRING | 403 | FAILED | fail the attempt | `token-rights-denied`, auth class |
@@ -660,14 +699,14 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `authenticated.check-requested` | AUTHENTICATED | upper layer asks for a token check | TOKEN_KEY | send `getkey` **fenc** (§7.6), purpose `check` — only ever legal here (§4.4) | — |
 | `authenticated.kill-requested` | AUTHENTICATED | the user removed the integration (§4.8) | TOKEN_KEY | send `getkey` **fenc** (§7.6), purpose `kill` | — |
 | `authenticated.close` | AUTHENTICATED | any other close | IDLE | token kept, reconnect | `connection-lost`, connection class |
-| `authenticated.stray-reply` | AUTHENTICATED | any auth reply with nothing outstanding | AUTHENTICATED | diagnostic only (§4.10 rule above) | `reply-in-wrong-state` |
-| `refreshing.200` | REFRESHING | `refreshjwt` 200 | AUTHENTICATED | store new token, `validUntil`, `unsecurePass`, `tokenRights` when present (§9.2, T-32); emit `TokenChanged`; `refresh_failures = 0` — the **only** reset of the per-session counter (§4.6) | — |
+| `authenticated.stray-reply` | AUTHENTICATED | any auth reply with nothing outstanding | AUTHENTICATED | diagnostic only (§4.10 rule above); **no** `Authenticated` — the state was never left | `reply-in-wrong-state` |
+| `refreshing.200` | REFRESHING | `refreshjwt` 200 | AUTHENTICATED | store new token, `validUntil`, `unsecurePass`, `tokenRights` when present (§9.2, T-32); emit `TokenChanged`; `refresh_failures = 0` — the **only** reset of the per-session counter (§4.6); emit `Authenticated` | — |
 | `refreshing.401-first` | REFRESHING | 401, this command's retry unused (key age irrelevant) | TOKEN_KEY | fresh `getkey` (no `key_issued_at` stamp here — `token-key.200-refresh` stamps it when the reply arrives), retry the refresh once; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
 | `refreshing.401-second` | REFRESHING | 401 with `stale_key_retry_used` already true — the second 401 | GET_KEY | drop the token (never kill), one password login (§4.7) | `token-invalid` |
 | `refreshing.477` | REFRESHING | 477 (LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
-| `refreshing.fail-reply` | REFRESHING | 400 / 420 / other code — **not 423**, which is fatal (row below) | AUTHENTICATED | token kept, `refresh_failures += 1`, retry at the next point | `token-refresh-failed` (counted) |
+| `refreshing.fail-reply` | REFRESHING | 400 / 420 / other code — **not 423**, which is fatal (row below) | AUTHENTICATED | token kept, `refresh_failures += 1`, retry at the next point; emit `Authenticated` (re-entry) | `token-refresh-failed` (counted) |
 | `refreshing.423` | REFRESHING | 423 — requesting **user** disabled [D v16 p. 34] | FAILED | token **kept**; never retried; `AuthRequired(user-disabled)` (§8.4) | `user-disabled`, **fatal** |
-| `refreshing.fail-timeout` | REFRESHING | timeout | AUTHENTICATED | token kept, `refresh_failures += 1`; when this increment fills the quota, `refreshing.failures-exhausted` applies **instead** — one `Fail`, reason `token-refresh-failed` (owner ruling 2026-11-07, closes T-70's counting question) | `timeout`, connection class |
+| `refreshing.fail-timeout` | REFRESHING | timeout | AUTHENTICATED | token kept, `refresh_failures += 1`; emit `Authenticated` (re-entry); when this increment fills the quota, `refreshing.failures-exhausted` applies **instead** — one `Fail`, reason `token-refresh-failed`, no `Authenticated` (owner ruling 2026-11-07, closes T-70's counting question) | `timeout`, connection class |
 | `refreshing.fail-close` | REFRESHING | close | IDLE | token kept, `refresh_failures += 1`; when this increment fills the quota, `refreshing.failures-exhausted` applies **instead** — one `Fail`, reason `token-refresh-failed` (owner ruling 2026-11-07, closes T-70's counting question) | `connection-lost`, connection class |
 | `refreshing.failures-exhausted` | REFRESHING | `refresh_failures == TOKEN_REFRESH_MAX_FAILURES` | FAILED | fail the attempt with the token **kept**; the transport reports `RECONNECTING`, **never** `AUTH_REQUIRED` (§4.6) | `token-refresh-failed`, connection class |
 | `failed.new-pass` | FAILED | `start` — the transport begins a new pass | **KEY_EXCHANGE** | send `keyexchange` plain; reset the **per-pass** counters; the per-session `refresh_failures` carries over (T-16: FAILED + `start` behaves as `idle.start` does — landing back in `IDLE` first would need a second input no transport sends) | — |

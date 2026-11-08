@@ -303,6 +303,8 @@ HTTP  GET /jdev/sys/getPublicKey      RSA SPKI, auth §2.3 — the one key
                                       requested here (auth §2.3)
       ── websocket opened on request: keyexchange immediately ──
 WS    keyexchange → auth machine (auth §1) → AUTHENTICATED
+                                      (the machine's Authenticated event,
+                                      auth §4.10)
 WS    jdev/sps/LoxAPPversion3         version token vs cached lastModified →
                                       download only on change
 WS    data/LoxAPP3.json               text-file answer under identifier
@@ -311,6 +313,17 @@ WS    data/LoxAPP3.json               text-file answer under identifier
 WS    enablebinstatusupdate           initial tables complete (§3.5)
       → ConnectionChanged(CONNECTED)   only after §3.5's predicate holds
 ```
+
+**How the pass learns it is authenticated** [P — owner ruling
+2026-11-08]: from the auth machine's `Authenticated` action and from
+nothing else — never by reading the machine's state, never by
+inspecting an auth reply itself (auth §7.5). The machine emits it on
+every entry into `AUTHENTICATED`, after `TokenChanged` when both happen
+(auth §4.10), so by the time the pass moves on to the version token the
+caller already holds any new token (§8.1). Only the first
+`Authenticated` of a pass advances the bootstrap; a later one (a token
+check, a refresh, a counted refresh failure returning to
+`AUTHENTICATED`) moves no step and is not forwarded to subscribers.
 
 3.2 The HTTP phase and the websocket phase are separate operations
 [P], and the public two-phase shape is §3.7's [P]. The rule that

@@ -1,7 +1,7 @@
 {
   "vectors_version": 1,
   "layer": "auth-machine",
-  "note": "One case per transition row of docs/spec/auth.md 4.10, plus the pure decisions of 4.6 (refresh delay) and 5.2 (salt rotation) and the hashAlg rule of 3.1a. These are behaviour vectors, not crypto: nothing here had to be computed - every value is a state name, an action or a constant taken from the spec text - and no secret appears (hash and token slots are placeholders, and the times are relative seconds, not a real clock). Vocabulary: given {state, input, ...context} -> expect {next_state, actions, token, ...counters}. input is {request: start|check|kill}, {clock: refresh-due}, {event: timeout|close[, close_code]}, or {reply: <command word>, code, value_shape[, value]}. context carries what the machine remembers: stored_token, the outstanding command word, the purpose of an outstanding key request, key_age_seconds (context colour only - stored with every token key as key_issued_at, stamped ONLY when the key reply arrives (the token-key.200-* cases expect key_issued_at_stored: true, the first-401 re-request cases expect it false - owner ruling 2026-11-08), and read by NO rule: the 2026-11-03 pass removed the TOKEN_KEY_MAX_AGE gate, auth.md 4.4a, because its only [X] cited a handler with no caller - see the dated note on LC-F.7-1), stale_key_retry_used (one per token-command chain; retry vectors expect it true), and refresh_failures against token_refresh_max_failures - PER SESSION since T-70: a reconnect or a new pass does not reset it, only refreshing.200 does, pinned by am-failed.new-pass. actions are ordered: {send, encryption: plain|enc|fenc, ...slots}, {emit: TokenChanged|TokenKilled}, {emit_if_token_text_changed} (auth.md 4.5 - a re-authentication on the same token text persists nothing; null means no event), {store_token}, {store_valid_until}, {store_unsecure_pass}, {store_token_rights} (T-32 - the reply's integer, v16 p.16-17/p.30), {drop_token} (never kill), {discard_token} (the kill path only), {retry_command_once}, {count_refresh_failure}, {count_public_key_failure} (T-34, PUBLIC_KEY_FAILURE_LIMIT), {reset_refresh_failures}, {reset_pass_counters}, {report_weak_password}, {record_error}, {diagnostic}, {connection_state} and {fail: {reason, class: connection|auth|fatal}}. token is kept|dropped|replaced|discarded|unchanged. Fatal in EVERY state: close 4003/4006 (any.close-fatal, T-15 - spelled in am-keyexchange.close-fatal-4003, am-get-key.close-fatal-4006, am-refreshing.close-fatal-4003 and the authenticated pair) and reply 423 (token-check.423/refreshing.423, T-31). value_shape names are the seven-name dialect set of docs/spec/protocol.md 6.5a. Encryption follows auth.md 7.6 owner-decision 2026-11-03: getkey2 and getvisusalt ride fenc, and getkey is plain ONLY on the pre-auth token-auth branch. The six paths the review asks to walk by hand: am-keyexchange.close-fatal-4003 (a pre-auth 4003 is fatal, not IDLE); am-failed.new-pass (FAILED + start -> KEY_EXCHANGE, per-session counter carries); am-token-check.200-check (check 200 -> AUTHENTICATED); am-token-check.401-first -> am-token-key.200-token-auth -> am-token-check.200-auth-envelope (first 401 retried, token survives); am-token-check.401-second (the second 401 drops the token); am-token-check.423 (423 is fatal user-disabled).",
+  "note": "One case per transition row of docs/spec/auth.md 4.10, plus the pure decisions of 4.6 (refresh delay) and 5.2 (salt rotation) and the hashAlg rule of 3.1a. These are behaviour vectors, not crypto: nothing here had to be computed - every value is a state name, an action or a constant taken from the spec text - and no secret appears (hash and token slots are placeholders, and the times are relative seconds, not a real clock). Vocabulary: given {state, input, ...context} -> expect {next_state, actions, token, ...counters}. input is {request: start|check|kill}, {clock: refresh-due}, {event: timeout|close[, close_code]}, or {reply: <command word>, code, value_shape[, value]}. context carries what the machine remembers: stored_token, the outstanding command word, the purpose of an outstanding key request, key_age_seconds (context colour only - stored with every token key as key_issued_at, stamped ONLY when the key reply arrives (the token-key.200-* cases expect key_issued_at_stored: true, the first-401 re-request cases expect it false - owner ruling 2026-11-08), and read by NO rule: the 2026-11-03 pass removed the TOKEN_KEY_MAX_AGE gate, auth.md 4.4a, because its only [X] cited a handler with no caller - see the dated note on LC-F.7-1), stale_key_retry_used (one per token-command chain; retry vectors expect it true), and refresh_failures against token_refresh_max_failures - PER SESSION since T-70: a reconnect or a new pass does not reset it, only refreshing.200 does, pinned by am-failed.new-pass. actions are ordered: {send, encryption: plain|enc|fenc, ...slots}, {emit: TokenChanged|Authenticated|TokenKilled} (Authenticated: every case whose state is not AUTHENTICATED and whose next_state is ends with exactly one {emit: Authenticated}, after any TokenChanged - owner ruling 2026-11-08, auth.md 4.10; a case that stays in AUTHENTICATED carries none), {emit_if_token_text_changed} (auth.md 4.5 - a re-authentication on the same token text persists nothing; null means no event), {store_token}, {store_valid_until}, {store_unsecure_pass}, {store_token_rights} (T-32 - the reply's integer, v16 p.16-17/p.30), {drop_token} (never kill), {discard_token} (the kill path only), {retry_command_once}, {count_refresh_failure}, {count_public_key_failure} (T-34, PUBLIC_KEY_FAILURE_LIMIT), {reset_refresh_failures}, {reset_pass_counters}, {report_weak_password}, {record_error}, {diagnostic}, {connection_state} and {fail: {reason, class: connection|auth|fatal}}. token is kept|dropped|replaced|discarded|unchanged. Fatal in EVERY state: close 4003/4006 (any.close-fatal, T-15 - spelled in am-keyexchange.close-fatal-4003, am-get-key.close-fatal-4006, am-refreshing.close-fatal-4003 and the authenticated pair) and reply 423 (token-check.423/refreshing.423, T-31). value_shape names are the seven-name dialect set of docs/spec/protocol.md 6.5a. Encryption follows auth.md 7.6 owner-decision 2026-11-03: getkey2 and getvisusalt ride fenc, and getkey is plain ONLY on the pre-auth token-auth branch. The six paths the review asks to walk by hand: am-keyexchange.close-fatal-4003 (a pre-auth 4003 is fatal, not IDLE); am-failed.new-pass (FAILED + start -> KEY_EXCHANGE, per-session counter carries); am-token-check.200-check (check 200 -> AUTHENTICATED); am-token-check.401-first -> am-token-key.200-token-auth -> am-token-check.200-auth-envelope (first 401 retried, token survives); am-token-check.401-second (the second 401 drops the token); am-token-check.423 (423 is fatal user-disabled).",
   "cases": [
     {
       "id": "am-idle.start",
@@ -430,7 +430,7 @@
     },
     {
       "id": "am-token-check.200-check",
-      "source": "[P auth.md 4.10 row token-check.200-check, T-27: check is only ever sent from AUTHENTICATED, so its 200 confirms that state and stores the reply's validUntil/unsecurePass (v16 p.32); no follow-up authwithtoken]",
+      "source": "[P auth.md 4.10 row token-check.200-check, T-27: check is only ever sent from AUTHENTICATED, so its 200 confirms that state and stores the reply's validUntil/unsecurePass (v16 p.32); no follow-up authwithtoken]; entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -449,6 +449,9 @@
           },
           {
             "store_unsecure_pass": true
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "kept"
@@ -456,7 +459,7 @@
     },
     {
       "id": "am-token-check.200-auth-envelope",
-      "source": "[P auth.md 4.10 row token-check.200-auth-envelope]",
+      "source": "[P auth.md 4.10 row token-check.200-auth-envelope]; entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -478,6 +481,9 @@
           },
           {
             "emit_if_token_text_changed": "TokenChanged"
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "kept"
@@ -485,7 +491,7 @@
     },
     {
       "id": "am-token-check.200-auth-bare-string",
-      "source": "[P auth.md 4.10 row token-check.200-auth-bare-string]",
+      "source": "[P auth.md 4.10 row token-check.200-auth-bare-string]; entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "TOKEN_CHECK",
         "input": {
@@ -504,6 +510,9 @@
           },
           {
             "emit_if_token_text_changed": null
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "kept"
@@ -961,7 +970,7 @@
     },
     {
       "id": "am-acquire.200",
-      "source": "[P auth.md 4.10 row acquire.200] tokenRights stored as the reply's integer [D v16 p.16-17, p.30] (T-32)",
+      "source": "[P auth.md 4.10 row acquire.200] tokenRights stored as the reply's integer [D v16 p.16-17, p.30] (T-32); entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "ACQUIRING",
         "input": {
@@ -988,6 +997,9 @@
           },
           {
             "emit": "TokenChanged"
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "replaced"
@@ -1299,7 +1311,7 @@
     },
     {
       "id": "am-authenticated.stray-reply",
-      "source": "[P auth.md 4.10 row authenticated.stray-reply]",
+      "source": "[P auth.md 4.10 row authenticated.stray-reply]; staying in AUTHENTICATED is no entry, so no Authenticated [P - owner ruling 2026-11-08]",
       "given": {
         "state": "AUTHENTICATED",
         "input": {
@@ -1321,7 +1333,7 @@
     },
     {
       "id": "am-refreshing.200",
-      "source": "[P auth.md 4.10 row refreshing.200] tokenRights refreshed when present [D v16 p.16-17, p.30] (T-32); refreshing.200 is the ONLY reset of the per-session refresh_failures (T-70)",
+      "source": "[P auth.md 4.10 row refreshing.200] tokenRights refreshed when present [D v16 p.16-17, p.30] (T-32); refreshing.200 is the ONLY reset of the per-session refresh_failures (T-70); entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1352,6 +1364,9 @@
           },
           {
             "reset_refresh_failures": true
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "replaced",
@@ -1513,7 +1528,7 @@
     },
     {
       "id": "am-refreshing.fail-reply",
-      "source": "[P auth.md 4.10 row refreshing.fail-reply]",
+      "source": "[P auth.md 4.10 row refreshing.fail-reply]; entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1528,6 +1543,9 @@
         "actions": [
           {
             "count_refresh_failure": true
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "kept",
@@ -1536,7 +1554,7 @@
     },
     {
       "id": "am-refreshing.fail-timeout",
-      "source": "[P auth.md 4.10 row refreshing.fail-timeout]",
+      "source": "[P auth.md 4.10 row refreshing.fail-timeout]; entering AUTHENTICATED emits Authenticated once, as the row's last action, after TokenChanged when both occur [P - owner ruling 2026-11-08, auth.md 4.10]",
       "given": {
         "state": "REFRESHING",
         "input": {
@@ -1550,6 +1568,9 @@
         "actions": [
           {
             "count_refresh_failure": true
+          },
+          {
+            "emit": "Authenticated"
           }
         ],
         "token": "kept",
