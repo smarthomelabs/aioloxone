@@ -643,10 +643,11 @@ comment semantics moved, only the identifier:
 | `tests/structure/test_parse.py` | 261–266 | same rename in `test_house_sub_controls_keep_both_file_shapes` (SR-4.5) |
 | `tests/structure/test_parse.py` | 337, 342 | the unrelated local in `test_every_identity_is_unique_and_resolves` renamed too, so one name means one thing in the file |
 
-The fixture UUID literal itself is untouched and still loaded from
-`tests/fixtures/structure/synthetic-house.json` semantics, not retyped — the
-value stays a real fixture identity so the sub-control join is still exercised
-against the shipped house, not a made-up identity.
+The value of the literal is untouched. It stays the parent identity of the
+shipped house (`tests/fixtures/structure/synthetic-house.json`, the `house`
+fixture in `tests/structure/conftest.py`, which carries that identity 12 times),
+so the sub-control join is still exercised against the real fixture document and
+not against a made-up identity.
 
 I did not widen the gitleaks allow-list: `.gitleaks.toml` is a protected
 guard/config file, owner-only, and it is not in the lane tree at all (see
