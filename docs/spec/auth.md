@@ -412,8 +412,10 @@ is never reused for a kill.
   [X `_handleResponseByCode`, read for behaviour]. The age gate is
   therefore gone and `TOKEN_KEY_MAX_AGE` is **retired** (it never
   entered the interface snapshot, so nothing is removed from the public
-  surface). `key_issued_at` is still *stored* with every issued token
-  key (§4.10) as diagnostic metadata — no rule reads it. This is a
+  surface). `key_issued_at` is still *stored* with every token key as
+  diagnostic metadata — stamped **the moment the key reply arrives**
+  (§4.10 rows `token-key.200-*`), never when the key is requested —
+  and no rule reads it. This is a
   knowing divergence from that client's drop-on-any-401 live path: the
   first `401` costs one retry, not a token, which is also what bounds
   the damage of an aligned-plaintext rejection (§7.2's owner note). A
@@ -577,7 +579,8 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
   reads a clock or a socket [P].
 * **States** (nine): `IDLE` (start or socket closed), `KEY_EXCHANGE`,
   `TOKEN_KEY` (the fresh `getkey` of §4.4a is outstanding, with its
-  `purpose` and `key_issued_at`), `TOKEN_CHECK` (`checktoken` **or**
+  `purpose`; its `key_issued_at` is stamped only when the reply
+  arrives), `TOKEN_CHECK` (`checktoken` **or**
   `authwithtoken` outstanding), `GET_KEY` (`getkey2` for a password
   login), `ACQUIRING` (`getjwt` outstanding), `AUTHENTICATED`,
   `REFRESHING`, `FAILED` (terminal for this attempt; retry policy is the
@@ -591,8 +594,11 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
   **per-session**: neither a reconnect nor a new pass resets it; only a
   successful refresh does [P — WP-G.11 T-70: a per-pass failure counter
   can never trip on a connection whose passes all end in a close].
-  `key_issued_at` is stored with every issued token key and read by no
-  rule (§4.4a).
+  `key_issued_at` is stamped **only when a key reply arrives** — the
+  `token-key.200-*` rows, one rule everywhere — never when a key is
+  requested (the first-`401` rows re-request a key and stamp nothing);
+  it is stored with that key and read by no rule (§4.4a) [P — owner
+  ruling 2026-11-08].
 * **A reply that is not outstanding is not an input.** A reply whose
   command word addresses nothing outstanding **and is not an auth word**
   never reaches the machine (transport §4.2, unsolicited-reply
@@ -619,17 +625,17 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `keyexchange.other` | KEY_EXCHANGE | 400 / 404 / other code | FAILED | fail the pass | `keyexchange-rejected`, connection class |
 | `keyexchange.timeout` | KEY_EXCHANGE | timeout | FAILED | fail the pass | `timeout`, connection class |
 | `keyexchange.close` | KEY_EXCHANGE | close | IDLE | fail the pass, token kept | `connection-lost`, connection class |
-| `token-key.200-token-auth` | TOKEN_KEY | key reply 200, purpose `token-auth` | TOKEN_CHECK | send `authwithtoken` **fenc**; store `key_issued_at = now` | — |
-| `token-key.200-check` | TOKEN_KEY | key reply 200, purpose `check` | TOKEN_CHECK | store `key_issued_at = now`; send `checktoken` **fenc** | — |
-| `token-key.200-refresh` | TOKEN_KEY | key reply 200, purpose `refresh` | REFRESHING | store `key_issued_at = now`; send `refreshjwt` **fenc** | — |
-| `token-key.200-kill` | TOKEN_KEY | key reply 200, purpose `kill` | IDLE | store `key_issued_at = now`; send `killtoken` **fenc**; discard the local token, emit `TokenKilled` | — |
+| `token-key.200-token-auth` | TOKEN_KEY | key reply 200, purpose `token-auth` | TOKEN_CHECK | store `key_issued_at = now` — the moment the key reply arrives, the only place it is stamped (§4.4a); send `authwithtoken` **fenc** | — |
+| `token-key.200-check` | TOKEN_KEY | key reply 200, purpose `check` | TOKEN_CHECK | store `key_issued_at = now` (key reply arrived); send `checktoken` **fenc** | — |
+| `token-key.200-refresh` | TOKEN_KEY | key reply 200, purpose `refresh` | REFRESHING | store `key_issued_at = now` (key reply arrived); send `refreshjwt` **fenc** | — |
+| `token-key.200-kill` | TOKEN_KEY | key reply 200, purpose `kill` | IDLE | store `key_issued_at = now` (key reply arrived); send `killtoken` **fenc**; discard the local token, emit `TokenKilled` | — |
 | `token-key.other` | TOKEN_KEY | 401 / 400 / other code | FAILED | fail the pass, token kept | `key-request-rejected`, connection class |
 | `token-key.timeout` | TOKEN_KEY | timeout | FAILED | fail the pass, token kept | `timeout`, connection class |
 | `token-key.close` | TOKEN_KEY | close | IDLE | fail the pass, token kept | `connection-lost`, connection class |
 | `token-check.200-check` | TOKEN_CHECK | `checktoken` 200 (object value) | **AUTHENTICATED** | store `validUntil`, `unsecurePass` and, when present, `tokenRights` (§4.4 documents these fields [D v16 p. 32], §9.2); refresh the weak-password flag; **no** `TokenChanged` (token text unchanged); **no** follow-up `authwithtoken` — `check` is only ever sent from AUTHENTICATED (§4.4), so its `200` confirms the state it stands in (T-27) | — |
 | `token-check.200-auth-envelope` | TOKEN_CHECK | `authwithtoken` 200, object value | AUTHENTICATED | update expiry from `validUntil`; refresh the weak-password flag; emit `TokenChanged` only if the token text changed (§4.5) | — |
 | `token-check.200-auth-bare-string` | TOKEN_CHECK | `authwithtoken` 200 as a bare JSON string | AUTHENTICATED | accepted **[I]** variant (LC-F.6-1): keep the stored expiry, no `TokenChanged` (same token text) | — |
-| `token-check.401-first` | TOKEN_CHECK | 401, this command's retry unused — **the key's age decides nothing** | TOKEN_KEY | fresh `getkey` for the same purpose (store `key_issued_at = now`), retry that command **once**; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
+| `token-check.401-first` | TOKEN_CHECK | 401, this command's retry unused — **the key's age decides nothing** | TOKEN_KEY | fresh `getkey` for the same purpose (no `key_issued_at` stamp here — the `token-key.200-*` row stamps it when the reply arrives), retry that command **once**; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
 | `token-check.401-second` | TOKEN_CHECK | 401 with `stale_key_retry_used` already true — the **second** 401 | GET_KEY | **drop** the token (never kill), send `getkey2/{user}` **fenc** — the one password login of §4.7 | `token-invalid`, recorded |
 | `token-check.477` | TOKEN_CHECK | 477 (unverified member, LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
 | `token-check.423` | TOKEN_CHECK | 423 — requesting **user** disabled [D v16 p. 34] | FAILED | token **kept** (user fact, not token fact); never retried; `AuthRequired(user-disabled)` (§8.4) | `user-disabled`, **fatal** |
@@ -656,7 +662,7 @@ reused. The structure floor is `structure.md`'s and takes the same 10.2
 | `authenticated.close` | AUTHENTICATED | any other close | IDLE | token kept, reconnect | `connection-lost`, connection class |
 | `authenticated.stray-reply` | AUTHENTICATED | any auth reply with nothing outstanding | AUTHENTICATED | diagnostic only (§4.10 rule above) | `reply-in-wrong-state` |
 | `refreshing.200` | REFRESHING | `refreshjwt` 200 | AUTHENTICATED | store new token, `validUntil`, `unsecurePass`, `tokenRights` when present (§9.2, T-32); emit `TokenChanged`; `refresh_failures = 0` — the **only** reset of the per-session counter (§4.6) | — |
-| `refreshing.401-first` | REFRESHING | 401, this command's retry unused (key age irrelevant) | TOKEN_KEY | fresh `getkey` (store `key_issued_at = now`), retry the refresh once; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
+| `refreshing.401-first` | REFRESHING | 401, this command's retry unused (key age irrelevant) | TOKEN_KEY | fresh `getkey` (no `key_issued_at` stamp here — `token-key.200-refresh` stamps it when the reply arrives), retry the refresh once; token kept; `stale_key_retry_used = true` | §4.4a, LC-F.7-1 |
 | `refreshing.401-second` | REFRESHING | 401 with `stale_key_retry_used` already true — the second 401 | GET_KEY | drop the token (never kill), one password login (§4.7) | `token-invalid` |
 | `refreshing.477` | REFRESHING | 477 (LC-A.2-1) | GET_KEY | as the row above | `token-invalid` |
 | `refreshing.fail-reply` | REFRESHING | 400 / 420 / other code — **not 423**, which is fatal (row below) | AUTHENTICATED | token kept, `refresh_failures += 1`, retry at the next point | `token-refresh-failed` (counted) |
