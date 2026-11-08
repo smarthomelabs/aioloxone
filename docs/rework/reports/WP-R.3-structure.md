@@ -551,8 +551,9 @@ capital field   : FAIL: lastCode is marked with a capital: the hook keys on fiel
 private field   : FAIL: _lastcode marks a private field
 ```
 
-The first line is the point of this round: the same `PERSONAL_FIELDS` that failed
-the shared run now passes, while a capitalised **field** still fails.
+That is the point of this round: the `PERSONAL_FIELDS` spelling that failed the
+shared run (`good set`) now passes, while a capitalised **field** name still
+fails, so the exemption is exactly as wide as `SI-31` draws it.
 
 ### Item 3 — the verification numbers below are this suite's, now
 
@@ -605,11 +606,12 @@ mutate, and the new test targets read-only-ness, which is not a mutation class
 
 ### Identity, and what is still blocked
 
-`.r3-removal` holds `63a5915fa8cd6789be518cd2e6edb5818f0ed56a`; `git rev-list
---count 63a5915..HEAD` is 14 before this report's commit, and `wp/R.3-structure`
-holds exactly that lane base plus my own work — no derived body ever preceded
-it. I did not open, `grep`, `show`, `log -p`, `blame` or `diff` any path
-`.r3-forbidden` lists.
+`.r3-removal` holds `63a5915fa8cd6789be518cd2e6edb5818f0ed56a`, and `git
+rev-list --count 63a5915..HEAD` counts only my own work on top of it (the round
+1, round 2 and round 3 commits, this report included): `wp/R.3-structure` holds
+exactly that lane base plus my work — no derived body ever preceded it. I did
+not open, `grep`, `show`, `log -p`, `blame` or `diff` any path `.r3-forbidden`
+lists.
 
 Still **BLOCKED** here, unchanged from §9 and §12: `scripts/provenance/run_gate.sh`
 and `scripts/provenance/interface_check.py` are absent from the lane repository
