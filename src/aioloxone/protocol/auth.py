@@ -33,7 +33,7 @@ Two invariants hold structurally, not by comment:
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -341,10 +341,11 @@ class Fail:
 class Authenticated:
     """The socket reached ``AUTHENTICATED``.
 
-    A member of :data:`AuthEvent` because the contract's event union has it, and
-    constructed by nothing in this module: no row of §4.10 emits it, and a
-    transition no vector pins is treated as unwritten (auth.md §Improvements).
-    The transport's connection state is what tells a consumer "authenticated".
+    The field-less member of :data:`AuthEvent` the contract's event union names, and
+    the action every row of §4.10 ends with whose next state is ``AUTHENTICATED``
+    [P — owner ruling 2026-11-08, *Outputs* and *Order*]: it carries no token, so it
+    can leak nothing, and a consumer that only watches the connection state can ignore
+    it. :meth:`AuthMachine._enter_authenticated` is the single place that builds it.
     """
 
 
@@ -601,8 +602,9 @@ class AuthMachine:
         """Return when the outstanding token key was **issued** (§4.4a).
 
         Stored by the ``token-key.200-*`` rows, on the reply that carries the key,
-        not by the request that asked for it, and **read by no rule** since T-28
-        retired the age gate: diagnostic metadata only, kept so a repair
+        never by the request that asked for it — which clears it, so the value never
+        describes a key a later ``getkey`` superseded — and **read by no rule** since
+        T-28 retired the age gate: diagnostic metadata only, kept so a repair
         conversation can say when a key was fetched.
         """
         return self._key_issued_at
@@ -860,9 +862,11 @@ class AuthMachine:
             return self._fail_pass(LoxoneConnectionError(reason="token-command-refused", code=code))
         value = reply.value if isinstance(reply, LLResponse) else None
         word = _PURPOSE_COMMAND.get(self._purpose or _PRE_AUTH_PURPOSE, "")
-        self._state = AuthState.AUTHENTICATED
         renewing = self._purpose == _PRE_AUTH_PURPOSE
         self._purpose = None
+        # The transition itself belongs to :meth:`_enter_authenticated`, so a row that
+        # enters ``AUTHENTICATED`` cannot forget the ``Authenticated`` event that ends
+        # it (§4.10 Outputs, owner ruling 2026-11-08).
         if not isinstance(value, Mapping) or not value:
             # The bare-JSON-string variant of ``authwithtoken``: an accepted [I]
             # shape (LC-F.6-1) that carries nothing, so the stored expiry stands
@@ -870,12 +874,12 @@ class AuthMachine:
             # one reply shape that renews with a *string* value is ``checktoken``
             # (row ``token-check.200-check``), and that is :meth:`_renew_from_reply`.
             self._schedule_refresh(now)
-            return self._renew_from_reply(value, word=word)
+            return self._enter_authenticated(self._renew_from_reply(value, word=word))
         self._store_reply_fields(value, now=now)
         self._schedule_refresh(now)
         if renewing:
             self._surface_weak_password()
-        return self._renew_from_reply(value, word=word)
+        return self._enter_authenticated(self._renew_from_reply(value, word=word))
 
     def _renew_from_reply(self, value: object, *, word: str) -> list[Action]:
         """Adopt a token text the reply handed back, and say so (§4.5, §4.6).
@@ -890,7 +894,9 @@ class AuthMachine:
         re-authentication on the token already held persists nothing and must not
         look like a rotation (§4.5) [P]. Nothing is emitted for
         ``authwithtoken``'s bare-string variant for the same reason — the text it
-        repeats is the one already stored (§4.5's third bullet).
+        repeats is the one already stored (§4.5's third bullet). Either way the row
+        that enters ``AUTHENTICATED`` still ends with ``Authenticated``, which
+        :meth:`_enter_authenticated` appends after this list (§4.10).
         """
         text: str | None = None
         if isinstance(value, Mapping):
@@ -937,9 +943,11 @@ class AuthMachine:
                     self._encoded_user(),
                     self._permission,
                     self._client_uuid,
-                    # The client description is a path segment too: §10 spells it
-                    # "aioloxone client" and the vector expects the space encoded,
-                    # so it is escaped here rather than shipped raw.
+                    # The client description is a path segment too, so it is escaped
+                    # here rather than shipped raw; §10 spells the shipped value
+                    # "aioloxone" (owner ruling 2026-11-08), which is what
+                    # ``const.CLIENT_INFO`` carries and ``vectors/auth-machine.json``
+                    # pins in the ``get-key.200`` rows.
                     command_builders.percent_encode_credential(self._client_info),
                 ),
             )
@@ -961,14 +969,13 @@ class AuthMachine:
         if not isinstance(value, Mapping) or not value.get("token"):
             return self._fail_pass(LoxoneProtocolError(reason="salt-unusable"))
         self._store_new_token(value, now=now)
-        self._state = AuthState.AUTHENTICATED
         self._purpose = None
         self._schedule_refresh(now)
         self._surface_weak_password()
         # A fresh acquisition always changes the token text, so the event is
-        # unconditional here (§4.1, §4.6).
+        # unconditional here (§4.1, §4.6); ``Authenticated`` follows it, last (§4.10).
         token = self._token
-        return [Emit(event=TokenChanged(token=token.to_data()))] if token is not None else []
+        return self._enter_authenticated([Emit(event=TokenChanged(token=token.to_data()))] if token is not None else [])
 
     def _refresh_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
         """Route the reply of ``refreshjwt`` (§4.6 and §4.7 are one rule, not two)."""
@@ -980,12 +987,12 @@ class AuthMachine:
             return self._refresh_failed(code=code, now=now)
         self._store_new_token(value, now=now)
         self._refresh_failures = 0  # the only reset of the per-session counter (T-70)
-        self._state = AuthState.AUTHENTICATED
         self._purpose = None
         self._schedule_refresh(now)
         self._surface_weak_password()
+        # The rotation first, the session event last (§4.5, §4.10 Outputs).
         token = self._token
-        return [Emit(event=TokenChanged(token=token.to_data()))] if token is not None else []
+        return self._enter_authenticated([Emit(event=TokenChanged(token=token.to_data()))] if token is not None else [])
 
     def _token_command_failure(self, code: int, now: datetime) -> list[Action] | None:
         """Return the §4.7 dead-token and fatal rows, shared by both token commands.
@@ -1077,13 +1084,14 @@ class AuthMachine:
         self._refresh_failures += 1
         if not self._refresh_exhausted():
             # Rows ``refreshing.fail-reply`` and ``refreshing.fail-timeout``: the token
-            # is kept, the next refresh point is recomputed and **nothing** is handed
-            # to the consumer — the connection is healthy, so a refresh that will be
-            # retried is not an error to report (review F-1).
-            self._state = AuthState.AUTHENTICATED
+            # is kept, the next refresh point is recomputed and no error is handed to
+            # the consumer — the connection is healthy, so a refresh that will be
+            # retried is not an error to report (review F-1). The row still re-enters
+            # ``AUTHENTICATED``, so it still ends with ``Authenticated`` (§4.10,
+            # owner ruling 2026-11-08): the session is usable again right now.
             self._purpose = None
             self._schedule_refresh(now)
-            return []
+            return self._enter_authenticated()
         self._state = AuthState.FAILED
         self._purpose = None
         return [Fail(error=LoxoneConnectionError(reason="token-refresh-failed", code=code))]
@@ -1092,19 +1100,50 @@ class AuthMachine:
         """Return whether the counted refresh failures have reached the §4.6 limit."""
         return self._refresh_failures >= const.TOKEN_REFRESH_MAX_FAILURES
 
+    def _enter_authenticated(self, actions: Sequence[Action] = ()) -> list[Action]:
+        """Enter ``AUTHENTICATED`` and end the row with ``Authenticated`` (§4.10).
+
+        Every row whose next state is ``AUTHENTICATED`` emits the field-less
+        :class:`Authenticated` **exactly once**, as its **last** action, after any
+        ``TokenChanged`` the same row emits [P — owner ruling 2026-11-08, §4.10
+        *Outputs*]. The five rows that do are ``token-check.200-check``,
+        ``token-check.200-auth-envelope``, ``token-check.200-auth-bare-string``,
+        ``acquire.200``, ``refreshing.200`` and the two counted refresh failures
+        ``refreshing.fail-reply`` / ``refreshing.fail-timeout``; the exhausted line
+        ends in ``FAILED`` and emits nothing, and ``authenticated.stray-reply``
+        never leaves ``AUTHENTICATED``, so it emits nothing either.
+
+        The transition and the event are one helper so a row cannot move to the
+        state without saying so, and cannot say so twice. The transport reads its
+        "this pass is authenticated" fact from this action and from nothing else
+        (transport spec §3.1, same owner ruling), which is why a row that enters the
+        state without emitting it would leave the bootstrap stuck rather than merely
+        quiet.
+        """
+        self._state = AuthState.AUTHENTICATED
+        return [*actions, Emit(event=Authenticated())]
+
     # ------------------------------------------------------------- transition parts
 
     def _request_key(self, purpose: str, now: datetime, *, retry: bool = False) -> list[Action]:
         """Send the ``getkey`` that must immediately precede a token command (§4.4a).
 
-        :attr:`key_issued_at` is **not** stamped here: every row that stores it is a
-        ``token-key.200-*`` row, so the stamp waits for the reply that carries the
-        issued key (§4.4a). A request that is *not* the spent-retry re-issue begins
-        a new command chain, and the fresh-key retry flag is per chain, not per
-        token (§4.7); a retry keeps the flag set so the second ``401`` on the
-        re-issued command drops the token.
+        :attr:`key_issued_at` is **not** stamped here — and the instant the previous
+        key left behind is **cleared** here. One rule reads the other way round
+        nowhere: the stamp is written only by the ``token-key.200-*`` rows, the reply
+        that actually carries a key, so a row that only asks for one describes no
+        issued key and stores no instant (§4.4a, §4.10 *Counters* — owner ruling
+        2026-11-08; the first-``401`` rows ``token-check.401-first`` and
+        ``refreshing.401-first`` re-request a key and are pinned ``false`` by
+        ``vectors/auth-machine.json``). Nothing reads the value either way: T-28
+        retired the age gate, so this is diagnostic metadata only.
+
+        A request that is *not* the spent-retry re-issue begins a new command chain,
+        and the fresh-key retry flag is per chain, not per token (§4.7); a retry keeps
+        the flag set so the second ``401`` on the re-issued command drops the token.
         """
         del now  # this row stores no instant: the issue stamp belongs to the key reply (§4.4a)
+        self._key_issued_at = None  # the key this request asks for has not arrived (§4.4a)
         self._purpose = purpose
         self._state = AuthState.TOKEN_KEY
         if not retry:

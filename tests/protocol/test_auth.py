@@ -38,8 +38,8 @@ blocks stops applying by itself once the owning lane lands:
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -64,6 +64,7 @@ from aioloxone.errors import (
 from aioloxone.protocol import auth, commands, const, crypto
 from aioloxone.protocol.auth import (
     Action,
+    Authenticated,
     AuthMachine,
     AuthState,
     Emit,
@@ -213,12 +214,19 @@ PASSWORD: Final[str] = "unit-test-password"  # noqa: S105 - a placeholder, not a
 #: that value and the machine is built with it, exactly as a transport would build
 #: itself from the id it persisted).
 CLIENT_UUID: Final[str] = "00112233-4455-6677-8899aabbccddeeff"
-#: The free-text client description of §4.1's last slot, again the vector's own:
-#: ``auth-machine.json`` writes the encoded slot as ``aioloxone%20client``, so the
-#: description the rig presents is the text that encodes to it. The **library
-#: default** is the owner's ``aioloxone`` and is asserted on the constant, not here.
-CLIENT_INFO: Final[str] = "aioloxone client"
-CLIENT_INFO_ENCODED: Final[str] = "aioloxone%20client"
+#: The free-text client description of §4.1's last slot. §10 (owner ruling of
+#: 2026-11-08) ships ``CLIENT_INFO`` as exactly ``aioloxone``, and the two
+#: ``auth-machine.json`` ``get-key.200`` cases pin that word in the ``getjwt``
+#: command — so this is the **constant**, not a string this file invented: the
+#: machine's own default is the same constant, and reading it here as well keeps the
+#: fixture and the shipped identity from drifting apart. Read at construction rather
+#: than taken from the default because a Python default binds when ``auth`` is first
+#: imported, which in this lane repository is before the harness above fills the
+#: ``const`` placeholder (§10's value is ``aioloxone``, the stub's is ``''``; once
+#: ``const.py`` carries its body the two paths are the same string). The document's
+#: example, ``aioloxone client``, is a builder argument that
+#: ``vectors/auth-commands.json`` feeds in explicitly; it is not the shipped value.
+CLIENT_INFO: Final[str] = const.CLIENT_INFO
 PERMISSION: Final[int] = 4  # §4.2, owner decision D7
 FAKE_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN"  # noqa: S105 - a placeholder, not a credential
 FAKE_ROTTEN_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.ROTATED"  # noqa: S105 - a placeholder, not a credential
@@ -251,7 +259,7 @@ _CONTROLS: Final[dict[str, str]] = {
     "keyexchange": f"dev/sys/keyexchange/{FAKE_KEYEXCHANGE_B64}",
     "getkey": "dev/sys/getkey",
     "getkey2": f"dev/sys/getkey2/{USER}",
-    "getjwt": f"dev/sys/getjwt/{HASH_SLOT}/{USER}/{PERMISSION}/{CLIENT_UUID}/{CLIENT_INFO_ENCODED}",
+    "getjwt": f"dev/sys/getjwt/{HASH_SLOT}/{USER}/{PERMISSION}/{CLIENT_UUID}/{CLIENT_INFO}",
     "authwithtoken": f"authwithtoken/{HASH_SLOT}/{USER}",
     "checktoken": f"dev/sys/checktoken/{HASH_SLOT}/{USER}",
     "refreshjwt": f"dev/sys/refreshjwt/{HASH_SLOT}/{USER}",
@@ -406,6 +414,15 @@ def _bare_reply(text: str) -> BareJson:
         return _LaneBareJson(data=text, is_auth_token=True)
 
 
+def _authenticated() -> Emit:
+    """Return the session event that ends every row entering ``AUTHENTICATED`` (§4.10).
+
+    The action is field-less, so the one spelling of it is the whole expectation;
+    :func:`_assert_event` additionally checks that no field ever appears on it.
+    """
+    return Emit(event=Authenticated())
+
+
 def _grant(at: datetime, *, text: str = FAKE_ROTTEN_TOKEN_TEXT) -> dict[str, object]:
     """Return the token record a ``getjwt`` or ``refreshjwt`` success carries (§4.1)."""
     return {
@@ -519,7 +536,12 @@ class Rig:
     """
 
     def __init__(self, *, firmware: tuple[int, ...] | None = None) -> None:
-        """Build the machine with §4.2's identity and no firmware report (§4.9)."""
+        """Build the machine with §4.2's identity and no firmware report (§4.9).
+
+        ``client_info`` is passed explicitly as §10's constant; see
+        :data:`CLIENT_INFO` for why the lane stub makes the rig read it here instead
+        of relying on the machine's default, which is the same constant.
+        """
         self.now = BASE
         self.key_at: datetime | None = None
         #: The object payload of the last reply fed, so "was this field stored?" is
@@ -1321,7 +1343,18 @@ def _check_actions(
     actions: list[Action],
     before: Token | None,
 ) -> None:
-    """Assert every action a case names, and nothing beyond the observable ones."""
+    """Assert every action a case names, and nothing beyond the observable ones.
+
+    Two readings of the same ``actions`` list, and both are needed. The entry loop
+    below asks one question per entry — what a ``Send`` carries, what a counter reads
+    like afterwards, whether a stored field stands — which a flat comparison cannot
+    ask. The final assertion compares the **whole ordered list** of observable actions
+    (:func:`_observables`) against the order the row names them in
+    (:func:`_expected_observables`), because the entry loop consumes each action it
+    recognises wherever it sits: only the ordered comparison can see ``TokenChanged``
+    and ``Authenticated`` swapped, or ``Authenticated`` emitted before the row is
+    finished — the owner ruling of 2026-11-08, §4.10 *Order*.
+    """
     check = _Check(case_id=case_id, rig=rig, pending=list(actions), before=before)
     for raw in _sequence(expect.get("actions")):
         entry = _mapping(raw)
@@ -1331,6 +1364,57 @@ def _check_actions(
             raise AssertionError(message)
         _ENTRY_HANDLERS[kinds[0]](check, entry)
     assert not check.pending, f"{case_id}: actions no vector asked for: {check.pending}"
+    expected = _expected_observables(expect, changed=_text_changed(before, check.token))
+    assert _observables(actions) == expected, f"{case_id}: the row's actions, in order"
+
+
+#: The ``actions`` entry kinds that name a returned action; every other kind is a
+#: statement about machine state (a store, a counter, a diagnostic) or a probe the
+#: handler answers by feeding the machine again (``retry_command_once``).
+_ACTION_ENTRIES: Final[frozenset[str]] = frozenset({"send", "emit", "emit_if_token_text_changed", "fail"})
+
+
+def _text_changed(before: Token | None, after: Token | None) -> bool:
+    """Return whether the row handed the consumer a **different** token text (§4.5)."""
+    return after is not None and (before is None or after.token != before.token)
+
+
+def _observables(actions: Sequence[Action]) -> list[tuple[str, str]]:
+    """Return the actions a row returned, in the order it returned them.
+
+    Each action becomes a ``(kind, name)`` pair — the command word of a ``Send``, the
+    event class of an ``Emit``, the reason of a ``Fail`` — so the comparison is about
+    the row's shape and the entry handlers stay the place that reads content.
+    """
+    seen: list[tuple[str, str]] = []
+    for action in actions:
+        if isinstance(action, Send):
+            seen.append(("send", _word(action)))
+        elif isinstance(action, Emit):
+            seen.append(("emit", type(action.event).__name__))
+        else:
+            seen.append(("fail", str(action.error.reason)))
+    return seen
+
+
+def _expected_observables(expect: Mapping[str, object], *, changed: bool) -> list[tuple[str, str]]:
+    """Return the ``(kind, name)`` pairs the case's ``actions`` list names, in order."""
+    wanted: list[tuple[str, str]] = []
+    for raw in _sequence(expect.get("actions")):
+        entry = _mapping(raw)
+        kinds = sorted(key for key in entry if key in _ACTION_ENTRIES)
+        if len(kinds) != 1:
+            continue
+        kind = kinds[0]
+        if kind == "send":
+            wanted.append(("send", str(entry["send"])))
+        elif kind == "fail":
+            wanted.append(("fail", str(_mapping(entry["fail"])["reason"])))
+        else:
+            name = entry["emit_if_token_text_changed"] if kind.startswith("emit_if") else entry["emit"]
+            if name is not None and (kind != "emit_if_token_text_changed" or changed):
+                wanted.append(("emit", str(name)))
+    return wanted
 
 
 def _is_send_for(word: str) -> Callable[[Action], bool]:
@@ -1505,6 +1589,12 @@ def _assert_event(case_id: str, name: str, event: Action) -> None:
     assert isinstance(event, Emit)
     if name == "TokenKilled":
         assert isinstance(event.event, TokenKilled), case_id
+        return
+    if name == "Authenticated":
+        # The session event of §4.10 carries **no field at all** — it is the one
+        # AuthEvent with nothing to redact — so a stray attribute is a failure here.
+        assert isinstance(event.event, Authenticated), case_id
+        assert fields(event.event) == (), f"{case_id}: Authenticated is field-less"
         return
     assert isinstance(event.event, TokenChanged), case_id
     assert isinstance(event.event.token, TokenData), case_id
@@ -1747,7 +1837,7 @@ def test_an_encrypted_outer_echo_resolves_against_what_is_outstanding() -> None:
     rig.reply("getkey")
     assert rig.machine.state is AuthState.TOKEN_CHECK
     actions = rig.reply_object(_reply_for("enc", 200, {"validUntil": _to_2009(rig.now)}))
-    assert actions == []
+    assert actions == [_authenticated()]
     assert _state_of(rig) is AuthState.AUTHENTICATED
 
 
@@ -1970,14 +2060,12 @@ def test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits() -> None:
     rig.reply("keyexchange")
     rig.reply("getkey")
     # The login reply carries no token field, so the text stands (§4.5: an emit
-    # only when the text actually changed).
-    assert (
-        rig.reply(
-            "authwithtoken",
-            value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "tokenRights": 4},
-        )
-        == []
-    )
+    # only when the text actually changed) — but the row still enters
+    # AUTHENTICATED, so it still ends with the session event (§4.10, 2026-11-08).
+    assert rig.reply(
+        "authwithtoken",
+        value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "tokenRights": 4},
+    ) == [_authenticated()]
     held = rig.held_token()
     assert held.token == FAKE_TOKEN_TEXT
     rig.check()
@@ -1986,7 +2074,8 @@ def test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits() -> None:
         "checktoken",
         value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": FAKE_ROTTEN_TOKEN_TEXT},
     )
-    assert [type(a) for a in actions] == [Emit]
+    assert [type(a) for a in actions] == [Emit, Emit]
+    assert _observables(actions) == [("emit", "TokenChanged"), ("emit", "Authenticated")]
     assert rig.held_token().token == FAKE_ROTTEN_TOKEN_TEXT
 
 
@@ -1997,7 +2086,8 @@ def test_a_jwt_looking_checktoken_string_renews_the_token() -> None:
     rig.check()
     rig.reply("getkey")
     actions = rig.reply("checktoken", value=FAKE_RENEWED_TOKEN_TEXT)
-    assert [type(a) for a in actions] == [Emit]
+    assert [type(a) for a in actions] == [Emit, Emit]
+    assert _observables(actions) == [("emit", "TokenChanged"), ("emit", "Authenticated")]
     event = actions[0]
     assert isinstance(event, Emit)
     assert isinstance(event.event, TokenChanged)
@@ -2012,12 +2102,17 @@ def test_a_plain_checktoken_string_is_not_read_as_a_token() -> None:
     before = rig.machine.token
     rig.check()
     rig.reply("getkey")
-    assert rig.reply("checktoken", value=FAKE_NOT_A_TOKEN_TEXT) == []
+    assert rig.reply("checktoken", value=FAKE_NOT_A_TOKEN_TEXT) == [_authenticated()]
     assert rig.machine.token == before
 
 
 def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
-    """§4.5: a re-authentication on the token already held emits nothing."""
+    """§4.5: a re-authentication on the token already held emits no ``TokenChanged``.
+
+    The row still ends with ``Authenticated`` — the session event says the socket is
+    authenticated, not that the credential rotated (§4.10 *Outputs*, 2026-11-08) — so
+    this test distinguishes the two events rather than asserting an empty row.
+    """
     rig = Rig()
     rig.start(token=True)
     rig.reply("keyexchange")
@@ -2026,7 +2121,7 @@ def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
         "authwithtoken",
         value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": FAKE_TOKEN_TEXT},
     )
-    assert actions == []
+    assert actions == [_authenticated()]
     assert rig.machine.state is AuthState.AUTHENTICATED
     assert rig.held_token().token == FAKE_TOKEN_TEXT
 
@@ -2149,7 +2244,7 @@ def test_the_key_stamp_is_the_instant_the_key_reply_arrived() -> None:
     # moves exactly when the second key arrives.
     rig.at(issued + timedelta(minutes=1))
     rig.tick_due()
-    assert rig.machine.key_issued_at == issued, "a request out there stores no instant"
+    assert rig.machine.key_issued_at is None, "a request out there stores no instant (§4.4a)"
     later = rig.now + timedelta(seconds=5)
     rig.at(later)
     rig.reply("getkey")
