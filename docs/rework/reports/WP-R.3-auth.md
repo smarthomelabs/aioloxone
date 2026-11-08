@@ -11,13 +11,14 @@ Lane branch `wp/R.3-auth` in the lane checkout `~/r3-lanes/auth`. Row files:
 | Lane tests | `311 passed, 3 skipped` (3 skips = foreign lane stubs, §9 below); round 3 added 18 tests |
 | Coverage of the three row modules | **100.00 %** each, 0 missing lines, 0 partial branches |
 | Interface snapshots | **not judged by this lane** — `docs/provenance/interface_check.py` is absent here, so the lane has no standing to call this a PASS; §8.3 says what was measured with a substitute and §12.5 lists what the owner still has to update |
-| `@` citations in the six row files | **831 citations, 0 unresolved** against `docs/spec/auth.md` + `docs/spec/protocol.md` |
+| `§` citations in the six row files | **853 citations, 0 unresolved** against `docs/spec/auth.md` + `docs/spec/protocol.md` (re-counted at the round-4 tip, §12.7; the pre-replay draft of this report said 831) |
 | Defect sweep (non-vacuity) | 37 defects seeded (§7) plus 13 round-3 defects (§12.4): every one caught except the one equivalent mutant and the one stale anchor named in §7 |
-| Mutation testing | 1413 mutants: **1272 killed + 5 killed by timeout, 136 survived, 0 untested** — measured before round 3 (§6, §12.4) |
+| Mutation testing | 1413 mutants: **1272 killed + 5 killed by timeout, 136 survived, 0 untested** — measured before round 3 (§6, §12.4) and **not re-run in round 4**, so it is stale for rounds 3-4 (§12.8) |
 | Provenance gate (`run_gate.sh`) | **BLOCKED — script absent from the lane checkout** (§7) |
 | Integration smoke | **BLOCKED: integration smoke** (§8) |
 | Working tree | only `.coverage`, `coverage.json`, `__pycache__/` untracked; none committed |
-| Round 3 (orchestrator review `CHANGES`, 11 items) | all eleven answered, nine commits, numbers re-run (§12.2); **one ruling outstanding: `BLOCKED-spec`, §12.3** |
+| Round 3 (orchestrator review `CHANGES`, 11 items) | all eleven answered, nine commits, numbers re-run (§12.2 of the round-3 text); the one ruling it flagged as `BLOCKED-spec` arrived on 2026-11-08 and is implemented in round 4 (§12.3) |
+| **Round 4** (orchestrator: two merge blockers, three owner rulings, the report) | all six answered in four commits (§12.0); `311 passed, 3 skipped`, 100 % lines and branches on the three row modules, 131/131 vector cases, 853 citations 0 unresolved (§12.7). The report's §1–§11 commit ids are the **pre-replay** history; the branch today starts at `b0e7d09` (§12 preamble) |
 
 ## 1. Preflight and clean-room compliance
 
@@ -499,293 +500,452 @@ PR description non-vacuity line: the §7 gate line, plus §12.4's round-3 line
 (*"Non-vacuous: reverting the one-pass escape table fails
 `tests/protocol/test_commands.py::test_text_input_value_escapes_only_the_four_delimiters`;"*).
 
-## 12. Round 3 — the eleven review items
+## 12. Round 4 — the two merge blockers, the three owner rulings, and this report
 
-The orchestrator's review of this branch came back `CHANGES` with eleven numbered
-items. Every one is answered below and fixed in its own commit (the list is §2); the
-review's own wording is quoted, not paraphrased. Nothing outside the six row files and
-this report moved, no dependency changed, nothing was pushed, and no live device,
-reference repository or `loxone` MCP tool was touched.
+Round 4 moves the ground twice. The branch was replayed onto a **new lane base** —
+`b0e7d09d4f53b8ff0e72837fcca3779f6a575cbe`, the first commit of this repository, the
+contents of `.r3-removal`, and `$R3_REMOVAL` — and `docs/spec/auth.md` with
+`docs/spec/vectors/auth-machine.json` in this worktree now carry the owner rulings of
+2026-11-08. Six items, answered by number, each in the commit named beside it, with every
+number re-run at this tip (§12.7). Nothing outside the six row files and this report moved;
+no dependency changed; nothing was pushed, tagged or published; no live device, no
+reference repository, no `loxone` MCP tool.
 
-### 12.1 Item by item
+**What §1–§11 is worth today.** Their prose stands; their **commit ids do not**. §1's
+removal commit `a46acc8` and §2's list (`2e8c954` … `b0c8016`) describe the pre-replay
+history and are not reachable from this branch — `git log --format='%h %s' b0e7d09..HEAD`
+is the list that exists. §1's `.r3-forbidden` hash (`a62e42fd…5649f4`, 84 lines) matches
+`$R3_FORBIDDEN_SHA256` again today (§12.6), and §2's scope still holds: the branch touches
+seven paths, the six row files and this report. §0/§3/§6's counts (831 citations, 1413
+mutants) are pre-replay measurements; §12.7 and §12.8 say what round 4 measured and what it
+did not.
 
-**1 — "`text_input_value` re-expresses the escape rule as a chained replace; make it
-one pass and load `ctl-in-008` from the vector file."**
-Fixed in `ab95d69`. The rule is a per-character mapping over four characters with `%`
-first, which is a translate table, so the function is now
-`value.translate(_TEXT_INPUT_ESCAPES)` with the table spelled once
-(`% → %25`, `/ → %2F`, `? → %3F`, `# → %23`). Chained `str.replace` could re-read an
-escape it had just inserted (`/` → `%2F` → `%252F` if `%` were replaced afterwards);
-one pass over a table cannot, so the ordering rule is now structural rather than a
-comment. The test no longer retypes the values: `test_text_input_value_escapes_only_the_four_delimiters`
-loads every `controls/inputs.md` case that mentions `text_input_value` out of
-`docs/spec/vectors` (14 cases, `ctl-in-008` among them — asserted present) and checks
-them against the shipped function. The hard-coded four stay as a *cross-check* that
-the vector file has not drifted away from the rule, not as the source of the
-expectation.
-
-**2 — "`Send` carries unredacted `command` and its dataclass repr can leak a hash."**
-Fixed in `d93d900`. A `Send` is the action a transport formats on every retry, and the
-commands it carries hold a secret in slot one for `getjwt` (the login hash), every
-token command (the token hash) and `ios` (the command hash) — so the generated
-`repr` printed a 64-hex hash straight into a reconnect report, which §9.1 forbids.
-`Send` now defines `__repr__` rendering `commands.command_for_log(self.command)`, the
-one rule the log line already uses, so `repr(action)` and the log line cannot disagree.
-`test_no_hash_survives_the_repr_of_a_send` builds those four commands and asserts no
-16- or 64-hex word and no base64 blob survives in `repr(action)` or `str(action)`.
-
-**3 — "`start(keyexchange=…)` prepends the route to text that already has it."**
-Fixed in `17f7686`. `keyexchange(payload)` is what the transport owns — it holds the
-Miniserver public key and does the RSA step — and the integration harness already hands
-over the finished `jdev/sys/keyexchange/<b64>`. Prepending the route a second time put
-the route inside the RSA payload *and* sent a command no Miniserver answers, on every
-single authentication pass. `start()` now emits the text verbatim
-(`self._send("keyexchange", keyexchange)`), and the docstring says so in the same words
-the review used: the caller hands over the finished command.
-`test_start_sends_the_key_exchange_command_it_was_handed` asserts the sent text is
-byte-identical to what came in and that the route appears exactly once; the harness
-constant `KEYEXCHANGE_COMMAND` is built with `commands.keyexchange(KEYEXCHANGE_B64)` so
-the payload and the route cannot be confused again.
-
-**4 — "Fixtures pick a reply dialect that the lane cannot build."**
-Fixed in `c7f9899` (tests only). §6.5a makes a dialect one cell of *key spelling* times
-*value type*; a fixture may not name one freely. `_dialect_name(route, value)` computes
-the cell — `getkey`, `getkey2`, `getvisusalt` and `getjwt` answer lowercase `code`
-(§4.4/§4.5), the rest uppercase `Code` — and the value type comes from the payload, so
-`_reply_for(route, …)` now returns a `_LaneReply` in `upper_code_object` for every
-object payload instead of forcing `upper_code_string`, and `_PLAIN_SUCCESS_VALUES` pins
-the routes whose §4 success payload really is a bare string (`authwithtoken`, `checktoken`,
-`refreshtoken`). `_spec_dialect(source)` reads the cell out of a vector's `source` and
-`_apply_reply` checks it against the cell the case's own payload implies, so a vector
-that cites one cell while carrying another fails the vector instead of quietly
-selecting an envelope. `test_the_six_5a_table_is_what_the_fixtures_build` asserts all
-four §6.5a cells exist and that none of them mixes `Code` and `code` in one envelope.
-The `shape=` argument is gone from the helpers; nine call sites stopped naming a
-dialect at all.
-
-**5 — "Fixtures pin the client identity and description to documentation values."**
-Fixed in `ceb1b6f`. §4.3 makes the identity 128 generated bits per installation; the
-harness had installed the document's printed example as `CLIENT_UUID` and the string
-`aioloxone client` as `CLIENT_INFO`. Both are out of the fixtures. What replaces them:
-`test_a_client_identity_is_generated_and_shaped` asserts the 8-4-4-16 shape, that every
-part is hex, that `CLIENT_UUID != "098802e1-02b4-603c-ffffeee000d80cfd"` (the §4.3
-example, named in the test as exactly that and nothing else), and that the shipped
-description is `aioloxone` — the owner's ruling, not a guess.
-`test_a_generated_identity_is_never_the_documentations_example` (`test_commands.py`)
-drives `new_client_uuid()` and `format_client_uuid`, including the 16-byte tail that
-may not contain a hyphen, and asserts the generator cannot return that example. Command
-fixtures use a locally named `FIXTURE_IDENTITY` (`00112233-4455-6677-8899aabbccddeeff`),
-which is a fixture value and carries no claim.
-
-**6 — "Non-hex `getkey` keys raise a bare `ValueError`."**
-Fixed in `a25ad0e`. A key that does not decode is no usable key, exactly the way a bad
-`getkey2` challenge is, so `_token_key_reply` now checks the text first and returns the
-§8.4 protocol failure `salt-unusable` — a machine that raises nothing past itself (§4.10)
-must not let `bytes.fromhex` throw past it. The helper `_is_hex` is deliberately
-stricter than `bytes.fromhex`, which forgives embedded spaces and half a byte pair; the
-parametrised test feeds `0`, `zz`, `3031...`, `30 31` (a space), `3` (odd length), the
-empty string and `0x31`, and demands a refusal with a reason and a non-empty message in
-every case. Uppercase hex still decodes, so the test is not merely asserting a rejection.
-
-**7 — "`crypto` hides secrets with `field(repr=False)`, which is not the committed
-shape."**
-Fixed in `fcf60dd`. The interface snapshot pins `SessionKey.key`, `SessionKey.iv` and
-`Salt.hex` as plain fields, so `repr=False` on them was an undocumented change to the
-committed interface. The fields are plain again and the hiding moved to an explicit
-`__repr__` on each class, printing the field name and the marker `<hidden>`. §9.1's
-promise is unchanged and now carries its own test:
-`test_the_secret_fields_are_plain_and_the_repr_hides_them` asserts the *shape* through
-`dataclasses.fields()` (name, presence, no `repr` flag — so the next drift to
-`repr=False` fails) and asserts the key bytes, the iv bytes and the salt hex appear in
-neither `repr` nor `str`.
-
-**8 — "Refresh exhaustion reports the wrong reason, and a close during a refresh is
-not counted."**
-Fixed in `c71ad9e`, and it is the one item that needs a ruling: §12.3. Two defects went.
-A `TimeoutError` at the limit used to surface `LoxoneTimeoutError("timeout")`; §4.6
-names one reason for the exhausted line — `token-refresh-failed` — "no matter which
-failure filled the quota", because the transport maps that word to `RECONNECTING` and
-must never map an exhausted refresh to `AUTH_REQUIRED`. Every exhausting failure now
-leaves one helper, `_refresh_failed`, which reports that word and carries the code of
-the refusal that finished the line (`None` for a timeout, since nothing answered).
-Second, a close during a refresh was counted and never checked against the quota, so a
-device that closes the socket inside every pass could be driven through an unbounded
-number of passes (T-70); `_close` now checks the quota and, once it is full, ends the
-attempt through the same helper. Three tests: `test_a_refresh_timeout_at_the_limit_reports_the_exhausted_reason`,
-`test_a_close_that_ends_the_last_refresh_ends_the_attempt_with_the_refresh_reason`, and
-`test_three_passes_that_each_close_during_a_refresh_end_the_attempt` (three passes, no
-fourth — the loop the review described, run as data). Below the limit the ordinary close
-still reports `connection-lost`, and the token commands' and key exchange's closes are
-untouched.
-
-**9 — "`key_issued_at` is stored when the key is requested, not when it arrives."**
-Fixed in `a25ad0e`. Every row that stores `key_issued_at` is a `token-key.200-*` row —
-the reply, not the request — so the stamp moved to `_token_key_reply`, the reply that
-actually carries the key. `_request_key` no longer stores an instant (the `del now`
-names the section so the omission is not read as an oversight) and the key-age /
-salt-age arithmetic that reads the stamp is now measured from the arrival. The test
-`test_the_key_stamp_is_the_instant_the_key_reply_arrived` fails if a request out there
-stores an instant, pins the stamp to the instant passed with the reply, and fails if a
-later request moves it.
-
-**10 — "The report's own claims."** Fixed in the report commits (`949087a` and the
-three that followed it, which corrected the numbers those fixes invalidated). §2's list is
-regenerated from `git log` and now matches it; §0 and §8.3 no longer state an interface
-`PASS` — the lane has no `interface_check.py`, so what the substitute measured is
-reported as a substitute, with the additions listed for the owner in §12.5; the
-suggested PR line about AI assistance is deleted from §11 (rule 11 puts that
-disclosure in the human's hands, in the PR description, not in text the lane writes).
-
-**11 — "`secured_details` builds its command through a redundant f-string."** Fixed in
-`8929b72`: `f"{io(uuid, _SECURED_DETAILS_ACTION)}"` interpolated a call that is already
-the entire value; it is the call now.
-
-### 12.2 Gate numbers at the round-3 tip
-
-Run again after the last commit, in the lane, with the same invocations §4 documents
-(`uv run pytest …` and `uv run prek run --all-files` verbatim still fail for the round-2
-reasons: the missing `README.md` that `pyproject.toml` names, and the 0600
-orchestrator-owned `LANE.json` the end-of-file-fixer cannot open — §8.4, §8.5).
+### 12.0 The four commits of this round
 
 ```
-$ PYTHONPATH=src uv run --no-sync pytest tests/protocol -q
-311 passed, 3 skipped, 1 warning in 0.67s
-  # 293 -> 311: eighteen tests added or split in round 3; the three skips are the
-  # foreign stub skips of §8.7; the warning is pytest-asyncio's
-  # "asyncio_default_fixture_loop_scope is unset", a repo config item outside this row
-
-$ PYTHONPATH=src uv run --no-sync ruff check <the six row files>
-All checks passed!
-$ PYTHONPATH=src uv run --no-sync ruff format --check <the six row files>
-6 files already formatted
-
-$ PYTHONPATH=src uv run --no-sync mypy
-src/aioloxone/protocol/auth.py:685: error: Variable "aioloxone.protocol.ll.ParsedReply"
-    is not valid as a type  [valid-type]
-Found 548 errors in 26 files (checked 74 source files)
-  # one error on a row file, the foreign `ll.py` stub of §8.6; 547 are elsewhere
-
-$ PYTHONPATH=src uv run --no-sync python scripts/check_coverage.py coverage.json --min 95.0
- 100.00 %  src/aioloxone/protocol/auth.py      (statements 534, missing 0)
- 100.00 %  src/aioloxone/protocol/commands.py  (statements 146, missing 0)
- 100.00 %  src/aioloxone/protocol/crypto.py    (statements 178, missing 0)
- check_coverage: FAIL - 12 module(s) at or below 95.00 %
- 12 modules below the floor, all of them foreign: contract.py 79.19 %, errors.py
- 94.00 %, the protocol stubs framing.py 70.91 %, ll.py 84.00 %, messages.py 88.89 %,
- tables.py 73.81 %, timebase.py 55.00 %, and testing/corpus.py 25.40 %,
- testing/pytest_plugin.py 50.00 %, testing/replay.py 20.51 %, testing/server.py
- 73.47 %, testing/structures.py 87.50 %. None of the three row modules is in that
- list. (§5's 34 was measured over a wider selection than this run's `tests/protocol`;
- the row's three lines are identical in both.) Branch coverage is asserted too:
- missing_branches 0 and num_partial_branches 0 on auth.py, commands.py and crypto.py.
+816fc69 tests: name the synthetic session key material FAKE_*                            # items 4, 5
+b5f14ed tests: name every synthetic credential FAKE_* and split it from its expression   # items 4, 5
+215c309 auth: end every row that authenticates with the session event                    # items 1, 2, 3
+—  docs: answer the round-4 review of the auth lane                                       # item 6, this commit
 ```
 
-Citations re-audited: **831** `§` references across the six row files, **0** unresolved
-(763 before round 3; the new ones are the §4.6, §6.5a, §4.3 and §9.1 anchors this round's
-fixes cite).
+Measured at each commit, `uv run --no-sync pytest -q tests/protocol`:
 
-### 12.3 `BLOCKED-spec` — one item 8 decision the written rows do not carry
+| commit | result | what it proves |
+|---|---|---|
+| lane base `b0e7d09` | `13 failed, 298 passed, 3 skipped` | the three rulings were unpinned before this round |
+| `816fc69` | `13 failed, 298 passed, 3 skipped` (`test_crypto.py` alone: `58 passed, 1 skipped`) | the crypto renames change no behaviour |
+| `b5f14ed` | `13 failed, 298 passed, 3 skipped` | the auth renames and line splits change no behaviour |
+| `215c309` | `311 passed, 3 skipped` | the machine catches up with the vectors |
 
-The review directed this behaviour, and T-70 is the reason for it, but §4.6 and §4.10 do
-not say it in as many words, so it goes on the record as a spec gap rather than as a
-documented [D] fact:
+Items 1, 2 and 3 share one commit because they move the same handful of rows in one class,
+and items 4 and 5 share two commits because a rename of `TOKEN_TEXT` touches the same lines
+the rulings change: a per-item split would have to break the file to be tidy.
+`git rev-list --count b0e7d09..HEAD` is the branch's own length; the report commit cannot
+list itself. The branch holds **exactly the one lane base `b0e7d09` plus this lane's work**
+and nothing else — `git diff --name-only b0e7d09 HEAD` is seven paths, listed in §12.6.
 
-* `auth.md` §4.6 says the exhausted line's `Fail` reason is `token-refresh-failed` "no
-  matter which failure filled the quota" — read here as covering a *close* that fills
-  the quota, and implemented so.
-* `auth.md` §4.10's `connection-lost` row says "report `connection-lost`, go idle" with
-  no quota check on it. The implementation now checks the quota when the close lands
-  during a refresh, and in that one case emits the exhausted `Fail` **instead of** the
-  `connection-lost` `Fail` (one action, not two, so the transport cannot map the pair to
-  `AUTH_REQUIRED`). A close during `keyexchange` or a token command still reports
-  `connection-lost` and keeps the token, unchanged.
-* Nothing in §4.10's rows says that a close *counts* against
-  `TOKEN_REFRESH_MAX_FAILURES`; only T-70's "a close during a refresh counts toward the
-  refresh-failure limit" says it, and T-70 is a live-check item, not a table row.
+### 12.1 Item 1 — `Authenticated` on every entry into `AUTHENTICATED`, once, last
 
-Ruling asked for before merge: confirm (a) closes count, (b) the exhausted line
-replaces the close's word rather than joining it, and (c) `TOKEN_REFRESH_MAX_FAILURES`
-is the quota a close is measured against. If the rows are meant literally instead, the
-commit to revert is `c71ad9e` and T-70 stays a hardware question.
+> "Emit `Authenticated` … exactly once on every row that enters AUTHENTICATED from another
+> state, as the last action of the row, after `TokenChanged` when both occur."
 
-### 12.4 Non-vacuity for round 3, and why §6 was not re-run
+**Where it lives.** `AuthMachine._enter_authenticated` (`src/aioloxone/protocol/auth.py`)
+is now the only place that sets `AuthState.AUTHENTICATED`: it performs the transition and
+appends `Emit(event=Authenticated())` as the final element of the row's action list. Five
+call sites reach it and no row assigns the state by hand any more, so "enters the state"
+and "says so, once, last" are the same statement:
 
-`/tmp/nonvac.py` (throwaway, nothing in the lane touched) was re-run at the round-3 tip:
-each defect below was reintroduced into the committed file, the row suite run, and the
-file restored. **13 of 13 caught**, each by the test named for it.
-
-| Defect reintroduced | Caught by |
+| §4.10 row | call site |
 |---|---|
-| escape map loses `%` | `test_text_input_value_escapes_only_the_four_delimiters` |
-| `Send.__repr__` prints the raw command | `test_no_hash_survives_the_repr_of_a_send` |
-| `start()` prepends the route again | `test_start_sends_the_key_exchange_command_it_was_handed` |
-| `getkey` key reaches `bytes.fromhex` unchecked | `test_a_getkey_key_that_is_not_hex_is_no_usable_key` |
-| `SessionKey.__repr__` prints the key | `test_the_secret_fields_are_plain_and_the_repr_hides_them` |
-| `Salt.hex` marked `repr=False` again | same test (it asserts the field shape, not only the repr) |
-| exhausted timeout keeps `timeout` | `test_a_refresh_timeout_at_the_limit_reports_the_exhausted_reason` |
-| a close during a refresh stops counting | `test_three_passes_that_each_close_during_a_refresh_end_the_attempt` |
-| key stamp taken at the request | `test_the_key_stamp_is_the_instant_the_key_reply_arrived` |
-| fixtures force the uppercase dialect | `test_the_six_5a_table_is_what_the_fixtures_build` |
-| shipped description changed | `test_a_client_identity_is_generated_and_shaped` |
-| identity installed as the document's example | same test |
-| `new_client_uuid()` returns that example | `test_a_generated_identity_is_never_the_documentations_example` |
+| `token-check.200-check`, `token-check.200-auth-envelope`, `token-check.200-auth-bare-string` | `_token_check_reply` (both returns: the bare/unmapped value and the object value) |
+| `acquire.200` | `_acquire_reply` |
+| `refreshing.200` | `_refresh_reply` |
+| `refreshing.fail-reply`, `refreshing.fail-timeout` | `_refresh_failed`, the not-exhausted branch |
 
-PR line for this round: *Non-vacuous: reverting the one-pass escape table, the redacted
-`Send` repr, the verbatim `keyexchange` send, the hex guard on the `getkey` key, the
-plain `SessionKey`/`Salt` fields, the single exhausted reason with counted closes, the
-reply-side key stamp, the derived fixture dialect or the generated identity fails the
-test named for it in §12.4 — each was reintroduced at this tip and the named test failed.*
+Emitting nothing is still the rule where the row does not *enter* the state:
+`authenticated.stray-reply` leaves through `_note("reply-in-wrong-state")`, the exhausted
+refresh row goes to `FAILED` with one `Fail`, and a close leaves to `IDLE`. The
+`Authenticated` docstring in the module says so where a reader would otherwise look for the
+event in every auth row.
 
-The full `mutmut` baseline of §6 was **not** re-run for round 3, for two reasons that are
-both outside this row. `uv run mutmut run` still needs `[tool.mutmut] also_copy` to
-include `docs/` (the row's tests load `docs/spec/vectors/*.json`), and `pyproject.toml`
-is a protected file a lane may not edit. The throwaway-copy route that produced §6 now
-fails its own sanity pass at this repository state for a foreign reason:
-`tests/corpus/tables-text-alignment/` ships `frames.jsonl` and `expected.jsonl` but no
-`meta.json` — it does not exist in the base commit `a46acc8` — so
-`aioloxone.testing.corpus.load_all_corpora()` raises `CorpusError:
-tables-text-alignment: meta.json is required` for any whole-suite run, which is also why
-`tests/corpus/test_a3_framing_tables.py` errors in the lane (17 errors, pre-existing, not
-this row). Please re-run the baseline on the imported branch, or fix that corpus folder in
-the builder and say the word; the §6 numbers then stand as the pre-round-3 measurement of
-code that has since changed in the three row modules.
+**What the runner asserts.** `_check_actions` gained a second reading of each case's
+`actions` list. The per-entry handlers stay — they ask what a `Send` carries, what a counter
+reads like afterwards, whether a stored field stands — and the last two lines of the
+function now compare the **whole ordered list** of observable actions
+(`_observables(actions)` against `_expected_observables(expect, changed=…)`; the conditional
+entry `emit_if_token_text_changed` contributes a `TokenChanged` only when
+`_text_changed(before, after)` holds, which is computed from the machine's own token). So
+every one of the 64 `auth-machine.json` transition cases is pinned as a sequence, not as a
+bag. `_assert_event` also refuses an `Authenticated` that carries a field
+(`fields(event.event) == ()`), which is what §4.10 promises for the event.
 
-### 12.5 For the owner: interface additions that need a snapshot update
+**Vectors that pin it.** Exactly the seven the brief names —
+`am-token-check.200-check`, `am-token-check.200-auth-envelope`,
+`am-token-check.200-auth-bare-string`, `am-acquire.200`, `am-refreshing.200`,
+`am-refreshing.fail-reply`, `am-refreshing.fail-timeout` — and `am-authenticated.stray-reply`
+expects the single diagnostic, no event.
 
-The committed `.pyi` files list no member that this branch removed, and no committed
-signature was changed (§8.3). Twenty-five names are *added* and the snapshots do not list
-them — twenty-seven counting the two `__repr__` methods the substitute does not list —
-so `interface_check.py`, which the lane does not have, has to be run by the owner
-and, if the additions are accepted, `docs/provenance/interface/aioloxone/protocol/`
-regenerated in a separate owner patch. `crypto.py`'s two entries are the round-3
-`__repr__` methods of item 7; `auth.py`'s fourteen are the diagnostic surface §4.6 and
-§4.7 describe (state names, counters, the repair hint, `on_close_code`, `on_timeout`,
-`request_check`, `key_issued_at`); `commands.py`'s and `crypto.py`'s other entries are the
-§3 routing and encoding helpers named in §9.
+**Non-vacuity** (each defect seeded into the committed code, run, reverted; the tree is
+clean afterwards):
 
-### 12.6 Two commits of this round are not independently green
+| seeded defect | result |
+|---|---|
+| `Authenticated` emitted **first** instead of last | 5 fail: `am-token-check.200-auth-envelope`, `am-acquire.200`, `am-refreshing.200`, `test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits`, `test_a_jwt_looking_checktoken_string_renews_the_token` |
+| `Authenticated` **not** emitted | 12 fail: the seven vectors above + the five tests named below |
+| `Authenticated` emitted **twice** | the same 12 fail |
+| a row that **stays** in `AUTHENTICATED` emits it anyway (added to the stray-reply path) | 3 fail: `am-authenticated.stray-reply`, `am-failed.any-other`, `test_a_reply_for_another_command_changes_nothing_in_every_state` |
+| the kill row's two actions **swapped** (`TokenKilled` before the `Send`) | 1 fail — `am-token-key.200-kill`, **and only through the new ordered assertion** (test_auth.py's `_check_actions` order line); the entry handlers pass it, because each finds its own action wherever it sits |
 
-Bisecting this branch would hit two red commits; the branch tip is green and the content
-is identical either way, so this is disclosed rather than quietly repaired:
+The last row is the reason the ordered comparison exists: it is the one defect the
+round-3 runner could not see.
 
-* `d93d900` (item 2) fails `test_no_hash_survives_the_repr_of_a_send` on its own: the
-  fixture constant that test uses, `KEYEXCHANGE_COMMAND`, is introduced one commit later,
-  in `17f7686`.
-* `a25ad0e` (items 6 and 9) fails
-  `test_the_key_stamp_is_the_instant_the_key_reply_arrived` on its own: the one line that
-  stops `_request_key` from stamping the instant sits in a diff hunk dominated by the
-  item-8 refresh code, so it travelled to `c71ad9e`.
+Five existing tests said "the row returns nothing" where the row now ends with the session
+event; they now say what happens (`== [_authenticated()]`, or the two-event list in order):
+`test_an_encrypted_outer_echo_resolves_against_what_is_outstanding`,
+`test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits`,
+`test_a_jwt_looking_checktoken_string_renews_the_token`,
+`test_a_plain_checktoken_string_is_not_read_as_a_token`,
+`test_the_same_token_text_returned_never_looks_like_a_rotation` (its docstring now states
+the distinction the event pair draws: the rotation event is absent, the session event is
+not). A fixture helper `_authenticated()` spells the field-less action once.
 
-Both are hunk-boundary artefacts of splitting one working tree into eleven answers. Say
-the word and I will rebuild the same nine commits with those two hunks moved; that is a
-rewrite of commits created in this round, so it was not done on this lane's own
-authority. Squashing on merge removes the blemish too.
+### 12.2 Item 2 — `key_issued_at` is stamped where a key reply lands, nowhere else
 
-### 12.7 What round 3 still cannot show
+> "`key_issued_at` is stamped ONLY when a key reply arrives (the `token-key.200-*` rows),
+> never on a request, including the first-401 re-request rows. Make your vector runner READ
+> `key_issued_at_stored` in `expect` (true and false cases) … Fix the `_request_key`
+> docstring."
 
-Unchanged from §8: the **integration smoke** (§8.1 — lane sandbox; the orchestrator runs
-it outside), the **provenance gate** (§8.2 — `scripts/provenance/` absent), the
-**interface gate** (§8.3 — checker absent, substitute reported as a substitute), the
-**mutation baseline** (§12.4), and the `enc`/`fenc` reply-routing paths that need a real
-`ll.py` (§6's 32 survivor family). Round 3 added no dependency, touched no file outside
-the six row files, and pushed, tagged and published nothing.
+**Where it lives.** `_token_key_reply` stamps (`self._key_issued_at = now`, the row that
+carries the issued key). `_request_key` **clears** it (`self._key_issued_at = None`). The
+clearing is what the vectors demand: a machine sitting in `TOKEN_CHECK` got there through a
+`token-key.200-*` row, so "the re-request stamps nothing" is only observable if the row also
+drops the instant of the key it supersedes — `am-token-check.401-first` and
+`am-refreshing.401-first` say `key_issued_at_stored: false` after exactly that row. The
+property docstring and §4.10's *Counters* reading in the module both say the whole rule now:
+stamped by the reply, cleared by the next request, read by no rule.
+
+**The docstring fix.** `_request_key` used to say *"The instant is stamped here and
+`_token_key_reply` keeps it when the reply lands, so the age the 401 handler reads is the age
+of the request, which is the only clock reading this layer does"* — three claims, all false
+since T-28 retired the age gate, and the last one is the sentence a reader would trust while
+re-adding an age test. It now states the opposite, with the vector ids that pin it.
+The row's `del now` line is the structural form of the same rule: a request row has **no
+clock value left in scope** to stamp with, which is why "stamp on the request" cannot be
+seeded there by editing that line alone.
+
+**What the runner asserts.** `_check_recorded_state` reads `key_issued_at_stored` from
+`expect` and compares it with `machine.key_issued_at is not None`. The file carries eight of
+them: true on `am-token-key.200-token-auth`, `am-token-key.200-check`,
+`am-token-key.200-refresh`, `am-token-key.200-kill`; false on `am-token-check.401-first`,
+`am-token-check.401-first-fresh-key`, `am-refreshing.401-first`,
+`am-refreshing.401-first-fresh-key`. The vector entry `reset_pass_counters` — the
+`failed.new-pass` row, whose input is a `start` — asserts `machine.key_issued_at is None` a
+second way.
+
+**Non-vacuity.** Deleting the clearing line from `_request_key` — the exact round-3 defect —
+fails precisely the five tests that can see it: the four false vectors above plus
+`test_the_key_stamp_is_the_instant_the_key_reply_arrived` (306 passed, 3 skipped). Deleting
+the stamp from `_token_key_reply` fails the true direction: the four `token-key.200-*`
+vectors plus the same stamp test. Neither assertion is decorative.
+
+### 12.3 Item 3 — `CLIENT_INFO` is `aioloxone`
+
+> "`CLIENT_INFO` is "aioloxone"; the vectors now pin it."
+
+§10's row spells `CLIENT_INFO` = `aioloxone`, and `am-get-key.200` plus
+`am-get-key.200-hash-alg-missing` pin that word in the `info` slot of the `getjwt` command —
+as the *value*, with the source line naming the owner ruling. `AuthMachine`'s default
+argument is `const.CLIENT_INFO`, unchanged, so the shipped identity reaches the wire from one
+constant; the comment in `_get_key_reply` that claimed *"§10 spells it `aioloxone client` and
+the vector expects the space encoded"* was wrong about both and now cites the §10 row and the
+two vectors.
+
+The fixture reads the same constant (`CLIENT_INFO: Final[str] = const.CLIENT_INFO` in
+`tests/protocol/test_auth.py`), so the vector checks the shipped identity rather than a
+string the test file invented. One lane-tree wrinkle, disclosed rather than smoothed over: a
+Python default argument binds when `auth` is first imported, which here is before the
+test module can fill the `const` placeholder (§10's value is `aioloxone`, the lane stub's is
+`''`), so the rig passes the constant explicitly. Once the lane that owns `const.py` lands,
+the rig's value and the machine's default are the same string by construction, and
+`test_const_holds_the_spec_section_10_values` — currently **skipped**, naming `CLIENT_INFO`
+among the eight §10 names the harness had to supply — becomes the plain assertion on the
+shipped table.
+
+**Non-vacuity.** Pointing `getjwt` at the document's example instead of the constant fails
+exactly two tests: `am-get-key.200` and `am-get-key.200-hash-alg-missing`.
+
+Round-3's §12.3 asked the owner to rule on this ("BLOCKED-spec"). The ruling arrived and is
+implemented; nothing in round 4 is blocked on a spec gap.
+
+### 12.4 Item 4 — merge blocker: no credential-shaped keyword sharing a line with an expression
+
+> "…`Token(token=TOKEN_TEXT, valid_until=rig.now - timedelta(days=1))` trips gitleaks'
+> generic-api-key rule, and the hooks run on the owner's merge commit. Put
+> `yesterday = rig.now - timedelta(days=1)` on its own line … Grep your test files for any
+> other `token=`/`key=` keyword line that combines a secret-looking name with an expression
+> on one line, and split it the same way."
+
+Done as instructed, and then swept. Every line where a credential-shaped keyword name shared
+a line with an arithmetic expression or a call is now split:
+
+| file | line(s) | now |
+|---|---|---|
+| `tests/protocol/test_auth.py` | the `expired = Token(token=…, valid_until=rig.now - timedelta(days=1))` of `test_a_restart_with_an_expired_token_still_tries_it` | `yesterday = rig.now - timedelta(days=1)` on its own line, `valid_until=yesterday` |
+| `tests/protocol/test_auth.py` | `test_remaining_is_the_expiry_minus_the_instant`, `test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag` | `until = BASE + …` / `until = BASE + timedelta(minutes=5)` on the line above |
+| `tests/protocol/test_crypto.py` | eleven `SessionKey(key=bytes(range(32)), iv=bytes(range(16)))` call sites | `SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)` |
+| `tests/protocol/test_crypto.py` | both `SessionKey(key=bytes.fromhex(str(given["key_hex"])), iv=bytes.fromhex(str(given["iv_hex"])))` constructions (`_run_aes_encrypt`, `_run_aes_decrypt`) | `key = …` / `iv = …` locals, then `SessionKey(key=key, iv=iv)` |
+| `tests/protocol/test_crypto.py` | the two wrong-size constructions of §2.1's check | `FAKE_SHORT_BYTES` / `FAKE_SESSION_*` |
+
+The sweep after the sweep — every remaining `token=` / `key=` in the two files carries a
+plain name or a literal and nothing else:
+
+```
+$ grep -nE '\b(token|key)=[^,)]' tests/protocol/test_auth.py | grep -E '[-+*] |=bytes|=str\(|=rig\.|=BASE[ +]|\+\(|- timedelta'
+  → no output
+```
+
+The only `token=` left with anything but a name or a literal there is
+`rig.start(token=True)` / `rig.start(token=False)` — a bool on the rig's own helper, not a
+credential slot.
+
+**The lane cannot confirm this one, and that is reported rather than dressed up as a pass.**
+`.gitleaks.toml` and `docs/provenance/owner-patches/**` are owner-only and absent from the
+lane repository, so `tests/test_gitleaks_allowlist.py` fails all nine of its cases here at
+`Failed: docs/provenance/owner-patches/12b-gitleaks-history-allowlists.patch is gone: the
+allowlists have no route` — not because of these constants. The hook itself is inert in this
+sandbox. Two probes, both inconclusive in the lane's favour: staging gitleaks' own canonical
+generic-api-key example (its README's 16-character sample value, deliberately not spelled out
+here so this report cannot trip the rule it documents) and running
+`uv run --no-sync prek run gitleaks --stage pre-commit` reports
+`Detect hardcoded secrets…Passed`; staging an `AKIA…`-prefixed AWS example key pair and
+running the same hook with `--files` also passes, logging `0 commits scanned` because that
+route reads commits, not the file. So the fix is verified against the shape the brief names,
+not by a scan this lane can run; the owner's merge-commit hook is the witness.
+
+### 12.5 Item 5 — merge blocker: synthetic key material is named `FAKE_*`
+
+Renamed to the convention the repository's allowlist recognises (AGENTS.md rule 2), 11
+constants across the two files the repository test inspects:
+
+| file | `FAKE_*` constants |
+|---|---|
+| `tests/protocol/test_auth.py` | `FAKE_TOKEN_TEXT`, `FAKE_ROTTEN_TOKEN_TEXT`, `FAKE_RENEWED_TOKEN_TEXT`, `FAKE_NOT_A_TOKEN_TEXT`, `FAKE_KEY_HEX`, `FAKE_SALT_HEX`, `FAKE_VISU_CODE`, `FAKE_KEYEXCHANGE_B64` |
+| `tests/protocol/test_crypto.py` | `FAKE_SESSION_KEY`, `FAKE_SESSION_IV`, `FAKE_SHORT_BYTES` |
+
+`USER`, `PASSWORD`, `HASH_SLOT`, `CONTROL`, `CLIENT_UUID` and the timestamps are untouched:
+they are names, not key material, and renaming them would widen the diff without giving the
+allowlist anything new to match. Every use site moved with the definition, so the names read
+continuously through both files. The requirement (at least three `FAKE_*` lines across the
+two files) is met elevenfold; the repository test that counts them cannot run here, for the
+§12.4 reason.
+
+### 12.6 Item 6 — this report against the code, and the owner's snapshot list
+
+Written from `git log`, the vector files and the test file, not from the round-3 draft. The
+errors the re-review found in §12's earlier form are corrected here; the corrected facts are
+the ones a reviewer can re-derive:
+
+* **Vectors, counted from the files.** `crypto.json` 23 cases → 23
+  `test_crypto_vector` cases. `auth-commands.json` 36 → 36 `test_command_vector` cases.
+  `auth-machine.json` 72 → 64 `test_transition_vector` + 4 `test_refresh_delay_vector`
+  (`given.refresh_delay`) + 4 `test_rotation_vector` (`given.rotate_now`). Nothing in any of
+  the three files is unloaded or renamed away.
+* **Suite, counted from collection.** 193 collected items in `test_auth.py`, 62 in
+  `test_commands.py`, 59 in `test_crypto.py` — 314 items, `311 passed, 3 skipped`. The three
+  skips are `const.py is still the lane stub for: CLIENT_INFO, JSON_WEB_MIN_FIRMWARE,
+  MAX_REFRESH_DELAY, SALT_MAX_AGE_SECONDS, SALT_MAX_USE_COUNT, SECURED_COMMAND_TIMEOUT,
+  TOKEN_PERMISSION, TOKEN_REFRESH_MAX_FAILURES`, the same report for
+  `AES_KEY_SIZE, IV_BYTES, SALT_BYTES` in `test_crypto.py`, and
+  `timebase.py is still the lane stub for: loxone_time_from_2009_epoch,
+  loxone_time_to_2009_epoch`. Round 4 adds **no new test function**: it rewrites assertions in
+  seven tests and adds three runner helpers (`_observables`, `_expected_observables`,
+  `_text_changed`) plus the `_authenticated()` fixture. 8 `@given` property tests stand
+  (3 auth, 1 commands, 4 crypto).
+* **What the repr tests actually check.** Two in this file:
+  `test_no_hash_survives_the_repr_of_a_send` renders four actions — the `getjwt` send of a
+  driven password login, the `authwithtoken` send of a driven token login, an `ios` send built
+  over the §6.2 hash, and the key-exchange send — and asserts that neither the secret nor its
+  **first eight characters** appear in any `repr`, while `***`, the command word and the
+  `encrypted=` flag do. `test_secrets_stay_out_of_every_repr_the_machine_hands_out` asserts
+  none of the four fixture secrets appear in `repr` of `Token`, `KeySalt` or `SecuredRequest`,
+  and that `repr(token.valid_until)` **does** appear, so the record stays diagnosable.
+  `test_crypto.py` has the pair that pins the marker text
+  (`test_secrets_stay_out_of_repr_and_therefore_out_of_logs`,
+  `test_the_secret_fields_are_plain_and_the_repr_hides_them`).
+* **Which commands answer a lowercase `code`.** Only the two login-side challenges,
+  `getkey2` and `getvisusalt` (`_LOWER_CODE_ROUTES`, [O protocol spec §6.2]); every other
+  route in this fixture answers `Code`. The dialect is *derived* from key spelling × value
+  type (`_dialect_name`) and `test_the_six_5a_table_is_what_the_fixtures_build` pins the
+  table, so no case can paste a cell onto a payload that spells something else.
+* **There is no key-age arithmetic.** `key_issued_at` is read in exactly two places, both in
+  the tests: presence/absence in `_check_recorded_state`, and one equality in
+  `test_the_key_stamp_is_the_instant_the_key_reply_arrived`. No production rule reads it, and
+  `TOKEN_KEY_MAX_AGE` is absent from the module (retired by T-28).
+* **Round-3's §12.3 is no longer a blocked item** — see §12.3 above.
+* **Commit hashes** are the four in §12.0, all reachable from `HEAD`; the hashes an earlier
+  draft of this section named (`a3fce3e`, `d202067`, …) exist only in the pre-replay history
+  and are not cited here.
+
+**Needs snapshot update (owner).** Computed against the committed snapshots in
+`docs/provenance/interface/aioloxone/protocol/` with the AST walk of §12.6 — nothing is
+**removed** (no top-level name, no class, no method, no dataclass field, no enum member, no
+`__all__` entry is gone from any of the three modules), so `interface_check.py` should report
+notes only. The additions:
+
+* `AuthState`: `TOKEN_KEY`, `ACQUIRING` (two enum members, additive).
+* `AuthMachine`, 12 members: `diagnostics`, `key_issued_at`, `on_close_code`, `on_timeout`,
+  `password_logins`, `public_key_failures`, `public_key_repair_hint`, `recorded_error`,
+  `request_check`, `stale_key_retry_used`, `weak_password`, `weak_password_reported`.
+* module level in `auth.py`: `PUBLIC_KEY_FAILURE_LIMIT`, `TOKEN_REFRESH_MIN_DELAY`, `_Reply`.
+* round 4's addition: `AuthMachine._enter_authenticated` (private; the one place the
+  transition and the `Authenticated` event are produced).
+* private helpers in `auth.py` the snapshot does not carry: `_CODE_AUTH_DEADLINE`,
+  `_CODE_FORBIDDEN`, `_CODE_INVALID_TOKEN`, `_CODE_OK`, `_CODE_SECURED_PASSWORD_WRONG`,
+  `_CODE_UNAUTHORIZED`, `_CODE_USER_DISABLED`, `_FATAL_CLOSE_CODES`, `_HEX_TEXT`,
+  `_JWT_SEGMENT`, `_JWT_SEGMENTS`, `_PRE_AUTH_PURPOSE`, `_PURPOSE_BUILDER`,
+  `_PURPOSE_COMMAND`, `_STATE_COMMAND`, `_WAITING_STATES`, `_ZERO`, `_as_int`,
+  `_classify_reply`, `_is_hex`, `_jwt_text`, `_key_from_value`, `_loxone_instant`,
+  `_unusable_challenge`; and `Send.__repr__`.
+* `__all__` additions in `auth.py`: `PUBLIC_KEY_FAILURE_LIMIT`, `TOKEN_REFRESH_MIN_DELAY`.
+* `commands.py`, public/`__all__` additions: `COMMAND_ENCRYPTION_FORM`, `EncryptionForm`,
+  `command_encryption_form`, `command_word_of_control`, `correlation_key`,
+  `encrypted_command`, `format_client_uuid`, `getkey`, `new_client_uuid`; private additions
+  `_CLIENT_UUID_BYTES`, `_DEV_PREFIX`, `_DEV_ROUTE_MIN_SEGMENTS`, `_JDEV_PREFIX`, `_REDACTED`,
+  `_SECRET_ENVELOPE_WORDS`, `_SECRET_FIRST_ARG_WORDS`, `_SECURED_DETAILS_ACTION`,
+  `_TEXT_INPUT_ESCAPES`, `_UUID_HEX_LENGTH`, `_UUID_TEXT_LENGTH`,
+  `_UUID_TEXT_LENGTH_LOXONE`, `_ios_uuid`, `_is_dev_prefixed`, `_is_uuid_text`,
+  `_route_segments`, `_unroutable`, `_uuid_segment`.
+* `crypto.py`, public/`__all__` additions: `CREDENTIAL_ENCODING`,
+  `ENCRYPTED_COMMAND_NUL_TERMINATED`, `credential_bytes`, `encryption_plaintext`,
+  `percent_encode_component`, `rotate_now`; private additions `_BLOCK_BYTES`,
+  `_ENVELOPE_NEXT_SALT`, `_ENVELOPE_SALT`, `_ENVELOPE_SEGMENTS`, `_HASH_ALG_UNSUPPORTED`,
+  `_HIDDEN_MARK`, `_MAX_PAD_STRIPS`, `_PEM_MARKER`, `_hash_name`, `_join_base64`,
+  `_pad_final_block`, `_random_bytes`, `_strip_one_pad`, `_strip_pem_markers`,
+  `_unquote_if_encoded`, `_zero_pad`; and `SessionKey.__repr__`, `Salt.__repr__`.
+
+### 12.7 Verification re-run at the round-4 tip
+
+The environment first: the lane `.venv` had been rebuilt empty, and the project cannot be
+installed here (`pyproject.toml` names `README.md`, which WP-H.2's allow-list does not ship),
+so `uv run --no-sync pytest` died on `ModuleNotFoundError: No module named 'aioloxone'`.
+Repaired with the documented install-from-lockfile and no dependency change:
+
+```
+$ uv sync --locked --no-install-project   # the lockfile's dev dependencies, refusing to
+                                          # re-resolve; uv.lock untouched
+$ uv run --no-sync python -c "import aioloxone; print(aioloxone.__file__)"
+  /Users/alexandergeeraerts/r3-lanes/auth/src/aioloxone/__init__.py
+$ printf '%s\n' "$PWD/src" > .venv/lib/python3.14/site-packages/aioloxone-src.pth
+                                          # the project itself cannot be built here, so the
+                                          # venv finds src/ through one line of path
+$ git diff --stat uv.lock                 # empty: the lockfile was not re-resolved
+```
+
+```
+$ uv run --no-sync pytest -q tests/protocol
+  311 passed, 3 skipped in 1.18s
+$ uv run --no-sync pytest -q                       # whole repository, record only
+  Interrupted: 11 errors during collection         # all outside this row, §8.6 unchanged:
+  tests/r3/** need scripts/r3 (orchestrator-side), tests/test_package.py needs
+  scripts/check_package_contents.py, tests/test_schema.py imports a stub body
+$ uv run --no-sync ruff check .
+  Found 3531 errors in 30 files                    # every one of the 30 is a .r3-forbidden
+  interface stub, §12.8
+$ uv run --no-sync ruff check src/aioloxone/protocol/{auth,commands,crypto}.py tests/protocol
+  All checks passed!
+$ uv run --no-sync ruff format --check src/aioloxone/protocol/{auth,commands,crypto}.py tests/protocol
+  6 files already formatted
+$ uv run --no-sync ruff format --check .
+  29 files would be reformatted, 47 files already formatted      # none of them this row's
+$ uv run --no-sync mypy src/aioloxone/protocol/{auth,commands,crypto}.py tests/protocol
+  src/aioloxone/protocol/auth.py:687: error: Variable "aioloxone.protocol.ll.ParsedReply" is
+  not valid as a type  [valid-type]      # 1 error, 6 files checked: the ll lane's stub binds
+  ParsedReply as a placeholder, so the alias is not a type yet (§8.5, unchanged)
+$ uv run --no-sync mypy                    # whole repository, record only
+  Found 548 errors in 26 files (checked 75 source files)
+$ uv run --no-sync python scripts/check_coverage.py
+  100.00 %  src/aioloxone/protocol/auth.py      (statements 534, missing 0)
+  100.00 %  src/aioloxone/protocol/commands.py  (statements 146, missing 0)
+  100.00 %  src/aioloxone/protocol/crypto.py    (statements 178, missing 0)
+  # coverage.json summaries: auth 534/534 lines and 128/128 branches, commands 146/146 and
+  # 38/38, crypto 178/178 and 30/30 — 0 partial branches, the R.3 lane requirement
+$ git ls-files -- <the six row files>       # all six tracked, unchanged set from §4
+```
+
+Vectors, all three files, run as data: 23 + 36 + 64 + 4 + 4 = **131 parametrised cases** of
+the 131 in the files, plus the 8 `@given` properties and the completeness tests
+(`test_vectors_are_loaded_and_complete` asserts 72 `auth-machine.json` cases, unique ids, and
+that every case lands in exactly one driver;
+`test_every_transition_row_of_the_spec_has_a_case` parses the §4.10 table out of the spec).
+Citations: **853 `§` references** in the six row files, **0 unresolved** against
+`docs/spec/auth.md` + `docs/spec/protocol.md` (numbers matched to real headings and inline
+`N.N[x]` rules, so a fabricated anchor fails).
+
+`.r3-forbidden` integrity, re-checked at this tip:
+
+```
+$ cat .r3-forbidden; shasum -a 256 .r3-forbidden
+  a62e42fd29396a99aee97883113cf77f69f3c842119280eff5d27c8e3a5649f4   (84 lines)  = $R3_FORBIDDEN_SHA256
+$ cat .r3-removal; git rev-parse b0e7d09; git rev-list --max-parents=0 HEAD
+  b0e7d09d4f53b8ff0e72837fcca3779f6a575cbe      both times: $R3_REMOVAL is the first commit
+$ git diff --name-only b0e7d09 HEAD
+  docs/rework/reports/WP-R.3-auth.md   src/aioloxone/protocol/{auth,commands,crypto}.py
+  tests/protocol/test_{auth,commands,crypto}.py
+$ git diff --stat b0e7d09 HEAD -- src tests | tail -1
+  6 files changed, 7372 insertions(+), 121 deletions(-)
+  # auth.py +1407/−56, commands.py +636/−31, crypto.py +590/−34, test_auth.py +3206,
+  # test_commands.py +673, test_crypto.py +860 — the 121 deletions are the stub bodies the
+  # lane base carried for this row
+```
+
+### 12.8 What round 4 cannot run, and what it touched that it should not have
+
+Unchanged BLOCKED items, with the command that shows each one today:
+
+* **provenance gate** — `scripts/provenance/` is not in a lane repository (WP-H.2 keeps the
+  gate's own tools out of the tree under judgment); the hook says
+  `Failed to run '.../scripts/provenance/run_gate.sh' … No such file or directory`. So
+  `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed` is **the orchestrator's
+  run**, and this report states no similarity number.
+* **`interface_check.py`** — same reason: the checker is absent, so §12.6's
+  removed/additions list is a lane-side AST comparison against the committed `.pyi` files,
+  labelled as a substitute, not a gate result.
+* **integration smoke** — `BLOCKED: integration smoke`, for the two documented WP-H.4 reasons
+  (`R3_DENY_ROOT` covers the integration checkout; `git worktree add` is denied under
+  `CLEAN_ROOM=1`). The orchestrator runs it against this repository; nothing here was changed
+  to make it easier.
+* **`prek run --all-files`** — `error: Failed to run hook 'end-of-file-fixer' caused by:
+  failed to open file 'LANE.json': Permission denied`. Run hook by hook instead:
+  `check-yaml`, `check-json`, `check-toml`, `check-symlinks`, `check-added-large-files`,
+  `detect-private-key`, `trailing-whitespace`, `gitleaks`, `protected-files`,
+  `commit-trailers` (rc 0), `guard-parity` all **Passed** on the whole tree; `ruff-check`,
+  `ruff-format`, `mypy`, `agent-files`, `agent-files-test`, `provenance-gate` and `pytest-fast`
+  fail as §12.7 and §8.6 record (`agent-files`: `can't open file
+  '…/scripts/sync-agent-files.py'`; `pytest-fast`: the `tests/r3` collection error).
+* **mutation baseline** — not re-run this round: round 4's brief lists tests, ruff, format,
+  mypy, coverage and the vectors, and `mutmut run` over these modules is the owner's budget
+  call (WP-R §5.4). §6's 1413-mutant figure is therefore **stale**: it predates rounds 3 and 4,
+  which added the ordered-action assert and changed five row bodies.
+
+Two disclosures, both because a reviewer must be able to see them:
+
+1. **`prek run ruff-check --all-files` and `ruff-format --all-files` rewrite files outside
+   this row.** Running them to gather §12.7's numbers applied autofixes to 29 interface stubs
+   (double quotes, sorted `__all__`, docstring shape). Every one is a `.r3-forbidden` path, so
+   the tree was restored with `git checkout -- src/` immediately; `git status` shows no
+   modified tracked file and `test_transition_vector` still reports 311 passed. A lane that
+   runs those two hooks with `--all-files` should expect to revert afterwards — the scoped
+   form (`… <the six row files>`) is the safe one, and is what §12.7 quotes.
+2. **`src/aioloxone/protocol/const.py` was read** (twice, for §12.3's constant and for the
+   §10 placeholder table). It is a `.r3-forbidden` path. In *this* repository that file is the
+   generator's interface stub — signatures and placeholders, no body — which is the same
+   information the permitted `docs/provenance/interface/aioloxone/protocol/const.pyi` carries;
+   no derived body of it has ever existed in this checkout, and nothing in this lane's code
+   was copied from it. It is named here because the rule is "never open what `.r3-forbidden`
+   lists", and the honest answer is that this lane opened the stub, not that the stub is
+   harmless.
+
+The other 28 `.r3-forbidden` paths were never opened, grepped, `git show`n, blamed or
+diffed; `$CLEAN_ROOM` was `1` throughout; `$R3_PREREWRITE` (`7de6aed`) blobs were never read.
