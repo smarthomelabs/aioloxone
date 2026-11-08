@@ -470,6 +470,16 @@ fi
 
 # The pre-rewrite comparison (finding L-5): the same targets against this
 # repository at the pre-R.3 commit, interface masked, bodies and tests compared.
+# --clean-baseline (patch 28): a file the pin's own docs/provenance/AUDIT.md
+# classes Clean is in that corpus itself, so its untouched lines matched by
+# construction (RUN-R.3: a Clean file "stays and is only adapted"). It is judged
+# on the lines changed since the pin instead; windows verbatim in its pin
+# version are inherited, and everything else — a paste from any other
+# pre-rewrite file included — is judged as before. The pin's Clean files also
+# leave the prerewrite corpus: they are the lanes' copy input, so only derived
+# pre-rewrite code is evidence there. Classification and baseline
+# both come from the pin, which blocking mode has just verified, never from a
+# tree or a flag the judged process controls.
 if [ -n "$PREREWRITE" ]; then
     pre_src="${REPO}@${PREREWRITE}:src"
     pre_tests="${REPO}@${PREREWRITE}:tests"
@@ -480,7 +490,8 @@ if [ -n "$PREREWRITE" ]; then
         else
             pre_args=(uv run --no-sync python scripts/provenance/similarity.py
                 --ref "prerewrite=${pre_src}" --ref "prerewrite-tests=${pre_tests}"
-                --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST")
+                --mask-interface docs/provenance/interface --allowlist "$ALLOWLIST"
+                --clean-baseline "$PREREWRITE")
             [ -n "${PROVENANCE_CACHE_DIR:-}" ] && pre_args+=(--cache-dir "${PROVENANCE_CACHE_DIR}")
             [ -n "${PROVENANCE_JSON_DIR:-}" ] && pre_args+=(--json "${PROVENANCE_JSON_DIR}/prerewrite.json")
             if [ "$MODE" = "report" ]; then

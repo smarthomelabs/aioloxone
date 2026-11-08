@@ -46,6 +46,16 @@ Pass one ``--ref`` per corpus::
 Extraction is read-only over the given repositories: the script never writes to
 them and never talks to a remote.
 
+``--clean-baseline REV`` (the pre-rewrite scan) judges a file that ``REV``'s
+own ``docs/provenance/AUDIT.md`` classes *Clean* only on what changed since
+``REV``: a winnowed window counts only when it touches a line added or edited
+since the file's ``REV`` version, and a window that version itself produces (in
+the same pass) is inherited, not a hit. A Clean file compared with its own
+pre-rewrite copy is otherwise a match by construction; anything a lane adds —
+pasted from any other pre-rewrite file — is still judged in full. The Clean
+files of ``REV`` also leave a corpus read at ``REV`` (they are copy input), so
+only the derived pre-rewrite files are evidence.
+
 Exit codes: ``0`` clean (or with ``--report-only``), ``1`` a file is over
 threshold, ``2`` a usage or configuration error (bad ref, unreadable corpus,
 bad allow-list).
@@ -55,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import difflib
 import json
 import keyword
 import os
@@ -684,6 +695,98 @@ def load_interface_mask(directory: Path) -> InterfaceMask:
     return InterfaceMask(directory=directory, entries=entries)
 
 
+# --------------------------------------------------------------------------- #
+# Clean baseline (``--clean-baseline``)
+# --------------------------------------------------------------------------- #
+
+#: An AUDIT.md row that classes a path Clean: ``| `path` | Clean | ...``.
+_CLEAN_ROW = re.compile(r"^\| `([^`]+)` \| Clean \|", re.MULTILINE)
+AUDIT_PATH = "docs/provenance/AUDIT.md"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CleanBaselines:
+    """The Clean files of one revision and their sources at it.
+
+    Both the classification and the sources are read from the same commit —
+    in the gate that is the pre-rewrite pin, an ancestor of ``main`` that no
+    lane can rewrite — so the judged process chooses neither which files are
+    Clean nor what they looked like.
+    """
+
+    repo: Path
+    rev: str
+    clean: frozenset[str]
+
+    def covers(self, ref: RefSpec, resolved: str) -> bool:
+        """Return True when *ref* reads this baseline's repository at its revision."""
+        try:
+            same_repo = ref.repo.resolve() == self.repo
+        except OSError:
+            return False
+        return same_repo and resolved == self.rev
+
+    def source_for(self, path: Path) -> str | None:
+        """Return *path*'s source at the revision when the revision classes it Clean."""
+        try:
+            relative = path.resolve().relative_to(self.repo).as_posix()
+        except ValueError:
+            return None
+        if relative not in self.clean:
+            return None
+        try:
+            return _git(self.repo, "show", f"{self.rev}:{relative}")
+        except ScanError:
+            return None  # Clean at the revision but not a file there: judged in full
+
+
+def load_clean_baselines(repo: Path, rev: str) -> CleanBaselines:
+    """Read the Clean rows of *rev*'s ``AUDIT.md`` in *repo*.
+
+    Raises :class:`ScanError` when the revision does not resolve or carries no
+    audit: a baseline that cannot be read is a configuration error, never a
+    silent full or empty judgement.
+    """
+    top = Path(_git(repo, "rev-parse", "--show-toplevel").strip()).resolve()
+    resolved = _git(top, "rev-parse", "--verify", f"{rev}^{{commit}}").strip()
+    audit = _git(top, "show", f"{resolved}:{AUDIT_PATH}")
+    return CleanBaselines(repo=top, rev=resolved, clean=frozenset(_CLEAN_ROW.findall(audit)))
+
+
+def changed_lines(baseline: str, source: str) -> frozenset[int]:
+    """Return the 1-based lines of *source* that are not an unchanged line of *baseline*."""
+    old = baseline.splitlines()
+    new = source.splitlines()
+    changed: set[int] = set()
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag in {"replace", "insert"}:
+            changed.update(range(j1 + 1, j2 + 1))
+    return frozenset(changed)
+
+
+def baseline_fingerprints(baseline: str, pass_name: str) -> frozenset[int]:
+    """Return every ``k``-token fingerprint of *baseline* in one pass, before winnowing."""
+    return frozenset(gram.fp for gram in grams_for(tokenise(baseline, pass_name), pass_name=pass_name))
+
+
+def _against_baseline(
+    selected: Sequence[Gram], *, source: str, baseline: str, pass_name: str
+) -> tuple[list[Gram], frozenset[int]]:
+    """Split *selected* for a Clean file: the judged grams, and the fingerprints it inherits.
+
+    A gram is judged when it touches a line changed since *baseline* (an edit,
+    an insertion). A judged gram whose fingerprint *baseline* already produced in
+    the same pass is inherited rather than a hit: the file's own Clean version
+    explains it as well as any other corpus file could — a moved block in the
+    exact pass, a Clean test adapted with new names in the shape pass. Nothing
+    else is inherited, so a window pasted from another pre-rewrite file that the
+    Clean version did not already contain is judged as it always was.
+    """
+    changed = changed_lines(baseline, source)
+    judged = [gram for gram in selected if any(line in changed for line in range(gram.first_line, gram.last_line + 1))]
+    return judged, baseline_fingerprints(baseline, pass_name)
+
+
 def drop_masked(grams: Sequence[Gram], spans: Sequence[tuple[int, int]]) -> list[Gram]:
     """Return the grams that touch no masked token range."""
     if not spans:
@@ -1015,11 +1118,18 @@ def cache_path(directory: Path, ref: RefSpec, resolved: str, pass_name: str) -> 
     )
 
 
-def build_corpus(refs: Sequence[RefSpec], *, directory: Path, offline: bool = False) -> Corpus:
+def build_corpus(
+    refs: Sequence[RefSpec], *, directory: Path, offline: bool = False, clean: CleanBaselines | None = None
+) -> Corpus:
     """Build both pass corpora from *refs*, reading the cache when it is valid.
 
     A cache entry is keyed by the *resolved* revision, so a ref that moved
     rebuilds by itself. Only fingerprint sets are cached, never source text.
+
+    With *clean*, a ref of the baseline repository at the baseline revision
+    leaves out the files that revision classes Clean: they are the lanes' copy
+    input (RUN-R.3), so a window shared with one is no evidence of derivation —
+    a window that a derived file of the same tree also holds still is.
 
     Raises :class:`ScanError` when a reference cannot be read, or when *offline*
     is set and a corpus is not cached yet.
@@ -1040,7 +1150,10 @@ def build_corpus(refs: Sequence[RefSpec], *, directory: Path, offline: bool = Fa
                     )
                     raise ScanError(message)
                 payload = _fingerprint_ref(ref, pass_name=pass_name, directory=directory, resolved=resolved)
+            skipped = clean.clean if clean is not None and clean.covers(ref, resolved) else frozenset()
             for name, values in payload.items():
+                if name in skipped:
+                    continue
                 if pass_name == EXACT:
                     files.append(f"{ref.label}:{name}")
                 owners.update((fp, f"{ref.label}:{name}") for fp in values if fp not in owners)
@@ -1094,6 +1207,10 @@ class PassResult:
     sources: tuple[str, ...]
     masked: int = 0
     excused: int = 0
+    #: Clean baseline: winnowed windows on unchanged lines (not judged) and
+    #: judged windows the baseline itself produces (not hits).
+    inherited: int = 0
+    baseline_excused: int = 0
 
     @property
     def percent(self) -> float:
@@ -1117,6 +1234,8 @@ class FileResult:
 
     path: str
     passes: tuple[PassResult, ...]
+    #: The Clean-baseline revision this file was judged against, if any.
+    baseline: str | None = None
 
     @property
     def violated(self) -> bool:
@@ -1137,13 +1256,14 @@ class FileResult:
         return any(result.scannable for result in self.passes)
 
 
-def scan_source(
+def scan_source(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
     source: str,
     *,
     pass_name: str,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
     interface: InterfaceSlice | None = None,
+    baseline: str | None = None,
 ) -> PassResult:
     """Run one pass over *source* and report its similarity to *corpus*.
 
@@ -1154,6 +1274,10 @@ def scan_source(
     *interface* (from ``--mask-interface``) additionally masks the interface the
     snapshot pins for this module; see :func:`interface_spans`. Both masks count
     towards ``masked``.
+
+    *baseline* (from ``--clean-baseline``) is a Clean file's own source at the
+    pre-rewrite revision: only what changed since then is judged, see
+    :func:`_against_baseline`.
     """
     tokens = tokenise(source, pass_name)
     sequences = [entry.sequences[pass_name] for entry in entries if entry.masks(pass_name)]
@@ -1163,9 +1287,15 @@ def scan_source(
     all_grams = grams_for(tokens, pass_name=pass_name)
     grams = drop_masked(all_grams, spans)
     selected = winnow(grams)
+    inherited_total = 0
+    from_baseline: frozenset[int] = frozenset()
+    if baseline is not None:
+        judged, from_baseline = _against_baseline(selected, source=source, baseline=baseline, pass_name=pass_name)
+        inherited_total = len(selected) - len(judged)
+        selected = judged
     excused = allowed_fingerprints(entries, pass_name)
     owners = corpus.owners(pass_name)
-    in_corpus = [gram for gram in selected if gram.fp in owners]
+    in_corpus = [gram for gram in selected if gram.fp in owners and gram.fp not in from_baseline]
     hits = [gram for gram in in_corpus if gram.fp not in excused]
     return PassResult(
         pass_name=pass_name,
@@ -1176,16 +1306,19 @@ def scan_source(
         sources=tuple(sorted({owners[gram.fp] for gram in hits})),
         masked=len(all_grams) - len(grams),
         excused=len(in_corpus) - len(hits),
+        inherited=inherited_total,
+        baseline_excused=sum(1 for gram in selected if gram.fp in from_baseline and gram.fp in owners),
     )
 
 
-def hit_shapes(
+def hit_shapes(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
     source: str,
     *,
     pass_name: str,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
     interface: InterfaceSlice | None = None,
+    baseline: str | None = None,
 ) -> list[tuple[tuple[int, int], str, int, str]]:
     """Return ``(line range, token text, fingerprint, corpus file)`` for each hit window.
 
@@ -1201,8 +1334,12 @@ def hit_shapes(
     excused = allowed_fingerprints(entries, pass_name)
     owners = corpus.owners(pass_name)
     found: list[tuple[tuple[int, int], str, int, str]] = []
-    for gram in winnow(grams):
-        if gram.fp not in owners or gram.fp in excused:
+    selected = winnow(grams)
+    from_baseline: frozenset[int] = frozenset()
+    if baseline is not None:
+        selected, from_baseline = _against_baseline(selected, source=source, baseline=baseline, pass_name=pass_name)
+    for gram in selected:
+        if gram.fp not in owners or gram.fp in excused or gram.fp in from_baseline:
             continue
         text = " ".join(token.text for token in tokens[gram.start : gram.end + 1])
         found.append(((gram.first_line, gram.last_line), text, gram.fp, owners[gram.fp]))
@@ -1217,6 +1354,7 @@ def shape_report(  # noqa: PLR0913 - the scan context is what callers already ho
     entries: Sequence[AllowEntry],
     root: Path | None,
     mask: InterfaceMask | None = None,
+    clean: CleanBaselines | None = None,
 ) -> str:
     """Print every hit window of one file, for a reviewer writing an allow-list entry."""
     by_display = {_display(path, root=root): path for path in files}
@@ -1228,10 +1366,11 @@ def shape_report(  # noqa: PLR0913 - the scan context is what callers already ho
     except OSError:
         return ""
     names = mask.interface_for(path) if mask is not None else None
+    baseline = clean.source_for(path) if clean is not None else None
     lines = []
     for pass_name in PASSES:
         for (first, last), text, fp, owner in hit_shapes(
-            source, pass_name=pass_name, corpus=corpus, entries=entries, interface=names
+            source, pass_name=pass_name, corpus=corpus, entries=entries, interface=names, baseline=baseline
         ):
             lines.append(f"      {pass_name} {first}-{last}  {owner}\n        fingerprint {fp}\n        tokens {text}")
     return "\n".join(lines)
@@ -1253,23 +1392,30 @@ def target_files(paths: Sequence[Path]) -> list[Path]:
     return sorted(set(found))
 
 
-def scan_file(
+def scan_file(  # noqa: PLR0913 - keyword-only scan context, one more for --clean-baseline
     path: Path,
     *,
     corpus: Corpus,
     entries: Sequence[AllowEntry] = (),
     root: Path | None = None,
     mask: InterfaceMask | None = None,
+    clean: CleanBaselines | None = None,
 ) -> FileResult:
-    """Scan one target file in both passes, masked by *mask* when it has a snapshot."""
+    """Scan one target file in both passes, masked by *mask* when it has a snapshot.
+
+    With *clean*, a file the baseline revision classes Clean is judged only on
+    what changed since that revision (``--clean-baseline``).
+    """
     try:
         source = path.read_text(encoding="utf-8")
     except OSError as exc:
         message = f"cannot read {path}: {exc}"
         raise ScanError(message) from exc
     names = mask.interface_for(path) if mask is not None else None
+    baseline = clean.source_for(path) if clean is not None else None
     return FileResult(
         path=_display(path, root=root),
+        baseline=clean.rev if baseline is not None and clean is not None else None,
         passes=tuple(
             scan_source(
                 source,
@@ -1277,6 +1423,7 @@ def scan_file(
                 corpus=corpus,
                 entries=entries,
                 interface=names,
+                baseline=baseline,
             )
             for name in PASSES
         ),
@@ -1321,6 +1468,12 @@ def format_result(result: FileResult) -> str:
     if sources:
         more = f" (+{len(sources) - MAX_SOURCES_SHOWN} more)" if len(sources) > MAX_SOURCES_SHOWN else ""
         row += f"\n      reference: {', '.join(sources[:MAX_SOURCES_SHOWN])}{more}"
+    if result.baseline is not None:
+        row += (
+            f"\n      clean baseline {result.baseline[:12]}: judged on changed lines only "
+            f"(exact {exact.inherited} / shape {shape.inherited} unchanged window(s) not judged, "
+            f"{exact.baseline_excused} / {shape.baseline_excused} already in the baseline)"
+        )
     if not result.scannable:
         row += "\n      note: shorter than the token window in both passes, nothing to compare"
     return row
@@ -1359,6 +1512,7 @@ def results_to_json(results: Sequence[FileResult], corpus: Corpus, refs: Sequenc
             {
                 "path": result.path,
                 "violated": result.violated,
+                "clean_baseline": result.baseline,
                 "scannable": result.scannable,
                 "passes": {
                     item.pass_name: {
@@ -1367,6 +1521,8 @@ def results_to_json(results: Sequence[FileResult], corpus: Corpus, refs: Sequenc
                         "hits": item.hits,
                         "masked": item.masked,
                         "excused": item.excused,
+                        "inherited": item.inherited,
+                        "baseline_excused": item.baseline_excused,
                         "lines": [list(span) for span in item.lines],
                         "reference": list(item.sources),
                     }
@@ -1444,15 +1600,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         "(declaration heads, pinned fields/aliases/imports): a byte-identical public "
         "interface is required by CG-5 and is not evidence of derivation",
     )
+    parser.add_argument(
+        "--clean-baseline",
+        dest="clean_baseline",
+        default=None,
+        metavar="REV",
+        help=f"judge a target that REV's own {AUDIT_PATH} classes Clean only on the lines it changed "
+        "since REV (windows its REV version already has are inherited, not hits); read from the "
+        "repository of the current directory. The pre-rewrite scan passes the pin",
+    )
     args = parser.parse_args(argv)
 
     try:
         specs, entries, paths, directory = _config(args)
         mask = load_interface_mask(Path(args.mask_interface)) if args.mask_interface else None
-        corpus = build_corpus(specs, directory=directory, offline=args.offline)
+        clean = load_clean_baselines(Path.cwd(), args.clean_baseline) if args.clean_baseline else None
+        corpus = build_corpus(specs, directory=directory, offline=args.offline, clean=clean)
         files = target_files(paths)
         root = Path(args.root) if args.root else None
-        results = [scan_file(path, corpus=corpus, entries=entries, root=root, mask=mask) for path in files]
+        results = [scan_file(path, corpus=corpus, entries=entries, root=root, mask=mask, clean=clean) for path in files]
     except ScanError as exc:
         print(f"{MODULE}: error: {exc}", file=sys.stderr)
         return 2
@@ -1470,11 +1636,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"  interface mask: {args.mask_interface} ({len(mask.entries)} snapshot(s), "
             f"{covered} target file(s) masked)"
         )
+    if clean is not None:
+        judged = [result.path for result in results if result.baseline is not None]
+        print(
+            f"  clean baseline: {AUDIT_PATH} at {clean.rev[:12]} ({len(clean.clean)} Clean path(s); "
+            f"{len(judged)} target file(s) judged on their changes only: {', '.join(judged) or '-'})"
+        )
     for result in results:
         if args.all_files or result.violated or result.pass_result(EXACT).hits or result.pass_result(SHAPE).hits:
             print(format_result(result))
             if args.show_shapes:
-                print(shape_report(files, result, corpus=corpus, entries=entries, root=root, mask=mask))
+                print(shape_report(files, result, corpus=corpus, entries=entries, root=root, mask=mask, clean=clean))
     print(summary(results))
     if args.json_out:
         Path(args.json_out).write_text(

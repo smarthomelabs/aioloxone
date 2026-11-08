@@ -757,9 +757,26 @@ TAINTED_TEXT = (
     re.compile(r"custom_components/loxone(?![\w-])", re.IGNORECASE),
 )
 
+
+def _home_spellings() -> str:
+    """Every way a command spells the caller's home, as one regex alternation.
+
+    ``~`` and ``$HOME`` everywhere, the macOS ``/Users/<name>`` form, and the literal
+    ``$HOME`` this process runs under — on Linux that is ``/home/<name>``, which the
+    macOS-only form never matched, so the absolute spelling of an allow-listed input
+    was denied there while ``expand()`` (which reads ``$HOME``) already allowed the
+    same path (ubuntu CI, test_the_cache_directory_itself_is_a_clean_input).
+    """
+    spellings = [r"~", r"\$\{?HOME\}?", r"/Users/[^/\s&;|]+"]
+    home = os.environ.get("HOME", "").rstrip("/")
+    if home:
+        spellings.append(re.escape(home))
+    return "|".join(spellings)
+
+
 # The allow-list spelled out in a command, blanked out before TAINTED_TEXT runs.
 ALLOWED_TEXT = re.compile(
-    r"(?:~|\$\{?HOME\}?|/Users/[^/\s&;|]+)/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
+    rf"(?:{_home_spellings()})/(?:Library/Caches|github/loxone-mac/docs)/pyloxone(?![\w.-])(?:/[^\s&;|'\"]*)?",
     re.IGNORECASE,
 )
 

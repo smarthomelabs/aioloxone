@@ -72,14 +72,34 @@ ATTACHMENT_H3 = shipped_patch("25-r3-gate-outside-the-lane.patch")
 #: The protocol lane's allowlist entries (``scripts/provenance/allowlist.toml``).
 ATTACHMENT_27 = shipped_patch("27-r3-protocol-allowlist.patch")
 
+#: The gate's Clean-file judgement (``similarity.py``, ``run_gate.sh``) and the
+#: allowlist entries of the contract, auth, protocol-tests and structure lanes,
+#: applied together in the owner's second R.3 batch in the order 28 → 30 → 29 → 32 → 33.
+ATTACHMENT_28 = shipped_patch("28-r3-gate-clean-files.patch")
+ATTACHMENT_30 = shipped_patch("30-r3-auth-allowlist.patch")
+ATTACHMENT_29 = shipped_patch("29-r3-contract-allowlist.patch")
+ATTACHMENT_32 = shipped_patch("32-r3-protocol-tests-allowlist.patch")
+ATTACHMENT_33 = shipped_patch("33-r3-structure-allowlist.patch")
+
 #: Every applied attachment that moves a file under ``scripts/r3`` or
 #: ``scripts/provenance``, in the order the owner applied them (``bf31da7`` for
-#: 20 → 21 → 24 → 25, then 27). ``main`` carries their output: the pre-chain base of
+#: 20 → 21 → 24 → 25, then 27, then 28 → 30 → 29 → 32 → 33). ``main`` carries their output: the pre-chain base of
 #: such a file is what is left after taking these off ``HEAD``'s blob, newest first
 #: (:func:`pre_chain_base`). The guard patches (17, 22) are not here: the owner ran
 #: ``ruff format`` over ``scripts/guard/_policy.py`` when applying them, so they no
 #: longer reverse-apply byte for byte, and no script these helpers build is a guard file.
-SCRIPT_CHAIN: tuple[str, ...] = (ATTACHMENT, ATTACHMENT_21, ATTACHMENT_24, ATTACHMENT_H3, ATTACHMENT_27)
+SCRIPT_CHAIN: tuple[str, ...] = (
+    ATTACHMENT,
+    ATTACHMENT_21,
+    ATTACHMENT_24,
+    ATTACHMENT_H3,
+    ATTACHMENT_27,
+    ATTACHMENT_28,
+    ATTACHMENT_30,
+    ATTACHMENT_29,
+    ATTACHMENT_32,
+    ATTACHMENT_33,
+)
 
 #: The files ``scripts/r3/gate.sh`` refuses to run unless they hash to the
 #: orchestrator's base-ref blobs (WP-H.3): the gate's own toolchain.
@@ -641,7 +661,7 @@ def apply_chain(dest: Path, patches: Sequence[Path], includes: tuple[str, ...]) 
     return "replayed"
 
 
-def pre_chain_base(repo_root: Path, relative: str, *, base: str = "HEAD") -> bytes:
+def pre_chain_base(repo_root: Path, relative: str, *, base: str = "") -> bytes:
     """*relative* as it stood before the applied :data:`SCRIPT_CHAIN`, derived from *base*.
 
     ``main`` carries the chain's output (the owner applied 20, 21, 24 and 25 in
@@ -653,6 +673,10 @@ def pre_chain_base(repo_root: Path, relative: str, *, base: str = "HEAD") -> byt
     *base* is not the chain's output for this file — the shipped patches and the shipped
     scripts have drifted apart — and that is an assertion failure, never a silent
     fallback to the committed bytes.
+
+    The default *base* ``""`` reads the index (``git show :<path>``), not ``HEAD``: in
+    the pre-commit hook the owner's staged patch application is what is being judged,
+    and after the commit the index equals ``HEAD``.
     """
     shown = subprocess.run(
         ["git", "show", f"{base}:{relative}"],  # noqa: S607 -- git on PATH: ask *this* repo for the committed blob
@@ -1052,6 +1076,7 @@ def materialize_patch25(repo_root: Path, dest: Path) -> Path:
     (prov / "run_gate.sh").write_bytes(pre_chain_base(repo_root, "scripts/provenance/run_gate.sh"))
     (prov / "run_gate.sh").chmod(0o755)
     apply_patch(dest, repo_root / ATTACHMENT_H3, ("scripts/provenance/run_gate.sh",))
+    apply_patch(dest, repo_root / ATTACHMENT_28, ("scripts/provenance/run_gate.sh",))
     for tool in GATE_TOOLS:
         if not (prov / tool).exists():
             shutil.copyfile(repo_root / "scripts/provenance" / tool, prov / tool)
