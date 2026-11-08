@@ -511,14 +511,19 @@ number re-run at this tip (§12.7). Nothing outside the six row files and this r
 no dependency changed; nothing was pushed, tagged or published; no live device, no
 reference repository, no `loxone` MCP tool.
 
-**What §1–§11 is worth today.** Their prose stands; their **commit ids do not**. §1's
-removal commit `a46acc8` and §2's list (`2e8c954` … `b0c8016`) describe the pre-replay
-history and are not reachable from this branch — `git log --format='%h %s' b0e7d09..HEAD`
-is the list that exists. §1's `.r3-forbidden` hash (`a62e42fd…5649f4`, 84 lines) matches
-`$R3_FORBIDDEN_SHA256` again today (§12.6), and §2's scope still holds: the branch touches
-seven paths, the six row files and this report. §0/§3/§6's counts (831 citations, 1413
-mutants) are pre-replay measurements; §12.7 and §12.8 say what round 4 measured and what it
-did not.
+**What §1–§11 is worth today.** Their prose stands, and so do their **commit ids**: the replay
+kept every lane commit (`fd8d46f` … `61887f2`, `a3fce3e`, `d202067`, `45b28bd` are all
+reachable from `HEAD`). What is gone is the **base**: §1's removal commit `a46acc8`, §2's
+removal commit `2e8c954` and round 2's head `b0c8016` are unreachable, because this branch now
+begins at the new lane base `b0e7d09` — `git log --format='%h %s' b0e7d09..HEAD` is the whole
+branch, its last commit being a correction of this report; count it with
+`git rev-list --count b0e7d09..HEAD`, which this section cannot do for its own final commit.
+What is **stale** in §1–§11 is the measurements,
+not the ids: §0/§3/§6 took 831 citations, 1413 mutants and the round-3 gate lines before round
+4, and §1's `$R3_REMOVAL` line names `a46acc8`, which this branch no longer contains.
+§12.6's `.r3-forbidden` hash (`a62e42fd…5649f4`, 84 lines) still matches
+`$R3_FORBIDDEN_SHA256` today (§12.6), and §2's scope still holds: the branch touches seven
+paths, the six row files and this report.
 
 ### 12.0 The commits of this round
 
@@ -526,25 +531,28 @@ did not.
 816fc69 tests: name the synthetic session key material FAKE_*                            # items 4, 5
 b5f14ed tests: name every synthetic credential FAKE_* and split it from its expression   # items 4, 5
 215c309 auth: end every row that authenticates with the session event                    # items 1, 2, 3
-—  docs: answer the round-4 review of the auth lane                                       # item 6, and any
-—  docs: correction a re-review of this section itself asks for                           # correction carries
+1e6bbdf docs: answer the round-4 review of the auth lane                                  # item 6
+e92f7af docs: correct three sentences of the round-4 report                               # correction
 ```
 
-Measured at each commit, `uv run --no-sync pytest -q tests/protocol`:
+Any further correction this section itself asks for lands in its own `docs:` commit; count the
+round with `git log`, never with this list.
+
+Measured at the base and at each code commit of this round, `uv run --no-sync pytest -q
+tests/protocol`:
 
 | commit | result | what it proves |
 |---|---|---|
-| lane base `b0e7d09` | `13 failed, 298 passed, 3 skipped` | the three rulings were unpinned before this round |
+| lane base `b0e7d09` | `no tests ran` | the base is the removal state: the six row files are absent there, so this row's tests exist only from the lane's own commits (`git ls-tree b0e7d09 tests/protocol/` has no `test_auth.py`) |
 | `816fc69` | `13 failed, 298 passed, 3 skipped` (`test_crypto.py` alone: `58 passed, 1 skipped`) | the crypto renames change no behaviour |
-| `b5f14ed` | `13 failed, 298 passed, 3 skipped` | the auth renames and line splits change no behaviour |
+| `b5f14ed` | `13 failed, 298 passed, 3 skipped` | the auth renames and line splits change no behaviour, and the three rulings were still unpinned here |
 | `215c309` | `311 passed, 3 skipped` | the machine catches up with the vectors |
 
 Items 1, 2 and 3 share one commit because they move the same handful of rows in one class,
 and items 4 and 5 share two commits because a rename of `TOKEN_TEXT` touches the same lines
-the rulings change: a per-item split would have to break the file to be tidy.
-`git rev-list --count b0e7d09..HEAD` is the branch's own length; the report commit cannot
-list itself. The branch holds **exactly the one lane base `b0e7d09` plus this lane's work**
-and nothing else — `git diff --name-only b0e7d09 HEAD` is seven paths, listed in §12.6.
+the rulings change: a per-item split would have to break the file to be tidy. The branch holds
+**exactly the one lane base `b0e7d09` plus this lane's work** and nothing else —
+`git diff --name-only b0e7d09 HEAD` is seven paths, listed in §12.6.
 
 ### 12.1 Item 1 — `Authenticated` on every entry into `AUTHENTICATED`, once, last
 
@@ -806,9 +814,12 @@ the ones a reviewer can re-derive:
 * **Round-3's `BLOCKED-spec` is closed by §4.6 and the `refreshing.fail-close` row**, and the
   client identity by §10 plus two vectors — see §12.3's last paragraph. No round-4 item is
   blocked on a spec gap.
-* **Commit hashes** are the four in §12.0, all reachable from `HEAD`; the hashes an earlier
-  draft of this section named (`a3fce3e`, `d202067`, …) exist only in the pre-replay history
-  and are not cited here.
+* **Commit hashes.** §12.0 names this round's commits with real hashes; `git log
+  --format='%h %s' b0e7d09..HEAD` is the whole branch. The replay
+  **kept** every lane commit id, so the ids cited in §2–§11 (`fd8d46f` … `45b28bd`, `a3fce3e`,
+  `d202067`, `61887f2`) are reachable and still mean what those sections say; only the removal
+  and base commits earlier rounds named (`2e8c954`, `a46acc8`, round 2's head `b0c8016`) are
+  gone from the branch — `git merge-base --is-ancestor` says so for all three.
 
 **Needs snapshot update (owner).** Computed against the committed snapshots in
 `docs/provenance/interface/aioloxone/protocol/` with the AST walk of §12.6 — nothing is
