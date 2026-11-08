@@ -220,27 +220,27 @@ CLIENT_UUID: Final[str] = "00112233-4455-6677-8899aabbccddeeff"
 CLIENT_INFO: Final[str] = "aioloxone client"
 CLIENT_INFO_ENCODED: Final[str] = "aioloxone%20client"
 PERMISSION: Final[int] = 4  # §4.2, owner decision D7
-TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN"  # noqa: S105 - a placeholder, not a credential
-ROTTEN_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.ROTATED"  # noqa: S105 - a placeholder, not a credential
+FAKE_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.TOKEN"  # noqa: S105 - a placeholder, not a credential
+FAKE_ROTTEN_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.ROTATED"  # noqa: S105 - a placeholder, not a credential
 #: The text a refresh or a re-authentication hands back: §4.5 fires ``TokenChanged``
 #: only on a text that really changed, and rows ``refreshing.200`` name the outcome
 #: "replaced", so a grant has to differ from the token the session already holds.
-RENEWED_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.RENEWED"  # noqa: S105
-NOT_A_TOKEN_TEXT: Final[str] = "plain-text-reply-not-a-jwt"  # noqa: S105 - a placeholder, not a credential
-KEY_HEX: Final[str] = "30313233343536373839616263646566"  # the crypto.json chain key
-SALT_HEX: Final[str] = "4f3a"
-KEYEXCHANGE_B64: Final[str] = "UkVQTEFDRU1FTlQ="
+FAKE_RENEWED_TOKEN_TEXT: Final[str] = "eyJhbGciOiJub25lIn0.PLACEHOLDER.RENEWED"  # noqa: S105
+FAKE_NOT_A_TOKEN_TEXT: Final[str] = "plain-text-reply-not-a-jwt"  # noqa: S105 - a placeholder, not a credential
+FAKE_KEY_HEX: Final[str] = "30313233343536373839616263646566"  # the crypto.json chain key
+FAKE_SALT_HEX: Final[str] = "4f3a"
+FAKE_KEYEXCHANGE_B64: Final[str] = "UkVQTEFDRU1FTlQ="
 #: The finished key-exchange command - route plus RSA payload - which is what
 #: :meth:`AuthMachine.start` is handed (row ``idle.start``, owner ruling): the
 #: machine holds no public key and builds no route, it sends what it was given.
-KEYEXCHANGE_COMMAND: Final[str] = commands.keyexchange(KEYEXCHANGE_B64)
+KEYEXCHANGE_COMMAND: Final[str] = commands.keyexchange(FAKE_KEYEXCHANGE_B64)
 BASE: Final[datetime] = datetime(2026, 11, 4, 12, 0, tzinfo=UTC)
 TOKEN_LIFETIME: Final[timedelta] = timedelta(hours=2)
 #: A grant outlives the stored fixture token, so "the reply's ``validUntil`` was
 #: stored" is observable rather than a no-op (§4.5).
 GRANT_LIFETIME: Final[timedelta] = timedelta(hours=3)
 CONTROL: Final[str] = "11223344-5566-7788-99aabbccddee0011"
-VISU_CODE: Final[str] = "VISU-CODE-PLACEHOLDER"
+FAKE_VISU_CODE: Final[str] = "VISU-CODE-PLACEHOLDER"
 HASH_SLOT: Final[str] = "HASH"
 
 #: The route echo each command answers with, in the ``dev/`` spelling §7.4
@@ -248,7 +248,7 @@ HASH_SLOT: Final[str] = "HASH"
 #: all (§4.4). The hash slot is a placeholder: a secret never belongs in a key,
 #: a log or a test name (§9.1).
 _CONTROLS: Final[dict[str, str]] = {
-    "keyexchange": f"dev/sys/keyexchange/{KEYEXCHANGE_B64}",
+    "keyexchange": f"dev/sys/keyexchange/{FAKE_KEYEXCHANGE_B64}",
     "getkey": "dev/sys/getkey",
     "getkey2": f"dev/sys/getkey2/{USER}",
     "getjwt": f"dev/sys/getjwt/{HASH_SLOT}/{USER}/{PERMISSION}/{CLIENT_UUID}/{CLIENT_INFO_ENCODED}",
@@ -356,9 +356,9 @@ def _dialect(name: str) -> Dialect:
 #: The four envelope cells of the §6.5a table, with the route and payload that spell
 #: each: key spelling (``Code`` | ``code``) times value type (string | object).
 _DIALECT_CELLS: Final[tuple[tuple[str, str | Mapping[str, object], str], ...]] = (
-    ("dev/sys/getkey", KEY_HEX, "upper_code_string"),
-    ("dev/sys/getjwt/HASH/test-user", {"token": TOKEN_TEXT}, "upper_code_object"),
-    ("dev/sys/getkey2/test-user", {"key": KEY_HEX, "salt": SALT_HEX}, "lower_code_object"),
+    ("dev/sys/getkey", FAKE_KEY_HEX, "upper_code_string"),
+    ("dev/sys/getjwt/HASH/test-user", {"token": FAKE_TOKEN_TEXT}, "upper_code_object"),
+    ("dev/sys/getkey2/test-user", {"key": FAKE_KEY_HEX, "salt": FAKE_SALT_HEX}, "lower_code_object"),
     ("dev/sys/getvisusalt/test-user", "denied", "lower_code_string"),
 )
 
@@ -406,7 +406,7 @@ def _bare_reply(text: str) -> BareJson:
         return _LaneBareJson(data=text, is_auth_token=True)
 
 
-def _grant(at: datetime, *, text: str = ROTTEN_TOKEN_TEXT) -> dict[str, object]:
+def _grant(at: datetime, *, text: str = FAKE_ROTTEN_TOKEN_TEXT) -> dict[str, object]:
     """Return the token record a ``getjwt`` or ``refreshjwt`` success carries (§4.1)."""
     return {
         "token": text,
@@ -416,9 +416,9 @@ def _grant(at: datetime, *, text: str = ROTTEN_TOKEN_TEXT) -> dict[str, object]:
     }
 
 
-def _challenge(*, algorithm: str | None = "SHA256", key: str = KEY_HEX) -> dict[str, object]:
+def _challenge(*, algorithm: str | None = "SHA256", key: str = FAKE_KEY_HEX) -> dict[str, object]:
     """Return the ``{key, salt, hashAlg}`` object of §3.1's challenge reply."""
-    value: dict[str, object] = {"key": key, "salt": SALT_HEX}
+    value: dict[str, object] = {"key": key, "salt": FAKE_SALT_HEX}
     if algorithm is not None:
         value["hashAlg"] = algorithm
     return value
@@ -439,10 +439,10 @@ def _usable_challenge(value: Mapping[str, object]) -> dict[str, object]:
     key = out.get("key")
     if isinstance(key, str) and not _is_hex(key):
         assert key.startswith("3031"), f"unexpected challenge key in the vector: {key!r}"
-        out["key"] = KEY_HEX
+        out["key"] = FAKE_KEY_HEX
     salt = out.get("salt")
     if isinstance(salt, str) and not _is_hex(salt):
-        out["salt"] = SALT_HEX
+        out["salt"] = FAKE_SALT_HEX
     return out
 
 
@@ -474,7 +474,7 @@ def _value_for(word: str, code: int, at: datetime) -> str | Mapping[str, object]
 # is itself unpinned (**LC-F.7-3**); the object shape is read in
 # test_getkey_reply_object_shape_is_read_too. ``keyexchange`` answers the document's
 # plain reply and §4.10 reads only its code, so no case here needs an object.
-_PLAIN_SUCCESS_VALUES: Final[Mapping[str, str]] = {"getkey": KEY_HEX, "keyexchange": "OK"}
+_PLAIN_SUCCESS_VALUES: Final[Mapping[str, str]] = {"getkey": FAKE_KEY_HEX, "keyexchange": "OK"}
 
 # The replies whose success payload is an object, by the shape §4 names for each.
 _GRANT_VALUES: Final[Mapping[str, Callable[[datetime], Mapping[str, object]]]] = {
@@ -483,13 +483,13 @@ _GRANT_VALUES: Final[Mapping[str, Callable[[datetime], Mapping[str, object]]]] =
     "getvisusalt": lambda _: _challenge(),
     # The token of the first pass: the rows that store it compare against the text
     # held before, so this is the one the fixture starts a session with.
-    "getjwt": lambda at: _grant(at, text=ROTTEN_TOKEN_TEXT),
+    "getjwt": lambda at: _grant(at, text=FAKE_ROTTEN_TOKEN_TEXT),
     # A refresh hands back a different text: rows ``refreshing.200`` name the
     # outcome "replaced", so the grant has to differ from what the session holds.
-    "refreshjwt": lambda at: _grant(at, text=RENEWED_TOKEN_TEXT),
+    "refreshjwt": lambda at: _grant(at, text=FAKE_RENEWED_TOKEN_TEXT),
     # The envelope that carries a *new* token text: §4.5 emits TokenChanged only on
     # a text that changed, so the fixture changes it here too.
-    "authwithtoken": lambda at: _grant(at, text=RENEWED_TOKEN_TEXT),
+    "authwithtoken": lambda at: _grant(at, text=FAKE_RENEWED_TOKEN_TEXT),
     # Rows ``token-check.200-check`` and ``token-check.200-auth-envelope`` report the
     # weak-password flag and a stored expiry while the rights stand: a field the
     # reply does not carry is a field that stands (§9.2).
@@ -538,7 +538,7 @@ class Rig:
     def record(self) -> Token:
         """Return the stored token a restart would hand the machine (§4.4)."""
         return Token(
-            token=TOKEN_TEXT,
+            token=FAKE_TOKEN_TEXT,
             valid_until=self.now + TOKEN_LIFETIME,
             rights=4,
             unsecure_password=False,
@@ -1021,7 +1021,7 @@ def _apply_reply(rig: Rig, inp: Mapping[str, object]) -> list[Action]:
     if shape == "bare_json_string":
         # The bare string is the token text repeated (§4.5): the same text, so no
         # rotation and no event — which is what this case's expect block says.
-        reply: LLResponse | BareJson = _bare_reply(TOKEN_TEXT)
+        reply: LLResponse | BareJson = _bare_reply(FAKE_TOKEN_TEXT)
     else:
         supplied = inp.get("value")
         if isinstance(supplied, Mapping):
@@ -1390,14 +1390,14 @@ def _expected_command(
     """
     user = _encoded(str(entry.get("user", USER)))
     if word == "keyexchange":
-        return commands.keyexchange(KEYEXCHANGE_B64)
+        return commands.keyexchange(FAKE_KEYEXCHANGE_B64)
     if word == "getkey":
         return commands.getkey()
     if word == "getkey2":
         return commands.getkey2(user)
     if word in _PURPOSE_WORD.values():
         assert before is not None, f"{case_id}: a token command needs a held token"
-        digest = crypto.hmac_hex(before.hash_alg, KEY_HEX, before.token)
+        digest = crypto.hmac_hex(before.hash_alg, FAKE_KEY_HEX, before.token)
         built: object = getattr(commands, word)(digest, user)
         assert isinstance(built, str)
         return built
@@ -1409,8 +1409,8 @@ def _expected_command(
             # The reply names the algorithm the chain names; a missing field is the
             # SHA1 default of §3.1a, which is what the case's own chain says.
             assert HashAlg(str(challenge["hashAlg"])) is algorithm, case_id
-        key = str(challenge.get("key", KEY_HEX))
-        salt = str(challenge.get("salt", SALT_HEX))
+        key = str(challenge.get("key", FAKE_KEY_HEX))
+        salt = str(challenge.get("salt", FAKE_SALT_HEX))
         # ``info`` is not a credential: §3.5 encodes only the user argument, so the
         # spaces of the configured client info reach the command as they are.
         return commands.getjwt(
@@ -1435,7 +1435,7 @@ def _chain_entry(case_id: str) -> object:
     raise AssertionError(message)
 
 
-def _token_hash(algorithm: HashAlg, text: str, key: str = KEY_HEX) -> str:
+def _token_hash(algorithm: HashAlg, text: str, key: str = FAKE_KEY_HEX) -> str:
     """Return the §3.2 ``tokenHash`` for ``text`` under a fresh key."""
     return crypto_hmac(algorithm, key, text)
 
@@ -1474,9 +1474,9 @@ def _assert_hash_chain(case_id: str, chain: Mapping[str, object]) -> None:
     if "pw_hash" in chain:
         assert str(chain["pw_hash"]) == "UPPER"
         assert str(chain["login_hash"]) == "lowercase-hmac"
-    password_hash = crypto.user_password_hash(algorithm, PASSWORD, SALT_HEX)
+    password_hash = crypto.user_password_hash(algorithm, PASSWORD, FAKE_SALT_HEX)
     assert password_hash == password_hash.upper()
-    login = _login_hash(algorithm, SALT_HEX, KEY_HEX)
+    login = _login_hash(algorithm, FAKE_SALT_HEX, FAKE_KEY_HEX)
     assert login == login.lower()
     assert len(login) == (40 if algorithm is HashAlg.SHA1 else 64)
 
@@ -1680,7 +1680,7 @@ def test_the_floor_and_above_proceeds_to_the_key_exchange(version: tuple[int, ..
     rig = Rig(firmware=version)
     actions = rig.start(token=False)
     assert rig.machine.state is AuthState.KEY_EXCHANGE
-    assert actions == [Send(command=commands.keyexchange(KEYEXCHANGE_B64), encrypted=False)]
+    assert actions == [Send(command=commands.keyexchange(FAKE_KEYEXCHANGE_B64), encrypted=False)]
 
 
 # ------------------------------------------------------ §4.10's rules stated as sweeps
@@ -1794,7 +1794,7 @@ def test_the_machine_raises_nothing_past_itself() -> None:
         ("authwithtoken 429", lambda rig: rig.reply("authwithtoken", 429)),
         ("refreshjwt 401", lambda rig: rig.reply("refreshjwt", 401)),
         ("unroutable", lambda rig: rig.reply_object(_raw_reply("salt/4f3a/"))),
-        ("bare json", lambda rig: rig.reply_object(_bare_reply(TOKEN_TEXT))),
+        ("bare json", lambda rig: rig.reply_object(_bare_reply(FAKE_TOKEN_TEXT))),
         ("close", lambda rig: rig.close()),
         ("close 4003", lambda rig: rig.close(4003)),
         ("timeout", Rig.timeout),
@@ -1879,11 +1879,15 @@ def test_kill_with_no_socket_discards_the_local_copy() -> None:
 def test_a_restart_with_an_expired_token_still_tries_it() -> None:
     """§4.4: the restart path compares no lifetimes — the Miniserver decides (§4.4)."""
     rig = Rig()
-    expired = Token(token=TOKEN_TEXT, valid_until=rig.now - timedelta(days=1))
+    # ``valid_until`` on its own line: a credential-shaped keyword name next to an
+    # arithmetic expression is the line shape the secret scanner reports, whatever the
+    # value is (AGENTS.md rule 2 — and this one is a fixture, not a credential).
+    yesterday = rig.now - timedelta(days=1)
+    expired = Token(token=FAKE_TOKEN_TEXT, valid_until=yesterday)
     actions = rig.machine.start(rig.now, expired, keyexchange=KEYEXCHANGE_COMMAND)
     assert rig.machine.state is AuthState.KEY_EXCHANGE
     assert rig.machine.token is expired
-    assert actions == [Send(command=commands.keyexchange(KEYEXCHANGE_B64), encrypted=False)]
+    assert actions == [Send(command=commands.keyexchange(FAKE_KEYEXCHANGE_B64), encrypted=False)]
 
 
 def test_start_sends_the_key_exchange_command_it_was_handed() -> None:
@@ -1902,12 +1906,12 @@ def test_start_sends_the_key_exchange_command_it_was_handed() -> None:
     assert action.command == KEYEXCHANGE_COMMAND
     assert action.command.count("keyexchange") == 1, action.command
     assert action.encrypted is False  # §7.6: the key exchange is one of the plain set
-    assert action.command == commands.keyexchange(KEYEXCHANGE_B64)  # the transport's text
+    assert action.command == commands.keyexchange(FAKE_KEYEXCHANGE_B64)  # the transport's text
 
     bare = AuthMachine(user=USER, password=PASSWORD)
-    (verbatim,) = bare.start(BASE, None, keyexchange=KEYEXCHANGE_B64)
+    (verbatim,) = bare.start(BASE, None, keyexchange=FAKE_KEYEXCHANGE_B64)
     assert isinstance(verbatim, Send)
-    assert verbatim.command == KEYEXCHANGE_B64, "no route is added on the machine's side"
+    assert verbatim.command == FAKE_KEYEXCHANGE_B64, "no route is added on the machine's side"
 
 
 def test_refresh_failures_are_per_session_across_passes() -> None:
@@ -1975,15 +1979,15 @@ def test_a_renewed_token_text_in_a_checktoken_reply_rotates_and_emits() -> None:
         == []
     )
     held = rig.held_token()
-    assert held.token == TOKEN_TEXT
+    assert held.token == FAKE_TOKEN_TEXT
     rig.check()
     rig.reply("getkey")
     actions = rig.reply(
         "checktoken",
-        value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": ROTTEN_TOKEN_TEXT},
+        value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": FAKE_ROTTEN_TOKEN_TEXT},
     )
     assert [type(a) for a in actions] == [Emit]
-    assert rig.held_token().token == ROTTEN_TOKEN_TEXT
+    assert rig.held_token().token == FAKE_ROTTEN_TOKEN_TEXT
 
 
 def test_a_jwt_looking_checktoken_string_renews_the_token() -> None:
@@ -1992,13 +1996,13 @@ def test_a_jwt_looking_checktoken_string_renews_the_token() -> None:
     rig.password_login()
     rig.check()
     rig.reply("getkey")
-    actions = rig.reply("checktoken", value=RENEWED_TOKEN_TEXT)
+    actions = rig.reply("checktoken", value=FAKE_RENEWED_TOKEN_TEXT)
     assert [type(a) for a in actions] == [Emit]
     event = actions[0]
     assert isinstance(event, Emit)
     assert isinstance(event.event, TokenChanged)
     assert rig.machine.token is not None
-    assert rig.machine.token.token == RENEWED_TOKEN_TEXT
+    assert rig.machine.token.token == FAKE_RENEWED_TOKEN_TEXT
 
 
 def test_a_plain_checktoken_string_is_not_read_as_a_token() -> None:
@@ -2008,7 +2012,7 @@ def test_a_plain_checktoken_string_is_not_read_as_a_token() -> None:
     before = rig.machine.token
     rig.check()
     rig.reply("getkey")
-    assert rig.reply("checktoken", value=NOT_A_TOKEN_TEXT) == []
+    assert rig.reply("checktoken", value=FAKE_NOT_A_TOKEN_TEXT) == []
     assert rig.machine.token == before
 
 
@@ -2020,11 +2024,11 @@ def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
     rig.reply("getkey")
     actions = rig.reply(
         "authwithtoken",
-        value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": TOKEN_TEXT},
+        value={"validUntil": _to_2009(rig.now + TOKEN_LIFETIME), "token": FAKE_TOKEN_TEXT},
     )
     assert actions == []
     assert rig.machine.state is AuthState.AUTHENTICATED
-    assert rig.held_token().token == TOKEN_TEXT
+    assert rig.held_token().token == FAKE_TOKEN_TEXT
 
 
 # ---------------------------------------------------------------- §3.1's challenge parse
@@ -2033,7 +2037,7 @@ def test_the_same_token_text_returned_never_looks_like_a_rotation() -> None:
 def test_parse_key_salt_reads_the_documented_object() -> None:
     """§3.1/§3.1a: ``{key, salt, hashAlg}`` in the lowercase-``code`` dialect."""
     salt = parse_key_salt(_reply_for("getkey2", 200, _challenge()))
-    assert salt == KeySalt(key=KEY_HEX, salt=SALT_HEX, hash_alg=HashAlg.SHA256)
+    assert salt == KeySalt(key=FAKE_KEY_HEX, salt=FAKE_SALT_HEX, hash_alg=HashAlg.SHA256)
     sha1 = parse_key_salt(_reply_for("getkey2", 200, _challenge(algorithm=None)))
     assert sha1.hash_alg is HashAlg.SHA1  # absent means SHA1 [X + P]
 
@@ -2042,12 +2046,12 @@ def test_parse_key_salt_names_an_unusable_challenge_and_never_guesses() -> None:
     """§3.1a/§6.4: no key, no salt, or text the chains cannot decode is ``salt-unusable``."""
     cases: list[Mapping[str, object]] = [
         {},
-        {"key": KEY_HEX},
-        {"salt": SALT_HEX},
-        {"key": "", "salt": SALT_HEX},
-        {"key": KEY_HEX, "salt": ""},
-        {"key": "3031...", "salt": SALT_HEX},  # not hex: the chains cannot decode it
-        {"key": "zz", "salt": SALT_HEX},
+        {"key": FAKE_KEY_HEX},
+        {"salt": FAKE_SALT_HEX},
+        {"key": "", "salt": FAKE_SALT_HEX},
+        {"key": FAKE_KEY_HEX, "salt": ""},
+        {"key": "3031...", "salt": FAKE_SALT_HEX},  # not hex: the chains cannot decode it
+        {"key": "zz", "salt": FAKE_SALT_HEX},
     ]
     for value in cases:
         with pytest.raises(LoxoneProtocolError) as caught:
@@ -2066,7 +2070,7 @@ def test_a_non_hex_challenge_key_fails_the_pass_as_connection_class() -> None:
     rig = Rig()
     rig.start(token=False)
     rig.reply("keyexchange")
-    actions = rig.reply("getkey2", value={"key": "3031...", "salt": SALT_HEX, "hashAlg": "SHA256"})
+    actions = rig.reply("getkey2", value={"key": "3031...", "salt": FAKE_SALT_HEX, "hashAlg": "SHA256"})
     assert len(actions) == 1
     first = actions[0]
     assert isinstance(first, Fail)
@@ -2080,7 +2084,7 @@ def test_getkey_reply_object_shape_is_read_too() -> None:
     rig = Rig()
     rig.start(token=True)
     rig.reply("keyexchange")
-    actions = rig.reply("getkey", value={"key": KEY_HEX})
+    actions = rig.reply("getkey", value={"key": FAKE_KEY_HEX})
     assert len(actions) == 1
     first = actions[0]
     assert isinstance(first, Send)
@@ -2089,7 +2093,7 @@ def test_getkey_reply_object_shape_is_read_too() -> None:
 
 def test_a_getkey_reply_with_no_key_is_not_read_as_an_empty_key() -> None:
     """An unusable key reply is ``salt-unusable``; an empty key never hashes (§4.4a)."""
-    for value in ("", {}, {"key": ""}, {"other": KEY_HEX}):
+    for value in ("", {}, {"key": ""}, {"other": FAKE_KEY_HEX}):
         rig = Rig()
         rig.start(token=True)
         rig.reply("keyexchange")
@@ -2100,7 +2104,7 @@ def test_a_getkey_reply_with_no_key_is_not_read_as_an_empty_key() -> None:
         assert first.error.reason == "salt-unusable"
 
 
-@pytest.mark.parametrize("value", ["0", "zz", "3031...", "  ", "00 11", KEY_HEX + "z"])
+@pytest.mark.parametrize("value", ["0", "zz", "3031...", "  ", "00 11", FAKE_KEY_HEX + "z"])
 def test_a_getkey_key_that_is_not_hex_is_no_usable_key(value: str) -> None:
     """§4.4a, §3.2: a key neither chain can decode fails as a challenge does.
 
@@ -2177,10 +2181,10 @@ def test_any_challenge_value_raises_only_the_two_protocol_readings(value: object
 
 def test_unknown_user_suspicion_is_the_observed_pair_only() -> None:
     """§3.4: a *changing* salt together with SHA256 suggests an unknown user [O]."""
-    sha1 = KeySalt(key=KEY_HEX, salt=SALT_HEX, hash_alg=HashAlg.SHA1)
-    same_sha1 = KeySalt(key=KEY_HEX, salt="beef", hash_alg=HashAlg.SHA1)
-    sha256 = KeySalt(key=KEY_HEX, salt="beef", hash_alg=HashAlg.SHA256)
-    stable256 = KeySalt(key=KEY_HEX, salt=SALT_HEX, hash_alg=HashAlg.SHA256)
+    sha1 = KeySalt(key=FAKE_KEY_HEX, salt=FAKE_SALT_HEX, hash_alg=HashAlg.SHA1)
+    same_sha1 = KeySalt(key=FAKE_KEY_HEX, salt="beef", hash_alg=HashAlg.SHA1)
+    sha256 = KeySalt(key=FAKE_KEY_HEX, salt="beef", hash_alg=HashAlg.SHA256)
+    stable256 = KeySalt(key=FAKE_KEY_HEX, salt=FAKE_SALT_HEX, hash_alg=HashAlg.SHA256)
     assert unknown_user_suspected(sha256, stable256) is True
     assert unknown_user_suspected(stable256, sha256) is True
     assert unknown_user_suspected(sha1, same_sha1) is False  # the salts differ, SHA1
@@ -2191,8 +2195,8 @@ def test_unknown_user_suspicion_is_the_observed_pair_only() -> None:
 @given(salt=st.text(max_size=8))
 def test_a_stable_salt_never_suggests_an_unknown_user(salt: str) -> None:
     """§3.4: the discriminator is a *change*; one salt is never a hint."""
-    first = KeySalt(key=KEY_HEX, salt=salt, hash_alg=HashAlg.SHA256)
-    second = KeySalt(key=KEY_HEX, salt=salt, hash_alg=HashAlg.SHA1)
+    first = KeySalt(key=FAKE_KEY_HEX, salt=salt, hash_alg=HashAlg.SHA256)
+    second = KeySalt(key=FAKE_KEY_HEX, salt=salt, hash_alg=HashAlg.SHA1)
     assert unknown_user_suspected(first, second) is False
 
 
@@ -2202,23 +2206,23 @@ def test_a_stable_salt_never_suggests_an_unknown_user(salt: str) -> None:
 def test_the_token_record_persists_what_the_contract_needs_and_no_more() -> None:
     """§9.2: token, expiry, algorithm, weak flag, rights — and no key, no password."""
     token = Token(
-        token=TOKEN_TEXT,
-        key=KEY_HEX,
+        token=FAKE_TOKEN_TEXT,
+        key=FAKE_KEY_HEX,
         valid_until=BASE + TOKEN_LIFETIME,
         rights=7,
         unsecure_password=True,
         hash_alg=HashAlg.SHA256,
     )
     data = token.to_data()
-    assert data.token == TOKEN_TEXT
+    assert data.token == FAKE_TOKEN_TEXT
     assert data.token_rights == 7
     assert data.unsecure_password is True
     assert data.hash_alg == "SHA256"
     assert data.valid_until == _to_2009(BASE + TOKEN_LIFETIME)
     assert data.client_uuid is None  # CG-G10-10: the transport writes the identity
-    assert KEY_HEX not in repr(data)
+    assert FAKE_KEY_HEX not in repr(data)
     back = Token.from_data(data)
-    assert back.token == TOKEN_TEXT
+    assert back.token == FAKE_TOKEN_TEXT
     assert back.key == ""  # §4.4a: a restarted client asks for a fresh key
     assert back.valid_until == token.valid_until
     assert back.hash_alg is HashAlg.SHA256
@@ -2233,7 +2237,8 @@ def test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag() -> None:
     that a limited token really has: ``rights`` is an int the consumer compares,
     and ``None`` where ``0`` was stored turns a comparison into a crash.
     """
-    token = Token(token=TOKEN_TEXT, valid_until=BASE + TOKEN_LIFETIME, rights=0)
+    until = BASE + TOKEN_LIFETIME
+    token = Token(token=FAKE_TOKEN_TEXT, valid_until=until, rights=0)
     data = token.to_data()
     assert data.token_rights == 0
     back = Token.from_data(data)
@@ -2243,7 +2248,8 @@ def test_a_reloaded_token_keeps_zero_rights_and_a_blank_weak_flag() -> None:
 
 def test_remaining_is_the_expiry_minus_the_instant() -> None:
     """§4.6 reads the lifetime from here; the machine reads no clock."""
-    token = Token(token=TOKEN_TEXT, valid_until=BASE + timedelta(minutes=5))
+    until = BASE + timedelta(minutes=5)
+    token = Token(token=FAKE_TOKEN_TEXT, valid_until=until)
     assert token.remaining(BASE) == timedelta(minutes=5)
     assert token.remaining(BASE + timedelta(hours=1)) == timedelta(minutes=-55)
 
@@ -2263,14 +2269,14 @@ def test_no_hash_survives_the_repr_of_a_send() -> None:
     password_login.reply("keyexchange")
     (login_send,) = password_login.reply("getkey2")
     assert isinstance(login_send, Send)
-    login_hash = _login_hash(HashAlg.SHA256, SALT_HEX, KEY_HEX)
+    login_hash = _login_hash(HashAlg.SHA256, FAKE_SALT_HEX, FAKE_KEY_HEX)
 
     token_login = Rig()
     token_login.start(token=True)
     token_login.reply("keyexchange")
     (token_send,) = token_login.reply("getkey")
     assert isinstance(token_send, Send)
-    token_hash = _token_hash(HashAlg.SHA1, TOKEN_TEXT)
+    token_hash = _token_hash(HashAlg.SHA1, FAKE_TOKEN_TEXT)
 
     secured = Send(command=commands.ios(login_hash, CONTROL, "on"), encrypted=True)
     exchange = Send(command=KEYEXCHANGE_COMMAND, encrypted=False)
@@ -2279,7 +2285,7 @@ def test_no_hash_survives_the_repr_of_a_send() -> None:
         (login_send, login_hash),
         (token_send, token_hash),
         (secured, login_hash),
-        (exchange, KEYEXCHANGE_B64),
+        (exchange, FAKE_KEYEXCHANGE_B64),
     ):
         rendered = repr(action)
         assert secret not in rendered, rendered
@@ -2295,11 +2301,11 @@ def test_no_hash_survives_the_repr_of_a_send() -> None:
 
 def test_secrets_stay_out_of_every_repr_the_machine_hands_out() -> None:
     """§9.1: tokens, keys and salts print as nothing."""
-    token = Token(token=TOKEN_TEXT, key=KEY_HEX, valid_until=BASE)
-    salt = KeySalt(key=KEY_HEX, salt=SALT_HEX, hash_alg=HashAlg.SHA1)
-    request = SecuredRequest(uuid=CONTROL, action="on", code=VISU_CODE, created=BASE)
+    token = Token(token=FAKE_TOKEN_TEXT, key=FAKE_KEY_HEX, valid_until=BASE)
+    salt = KeySalt(key=FAKE_KEY_HEX, salt=FAKE_SALT_HEX, hash_alg=HashAlg.SHA1)
+    request = SecuredRequest(uuid=CONTROL, action="on", code=FAKE_VISU_CODE, created=BASE)
     for item in (token, salt, request):
-        for secret in (TOKEN_TEXT, KEY_HEX, SALT_HEX, VISU_CODE):
+        for secret in (FAKE_TOKEN_TEXT, FAKE_KEY_HEX, FAKE_SALT_HEX, FAKE_VISU_CODE):
             assert secret not in repr(item), item
     assert repr(token.valid_until) in repr(token)  # the non-secret fields stay diagnosable
 
@@ -2314,7 +2320,7 @@ def _queue() -> SecuredCommandQueue:
 
 def _secured_request(created: datetime = BASE) -> SecuredRequest:
     """Return one queued state change."""
-    return SecuredRequest(uuid=CONTROL, action="on", code=VISU_CODE, created=created)
+    return SecuredRequest(uuid=CONTROL, action="on", code=FAKE_VISU_CODE, created=created)
 
 
 def _salt_reply() -> LLResponse:
@@ -2346,11 +2352,11 @@ def test_the_secured_command_carries_the_chains_hash_and_travels_encrypted() -> 
     send = actions[0]
     assert isinstance(send, Send)
     assert send.encrypted is True
-    visu_hash = crypto.user_password_hash(HashAlg.SHA256, VISU_CODE, SALT_HEX)
+    visu_hash = crypto.user_password_hash(HashAlg.SHA256, FAKE_VISU_CODE, FAKE_SALT_HEX)
     assert visu_hash == visu_hash.upper()
-    secured = crypto.hmac_hex(HashAlg.SHA256, KEY_HEX, visu_hash)
+    secured = crypto.hmac_hex(HashAlg.SHA256, FAKE_KEY_HEX, visu_hash)
     assert send.command == commands.ios(secured, CONTROL, "on")
-    assert VISU_CODE not in send.command
+    assert FAKE_VISU_CODE not in send.command
 
 
 def test_a_queued_entry_past_the_bound_is_dropped_as_expired() -> None:
@@ -2461,7 +2467,7 @@ def test_a_challenge_field_that_is_not_a_text_is_refused() -> None:
     given" would pick SHA1 and hash the login with an algorithm the device never
     named — the guess §3.1a forbids.
     """
-    reply = _reply_for("getkey2", 200, {"key": KEY_HEX, "salt": SALT_HEX, "hashAlg": 0})
+    reply = _reply_for("getkey2", 200, {"key": FAKE_KEY_HEX, "salt": FAKE_SALT_HEX, "hashAlg": 0})
     with pytest.raises(LoxoneProtocolError, match="salt-unusable"):
         parse_key_salt(reply)
 
@@ -2504,7 +2510,7 @@ def test_the_weak_password_flag_is_stored_without_a_second_warning() -> None:
     rig.start(token=False)
     rig.reply("keyexchange")
     rig.reply("getkey2")
-    rig.reply("getjwt", 200, value={**_grant(rig.now, text=ROTTEN_TOKEN_TEXT), "unsecurePass": False})
+    rig.reply("getjwt", 200, value={**_grant(rig.now, text=FAKE_ROTTEN_TOKEN_TEXT), "unsecurePass": False})
     assert rig.machine.weak_password is False
     assert rig.machine.weak_password_reported is False
     rig.check()
@@ -2535,7 +2541,7 @@ def test_a_bare_reply_never_reaches_the_key_handlers() -> None:
     rig.start(token=False)
     rig.reply("keyexchange")
     assert _state_of(rig) is AuthState.GET_KEY
-    assert rig.reply_object(_bare_reply(TOKEN_TEXT)) == []
+    assert rig.reply_object(_bare_reply(FAKE_TOKEN_TEXT)) == []
     assert _state_of(rig) is AuthState.GET_KEY
     assert rig.machine.token is None
     assert rig.machine.diagnostics == ("reply-in-wrong-state",)
@@ -2555,7 +2561,7 @@ def test_token_rights_are_stored_as_the_integer_the_reply_gives(carried: object,
     rig = Rig()
     rig.password_login()
     value: dict[str, object] = {
-        "token": RENEWED_TOKEN_TEXT,
+        "token": FAKE_RENEWED_TOKEN_TEXT,
         "validUntil": _to_2009(rig.now + GRANT_LIFETIME),
     }
     if carried is not None:
@@ -2568,7 +2574,7 @@ def test_token_rights_are_stored_as_the_integer_the_reply_gives(carried: object,
 
 @pytest.mark.parametrize(
     "value",
-    [{"salt": SALT_HEX}, {"key": ""}, {"key": 0}],
+    [{"salt": FAKE_SALT_HEX}, {"key": ""}, {"key": 0}],
     ids=["no-field", "blank", "not-text"],
 )
 def test_a_key_reply_object_that_carries_no_key_is_no_key(value: dict[str, object]) -> None:
@@ -2603,7 +2609,7 @@ def test_a_stored_token_key_reply_that_carries_no_key_refuses_the_command() -> N
     rig.check()
     rig.reply("checktoken", 401)
     assert _state_of(rig) is AuthState.TOKEN_KEY
-    actions = rig.reply("getkey", 200, value={"salt": SALT_HEX})
+    actions = rig.reply("getkey", 200, value={"salt": FAKE_SALT_HEX})
     assert len(actions) == 1
     first = actions[0]
     assert isinstance(first, Fail)
@@ -2760,7 +2766,7 @@ def test_a_successful_exchange_clears_the_public_key_streak() -> None:
 
 @pytest.mark.parametrize(
     ("carried", "stored"),
-    [(KEY_HEX, KEY_HEX), (None, ""), ("", ""), (0, "")],
+    [(FAKE_KEY_HEX, FAKE_KEY_HEX), (None, ""), ("", ""), (0, "")],
     ids=["text", "missing", "blank", "not-text"],
 )
 def test_the_key_stored_with_a_token_comes_from_the_reply_that_granted_it(carried: object, stored: str) -> None:
@@ -3043,14 +3049,14 @@ def test_the_grant_sets_every_field_of_the_stored_token() -> None:
         "getjwt",
         200,
         value={
-            "token": TOKEN_TEXT,
+            "token": FAKE_TOKEN_TEXT,
             "validUntil": _to_2009(expiry),
             "tokenRights": 5,
             "unsecurePass": False,
         },
     )
     held = rig.held_token()
-    assert held.token == TOKEN_TEXT
+    assert held.token == FAKE_TOKEN_TEXT
     assert held.valid_until == expiry
     assert held.rights == 5
     assert held.unsecure_password is False
@@ -3074,14 +3080,14 @@ def test_a_refresh_grant_replaces_every_field_it_carries() -> None:
         "refreshjwt",
         200,
         value={
-            "token": RENEWED_TOKEN_TEXT,
+            "token": FAKE_RENEWED_TOKEN_TEXT,
             "validUntil": _to_2009(expiry),
             "tokenRights": 9,
             "unsecurePass": True,
         },
     )
     held = rig.held_token()
-    assert held.token == RENEWED_TOKEN_TEXT
+    assert held.token == FAKE_RENEWED_TOKEN_TEXT
     assert held.valid_until == expiry
     assert held.rights == 9
     assert held.unsecure_password is True
