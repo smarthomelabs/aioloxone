@@ -17,7 +17,7 @@ Lane branch `wp/R.3-auth` in the lane checkout `~/r3-lanes/auth`. Row files:
 | Provenance gate (`run_gate.sh`) | **BLOCKED — script absent from the lane checkout** (§7) |
 | Integration smoke | **BLOCKED: integration smoke** (§8) |
 | Working tree | only `.coverage`, `coverage.json`, `__pycache__/` untracked; none committed |
-| Round 3 (orchestrator review `CHANGES`, 11 items) | all eleven answered, nine commits, numbers re-run (§12.2 of the round-3 text); the one ruling it flagged as `BLOCKED-spec` arrived on 2026-11-08 and is implemented in round 4 (§12.3) |
+| Round 3 (orchestrator review `CHANGES`, 11 items) | all eleven answered, nine commits, numbers re-run (§12.2 of the round-3 text); the `BLOCKED-spec` it raised is now written in §4.6 and the §4.10 `refreshing.fail-close` row, and the client-identity gap is closed by §10 (both in §12.3) |
 | **Round 4** (orchestrator: two merge blockers, three owner rulings, the report) | all six answered in four commits (§12.0); `311 passed, 3 skipped`, 100 % lines and branches on the three row modules, 131/131 vector cases, 853 citations 0 unresolved (§12.7). The report's §1–§11 commit ids are the **pre-replay** history; the branch today starts at `b0e7d09` (§12 preamble) |
 
 ## 1. Preflight and clean-room compliance
@@ -520,13 +520,14 @@ seven paths, the six row files and this report. §0/§3/§6's counts (831 citati
 mutants) are pre-replay measurements; §12.7 and §12.8 say what round 4 measured and what it
 did not.
 
-### 12.0 The four commits of this round
+### 12.0 The commits of this round
 
 ```
 816fc69 tests: name the synthetic session key material FAKE_*                            # items 4, 5
 b5f14ed tests: name every synthetic credential FAKE_* and split it from its expression   # items 4, 5
 215c309 auth: end every row that authenticates with the session event                    # items 1, 2, 3
-—  docs: answer the round-4 review of the auth lane                                       # item 6, this commit
+—  docs: answer the round-4 review of the auth lane                                       # item 6, and any
+—  docs: correction a re-review of this section itself asks for                           # correction carries
 ```
 
 Measured at each commit, `uv run --no-sync pytest -q tests/protocol`:
@@ -626,14 +627,16 @@ drops the instant of the key it supersedes — `am-token-check.401-first` and
 property docstring and §4.10's *Counters* reading in the module both say the whole rule now:
 stamped by the reply, cleared by the next request, read by no rule.
 
-**The docstring fix.** `_request_key` used to say *"The instant is stamped here and
-`_token_key_reply` keeps it when the reply lands, so the age the 401 handler reads is the age
-of the request, which is the only clock reading this layer does"* — three claims, all false
-since T-28 retired the age gate, and the last one is the sentence a reader would trust while
-re-adding an age test. It now states the opposite, with the vector ids that pin it.
-The row's `del now` line is the structural form of the same rule: a request row has **no
-clock value left in scope** to stamp with, which is why "stamp on the request" cannot be
-seeded there by editing that line alone.
+**The docstring fix.** The docstring this round replaced said *:attr:`key_issued_at` is
+**not** stamped here: every row that stores it is a `token-key.200-*` row, so the stamp waits
+for the reply that carries the issued key (§4.4a)* — true as far as it goes, and silent about
+the instant the previous key left in the attribute, which is exactly what the four `false`
+vectors reject. It now states the whole rule (stamped by the reply, cleared by the next
+request, read by no rule) and names the four rows that pin it; the `key_issued_at` property
+docstring gained the same two halves. The row's `del now` line is the structural form of the
+rule: a request row keeps **no clock value in scope**, so "stamp on the request" is not
+something this row can do by editing that line — which is why the seed in §12.2's
+non-vacuity note deletes the clearing line rather than replacing it with a stamp.
 
 **What the runner asserts.** `_check_recorded_state` reads `key_issued_at_stored` from
 `expect` and compares it with `machine.key_issued_at is not None`. The file carries eight of
@@ -676,8 +679,24 @@ shipped table.
 **Non-vacuity.** Pointing `getjwt` at the document's example instead of the constant fails
 exactly two tests: `am-get-key.200` and `am-get-key.200-hash-alg-missing`.
 
-Round-3's §12.3 asked the owner to rule on this ("BLOCKED-spec"). The ruling arrived and is
-implemented; nothing in round 4 is blocked on a spec gap.
+**Both spec gaps round 3 reported are closed by the spec text, not by a guess.**
+
+* The client identity: §10's `CLIENT_INFO` row now carries the value and the ruling, and the
+  two `get-key.200` vectors carry it as data (§12.3). Round 3 could only stop *pinning* the
+  document's example; round 4 pins the shipped word.
+* Round 3's `BLOCKED-spec` (§12.3 of that round) was **not** this item — it asked whether a
+  socket close counts against `TOKEN_REFRESH_MAX_FAILURES`, and whether the exhausted line
+  replaces the close's `connection-lost` word or joins it. §4.6 now says
+  *"a socket close while a refresh is in flight counts as one failure and returns the machine
+  to `IDLE` with the token kept"*, and the §4.10 row `refreshing.fail-close` says *"when this
+  increment fills the quota, `refreshing.failures-exhausted` applies **instead** — one `Fail`,
+  reason `token-refresh-failed` (owner ruling 2026-11-07, closes T-70's counting question)"*.
+  That is what `_close` already does — fatal code first, then the quota: at the limit one
+  `Fail(token-refresh-failed)` carrying `close_code` and `FAILED`; otherwise `IDLE`, the token
+  kept, one `Fail(connection-lost)` carrying `close_code` — and `am-refreshing.fail-close`, `am-refreshing.failures-exhausted`,
+  `am-refreshing.close-fatal-4003` and
+  `test_three_passes_that_each_close_during_a_refresh_end_the_attempt` hold it. Nothing is
+  blocked on a spec gap in round 4.
 
 ### 12.4 Item 4 — merge blocker: no credential-shaped keyword sharing a line with an expression
 
@@ -760,9 +779,10 @@ the ones a reviewer can re-derive:
   `AES_KEY_SIZE, IV_BYTES, SALT_BYTES` in `test_crypto.py`, and
   `timebase.py is still the lane stub for: loxone_time_from_2009_epoch,
   loxone_time_to_2009_epoch`. Round 4 adds **no new test function**: it rewrites assertions in
-  seven tests and adds three runner helpers (`_observables`, `_expected_observables`,
-  `_text_changed`) plus the `_authenticated()` fixture. 8 `@given` property tests stand
-  (3 auth, 1 commands, 4 crypto).
+  nine tests — five for item 1, `test_the_key_stamp_is_the_instant_the_key_reply_arrived` for
+  item 2, and the three line-split tests of §12.4 for item 4 — and adds three runner helpers
+  (`_observables`, `_expected_observables`, `_text_changed`) plus the `_authenticated()`
+  fixture. 8 `@given` property tests stand (3 auth, 1 commands, 4 crypto).
 * **What the repr tests actually check.** Two in this file:
   `test_no_hash_survives_the_repr_of_a_send` renders four actions — the `getjwt` send of a
   driven password login, the `authwithtoken` send of a driven token login, an `ios` send built
@@ -783,7 +803,9 @@ the ones a reviewer can re-derive:
   the tests: presence/absence in `_check_recorded_state`, and one equality in
   `test_the_key_stamp_is_the_instant_the_key_reply_arrived`. No production rule reads it, and
   `TOKEN_KEY_MAX_AGE` is absent from the module (retired by T-28).
-* **Round-3's §12.3 is no longer a blocked item** — see §12.3 above.
+* **Round-3's `BLOCKED-spec` is closed by §4.6 and the `refreshing.fail-close` row**, and the
+  client identity by §10 plus two vectors — see §12.3's last paragraph. No round-4 item is
+  blocked on a spec gap.
 * **Commit hashes** are the four in §12.0, all reachable from `HEAD`; the hashes an earlier
   draft of this section named (`a3fce3e`, `d202067`, …) exist only in the pre-replay history
   and are not cited here.
