@@ -1106,7 +1106,8 @@ class AuthMachine:
         Every row whose next state is ``AUTHENTICATED`` emits the field-less
         :class:`Authenticated` **exactly once**, as its **last** action, after any
         ``TokenChanged`` the same row emits [P — owner ruling 2026-11-08, §4.10
-        *Outputs*]. The five rows that do are ``token-check.200-check``,
+        *Outputs*]. The seven rows that do — reached from the five call sites above —
+        are ``token-check.200-check``,
         ``token-check.200-auth-envelope``, ``token-check.200-auth-bare-string``,
         ``acquire.200``, ``refreshing.200`` and the two counted refresh failures
         ``refreshing.fail-reply`` / ``refreshing.fail-timeout``; the exhausted line
