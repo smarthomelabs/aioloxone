@@ -140,21 +140,41 @@ def test_credential_rule_is_the_single_source_row() -> None:
     assert REDACTION == "[redacted]"
 
 
+def _vector_raw_section_names() -> set[str]:
+    """Return the SI-31 entries that name a raw document section, not a field.
+
+    SR-7.5 marks everything the raw ``mediaServer`` section carries by rule, so
+    the vector pins it as ``raw_personal_sections`` — a **document key**
+    spelling, not a model attribute name.  The lower-case rule below is a rule
+    about attribute names (that is what the redaction hook keys on), so these
+    names are read out of the vector instead of being hard-coded here.
+    """
+    pinned = [case for case in CASES if case["id"] == "SI-31-personal-field-marks-pinned"]
+    assert pinned, "SI-31 is gone from structure-index.json: the exemption list cannot be read"
+    return set(pinned[0]["expect"].get("raw_personal_sections", ()))
+
+
 def test_the_one_personal_field_set_is_names_only_once_the_contract_lane_lands() -> None:
-    """SR-7.5/SR-7.6 (T-45): the shipped set is names, lower-cased, grouped by location.
+    """SR-7.5/SR-7.6 (T-45): field marks are lower-cased names; section marks are raw keys.
 
     This is the shape half of ``SI-31``; the contents half is the vector's, and
     both wait on the module the contract lane owns, so the case skips until that
-    merge and cannot pass by accident here.
+    merge and cannot pass by accident here.  A name is checked for lower-case
+    only when the vector lists it as a field: the ``raw_personal_sections``
+    entries are document key spellings (SI-31 pins ``["mediaServer"]``) and are
+    exempt from the attribute rule, never from the private-field rule.
     """
     redaction = pytest.importorskip(
         "aioloxone.redaction", reason="CG-G10-6: the contract lane builds aioloxone.redaction"
     )
+    raw_sections = _vector_raw_section_names()
+    assert raw_sections, "SI-31 pins the raw-section marks; without them this check is vacuous"
     marks: object = redaction.PERSONAL_FIELDS
     groups = marks.values() if isinstance(marks, Mapping) else (marks,)
     for group in groups:
         for name in _names_of(group):
-            assert name == name.lower(), f"{name} is marked with a capital: the hook keys on field names"
+            if name not in raw_sections:
+                assert name == name.lower(), f"{name} is marked with a capital: the hook keys on field names"
             assert not name.startswith("_"), f"{name} marks a private field"
 
 
