@@ -124,6 +124,16 @@ UNRESERVED: Final[frozenset[str]] = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg
 #: discarded inside the test that needs it (AGENTS.md rule 2).
 TEST_KEY_SIZE: Final[int] = 2048
 
+#: The session key material every encryption case here uses: counting bytes, so no
+#: value a scanner could mistake for a captured key, and named ``FAKE_*`` because
+#: that naming is how the repository's gitleaks allowlist recognises synthetic key
+#: material (AGENTS.md rule 2). Defining them once also keeps a keyword named
+#: ``key`` off the same line as an expression.
+FAKE_SESSION_KEY: Final[bytes] = bytes(range(32))
+FAKE_SESSION_IV: Final[bytes] = bytes(range(16))
+#: The wrong-size halves of §2.1's construction check.
+FAKE_SHORT_BYTES: Final[bytes] = b"short"
+
 
 # --------------------------------------------------------------------- the vectors
 
@@ -273,10 +283,9 @@ def _run_public_key_loader(case_id: str, argument: object, expect: object) -> No
 def _run_aes_encrypt(case_id: str, argument: object, expect: object) -> None:
     """§7.2/§7.3: AES-256-CBC with zero padding — nothing appended when aligned."""
     given = _mapping(argument)
-    session = SessionKey(
-        key=bytes.fromhex(str(given["key_hex"])),
-        iv=bytes.fromhex(str(given["iv_hex"])),
-    )
+    key = bytes.fromhex(str(given["key_hex"]))
+    iv = bytes.fromhex(str(given["iv_hex"]))
+    session = SessionKey(key=key, iv=iv)
     plaintext = str(given["plaintext"])
     if given.get("nul_terminator"):
         plaintext += "\x00"
@@ -303,10 +312,9 @@ def _plain(session: SessionKey, cipher: bytes) -> str:
 def _run_aes_decrypt(case_id: str, argument: object, expect: object) -> None:
     """§7.3: every reply padding shape — and the short final block — resolve."""
     given = _mapping(argument)
-    session = SessionKey(
-        key=bytes.fromhex(str(given["key_hex"])),
-        iv=bytes.fromhex(str(given["iv_hex"])),
-    )
+    key = bytes.fromhex(str(given["key_hex"]))
+    iv = bytes.fromhex(str(given["iv_hex"]))
+    session = SessionKey(key=key, iv=iv)
     assert crypto.decrypt_control(session, str(given["ciphertext_b64"])) == expect
     if case_id.endswith("short-final-block"):
         raw = base64.b64decode(str(given["ciphertext_b64"]))
@@ -356,7 +364,7 @@ def test_nul_termination_is_off_and_is_the_whole_decision() -> None:
     salt = "4f3a"
     aligned = "salt/4f3a/jdev/sps/io/AI1/on1234"
     unaligned = "salt/4f3a/jdev/sps/io/AI1/on"
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     assert encryption_plaintext("jdev/sps/io/AI1/on", salt) == unaligned
     assert encryption_plaintext("jdev/sps/io/AI1/on", salt, nul_terminated=True) == f"{unaligned}\x00"
     plain_off = session.aes_encrypt(encryption_plaintext("jdev/sps/io/AI1/on", salt))
@@ -377,7 +385,7 @@ def test_salt_rotation_envelope_replaces_the_salt_envelope() -> None:
 
 def test_encrypt_command_line_and_rotation_consumption() -> None:
     """§7.6/§5.2: the wire line is ``jdev/sys/{enc|fenc}/{percent-encoded base64}``."""
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     salt = Salt.generate(NOW, rng=random.Random(7))  # noqa: S311 - fixed seed, reproducible salt
     assert len(salt.hex) == 4
     assert salt.uses == 0
@@ -465,9 +473,9 @@ def test_percent_encode_matches_the_vectors_on_credentials() -> None:
 def test_session_key_sizes_are_checked_at_construction() -> None:
     """§2.1: a wrong key or IV size is a programming error, so plain ``ValueError``."""
     with pytest.raises(ValueError, match="32 bytes"):
-        SessionKey(key=b"short", iv=bytes(16))
+        SessionKey(key=FAKE_SHORT_BYTES, iv=FAKE_SESSION_IV)
     with pytest.raises(ValueError, match="16 bytes"):
-        SessionKey(key=bytes(32), iv=b"short")
+        SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SHORT_BYTES)
     drawn = SessionKey.generate(rng=random.Random(3))  # noqa: S311 - fixed seed for a fixed key
     assert len(drawn.key) == 32
     assert len(drawn.iv) == 16
@@ -619,7 +627,7 @@ TEXT_ALPHABET: Final = st.characters(min_codepoint=33, max_codepoint=126)
 @given(payload=st.text(min_size=1, max_size=300, alphabet=TEXT_ALPHABET))
 def test_encrypt_decrypt_round_trips_any_text(payload: str) -> None:
     """§7.2/§7.3: what this library encrypts, it decrypts back byte-for-byte."""
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     assert _plain(session, session.aes_encrypt(payload)) == payload
 
 
@@ -633,7 +641,7 @@ def test_padding_acceptance_is_ambiguous_only_below_the_text_range(trailing: str
     commands, JSON values and tokens are printable — and the live check that
     reads a reply compares text, so the boundary is recorded, not hidden.
     """
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     recovered = _plain(session, session.aes_encrypt(f"cmd{trailing}"))
     assert recovered in {"cmd", f"cmd{trailing}"}
 
@@ -658,7 +666,7 @@ def test_padding_acceptance_never_runs_on_the_encrypt_path() -> None:
     An encrypt path that called the stripper would drop a payload's own trailing
     NUL and silently shorten the plaintext the device reads.
     """
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     cipher = session.aes_encrypt("salt/4f3a/cmd12\x00\x00")  # 15 + 2 pad bytes = 17 -> 32
     assert len(cipher) == 32  # nothing was stripped before encryption
     assert _plain(session, cipher) == "salt/4f3a/cmd12"  # the reply side strips
@@ -688,7 +696,7 @@ def test_unsupported_hash_algorithm_is_named_and_never_guessed() -> None:
 
 def test_secrets_stay_out_of_repr_and_therefore_out_of_logs() -> None:
     """§9.1, §5.3: every object holding a secret prints without it."""
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     salt = Salt.generate(NOW)
     record = salt.record_use()
     for item in (session, salt, record):
@@ -709,7 +717,7 @@ def test_the_secret_fields_are_plain_and_the_repr_hides_them() -> None:
     the fields are still there, readable and constructible by keyword, and what prints
     is the field name and a marker.
     """
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     salt = Salt.generate(NOW)
     assert [item.name for item in fields(SessionKey)] == ["key", "iv"]
     assert [item.name for item in fields(Salt)] == ["hex", "created", "uses"]
@@ -744,7 +752,7 @@ def test_a_public_key_that_is_not_rsa_is_refused_by_its_reason() -> None:
 
 def test_an_empty_encrypted_reply_is_unusable_rather_than_empty() -> None:
     """§7.7: an encrypted reply with no bytes is a refusal, never the empty answer."""
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     with pytest.raises(LoxoneProtocolError, match="fenc-reply-unusable"):
         session.aes_decrypt(b"")
 
@@ -756,7 +764,7 @@ def test_a_reply_that_is_not_text_after_decryption_is_unusable() -> None:
     read that answers a command that never carried an answer, and §7.7 refuses to
     let that become an empty success.
     """
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     cipher = Cipher(algorithms.AES(session.key), modes.CBC(session.iv)).encryptor()
     # 0xff opens no UTF-8 sequence, so the plaintext cannot be decoded: the zero
     # padding of §7.3 must not hide that behind a replacement character.
@@ -768,7 +776,7 @@ def test_a_reply_that_is_not_text_after_decryption_is_unusable() -> None:
 
 def test_a_reply_that_is_not_base64_is_unusable() -> None:
     """§7.7: a payload that is not base64 is the same refusal, never a partial read."""
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     with pytest.raises(LoxoneProtocolError, match="fenc-reply-unusable"):
         decrypt_control(session, "not base64 at all!!")
 
@@ -823,7 +831,7 @@ def test_every_refusal_the_cipher_makes_names_a_reason_and_a_sentence() -> None:
     A refusal with an empty message is a number with no explanation, and every one
     of these paths is reached by firmware behaviour nobody has captured.
     """
-    session = SessionKey(key=bytes(range(32)), iv=bytes(range(16)))
+    session = SessionKey(key=FAKE_SESSION_KEY, iv=FAKE_SESSION_IV)
     cipher = Cipher(algorithms.AES(session.key), modes.CBC(session.iv)).encryptor()
     undecodable = cipher.update(b"\xff\xfe\xfd\xfc" + b"\x00" * 12) + cipher.finalize()
 
