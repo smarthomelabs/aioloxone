@@ -125,10 +125,10 @@ UNRESERVED: Final[frozenset[str]] = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg
 TEST_KEY_SIZE: Final[int] = 2048
 
 #: The session key material every encryption case here uses: counting bytes, so no
-#: value a scanner could mistake for a captured key, and named ``FAKE_*`` because
-#: that naming is how the repository's gitleaks allowlist recognises synthetic key
-#: material (AGENTS.md rule 2). Defining them once also keeps a keyword named
-#: ``key`` off the same line as an expression.
+#: value a scanner could mistake for a captured key, and named with the FAKE prefix
+#: because that prefix is how the repository's gitleaks allowlist recognises
+#: synthetic key material (AGENTS.md rule 2). Defining them once also keeps a
+#: keyword named ``key`` off the same line as an expression.
 FAKE_SESSION_KEY: Final[bytes] = bytes(range(32))
 FAKE_SESSION_IV: Final[bytes] = bytes(range(16))
 #: The wrong-size halves of §2.1's construction check.
