@@ -311,7 +311,7 @@ encrypted payloads [X, `getLxAesEncryptedCmd` uses `encodeURIComponent`]].
 | `user` | percent-encoded user name | D p. 29–30 |
 | `permission` | integer; this library requests **4** = app permission (§4.2) | D p. 30 + P |
 | `clientUuid` | this client's identity, 16 bytes (§4.3) printed in the **Loxone 8-4-4-16 form**: lower-case hex, dashes after the first three groups, the last group 16 hex digits with no dashes — the document's own example `098802e1-02b4-603c-ffffeee000d80cfd` [D p. 30]. It is *not* the RFC 4122 8-4-4-4-12 spelling, and it is not the byte-swapped field read of a wire UUID (§4.3) | D p. 30 |
-| `info` | URL-encoded free-text client description | D p. 30 |
+| `info` | URL-encoded free-text client description; this library sends `CLIENT_INFO` = `aioloxone` (§10), which needs no escaping [P — owner ruling 2026-11-08] | D p. 30 + P |
 
 The reply object carries `token`, `validUntil`, `tokenRights`,
 `unsecurePass`, `key` [D v16 p. 30]. `validUntil` is seconds since
@@ -1133,6 +1133,7 @@ and "new" rows are additive surface under CG-5 (WP-G.10's gate list):
 | `PUBLIC_KEY_FAILURE_LIMIT` (§2.6, §4.10, §8.4) | **new** | 3 consecutive passes | additive (T-34) |
 | `SECURED_COMMAND_TIMEOUT` (§6.4) | `SECURED_COMMAND_TIMEOUT` | 30 s | shipped |
 | permission 4 (§4.2) | `TOKEN_PERMISSION` | 4 | shipped |
+| `CLIENT_INFO` (§4.1 `info` slot) | `CLIENT_INFO` | `"aioloxone"` | shipped name; the value is the owner ruling of 2026-11-08 [P] |
 | firmware floor 10.2 (§4.9) | `JSON_WEB_MIN_FIRMWARE` | 10.2 | shipped |
 | `TOKEN_KEY_MAX_AGE` (retired §4.4a) | — (never shipped) | — | **retired** by T-28: it never entered the interface, so nothing is removed from the public surface; the first-401 rule reads no age |
 

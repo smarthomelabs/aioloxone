@@ -759,7 +759,7 @@
     },
     {
       "id": "am-get-key.200",
-      "source": "[P auth.md 4.10 row get-key.200]",
+      "source": "[P auth.md 4.10 row get-key.200]; info is CLIENT_INFO = aioloxone [P - owner ruling 2026-11-08, auth.md 4.1/10]",
       "given": {
         "state": "GET_KEY",
         "input": {
@@ -791,7 +791,7 @@
             "user": "test-user",
             "permission": 4,
             "client_uuid": "00112233-4455-6677-8899aabbccddeeff",
-            "info": "aioloxone%20client"
+            "info": "aioloxone"
           }
         ],
         "token": "unchanged"
@@ -799,7 +799,7 @@
     },
     {
       "id": "am-get-key.200-hash-alg-missing",
-      "source": "[P auth.md 4.10 row get-key.200 + §3.1a default — hashAlg missing means SHA1]",
+      "source": "[P auth.md 4.10 row get-key.200 + §3.1a default — hashAlg missing means SHA1]; info is CLIENT_INFO = aioloxone [P - owner ruling 2026-11-08, auth.md 4.1/10]",
       "given": {
         "state": "GET_KEY",
         "input": {
@@ -829,7 +829,7 @@
             "user": "test-user",
             "permission": 4,
             "client_uuid": "00112233-4455-6677-8899aabbccddeeff",
-            "info": "aioloxone%20client"
+            "info": "aioloxone"
           }
         ],
         "token": "unchanged"
