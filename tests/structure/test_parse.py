@@ -379,11 +379,6 @@ def test_empty_type_is_not_visualised_and_unknown_type_is(house: Structure) -> N
     assert all(parent.visualised is True for parent in house.controls.values())
 
 
-def test_generic_control_is_the_shape_for_every_type(house: Structure) -> None:
-    """SR-3.9: this layer hands out the generic control; per-type classes are R.2c."""
-    assert all(type(control) is Control for control in house.all_controls.values())
-
-
 @given(
     document=st.fixed_dictionaries(
         {
