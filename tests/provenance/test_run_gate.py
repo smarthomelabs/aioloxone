@@ -723,11 +723,23 @@ def test_g11_a_pin_file_rewritten_in_the_worktree_is_not_trusted(
     assert f"docs/provenance/prerewrite-rev at HEAD: {pin}" in combined
 
 
+def _restore_pinned_body(repo: Path, pin: str, relative: str) -> None:
+    """Commit *relative* with the bytes it had at *pin*, so a following move carries the pinned body."""
+    body = _git_ok(["show", f"{pin}:{relative}"], repo)
+    (repo / relative).write_text(body, encoding="utf-8")
+    _git_ok(["commit", "-q", "--allow-empty", "-am", f"restore the pinned {relative}"], repo)
+
+
 def test_g11_a_committed_rename_of_a_pre_pin_source_is_refused(
     branch_clone: Path, reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
 ) -> None:
     """Review P2: the dodge the path rule exists for stays refused — a pinned
-    ``src/`` file moved to a fresh path and committed — under every spelling."""
+    ``src/`` file moved to a fresh path and committed — under every spelling.
+
+    The pinned body is laid down first: after R.3 rebuilds ``contract.py`` the
+    current file is no longer the pin's, and the dodge being tested is moving the
+    pinned body, not whatever the tree holds today."""
+    _restore_pinned_body(branch_clone, pin, "src/aioloxone/contract.py")
     _git_ok(["mv", "src/aioloxone/contract.py", "src/aioloxone/renamed_contract.py"], branch_clone)
     _git_ok(["commit", "-q", "-m", "rename dodge"], branch_clone)
     env = _env(reference_repository, tmp_path / "lane", real_cache) | {"PROVENANCE_TARGETS": ""}
@@ -749,6 +761,7 @@ def test_g11_a_rename_whose_origin_is_declared_is_judged_not_refused(
 ) -> None:
     """Declaring the pre-pin path too turns the refusal into a judgement: the
     copied body then flags in the prerewrite scan (exit 1, not exit 2)."""
+    _restore_pinned_body(branch_clone, pin, "src/aioloxone/contract.py")
     _git_ok(["mv", "src/aioloxone/contract.py", "src/aioloxone/renamed_contract.py"], branch_clone)
     _git_ok(["commit", "-q", "-m", "rename dodge"], branch_clone)
     origin_body = _git_ok(["show", f"{pin}:src/aioloxone/contract.py"], branch_clone)
