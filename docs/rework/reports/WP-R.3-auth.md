@@ -18,7 +18,7 @@ Lane branch `wp/R.3-auth` in the lane checkout `~/r3-lanes/auth`. Row files:
 | Integration smoke | **BLOCKED: integration smoke** (§8) |
 | Working tree | only `.coverage`, `coverage.json`, `__pycache__/` untracked; none committed |
 | Round 3 (orchestrator review `CHANGES`, 11 items) | all eleven answered, nine commits, numbers re-run (§12.2 of the round-3 text); the `BLOCKED-spec` it raised is now written in §4.6 and the §4.10 `refreshing.fail-close` row, and the client-identity gap is closed by §10 (both in §12.3) |
-| **Round 4** (orchestrator: two merge blockers, three owner rulings, the report) | all six answered in four commits (§12.0); `311 passed, 3 skipped`, 100 % lines and branches on the three row modules, 131/131 vector cases, 853 citations 0 unresolved (§12.7). The report's §1–§11 commit ids are the **pre-replay** history; the branch today starts at `b0e7d09` (§12 preamble) |
+| **Round 4** (orchestrator: two merge blockers, three owner rulings, the report) | all six answered in five commits (§12.0); `311 passed, 3 skipped`, 100 % lines and branches on the three row modules, 131/131 vector cases, 853 citations 0 unresolved (§12.7). The prose of §1–§11 still stands and its lane commit ids are still reachable; what changed is the base, now `b0e7d09`, and the measurements, which are this section's (§12 preamble) |
 
 ## 1. Preflight and clean-room compliance
 
@@ -912,9 +912,14 @@ the 131 in the files, plus the 8 `@given` properties and the completeness tests
 (`test_vectors_are_loaded_and_complete` asserts 72 `auth-machine.json` cases, unique ids, and
 that every case lands in exactly one driver;
 `test_every_transition_row_of_the_spec_has_a_case` parses the §4.10 table out of the spec).
-Citations: **853 `§` references** in the six row files, **0 unresolved** against
-`docs/spec/auth.md` + `docs/spec/protocol.md` (numbers matched to real headings and inline
-`N.N[x]` rules, so a fabricated anchor fails).
+Citations: **853 `§` references** in the six row files (auth 218, commands 72, crypto 80;
+`test_auth` 334, `test_commands` 66, `test_crypto` 83), **0 unresolved** against
+`docs/spec/auth.md` + `docs/spec/protocol.md`. Reproducible: a reference is every match of
+`§\s*(\d+(\.\d+)*[a-z]?)` in the six files; a heading is any numbered heading of the two specs
+(84 known). A first pass reported one miss, bare `§8` — the heading is
+*“## 8. Close codes and error codes”*, whose number ends in a full stop, so a pattern that
+needs whitespace after the digit skips it; the reference is `auth.md` §8 and its subrows
+§8.1/§8.2/§8.4, the close-code and reason-mapping section those comments mean.
 
 `.r3-forbidden` integrity, re-checked at this tip:
 
