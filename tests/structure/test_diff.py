@@ -1,105 +1,161 @@
-"""Structure diff between two parses (A.7 reload signal, B.25 dynamic devices)."""
+"""The structure diff over the file-key identity (§8).
+
+The 13 cases of ``structure-diff.json`` run through the projection their note
+names, and the property tests pin the two invariants a consumer relies on: a
+document parsed twice diffs to nothing, and the join is symmetric — what one
+direction calls an addition the other calls a removal, in both directions.
+"""
 
 from __future__ import annotations
 
-import copy
-from collections.abc import Callable
+import json
+from pathlib import Path
 from typing import Any
 
-from conftest import load
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from aioloxone.structure import Structure, diff, parse_structure
+from aioloxone.structure import diff, parse_structure
+from aioloxone.structure.diff import StructureDiff
+from aioloxone.structure.model import Structure
 
-SWITCH = "63746c3a-0157-9766-ffff-e6720526f6f6000087"
+_ROOT = Path(__file__).resolve().parents[2]
+CASES: list[dict[str, Any]] = json.loads(
+    (_ROOT / "docs" / "spec" / "vectors" / "structure-diff.json").read_text(encoding="utf-8")
+)["cases"]
 
-
-def _tweak(mutate: Callable[[dict[str, Any]], None]) -> tuple[Structure, Structure]:
-    old = parse_structure(load("fork-synthetic.json"))
-    document: dict[str, Any] = copy.deepcopy(load("fork-synthetic.json"))
-    mutate(document)
-    return old, parse_structure(document)
-
-
-def test_identical_documents_have_no_changes() -> None:
-    old, new = _tweak(lambda doc: None)
-    result = diff(old, new)
-    assert not result.has_changes
-    assert result == diff(old, new)
-
-
-def test_added_control(fork_structure: Structure) -> None:
-    document = copy.deepcopy(load("fork-synthetic.json"))
-    document["controls"]["e7000000-0000-0000-ffff000000000001"] = {
-        "name": "Fresh Block",
-        "type": "Switch",
-        "uuidAction": "e7000000-0000-0000-ffff000000000002",
-        "states": {"active": "e7000000-0000-0000-ffff000000000003"},
+_KEY = st.from_regex(r"[0-9a-f]{8}-0000-0000-000000000000000[0-9a-f]", fullmatch=True)
+_DOCUMENT = st.fixed_dictionaries(
+    {
+        "lastModified": st.text(max_size=4),
+        "controls": st.dictionaries(
+            _KEY,
+            st.fixed_dictionaries(
+                {
+                    "name": st.text(max_size=5),
+                    "type": st.sampled_from(["Switch", "Dimmer"]),
+                    "states": st.dictionaries(st.sampled_from(["state", "value"]), _KEY, max_size=2),
+                }
+            ),
+            max_size=4,
+        ),
     }
-    result = diff(fork_structure, parse_structure(document))
-    assert result.added == ("e7000000-0000-0000-ffff000000000001",)
-    assert not result.removed
-    assert result.has_changes
+)
 
 
-def test_removed_control() -> None:
-    def mutate(doc: dict[str, Any]) -> None:
-        del doc["controls"][SWITCH]
-
-    old, new = _tweak(mutate)
-    result = diff(old, new)
-    assert result.removed == (SWITCH,)
-    assert not result.added
-
-
-def test_changed_name_room_category_state_and_details() -> None:
-    mutations = [
-        ("name", lambda c: c.__setitem__("name", "Renamed Switch")),
-        ("room", lambda c: c.__setitem__("room", "63746c3a-0109-96d7-ffff-572617475726000003")),
-        ("cat", lambda c: c.__setitem__("cat", "63746c3a-0201-9202-ffff-0102030405ff000099")),
-        ("states", lambda c: c["states"].__setitem__("active", "e7000000-0000-0000-ffff0000000000aa")),
-        ("details", lambda c: c.__setitem__("details", {"format": "%.1f%%"})),
-        ("type", lambda c: c.__setitem__("type", "Dimmer")),
-    ]
-    for what, mutate in mutations:
-
-        def apply(doc: dict[str, Any], _m: Callable[[dict[str, Any]], None] = mutate) -> None:
-            _m(doc["controls"][SWITCH])
-
-        old, new = _tweak(apply)
-        result = diff(old, new)
-        assert result.changed == (SWITCH,), f"{what} change must mark the control changed"
-        assert not result.added
-        assert not result.removed
+@pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
+def test_diff_vector(case: dict[str, Any]) -> None:
+    """``structure-diff.json``: identity, change set, and the reload marker."""
+    old = parse_structure(case["given"]["old"])
+    new = parse_structure(case["given"]["new"])
+    delta = diff(old, new)
+    assert {
+        "added": list(delta.added),
+        "removed": list(delta.removed),
+        "changed": list(delta.changed),
+        "last_modified_changed": delta.last_modified_changed,
+        "has_changes": delta.has_changes,
+    } == case["expect"]
 
 
-def test_undocumented_raw_drift_is_not_a_change() -> None:
-    old, new = _tweak(lambda doc: doc["controls"][SWITCH].update({"isFavorite": True}))
-    result = diff(old, new)
-    assert not result.changed  # typed fields identical; raw-only drift is not "changed"
+def test_rename_is_a_change_never_a_move(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.1: the join is by file key, so a rename keeps one consumer entity."""
+    renamed = json.loads(json.dumps(house_document))
+    key = next(iter(renamed["controls"]))
+    renamed["controls"][key]["name"] = "Renamed For The Test"
+    delta = diff(house, parse_structure(renamed))
+    assert delta.changed == (key,)
+    assert delta.added == ()
+    assert delta.removed == ()
+    assert delta.has_changes is True
 
 
-def test_sub_control_change_is_reported() -> None:
-    parent_key = next(k for k, v in load("fork-synthetic.json")["controls"].items() if v.get("subControls"))
-
-    def mutate(doc: dict[str, Any]) -> None:
-        sub_key = next(iter(doc["controls"][parent_key]["subControls"]))
-        doc["controls"][parent_key]["subControls"][sub_key]["name"] = "Renamed Circuit"
-
-    old, new = _tweak(mutate)
-    result = diff(old, new)
-    assert result.changed == (sub_uuid(old, parent_key),)
+def test_the_marker_moves_on_its_own(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.4: the marker alone is a change the reload path must see."""
+    moved = json.loads(json.dumps(house_document))
+    moved["lastModified"] = "2099-01-01T00:00:00"
+    delta = diff(house, parse_structure(moved))
+    assert delta.last_modified_changed is True
+    assert delta.added == delta.removed == delta.changed == ()
+    assert delta.has_changes is True
 
 
-def sub_uuid(structure: Structure, parent_key: str) -> str:
-    parent = structure.controls[parent_key]
-    return parent.sub_controls[0].uuid
+def test_room_rename_is_not_a_control_change(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.2: the *uuid* of the resolved room is what counts, not its name."""
+    moved = json.loads(json.dumps(house_document))
+    room_key = next(iter(moved["rooms"]))
+    moved["rooms"][room_key]["name"] = "Renamed Room"
+    delta = diff(house, parse_structure(moved))
+    assert delta.changed == ()
+    assert delta.last_modified_changed is False
 
 
-def test_last_modified_only() -> None:
-    old, new = _tweak(lambda doc: doc.__setitem__("lastModified", "2026-11-02T00:00:00"))
-    result = diff(old, new)
-    assert result.last_modified_changed
-    assert not result.added
-    assert not result.removed
-    assert not result.changed
-    assert result.has_changes  # A.7 reloads on the marker alone
+def test_sub_control_appearing_is_an_addition(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.1: the join covers parents plus sub-controls, not just the parents."""
+    grown = json.loads(json.dumps(house_document))
+    parent_uuid = "da1ef7db-0f74-a786-1b516938b99468e4"
+    grown["controls"][parent_uuid]["subControls"]["newborn"] = {"name": "New", "type": "InfoOnlyAnalog"}
+    delta = diff(house, parse_structure(grown))
+    assert f"{parent_uuid}/newborn" in delta.added
+    assert parent_uuid not in delta.changed  # the parent's own view did not move
+
+
+def test_raw_only_drift_is_not_a_change(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.2: an undocumented extra key on the entry is byte drift, not a change."""
+    drifted = json.loads(json.dumps(house_document))
+    key = next(iter(drifted["controls"]))
+    drifted["controls"][key]["someFutureField"] = {"deep": True}
+    drifted["lastModified"] = house.last_modified
+    delta = diff(house, parse_structure(drifted))
+    assert delta.changed == ()
+    assert delta.has_changes is False
+
+
+def test_details_drift_is_a_change(house: Structure, house_document: dict[str, Any]) -> None:
+    """SR-8.2: ``details`` drives state wiring, so it *is* in the change test."""
+    drifted = json.loads(json.dumps(house_document))
+    key = next(iter(drifted["controls"]))
+    drifted["controls"][key].setdefault("details", {})["animation"] = 7
+    delta = diff(house, parse_structure(drifted))
+    assert key in delta.changed
+
+
+def test_empty_diff_shape() -> None:
+    """SR-8.3: an all-empty result reports no changes; any member flips it."""
+    assert StructureDiff().has_changes is False
+    assert StructureDiff(changed=("x",)).has_changes is True
+    assert StructureDiff(removed=("x",)).changed == ()
+
+
+@given(document=_DOCUMENT)
+def test_a_document_never_diffs_from_itself(document: dict[str, Any]) -> None:
+    """SR-8: parsing the same document twice is not a change — no ghost reloads."""
+    delta = diff(parse_structure(document), parse_structure(document))
+    assert delta.has_changes is False
+    assert (delta.added, delta.removed, delta.changed) == ((), (), ())
+
+
+@given(old=_DOCUMENT, new=_DOCUMENT)
+def test_the_join_is_symmetric(old: dict[str, Any], new: dict[str, Any]) -> None:
+    """SR-8.1/SR-8.3: added one way is removed the other way, and so is changed."""
+    forward = diff(parse_structure(old), parse_structure(new))
+    backward = diff(parse_structure(new), parse_structure(old))
+    assert forward.added == backward.removed
+    assert forward.removed == backward.added
+    assert forward.changed == backward.changed
+    assert forward.last_modified_changed == backward.last_modified_changed
+
+
+@given(old=_DOCUMENT, new=_DOCUMENT)
+def test_every_reported_key_is_a_file_key_of_one_side(old: dict[str, Any], new: dict[str, Any]) -> None:
+    """SR-8.1: the diff speaks file keys of the parents-plus-sub-controls index."""
+    before, after = parse_structure(old), parse_structure(new)
+    forward = diff(before, after)
+    keys = set(before.all_controls) | set(after.all_controls)
+    assert set(forward.added) <= set(after.all_controls)
+    assert set(forward.removed) <= set(before.all_controls)
+    assert set(forward.changed) <= keys
+    assert forward.has_changes is bool(
+        forward.added or forward.removed or forward.changed or forward.last_modified_changed
+    )
