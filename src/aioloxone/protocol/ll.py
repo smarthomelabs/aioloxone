@@ -1,23 +1,20 @@
-"""LL envelope parsing — branch on the payload, not on the transport. [O].
+"""The LL reply dialects: one parse function over a text message (§6).
 
-An LL reply is the JSON envelope ``{"LL": {...}}`` most endpoints answer
-commands with. The algebra below was verified on firmware 17 and is *not*
-documented [O] (R4 §2.8; skill ``loxone-protocol``
-reference/framing-and-codes.md "LL algebra"):
+``docs/spec/protocol.md`` §6 lists every shape a text message can carry and
+§6.5a names the seven dialects — the cell of **key spelling (``Code`` | ``code``) x value type
+(string | object)**, plus the three envelope-less shapes.
+§6.5b (owner ruling 2026-11-07) settles the value side of that matrix for every
+reply whose value is neither a string nor an object: it is valid reply data,
+carried through unchanged, and it names the **non-object** cell of its key
+spelling, so the vocabulary stays the seven names.
+§6.7 rules that anything matching none of them raises the single protocol error
+type with reason ``ll-unparsable``, and §10.5 requires the key-spelling decision
+to live in this one function.
 
-| Reply shape | Meaning |
-|---|---|
-| ``Code 200`` + ``"0"`` | an unknown command **or** a real zero — a reply never proves a write, read the state back |
-| ``Code 500`` | the command name exists (the call itself failed) |
-| ``LL Code 404`` | the command is unknown |
-| HTML ``<errorcode>404`` with no ``LL`` | the route is unknown |
-| Bare JSON (e.g. ``getReadings``) | success, no envelope |
-| ``authwithtoken`` | a bare JSON *string*: the raw token, a secret [O, old fork] |
-
-Key spelling depends on the endpoint, not the transport [O]:
-``getkey2``/``getvisusalt`` use lowercase ``code`` with a JSON object
-``value``; most other endpoints use ``Code`` with a string ``value``.
-:func:`parse_ll` accepts both spellings and returns a typed result.
+Sans-I/O like the rest of the layer (§1.4, ``AGENTS.md`` rule 4): the parser
+never touches a transport, never logs (§10.1), and — because §6.2 says to branch
+on the payload keys and never on the transport — it cannot know or care which
+socket a reply arrived on.
 """
 
 from __future__ import annotations
@@ -27,10 +24,10 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from aioloxone.errors import LoxoneProtocolError
-from aioloxone.protocol.crypto import strip_salt_prefix
+from aioloxone.protocol.const import LL_AUTH_COMMAND_WORDS
 
 __all__ = [
     "AUTH_COMMANDS",
@@ -39,81 +36,122 @@ __all__ = [
     "HtmlError",
     "LLResponse",
     "ParsedReply",
+    "ReplyValue",
+    "command_word_of_control",
     "is_auth_response",
+    "ll_value_shape",
     "parse_ll",
+    "recognise_html_error",
 ]
 
-#: [O] Commands whose replies carry authentication material (port of the
-#: fork's ``_AUTH_COMMANDS``, ``connection.py:159-176``). Their replies are
-#: protocol traffic for the connection itself — never state for a callback,
-#: and their payloads are secrets (redaction.py owns the rule set).
-#: ``checktoken`` is not in the fork's list because the fork never sent it;
-#: this library does [D p. 31-32], and its reply answers a token probe, so it
-#: belongs here — ``auth._COMMAND_WORDS`` already had it.
-AUTH_COMMANDS: Final[frozenset[str]] = frozenset(
-    {
-        "keyexchange",
-        "getkey",
-        "getkey2",
-        "getvisusalt",
-        "getjwt",
-        "gettoken",
-        "checktoken",
-        "refreshjwt",
-        "refreshtoken",
-        "authwithtoken",
-        "killtoken",
-    }
-)
+#: The reply words that belong to the connection itself: consumed internally,
+#: never delivered to state callbacks (§6.9, ``auth.md`` §7.5, contract v1
+#: ordering guarantee 5). This is §10.5's single constant — the same frozenset
+#: object as :data:`aioloxone.protocol.const.LL_AUTH_COMMAND_WORDS`, so the
+#: parser and the auth state machine cannot drift apart.
+AUTH_COMMANDS: Final[frozenset[str]] = LL_AUTH_COMMAND_WORDS
 
-_ERRORCODE_RE = re.compile(r"<errorcode>\s*(\d+)\s*</errorcode>", re.IGNORECASE)
+#: The key spellings of §6.5a's matrix.
+_CODE_KEYS: Final = ("Code", "code")
+
+#: An HTML error page carries its number in this element, case-insensitively
+#: (§6.5).
+_ERROR_CODE = re.compile(r"<errorcode>\s*(\d+)\s*</errorcode>", re.IGNORECASE)
+
+#: A ``dev/<area>/<word>/...`` echo needs this many segments for segment 3 to
+#: exist (auth spec §7.4 step 3).
+_DEV_PATH_MIN_SEGMENTS: Final[int] = 3
+
+#: The index of the routing word inside a ``dev/`` path: segment 3 (§7.4 step 3).
+_WORD_SEGMENT_INDEX: Final[int] = 2
+
+#: The path prefix whose presence selects the segment-3 rule (§7.4 step 3).
+_DEV_SEGMENT: Final[str] = "dev"
+
+#: Tags that make a body an HTML document rather than an unparsable string: the
+#: unknown-route answers of §6.5 are whole pages, and the recognition must not
+#: mistake prose that merely contains a tag for one [P].
+_HTML_DOCUMENT = re.compile(r"<\s*(?:!doctype\s+html|html|head|body|errorcode)\b", re.IGNORECASE)
 
 
 class Dialect(StrEnum):
-    """Which LL spelling an envelope used, or the reply's non-LL form. [O]."""
+    """The seven dialect names of §6.5a — the one vocabulary of this layer.
 
-    #: ``Code`` with a string ``value`` — most endpoints [O].
+    The same seven strings are the ``dialect`` key of
+    ``docs/spec/vectors/ll.json``, the ``value_shape`` key of
+    ``docs/spec/vectors/auth-machine.json`` and the wording of **LC-F.6-1**; the
+    three members the shipped interface lacked
+    (``UPPER_CODE_OBJECT``, ``LOWER_CODE_STRING``, ``BARE_JSON_STRING``) are
+    additive under §10.6 and the four existing members kept their wire text.
+    """
+
     UPPER_CODE_STRING = "upper_code_string"
-    #: lowercase ``code`` with a JSON object ``value`` — ``getkey2``,
-    #: ``getvisusalt`` [O].
+    UPPER_CODE_OBJECT = "upper_code_object"
+    LOWER_CODE_STRING = "lower_code_string"
     LOWER_CODE_OBJECT = "lower_code_object"
-    #: valid JSON with no ``LL`` envelope (``getReadings``) [O].
     BARE_JSON = "bare_json"
-    #: an HTML error page, e.g. ``<errorcode>404`` — unknown route [O].
+    BARE_JSON_STRING = "bare_json_string"
     HTML_ERROR = "html_error"
+
+
+#: The value an ``LL`` envelope can carry.
+#
+#: §6.1 records a string and §6.2 an object; §6.5b (owner ruling 2026-11-07)
+#: adds every other JSON value — a number, a boolean, an array, ``null`` — as
+#: valid reply data carried through unchanged. The members below mirror that
+#: vocabulary one-for-one rather than the minimal type lattice (``int`` and
+#: ``bool`` are subtypes of ``float`` in a type checker): a reader comparing this
+#: line with §6.5b should see the same six kinds of value, and a consumer that
+#: wants text or an object still has to narrow before it uses one.
+type ReplyValue = str | Mapping[str, Any] | int | float | bool | list[Any] | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LLResponse:
-    """One parsed ``{"LL": ...}`` envelope. [O].
+    """An ``LL`` envelope: the route echo, the code, the value and the dialect (§6.1, §6.2, §6.5b).
 
-    ``control`` is the addressed path as the Miniserver spelled it (the
-    ``salt/<hex>/`` prefix of encrypted replies is not stripped here —
-    decryption is A.4's job). ``value`` is a ``Mapping`` for object
-    payloads, otherwise the payload rendered as a string (the fork's
-    ``str(value)`` behaviour, ``message.py:83``, kept for parity).
+    ``control`` is the path echo of §6.8 exactly as it arrived — this layer does
+    not rewrite the ``dev``/``jdev`` spelling, it only refuses to depend on it.
+
+    ``value`` is :data:`ReplyValue`: the reply's value exactly as it decoded,
+    never coerced and never dropped (§6.5b). A consumer that needs text or an
+    object narrows first — ``isinstance(reply.value, str)``, ``… , Mapping`` —
+    because firmware is allowed to answer either of them with a number, a
+    boolean, an array or ``null``.
     """
 
     control: str
     code: int
-    value: str | Mapping[str, Any]
+    value: ReplyValue
     dialect: Dialect
 
     def __post_init__(self) -> None:
-        """Reject empty identity fields early (they are wiring bugs)."""
-        if not self.control:
-            msg = "LLResponse.control must be non-empty"
-            raise ValueError(msg)
+        """Keep the dialect honest about the value it describes (§6.5a).
+
+        The dialect is exactly one cell of *key spelling x value type*, so a
+        ``…_object`` dialect carrying a non-object value (or the reverse) is a
+        construction bug, not wire behaviour: it is reported as an argument
+        error, keeping §10.2's protocol error type for unparsable *text*.
+        §6.5b widened what the non-object half of the cell may hold — text,
+        a number, a boolean, an array and ``null`` are all string-cell values —
+        so the test here stays exactly one question: is the value an object.
+        """
+        object_valued = self.dialect is Dialect.UPPER_CODE_OBJECT or self.dialect is Dialect.LOWER_CODE_OBJECT
+        if object_valued != isinstance(self.value, Mapping):
+            message = f"dialect {self.dialect.value!r} does not match the type of value"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BareJson:
-    """A valid JSON reply with no ``LL`` envelope (``BareJson``). [O].
+    """A reply with no ``LL`` envelope: a JSON document, or a single JSON string (§6.3, §6.4).
 
-    ``control`` is empty: there is no envelope to name one.
-    ``is_auth_token`` marks the ``authwithtoken`` shape — a bare JSON
-    *string* is the raw token, a secret: callbacks and logs must not see
-    ``data`` when it is set [O, old fork].
+    ``data`` is hidden from ``repr`` because the bare-string shape is a token
+    when it is a token at all (§6.4's secrecy note; ``auth.md`` §9.1): printing
+    the reply must never print the credential. ``control`` is empty and excluded
+    from comparison — §6.7 states that an envelope-less reply carries no control
+    word, and the ``control`` slot exists only so the transport can record which
+    outstanding command the reply resolved without claiming the reply named it.
     """
 
     data: Any = field(repr=False)
@@ -122,23 +160,32 @@ class BareJson:
 
     @classmethod
     def token_reply(cls, token: str) -> BareJson:
-        """Wrap an ``authwithtoken`` bare-string reply: ``data`` is a secret. [O]."""
+        """Build the bare-JSON-string shape that carries a token (§6.4).
+
+        The shape is the **[I]** variant **LC-F.6-1** exists to observe: the
+        documented and [X]-observed success of ``authwithtoken`` is an ``LL``
+        envelope with an object value. :func:`ll_value_shape` names this shape
+        rather than raising on it; the auth machine consumes it but never
+        requires it.
+        """
         return cls(data=token, is_auth_token=True)
 
     @property
     def dialect(self) -> Dialect:
-        """Always :attr:`Dialect.BARE_JSON`."""
+        """Name the shape: ``bare_json_string`` for a lone string, else ``bare_json`` (§6.5a)."""
+        if isinstance(self.data, str):
+            return Dialect.BARE_JSON_STRING
         return Dialect.BARE_JSON
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HtmlError:
-    """An HTML error page with no ``LL`` envelope. [O].
+    """An HTML error page: an unknown **route** (§6.5).
 
-    ``code`` is the ``<errorcode>`` value, or 0 when the page carries none.
-    ``<errorcode>404`` means the *route* is unknown (vs ``LL Code 404``,
-    the command being unknown) [O]. The page body is kept for the
-    transport's error reporting but is never logged at INFO [D-docs].
+    ``code`` is the number in the ``<errorcode>`` element, or ``0`` when the
+    page carries none. This is not ``LL Code 404``: an HTML page means the
+    *route* was unknown, an ``LL`` 404 means the route was known and the command
+    was not [O].
     """
 
     code: int
@@ -146,95 +193,265 @@ class HtmlError:
 
     @property
     def dialect(self) -> Dialect:
-        """Always :attr:`Dialect.HTML_ERROR`."""
+        """Name the shape (§6.5a)."""
         return Dialect.HTML_ERROR
 
 
-#: Whatever :func:`parse_ll` can return.
+#: What :func:`parse_ll` can return for any decidable text message (§6).
 type ParsedReply = LLResponse | BareJson | HtmlError
 
 
 def parse_ll(text: str) -> ParsedReply:
-    """Parse one text reply into a typed result, branching on the payload. [O].
+    """Parse one text message into a typed reply, accepting every §6 shape.
 
-    Accepts both key spellings (``code``/``Code``) and raw control
-    characters inside JSON strings — the Miniserver embeds literal
-    newlines and tabs in notification texts, and strict JSON parsing
-    killed the fork's websocket session over it (JoDehli/PyLoxone#517,
-    fix in ``message.py:71-77``) [O].
+    Branching is on the payload's keys, never on the transport (§6.2). Raw
+    control characters inside JSON string values are tolerated: the parser runs
+    in non-strict mode so a reply of that externally reported class decodes
+    instead of being rejected (§6.6 [P]).
 
-    Raises :class:`~aioloxone.errors.LoxoneProtocolError` for text that is
-    neither an LL envelope, nor bare JSON, nor an HTML error page (the
-    fork logged these and dropped the frame). ``LL`` envelopes without a
-    usable ``control`` or code raise too — a reply we cannot address is
-    not state.
+    Raises:
+        LoxoneProtocolError: reason ``ll-unparsable`` when the text matches none
+            of §6.1-§6.5's shapes, or when an ``LL`` envelope carries neither a
+            usable ``control`` nor a code (§6.7). The ``value`` slot is never a
+            reason to refuse a reply: §6.5b makes any JSON value legal reply data.
     """
-    stripped = text.lstrip()
-    if stripped.startswith("<"):
-        match = _ERRORCODE_RE.search(text)
-        return HtmlError(code=int(match.group(1)) if match else 0, text=text)
-    try:
-        # strict=False: raw control characters inside string values are
-        # valid on the wire (see the docstring above). [O]
-        parsed = json.loads(text, strict=False)
-    except ValueError as exc:
-        msg = f"text reply is neither an LL envelope, bare JSON nor an HTML error: {exc}"
-        raise LoxoneProtocolError(msg, reason="ll-unparseable") from exc
-    if not isinstance(parsed, Mapping) or "LL" not in parsed:
-        return BareJson(data=parsed)
-    envelope = parsed["LL"]
-    if not isinstance(envelope, Mapping):
-        msg = f"LL envelope is not an object: {_kind(envelope)}"
-        raise LoxoneProtocolError(msg, reason="ll-envelope")
-    code = _parse_code(envelope)
-    control = envelope.get("control")
-    if not isinstance(control, str) or not control:
-        msg = "LL envelope has no usable 'control'"
-        raise LoxoneProtocolError(msg, reason="ll-control")
-    raw_value = envelope.get("value", "")
-    value: str | Mapping[str, Any] = raw_value if isinstance(raw_value, Mapping) else str(raw_value)
-    dialect = Dialect.LOWER_CODE_OBJECT if "code" in envelope else Dialect.UPPER_CODE_STRING
-    return LLResponse(control=control, code=code, value=value, dialect=dialect)
+    document, decoded = _load_json(text)
+    if decoded:
+        envelope = document.get("LL") if isinstance(document, dict) else None
+        if isinstance(envelope, Mapping):
+            return _parse_envelope(envelope)
+        return _bare(document)
+    page = recognise_html_error(text)
+    if page is not None:
+        return page
+    message = "text message is neither an LL envelope, nor bare JSON, nor an HTML error page"
+    raise LoxoneProtocolError(message, reason="ll-unparsable")
+
+
+def ll_value_shape(reply: ParsedReply) -> str:
+    """Name the shape of an already parsed reply — the classifier **LC-F.6-1** reads (§6.4, §10.6).
+
+    A function over :func:`parse_ll`'s *result*, never a second text parser: the
+    text was decided the moment it parsed, so this classifies and cannot raise.
+    The returned vocabulary is §6.5a's seven names, which is also the
+    ``value_shape`` vocabulary of ``docs/spec/vectors/auth-machine.json``; the
+    prose of §10.6 sketches two of them in hyphenated form (``ll-object``,
+    ``bare-json-string``), and the vector note settles the underscored names as
+    the ones to use.
+    """
+    return reply.dialect.value
+
+
+def recognise_html_error(text: str) -> HtmlError | None:
+    """Recognise an HTML error page and report its error code (§6.5).
+
+    The ``<errorcode>`` element is matched case-insensitively and its number is
+    reported, or ``0`` when the page carries none [O]. Recognition needs a
+    document, not a stray tag: prose that merely mentions a tag stays unparsable
+    (§6.7) rather than becoming an error page [P].
+    """
+    stripped = text.strip()
+    if not stripped.startswith("<") or _HTML_DOCUMENT.search(stripped) is None:
+        return None
+    match = _ERROR_CODE.search(stripped)
+    return HtmlError(code=int(match[1]) if match else 0, text=text)
+
+
+def command_word_of_control(control: str) -> str:
+    """Extract the routing command word from a ``control`` echo (auth spec §7.4, §6.8).
+
+    The single extraction point: the transport's correlation key is built from
+    this call rather than parsed a second time (§10.5). Steps, in order —
+    ``salt/<hex>/`` and ``nextSalt/<prev>/<next>/`` envelopes are removed,
+    a leading ``j`` is removed because the documented echo carries ``dev`` where
+    the client sent ``jdev`` [D v16 p. 13] while routing never depends on which
+    spelling arrives (§6.8) — then the word is segment 3 of a ``dev/<area>/…``
+    path, or segment 1 of an un-prefixed command, always lower-cased because
+    words and routes are case-insensitive while path *arguments* are not [O].
+
+    Raises:
+        LoxoneProtocolError: reason ``unroutable-control`` when the echo carries
+            no route at all (empty, or envelopes only) — the reply addresses
+            nothing and the transport handles it as its unsolicited-reply
+            diagnostic (auth spec §7.4 step 5).
+    """
+    word = _command_word(control)
+    if word is None:
+        message = "reply control carries no command word to route on"
+        raise LoxoneProtocolError(message, reason="unroutable-control")
+    return word
 
 
 def is_auth_response(reply: ParsedReply) -> bool:
-    """Return whether a reply answers one of :data:`AUTH_COMMANDS` — never forward it.
+    """Say whether a parsed reply is connection traffic that must never reach subscribers (§6.9).
 
-    Ported from the fork's ``is_auth_response`` (``connection.py:179-188``)
-    [O]: the command is the second path segment of ``jdev/sys/<cmd>/...``,
-    ``dev/sys/<cmd>/...`` or a bare ``<cmd>/...`` (``authwithtoken``), after
-    the ``salt/<hex>/`` envelope an encrypted reply carries [O].  Bare-JSON and
-    HTML replies cannot carry auth material by shape, except the
-    ``authwithtoken`` token string flagged at parse time.
+    One arm per decidable shape, which is how §6.9 and §6.7 read: the test is
+    not "what class is this", it is "what does this shape carry".
+
+    * an ``LL`` envelope is auth traffic when its **extracted** command word is
+      on :data:`AUTH_COMMANDS` — the set §6.9 names once, shared with the auth
+      state machine (§10.5). Extraction, not substring: the word is what
+      §7.4's steps produce, so a ``getkey2`` reply is auth traffic under either
+      key spelling, with or without the leading ``j``, inside or outside a salt
+      envelope (§6.8);
+    * an envelope-less JSON body is auth traffic **only** when it is flagged a
+      token reply (§6.4). §6.7 states that such a reply carries no control word,
+      so there is nothing here to test: the request side knows what it sent
+      (auth spec §7.4a serialises those commands) and flags the reply;
+    * an HTML error page is never auth traffic — §6.5 makes it an unknown
+      *route*, a command's failure, not the connection's.
+
+    Anything else is a shape :func:`parse_ll` must never produce, and is refused
+    by name rather than answered by a default branch.
     """
-    if isinstance(reply, BareJson):
-        return reply.is_auth_token
-    if isinstance(reply, HtmlError):
-        return False
-    # An encrypted reply echoes the salt envelope in its control
-    # (``salt/<hex>/jdev/sys/getjwt/...``) [O, fork message.py:143-148], so the
-    # prefix has to come off before the command word is looked for.  Without it
-    # a salt-prefixed auth reply looked non-auth and would have been forwarded.
-    segments = strip_salt_prefix(reply.control).split("/")
-    return not AUTH_COMMANDS.isdisjoint(segments[:3])
+    match reply:
+        case LLResponse(control=control):
+            word = _command_word(control)
+            return word is not None and word in AUTH_COMMANDS
+        case BareJson(is_auth_token=flagged):
+            return flagged
+        case HtmlError():
+            return False
+    # The three arms above are the three decidable shapes of §6, so reaching here
+    # means this layer built something it cannot describe: a code bug, named — not
+    # a guess, and not a wire failure either (§10.2 reserves the protocol error
+    # type for what came off the socket). Same stance as the unmapped carrier of
+    # :func:`aioloxone.protocol.messages.to_contract_events`.
+    message = f"is_auth_response has no §6.9 rule for reply shape {type(reply).__name__}"
+    raise RuntimeError(message)
 
 
-def _parse_code(envelope: Mapping[str, Any]) -> int:
-    """Read the code from either spelling; a present-but-usable code is required. [O]."""
-    for key in ("code", "Code"):
-        raw = envelope.get(key)
-        if raw is None:
-            continue
-        if isinstance(raw, bool):
-            continue  # bool is an int subclass; a bool code is not a code
+def _load_json(text: str) -> tuple[Any, bool]:
+    """Parse ``text`` as JSON, returning the document and whether that worked.
+
+    Non-strict mode lets control characters inside strings through (§6.6). A
+    document of ``null`` is not a reply: JSON's ``null`` decodes to nothing at
+    all, so it is reported as unparsable by the caller's own shape tests.
+    """
+    try:
+        return json.loads(text, strict=False), True
+    except (ValueError, RecursionError):
+        return None, False
+
+
+def _bare(document: Any) -> BareJson:
+    """Wrap an envelope-less JSON document (§6.3) or a lone JSON string (§6.4)."""
+    return BareJson(data=document)
+
+
+def _parse_envelope(envelope: Mapping[str, Any]) -> LLResponse:
+    """Parse an ``LL`` envelope into the dialect cell it is (§6.1, §6.2, §6.5a, §6.5b).
+
+    Key spelling picks the half of the cell — ``Code`` or ``code``, branching on
+    the payload's keys (§6.2) — and the value picks the other: an object, or
+    everything else (§6.5b). ``Code`` arrives as a string in the common dialect
+    and is accepted as an integer too (§6.1).
+    """
+    control = envelope.get("control")
+    spelling = _code_spelling(envelope)
+    code = _code_value(envelope, spelling)
+    if code is None and not (isinstance(control, str) and control):
+        message = "LL envelope carries neither a usable control nor a code"
+        raise LoxoneProtocolError(message, reason="ll-unparsable")
+    text_control = control if isinstance(control, str) else ""
+    value = _reply_value(envelope)
+    return LLResponse(
+        control=text_control,
+        code=0 if code is None else code,
+        value=value,
+        dialect=_cell(spelling, value),
+    )
+
+
+def _code_spelling(envelope: Mapping[str, Any]) -> str | None:
+    """Return which of ``Code`` / ``code`` the envelope spells its code with."""
+    for key in _CODE_KEYS:
+        if key in envelope:
+            return key
+    return None
+
+
+def _code_value(envelope: Mapping[str, Any], spelling: str | None) -> int | None:
+    """Read the code as an integer, accepting the string spelling of §6.1.
+
+    Raises:
+        LoxoneProtocolError: reason ``ll-unparsable`` when a present code is not
+            an integer or an integer written as text — there is no cell for it
+            and §6.7 rules that shape unparsable. A reply with no code field at
+            all is *not* an error here: §6.7 makes it decidable when a control
+            is present.
+    """
+    if spelling is None:
+        return None
+    raw = envelope[spelling]
+    if isinstance(raw, bool):
+        raw = None
+    if isinstance(raw, int):
+        return int(raw)
+    if isinstance(raw, str):
         try:
-            return int(raw)
-        except (TypeError, ValueError) as exc:
-            msg = f"LL code {raw!r} is not a number"
-            raise LoxoneProtocolError(msg, reason="ll-code") from exc
-    msg = "LL envelope has no 'code' or 'Code'"
-    raise LoxoneProtocolError(msg, reason="ll-code")
+            return int(raw.strip())
+        except ValueError:
+            pass
+    message = "LL envelope carries a code that is not a number"
+    raise LoxoneProtocolError(message, reason="ll-unparsable")
 
 
-def _kind(value: Any) -> str:
-    return type(value).__name__
+def _reply_value(envelope: Mapping[str, Any]) -> ReplyValue:
+    """Carry an envelope's ``value`` slot through unchanged (§6.1, §6.2, §6.5b).
+
+    §6.5b (owner ruling 2026-11-07) rules that a value which is a number, a
+    boolean, an array or ``null`` is a **valid** reply once the control and code
+    are: the value is carried through unchanged, never coerced to a string and
+    never reported as ``ll-unparsable``. So this function does not validate the
+    value at all — ``json.loads`` can only produce ``None``, ``bool``, ``int``,
+    ``float``, ``str``, ``list`` and ``dict``, which are exactly the members of
+    :data:`ReplyValue`, and the cast below states that decoder contract instead of
+    re-checking it.
+
+    A reply with **no** ``value`` slot is the other case and keeps its earlier
+    reading: §6.1's value is a string, and a reply that carries no value slot
+    carries no text, so it is empty text [P]. Absence and an explicit ``null``
+    are different facts and stay distinguishable here, exactly as §6.2's ``code``
+    slot distinguishes an absent code (decidable, §6.7) from an explicit
+    ``null`` code (no cell for it, §6.1).
+    """
+    if "value" not in envelope:
+        return ""
+    return cast("ReplyValue", envelope["value"])
+
+
+def _cell(spelling: str | None, value: ReplyValue) -> Dialect:
+    """Name the §6.5a cell of a key spelling and a value type.
+
+    Only the object half is decided by inspection (§6.5a); every other value —
+    including the number, boolean, array and ``null`` of §6.5b — is the
+    **non-object** cell of its own key spelling, which is what keeps the dialect
+    vocabulary at seven names instead of growing a name per JSON type.
+    """
+    upper = spelling != "code"
+    if isinstance(value, Mapping):
+        return Dialect.UPPER_CODE_OBJECT if upper else Dialect.LOWER_CODE_OBJECT
+    return Dialect.UPPER_CODE_STRING if upper else Dialect.LOWER_CODE_STRING
+
+
+def _command_word(control: str) -> str | None:
+    """Extract auth spec §7.4's word as a value rather than raising.
+
+    Shared by :func:`command_word_of_control` (which raises ``unroutable-control``
+    when nothing is usable) and :func:`is_auth_response` (which reports ``False``
+    instead), so §10.5's "one extractor" holds for both callers.
+    """
+    segments = [segment for segment in control.split("/") if segment]
+    while segments and segments[0].lower() == "salt":
+        segments = segments[2:]
+    if segments and segments[0].lower() == "nextsalt":
+        segments = segments[3:]
+    if not segments:
+        return None
+    first = segments[0]
+    if first.lower() == "jdev":
+        segments = ["dev", *segments[1:]]
+    if len(segments) >= _DEV_PATH_MIN_SEGMENTS and segments[0].lower() == _DEV_SEGMENT:
+        return segments[_WORD_SEGMENT_INDEX].lower()
+    return segments[0].lower()

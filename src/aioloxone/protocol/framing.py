@@ -1,45 +1,55 @@
-"""Websocket framing: the 8-byte binary header and the strict header→body state machine.
+"""The 8-byte message header and the framing state machine.
 
-The Miniserver prefixes every binary message with an 8-byte header and
-delivers header and payload as *separate* websocket messages [D]
-(*Communicating with the Miniserver* v16.0 p. 19-20; R4 §2.7). Corpus
-frames are recorded **logically** — header and payload of one message on
-one line (`docs/corpus.md`) — so :class:`FrameDecoder` speaks both forms:
-it recognises a complete ``header + payload`` frame and the strict
-two-message sequence.
+Normative source: ``docs/spec/protocol.md`` §§1-3 — §2.1's layout, §2.2's
+identifier table, §2.4's estimated flag, §2.5's replacement rule, and §3.2.1's
+per-state decision table, which is the lookup implemented here.
 
-This module is sans-I/O: :meth:`FrameDecoder.feed` is a pure state machine
-over frames the transport already received; it never reads a socket, a
-clock or the log configuration beyond ``logging.getLogger`` (AGENTS.md
-rule 4).
+Three properties the rest of the library depends on:
+
+* **sans-I/O** — a pure state machine over the frame sequence the transport
+  hands it, verbatim, in arrival order: no socket, no clock, no logging
+  (§1.4, §10.1, ``AGENTS.md`` rule 4);
+* **one error type** — a stream this decoder cannot trust raises
+  :class:`aioloxone.errors.LoxoneProtocolError` with a machine-readable
+  ``reason`` and nothing else ever (§10.2);
+* **diagnostics as values** — what it survives comes back from
+  :meth:`FrameDecoder.drain_diagnostics` (§10.1, owner decision N5).
+
+Both frame forms are accepted and must yield identical messages: the wire form,
+where the header is its own binary message and the payload follows (§1.1,
+[D v16 p. 19]), and the corpus's *logical* frame, where the two are concatenated
+(§1.2, [O]).
 """
 
 from __future__ import annotations
 
-import logging
-import struct
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
-from typing import Final
+from struct import Struct
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from aioloxone.errors import LoxoneProtocolError
-
-from .messages import (
+from aioloxone.protocol.const import ProtocolDiagnostic
+from aioloxone.protocol.messages import (
     BinaryFile,
     DaytimerTable,
     KeepaliveReply,
     Message,
     OutOfService,
+    TextFile,
     TextReply,
     TextTable,
     ValueTable,
     WeatherTable,
 )
-from .tables import (
-    decode_daytimer_table,
-    decode_text_table,
-    decode_value_table,
-    decode_weather_table,
+from aioloxone.protocol.tables import (
+    decode_daytimer_records,
+    decode_text_records,
+    decode_value_records,
+    decode_weather_records,
 )
 
 __all__ = [
@@ -55,25 +65,36 @@ __all__ = [
     "parse_header",
 ]
 
-_LOGGER = logging.getLogger(__name__)
-
-#: [D] Every binary header starts with this fixed first byte
-#: (``WsBinHdr.cBinType``, Communicating v16.0 p. 19).
+#: ``cBinType``, byte 0 of every header: always ``0x03`` (§2.1, [D v16 p. 19]).
+#:
+#: Deliberately un-annotated beyond the inferred ``int``: the committed interface
+#: snapshot fixes these two names as plain ``int``, so re-annotating them here
+#: would be an interface change no CG ruling grants (WP-R.3 round 2, item 6).
 IDENTIFIER_BYTE = 0x03
 
-#: [D] The header is an 8-byte message (v16.0 p. 19).
+#: The header is exactly 8 bytes (§2.1, [D v16 p. 19]). Snapshot annotation kept.
 HEADER_LENGTH = 8
 
-# cBinType, cIdentifier, cInfo, cReserved, nLen (uint32 LE) — 8 bytes [D]
-_HEADER_STRUCT = struct.Struct("<BBBBI")
+#: The packed header: ``cBinType``, ``cIdentifier``, ``cInfo``, ``cReserved``,
+#: ``nLen`` (uint32 LE) — ``<BBBBI`` (§2.1, [D v16 p. 19]).
+_HEADER = Struct("<BBBBI")
+
+#: ``cInfo`` bit 0 marks an estimated length (§2.4, [D v16 p. 20]). One earlier
+#: client read bit 7 instead; this library reads bit 0, and **LC-A.3-1** stays
+#: open on the observation of the bit on a gateway, not on the reading.
+_ESTIMATED_FLAG: Final[int] = 0x01
+
+#: The largest identifier the document names (§2.2, [D v16 p. 20]).
+_MAX_IDENTIFIER: Final[int] = 7
 
 
 class MessageType(IntEnum):
-    """The header identifier byte: what kind of data follows the header. [D].
+    """Header identifiers 0-7 (§2.2, [D v16 p. 20]).
 
-    Values and meanings are the identifier table of *Communicating with the
-    Miniserver* v16.0 p. 19-20 (R4 §2.7). Identifiers outside 0-7 do not
-    parse (:class:`~aioloxone.errors.LoxoneProtocolError`).
+    There is deliberately no ``UNKNOWN`` member: §2.3 forbids inventing a type
+    for an identifier outside the table, and forbids guessing a kind from a
+    length. §2.2's table is the single source the behaviour below is read off
+    (§10.5).
     """
 
     TEXT = 0
@@ -86,56 +107,179 @@ class MessageType(IntEnum):
     WEATHER_TABLE = 7
 
 
-#: [D] Identifier 5 is followed by no message at all ("No message is going
-#: to follow this header, the Miniserver closes the connection afterwards",
-#: v16.0 p. 20) and identifier 6 is the keepalive response, which also
-#: stands alone. Everything else carries a body.
-_BODY_CARRIERS: Final = frozenset(
-    {
-        MessageType.TEXT,
-        MessageType.BINARY_FILE,
-        MessageType.VALUE_TABLE,
-        MessageType.TEXT_TABLE,
-        MessageType.DAYTIMER_TABLE,
-        MessageType.WEATHER_TABLE,
-    }
-)
-
-#: [D/I] Bit set in the header info byte that marks the declared length as
-#: only estimated (gateway setups). The v16 PDF places it in the *first*
-#: bit of the info byte ("1st Bit: Estimated", p. 20) and R4 §2.7 agrees;
-#: the old fork read bit 7 instead (``message.py:125``,
-#: ``ord(...) >> 7 == 1``). Whether fw 17 gateways use bit 0 is unverified:
-#: LC-A.3-1 in ``LIVE-CHECKS.md``.
-ESTIMATED_FLAG_BIT: Final = 0x01
-
-
 def header_is_estimated(info: int) -> bool:
-    """Whether the info byte marks the payload length as estimated. [D/I].
+    """Say whether a ``cInfo`` byte marks the header's length as estimated (§2.4)."""
+    return bool(info & _ESTIMATED_FLAG)
 
-    Bit position per the v16 PDF (p. 20, "1st Bit: Estimated"); the fork's
-    bit 7 reading is contradicted by the document. Which bit firmware 17
-    gateways actually set is unverified — live check LC-A.3-1 (the
-    maintainer's Gen 1 is not a gateway, so nobody has observed the flag).
-    An estimated header is *always* followed by an exact header carrying
-    the real length [D].
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Row:
+    """The one column of §2.2's table that every identifier shares: its number."""
+
+    type: MessageType
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _BodylessRow(_Row):
+    """An identifier that carries no payload: 5 (out-of-service) and 6 (keepalive).
+
+    Its message is built from the header alone, which is why no body rules exist
+    for it — the type says so, so no branch downstream has to guess (§2.2).
     """
-    return bool(info & ESTIMATED_FLAG_BIT)
+
+    message: Callable[[], Message]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _BodyRow(_Row):
+    """An identifier a body follows: 0-4 and 7 (§2.2's third column).
+
+    §10.5 requires the identifier table to state each identifier's body type
+    **once**: what a *binary* body completes to, what a *text* frame completes
+    to, and what a declared length of zero completes to. The §3.5 message kinds
+    and the §3 state machine are read off these rows; neither restates the table.
+    """
+
+    binary_body: Callable[[bytes, list[ProtocolDiagnostic]], Message]
+    """What a binary body under this identifier completes to."""
+
+    empty_body: Callable[[], Message]
+    """What an exact header with ``nLen = 0`` completes to, at once (§3.1)."""
+
+    text_body: Callable[[str], Message] | None = None
+    """What a text frame under this identifier completes to.
+
+    ``None`` means a text frame is **not** body material here, so §3.2's
+    resynchronisation row applies instead (event bodies are binary [O]).
+    """
+
+
+#: One row of §2.2's table: either an identifier with a body or one without.
+type _IdentifierRule = _BodylessRow | _BodyRow
+
+
+def _value_table(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 2: value records plus any truncation diagnostic (§5.1, §5.6)."""
+    records, found = decode_value_records(body)
+    diagnostics.extend(found)
+    return ValueTable(entries=tuple(records))
+
+
+def _text_table(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 3: text records (§5.2)."""
+    records, found = decode_text_records(body)
+    diagnostics.extend(found)
+    return TextTable(entries=tuple(records))
+
+
+def _daytimer_table(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 4: daytimer records (§5.3)."""
+    records, found = decode_daytimer_records(body)
+    diagnostics.extend(found)
+    return DaytimerTable(entries=tuple(records))
+
+
+def _weather_table(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 7: weather records (§5.4)."""
+    records, found = decode_weather_records(body)
+    diagnostics.extend(found)
+    return WeatherTable(entries=tuple(records))
+
+
+def _text_reply(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 0 from a *binary* body, decoding it as text (§2.2, §3.2, §3.4).
+
+    The frame type carries no meaning under identifier 0 and no record shows
+    firmware behaviour there, so the bytes go through the §3.4 fallback [P].
+    """
+    del diagnostics  # a text body carries no table to truncate
+    return TextReply(text=decode_frame_text(body))
+
+
+def _text_reply_from_text(text: str) -> Message:
+    """Complete identifier 0 from a *text* body (§3.2's third bullet)."""
+    return TextReply(text=text)
+
+
+def _text_file_from_text(text: str) -> Message:
+    """Complete identifier 1 from a *text* body: a file, not a reply (§1.1, §3.5)."""
+    return TextFile(text=text)
+
+
+def _binary_file(body: bytes, diagnostics: list[ProtocolDiagnostic]) -> Message:
+    """Complete identifier 1 from a *binary* body: a binary file (§2.2)."""
+    del diagnostics  # a file body is opaque bytes
+    return BinaryFile(data=body)
+
+
+#: §2.2's identifier table, stated once (§10.5). Identifier 1 splits on the
+#: *frame type*, not on the identifier: a binary body is a binary file, a text
+#: body is a text file (§2.2's [I] note; §3.5's file-answer rule closes the gap
+#: above this layer, and **LC-F.8-1** observes the identifier firmware really
+#: uses for a text-content file).
+_IDENTIFIER_RULES: Final[dict[MessageType, _IdentifierRule]] = {
+    rule.type: rule
+    for rule in (
+        _BodyRow(
+            type=MessageType.TEXT,
+            binary_body=_text_reply,
+            text_body=_text_reply_from_text,
+            empty_body=lambda: TextReply(text=""),
+        ),
+        _BodyRow(
+            type=MessageType.BINARY_FILE,
+            binary_body=_binary_file,
+            text_body=_text_file_from_text,
+            empty_body=lambda: TextFile(text=""),
+        ),
+        _BodyRow(
+            type=MessageType.VALUE_TABLE,
+            binary_body=_value_table,
+            empty_body=lambda: ValueTable(entries=()),
+        ),
+        _BodyRow(
+            type=MessageType.TEXT_TABLE,
+            binary_body=_text_table,
+            empty_body=lambda: TextTable(entries=()),
+        ),
+        _BodyRow(
+            type=MessageType.DAYTIMER_TABLE,
+            binary_body=_daytimer_table,
+            empty_body=lambda: DaytimerTable(entries=()),
+        ),
+        _BodylessRow(type=MessageType.OUT_OF_SERVICE, message=OutOfService),
+        _BodylessRow(type=MessageType.KEEPALIVE, message=KeepaliveReply),
+        _BodyRow(
+            type=MessageType.WEATHER_TABLE,
+            binary_body=_weather_table,
+            empty_body=lambda: WeatherTable(entries=()),
+        ),
+    )
+}
+
+
+def _rule(message_type: MessageType) -> _IdentifierRule:
+    """Look up the one row of §2.2's table that governs ``message_type``."""
+    return _IDENTIFIER_RULES[message_type]
 
 
 def header_carries_body(message_type: MessageType) -> bool:
-    """Whether a payload frame follows this header. [D]."""
-    return message_type in _BODY_CARRIERS
+    """Say whether a body follows this identifier (§2.2's third column).
+
+    Identifiers 5 (out-of-service) and 6 (keepalive) do not: no payload follows
+    them, and the Miniserver closes the socket after identifier 5, so the client
+    may reconnect [D v16 p. 20].
+    """
+    return isinstance(_rule(message_type), _BodyRow)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MessageHeader:
-    """One parsed 8-byte header. [D].
+    """A parsed 8-byte header (§2.1).
 
-    ``type`` is the identifier byte, ``info`` the raw info byte,
-    ``estimated`` the precomputed estimated-size flag (use
-    :func:`header_is_estimated` to change the bit position in one place)
-    and ``length`` the declared payload length in bytes.
+    ``info`` keeps the raw ``cInfo`` byte, ``estimated`` is §2.4's bit-0 reading
+    of it, and ``length`` is ``nLen``. ``cReserved`` is deliberately absent:
+    §2.1 records it as "not used right now" and forbids validating it [D + P].
     """
 
     type: MessageType
@@ -145,229 +289,339 @@ class MessageHeader:
 
     @property
     def carries_body(self) -> bool:
-        """Whether a payload frame follows this header. [D]."""
+        """Whether a body follows this header (§2.2)."""
         return header_carries_body(self.type)
 
 
 def parse_header(data: bytes) -> MessageHeader:
-    """Parse one 8-byte header. [D].
+    """Parse one 8-byte header, strictly (§2.1, §2.3).
 
-    Raises :class:`~aioloxone.errors.LoxoneProtocolError` when ``data`` is
-    not exactly 8 bytes, does not start with ``0x03``, or carries an
-    identifier outside 0-7 (the decoders refuse unknown identifiers
-    instead of inventing an ``UNKNOWN`` type the fork carried).
+    Raises:
+        LoxoneProtocolError: reason ``header-length`` when ``data`` is not
+            exactly 8 bytes, ``header-byte-0`` when it does not open with
+            ``0x03``, or ``header-identifier`` when the identifier is outside
+            0-7. No "unknown" type is invented and no kind is guessed from a
+            length (§2.3).
     """
     if len(data) != HEADER_LENGTH:
-        msg = f"binary header must be {HEADER_LENGTH} bytes, got {len(data)}"
-        raise LoxoneProtocolError(msg, reason="header-length")
-    if data[0] != IDENTIFIER_BYTE:
-        msg = f"binary header must start with 0x03, got 0x{data[0]:02x}"
-        raise LoxoneProtocolError(msg, reason="header-byte-0")
-    _bin_type, identifier, info, _reserved, length = _HEADER_STRUCT.unpack(data)
-    try:
-        message_type = MessageType(identifier)
-    except ValueError as exc:
-        msg = f"unknown header identifier {identifier}"
-        raise LoxoneProtocolError(msg, reason="header-identifier", code=identifier) from exc
-    return MessageHeader(type=message_type, info=info, estimated=header_is_estimated(info), length=length)
-
-
-def _looks_like_header(frame: bytes) -> bool:
-    """Frame starts with the header byte and is at least a full header.
-
-    Covers both wire forms: the strict 8-byte header message [D] and the
-    logical ``header + payload`` frame of the recorded corpus form
-    (`docs/corpus.md`); callers distinguish the two by ``len(frame)``.
-    """
-    return len(frame) >= HEADER_LENGTH and frame[0] == IDENTIFIER_BYTE
+        message = f"a message header is {HEADER_LENGTH} bytes, got {len(data)}"
+        raise LoxoneProtocolError(message, reason="header-length")
+    bin_type, identifier, info, _reserved, length = _HEADER.unpack(data)
+    if bin_type != IDENTIFIER_BYTE:
+        message = f"header opens with 0x{bin_type:02x}, not the message-type byte 0x{IDENTIFIER_BYTE:02x}"
+        raise LoxoneProtocolError(message, reason="header-byte-0")
+    if not 0 <= identifier <= _MAX_IDENTIFIER:
+        message = f"unknown message identifier {identifier}"
+        raise LoxoneProtocolError(message, reason="header-identifier")
+    return MessageHeader(
+        type=MessageType(identifier),
+        info=info,
+        estimated=header_is_estimated(info),
+        length=int(length),
+    )
 
 
 def decode_frame_text(frame: bytes | str) -> str:
-    """Decode a text-bearing frame to ``str``: UTF-8 with a latin-1 fallback.
+    """Decode a frame's payload as text (§3.4).
 
-    Ported from the fork's ``check_and_decode_if_needed``
-    (``message.py:21``): the Miniserver occasionally sends single-byte
-    latin-1 frames for non-UTF-8 text states, and latin-1 never fails.
-    [O, old fork]
+    A ``str`` arrives already decoded. Bytes decode as UTF-8 when that succeeds
+    and as **latin-1** otherwise; latin-1 maps every byte, so this helper never
+    raises. Delivering a one-byte binary frame as text is a tolerance of this
+    client, not a hardware claim — whether firmware ever sends such frames is
+    the open observation **F#9** [P].
     """
     if isinstance(frame, str):
         return frame
     try:
-        return frame.decode("utf-8")
+        return frame.decode()
     except UnicodeDecodeError:
         return frame.decode("latin-1")
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _PendingBody:
+    """The body being awaited: its header, and the §2.2 row that says what it means.
+
+    Only the body-carrying identifiers ever get here, so the pair carries the row
+    as a :class:`_BodyRow` and the state machine never has to ask whether an
+    identifier that is mid-body could be one of the two that carry no payload.
+    """
+
+    header: MessageHeader
+    rule: _BodyRow
+
+
 class FrameState(StrEnum):
-    """What the :class:`FrameDecoder` expects next (observable state)."""
+    """The decoder's two states (§3)."""
 
     AWAIT_HEADER = "await_header"
     AWAIT_BODY = "await_body"
 
 
 class FrameDecoder:
-    """Pure header→body state machine over received websocket frames. [D/O].
+    """The framing state machine of §3, driven by :meth:`feed`.
 
-    Feed it every frame the socket delivers, in order; each call returns
-    the messages that completed. Wire rules it enforces:
-
-    * a frame in :data:`FrameState.AWAIT_HEADER` is either an 8-byte
-      header, a complete logical ``header + payload`` frame (the recorded
-      corpus form, `docs/corpus.md`), or a text frame — a websocket text
-      message without any header is an LL text reply [O, old fork];
-    * a binary body frame in :data:`FrameState.AWAIT_BODY` without a
-      pending header is a :class:`~aioloxone.errors.LoxoneProtocolError`
-      — framing never guesses from message length (API-18, F#9);
-    * an estimated header is always followed by an exact header, so the
-      next 8-byte ``0x03`` frame *replaces* the pending header even when a
-      real body is 8 bytes long [D]; any other header while a body is
-      pending replaces it too, with a logged warning (exactly what the
-      fork's ``_do_start_listening`` does);
-    * identifiers 5 (out-of-service) and 6 (keepalive) carry no body [D];
-      a 5 is emitted as :class:`~aioloxone.contract.OutOfService`
-      (``messages.OutOfService``) and the socket closes after it;
-    * a body that overruns its declared length is a
-      :class:`~aioloxone.errors.LoxoneProtocolError` (the stream is
-      desynchronised; the transport reconnects rather than dropping
-      bytes).
-
-    A text frame arriving mid-body is logged and the stream resyncs on the
-    next header (fork behaviour: bodies are binary only).
+    Feed it **every** websocket message in arrival order, verbatim (§1.4). Each
+    call returns the messages that completed on that frame; what the decoder
+    survived rather than failed on is read from :meth:`drain_diagnostics`
+    (§10.1). A frame that leaves the stream position unknown raises
+    :class:`~aioloxone.errors.LoxoneProtocolError`, and the transport's decision
+    is then to reconnect rather than keep feeding (§3.2's ``body-overrun`` and
+    ``body-without-header`` rows).
     """
 
     def __init__(self) -> None:
-        """Start in AWAIT_HEADER with no pending header or body."""
-        self._state = FrameState.AWAIT_HEADER
-        self._header: MessageHeader | None = None
-        self._body = bytearray()
+        """Start in :attr:`FrameState.AWAIT_HEADER` with nothing collected."""
+        self._pending: _PendingBody | None = None
+        self._collected = bytearray()
+        self._diagnostics: list[ProtocolDiagnostic] = []
 
     @property
     def state(self) -> FrameState:
-        """What the decoder expects next."""
-        return self._state
+        """The current state of the machine (§3)."""
+        return FrameState.AWAIT_BODY if self._pending is not None else FrameState.AWAIT_HEADER
 
     def reset(self) -> None:
-        """Drop any pending header/body and resync on the next header."""
-        self._state = FrameState.AWAIT_HEADER
-        self._header = None
-        self._body = bytearray()
+        """Drop any partial body and every buffered diagnostic; return to :attr:`~FrameState.AWAIT_HEADER`.
+
+        The transport calls this on reconnect: the stream position of the old
+        socket means nothing to the new one.
+        """
+        self._pending = None
+        self._collected = bytearray()
+        self._diagnostics = []
+
+    def drain_diagnostics(self) -> list[ProtocolDiagnostic]:
+        """Return the diagnostics collected since this call, and clear them (§10.1).
+
+        The protocol layer never logs; the transport reads them here and decides
+        what to log and how to redact (owner decision N5).
+        """
+        drained = self._diagnostics
+        self._diagnostics = []
+        return drained
 
     def feed(self, frame: bytes | str) -> list[Message]:
-        """Consume one websocket frame; return the messages that completed."""
+        """Advance the machine by one websocket message and return what completed.
+
+        The rows of §3.2.1's decision table are consulted in that section's
+        order: a text frame first (§3.1's tolerance row, then §3.2's text rows),
+        then the header-shaped and body-material rows for binary frames.
+
+        Raises:
+            LoxoneProtocolError: ``header-length``, ``header-byte-0`` or
+                ``header-identifier`` for a header that does not parse;
+                ``body-without-header`` for a binary message that can be neither
+                a header nor body data; ``body-overrun`` when collected bytes
+                pass the declared length. §10.2: nothing else is ever raised
+                here.
+        """
         if isinstance(frame, str):
-            return self._feed_text(frame)
-        if self._state is FrameState.AWAIT_BODY:
-            return self._feed_body(frame)
-        return self._feed_header_or_reply(frame)
+            pending = self._pending
+            if pending is None:
+                return [TextReply(text=frame)]
+            return self._complete_text(pending, frame)
+        pending = self._pending
+        if pending is None:
+            return self._start_of_message(frame)
+        return self._continue_body(pending, frame)
 
-    def _feed_text(self, text: str) -> list[Message]:
-        if self._state is FrameState.AWAIT_BODY:
-            # Only binary bodies exist on the wire [O, old fork]: log and
-            # resync on the next header instead of misreading the text.
-            _LOGGER.debug("text frame while awaiting a binary body — resyncing on the next header")
-            self.reset()
-            return []
-        return [TextReply(text=text)]
+    # -- AWAIT_HEADER -------------------------------------------------------
 
-    def _feed_header_or_reply(self, frame: bytes) -> list[Message]:
-        if _looks_like_header(frame):
-            if len(frame) == HEADER_LENGTH:
-                return self._apply_header(parse_header(frame), payload=b"")
-            # Logical corpus frame: header and payload of one message on
-            # one line (docs/corpus.md); a replayer sends them as two [D].
-            header = parse_header(frame[:HEADER_LENGTH])
-            return self._apply_header(header, payload=frame[HEADER_LENGTH:])
+    def _start_of_message(self, frame: bytes) -> list[Message]:
+        """Apply §3.1's rows to a binary frame that arrives with no body pending."""
+        if len(frame) == HEADER_LENGTH:
+            return self._install(parse_header(frame))
         if len(frame) == 1:
-            # Single-byte frames reach the fork's listener as (non-LL)
-            # replies; hand them on decoded, never drop them silently.
             return [TextReply(text=decode_frame_text(frame))]
-        msg = f"body frame ({len(frame)} bytes) received without a pending header"
-        raise LoxoneProtocolError(msg, reason="body-without-header")
+        if len(frame) > HEADER_LENGTH and frame[0] == IDENTIFIER_BYTE:
+            return self._install(parse_header(frame[:HEADER_LENGTH]), tail=frame[HEADER_LENGTH:])
+        message = f"{len(frame)} binary bytes without a pending header"
+        raise LoxoneProtocolError(message, reason="body-without-header")
 
-    def _feed_body(self, frame: bytes) -> list[Message]:
-        header = self._header
-        if header is None:  # pragma: no cover - AWAIT_BODY always has a header
-            msg = "body frame received without a pending header"
-            raise LoxoneProtocolError(msg, reason="body-without-header")
-        if _looks_like_header(frame):
-            new_header = parse_header(frame[:HEADER_LENGTH])
-            if header.estimated:
-                # [D] The frame after an estimated header is always the
-                # exact header with the real payload length. On the strict
-                # wire that frame is exactly 8 bytes; a recorded logical
-                # frame carries its payload behind the same header, so
-                # accept both.
-                payload = frame[HEADER_LENGTH:] if len(frame) > HEADER_LENGTH else b""
-                return self._apply_header(new_header, payload=payload)
-            if len(frame) > HEADER_LENGTH:
-                # A body frame that merely *starts* like a header is
-                # still body data; only a standalone 8-byte header
-                # frame may replace a pending exact header.
-                self._body += frame
-                return self._complete_body(header)
-            _LOGGER.warning(
-                "new %s header while %s body was pending (%d/%d bytes) — replacing it",
-                new_header.type.name,
-                header.type.name,
-                len(self._body),
-                header.length,
+    # -- AWAIT_BODY ---------------------------------------------------------
+
+    def _continue_body(self, pending: _PendingBody, frame: bytes) -> list[Message]:
+        """Apply §3.2's binary rows, in the section's order, to a frame with a body pending."""
+        header = pending.header
+        if header.estimated and len(frame) >= HEADER_LENGTH and frame[0] == IDENTIFIER_BYTE:
+            return self._install(parse_header(frame[:HEADER_LENGTH]), tail=frame[HEADER_LENGTH:])
+        if header.estimated:
+            return self._estimated_without_exact(pending, frame)
+        if len(frame) == HEADER_LENGTH and frame[0] == IDENTIFIER_BYTE:
+            return self._replace_exact(pending, frame)
+        return self._append_body(pending, frame)
+
+    def _estimated_without_exact(self, pending: _PendingBody, frame: bytes) -> list[Message]:
+        """Apply §3.2's second bullet: the exact header [D v16 p. 20] promises never came.
+
+        A frame whose size matches the estimate on the nose **is** the payload —
+        the message completes and the decoder reports ``estimated-without-exact``.
+        Any other size cannot be trusted: the pending header is dropped, the
+        decoder resynchronises and reports ``mid-body-resync`` [X —
+        ``vendor/WebSocketWrapper.js`` accepts a payload directly after an
+        estimated header only when the sizes are exactly equal; + **LC-A.3-1**,
+        estimated headers being unobserved in this repository].
+        """
+        header = pending.header
+        declared = header.length
+        collected = bytes(self._collected) + frame
+        self._pending = None
+        self._collected = bytearray()
+        if len(collected) == declared:
+            messages = self._complete(pending.rule, collected)
+            self._diagnostics.append(
+                ProtocolDiagnostic(
+                    reason="estimated-without-exact",
+                    subject="FrameDecoder.feed",
+                    detail={"identifier": int(header.type), "declared_bytes": declared},
+                )
             )
-            return self._apply_header(new_header, payload=b"")
-        self._body += frame
-        return self._complete_body(header)
+            return messages
+        self._diagnostics.append(
+            ProtocolDiagnostic(
+                reason="mid-body-resync",
+                subject="FrameDecoder.feed",
+                detail={
+                    "identifier": int(header.type),
+                    "declared_bytes": declared,
+                    "collected_bytes": len(collected),
+                },
+            )
+        )
+        return []
 
-    def _complete_body(self, header: MessageHeader) -> list[Message]:
-        if len(self._body) < header.length:
+    def _replace_exact(self, pending: _PendingBody, frame: bytes) -> list[Message]:
+        """Apply §3.2's fifth bullet: a standalone header interrupts an exact pending body.
+
+        The interrupted body is abandoned — its partial bytes are dropped — and
+        the decoder reports ``header-replaced`` with the replaced type and the
+        collected/declared byte counts (§3.2). Note that this fires even when the
+        pending length was exactly 8: a header-shaped 8-byte frame is a header,
+        never the last body bytes (§3.2.1).
+        """
+        self._diagnostics.append(
+            ProtocolDiagnostic(
+                reason="header-replaced",
+                subject="FrameDecoder.feed",
+                detail={
+                    "replaced_type": int(pending.header.type),
+                    "collected_bytes": len(self._collected),
+                    "declared_bytes": pending.header.length,
+                },
+            )
+        )
+        return self._install(parse_header(frame))
+
+    def _append_body(self, pending: _PendingBody, frame: bytes) -> list[Message]:
+        """Apply §3.2's append and overrun rows: a binary frame is body data (§3.2.1).
+
+        A frame longer than 8 bytes that merely *starts* with ``0x03`` is body
+        data under an exact pending header — only a standalone exact header may
+        interrupt an exact body (§3.2's fourth bullet).
+        """
+        self._collected += frame
+        declared = pending.header.length
+        if len(self._collected) > declared:
+            message = (
+                f"body of {len(self._collected)} bytes overruns the declared {declared} "
+                f"for identifier {int(pending.header.type)}"
+            )
+            raise LoxoneProtocolError(message, reason="body-overrun")
+        if len(self._collected) < declared:
             return []
-        if len(self._body) > header.length:
-            msg = (
-                f"{header.type.name} body is {len(self._body)} bytes but the header declared "
-                f"{header.length} — stream is desynchronised"
-            )
-            raise LoxoneProtocolError(msg, reason="body-overrun")
-        payload = bytes(self._body)
-        self.reset()
-        return [self._emit(header, payload)]
+        body = bytes(self._collected)
+        self._pending = None
+        self._collected = bytearray()
+        return self._complete(pending.rule, body)
 
-    def _apply_header(self, header: MessageHeader, payload: bytes) -> list[Message]:
-        """Process a freshly parsed header plus any same-frame payload."""
-        if not header.carries_body:
-            if header.type is MessageType.OUT_OF_SERVICE:
-                return [OutOfService()]
-            # [D] identifier 6: keepalive response, stands alone. A payload
-            # is not expected; the fork's comment claims b'keepalive' — the
-            # sample capture shows an empty one (tests/corpus/sample-minimal).
-            return [KeepaliveReply()]
-        self._header = header
-        self._body = bytearray(payload)
-        self._state = FrameState.AWAIT_BODY
-        if len(self._body) < header.length:
+    def _complete_text(self, pending: _PendingBody, frame: str) -> list[Message]:
+        """Apply §3.2's text rows to a text frame that arrives with a body pending.
+
+        Under identifier 0 or 1 the text **is** the body: the message completes
+        regardless of its UTF-8 byte length, and a length difference is reported
+        as ``text-length-mismatch`` — delivered, never raised on (§3.2's third
+        bullet). Under a table identifier the text must not be misread as body
+        content: the pending body *and* the text message are dropped and the
+        decoder resynchronises, reporting ``mid-body-resync`` (§3.2's last
+        bullet, a resynchronisation policy rather than a hardware claim).
+        """
+        text_body = pending.rule.text_body
+        declared = pending.header.length
+        identifier = int(pending.header.type)
+        dropped = len(self._collected)
+        self._pending = None
+        self._collected = bytearray()
+        if text_body is None:
+            self._diagnostics.append(
+                ProtocolDiagnostic(
+                    reason="mid-body-resync",
+                    subject="FrameDecoder.feed",
+                    detail={"identifier": identifier, "dropped_bytes": dropped},
+                )
+            )
             return []
-        if len(self._body) > header.length:
-            msg = (
-                f"{header.type.name} logical frame carries {len(self._body)} bytes but the "
-                f"header declared {header.length}"
+        actual = len(frame.encode())
+        if actual != declared:
+            self._diagnostics.append(
+                ProtocolDiagnostic(
+                    reason="text-length-mismatch",
+                    subject="FrameDecoder.feed",
+                    detail={"declared_bytes": declared, "actual_bytes": actual},
+                )
             )
-            raise LoxoneProtocolError(msg, reason="body-overrun")
-        complete = self._emit(header, bytes(self._body))
-        self.reset()
-        return [complete]
+        return [text_body(frame)]
 
-    def _emit(self, header: MessageHeader, payload: bytes) -> Message:
-        """Decode one complete header+payload pair into its typed message."""
-        match header.type:
-            case MessageType.TEXT:
-                return TextReply(text=decode_frame_text(payload))
-            case MessageType.BINARY_FILE:
-                return BinaryFile(data=payload)
-            case MessageType.VALUE_TABLE:
-                return ValueTable(entries=tuple(decode_value_table(payload)))
-            case MessageType.TEXT_TABLE:
-                return TextTable(entries=tuple(decode_text_table(payload)))
-            case MessageType.DAYTIMER_TABLE:
-                return DaytimerTable(entries=tuple(decode_daytimer_table(payload)))
-            case MessageType.WEATHER_TABLE:
-                return WeatherTable(entries=tuple(decode_weather_table(payload)))
-            case MessageType.OUT_OF_SERVICE | MessageType.KEEPALIVE:  # pragma: no cover - handled in _apply_header
-                msg = f"{header.type.name} carries no body"
-                raise LoxoneProtocolError(msg, reason="unexpected-body")
+    # -- shared -------------------------------------------------------------
+
+    def _install(self, header: MessageHeader, tail: bytes = b"") -> list[Message]:
+        """Install ``header`` and emit whatever it completes at once (§3.1, §3.2, §2.5).
+
+        An identifier that carries no body emits its message from the header
+        alone; an **exact** header with ``nLen = 0`` completes its empty message
+        without ever entering :attr:`FrameState.AWAIT_BODY` (§3.1); anything
+        else starts a body, seeded with ``tail`` when the header arrived glued to
+        its payload — the corpus's logical frame (§1.2). Installing over a
+        pending **estimated** header is §2.5's documented replacement and yields
+        no diagnostic; the caller has already diagnosed a replacement of an exact
+        header (§3.2).
+        """
+        self._pending = None
+        self._collected = bytearray()
+        rule = _rule(header.type)
+        if isinstance(rule, _BodylessRow):
+            self._reject_tail(header, tail)
+            return [rule.message()]
+        if header.length == 0 and not header.estimated:
+            self._reject_tail(header, tail)
+            return [rule.empty_body()]
+        self._pending = _PendingBody(header=header, rule=rule)
+        self._collected = bytearray(tail)
+        if len(self._collected) > header.length:
+            message = (
+                f"body of {len(self._collected)} bytes overruns the declared {header.length} "
+                f"for identifier {int(header.type)}"
+            )
+            raise LoxoneProtocolError(message, reason="body-overrun")
+        if header.estimated or len(self._collected) < header.length:
+            return []
+        body = bytes(self._collected)
+        self._pending = None
+        self._collected = bytearray()
+        return self._complete(rule, body)
+
+    def _reject_tail(self, header: MessageHeader, tail: bytes) -> None:
+        """Refuse payload bytes that followed an identifier which carries no body (§2.2)."""
+        if tail:
+            message = (
+                f"{len(tail)} bytes followed identifier {int(header.type)}, "
+                "which carries no payload, or a zero-length header"
+            )
+            raise LoxoneProtocolError(message, reason="body-overrun")
+
+    def _complete(self, rule: _BodyRow, body: bytes) -> list[Message]:
+        """Build the completed message for ``rule`` and collect its table diagnostics."""
+        diagnostics: list[ProtocolDiagnostic] = []
+        message = rule.binary_body(body, diagnostics)
+        self._diagnostics.extend(diagnostics)
+        return [message]
