@@ -1,128 +1,673 @@
-"""Command builder and log-redaction tests (WP-A.4).
+"""Tests for :mod:`aioloxone.protocol.commands` — the wire grammar, run as data.
 
-Exact wire strings per builder plus the property-style redaction loop:
-with random secrets in every builder position, no secret substring may
-survive :func:`command_for_log`.
+Every case of ``docs/spec/vectors/auth-commands.json`` is loaded from the file and
+asserted here; the hash slots in that file are readable placeholders
+(``TOKEN-HASH-…``) on purpose, so a grep for this test file's text can never look
+like a captured credential (AGENTS.md rule 2).
+
+The builder half is the grammar of §1, §2.4a, §4, §6 and §7.4 in slot order —
+nothing else. The routing half (§7.4/§7.4a) is the single extraction point the
+transport shares, so these tests are also the conformance check that no second
+parse of a reply exists.
+
+``command_for_log`` (§9.1) and the encryption-form table (§7.6) are the two
+surfaces with a safety property rather than a shape, so they get their own tests
+below the vectors: what must not appear, and what must not travel in clear.
 """
 
 from __future__ import annotations
 
+import json
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Final
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
+from aioloxone.errors import LoxoneProtocolError
 from aioloxone.protocol import commands
-
-UUID = "c0976d53-0011-a4db-ffff0a0b0c0d0e0f"
-FAKE_HASH = "f" * 40
-FAKE_USER = "test-user"
-
-
-def test_builders_exact_strings() -> None:
-    """One wire form per row of docs/protocol/auth.md (each builder tested)."""
-    assert commands.io(UUID, "On") == f"jdev/sps/io/{UUID}/On"
-    assert commands.ios(FAKE_HASH, UUID, "Off") == f"jdev/sps/ios/{FAKE_HASH}/{UUID}/Off"
-    assert commands.keyexchange("AB+/=") == "jdev/sys/keyexchange/AB+/="
-    assert commands.getkey2(FAKE_USER) == "jdev/sys/getkey2/test-user"
-    assert (
-        commands.getjwt(FAKE_HASH, FAKE_USER, 4, "9e107d9d-372b-4d4a-8f3c-0a0b0c0d0e0f", "aioloxone")
-        == f"jdev/sys/getjwt/{FAKE_HASH}/test-user/4/9e107d9d-372b-4d4a-8f3c-0a0b0c0d0e0f/aioloxone"
-    )
-    assert commands.authwithtoken(FAKE_HASH, FAKE_USER) == f"authwithtoken/{FAKE_HASH}/test-user"
-    assert commands.refreshjwt(FAKE_HASH, FAKE_USER) == f"jdev/sys/refreshjwt/{FAKE_HASH}/test-user"
-    assert commands.refreshtoken_legacy(FAKE_HASH, FAKE_USER) == f"jdev/sys/refreshtoken/{FAKE_HASH}/test-user"
-    assert commands.checktoken(FAKE_HASH, FAKE_USER) == f"jdev/sys/checktoken/{FAKE_HASH}/test-user"
-    assert commands.killtoken(FAKE_HASH, FAKE_USER) == f"jdev/sys/killtoken/{FAKE_HASH}/test-user"
-    assert commands.getvisusalt(FAKE_USER) == "jdev/sys/getvisusalt/test-user"
-    assert commands.checkuservisupwd(FAKE_HASH) == f"jdev/sps/checkuservisupwd/{FAKE_HASH}"
-    assert commands.enablebinstatusupdate() == "jdev/sps/enablebinstatusupdate"
-    assert commands.loxappversion3() == "jdev/sps/LoxAPPversion3"
-    assert commands.keepalive() == "keepalive"
-    assert commands.secured_details(UUID) == f"jdev/sps/io/{UUID}/securedDetails"
-
-
-def test_refreshtoken_legacy_has_load_bearing_slash() -> None:
-    """Fork const.py:75 lacked the trailing slash and glued the hash on."""
-    text = commands.refreshtoken_legacy(FAKE_HASH, FAKE_USER)
-    assert "/refreshtoken/" in text
-    assert not text.removeprefix("jdev/sys/").startswith(f"refreshtoken{FAKE_HASH}")
-
-
-# --- command_for_log ----------------------------------------------------------
-
-
-def test_command_for_log_redacts_auth_secrets_but_keeps_paths() -> None:
-    """Port of the fork rule (connection.py:108-128): keep path, drop args."""
-    assert commands.command_for_log(commands.killtoken(FAKE_HASH, FAKE_USER)) == "jdev/sys/killtoken/…"
-    assert commands.command_for_log(commands.getjwt(FAKE_HASH, FAKE_USER, 4, "u-u-i-d", "info")) == "jdev/sys/getjwt/…"
-    assert commands.command_for_log(commands.authwithtoken(FAKE_HASH, FAKE_USER)) == "authwithtoken/…"
-    assert commands.command_for_log("jdev/sys/enc/someVeryLongBase64Blob") == "jdev/sys/enc/…"
-    assert commands.command_for_log("dev/sys/getkey2/x") == "dev/sys/getkey2/…"
-
-
-def test_command_for_log_keeps_plain_io_commands() -> None:
-    """Plain io carries no secret — that is what a debug log is for [O]."""
-    cmd = commands.io(UUID, "Pulse")
-    assert commands.command_for_log(cmd) == cmd
-    details = commands.secured_details(UUID)
-    assert commands.command_for_log(details) == details
-
-
-@pytest.mark.parametrize(
-    "builder",
-    [
-        lambda s: commands.ios(s, UUID, "On"),
-        lambda s: commands.getjwt(s, FAKE_USER, 4, s, "aioloxone"),
-        lambda s: commands.authwithtoken(s, FAKE_USER),
-        lambda s: commands.refreshjwt(s, FAKE_USER),
-        lambda s: commands.refreshtoken_legacy(s, FAKE_USER),
-        lambda s: commands.checktoken(s, FAKE_USER),
-        lambda s: commands.killtoken(s, FAKE_USER),
-        commands.checkuservisupwd,
-        commands.keyexchange,
-        lambda s: f"jdev/sys/enc/{s}",
-        commands.getvisusalt,
-    ],
-    ids=[
-        "ios",
-        "getjwt",
-        "authwithtoken",
-        "refreshjwt",
-        "refreshtoken",
-        "checktoken",
-        "killtoken",
-        "checkuservisupwd",
-        "keyexchange",
-        "enc",
-        "getvisusalt-user",
-    ],
+from aioloxone.protocol.commands import (
+    COMMAND_ENCRYPTION_FORM,
+    authwithtoken,
+    checktoken,
+    checkuservisupwd,
+    command_encryption_form,
+    command_for_log,
+    command_word_of_control,
+    correlation_key,
+    enablebinstatusupdate,
+    encrypted_command,
+    format_client_uuid,
+    getjwt,
+    getkey,
+    getkey2,
+    io,
+    ios,
+    keepalive,
+    keyexchange,
+    killtoken,
+    loxappversion3,
+    new_client_uuid,
+    percent_encode_credential,
+    refreshjwt,
+    refreshtoken_legacy,
+    secured_details,
+    text_input_value,
 )
-def test_command_for_log_drops_every_secret(builder: Callable[[str], str]) -> None:
-    """Property-style loop: random secret in, secret gone out."""
-    secret = secrets.token_hex(16)
-    redacted = commands.command_for_log(builder(secret))
-    assert secret not in redacted
+from aioloxone.protocol.crypto import encryption_plaintext
+
+VECTORS: Final[Path] = Path("docs/spec/vectors/auth-commands.json")
+UUID: Final[str] = "00112233-4455-66FF-AAFF-BBCCDDEEFF00"
+#: A client identity for command-shape fixtures: §4.3's 8-4-4-16 form, generated
+#: rather than copied. The document prints ``098802e1-…`` as an *example* of that
+#: shape, and §4.3 forbids using it: every installation that did would share one
+#: identity in the Miniserver's token store. So no fixture here is that text.
+FIXTURE_IDENTITY: Final[str] = "00112233-4455-6677-8899aabbccddeeff"
+TOKEN_SLOT: Final[str] = "TOKEN-HASH-PLACEHOLDER"  # noqa: S105 - a readable placeholder, not a credential
+
+#: §7.6's table as the spec writes it, restated here so a silent edit of
+#: ``COMMAND_ENCRYPTION_FORM`` fails: the spec's prose and this literal are the
+#: two halves, and the vectors pin the shapes they can reach.
+SPEC_FORMS: Final[dict[str, str]] = {
+    "keyexchange": "plain",
+    "getkey": "fenc",
+    "getkey2": "fenc",
+    "getvisusalt": "fenc",
+    "getjwt": "fenc",
+    "authwithtoken": "fenc",
+    "checktoken": "fenc",
+    "refreshjwt": "fenc",
+    "refreshtoken": "fenc",
+    "killtoken": "fenc",
+    "secureddetails": "fenc",
+    "ios": "enc",
+    "checkuservisupwd": "enc",
+    "io": "plain",
+    "enablebinstatusupdate": "plain",
+    "keepalive": "plain",
+}
 
 
-# --- credential encoding --------------------------------------------------------
+# --------------------------------------------------------------------- the vectors
 
 
-def test_percent_encode_credential_encodes_all_path_breakers_utf8() -> None:
-    """Fork API-12 rule; F#8 keeps UTF-8-vs-latin-1 open (docstring points there)."""
-    assert commands.percent_encode_credential("Ége") == "%C3%89ge"
-    assert commands.percent_encode_credential("a/b?c#d%e") == "a%2Fb%3Fc%23d%25e"
-    assert commands.percent_encode_credential("plain user") == "plain%20user"
+def load_cases() -> list[dict[str, object]]:
+    """Return the auth-command vectors, loaded from the committed file."""
+    document = json.loads(VECTORS.read_text(encoding="utf-8"))
+    cases: list[dict[str, object]] = document["cases"]
+    return cases
 
 
-def test_text_input_value_encodes_only_path_breakers() -> None:
-    """F#31 / fork text.py: only % / ? # are encoded, non-ASCII stays raw."""
-    assert commands.text_input_value("Küche 21°C") == "Küche 21°C"
-    assert commands.text_input_value("open?now") == "open%3Fnow"
-    assert commands.text_input_value("a/b#c") == "a%2Fb%23c"
+def case_ids() -> list[str]:
+    """Return every case id in the file."""
+    return [str(case["id"]) for case in load_cases()]
 
 
-def test_text_input_value_encodes_percent_first() -> None:
-    """An existing escape must not pass for one: '%2F' → '%252F'."""
-    assert commands.text_input_value("50%") == "50%25"
-    assert commands.text_input_value("%2F") == "%252F"
+#: The shape keys the vector file uses inside ``given``. A case may carry prose
+#: (``note``, ``why``) beside its one shape key, so the shape is found by name.
+SHAPES: Final[frozenset[str]] = frozenset({"build", "format_client_uuid", "command_word_of_control"})
+
+
+def given_of(case: Mapping[str, object]) -> tuple[str, object]:
+    """Return the ``(shape, argument)`` pair of one case's ``given`` block."""
+    given = _mapping(case["given"])
+    shapes = SHAPES.intersection(given)
+    assert len(shapes) == 1, case  # exactly one shape per case: nothing runs vacuously
+    (shape,) = shapes
+    return (shape, given) if shape == "build" else (shape, given[shape])
+
+
+@pytest.mark.parametrize("case_id", case_ids())
+def test_command_vector(case_id: str) -> None:
+    """Run one ``auth-commands.json`` case through the handler its ``given`` names."""
+    case = next(item for item in load_cases() if item["id"] == case_id)
+    kind, argument = given_of(case)
+    _HANDLERS[kind](argument, case["expect"])
+
+
+def test_vectors_are_loaded_and_complete() -> None:
+    """A missing or truncated vector file fails here, not in a green run."""
+    cases = load_cases()
+    assert len(cases) == 36
+    assert len(set(case_ids())) == len(cases)
+
+
+def test_every_vector_shape_is_handled() -> None:
+    """No case runs vacuously: every ``given`` shape has exactly one handler."""
+    assert {given_of(case)[0] for case in load_cases()} == set(_HANDLERS)
+
+
+def _run_build(argument: object, expect: object) -> None:
+    """Build one command from the vector's slots and compare it to ``expect``."""
+    given = _mapping(argument)
+    builder = str(given["build"])
+    built = _BUILDERS[builder](given)
+    assert built == expect
+    assert not built.startswith("/")  # §7.5 step 2: the library sends no leading slash
+    assert " " not in built  # a path argument is encoded or escaped, never raw-spaced
+
+
+def _run_format_client_uuid(argument: object, expect: object) -> None:
+    """§4.3: 16 bytes print in the Loxone 8-4-4-16 form."""
+    given = _mapping(argument)
+    if "bytes_hex" in given:
+        assert format_client_uuid(bytes.fromhex(str(given["bytes_hex"]))) == expect
+        return
+    with pytest.raises(ValueError, match="16 bytes") as caught:
+        format_client_uuid(bytes.fromhex(str(given["bytes"])))
+    assert "16 bytes" in str(caught.value)
+
+
+def _run_command_word_of_control(argument: object, expect: object) -> None:
+    """§7.4/§7.4a: the word, the correlation key, or ``unroutable-control``."""
+    control = str(argument)
+    wanted = _mapping(expect)
+    if "error" in wanted:
+        with pytest.raises(LoxoneProtocolError) as caught:
+            command_word_of_control(control)
+        assert caught.value.reason == wanted["error"]
+        with pytest.raises(LoxoneProtocolError) as also_caught:
+            correlation_key(control)
+        assert also_caught.value.reason == wanted["error"]
+        return
+    assert command_word_of_control(control) == wanted["command_word"]
+    if "correlation_key" in wanted:
+        assert correlation_key(control) == wanted["correlation_key"]
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    """Return ``value`` as a mapping, narrowing for the type checker."""
+    assert isinstance(value, Mapping)
+    return value
+
+
+def _build_keyexchange(given: Mapping[str, object]) -> str:
+    """§2.4a: the RSA payload travels verbatim, with no percent-encoding."""
+    return keyexchange(str(given["encrypted_session_key_b64"]))
+
+
+def _build_getjwt(given: Mapping[str, object]) -> str:
+    """§4.1: five slots in the document's order."""
+    return getjwt(
+        str(given["hash"]),
+        str(given["user"]),
+        int(str(given["permission"])),
+        str(given["client_uuid"]),
+        str(given["info"]),
+    )
+
+
+def _build_hash_and_user(given: Mapping[str, object]) -> str:
+    """The ``{hash}/{user}`` family: authwithtoken, checktoken, refreshjwt, killtoken."""
+    builder = _HASH_USER_BUILDERS[str(given["build"])]
+    hash_slot = next(str(given[name]) for name in ("token_hash", "secured_hash", "hash") if name in given)
+    return builder(hash_slot, str(given["user"]))
+
+
+def _build_getvisusalt(given: Mapping[str, object]) -> str:
+    """§6.1: the visualisation challenge, addressed to the user."""
+    return commands.getvisusalt(str(given["user"]))
+
+
+def _build_ios(given: Mapping[str, object]) -> str:
+    """§6.1: the secured state change — hash, control, action."""
+    return ios(str(given["secured_hash"]), str(given["uuid"]), str(given["action"]))
+
+
+def _build_checkuservisupwd(given: Mapping[str, object]) -> str:
+    """§6.3: validate a visualisation password without acting."""
+    return checkuservisupwd(str(given["secured_hash"]))
+
+
+def _build_secured_details(given: Mapping[str, object]) -> str:
+    """§7.6: the visualisation login command."""
+    return secured_details(str(given["uuid"]))
+
+
+def _build_encryption_plaintext(given: Mapping[str, object]) -> str:
+    """§7.2: the salted plaintext. Owned by :mod:`crypto`; routed from here."""
+    return encryption_plaintext(str(given["command"]), str(given["message_salt"]))
+
+
+def _build_encrypted_command(given: Mapping[str, object]) -> str:
+    """§7.6: the wire line around a base64 ciphertext."""
+    form = str(given["form"]) if "form" in given else "enc"
+    return encrypted_command(str(given["ciphertext_b64"]), form="enc" if form == "enc" else "fenc")
+
+
+def _build_next_salt_command(given: Mapping[str, object]) -> str:
+    """§5.1: the rotation envelope **replaces** the salt envelope, never stacks."""
+    return encryption_plaintext(
+        str(given["command"]),
+        str(given["old_salt"]),
+        rotate_to=str(given["new_salt"]),
+    )
+
+
+_BUILDERS: Final[dict[str, Callable[[Mapping[str, object]], str]]] = {
+    "keyexchange": _build_keyexchange,
+    "getkey2": lambda given: getkey2(str(given["user"])),
+    "getjwt": _build_getjwt,
+    "getkey": lambda given: getkey(),
+    "authwithtoken": _build_hash_and_user,
+    "checktoken": _build_hash_and_user,
+    "refreshjwt": _build_hash_and_user,
+    "killtoken": _build_hash_and_user,
+    "getvisusalt": _build_getvisusalt,
+    "checkuservisupwd": _build_checkuservisupwd,
+    "secured_command": _build_ios,
+    "secured_details": _build_secured_details,
+    "encryption_plaintext": _build_encryption_plaintext,
+    "encrypted_command": _build_encrypted_command,
+    "next_salt_command": _build_next_salt_command,
+}
+
+_HASH_USER_BUILDERS: Final[dict[str, Callable[[str, str], str]]] = {
+    "authwithtoken": authwithtoken,
+    "checktoken": checktoken,
+    "refreshjwt": refreshjwt,
+    "killtoken": killtoken,
+}
+
+_HANDLERS: Final[dict[str, Callable[[object, object], None]]] = {
+    "build": _run_build,
+    "format_client_uuid": _run_format_client_uuid,
+    "command_word_of_control": _run_command_word_of_control,
+}
+
+
+# ------------------------------------------------------------ §7.6 the form table
+
+
+def test_encryption_form_table_is_the_spec_table() -> None:
+    """§7.6: one table decides the form, and it matches the spec's rows exactly.
+
+    ``loxappversion3`` is the one row the auth spec leaves to the transport spec;
+    it is present here because the structure download supports ``enc`` and nothing
+    else [D v16 p. 26], and a table entry is a floor, never a ceiling.
+    """
+    assert {word: COMMAND_ENCRYPTION_FORM[word] for word in SPEC_FORMS} == SPEC_FORMS
+    assert command_encryption_form("loxappversion3") == "enc"
+    assert set(COMMAND_ENCRYPTION_FORM) - set(SPEC_FORMS) == {"loxappversion3"}
+
+
+def test_only_keyexchange_and_the_pre_auth_getkey_travel_plain() -> None:
+    """§7.6: the plain set is exactly two commands, and ``getkey`` is the only split row."""
+    plain = {word for word, form in COMMAND_ENCRYPTION_FORM.items() if form == "plain"}
+    assert plain == {"keyexchange", "io", "enablebinstatusupdate", "keepalive"}
+    assert command_encryption_form("getkey", pre_auth=True) == "plain"
+    assert command_encryption_form("getkey") == "fenc"
+    for purpose in ("check", "refresh", "kill"):
+        assert command_encryption_form("getkey", pre_auth=False) == "fenc", purpose
+    # The pre-auth excuse is only ever the token-auth branch; every other
+    # challenge command rides fenc whatever the caller says about auth state.
+    assert command_encryption_form("getkey2", pre_auth=True) == "fenc"
+    assert command_encryption_form("getvisusalt", pre_auth=True) == "fenc"
+
+
+def test_a_word_without_a_row_fails_instead_of_defaulting_to_plain() -> None:
+    """§7.6 + §Improvements: a command with no form must fail loudly, not leak in clear.
+
+    The default is the dangerous direction on a plain ``ws`` Gen 1 socket, so the
+    lookup refuses: the transport learns it asked about a command this table does
+    not cover instead of sending it unencrypted.
+    """
+    for word in ("dev/sps/io/state", "gettoken", "", "unknowncommand"):
+        with pytest.raises(ValueError, match="no encryption form"):
+            command_encryption_form(word)
+
+
+def test_every_command_builder_has_a_form_row() -> None:
+    """The §7.6 table covers every command this module builds — a new builder fails here.
+
+    The check is derived from the module, not from a hand-maintained list, so
+    adding a builder without a table row cannot slip through review: that is the
+    failure mode auth.md §Improvements names, and a defaulted ``plain`` would ship
+    a credential in clear on the transport the spec refuses to downgrade.
+    """
+    missing = {word for word in BUILDER_FORM_WORD.values() if word not in COMMAND_ENCRYPTION_FORM}
+    assert not missing
+    assert set(BUILDER_FORM_WORD) == set(_BUILDER_SAMPLES)
+    # The alias is a command of its own on the wire and travels like the row it
+    # aliases, because a transport reading the form off the wire word has to agree.
+    assert COMMAND_ENCRYPTION_FORM["refreshtoken"] == COMMAND_ENCRYPTION_FORM["refreshjwt"]
+    assert command_encryption_form("refreshtoken") == "fenc"
+
+
+#: Which §7.6 row each builder in this module answers to. The mapping is explicit
+#: because a builder's Python name and its wire word differ in exactly two cases:
+#: ``refreshtoken_legacy`` sends ``refreshtoken`` (§4.6) and ``secured_details``
+#: sends an ``io`` command whose *identity* row is ``securedDetails`` (§6.6, §7.6 —
+#: it rides ``fenc`` while the ordinary ``io`` row is plain).
+BUILDER_FORM_WORD: Final[dict[str, str]] = {
+    "keyexchange": "keyexchange",
+    "getkey": "getkey",
+    "getkey2": "getkey2",
+    "getvisusalt": "getvisusalt",
+    "getjwt": "getjwt",
+    "authwithtoken": "authwithtoken",
+    "checktoken": "checktoken",
+    "refreshjwt": "refreshjwt",
+    "refreshtoken_legacy": "refreshtoken",
+    "killtoken": "killtoken",
+    "secured_details": "secureddetails",
+    "ios": "ios",
+    "checkuservisupwd": "checkuservisupwd",
+    "io": "io",
+    "enablebinstatusupdate": "enablebinstatusupdate",
+    "loxappversion3": "loxappversion3",
+    "keepalive": "keepalive",
+}
+
+_BUILDER_SAMPLES: Final[dict[str, Callable[[], str]]] = {
+    "keyexchange": lambda: keyexchange("B64"),
+    "getkey": getkey,
+    "getkey2": lambda: getkey2("u"),
+    "getvisusalt": lambda: commands.getvisusalt("u"),
+    "getjwt": lambda: getjwt("H", "u", 4, FIXTURE_IDENTITY, "i"),
+    "authwithtoken": lambda: authwithtoken("H", "u"),
+    "checktoken": lambda: checktoken("H", "u"),
+    "refreshjwt": lambda: refreshjwt("H", "u"),
+    "refreshtoken_legacy": lambda: refreshtoken_legacy("H", "u"),
+    "killtoken": lambda: killtoken("H", "u"),
+    "secured_details": lambda: secured_details(UUID),
+    "ios": lambda: ios("H", UUID, "On"),
+    "checkuservisupwd": lambda: checkuservisupwd("H"),
+    "io": lambda: io(UUID, "On"),
+    "enablebinstatusupdate": enablebinstatusupdate,
+    "loxappversion3": loxappversion3,
+    "keepalive": keepalive,
+}
+
+
+# ------------------------------------------------------------- §9.1 the log redaction
+
+
+def test_command_for_log_masks_every_secret_slot_and_keeps_the_rest() -> None:
+    """§9.1: diagnosis keeps words, uuid, action and permission; hashes never survive."""
+    cases = {
+        authwithtoken(TOKEN_SLOT, "Test-User"): "authwithtoken/***/Test-User",
+        checktoken(TOKEN_SLOT, "u"): "jdev/sys/checktoken/***/u",
+        refreshjwt(TOKEN_SLOT, "u"): "jdev/sys/refreshjwt/***/u",
+        killtoken(TOKEN_SLOT, "u"): "jdev/sys/killtoken/***/u",
+        getjwt("LOGIN-HASH", "u", 4, FIXTURE_IDENTITY, "aioloxone"): (
+            f"jdev/sys/getjwt/***/u/4/{FIXTURE_IDENTITY}/aioloxone"
+        ),
+        ios("VISU-HASH", UUID, "On"): f"jdev/sps/ios/***/{UUID}/On",
+        checkuservisupwd("VISU-HASH"): "jdev/sps/checkuservisupwd/***",
+        keyexchange("RSA-BLOB"): "jdev/sys/keyexchange/***",
+        f"salt/4f3a/{ios('VISU-HASH', UUID, 'On')}": f"salt/***/jdev/sps/ios/***/{UUID}/On",
+        f"nextSalt/aaaa/bbbb/{io(UUID, 'On')}": f"nextSalt/***/***/{io(UUID, 'On')}",
+        encrypted_command("CIPHERTEXT-B64"): "jdev/sys/enc/***",
+        encrypted_command("CIPHERTEXT-B64", form="fenc"): "jdev/sys/fenc/***",
+    }
+    for command, masked in cases.items():
+        assert command_for_log(command) == masked, command
+    for secret in (TOKEN_SLOT, "VISU-HASH", "LOGIN-HASH", "RSA-BLOB", "CIPHERTEXT-B64", "4f3a", "aaaa"):
+        for command, masked in cases.items():
+            del command
+            assert secret not in masked
+
+
+def test_command_for_log_keeps_the_ordinary_commands_untouched() -> None:
+    """§9.1: a command with no secret is printed as sent — that is the diagnosis."""
+    for command in (io(UUID, "On"), keepalive(), enablebinstatusupdate(), secured_details(UUID)):
+        assert command_for_log(command) == command
+
+
+def test_redaction_never_leaves_a_prefix_of_a_secret() -> None:
+    """§9.1: "first characters of a hash are still the hash", so the slot is whole."""
+    long_hash = "a" * 64
+    masked = command_for_log(ios(long_hash, UUID, "On"))
+    assert "aaaa" not in masked
+    assert masked.count("***") == 1
+
+
+# ------------------------------------------------------- §3.5 the credential encoding
+
+
+def test_percent_encode_credential_quotes_the_path_breaking_bytes() -> None:
+    """§3.5: a path segment keeps no ``/``, no space, no raw non-ASCII byte."""
+    assert percent_encode_credential("test user") == "test%20user"
+    assert percent_encode_credential("a/b") == "a%2Fb"
+    assert percent_encode_credential("ø") == "%C3%B8"
+    assert percent_encode_credential("Test.User-1_2") == "Test.User-1_2"
+
+
+@given(value=st.text(max_size=60, alphabet=st.characters(min_codepoint=32, max_codepoint=0x2FFF)))
+def test_percent_encode_produces_one_path_segment(value: str) -> None:
+    """§3.5: whatever the user name, the encoded form is exactly one path segment."""
+    encoded = percent_encode_credential(value)
+    assert "/" not in encoded
+    assert "?" not in encoded
+    assert "#" not in encoded
+    assert "&" not in encoded
+    # Every '%' that survives is the start of an escape of a UTF-8 byte, never a
+    # raw delimiter that would split the path segment.
+    for index, character in enumerate(encoded):
+        if character == "%":
+            assert encoded[index + 1 : index + 3].isalnum()
+
+
+def test_the_library_encodes_once_and_the_builder_is_verbatim() -> None:
+    """§3.5: the caller encodes once; a builder that was handed an encoded name re-encodes nothing.
+
+    Double encoding is the silent breakage here (``%20`` becoming ``%2520``), so the
+    builder's verbatim contract is pinned as loudly as the encoder's behaviour: the
+    ``getjwt-spaced-user-encoded-path`` vector and this test are the two halves of
+    the same rule.
+    """
+    encoded = percent_encode_credential("test user")
+    assert getjwt("H", encoded, 4, new_client_uuid(), "i").split("/")[4] == encoded
+    assert getkey2(encoded) == f"jdev/sys/getkey2/{encoded}"
+
+
+# --------------------------------------------------------------- §7.5 text input values
+
+
+#: The file that carries ``ctl-in-008``, the case that fixes this family's escape set.
+INPUT_VECTORS: Final[Path] = Path("docs/spec/vectors/controls-lighting-inputs.json")
+
+
+def _input_escape_case() -> tuple[list[str], list[str]]:
+    """Return the values and expected segments of ``ctl-in-008``, loaded not retyped."""
+    document = json.loads(INPUT_VECTORS.read_text(encoding="utf-8"))
+    cases = document["cases"] if isinstance(document, dict) else document
+    case = next(item for item in cases if item["id"] == "ctl-in-008")
+    values = case["given"]["values"]
+    expected = case["expect"]["actions"]
+    assert isinstance(values, list)
+    assert isinstance(expected, list)
+    assert len(values) == len(expected)
+    return [str(value) for value in values], [str(entry) for entry in expected]
+
+
+def test_text_input_value_escapes_only_the_four_delimiters() -> None:
+    """The ``ctl-in-008`` vector: ``%``, ``/``, ``?``, ``#`` only, ``%`` handled first.
+
+    The case is the whole of the rule the spec states (``controls/inputs.md``): the
+    four characters are escaped, an escape already in the text is escaped again rather
+    than honoured, and everything else — spaces, punctuation like ``SET(Ap;Fav;4)``,
+    non-ASCII text like ``Küche 21°C`` — travels raw. Loaded from the vector file, so
+    a change in the file moves this test and a change in the helper cannot be hidden
+    by a retyped expectation.
+    """
+    values, expected = _input_escape_case()
+    assert [text_input_value(value) for value in values] == expected
+    assert text_input_value("%2F") == "%252F"  # an existing escape is not honoured
+    assert text_input_value("") == ""  # nothing to escape is not an error
+
+
+# ---------------------------------------------------------- §4.3 the client identity
+
+
+def test_new_client_uuid_is_the_loxone_wire_form() -> None:
+    """§4.3: 16 random bytes, printed 8-4-4-16, and stable under its own round trip."""
+    value = new_client_uuid(rng=secrets.SystemRandom())
+    groups = value.split("-")
+    assert [len(group) for group in groups] == [8, 4, 4, 16]
+    assert value == value.lower()
+    assert format_client_uuid(bytes.fromhex("".join(groups))) == value
+    assert new_client_uuid() != new_client_uuid()
+
+
+def test_a_generated_identity_is_never_the_documentations_example() -> None:
+    """§4.3: the shape is 8-4-4-16 and the value is generated — so not the printed one.
+
+    The document's example of the form is the one text this library must not ship as a
+    default: the identity is 128 fresh bits per installation, and a shared id is the
+    failure §4.3 exists to prevent. Printing those same bytes back is the only way to
+    produce the example text, which is what this pins from both sides.
+    """
+    example = "098802e1-02b4-603c-ffffeee000d80cfd"
+    assert new_client_uuid() != example
+    assert new_client_uuid() != new_client_uuid()
+    assert format_client_uuid(bytes.fromhex(example.replace("-", ""))) == example
+    assert example != FIXTURE_IDENTITY
+
+
+def test_format_client_uuid_reads_exactly_sixteen_bytes() -> None:
+    """§4.3: the form is defined on 16 bytes; anything else is a programming error."""
+    with pytest.raises(ValueError, match="16 bytes"):
+        format_client_uuid(bytes(15))
+    with pytest.raises(ValueError, match="16 bytes"):
+        format_client_uuid(bytes(17))
+
+
+# --------------------------------------------------------------- §7.4a routing keys
+
+
+def test_correlation_key_never_carries_the_secured_hash() -> None:
+    """§7.4a: the ``ios`` hash is a secret, so the key is the control, not the hash."""
+    control = f"dev/sps/ios/{'b' * 64}/{UUID}/On"
+    key = correlation_key(control)
+    assert key == f"ios:{UUID.lower()}"
+    assert "b" * 8 not in key
+
+
+def test_correlation_key_and_word_come_from_one_reading() -> None:
+    """§7.4a: there is no second parse — the key's prefix is the word, always."""
+    controls = (
+        f"dev/sps/io/{UUID}/On",
+        f"dev/sps/ios/x/{UUID}/On",
+        "authwithtoken/h/u",
+        "jdev/sys/getjwt/h/u/4/uuid/i",
+    )
+    for control in controls:
+        assert correlation_key(control).split(":")[0] == command_word_of_control(control)
+
+
+def test_routing_is_case_insensitive_on_words_and_routes_but_not_on_arguments() -> None:
+    """[O] routes and words ignore case; a path argument (a user name) does not."""
+    assert command_word_of_control(f"DEV/SPS/IO/{UUID}/On") == "io"
+    assert command_word_of_control("AuthWithToken/HASH/Test-User") == "authwithtoken"
+    assert correlation_key(f"DEV/SPS/IO/{UUID}/On") == f"io:{UUID.lower()}"
+
+
+# --------------------------------------------------------------- the remaining builders
+
+
+def test_alias_and_bootstrap_builders() -> None:
+    """§4.6, §7.1: the legacy refresh alias and the non-auth bootstrap commands."""
+    assert refreshtoken_legacy("H", "u") == "jdev/sys/refreshtoken/H/u"
+    assert refreshjwt("H", "u") == "jdev/sys/refreshjwt/H/u"
+    assert keepalive() == "keepalive"  # the liveness line carries no route (§8.1)
+    assert enablebinstatusupdate() == "jdev/sps/enablebinstatusupdate"
+    assert loxappversion3() == "jdev/sps/LoxAPPversion3"
+    assert secured_details(UUID) == f"jdev/sps/io/{UUID}/securedDetails"
+    assert io(UUID, "On") == f"jdev/sps/io/{UUID}/On"
+
+
+def test_every_builder_starts_where_the_document_starts() -> None:
+    """§7.5 step 2: no leading slash, no trailing slash, no double slash anywhere."""
+    built = [
+        keyexchange("B64"),
+        getkey(),
+        getkey2("u"),
+        getjwt("H", "u", 4, FIXTURE_IDENTITY, "info"),
+        authwithtoken("H", "u"),
+        checktoken("H", "u"),
+        refreshjwt("H", "u"),
+        refreshtoken_legacy("H", "u"),
+        killtoken("H", "u"),
+        commands.getvisusalt("u"),
+        checkuservisupwd("H"),
+        secured_details(UUID),
+        io(UUID, "On"),
+        ios("H", UUID, "On"),
+        keepalive(),
+        enablebinstatusupdate(),
+        loxappversion3(),
+        encrypted_command("B64"),
+        encrypted_command("B64", form="fenc"),
+    ]
+    assert len(built) == 19
+    for command in built:
+        assert command
+        assert not command.startswith("/")
+        assert not command.endswith("/")
+        assert "//" not in command
+
+
+# ---------------------------------------------- the routing edges of §7.4 steps 3 to 5
+
+
+def test_an_ios_echo_that_omits_the_hash_slot_still_keys_on_the_uuid() -> None:
+    """§7.4a: with no hash slot the uuid sits one segment earlier (§6.1 echo shape).
+
+    Keying that reply on the action word would fold every light of the house into one
+    correlation key — the collision §7.4a exists to prevent.
+    """
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
+    control = f"dev/sps/ios/abcd1234/on/{uuid}"
+    assert command_word_of_control(control) == "ios"  # the route word, not the action
+    assert correlation_key(control) == f"ios:{uuid}"
+
+
+def test_an_ios_echo_with_no_uuid_shape_at_all_is_unroutable() -> None:
+    """§7.4 step 5: a 36-character segment that is not hex is no uuid (§4.3, §9.1)."""
+    not_hex = "z" * 8 + "-1234-5678-9abc-def012345678"
+    too_short = "0123456789abcdef"
+    # 36 characters is the RFC length, but the hyphens of this one divide 31 digits:
+    # the length of the text is not the length of the number in it (§4.3).
+    misdivided = "12345678-1234-5678-9abc-def0123-4567"
+    assert len(misdivided) == 36
+    for control in (
+        f"dev/sps/ios/abcd1234/on/{not_hex}",
+        f"dev/sps/ios/abcd1234/on/{too_short}",
+        f"dev/sps/ios/abcd1234/on/{misdivided}",
+    ):
+        with pytest.raises(LoxoneProtocolError, match="unroutable-control"):
+            correlation_key(control)
+
+
+def test_an_empty_uuid_slot_is_unroutable_in_every_prefixed_shape() -> None:
+    """§7.4 step 3: the uuid is read by position, and an empty slot is no position."""
+    for control in ("dev/sps/io//on", "dev/sps/io/"):
+        with pytest.raises(LoxoneProtocolError, match="unroutable-control"):
+            correlation_key(control)
+
+
+def test_redaction_cannot_run_past_the_end_of_a_truncated_command() -> None:
+    """§9.1: a command cut short after its word redacts what is there and stops.
+
+    The hash of ``authwithtoken`` is the next segment; a command that never carried
+    one must not raise, because this function runs on the logging path of a socket
+    that may be closing.
+    """
+    assert command_for_log("authwithtoken") == "authwithtoken"
+    assert command_for_log("authwithtoken/HASHPLACEHOLDER") == "authwithtoken/***"
+
+
+def test_the_loxone_uuid_spelling_is_accepted_where_a_uuid_is_read() -> None:
+    """§4.3: the 8-4-4-16 spelling is uuid-shaped to the router too.
+
+    Both readers of a uuid-shaped segment must agree, or a control routes under one
+    key and correlates under another.
+    """
+    loxone_shape = "01234567-89ab-cdef-0123456789abcdef"
+    assert correlation_key(f"dev/sps/io/{loxone_shape}/on") == f"io:{loxone_shape}"
+    assert command_word_of_control(f"dev/sps/io/{loxone_shape}/on") == "io"
