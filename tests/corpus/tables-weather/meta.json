@@ -9,5 +9,5 @@
     "tool": "hand-built",
     "version": "n/a"
   },
-  "notes": "Weather table (identifier 7): one control, lastUpdate in seconds since 2009 UTC [D], one forecast entry (five int32 + six float64 per v16.0 p.23) keeping timestamp_raw raw (per-entry epoch unverified, LC-A.3-3). Layout [D] (v16.0 p.22-23, R4 \u00a72.7/\u00a72.11). The fork returned {} for this table."
+  "notes": "Weather table (identifier 7): one control, lastUpdate in seconds since 2009-01-01 UTC [D], one forecast entry of five int32 then six float64 (5\u00d74 + 6\u00d78 = 68 bytes, v16.0 p.23); expected.jsonl keeps timestamp_raw because the per-entry epoch is unresolved (LC-A.3-3). Layout [D] (v16.0 p.22-23, R4 \u00a72.7/\u00a72.11). The entry is synthetic, so it pins that documented layout and makes no claim about what firmware emits."
 }

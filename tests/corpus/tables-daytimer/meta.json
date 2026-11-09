@@ -9,5 +9,5 @@
     "tool": "hand-built",
     "version": "n/a"
   },
-  "notes": "Daytimer table (identifier 4): one control, default value, two timers (minutes since local midnight); layout [D] (v16.0 p.22, R4 \u00a72.7). The fork returned {} for this table."
+  "notes": "Daytimer table (identifier 4): one control, its default value and two timers whose from/to are minutes since local midnight; layout [D] (v16.0 p.22, R4 \u00a72.7), record = uuid(16) + float64 defaultValue + int32 count + count x a 24-byte entry. No capture of identifier 4 exists, so this entry pins the documented layout only and firmware behaviour stays open (LC-A.3-2)."
 }

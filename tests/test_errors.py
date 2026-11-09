@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import re
-from typing import Any
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from aioloxone import errors
 
@@ -22,10 +28,20 @@ EXPECTED_TREE: dict[str, str | None] = {
     "LoxoneUserBlockedError": "LoxoneAuthError",
     "LoxoneUserDisabledError": "LoxoneAuthError",
     "LoxoneCommandError": "LoxoneError",
+    "LoxoneArgumentError": "LoxoneCommandError",
     "LoxoneCommandRejected": "LoxoneCommandError",
     "LoxoneSecuredCodeError": "LoxoneCommandError",
     "LoxoneLockedError": "LoxoneCommandError",
     "LoxoneUnsupportedError": "LoxoneError",
+}
+
+#: Bases beyond the one in :data:`EXPECTED_TREE`, with the reason for them.
+#: ``Exception`` is the root of the tree; ``ValueError`` is CG-G10-8's, because
+#: a refused argument is also the built-in argument error, so a caller that
+#: already guards on ``ValueError`` keeps working.
+EXTRA_BASES: dict[str, tuple[type, ...]] = {
+    "LoxoneError": (Exception,),
+    "LoxoneArgumentError": (ValueError,),
 }
 
 
@@ -35,10 +51,9 @@ def test_hierarchy_matches_the_contract() -> None:
     for name, parent in EXPECTED_TREE.items():
         cls = getattr(errors, name)
         assert issubclass(cls, errors.LoxoneError)
-        if parent is None:
-            assert cls is errors.LoxoneError
-        else:
-            assert cls.__bases__ == (getattr(errors, parent),), name
+        expected: tuple[type, ...] = () if parent is None else (getattr(errors, parent),)
+        expected += EXTRA_BASES.get(name, ())
+        assert cls.__bases__ == expected, name
 
 
 def test_base_defaults() -> None:
@@ -77,6 +92,47 @@ def test_locked_and_unsupported_carry_reason() -> None:
     assert errors.LoxoneUnsupportedError("audioserver").reason == "audioserver"
 
 
+#: The two refusal words CG-G10-8 gives ``LoxoneArgumentError``.
+ARGUMENT_REFUSAL_WORDS: tuple[str, ...] = ("argument_out_of_range", "no_such_command")
+
+
+@pytest.mark.parametrize("word", ARGUMENT_REFUSAL_WORDS)
+def test_the_argument_refusal_words_travel_on_the_new_class(word: str) -> None:
+    """CG-G10-8: the class a refused command raises, the word it carries.
+
+    ``reason`` is what a consumer branches on, so the word must survive
+    construction and rendering; and the class is both a library command error
+    (caught by ``except LoxoneError``) and a ``ValueError`` (a bad argument),
+    which is what makes it a widening rather than a new branch a consumer has
+    to learn before the refusal reaches it.
+    """
+    exc = errors.LoxoneArgumentError("mood 9 is outside the documented set", reason=word)
+    assert exc.reason == word
+    assert f"reason={word}" in str(exc)
+    assert isinstance(exc, errors.LoxoneCommandError)
+    assert isinstance(exc, ValueError)
+
+
+def test_the_argument_error_refuses_to_build_without_a_word() -> None:
+    """A refused command without its word would be undiagnosable, so it is required."""
+    with pytest.raises(TypeError, match="reason"):
+        errors.LoxoneArgumentError("no word here")  # type: ignore[call-arg]
+
+
+def test_the_unsupported_error_takes_the_refusal_word_as_a_keyword() -> None:
+    """CG-G10-8's widening: ``feature`` stays first, ``reason`` names the word.
+
+    ``secured-control`` (CG-G10-4) and ``hash-alg-unsupported`` are the words the
+    specs send on this class; with no keyword the shipped behaviour stands, so
+    a caller that only names the feature still carries a word.
+    """
+    assert errors.LoxoneUnsupportedError("command", reason="secured-control").reason == "secured-control"
+    unsupported = errors.LoxoneUnsupportedError("audioserver", reason="hash-alg-unsupported")
+    assert str(unsupported) == "not supported reason=hash-alg-unsupported"
+    assert errors.LoxoneUnsupportedError("audioserver").reason == "audioserver"
+    assert errors.LoxoneUnsupportedError("audioserver", "no audioserver here").reason == "audioserver"
+
+
 @pytest.mark.parametrize(
     "exc",
     [
@@ -107,8 +163,288 @@ def test_base_class_catches_every_library_failure() -> None:
         "LoxoneCommandRejected": (404,),
         "LoxoneLockedError": ("jLocked",),
         "LoxoneUnsupportedError": ("audioserver",),
+        "LoxoneArgumentError": ("refused",),
     }
+    kwargs: dict[str, dict[str, Any]] = {"LoxoneArgumentError": {"reason": "no_such_command"}}
     for name in errors.__all__:
         cls = getattr(errors, name)
         with pytest.raises(errors.LoxoneError):
-            raise cls(*args.get(name, ()))
+            raise cls(*args.get(name, ()), **kwargs.get(name, {}))
+
+
+# ---------------------------------------------------------------------------------------
+# Contract v1: the documented table is the source, and the rendering stays secret-free.
+# ---------------------------------------------------------------------------------------
+
+CONTRACT = Path("docs/contract.md")
+
+#: The root of the tree, documented in the sentence above the table ("catch
+#: ``LoxoneError`` to catch everything") rather than as a row of its own.
+DOCUMENTED_IN_PROSE: frozenset[str] = frozenset({"LoxoneError"})
+
+
+def contract_error_table() -> set[str]:
+    """The exception classes named in `docs/contract.md` §Errors.
+
+    Returns:
+        Every ``Loxone*`` class named in the first column of an error-table row.
+    """
+    text = CONTRACT.read_text(encoding="utf-8")
+    section = text.split("## Errors", 1)[1].split("\n## ", 1)[0]
+    names: set[str] = set()
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            continue
+        names.update(re.findall(r"`(Loxone\w+)`", line.split("|")[1]))
+    return names
+
+
+def test_the_documented_error_table_is_the_shipped_hierarchy() -> None:
+    """The table a consumer reads and the tree a consumer catches are one list.
+
+    The same pattern as the transport policy-table pin: the prose is the source,
+    so a row added to the docs without the class — or a class shipped without
+    the row — fails here rather than in an integration flow.
+    """
+    table = contract_error_table()
+    assert table, "the error table in docs/contract.md must be parseable"
+    assert table == set(errors.__all__) - DOCUMENTED_IN_PROSE, (
+        f"table-only: {sorted(table - set(errors.__all__))} class-only: {sorted(set(errors.__all__) - table)}"
+    )
+
+
+def test_the_shipped_tree_is_the_whole_public_tree() -> None:
+    """No class ships that the hierarchy test above does not place in the tree."""
+    assert set(EXPECTED_TREE) == set(errors.__all__)
+
+
+@pytest.mark.parametrize("reason", ["not_xml", "not_an_object", "oversize-body", "configuration"])
+def test_the_documented_refusal_words_travel_on_the_named_class(reason: str) -> None:
+    """CG-G10-8: a consumer branches on ``exc.reason``, so the word must survive.
+
+    The words belong to `protocol.md` §10.2 and `transport.md`; this layer only
+    pins that the class the contract names for them can carry one and renders
+    it, and that the wire words stay on the connection branch so a retry policy
+    still catches them.
+    """
+    exc = errors.LoxoneProtocolError("reply rejected", reason=reason)
+    assert exc.reason == reason
+    assert f"reason={reason}" in str(exc)
+    assert issubclass(errors.LoxoneProtocolError, errors.LoxoneConnectionError)
+
+
+@given(
+    message=st.text(max_size=60),
+    code=st.one_of(st.none(), st.integers(min_value=-(2**31), max_value=2**31)),
+    close_code=st.one_of(st.none(), st.integers(min_value=0, max_value=65535)),
+    reason=st.one_of(st.none(), st.text(max_size=40)),
+)
+@example(message="boom", code=None, close_code=None, reason=None)
+def test_rendering_is_message_plus_numeric_context_and_nothing_else(
+    message: str,
+    code: int | None,
+    close_code: int | None,
+    reason: str | None,
+) -> None:
+    """`docs/contract.md` §Errors: ``str(exc)`` is safe to log, exactly, every time.
+
+    The rendering is the message and the numeric context — nothing else — so a
+    property run over arbitrary field values cannot produce a line with an
+    unexpected field in it, whatever a caller put in ``message``.
+    """
+    exc = errors.LoxoneError(message, code=code, close_code=close_code, reason=reason)
+    parts = [message]
+    if code is not None:
+        parts.append(f"code={code}")
+    if close_code is not None:
+        parts.append(f"close={close_code}")
+    if reason is not None:
+        parts.append(f"reason={reason}")
+    assert str(exc) == " ".join(parts)
+
+
+#: Every attribute any error class may store: numbers, a boolean, or a short
+#: machine word. Anything else — a device answer, a URL, a token — has nowhere
+#: to live, which is what the test below checks.
+STORED_FIELDS: frozenset[str] = frozenset(
+    {
+        "close_code",
+        "code",
+        "reason",
+        "secured_code",
+        "keepalive_timeout_ms",
+        "miniserver_time",
+        "allowed",
+    }
+)
+
+
+def an_instance(cls: type) -> BaseException:
+    """Build one instance of any error class with neutral arguments.
+
+    Args:
+        cls: The exception class to construct.
+
+    Returns:
+        An instance with every required argument — positional or keyword-only —
+        filled with ``1`` and every optional field left at its default.
+    """
+    required = [
+        parameter.default if parameter.default is not inspect.Parameter.empty else 1
+        for parameter in inspect.signature(cls).parameters.values()
+        if parameter.default is inspect.Parameter.empty and parameter.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    ]
+    required_kw = {
+        parameter.name: 1
+        for parameter in inspect.signature(cls).parameters.values()
+        if parameter.default is inspect.Parameter.empty and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    }
+    return cast("BaseException", cls(*required, **required_kw))
+
+
+SECRET_SHAPED_VALUES = [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop",
+    "0123456789abcdef0123456789abcdef0123456789abcdef",
+    "https://user:pass@miniserver.invalid/jdev/sps/ios/uuid/on",
+]
+
+
+@pytest.mark.parametrize("value", SECRET_SHAPED_VALUES)
+@pytest.mark.parametrize("name", sorted(EXPECTED_TREE))
+def test_an_exception_holds_no_field_a_secret_could_hide_in(value: str, name: str) -> None:
+    """Rule 2 (`AGENTS.md`): a rendered exception carries no secret, host or token.
+
+    What a class stores is fixed: the message the caller passed, and the numeric
+    and word context. A secret-shaped value therefore has nowhere to live in the
+    object, and printing any instance of any class cannot surface one — this is
+    the test that fails if a future field stores a device answer wholesale.
+    """
+    exc = an_instance(getattr(errors, name))
+    assert set(vars(exc)) <= STORED_FIELDS
+    for field in vars(exc).values():
+        assert field != value
+        assert field is None or isinstance(field, (int, bool)) or (isinstance(field, str) and len(field) <= 40)
+    assert value not in str(exc)
+    assert value not in repr(exc)
+
+
+# ---------------------------------------------------------------------------------------
+# Interface conformance (WP-R §3): the committed snapshot is the binding shape
+# ---------------------------------------------------------------------------------------
+
+ERRORS_PYI = Path("docs/provenance/interface/aioloxone/errors.pyi")
+
+
+def _normalise(text: str) -> str:
+    """Return the canonical spelling of one annotation, snapshot or live alike.
+
+    Args:
+        text: The annotation source text.
+
+    Returns:
+        The re-unparsed expression, so whitespace and alias spelling cannot
+        produce a false difference.
+    """
+    return ast.unparse(ast.parse(text, mode="eval").body)
+
+
+def _signature_of(fn: object) -> list[tuple[str, str, bool, str | None]]:
+    """Render a callable's parameters as ``(name, kind, has-default, annotation)``.
+
+    Args:
+        fn: The callable to describe.
+
+    Returns:
+        One tuple per parameter, ``self`` dropped, in declaration order.
+    """
+    annotations = cast("dict[str, Any]", getattr(fn, "__annotations__", {}))
+    out: list[tuple[str, str, bool, str | None]] = []
+    for name, param in inspect.signature(cast("Callable[..., Any]", fn)).parameters.items():
+        if name in ("self", "cls"):
+            continue
+        raw = annotations.get(name)
+        annotation = _normalise(raw) if isinstance(raw, str) else None
+        out.append((name, param.kind.name, param.default is not inspect.Parameter.empty, annotation))
+    return out
+
+
+def _snapshot_classes() -> dict[str, tuple[list[str], list[tuple[str, str, bool, str | None]]]]:
+    """Read each snapshot class as its base names and its ``__init__`` signature.
+
+    Returns:
+        A mapping of class name to ``(base names, __init__ parameters)``; a
+        class with no ``__init__`` in the snapshot has an empty parameter list,
+        which is the snapshot's way of saying it adds nothing.
+    """
+    out: dict[str, tuple[list[str], list[tuple[str, str, bool, str | None]]]] = {}
+    for node in ast.parse(ERRORS_PYI.read_text(encoding="utf-8")).body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        bases = [ast.unparse(base) for base in node.bases]
+        params: list[tuple[str, str, bool, str | None]] = []
+        for stmt in node.body:
+            if not (isinstance(stmt, ast.FunctionDef) and stmt.name == "__init__"):
+                continue
+            positionals = [*stmt.args.posonlyargs, *stmt.args.args][1:]
+            # A stub writes ``= ...`` for every defaulted parameter; the align
+            # rule is the same one the language uses.
+            first_defaulted = len(positionals) - len(stmt.args.defaults)
+            for index, arg in enumerate(positionals):
+                params.append(_snapshot_param(arg, "POSITIONAL_OR_KEYWORD", has_default=index >= first_defaulted))
+            for arg, default in zip(stmt.args.kwonlyargs, stmt.args.kw_defaults, strict=True):
+                params.append(_snapshot_param(arg, "KEYWORD_ONLY", has_default=default is not None))
+        out[node.name] = (bases, params)
+    return out
+
+
+def _snapshot_param(arg: ast.arg, kind: str, *, has_default: bool) -> tuple[str, str, bool, str | None]:
+    """Describe one snapshot parameter in the live comparison's shape.
+
+    Args:
+        arg: The parsed parameter.
+        kind: The parameter kind name, spelled as :class:`inspect` spells it.
+        has_default: Whether the snapshot gives it a default.
+
+    Returns:
+        The ``(name, kind, has-default, annotation)`` tuple.
+    """
+    raw = ast.unparse(arg.annotation) if arg.annotation is not None else None
+    # ``Incomplete`` is stubgen's "no annotation here", not a type to compare.
+    return (arg.arg, kind, has_default, None if raw in (None, "Incomplete") else _normalise(raw))
+
+
+def test_the_error_module_matches_the_committed_interface_snapshot() -> None:
+    """Every class, base and ``__init__`` signature the snapshot gives, compared.
+
+    This is the conformance test WP-R §3 asks for, and the check CG-G10-8's
+    additions are made against: names, bases, parameter names and kinds, which
+    parameters carry a default, and the annotation of every parameter the
+    snapshot spells out — not the names alone.
+    """
+    snapshot = _snapshot_classes()
+    assert snapshot, "the snapshot must describe the classes, not only __all__"
+    assert set(snapshot) == set(errors.__all__), "the snapshot's classes and the shipped ones are one list"
+
+    for name, (snapshot_bases, snapshot_params) in snapshot.items():
+        live = getattr(errors, name)
+        live_bases = [base.__name__ for base in live.__bases__]
+        assert live_bases == snapshot_bases, f"{name} bases drifted: {live_bases} != {snapshot_bases}"
+        own_init = vars(live).get("__init__")
+        live_params = [] if own_init is None else _signature_of(own_init)
+        snapshot_named = [(p[0], p[1], p[2]) for p in snapshot_params]
+        live_named = [(p[0], p[1], p[2]) for p in live_params]
+        assert snapshot_named == live_named, f"{name}.__init__ drifted: {live_named} != {snapshot_named}"
+        for snap_param, live_param in zip(snapshot_params, live_params, strict=True):
+            if snap_param[3] is not None:
+                assert snap_param[3] == live_param[3], f"{name}.__init__({snap_param[0]}) annotation drifted"
+
+
+def test_the_error_module_exports_the_snapshot_list_exactly() -> None:
+    """``errors.__all__`` is the snapshot's list — no dropped name, no extra one."""
+    tree = ast.parse(ERRORS_PYI.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in node.targets):
+            listed = [ast.literal_eval(element) for element in cast("ast.List", node.value).elts]
+            assert set(listed) == set(errors.__all__)
+            return
+    pytest.fail("the snapshot carries no __all__ to compare against")

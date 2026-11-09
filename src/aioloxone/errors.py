@@ -13,6 +13,7 @@ The integration-side mapping (which HA exception each class becomes) lives in
 from __future__ import annotations
 
 __all__ = [
+    "LoxoneArgumentError",
     "LoxoneAuthError",
     "LoxoneCommandError",
     "LoxoneCommandRejected",
@@ -83,9 +84,10 @@ class LoxoneConnectionError(LoxoneError):
 class LoxoneTimeoutError(LoxoneConnectionError):
     """A reply or keepalive did not arrive in time.
 
-    The Miniserver closes a silent socket after 5 minutes [D]; the library's
-    keepalive (30 s) and read watchdog (90 s) surface violations of that as
-    this error [O, old fork].
+    The Miniserver closes a silent socket after 5 minutes [D v16 p. 32]; the
+    library's keepalive (30 s) and read watchdog (90 s) surface violations of
+    that as this error [P] (``docs/spec/transport.md`` 6.1-6.3; the cadence
+    and the window are tuning constants).
     """
 
 
@@ -153,9 +155,10 @@ class LoxoneTokenError(LoxoneAuthError):
 class LoxoneUserBlockedError(LoxoneAuthError):
     """The user is blocked after too many failed logins.
 
-    Close code 4003 [D], [O, old fork]. Fatal: no retry [O, old fork] —
-    retrying extends the lockout. The device closes the socket right after
-    opening it.
+    Close code 4003 [D v16 p. 9]: blocked after too many failed logins, and
+    the socket closes right after it opens. Fatal: never retried [P] —
+    retrying extends the lockout (``docs/spec/auth.md`` 8.1,
+    ``docs/contract.md`` Errors).
     """
 
     def __init__(
@@ -172,7 +175,9 @@ class LoxoneUserBlockedError(LoxoneAuthError):
 class LoxoneUserDisabledError(LoxoneAuthError):
     """The connecting user was disabled on the Miniserver.
 
-    Close code 4006 [D], [O, old fork]. Fatal: no retry.
+    Close code 4006 [D v16 p. 35]: the connecting user is disabled on the
+    Miniserver. Fatal: never retried [P] (``docs/spec/auth.md`` 8.1,
+    ``docs/contract.md`` Errors).
     """
 
     def __init__(
@@ -193,6 +198,29 @@ class LoxoneCommandError(LoxoneError):
     either; verification happens through the state stream
     (:attr:`aioloxone.contract.CommandResult.verified`) [O].
     """
+
+
+class LoxoneArgumentError(LoxoneCommandError, ValueError):
+    """A command refused **before sending**: a bad argument or no such command.
+
+    CG-G10-8 (`docs/spec/contract-pending.md`, applied in `docs/contract.md`
+    §Errors) gives the refusal words their class. ``reason`` is required and
+    is the machine word a consumer branches on — `argument_out_of_range` when
+    an enumeration argument (mode, mood, timer, scene, view word, table id) is
+    outside its documented set, `no_such_command` when the action word does not
+    exist for that control type. Both are checked before any byte is written
+    (`docs/spec/controls/README.md` §Arguments out of range).
+
+    It is also a ``ValueError`` so a caller that already guards on built-in
+    argument errors keeps working, and it is deliberately **not** raised by a
+    decoder: random or hostile bytes on the wire raise only
+    :class:`LoxoneProtocolError` (`docs/spec/protocol.md` §10.2). Continuous
+    scales clamp instead of raising this.
+    """
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        """Carry the refusal word; the command never reached the wire."""
+        super().__init__(message, reason=reason)
 
 
 class LoxoneCommandRejected(LoxoneCommandError):
@@ -252,6 +280,22 @@ class LoxoneUnsupportedError(LoxoneError):
     surface a repair issue rather than a retry.
     """
 
-    def __init__(self, feature: str, message: str = "not supported") -> None:
-        """Carry the feature name in ``reason``."""
-        super().__init__(message, reason=feature)
+    def __init__(
+        self,
+        feature: str,
+        message: str = "not supported",
+        *,
+        reason: str | None = None,
+    ) -> None:
+        """Carry the refusal word in ``reason``, defaulting to the feature name.
+
+        Args:
+            feature: The unsupported feature, type or command (the shipped
+                first positional argument, kept).
+            message: Human-readable, secret-free description.
+            reason: CG-G10-8's widening: the machine-readable refusal word
+                (``secured-control``, ``hash-alg-unsupported``, …). When the
+                caller names none, the feature name is the reason, so a word
+                always travels for a consumer to branch on.
+        """
+        super().__init__(message, reason=feature if reason is None else reason)
