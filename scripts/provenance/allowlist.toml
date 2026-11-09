@@ -210,9 +210,9 @@ reason = "AuthMachine.__init__ storing two of the keyword parameters auth.pyi pi
 [[allow]]
 id = "test-auth-public-names-import"
 pass = "exact"
-tokens = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
-shape = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
-reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth)."
+tokens = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+shape = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth); round 4 added `Authenticated`, the field-less AuthEvent of the snapshot (owner ruling 2026-11-08)."
 
 [[allow]]
 id = "spki-der-public-bytes"
@@ -551,3 +551,10 @@ pass = "shape"
 fingerprint = 4054362026526815018
 shape = ", S , S , S , S , S , S , S , S , S , S , S , S , S , S , S"
 reason = "One shape window of a list of sample format strings fed to a hypothesis strategy. Data only. One fingerprint. Added for tests/structure/test_units.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the pin contract.py."
+
+[[allow]]
+id = "json-number-not-bool-check"
+pass = "exact"
+tokens = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
+shape = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
+reason = "The standard Python test for 'a JSON number, never a bool' (bool is a subclass of int, so it must be refused first). docs/spec/structure.md SR-5.7 step 2 makes exactly this the definition of a number for a numeric format, and SR-2.1/SR-3.2/SR-6.3 apply the same rule. Added for src/aioloxone/structure/units.py (_as_float, structure lane round 2), which hit on an unrelated select.py helper of the reference with the same two-line guard."

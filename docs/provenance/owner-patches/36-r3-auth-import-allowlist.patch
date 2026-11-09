@@ -1,0 +1,15 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index 89d1cbb..4ed04ac 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -211,7 +211,7 @@ reason = "AuthMachine.__init__ storing two of the keyword parameters auth.pyi pi
+ id = "test-auth-public-names-import"
+ pass = "exact"
+-tokens = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+-shape = "from aioloxone . protocol . auth import ( Action , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
+-reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth)."
++tokens = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
++shape = "from aioloxone . protocol . auth import ( Action , Authenticated , AuthMachine , AuthState , Emit , Fail , KeySalt , SecuredCommandExpired , SecuredCommandQueue , SecuredRequest , Send , Token , TokenKilled , parse_key_salt , refresh_delay , secured_reply_failure , unknown_user_suspected , )"
++reason = "A test importing the public names docs/provenance/interface/aioloxone/protocol/auth.pyi pins, in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass only. Added for tests/protocol/test_auth.py (R.3 lane auth); round 4 added `Authenticated`, the field-less AuthEvent of the snapshot (owner ruling 2026-11-08)."
+
+ [[allow]]
