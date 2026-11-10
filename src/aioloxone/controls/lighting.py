@@ -24,7 +24,6 @@ Three things hold across the whole file:
 from __future__ import annotations
 
 import json
-import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -35,7 +34,7 @@ from typing import ClassVar, Final
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import bits_of, format_wire_number, raw_number
+from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number
 from .inputs import Switch, digital_value_is_on
 
 __all__ = [
@@ -177,13 +176,8 @@ def lcv2_mood_id(value: object) -> str | None:
     if isinstance(value, str):
         text = value.strip()
         return text or None
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            return None
-        return str(int(value))
-    return None
+    number = whole_number(value)
+    return None if number is None else str(number)
 
 
 def lcv2_mood_is_off(mood_id: object) -> bool:
@@ -317,30 +311,41 @@ def lcv2_change_mood_command(mood_ids: Iterable[object] | None, mood_id: int | s
     return f"changeTo/{token}"
 
 
+def _mood_entry(entry: object) -> Mood | None:
+    """Read one ``moodList`` array element, or ``None`` when it is not a mood.
+
+    An element survives when it is an object, its ``id`` normalises through
+    :func:`lcv2_mood_id` **and** its ``name`` is text; a number, a list, a
+    missing id, an id that is a boolean, and a nameless or number-named entry
+    are all skipped rather than half-read [D §LCV2 4090-4124; the id and name
+    requirement is [S] because the document describes the fields and never
+    says what a partial entry means].
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    token = lcv2_mood_id(entry.get("id"))
+    name = entry.get("name")
+    if token is None or not isinstance(name, str):
+        return None
+    return Mood(id=token, name=name, raw=MappingProxyType(dict(entry)))
+
+
 def parse_mood_list(raw: object) -> tuple[Mood, ...]:
     """Parse the ``moodList`` JSON state into mood records, in list order.
 
     Accepts the streamed JSON text or an already-parsed list [D §LCV2
-    4090-4124].  An entry survives when it has a normalisable ``id`` **and** a
-    string ``name``; anything else is skipped — including an entry whose id is
-    a boolean or a container.  Unparseable JSON and a non-list are the empty
-    tuple: no moods known, which the plain turn-on rule then answers with the
-    documented ``plus`` fallback rather than a guess.
+    4090-4124].  Every array element goes through :func:`_mood_entry`, and the
+    tuple keeps the survivors **in array order** — the order is the list order,
+    and the plain turn-on rule plays the first mood outside the off table
+    (§Commands).  Unparseable JSON and a non-list are the empty tuple: no moods
+    known, which the plain turn-on rule then answers with the documented
+    ``plus`` fallback rather than a guess.
     """
     entries = _json_value(raw)
 
     if not isinstance(entries, list):
         return ()
-    moods: list[Mood] = []
-    for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        token = lcv2_mood_id(entry.get("id"))
-        name = entry.get("name")
-        if token is None or not isinstance(name, str):
-            continue
-        moods.append(Mood(id=token, name=name, raw=MappingProxyType(dict(entry))))
-    return tuple(moods)
+    return tuple(mood for entry in entries if (mood := _mood_entry(entry)) is not None)
 
 
 def _mood_ids_of(raw: object) -> tuple[str, ...] | None:
@@ -375,12 +380,16 @@ def percent_to_position(percent: float, min_value: float, max_value: float) -> f
     * an unusable ``min``/``max`` pair (the block reports one or neither, which
       the call site hands over as a degenerate range) passes the percent
       through unrescaled [S].
+
+    A percent that is not a finite number is refused rather than mapped —
+    :func:`number_argument` is that rule, shared with every other scale
+    argument of this layer.
     """
     if percent == 0:
         return 0.0
     if max_value <= min_value:
-        return float(percent)
-    clamped = min(max(percent, 0.0), 100.0)
+        return number_argument(percent)
+    clamped = number_argument(percent, minimum=0.0, maximum=100.0)
     return min_value + clamped * (max_value - min_value) / 100.0
 
 
@@ -393,6 +402,11 @@ def position_to_percent(position: float, min_value: float, max_value: float) -> 
     * otherwise ``(position - min) x 100 / (max - min)``, clamped to 0-100, with
       no rounding;
     * an unusable ``min``/``max`` pair passes the position through [S].
+
+    The read direction needs no argument check of its own: a ``position`` reaches
+    here decoded, and :func:`~aioloxone.controls._shared.raw_number` already
+    calls a non-finite number *no information* (README §Value reading rule 3),
+    so there is no ``nan`` to refuse on this side of the rescale.
     """
     if position <= min_value:
         return 0.0
@@ -448,7 +462,7 @@ def parse_color(raw: object) -> HsvColor | TempColor | None:
     temp_parts = _color_parts(raw, _TEMP_RE)
     if temp_parts is not None and len(temp_parts) == _TEMP_COMPONENTS:
         brightness = raw_number(temp_parts[0])
-        kelvin = _whole_number(temp_parts[1])
+        kelvin = whole_number(temp_parts[1])
         if brightness is not None and kelvin is not None:
             return TempColor(brightness=brightness, kelvin=kelvin)
     return None
@@ -467,18 +481,10 @@ def _numbers(parts: tuple[str, ...], count: int) -> tuple[float, ...] | None:
     return tuple(found)
 
 
-def _whole_number(value: object) -> int | None:
-    """Read a whole number (an id, index or kelvin value) or nothing."""
-    number = raw_number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
-
-
 def _detail_number(details: Mapping[str, object], keys: tuple[str, ...], default: int) -> int:
     """First whole number found under ``keys`` in order, else ``default``."""
     for key in keys:
-        number = _whole_number(details.get(key))
+        number = whole_number(details.get(key))
         if number is not None:
             return number
     return default
@@ -501,8 +507,13 @@ def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
 
 
 def _clamp_percent(value: float) -> float:
-    """Clamp a 0-100 continuous scale, keeping an explicit 0 as 0."""
-    return min(max(value, 0.0), 100.0)
+    """Clamp a 0-100 continuous scale, keeping an explicit 0 as 0.
+
+    The clamp, the refusal of a non-finite argument and the "both bounds come
+    from the document" rule are the shared layer's (:func:`number_argument`);
+    this only names the domain README §Arguments out of range gives a percent.
+    """
+    return number_argument(value, minimum=0.0, maximum=100.0)
 
 
 def _clamp_kelvin(kelvin: int, kelvin_range: tuple[int, int]) -> int:
@@ -522,7 +533,7 @@ def hsv_command(hue: float, saturation: float, value: float) -> str:
     under **LC-R.2c-2**.
     """
     return (
-        f"hsv({format_wire_number(min(max(hue, 0.0), 360.0))},"
+        f"hsv({format_wire_number(number_argument(hue, minimum=0.0, maximum=360.0))},"
         f"{format_wire_number(_clamp_percent(saturation))},"
         f"{format_wire_number(_clamp_percent(value))})"
     )
@@ -627,7 +638,7 @@ def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
         pairs = [
             (str(key), value)
             for key, value in scene_list.items()
-            if _whole_number(key) is not None and isinstance(value, str)
+            if whole_number(key) is not None and isinstance(value, str)
         ]
         return tuple(str(key) for key, _ in pairs), tuple(label for _, label in pairs)
     if isinstance(scene_list, list | tuple):
@@ -654,7 +665,7 @@ def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_
     active scene the list does not name is *no information* — no label is
     invented for it.
     """
-    number = _whole_number(value)
+    number = whole_number(value)
 
     if number is None:
         return None
@@ -1070,7 +1081,7 @@ class Dimmer(Control):
         the ``off`` → position 0 effect itself is [D]].  Owner decision N7 keeps
         its meaning: 0 % never falls through to the last level or a default.
         """
-        clamped = min(position, 100.0)
+        clamped = number_argument(position, maximum=100.0)
         if clamped <= 0:
             return "off"
         return format_wire_number(clamped)
@@ -1129,7 +1140,7 @@ class ColorPickerV2(Control):
             return parse_color(raw)
 
         if state_name == "sequenceColorIdx":
-            index = _whole_number(raw)
+            index = whole_number(raw)
             return None if index is None or index == -1 else index
         return None
 
@@ -1164,7 +1175,7 @@ class ColorPickerV2(Control):
 def _detail_number_opt(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
     """First whole number under ``keys``, or ``None`` when the block reports neither."""
     for key in keys:
-        number = _whole_number(details.get(key))
+        number = whole_number(details.get(key))
         if number is not None:
             return number
     return None
@@ -1230,12 +1241,12 @@ class LightsceneRGB(Control):
         4260-4262].  There is no colour-set command for this type [D absence].
         """
         if state_name == "activeScene":
-            return _whole_number(raw)
+            return whole_number(raw)
         if state_name == "color":
             return parse_color(raw)
 
         if state_name in ("red", "green", "blue"):
-            return _whole_number(raw)
+            return whole_number(raw)
         return None
 
     def command_on(self) -> str:
@@ -1279,6 +1290,24 @@ class LightsceneRGB(Control):
         return f"{self._scene_segment(scene_number)}/learn"
 
 
+def _central_reference(entry: object) -> CentralControlRef | None:
+    """Read one ``details.controls`` element, or ``None`` when it names nothing.
+
+    A member needs **both** halves — a uuid the consumer can resolve and a
+    whole-number id — so an entry that is not an object, or that carries one
+    half and not the other, is skipped instead of becoming a reference that
+    resolves to no control [D §Central Objects 1748-1782 ("skip entries missing
+    either")].
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    uuid = _reference(entry.get("uuid"))
+    identifier = whole_number(entry.get("id"))
+    if uuid is None or identifier is None:
+        return None
+    return CentralControlRef(uuid=uuid, id=identifier)
+
+
 class CentralLightController(Control):
     """The central light object: a member list, and no commands of its own.
 
@@ -1298,25 +1327,18 @@ class CentralLightController(Control):
     def typed_details(self) -> CentralLightControllerDetails:
         """``details.controls`` → member references, skipping incomplete entries."""
         entries = self.details.get("controls")
-        references: list[CentralControlRef] = []
-        if isinstance(entries, list):
-            for entry in entries:
-                if not isinstance(entry, Mapping):
-                    continue
-                uuid = _reference(entry.get("uuid"))
-                identifier = _whole_number(entry.get("id"))
-                if uuid is None or identifier is None:
-                    continue
-                references.append(CentralControlRef(uuid=uuid, id=identifier))
-        return CentralLightControllerDetails(controls=tuple(references))
+        candidates = entries if isinstance(entries, list) else ()
+        return CentralLightControllerDetails(
+            controls=tuple(ref for entry in candidates if (ref := _central_reference(entry)) is not None),
+        )
 
 
 #: The classes this module registers [D §LCV2 control types].  The registry
-#: itself is the shared module's :func:`aioloxone.controls.build_registry`: a
+#: itself is the package's :func:`aioloxone.controls.build_registry`: a
 #: name registered twice, by this module or any other, is a build error raised
 #: there (README §Registration), so this is a plain tuple and no lane edits
 #: another lane's file to add a line.
-TYPES: Final[tuple[type[Control], ...]] = (
+TYPES: tuple[type[Control], ...] = (
     LightControllerV2,
     Dimmer,
     EIBDimmer,

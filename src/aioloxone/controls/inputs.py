@@ -32,7 +32,7 @@ from typing import ClassVar, Final
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import format_wire_number, raw_bool, raw_number
+from ._shared import format_wire_number, number_argument, raw_bool, raw_number, whole_number
 
 __all__ = [
     "LOXONE_ERROR_VALUE",
@@ -301,27 +301,43 @@ class RadioOption:
 def radio_options(details: Mapping[str, object]) -> tuple[RadioOption, ...]:
     """Build the selectable list of a ``Radio`` block from its details.
 
-    ``outputs`` is an id → name map with ids 1-16 and gaps allowed [D §Radio
-    4860-4862]; entries are returned in ascending id order, and a key that is
-    not a whole number or a value that is not a label contributes nothing.
+    The id → label map is :func:`_radio_outputs`, read once; the list it returns
+    is then spelled out with the one choice the details add on top of it.
     The "all off" option (id 0) is offered **only when ``allOff`` is a
     non-empty label** — an empty ``allOff`` means the choice does not exist,
-    and no fallback label is invented [D §Radio 4857-4859 + S].
+    and no fallback label is invented [D §Radio 4857-4859 + S] — and the
+    remaining ids follow in ascending order, gaps included, because the
+    document's own numbering is the id [D §Radio 4860-4862].
     """
     options: list[RadioOption] = []
     all_off = details.get("allOff")
     if isinstance(all_off, str) and all_off:
         options.append(RadioOption(number=0, label=all_off))
-    outputs = details.get("outputs")
-    if isinstance(outputs, Mapping):
-        entries: list[tuple[int, str]] = []
-        for key, label in outputs.items():
-            number = raw_number(key)
-            if number is None or not number.is_integer() or not isinstance(label, str):
-                continue
-            entries.append((int(number), label))
-        options.extend(RadioOption(number=number, label=label) for number, label in sorted(entries))
+    outputs = _radio_outputs(details)
+    options.extend(RadioOption(number=number, label=outputs[number]) for number in sorted(outputs))
     return tuple(options)
+
+
+def _radio_outputs(details: Mapping[str, object]) -> Mapping[int, str]:
+    """Read ``details.outputs`` once: whole-number output id → label text.
+
+    ``outputs`` is an id → name map with ids 1-16 and gaps allowed [D §Radio
+    4860-4862].  A key that is not a whole number (the read is
+    :func:`whole_number`, the one whole-number read of this layer) and a value
+    that is not text contribute nothing: an unusable row is not an output, and
+    guessing a label would offer a choice the project never made.  The result
+    is read-only, and it is the same map :func:`radio_options` builds its list
+    from and :meth:`Radio.typed_details` publishes.
+    """
+    raw = details.get("outputs")
+    if not isinstance(raw, Mapping):
+        return MappingProxyType({})
+    labels: dict[int, str] = {}
+    for key, label in raw.items():
+        number = whole_number(key)
+        if number is not None and isinstance(label, str):
+            labels[number] = label
+    return MappingProxyType(labels)
 
 
 class UpDownDirection(StrEnum):
@@ -331,24 +347,50 @@ class UpDownDirection(StrEnum):
     DOWN = "down"
 
 
+#: The six documented rocker command words, keyed by the output they address
+#: and the action they ask for: ``UpOn``/``UpOff`` and ``DownOn``/``DownOff``
+#: activate and deactivate the two outputs, ``PulseUp``/``PulseDown`` are the
+#: one-shot impulses (Config 8.0+) [D §UpDown digital 5828-5848].  Both builders
+#: read this table, so the whole vocabulary of the type is one block of data
+#: with one citation.  It is also the single flip point for **LC-A.9-4**: which
+#: spelling a UI press should actually send is open, and the answer changes
+#: rows of this table (or the consumer's choice of action), never a builder.
+_UPDOWN_WORDS: Final[Mapping[tuple[UpDownDirection, str], str]] = MappingProxyType(
+    {
+        (UpDownDirection.UP, "activate"): "UpOn",
+        (UpDownDirection.UP, "deactivate"): "UpOff",
+        (UpDownDirection.UP, "pulse"): "PulseUp",
+        (UpDownDirection.DOWN, "activate"): "DownOn",
+        (UpDownDirection.DOWN, "deactivate"): "DownOff",
+        (UpDownDirection.DOWN, "pulse"): "PulseDown",
+    }
+)
+
+
+def _updown_word(direction: UpDownDirection, action: str) -> str:
+    """Look one rocker command word up in :data:`_UPDOWN_WORDS`."""
+    return _UPDOWN_WORDS[direction, action]
+
+
 def updown_pulse_command(direction: UpDownDirection) -> str:
     """One-shot impulse on one rocker output (``PulseUp`` / ``PulseDown``).
 
     [D §UpDown digital 5844-5848, Config 8.0+.]  Which spelling a UI press
-    should actually send is **LC-A.9-4**; this is the documented one-shot
-    pair and the single flip point for that open half.
+    should actually send is **LC-A.9-4**; the ``pulse`` rows of
+    :data:`_UPDOWN_WORDS` carry the documented one-shot pair, and that table is
+    the single flip point for the open half.
     """
-    return "PulseUp" if direction is UpDownDirection.UP else "PulseDown"
+    return _updown_word(direction, "pulse")
 
 
 def updown_hold_command(direction: UpDownDirection, *, active: bool = True) -> str:
     """Activate (``UpOn``/``DownOn``) or deactivate (``UpOff``/``DownOff``).
 
-    [D §UpDown digital 5828-5843.]  ``active`` selects On versus Off; the
-    direction selects the output.
+    [D §UpDown digital 5828-5843.]  ``active`` picks the action, ``direction``
+    the output, and the pair selects a row of :data:`_UPDOWN_WORDS` — the same
+    table :func:`updown_pulse_command` reads.
     """
-    side = "Up" if direction is UpDownDirection.UP else "Down"
-    return f"{side}{'On' if active else 'Off'}"
+    return _updown_word(direction, "activate" if active else "deactivate")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -564,14 +606,6 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _whole_number(value: object) -> int | None:
-    """Read an id or index: a whole number, never a rounded fraction."""
-    number = raw_number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
-
-
 def _clamped_value(value: float, minimum: float | None, maximum: float | None) -> str:
     """Format a number-valued setter argument (continuous scale).
 
@@ -579,11 +613,13 @@ def _clamped_value(value: float, minimum: float | None, maximum: float | None) -
     unknown bound the value goes out unclamped — the bounds are documented
     fields, not preconditions, and a clamp against a half-known domain would
     invent one (``docs/spec/controls/inputs.md`` §Slider / ValueSelector).
+    A ``nan`` or ``±inf`` argument is refused by the shared clamp before any
+    bound is consulted, so it can neither be laundered into a bound nor be
+    spelled onto the wire (README §Arguments out of range).
     """
-    clamped = value
-    if minimum is not None and maximum is not None:
-        clamped = min(max(value, minimum), maximum)
-    return format_wire_number(clamped)
+    if minimum is None or maximum is None:
+        return format_wire_number(number_argument(value))
+    return format_wire_number(number_argument(value, minimum=minimum, maximum=maximum))
 
 
 class Switch(Control):
@@ -701,7 +737,7 @@ class Pushbutton(Control):
         ``details.type`` 511 = scene, 71 = virtual input; a missing or other
         type is a plain push button — never "scene" [D §Pushbutton 4763-4767].
         """
-        raw_type = _whole_number(self.details.get("type"))
+        raw_type = whole_number(self.details.get("type"))
         if raw_type is None:
             return PushbuttonKind.PUSH_BUTTON
         try:
@@ -915,14 +951,7 @@ class Radio(Control):
     @property
     def typed_details(self) -> RadioDetails:
         """The ``allOff`` label and the id → name map with integer ids."""
-        outputs = self.details.get("outputs")
-        mapped: dict[int, str] = {}
-        if isinstance(outputs, Mapping):
-            for key, label in outputs.items():
-                number = _whole_number(key)
-                if number is not None and isinstance(label, str):
-                    mapped[number] = label
-        return RadioDetails(all_off=_text(self.details.get("allOff")), outputs=mapped)
+        return RadioDetails(all_off=_text(self.details.get("allOff")), outputs=_radio_outputs(self.details))
 
     @property
     def options(self) -> tuple[RadioOption, ...]:
@@ -932,7 +961,7 @@ class Radio(Control):
     def decode(self, state_name: str, raw: object) -> int | None:
         """Decode ``activeOutput`` as the active id; ``0`` is nothing selected."""
         if state_name == "activeOutput":
-            return _whole_number(raw)
+            return whole_number(raw)
         return None
 
     def command_select(self, output_id: int) -> str:
@@ -942,8 +971,14 @@ class Radio(Control):
         4873-4876].  An id this block does not offer is an enumeration miss:
         it refuses with ``argument_out_of_range`` and never reaches the wire,
         because a typo'd id is indistinguishable from success without a
-        read-back (README §Arguments out of range, ``ctl-in-007``).
+        read-back (README §Arguments out of range, ``ctl-in-007``).  A boolean
+        is refused on the same ground: ``True`` would compare equal to output
+        ``1`` and ``False`` to ``0``, so a flag accidentally passed here would
+        select, or reset, on a value that is not an id at all.
         """
+        if isinstance(output_id, bool):
+            msg = f"radio {self.name!r} cannot select the boolean {output_id!r}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         if output_id == 0:
             return "reset"
         if output_id in self.typed_details.outputs:
@@ -978,7 +1013,7 @@ class TextInput(Control):
     def typed_details(self) -> TextInputDetails:
         """``maxLength`` and ``retain``, both optional."""
         return TextInputDetails(
-            max_length=_whole_number(self.details.get("maxLength")),
+            max_length=whole_number(self.details.get("maxLength")),
             retain=raw_bool(self.details.get("retain")),
         )
 
@@ -1117,7 +1152,12 @@ class TextState(Control):
 #: input type here is also what makes the light controller's Switch-typed
 #: circuits resolve (§LCV2 Subcontrols), and that needs no edit in the lighting
 #: module.
-TYPES: Final[tuple[type[Control], ...]] = (
+#: The classes this module registers.  Registration is the package's
+#: :func:`aioloxone.controls.build_registry` over ``AREA_MODULES``: a name
+#: registered twice, by this module or any other, is a build error raised
+#: there (README §Registration), so exporting this tuple is the whole mechanism
+#: and no lane edits another lane's file to add a row.
+TYPES: tuple[type[Control], ...] = (
     Switch,
     TimedSwitch,
     Pushbutton,

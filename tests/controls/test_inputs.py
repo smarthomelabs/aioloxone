@@ -12,6 +12,7 @@ expectation (README §Vectors).
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Mapping
 from dataclasses import fields
@@ -289,6 +290,52 @@ def test_rocker_command_spellings() -> None:
     assert fields(control.typed_states) == ()  # the state holder is deliberately empty
 
 
+def test_the_six_rocker_words_are_one_table_both_builders_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The type's whole vocabulary is one table, and no builder re-spells it.
+
+    [D §UpDown digital 5828-5848 lists exactly these six words.]  Keeping them
+    in one mapping keyed by direction and action is what makes **LC-A.9-4** —
+    which spelling a UI press should send — a row edit rather than a change to
+    two builders.  Three halves are pinned here: the six documented words, the
+    module holding no second copy of any of them, and both pinned builders
+    following the table when it is swapped under them — the last one is what a
+    builder that re-spelled the word from the enum would fail, since the text it
+    produced would still be right.
+    """
+    table = inputs._UPDOWN_WORDS  # noqa: SLF001 - the point of the test is the private table itself
+    assert dict(table) == {
+        (UpDownDirection.UP, "activate"): "UpOn",
+        (UpDownDirection.UP, "deactivate"): "UpOff",
+        (UpDownDirection.UP, "pulse"): "PulseUp",
+        (UpDownDirection.DOWN, "activate"): "DownOn",
+        (UpDownDirection.DOWN, "deactivate"): "DownOff",
+        (UpDownDirection.DOWN, "pulse"): "PulseDown",
+    }
+    # The module holds no second copy of any of the six words.
+    source = inspect.getsource(inputs)
+    words = list(table.values())
+    assert len(words) == len(set(words)) == 6
+    for word in words:
+        assert source.count(f'"{word}"') == 1, word
+    built = {
+        (direction, action): word
+        for direction in UpDownDirection
+        for action, word in (
+            ("pulse", updown_pulse_command(direction)),
+            ("activate", updown_hold_command(direction)),
+            ("deactivate", updown_hold_command(direction, active=False)),
+        )
+    }
+    assert built == dict(table)
+
+    swapped = {(direction, action): f"word-{direction.value}-{action}" for (direction, action) in table}
+    monkeypatch.setattr(inputs, "_UPDOWN_WORDS", swapped)
+    assert updown_hold_command(UpDownDirection.UP) == "word-up-activate"
+    assert updown_hold_command(UpDownDirection.DOWN, active=False) == "word-down-deactivate"
+    assert updown_pulse_command(UpDownDirection.UP) == "word-up-pulse"
+    assert updown_pulse_command(UpDownDirection.DOWN) == "word-down-pulse"
+
+
 @pytest.mark.parametrize("loxone_type", ["UpDownAnalog", "Slider"])
 def test_setpoint_bounds_and_error_flag(loxone_type: str) -> None:
     """A value 0.0 is a position; ``error`` is the documented companion [D §Slider 5206-5210]."""
@@ -317,6 +364,30 @@ def test_unknown_bounds_send_the_value_unclamped() -> None:
     """A block that reports no bounds has no domain to clamp against [S]."""
     assert build("Slider").command_set_value(150) == "150"
     assert build("Slider", details={"min": 10}).command_set_value(-3) == "-3"
+
+
+@pytest.mark.parametrize("loxone_type", ["UpDownAnalog", "Slider", "ValueSelector"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_number_setters_refuse_a_value_that_is_not_a_number(loxone_type: str, value: float) -> None:
+    """``nan`` and ``±inf`` never reach the wire, clamped or not (README §Numbers on the wire).
+
+    Two ways this could go wrong, both refused here: the clamp would rewrite
+    ``+inf`` into whichever bound it hits and so send a setpoint nobody asked
+    for, and ``nan`` compares false against every bound, so it would sail
+    through a clamp and be spelled ``nan`` into the action segment.  README
+    §Value reading rule 3 calls a non-finite number *no information*, so the
+    word is ``argument_out_of_range`` (§Arguments out of range), and the
+    refusal is the shared argument check — here with bounds reported, below
+    with none, and in the formatter itself for any builder that skips the
+    clamp.
+    """
+    bounded = build(loxone_type, details={"min": 10, "max": 90})
+    unbounded = build(loxone_type)
+    for control in (bounded, unbounded):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            control.command_set_value(value)
+        assert excinfo.value.reason == "argument_out_of_range"
+        assert excinfo.value.args[0] == f"{value!r} is not a finite number"
 
 
 def test_value_selector_range_arrives_as_states() -> None:
@@ -367,6 +438,40 @@ def test_radio_refuses_an_output_it_does_not_offer() -> None:
     with pytest.raises(LoxoneArgumentError) as excinfo:
         control.command_select(4)
     assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_radio_select_refuses_a_boolean_that_would_compare_equal_to_an_id() -> None:
+    """A flag is not an output id, even though ``True == 1`` and ``False == 0``.
+
+    Left unchecked, ``command_select(True)`` would activate output 1 and
+    ``command_select(False)`` would answer ``reset`` — two selections a caller
+    never asked for, and neither is an id the block offers.
+    """
+    control = build("Radio", details={"allOff": "None", "outputs": {"1": "a", "2": "b"}})
+    for flag in (True, False):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            control.command_select(flag)
+        assert excinfo.value.reason == "argument_out_of_range"
+    assert control.command_select(1) == "1"  # the id next to the refused flag still works
+
+
+def test_radio_options_are_built_from_the_detail_output_map() -> None:
+    """``options`` is the published ``outputs`` map, spelled with the all-off row.
+
+    The block's ``typed_details.outputs`` is the one read of
+    ``details.outputs``; the selectable list is that map plus the id 0 row the
+    ``allOff`` label offers, in ascending id order, gaps kept [D §Radio
+    4857-4862].
+    """
+    details = {"allOff": "None", "outputs": {"5": "c", "1": "a", "2": 7, "junk": "d"}}
+    control = build("Radio", details=details)
+    published = dict(control.typed_details.outputs)
+    assert published == {1: "a", 5: "c"}
+    assert [(option.number, option.label) for option in control.options] == [
+        (0, "None"),
+        *[(number, published[number]) for number in sorted(published)],
+    ]
+    assert [option.number for option in radio_options({"outputs": details["outputs"]})] == [1, 5]
 
 
 def test_radio_details_skip_output_entries_that_are_not_usable() -> None:

@@ -1,17 +1,24 @@
 """Shared primitives for every controls family.
 
-Three decoders and one formatter, each owned here so a family file never
-re-invents them:
+Three value readers, one argument check and one formatter, each owned here so a
+family file never re-invents them:
 
 * :func:`raw_number` and :func:`raw_bool` implement
   ``docs/spec/controls/README.md`` §Value reading rules 1-4 — missing and
   zero are different facts, a boolean is not a number, an unreadable value
   is *no information* (never a guess, never zero), and a numeric string is
   the number it spells.
-* :func:`bits_of` is the integer read behind a bit-mask state; the
-  "Bit n" numbering itself is README §Bit bases (a 1-based list decodes
-  ``1 << (n - 1)``, open as **LC-A.12-2**) and belongs to the family that
-  owns the mask, not to this read.
+* :func:`whole_number` is the one read for anything a block counts in whole
+  units — an output id, a scene number, a sequence index, a bit mask — and
+  :func:`bits_of` is its mask spelling.  The "Bit n" numbering itself is
+  README §Bit bases (a 1-based list decodes ``1 << (n - 1)``, open as
+  **LC-A.12-2**) and belongs to the family that owns the mask, not to this
+  read.
+* :func:`number_argument` is the argument side of the same discipline:
+  README §Arguments out of range puts continuous scales on the *clamping*
+  side, so one function does the clamping for the whole layer — into whichever
+  bounds the block published — and refuses a value that is not a finite number
+  at all.
 * :func:`format_wire_number` is the single number-formatting site of this
   layer — README §Numbers on the wire: decimal dot, shortest plain decimal,
   no exponent, no trailing ``.0``, no float noise. It is the flip point for
@@ -19,19 +26,39 @@ re-invents them:
   separator inside ``hsv(...)``/``temp(...)`` arguments): one function, one
   edit, every builder in the layer follows.
 
-Registration is *not* here.  README §Registration puts the type table in
-:func:`aioloxone.controls.build_registry`: a family module exports its ``TYPES``
-tuple and that shared function folds the tuples of every family into one
-``Loxone type -> class`` map, raising when a name arrives twice.  This file
-holds value reads and the number format, and nothing that decides which classes
-exist — so one family's decoders never depend on another family's list.
+The refusal of a non-finite argument is written **once**, in
+:func:`_refuse_non_finite`, and both gates a wire-bound number passes through
+call it: :func:`number_argument` on the way in (before a clamp can rewrite
+``inf`` into a domain bound) and :func:`format_wire_number` on the way out (so
+no builder can spell ``nan`` into a command even if it forgets the clamp).
+
+Registration is *not* here.  README §Registration wants each family module to
+register its own type names through one shared registry hook rather than edit a
+list that another lane owns; the committed interface puts that hook in the
+package — ``build_registry`` and ``AREA_MODULES`` in
+``aioloxone/controls/__init__.py`` — and a family module registers by exporting
+its ``TYPES`` tuple and nothing else.  One README sentence places the hook in
+this file instead; that wording difference is with the owner (the lane report
+carries it as a spec gap) and does not move the code.  What stays true either
+way is the reason for the rule: this file holds value reads and the number
+format, and nothing that decides which classes exist — so one family's
+decoders never depend on another family's list.
 """
 
 from __future__ import annotations
 
 import math
 
-__all__ = ["bits_of", "format_wire_number", "raw_bool", "raw_number"]
+from aioloxone.errors import LoxoneArgumentError
+
+__all__ = [
+    "bits_of",
+    "format_wire_number",
+    "number_argument",
+    "raw_bool",
+    "raw_number",
+    "whole_number",
+]
 
 #: Words a digital state may spell instead of a number.  This spelling is
 #: the decoder's own contract; no Loxone document defines them [D absence],
@@ -104,24 +131,80 @@ def raw_bool(value: object) -> bool | None:
     return None
 
 
-def bits_of(value: object) -> int | None:
-    """Read ``value`` as a bit-mask integer, or ``None`` when it carries none.
+def whole_number(value: object) -> int | None:
+    """Read ``value`` as a whole number, or ``None`` when it carries none.
 
-    The read itself is only the integer: which bit a mask position is
-    (1-based ``1 << (n - 1)`` by README §Bit bases, the single flip being
-    **LC-A.12-2**) is decided by the family that owns the mask.  Numbers
-    and numeric strings decode by :func:`raw_number`; a mask is counted in
-    whole bits, so a non-integral number is no information rather than a
-    truncation (README §Value reading rule 3).  A negative integer is kept
-    as sent — some states use ``-1`` as their own documented reading, and
+    The one read for every quantity a block counts in whole units — an output
+    id, a scene number, a sequence index, a bit mask — so no family file can
+    round an id or accept ``2.5`` as the third something.  The number rule is
+    :func:`raw_number`'s, and a non-integral number is *no information* rather
+    than a truncation (README §Value reading rule 3).  A negative integer is
+    kept as sent — some states use ``-1`` as their own documented reading, and
     reinterpreting it here would delete that fact.
     """
     number = raw_number(value)
-    if number is None:
-        return None
-    if not number.is_integer():
+    if number is None or not number.is_integer():
         return None
     return int(number)
+
+
+def bits_of(value: object) -> int | None:
+    """Read ``value`` as a bit-mask integer, or ``None`` when it carries none.
+
+    This is :func:`whole_number` under its mask name: a mask is a whole number
+    and nothing more.  Which bit a mask position is (1-based ``1 << (n - 1)``
+    by README §Bit bases, the single flip being **LC-A.12-2**) is decided by
+    the family that owns the mask, not by this read.
+    """
+    return whole_number(value)
+
+
+def _refuse_non_finite(value: float) -> float:
+    """Return ``value`` when the wire can carry it, and refuse everything else.
+
+    ``nan``, ``inf`` and ``-inf`` are not points on any documented domain:
+    README §Value reading rule 3 already calls a non-finite number *no
+    information* on the read side, and a command argument that is not a number
+    is not a request the consumer can honour.  A clamp cannot rescue one
+    either — ``nan`` compares false against every bound, so clamping hands it
+    through unchanged, and ``±inf`` is silently rewritten into whichever bound
+    it happens to hit.  So this refuses with ``LoxoneArgumentError`` and the
+    spec's own word for "this argument is not in the domain",
+    ``argument_out_of_range`` (README §Arguments out of range).
+
+    This is the only place that refusal is written; :func:`number_argument`
+    and :func:`format_wire_number` both call it, so it cannot be bypassed from
+    either side.
+    """
+    if not math.isfinite(value):
+        msg = f"{value!r} is not a finite number"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return value
+
+
+def number_argument(value: float, *, minimum: float | None = None, maximum: float | None = None) -> float:
+    """Return one continuous-scale command argument, clamped into its domain.
+
+    README §Arguments out of range splits command arguments in two and puts a
+    scale — percent, position, brightness, hue — on the clamping side: the wire
+    value is always inside the domain the document states, and an explicit
+    ``0`` survives the clamp as ``0`` (owner decision N7).  Each family names
+    its own domain and passes it in here, so the clamp is written once for the
+    layer.
+
+    A bound of ``None`` means the block never published that half of its
+    domain, and the value passes that side unclamped — inventing a bound the
+    block did not report would be a guess about hardware
+    (``docs/spec/controls/inputs.md`` §Slider / ValueSelector).  A value that
+    is not a finite number never reaches the clamp at all:
+    :func:`_refuse_non_finite` refuses it first.
+    """
+    argument = _refuse_non_finite(value)
+    if minimum is not None:
+        argument = max(argument, minimum)
+    if maximum is not None:
+        argument = min(argument, maximum)
+    return argument
 
 
 def format_wire_number(value: float) -> str:
@@ -130,14 +213,18 @@ def format_wire_number(value: float) -> str:
     Decimal dot, shortest plain decimal: no exponent, no trailing ``.0``
     (``22.0`` → ``22``) and no float noise (``21.500000000000004`` →
     ``21.5``).  This is the only place this layer turns a number into wire
-    text, so it is the one-line flip for **LC-R.2c-2**.
+    text, so it is the one-line flip for **LC-R.2c-2** — and the last gate a
+    number passes on its way to the wire, which is why it refuses a non-finite
+    argument too: a builder that skipped :func:`number_argument` must still
+    never spell ``nan`` or ``inf`` into a command.
     """
-    if value == 0:
+    number = _refuse_non_finite(value)
+    if number == 0:
         # A signed zero must not reach the wire as "-0".
         return "0"
-    shortest = f"{value:.{_WIRE_SIGNIFICANT_DIGITS}g}"
+    shortest = f"{number:.{_WIRE_SIGNIFICANT_DIGITS}g}"
     if "e" in shortest or "E" in shortest:
         # Plain decimals only: widen a magnitude the general format writes
         # in exponent form, then trim the padding the fixed format adds.
-        shortest = f"{value:.{_WIRE_SIGNIFICANT_DIGITS}f}".rstrip("0").rstrip(".")
+        shortest = f"{number:.{_WIRE_SIGNIFICANT_DIGITS}f}".rstrip("0").rstrip(".")
     return shortest

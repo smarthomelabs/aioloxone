@@ -15,9 +15,10 @@ Spec: ``docs/spec/controls/lighting.md`` (§Mood ids are text tokens,
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -25,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from aioloxone.controls import lighting
+from aioloxone.controls import _shared, inputs, lighting
 from aioloxone.controls.lighting import (
     ALL_ON_MOOD_ID,
     CIRCUIT_LEVEL_STATES,
@@ -384,6 +385,49 @@ def test_parse_mood_list_keeps_named_entries_and_drops_the_unreadable() -> None:
     assert moods[0].raw["shortName"] == "C"
 
 
+def test_parse_mood_list_drops_an_entry_without_a_name() -> None:
+    """An id alone is not a mood: the entry needs a text ``name`` as well [S].
+
+    The document describes a ``moodList`` entry as carrying ``name``, ``id`` and
+    the rest [D §LCV2 4090-4124] but never says what a nameless entry means, so
+    the reader keeps only what it can name — a missing name, a null name and a
+    numeric name are all *no mood*, and the moods around them survive in array
+    order.
+    """
+    raw = json.dumps(
+        [
+            {"id": "ID1"},
+            {"id": "ID2", "name": None},
+            {"id": "ID3", "name": 7},
+            {"id": "ID4", "name": "Named"},
+        ],
+    )
+    moods = parse_mood_list(raw)
+    assert [(mood.id, mood.name) for mood in moods] == [("ID4", "Named")]
+
+
+def test_the_layer_reads_whole_numbers_in_one_place() -> None:
+    """One whole-number read for the layer, used by both family modules [S].
+
+    An id, a scene number, a mask: each is counted in whole units, and a second
+    copy of the read is a second place where a fraction could start rounding.
+    So the shared function is what both modules bind, neither keeps a private
+    variant, and the mask reader is the same read under its mask name.
+    """
+    for family in (lighting, inputs):
+        assert vars(family)["whole_number"] is _shared.whole_number
+        assert "_whole_number" not in vars(family)
+        assert "_local_whole_number" not in vars(family)
+        # the read itself lives in one file: neither family spells is_integer()
+        assert "is_integer" not in inspect.getsource(family)
+    assert _shared.bits_of("3") == _shared.whole_number("3") == 3
+    assert _shared.whole_number(2.5) is None
+    flag: object = True
+    assert _shared.whole_number(flag) is None
+    assert _shared.whole_number(" 4 ") == 4
+    assert _shared.whole_number(-1) == -1  # a state's own -1 reading survives the read
+
+
 @pytest.mark.parametrize("raw", [None, "", "not json", "[]", "{}", 5, b"[1,2]"])
 def test_parse_mood_list_never_raises(raw: object) -> None:
     """Malformed or absent mood text is an empty tuple, never an exception."""
@@ -627,3 +671,42 @@ def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     assert excinfo.value.reason == "argument_out_of_range"
     assert lighting.lightscene_scene_command(0) == "0"  # 0 is unusual but not impossible
     assert lighting.lightscene_scene_command(12) == "12"
+
+
+@pytest.mark.parametrize("not_a_number", [float("nan"), float("inf"), float("-inf")])
+def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -> None:
+    """No builder spells ``nan`` or ``±inf``: the argument check refuses it first.
+
+    README §Value reading rule 3 calls a non-finite number *no information* on
+    the read side, and §Arguments out of range gives the word
+    ``argument_out_of_range`` on the write side.  A clamp cannot rescue such a
+    value — ``nan`` compares false against every bound so it passes a clamp
+    untouched, and ``+inf`` is silently rewritten into whichever bound it hits —
+    so the check sits ahead of the clamp, in the shared
+    :func:`aioloxone.controls._shared.number_argument`, and every builder here
+    runs its number through it.  Each builder of the layer gets its own line
+    below, because each has its own domain and its own way to go wrong.
+    """
+    picker = build("ColorPickerV2", details={"TWMin": 2700, "TWMax": 6500})
+    dimmer = build("Dimmer", states=("position", "min", "max"))
+    every_call: dict[str, Callable[[], object]] = {
+        "percent_to_position": lambda: percent_to_position(not_a_number, 10, 90),
+        "hsv_command.hue": lambda: hsv_command(not_a_number, 50, 50),
+        "hsv_command.saturation": lambda: hsv_command(10, not_a_number, 50),
+        "hsv_command.value": lambda: hsv_command(10, 50, not_a_number),
+        "temp_command.brightness": lambda: temp_command(not_a_number, 4000),
+        "plan_turn_on.requested": lambda: plan_turn_on(request_brightness_pct=not_a_number),
+        "plan_turn_on.last_known": lambda: plan_turn_on(brightness_pct=not_a_number),
+        "plan_turn_on.request_hsv": lambda: plan_turn_on(request_hsv=HsvColor(hue=not_a_number, saturation=1, value=1)),
+        "plan_temp_turn_on": lambda: plan_temp_turn_on(request_kelvin=4000, request_brightness_pct=not_a_number),
+        "Dimmer.command_set_position": lambda: dimmer.command_set_position(not_a_number),
+        "picker.command_hsv": lambda: picker.command_hsv(10, 50, not_a_number),
+        "picker.command_temp": lambda: picker.command_temp(not_a_number, 4000),
+        "picker.command_set_brightness": lambda: picker.command_set_brightness(not_a_number),
+        "format_wire_number": lambda: _shared.format_wire_number(not_a_number),
+    }
+    for name, call in every_call.items():
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            call()
+        assert excinfo.value.reason == "argument_out_of_range", name
+        assert excinfo.value.args[0] == f"{not_a_number!r} is not a finite number", name
