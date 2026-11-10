@@ -235,3 +235,65 @@ owner-only (`scripts/provenance/`), so nothing was masked; the reviewer judges.
 * **R.3 testing lane**: §4's four behaviours, then delete `SpecFake`.
 * **B.x (integration)**: `client.probe` is the typed config-flow probe; persist
   `client.client_uuid` beside the token.
+
+## Round 2 (2026-11-10) — answer to the review's CHANGES
+
+Still uncommitted in the worktree (the owner commits under his override). A
+fourth prepared message covers this round:
+`…/scratchpad/commits/4-round2.txt` (`fix(transport): answer the WP-A.6 review: …`).
+Messages 1-3 are unchanged; commit them first, then 4. Only this report is
+committed on the branch.
+
+### Fixes
+
+| Review item | Change | Test (non-vacuity: reintroduced defect → failing test) |
+|---|---|---|
+| 1 MAJOR — a non-structure file answer became the structure | `_parse_matching`: the body is parsed off the loop and accepted only when its `lastModified` equals the version-token marker; saved and applied only after that; otherwise the pass fails with `LoxoneConnectionError`. A stored document that does not match is downloaded again | `test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[ll-refusal / json-not-a-structure / unparsable]`, `::test_a_corrupt_cached_document_is_downloaded_again` (dropping the marker check fails `[ll-refusal]`) |
+| 2 MAJOR — `start_updates()` blind to the pass ending | `_finish_pass` wakes the table wait; `_raise_if_ended()` raises the pass's own error (4003 → `LoxoneUserBlockedError`) | `::test_a_4003_close_during_the_table_window_is_the_fatal_error` (< 1 s), `::test_close_during_the_table_window_returns_promptly` (not waking the wait fails the first) |
+| 3 — `close()` during the HTTP phase | the HTTP phase runs inside the pass task, so `close()` cancels it; a non-library exception there propagates as a defect | `::test_close_during_the_http_phase_stops_the_pass` (only `/jdev/cfg/apiKey` is ever requested; shielding the phase fails it) |
+| 4 — unguarded `set_exception` | `done()` guard | `::test_a_late_unreadable_reply_after_a_timeout_does_not_end_the_pass` (unguarded fails it) |
+| 5 — `_pass_authenticated` guard unpinned (M3b) | pragma removed | `::test_the_pass_learns_authentication_only_from_the_machine` with a machine that never emits `Authenticated` (M3b now fails it) |
+| 6 — TLS failures retried | `aiohttp.ClientSSLError` (covers `ClientConnectorCertificateError` and `ClientConnectorSSLError`) raises at once | `::test_a_tls_failure_is_not_retried` (catching another class fails it) |
+| 7 — refresh vs structure download | the refresh loop starts after `_load_structure` | `::test_no_refresh_runs_while_the_file_is_outstanding` — 1 s token, file delayed 1.5 s, records every client send while the file request is outstanding (starting the loop early fails it) |
+| 8 — `kill_token()` after `close()` | `docs/transport.md`: call `kill_token()` before `close()` (HA: in the unload path of a removed entry) | docs only |
+| ruling — credential text states | `_redacted_text`: `structure.index.redact_value(uuid, text)` (SR-7.1/SR-7.6, the structure's one rule) before the state cache, the `StateValue` delivery and the `TextStateEvent` | `::test_credential_text_states_are_never_cached_or_delivered_raw` (an `NfcCodeTouch` `lastcode` pushed as text: subscriber, snapshot, cache and event all carry `REDACTION`; skipping the step fails it) |
+| reason words | HTML 404 → `LoxoneUnsupportedError(reason="route-unknown")` | `test_http.py::test_the_html_404_page_is_unsupported` asserts the word |
+| floor single source | — | `::test_the_two_firmware_floor_refusals_agree` (9.3, 10.1, 10.2, 17.0: `check_firmware_floor` and `AuthMachine.start` refuse alike, same reason word) |
+
+The test-local `SpecFake` gained three knobs for this round (`file_answer`,
+`file_delay`, `file_answered_at`); the testing lane's list in the review's §4
+covers them under "a fault on the file request".
+
+### Owner items
+
+* **TODO (owner ruling 2026-11-10, `Target.serial: str | None`):** `target.serial`
+  stays `None` here; once the contract snapshot update lands, A.7 (or that update)
+  sets it from the probe's `snr` (`client.probe.serial`). `contract.py` untouched.
+* **Reason words to add to transport §10 (owner spec amendment):**
+  `dyndns-host-form`, `firmware-below-floor`, `secured-queue-expiry`, and
+  row 10's `route-unknown`.
+* **Spec follow-up (from the review):** protocol §3.5's file-answer rule says
+  nothing about an LL refusal of the file request; the transport now rejects any
+  answer whose `lastModified` differs from the version token.
+* Patch 41 (allow-list) is the owner's to apply.
+
+### Notes for A.7 (not changed here)
+
+* `_updates_latched` is written and never read — A.7's re-arm reads it.
+* `state` stays `CONNECTED`, `_connected` stays `True` and `snapshot()` stays
+  non-`None` after a pass ends; the supervisor owns the flip to `RECONNECTING`.
+* Two concurrent `start_updates()` calls both send `enablebinstatusupdate`.
+* The table window is measured on two clocks (`asyncio.timeout` for the wait,
+  `clock.monotonic` for the arrivals).
+* The pass task lives outside the TaskGroup it owns; `close()` cancels it.
+
+### Verification (round 2)
+
+| Command | Result |
+|---|---|
+| `uv run ruff check .` / `ruff format --check .` | pass |
+| `uv run mypy` | only the base's own errors; 0 in `src/aioloxone/transport`, `tests/transport` |
+| `uv run pytest tests/transport --cov=aioloxone.transport` | 237 passed; `cloud`/`http`/`tuning`/`__init__` 100 %, `rules` 98.96 %, `websocket` 97.04 %, `session` 96.37 % |
+| `uv run pytest --continue-on-collection-errors` | 11 failed, 2882 passed, 18 errors; base 11 / 2645 / 18 — +237, identical failure set (0 new, 0 fixed) |
+| `scripts/check_coverage.py` | exit 1 on the same 9 `controls/*` modules as the base; transport all above 95 % |
+| blocking gate, the 16 package files, allow-list = `main` + patches 37-41 in a scratch copy (`PROVENANCE_ALLOWLIST=…`, unsandboxed) | **exit 0**: similarity 0, prerewrite 0, citations 0. With `r3/integration`'s allow-list + 41 alone, `tuning.py` stays flagged — it needs an entry from 37-40 too |
