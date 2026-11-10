@@ -15,11 +15,12 @@ from datetime import timedelta
 import aiohttp
 import pytest
 
+from aioloxone.contract import TokenChanged, TokenData
 from aioloxone.protocol import commands
 from aioloxone.protocol.crypto import HashAlg, encrypt_command, hmac_hex, user_password_hash
 from aioloxone.protocol.ll import BareJson, LLResponse, parse_ll
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
-from aioloxone.testing import AuthMode, FakeMiniserver, LlCode401, UserAccount
+from aioloxone.testing import AuthMode, FakeMiniserver, LlCode401, UserAccount, run_harness
 from aioloxone.testing.server import FAKE_PASSWORD, FAKE_USER
 
 from .conftest import CLIENT_UUID, FIXED_NOW, RawClient
@@ -399,3 +400,96 @@ async def test_auth_mode_none_switches_the_gate_off(raw: Connect, client_session
         reply = parse_ll(await response.text())
     assert isinstance(reply, LLResponse)
     assert reply.value == client.fake.last_modified
+
+
+# -- client-side conformance scenarios (testing §9.3), through the harness ------------------
+#
+# The real MiniserverClient against the fake: conformance of the client with the
+# fake as the device. The fake's own rows are proven above on raw aiohttp (§8.3).
+
+
+async def _stored_token(client_session: aiohttp.ClientSession, fake: FakeMiniserver) -> TokenData:
+    tokens: list[TokenData] = []
+    async with run_harness(client_session=client_session, fake=fake) as harness:
+        harness.session.subscribe_events(
+            lambda event: tokens.append(event.token) if isinstance(event, TokenChanged) else None
+        )
+        await harness.session.connect()
+    assert len(tokens) == 1
+    return tokens[0]
+
+
+def _token_routes(fake: FakeMiniserver, start: int) -> list[str]:
+    return [
+        command.route for command in fake.sent[start:] if command.transport == "ws" and command.route != "keepalive"
+    ]
+
+
+async def test_kit_stale_key_retry_strict(
+    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+) -> None:
+    """``kit-stale-key-retry`` (strict): the first 401 costs exactly one fresh-key retry; the token survives."""
+    fake = await make_fake()
+    token = await _stored_token(client_session, fake)
+    fake.config.ll_code_401 = LlCode401(count=1)  # the one 401 the strict device answers
+    start = len(fake.sent)
+    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+        await harness.session.connect()
+        assert harness.session.token is not None
+        assert harness.session.token.token == token.token
+    assert _token_routes(fake, start)[:5] == [
+        "jdev/sys/keyexchange",
+        "jdev/sys/getkey",
+        "authwithtoken",
+        "jdev/sys/getkey",
+        "authwithtoken",
+    ]
+    assert "jdev/sys/getjwt" not in _token_routes(fake, start)
+
+
+async def test_kit_stale_key_retry_reusable_key(
+    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+) -> None:
+    """``kit-stale-key-retry`` (``stale_key_401_after=2``): no retry is needed and none happens."""
+    fake = await make_fake(stale_key_401_after=2)
+    token = await _stored_token(client_session, fake)
+    start = len(fake.sent)
+    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+        await harness.session.connect()
+    routes = _token_routes(fake, start)
+    assert routes.count("authwithtoken") == 1
+    assert routes.count("jdev/sys/getkey") == 1
+
+
+async def test_kit_keyexchange_401(
+    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+) -> None:
+    """``kit-keyexchange-401``: connection class, ``public-key-stale``, no in-pass retry or re-fetch."""
+    from aioloxone.errors import LoxoneAuthError, LoxoneConnectionError
+
+    fake = await make_fake(keyexchange_401=True)
+    async with run_harness(client_session=client_session, fake=fake) as harness:
+        with pytest.raises(LoxoneConnectionError) as caught:
+            await harness.session.connect()
+    assert not isinstance(caught.value, LoxoneAuthError)
+    assert caught.value.reason == "public-key-stale"
+    routes = [command.route for command in fake.sent]
+    assert routes.count("jdev/sys/keyexchange") == 1
+    assert routes.count("jdev/sys/getPublicKey") == 1
+
+
+async def test_kit_one_time_key_through_the_client(
+    client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
+) -> None:
+    """``kit-one-time-key``: every token-hash command of a pass rides its own key; none reuses one."""
+    fake = await make_fake()
+    token = await _stored_token(client_session, fake)
+    start = len(fake.sent)
+    async with run_harness(client_session=client_session, fake=fake, token=token) as harness:
+        await harness.setup()
+        await harness.session.kill_token()
+    routes = _token_routes(fake, start)
+    hashed = [index for index, route in enumerate(routes) if route in {"authwithtoken", "jdev/sys/killtoken"}]
+    assert len(hashed) == 2
+    assert all(routes[index - 1] == "jdev/sys/getkey" for index in hashed)
+    assert token.token in fake.revoked_tokens
