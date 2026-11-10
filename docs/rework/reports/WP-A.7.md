@@ -96,7 +96,7 @@ the file restored byte-identically (sha256 checked).
 | `SlotsExhausted` on every attempt | `test_slots_exhausted_is_reported_once_per_outage` |
 | `reset_backoff` ignored | `test_a_user_change_reconnects_promptly_from_attempt_zero[4004,4005]` |
 | 4007 floor dropped | `test_a_firmware_update_backs_off_at_least_a_minute` |
-| `close()` not cancelling the back-off | `test_the_supervisor_alone_closes_promptly_and_stays_closed` |
+| `close()` not cancelling the back-off | ~~`test_the_supervisor_alone_closes_promptly_and_stays_closed`~~ — **false in round 1** (the test's own `wait_for` cancelled the task and hid the defect; the review's M14 survived). Fixed and re-proved in Round 2 |
 | a defect retried as a connection loss | `test_a_defect_in_the_pass_factory_propagates_out_of_run` |
 
 ## 4. The final policy table
@@ -174,7 +174,7 @@ Generated from `POLICY_ROWS` (identical to `docs/transport.md`, pinned by
 
 ### 6.3 Out-of-scope findings / owner items
 
-1. **First-pass 401 has no window.** CG-G10-1 interim rule 4 makes a 401
+1. **First-pass 401 has no window.** *(Resolved in Round 2 by the owner ruling of 2026-11-11.)* CG-G10-1 interim rule 4 makes a 401
    during `connect()` raise at once; an HA restart during a Miniserver reboot
    gets an immediate `LoxoneInvalidCredentialsError` (the integration's reauth
    path). Owner ruling wanted: should `run()`/the integration apply the window
@@ -227,3 +227,71 @@ LC-A.6-2). No LC-A.7-4 (the prompt names none).
 * **A.16 (soak)**: `test_two_hundred_reconnect_cycles_leave_nothing_behind`
   is the short version (1.3 s).
 * **R.3 testing lane**: see §1 bridge additions.
+
+## Round 2 (2026-11-11) — answer to the review's CHANGES and the owner ruling
+
+Still uncommitted (hooks blocked as before). The fourth prepared message is
+`~/github/aioloxone/.wt/A.7-commits/4-round2.txt`; apply it after 1–3.
+
+### Review items
+
+| Item | Change | Proof (mutation → failing test) |
+|---|---|---|
+| 1 — false non-vacuity claim (M14) | `test_the_supervisor_alone_closes_promptly_and_stays_closed` no longer uses `wait_for` (its own cancel, swallowed by `run()` because `_closed` was set, made the test pass with no cancel in `close()`). It waits 0.2 s **without cancelling** on a clock that never moves, and asserts `run()` is done. §3's round-1 row is corrected | `Supervisor.close()` without `task.cancel(); await asyncio.wait(...)` → that test fails |
+| 2 — "consecutive" not pinned (M10) | new `test_an_interleaved_close_restarts_the_401_count`: 4 rejections, a 1006, 4 rejections over 800 s → no escalation | the reset in `_escalate` removed → that test fails (escalates at the first 401 after the 1006) |
+| 3 — CHANGELOG wording | "raises `AuthRequired`" → "emits `AuthRequired`"; the reboot sentence now says it holds on a running session **and** on the first connection through `run()`, and that a bare `connect()` still reports its own refusal | owner file, uncommitted |
+
+### Owner ruling 2026-11-11 — a first-pass 401 gets the grace window
+
+* `run()`: a `LoxoneInvalidCredentialsError` out of `connect()`/`start_updates()`
+  is handed to the supervisor as the first ending of the §7.5 window
+  (`_grace_first_pass`: latch set, `start_updates()` becomes a no-op, a fresh
+  session task runs `Supervisor.run(PassEnding(error, connected=False))`).
+* The session stays `CONNECTING` while below the line: the flip point treats a
+  `RECONNECTING` before the first `CONNECTED` as `CONNECTING`, so the first
+  event is `CONNECTED` — or, past the line, `ConnectionChanged(AUTH_REQUIRED,
+  "invalid-credentials")` + `AuthRequired("invalid-credentials")` once, and
+  `run()` raises `LoxoneInvalidCredentialsError`. The reason still comes from
+  the policy row (CG-G10-7 mapping).
+* First-pass 4003 / 4006 / LL 423 (and every other first-pass error) stay
+  immediate: raised out of `run()`, nothing emitted, nothing retried.
+* A bare `connect()` outside `run()` still raises that pass's 401.
+* `_session_main` was split into `_pass_or_report` / `_supervise` /
+  `_settle_done`, so both entries share one outcome path.
+
+| New test | Mutation that fails it |
+|---|---|
+| `test_first_pass_401s_below_the_line_keep_retrying_quietly` (4 refusals, then `CONNECTED`; only event `CONNECTED`; 5 sockets; later `start_updates()` a no-op) | `run()` re-raising the 401; retries flipping `RECONNECTING` |
+| `test_first_pass_401s_past_the_line_raise_auth_required_once` | `run()` re-raising the 401 |
+| `test_a_first_pass_401_then_success_connects_without_auth_required` (then a supervised reconnect) | `run()` re-raising the 401 |
+| `test_a_fatal_first_pass_4003_is_immediate` (one socket, no events, `CONNECTING`) | the window applied to every first-pass `LoxoneAuthError` |
+| `test_bare_connect_still_raises_its_own_401` | — (pins the boundary) |
+| `test_close_during_the_first_pass_window_ends_run` | — (`close()` during the window: `run()` returns, only `CLOSED`) |
+
+Docs: `docs/transport.md` (`run()` paragraph, the 401-window note),
+`docs/decisions/A.7-close-code-policy.md` (decision 6). `LIVE-CHECKS.md`
+LC-R.2d-2: the "first pass has no window" note replaced (owner file,
+uncommitted). §6.3 item 1 is resolved.
+
+### Not changed (review observations, for the owner)
+
+* A 403 `token-rights-denied` on a reconnect retries forever on the network
+  row (at most every 5 min); spec silent — spec owner to confirm.
+* `close()` from inside a subscriber during a fatal ending makes `run()`
+  return `None` instead of raising (close wins); undocumented elsewhere.
+* A second `modifications` change while tables are held is applied without a
+  further re-check (caught at the next pass) — worth recording under LC-A.7-5.
+* The contract diagram lacks the CONNECTED → AUTH_REQUIRED edge (snapshot
+  update).
+
+### Verification (round 2)
+
+| Command | Result |
+|---|---|
+| `uv run ruff check .` / `ruff format --check .` | pass / 163 files formatted |
+| `uv run mypy` | only the base's `tests/testing/test_auth_flow.py:112` |
+| `uv run pytest tests/transport` | 351 passed (×3, stable) |
+| `uv run pytest --continue-on-collection-errors` | 11 failed / 3288 passed / 4 errors; base 11 / 3174 / 4 — **+114 passed, identical failure set** (diffed) |
+| `uv run python scripts/check_coverage.py` | OK, all 52 ≥ 95 % (policy 100, supervisor 97.32, session 96.84) |
+| blocking gate, same 11 files, `--prerewrite 7de6aed`, unsandboxed | **exit 0** — similarity 0, prerewrite 0, citations 0 |
+| round-2 mutations (5) | each failed its named test; files restored and hash-checked |

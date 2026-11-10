@@ -98,6 +98,11 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   30 s rather than re-enabling a 20 s default.
 - **Why it matters:** silent death means stale entities until the watchdog
   notices; the watchdog policy itself is what this check pins.
+- **Status (A.7, 2026-11-10):** carried over unchanged — the library ping stays
+  disabled (`heartbeat=None`), and a watchdog ending is now an ordinary
+  retryable pass end of the supervisor (policy row
+  `close 1000/1001/1006/1011, network, watchdog`). The re-observation on the
+  aiohttp channel is **LC-A.6-2**.
 - **Result:** open
 
 ### F#11. Cloud DNS redirect keeps the scheme — owned by A.6
@@ -443,6 +448,90 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **Pass:** HTTPS answers on 443 (or the installation is only reached on 80).
 - **Fail:** record the observed pair; the helper is the one place to change.
 - **Why it matters:** a wrong port turns "TLS available" into a failed setup.
+- **Result:** open
+
+### LC-A.7-1. Does a user change close the socket with 4004/4005, and does the stored token reconnect cleanly? — owner, read-only on the HA side (Loxone Config needed), owned by A.7
+
+- **Helper:** `CLOSE_POLICY[4004]` / `CLOSE_POLICY[4005]` — the row
+  `PROMPT_RECONNECT` of `aioloxone.transport.policy` (`docs/spec/transport.md`
+  §7.4): reconnect from attempt 0 (`reset_backoff`), stored-token path, no
+  extra event.
+- **The doubt:** [I] the meanings are documented [D v16 p. 35], but no close
+  4004/4005 has ever been recorded here, nor whether the stored token still
+  authenticates afterwards. The action is a client decision (auth §8.1 note).
+- **Test (owner runs it):** with A.15's `aioloxone watch` (or any
+  `run()` script that sends no command) connected with DEBUG logging, change
+  the password of a **different** Loxone user in Loxone Config and save to the
+  Miniserver; then change something on the connected user itself (not its
+  password).
+- **Pass:** each change closes the socket with 4004 (resp. 4005); the log
+  shows one `close 4004/4005` line and a reconnect within about a second
+  through `authwithtoken`, no `getjwt`, one `RECONNECTING` and one `CONNECTED`.
+- **Fail:** record the close code (or none), the delay and whether the token
+  was refused; the change is the one row.
+- **Why it matters:** a household editing users in Config should never see the
+  integration ask for credentials, nor wait minutes.
+- **Result:** open
+
+### LC-A.7-2. What does a firmware update look like on the wire? — owner, read-only (next firmware update of the house), owned by A.7
+
+- **Helper:** `CLOSE_POLICY[4007]` — the row `FIRMWARE_UPDATE` (60 s floor,
+  `ConnectionChanged(RECONNECTING, reason="firmware-update")`).
+- **The doubt:** [I] whether the Miniserver sends close 4007 before it goes
+  down, how long it is gone, whether it answers 503 / out-of-service or 401s
+  while it boots (LC-R.2d-2), and whether the structure changes.
+- **Test (owner runs it):** keep `aioloxone watch` connected with DEBUG logging
+  through the next firmware update started from Loxone Config. Record only:
+  the close code, the time from close to the first accepted pass, the codes of
+  the refused passes, whether `StructureChanged` fired. No payloads.
+- **Pass:** a 4007 close, quiet retries at ≥ 60 s, one reconnect after the
+  update, no `AUTH_REQUIRED`.
+- **Fail:** record the observed sequence; the floor and the row are the two
+  places to change.
+- **Why it matters:** firmware updates are the one planned outage every house
+  has; the integration must ride them out without a repair.
+- **Result:** open
+
+### LC-A.7-3. Slots full: close 4008 or LL 901, and when does a slot free up? — volunteer or a bench with many clients (not the house), owned by A.7
+
+- **Helper:** `CLOSE_POLICY[4008]` / `LL_POLICY[901]` — the row
+  `SLOTS_EXHAUSTED` (back off, `SlotsExhausted` once per outage).
+- **The doubt:** [D/I] the codes are documented [D v16 p. 34–35, R4 §2.1], but
+  which one a full Miniserver actually sends to a new websocket, at which step,
+  and whether the back-off ever gets a slot back are not observed.
+- **Test (volunteer runs it):** on a bench Miniserver, open websocket clients
+  until a new one is refused; then start the library's client with DEBUG
+  logging; close one of the others after a few minutes.
+- **Pass:** the refusal is 4008 or 901 at a step the policy reads; one
+  `SlotsExhausted`; the client connects within one back-off step after a slot
+  frees.
+- **Fail:** record the step and the code; the classification in
+  `policy.classify` is the one place to change.
+- **Why it matters:** a house with many apps open must not see the integration
+  give up, nor flood the Miniserver.
+- **Result:** open
+
+### LC-A.7-5. Does a Loxone Config deploy reach a live session within a minute? — owner, read-only on the HA side (Loxone Config needed), owned by A.7
+
+- **Helper:** the `modifications` watch of `MiniserverClient`
+  (`_signals_modification` → `_recheck_structure`, `docs/spec/transport.md`
+  §7.7) and the per-pass version-token comparison; companion of
+  **LC-F.12-4** (whether a deploy pushes anything at all).
+- **The doubt:** [D] `globalStates.modifications` is documented for
+  "structural changes made via API (not via Loxone Config)" [D v17 p. 11]; a
+  Config deploy may push nothing on the live socket and be noticed only at the
+  next pass — which, on a healthy socket, can be days away.
+- **Test (owner runs it):** with `aioloxone watch` connected and DEBUG
+  logging, deploy a trivial change (rename one test control) from Loxone
+  Config. Record: whether the `modifications` state moved, whether the deploy
+  closed the socket (and with which code), and the time until
+  `StructureChanged`.
+- **Pass:** `StructureChanged` within one minute, by either path.
+- **Fail:** record what arrived; a bounded detection delay is the opt-in
+  interval of CG-G10-11, the owner's call — the library polls nothing on its
+  own.
+- **Why it matters:** a renamed or added control must reach Home Assistant
+  without a reload.
 - **Result:** open
 
 ### F#21. NfcCodeTouch `codeDate` format and auth-event trigger — owned by A.10/B.11
@@ -2076,6 +2165,17 @@ after a password change, duplicate-entry abort) and will live in
   flow for a human. Too eager wakes the user on every firmware update;
   too lazy hides genuinely wrong credentials for minutes longer than
   the consumer can explain.
+- **Implemented (A.7, 2026-11-10):** the supervisor counts password-login
+  rejections (`LoxoneInvalidCredentialsError`) per outage and escalates
+  through the policy row `LL 401 (password, escalated)` only when the
+  predicate holds; the quiet row logs at DEBUG. The count restarts on any other
+  ending and on a pass that reached `CONNECTED`. Since the owner ruling of
+  2026-11-11 the **first pass under `run()` gets the same window** (the session
+  stays `CONNECTING` while it retries); only a bare `connect()` outside `run()`
+  raises its own 401 at once. If the test can, also restart the client during
+  the reboot so the 401s land on a first pass, and record that it stays quiet.
+- **Record in addition:** the log lines `Miniserver pass ended (LL 401 …)` with
+  their timestamps give the rejection count and span directly.
 - **Result:** open
 
 ### LC-F.6-1. Does `authwithtoken` answer with a bare JSON string or an LL envelope? — owned by F.6 (auth lane consumes it)
