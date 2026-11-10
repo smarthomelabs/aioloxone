@@ -19,21 +19,19 @@ re-invents them:
   separator inside ``hsv(...)``/``temp(...)`` arguments): one function, one
   edit, every builder in the layer follows.
 
-:func:`declare_types` is the registry hook of README §Registration: each
-family module registers its own Loxone type names by calling it, so
-importing a family module is what makes its types resolvable and no lane
-ever edits another lane's file to add a line.
+Registration is *not* here.  README §Registration puts the type table in
+:func:`aioloxone.controls.build_registry`: a family module exports its ``TYPES``
+tuple and that shared function folds the tuples of every family into one
+``Loxone type -> class`` map, raising when a name arrives twice.  This file
+holds value reads and the number format, and nothing that decides which classes
+exist — so one family's decoders never depend on another family's list.
 """
 
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from aioloxone.structure.model import Control
-
-__all__ = ["bits_of", "declare_types", "format_wire_number", "raw_bool", "raw_number"]
+__all__ = ["bits_of", "format_wire_number", "raw_bool", "raw_number"]
 
 #: Words a digital state may spell instead of a number.  This spelling is
 #: the decoder's own contract; no Loxone document defines them [D absence],
@@ -143,37 +141,3 @@ def format_wire_number(value: float) -> str:
         # in exponent form, then trim the padding the fixed format adds.
         shortest = f"{value:.{_WIRE_SIGNIFICANT_DIGITS}f}".rstrip("0").rstrip(".")
     return shortest
-
-
-def declare_types(*control_classes: type[Control]) -> tuple[type[Control], ...]:
-    """Return the classes one family module registers, as its ``TYPES``.
-
-    README §Registration: *"Each family module registers its own type names
-    through the registry hook the shared module exposes: importing the family
-    module is what makes its types resolvable, and no lane ever edits another
-    lane's file to add a line."*  A family file therefore ends with
-    ``TYPES = declare_types(...)``; :func:`aioloxone.controls.build_registry`
-    collects those tuples into the single ``Loxone type -> class`` map the
-    parser uses.
-
-    Two mistakes are caught here rather than at first use: a class with an
-    empty :attr:`~aioloxone.structure.model.Control.loxone_type` would
-    register under the empty name (which means *do not visualise* [D Structure
-    File v17 p. 15]), and one name declared twice inside the same module would
-    leave the last declaration silently shadowing the first.
-
-    Raises:
-        ValueError: A class declares no type name, or two classes in this
-            module declare the same one.
-    """
-    seen: dict[str, str] = {}
-    for control_class in control_classes:
-        name = control_class.loxone_type
-        if not name:
-            msg = f"control class {control_class.__name__} declares no loxone_type"
-            raise ValueError(msg)
-        if name in seen:
-            msg = f"control type {name!r} declared twice in this module ({seen[name]}, {control_class.__name__})"
-            raise ValueError(msg)
-        seen[name] = control_class.__name__
-    return control_classes

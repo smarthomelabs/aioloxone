@@ -306,11 +306,23 @@ def test_lightscene_scene_list_in_both_field_shapes() -> None:
 
 
 def test_lightscene_active_scene_option() -> None:
-    """The active scene's label, or *no information* when the list does not name it."""
+    """The active scene's label, or *no information* when the list does not name it.
+
+    The join is the consumer's, between :meth:`LightsceneRGB.decode` and
+    :meth:`LightsceneRGB.scene_options`: the interface carries the helper as a
+    module function, so this is how the shipped surface spells it.
+    """
     listed = control("LightsceneRGB", states=("activeScene",), details={"sceneList": ["Warm", "Cool"]})
-    assert listed.active_scene_option("2") == "Cool"
-    assert listed.active_scene_option("9") is None
-    assert listed.active_scene_option(None) is None
+    numbers, labels = listed.scene_options()
+
+    def label_of(raw: object) -> str | None:
+        return lighting.lightscene_active_scene_option(listed.decode("activeScene", raw), numbers, labels)
+
+    assert label_of("2") == "Cool"
+    assert label_of("1") == "Warm"
+    assert label_of("9") is None  # a scene the list does not name
+    assert label_of(None) is None
+    assert label_of("junk") is None
 
 
 def test_lightscene_states_and_decode() -> None:

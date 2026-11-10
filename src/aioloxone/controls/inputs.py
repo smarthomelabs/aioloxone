@@ -32,7 +32,7 @@ from typing import ClassVar, Final
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import declare_types, format_wire_number, raw_bool, raw_number
+from ._shared import format_wire_number, raw_bool, raw_number
 
 __all__ = [
     "LOXONE_ERROR_VALUE",
@@ -1111,7 +1111,13 @@ class TextState(Control):
         return None
 
 
-TYPES: tuple[type[Control], ...] = declare_types(
+#: The classes this module registers [D §Switch … §TextState].  The registry is
+#: the shared module's :func:`aioloxone.controls.build_registry`, which raises
+#: when a Loxone type name arrives twice (README §Registration); registering an
+#: input type here is also what makes the light controller's Switch-typed
+#: circuits resolve (§LCV2 Subcontrols), and that needs no edit in the lighting
+#: module.
+TYPES: Final[tuple[type[Control], ...]] = (
     Switch,
     TimedSwitch,
     Pushbutton,

@@ -35,7 +35,7 @@ from typing import ClassVar, Final
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import bits_of, declare_types, format_wire_number, raw_number
+from ._shared import bits_of, format_wire_number, raw_number
 from .inputs import Switch, digital_value_is_on
 
 __all__ = [
@@ -1211,11 +1211,6 @@ class LightsceneRGB(Control):
         """Return this block's ``(scene ids, labels)`` pair (§LightsceneRGB)."""
         return lightscene_scene_lookup(self.details)
 
-    def active_scene_option(self, raw: object) -> str | None:
-        """Return the label of the active scene, or ``None`` when the list does not name it."""
-        numbers, labels = self.scene_options()
-        return lightscene_active_scene_option(self.decode("activeScene", raw), numbers, labels)
-
     def decode(self, state_name: str, raw: object) -> HsvColor | TempColor | int | None:
         """Decode ``activeScene``, ``color`` or a per-channel ``red``/``green``/``blue``.
 
@@ -1305,7 +1300,12 @@ class CentralLightController(Control):
         return CentralLightControllerDetails(controls=tuple(references))
 
 
-TYPES: tuple[type[Control], ...] = declare_types(
+#: The classes this module registers [D §LCV2 control types].  The registry
+#: itself is the shared module's :func:`aioloxone.controls.build_registry`: a
+#: name registered twice, by this module or any other, is a build error raised
+#: there (README §Registration), so this is a plain tuple and no lane edits
+#: another lane's file to add a line.
+TYPES: Final[tuple[type[Control], ...]] = (
     LightControllerV2,
     Dimmer,
     EIBDimmer,

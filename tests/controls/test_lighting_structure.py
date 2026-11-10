@@ -80,26 +80,20 @@ def test_the_two_family_modules_are_the_ones_the_registry_reads() -> None:
     assert len(from_our_two) == len(lighting_family.TYPES) + len(inputs_family.TYPES)
 
 
-def test_declare_types_is_the_hook_the_spec_describes() -> None:
-    """README §Registration: a family module registers through the shared module."""
-    assert callable(_shared.declare_types)
+def test_the_family_modules_export_a_plain_types_tuple() -> None:
+    """README §Registration: a family module registers by exporting ``TYPES``.
 
-    class _Circuit(Control):
-        loxone_type = "MyCircuit"
-
-    declared = _shared.declare_types(_Circuit)
-    assert declared == (_Circuit,)
-    assert declared[0] is _Circuit
-
-
-def test_declare_types_refuses_an_unnamed_class() -> None:
-    """An empty type name means *do not visualise* — it must not enter the registry."""
-    with pytest.raises(ValueError, match="no loxone_type"):
-        _shared.declare_types(LightControllerSwitch)
+    Exporting the tuple is the whole mechanism — importing the module is what
+    makes its types resolvable, and no lane edits another lane's file to add a
+    row.  A hook of our own would be a second way to register, so there is none.
+    """
+    assert isinstance(lighting_family.TYPES, tuple)
+    assert isinstance(inputs_family.TYPES, tuple)
+    assert not hasattr(_shared, "declare_types")  # registration lives in one place
 
 
 def test_build_registry_refuses_an_empty_type_name() -> None:
-    """A module that hands out a nameless class is a build error, not a silent row."""
+    """An empty type name means *do not visualise* — it must not become a row."""
 
     class _Nameless:
         TYPES = (LightControllerSwitch,)
@@ -108,10 +102,14 @@ def test_build_registry_refuses_an_empty_type_name() -> None:
         build_registry([_Nameless])
 
 
-def test_declare_types_refuses_a_duplicate_inside_one_module() -> None:
-    """One module declaring a name twice would silently shadow itself."""
-    with pytest.raises(ValueError, match="declared twice"):
-        _shared.declare_types(Dimmer, EIBDimmer, Dimmer)
+def test_build_registry_refuses_a_duplicate_inside_one_module() -> None:
+    """One module naming a type twice would silently shadow itself."""
+
+    class _Doubled:
+        TYPES = (Dimmer, EIBDimmer, Dimmer)
+
+    with pytest.raises(ValueError, match="registered twice"):
+        build_registry([_Doubled])
 
 
 def test_build_registry_refuses_a_type_two_modules_both_claim() -> None:
