@@ -46,10 +46,6 @@ VECTORS: Final[Path] = (
     Path(__file__).resolve().parents[2] / "docs" / "spec" / "vectors" / "controls-lighting-inputs.json"
 )
 
-#: The vector ids this module actually executed, filled in by :func:`run_case`.
-EXECUTED: set[str] = set()
-
-
 def build(loxone_type: str, *, details: dict[str, Any] | None = None, states: tuple[str, ...] = ()) -> Any:
     """One typed control of ``loxone_type``, built through the structure parser."""
     entry = make_control(loxone_type, details=details, states=states)
@@ -94,7 +90,6 @@ RUNNERS: Final[dict[str, Any]] = {
 
 def run_case(case: dict[str, Any]) -> Any:
     """Evaluate one inputs vector and answer in the shape of its ``expect``."""
-    EXECUTED.add(str(case["id"]))
     given: dict[str, Any] = case["given"]
     runner = RUNNERS.get(str(given.get("op")))
     if runner is None:
@@ -115,11 +110,18 @@ def test_vector_case(case: dict[str, Any]) -> None:
 
 
 def test_every_inputs_vector_is_executed() -> None:
-    """No ``ctl-in-*`` case can be dropped: the ids that ran are the ids on disk."""
+    """No ``ctl-in-*`` case can be dropped, and none can pass without a runner.
+
+    Read from the file rather than from run history, so this holds under ``-k``
+    and ``-x`` selection: the ids on disk are the ids parametrised, and every
+    ``op`` they carry has a runner that reaches the library.
+    """
     document = json.loads(VECTORS.read_text(encoding="utf-8"))
-    on_disk = {str(case["id"]) for case in document["cases"] if str(case["id"]).startswith("ctl-in-")}
-    assert on_disk
-    assert on_disk == EXECUTED
+    on_disk = [case for case in document["cases"] if str(case["id"]).startswith("ctl-in-")]
+    assert on_disk, "the vector file carries no ctl-in-* cases"
+    assert {str(case["id"]) for case in on_disk} == {str(case["id"]) for case in CASES}
+    ops = {str(case["given"]["op"]) for case in on_disk if case["given"].get("op") is not None}
+    assert sorted(ops - set(RUNNERS)) == []
 
 
 # ---------------------------------------------------------------------------

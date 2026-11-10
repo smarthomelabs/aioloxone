@@ -103,10 +103,6 @@ def _refuse_word(call: Any) -> dict[str, Any]:
         return {"error": exc.reason}
 
 
-#: The vector ids this module actually executed, filled in by :func:`run_case`.
-EXECUTED: set[str] = set()
-
-
 def _dimmer_position(given: dict[str, Any]) -> dict[str, Any]:
     """``command_set_position`` on a Dimmer built for the case.
 
@@ -249,7 +245,6 @@ def _run_state_shape(given: dict[str, Any]) -> Any:
 
 def run_case(case: dict[str, Any]) -> Any:
     """Evaluate one lighting vector and answer in the shape of its ``expect``."""
-    EXECUTED.add(str(case["id"]))
     given: dict[str, Any] = case["given"]
     op = given.get("op")
     if op is None:
@@ -271,14 +266,19 @@ def test_vector_case(case: dict[str, Any]) -> None:
 
 
 def test_every_lighting_vector_is_executed() -> None:
-    """No ``ctl-lt-*`` case can be dropped: the ids that ran are the ids on disk.
+    """No ``ctl-lt-*`` case can be dropped, and none can pass without a runner.
 
-    The set is filled by :func:`run_case` itself, so a case whose runner was
-    never reached shows up here as a missing id rather than as a silent pass.
+    Two ways a vector file stops being evidence are checked here: an id that
+    never reaches the parametrised run, and an ``op`` no runner implements (the
+    runner table would answer for it without touching the library).  Both are
+    read from the file on disk rather than from run history, so the check holds
+    under ``-k`` and ``-x`` selection too.
     """
-    on_disk = {str(case["id"]) for case in vector_document()["cases"] if str(case["id"]).startswith("ctl-lt-")}
-    assert on_disk
-    assert on_disk == EXECUTED
+    on_disk = [case for case in vector_document()["cases"] if str(case["id"]).startswith("ctl-lt-")]
+    assert on_disk, "the lighting vector file carries no ctl-lt-* cases"
+    assert {str(case["id"]) for case in on_disk} == {str(case["id"]) for case in CASES}
+    ops = {str(case["given"]["op"]) for case in on_disk if case["given"].get("op") is not None}
+    assert sorted(ops - set(RUNNERS)) == []
 
 
 # ---------------------------------------------------------------------------
