@@ -237,3 +237,151 @@ derived body exists in this repository. The `tests/testing/*` paths it lists did
 not exist in the lane base and were written from the spec. Nothing outside the
 lane repository was read except the instruction file; no reference project, no
 installed package, no other lane. No tool output claimed an incident.
+
+## Round 2 (lane rebuilt on the reviewed audit, transport in the base)
+
+Lane base is now `4f311cadbc2624e4f6b5ec2eed863919e8400e64` (`.r3-removal`); the
+round-1 commits were replayed by the orchestrator as `48746df`, `03595db`,
+`57e3278`, `79f6ff9` (the commit ids in the table at the top are the round-1
+ids). The lane venv had to be recreated with `uv sync --frozen
+--no-install-project` (no dependency or lock change). Round-2 commits:
+
+| commit | subject |
+|---|---|
+| `476bf91` | testing: align the fake with the client's view of the kit |
+| `a8da2f8` | testing: ship the integration harness of testing.md section 8 |
+| `3f540fb` | testing: add the client-side kit scenarios of section 9.3 |
+| `4a4bb99` | testing: default the fake's user to the generic name the transport suite logs in with |
+| (this edit) | docs(rework): WP-R.3 testing report, round 2 |
+
+### BLOCKED-1 resolved: the harness
+
+`MiniserverHarness`, `run_harness(*, client_session, fake=None, config=None,
+**client_options)` and the `miniserver_harness` fixture ship and drive the real
+`aioloxone.transport.MiniserverClient` against the rebuilt fake.
+
+* **Placement (BLOCKED-spec note kept):** `docs/spec/README.md` places the
+  harness in "the harness module", a file the lane row does not list, while the
+  row and testing.md §8.4 say only "in `aioloxone.testing`". The harness lives
+  in **`src/aioloxone/testing/server.py`** (the row's module for the device it
+  wraps) and is re-exported from `aioloxone.testing`; the fixture is in
+  `pytest_plugin.py`. A move to its own module is an owner ruling.
+* `config=` and `fake=` together are refused; the caller's `ClientSession` is
+  never closed; every device the harness built or started is stopped; extra
+  keywords go to `MiniserverClient` (token, clock, window, store).
+* The fixture has no caller to borrow a session from, so it owns one
+  `aiohttp.ClientSession` per test (test scaffolding, not the library's client
+  path that `AGENTS.md` rule 5 governs) — noted for review.
+* `test_plugin.py::test_every_section_8_4_name_imports` imports every §8.4
+  name (testing §10); further harness tests cover steering, faults, teardown,
+  the session rule and the configured-user login.
+
+### BLOCKED-3 resolved, mostly: client-side scenarios
+
+Through the harness (clearly separated from the §8.3 raw self-tests):
+
+| pin | result |
+|---|---|
+| `kit-empty-table-window` | **pass** (and without the announcement the window expires) |
+| `kit-file-identifier-0` | **pass** for 0 and 1 |
+| `kit-bootstrap-routes` | **pass** |
+| `kit-stale-key-retry` | **pass**, strict (one fresh-key retry, token kept) and `stale_key_401_after=2` (no retry) |
+| `kit-keyexchange-401` | **pass** for the pass half (`public-key-stale`, connection class, one `keyexchange`, one key fetch); the cross-pass `PUBLIC_KEY_FAILURE_LIMIT` count needs the supervisor (WP-A.7), not in the base — **BLOCKED** |
+| `kit-one-time-key` | **pass** (token auth + kill, each hashed command behind its own `getkey`) |
+| `kit-ack-after-tables` | **strict xfail — spec conflict (GAP-12)** |
+| `kit-401-quiet-retry` | **BLOCKED** — needs the supervisor and `should_escalate_auth_failure`, neither in the base |
+| `kit-file-fetch-autht` | client half **BLOCKED** — `MiniserverClient` has no `fetch_file` (transport §5.7) in the base; the fake half is tested raw |
+
+Vectors: `transport.json` `initial-*` 7/7 now loaded by the kit
+(`test_status_updates.py`); `escalate-*` 0/3 — **BLOCKED** (no escalation
+helper in the base).
+
+### Fake changes from running tests/transport against it
+
+`tests/transport/conftest.py`'s `SpecFake` subclasses the fake and overrides
+private hooks of the pre-R.3 kit (`_handle_api_key`, `_auth_command`,
+`_answer_command`, `_send_ll`, `_issue_token`). None of them exists in the
+rebuilt fake, so those overrides are dead and `SpecFake` *is* the rebuilt fake
+plus a few unused attributes — the four bridged answers (probe shape, `fenc`
+value, `getkey`, authenticated structure) come from the rebuild itself.
+`tests/transport` was not edited.
+
+The first run exposed one bug and several unspecified choices where the kit
+now follows the interface its consumers already use (commit `476bf91`):
+
+* **bug:** `getkey2`/`getvisusalt` did not percent-decode the user, so a user
+  name with a space could not log in;
+* `add_handler`: the handler's text is the `Code 200` **value** (encrypted
+  under `fenc`), `None` passes on to the core answer (was: raw reply text);
+* `LL_CODE_*` faults answer the **next command**, whatever it is (GAP-6 revised);
+* `connections` counts **open** sockets (`connections_opened` added for the total);
+* the structure request records as route `data`, args `("LoxAPP3.json",)`;
+* an echo rule without a value reads `on`/`off` as 1/0 besides a number (GAP-8 revised);
+* `STALL`/`NO_REPLIES`/`REPLY_DELAY` act on the websocket only;
+* `securedDetails` answers `"0"` unless a handler supplies content — the kit
+  no longer invents stream credentials (GAP-7 revised);
+* defaults: user `loxone` (generic name, the one the transport suite logs in
+  with), visualisation code `0000`, text state `test text`; the synthetic ids
+  were re-minted with no run of four zeros so `0000` never appears inside an
+  id in a log line.
+
+Result, `PYTHONPATH=src uv run --no-sync pytest tests/transport`:
+**223 passed, 14 failed** (before these changes: 172 passed, 65 failed). What
+still differs:
+
+| failing test(s) | cause | owner |
+|---|---|---|
+| `test_bootstrap_runs_in_the_documented_order`, `test_the_token_path_reuses_a_stored_token` | the fake records the HTTP probe and key fetch — testing §9.3 `kit-bootstrap-routes` requires it | transport tests |
+| `test_a_refused_upgrade_carries_the_status` | `REFUSE_CONNECTIONS` drops the TCP connection (testing §4.2 → transport §3.6 row 9) and the client's §3.3 retry then succeeds; the test expects an HTTP 503 | transport tests / owner |
+| `test_two_concurrent_commands_are_correlated` | a known control with no echo answers `"0"` (testing §2 zero algebra); the test expects `"OK"` | transport tests |
+| `test_firmware_below_the_floor_…`, `test_the_session_reports_its_probe`, `test_an_expired_certificate_warns` | set `SpecFake.probe_version` / `.https_status` attributes; the rebuilt fake's knobs are `FakeMiniserverConfig.firmware_version` / `.https_status` | transport tests |
+| `test_the_structure_file_timeout`, `test_a_close_while_the_file_is_outstanding`, `test_a_weak_password_is_warned_once`, `test_a_file_answer_that_is_not_the_structure_fails_the_pass[*]` (3), `test_close_during_the_http_phase_stops_the_pass` | depend on `SpecFake`-only knobs bound to old private hooks (`file_delay`/`_answer_command`, `file_close_code`, `weak_password`, `file_answer`, `SlowProbe._handle_api_key`) that the spec gives the kit no knob for | transport tests (or an owner-approved kit knob) |
+
+`mypy` reports 15 errors in `tests/transport/conftest.py` (the dead hook
+overrides), and `check_coverage.py` now fails on
+`src/aioloxone/transport/session.py` at 94.77 % because those 14 tests no
+longer reach their paths — both are the transport row's to adapt.
+
+### Full suite (round 2)
+
+```
+PYTHONPATH=src uv run --no-sync pytest          -> 10 collection errors (tests/r3/*, tests/test_package.py:
+                                                   scripts absent in the lane)
+PYTHONPATH=src uv run --no-sync pytest --ignore=tests/r3 --ignore=tests/test_package.py --ignore=tests/meta
+                                                -> 24 failed, 2824 passed, 1 xfailed
+   = the 10 lane-base failures of round 1 (test_no_io_imports, 9 gitleaks) + the 14 tests/transport above;
+     tests/testing: 218 passed, 1 xfailed, 0 failed
+uv run --no-sync python scripts/check_coverage.py -> FAIL, 1 module: transport/session.py 94.77 %;
+                                                   all 7 aioloxone.testing modules 100.00 %
+uv run --no-sync ruff check . / format --check . -> pass / 138 files formatted
+PYTHONPATH=src uv run --no-sync mypy            -> 15 errors, all tests/transport/conftest.py; lane files clean
+```
+
+No `tests/testing` file existed in the new base either, so there were no
+"old tests/testing failures" to retire: all 14 row test files are this lane's.
+
+### Non-vacuity (round 2)
+
+| defect reintroduced | failing test |
+|---|---|
+| the harness closes the caller's session | `test_plugin.py::test_run_harness_owns_teardown_and_never_closes_the_callers_session` |
+| the harness leaves a device it built running | same test |
+| the challenge user not percent-decoded | `test_plugin.py::test_the_harness_logs_in_as_the_devices_configured_user` |
+| empty tables never announced | `test_status_updates.py::test_kit_empty_table_window` |
+| `ll_code_401` ignored | `test_auth_flow.py::test_kit_stale_key_retry_strict` |
+
+### Spec gaps (round 2)
+
+GAP-1 to GAP-11 above stand as listed; GAP-1 now also covers that a handler
+answers a string value only, so no route of the kit answers an array value;
+GAP-6, GAP-7 and GAP-8 changed reading as described in "Fake changes" (still
+open for an owner ruling). New:
+
+* **GAP-12 (testing.md §9.3 vs transport.md §3.5):** `kit-ack-after-tables`
+  says the pass completes with the acknowledgement after the first table
+  frame; transport §3.5 (and vector `initial-005`) count only tables completed
+  since the acknowledgement, so the client correctly times out. Kept as a
+  strict xfail naming the conflict.
+* **GAP-13 (README vs row):** the harness module placement (above).
+* **GAP-14 (testing.md §5.4):** what a handler returns (raw reply vs value)
+  and what `None` means are unstated; the kit follows the consumers' reading.
