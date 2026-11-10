@@ -385,3 +385,185 @@ open for an owner ruling). New:
 * **GAP-13 (README vs row):** the harness module placement (above).
 * **GAP-14 (testing.md §5.4):** what a handler returns (raw reply vs value)
   and what `None` means are unstated; the kit follows the consumers' reading.
+
+## Round 3 (lane rebuilt on r3/integration with WP-A.7 and the owner's 2026-11-11 kit rulings)
+
+Lane base `c28353f41294e8d97d76fa4eb4ec939e6b9592cb` (`.r3-removal`); the nine
+earlier commits were replayed as `9b1c712` … `d0cc42d`. The venv was recreated
+with `uv sync --frozen --no-install-project` (no dependency or lock change).
+Round-3 commits:
+
+| commit | subject |
+|---|---|
+| `f1cc9e1` | testing: apply the 2026-11-11 kit rulings to the fake, the harness and the plugin |
+| `a524f70` | testing: gather the section 9.3 client scenarios in their own module |
+| (this edit) | docs(rework): WP-R.3 testing report, round 3 |
+
+### The review's items
+
+1. **GAP-12 — `kit-ack-after-tables`.** The fake's ack position is §2/§3's one
+   statement: the `Code 200` after the first table's header+body pair, before
+   the next table's header (`test_status_updates.py::test_ack_after_tables_puts_the_ack_after_the_first_table`).
+   The client scenario now **expects CONNECTED** (`test_kit_scenarios.py::test_kit_ack_after_tables`),
+   but it is still marked a strict xfail, with a new reason: the **client**
+   (`transport/session.py` `_record_arrival`) still drops a table that completes
+   before the acknowledgement, so it does not yet implement transport §3.5 as
+   amended (vector `initial-008`, which the kit loads and passes). That is the
+   transport row's fix; the strict xfail turns red the day it lands. I did not
+   drop the marker, because the scenario fails today for a reason outside this
+   row — **flagged for the coordinator**.
+2. **GAP-13 — harness module.** `MiniserverHarness` and `run_harness` live in
+   `src/aioloxone/testing/harness.py`; `aioloxone.testing` re-exports them
+   **lazily** (PEP 562 `__getattr__`), because `import aioloxone.testing.server`
+   runs the package `__init__` first and an eager re-export would import the
+   client. `server.py` imports nothing from `aioloxone.transport`.
+   `test_plugin.py::test_the_fake_never_imports_the_client` checks it in a fresh
+   interpreter.
+3. **§8.6.** `pytest_plugin.py` ships the function-scope, overridable
+   `client_session` fixture; `miniserver_harness` requests it.
+   `test_client_session_is_created_exactly_once_in_src` finds exactly one
+   `ClientSession(` in `src/`, inside that fixture (AST-checked). The kit's
+   conftest no longer defines `client_session`, so every raw self-test uses the
+   plugin's fixture. `TestAConsumerOverridesClientSession` shows a consumer
+   override reaching the harness, with the kit never closing it.
+4. **§4.1a / §4.2.**
+   - `LL_CODE_*` without `route=` answer only the next token or password command
+     (`getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`, `checktoken`), before
+     the `ll_code_401` knob.
+   - `route=` fires on the first command whose decrypted text starts with it:
+     socket faults on websocket commands only, `LL_CODE_*` over HTTP
+     `jdev/`/`data/` too.
+   - `HTTP_STATUS` takes `path=`, the `/ws/rfc6455` upgrade included.
+   - Re-arming replaces.
+   - A fault answers before handlers, and its command stays recorded.
+   - `gettoken` joined the pre-auth word set.
+5. **Knobs.**
+   - **K2:** `ll_code_401` is re-armable; a new value restarts the count and the
+     clock, `None` disarms, and a fault-answered command does not spend it.
+   - **K3:** `unsecure_pass`.
+   - **K4:** `revoke_token(token)`.
+   - **K5:** `structure_text`.
+   - **§5.4:** handlers return any JSON value (`CommandReply = JSONValue | None`),
+     `None` falls through, and handlers may wait (only their own socket waits).
+     `stop()` now also cancels a pending HTTP handler.
+6. **New §9.3 pins**, each with a test:
+   - `kit-fault-route`: `test_faults.py::test_kit_fault_route`.
+   - `kit-ll-code-target`: `test_faults.py::test_kit_ll_code_target`, plus the
+     client half in `test_kit_scenarios.py`.
+   - `kit-401-rearm`: `test_auth_flow.py::test_kit_401_rearm`.
+   - `kit-unsecure-pass`: `test_auth_flow.py::test_kit_unsecure_pass`, plus the
+     client's single warning in `test_kit_scenarios.py`.
+   - `kit-revoke-token`: `test_auth_flow.py::test_kit_revoke_token`, plus the
+     client falling back to the password.
+   - `kit-structure-text`: `test_status_updates.py::test_kit_structure_text`,
+     plus the client failing the pass.
+   - `kit-handler-pass-through`: `test_endpoints_http.py::test_kit_handler_pass_through`
+     and `::test_stop_cancels_a_handler_that_never_returns`.
+7. **Review lows.**
+   - The `add_handler` docstring now states §5.4.
+   - `run_harness` reads a new public `FakeMiniserver.running` property instead
+     of `_runner`. This is an **additive name not yet in the owner's snapshot**,
+     to be added with the 2026-11-11 snapshot items.
+   - The §9.3 client scenarios moved to `tests/testing/test_kit_scenarios.py`.
+     **Note:** that path is not in `LANE.json`'s target list (the coordinator
+     asked for a separate file); if the gate refuses it, the scenarios can move
+     back into a listed module.
+8. **Supervisor scenarios, through `run()` under the harness.** A
+   `ScaledClock` (1000× wall time) drives the back-off and the 300 s line.
+   - `kit-401-quiet-retry`: `ll_code_401(count=3)` is retried quietly to
+     CONNECTED with four `getjwt` and no `AuthRequired`; a long stretch
+     escalates **once**, `run()` raises `LoxoneInvalidCredentialsError`, and no
+     login follows.
+   - The `escalate-*` vectors: 3/3 loaded.
+   - The cross-pass count of `kit-keyexchange-401`: after a CONNECTED pass the
+     device turns stale and drops the socket; the supervisor's passes push the
+     machine's `public_key_failures` past `PUBLIC_KEY_FAILURE_LIMIT`
+     (`public_key_repair_hint` true), with one key fetch per pass. The
+     transport has no public read-out of that count, so the test reads it
+     through the session's private `_machine` — noted for the transport row.
+     The first pass alone cannot show it, because `run()` ends when the first
+     pass fails (transport §3.7).
+
+### Interface
+
+Additions only, versus the committed snapshot:
+- `harness.py` (`MiniserverHarness`, `run_harness`);
+- `FakeMiniserver.revoke_token` and `.running`, plus `.connections_opened`
+  from round 2;
+- `FakeMiniserverConfig.unsecure_pass` and `.structure_text`;
+- the `client_session` fixture;
+- `JSONValue` and the widened `CommandReply` alias.
+
+All except `running` and `connections_opened` are owner snapshot items the
+contract-pending section already lists.
+
+### Numbers (round 3)
+
+```
+PYTHONPATH=src uv run --no-sync pytest tests/testing         -> 248 passed, 1 xfailed (kit-ack-after-tables, above)
+PYTHONPATH=src uv run --no-sync pytest                       -> 10 collection errors (tests/r3/*, tests/test_package.py)
+PYTHONPATH=src uv run --no-sync pytest --ignore=tests/r3 --ignore=tests/test_package.py --ignore=tests/meta
+                                                             -> 44 failed, 2949 passed, 1 xfailed
+   = 10 lane-base failures (test_no_io_imports, 9 gitleaks) + 34 tests/transport (below)
+coverage: all 8 aioloxone.testing modules 100.00 % (statement + branch);
+          check_coverage.py FAIL on transport/session.py 94.03 % (the failing transport tests)
+ruff check . / ruff format --check .                         -> pass / 146 files formatted
+PYTHONPATH=src uv run --no-sync mypy                         -> 17 errors, all in tests/transport (16 conftest.py, 1 test_token_persistence.py)
+```
+
+### tests/transport against the fake (not edited): 318 passed, 34 failed
+
+All 34 come from the old `SpecFake` bridge or from §4.1a as ruled:
+
+- **`SpecFake`-only knobs and hooks that bind to the pre-R.3 kit's private
+  methods:**
+  - `scripted_codes` (most of `test_supervisor.py`, `test_token_persistence.py`,
+    `test_structure_change.py`);
+  - `_revoked_tokens`, `probe_version`, `https_status`, `file_*`,
+    `weak_password`, `SlowProbe`, the `_answer_command` monkeypatch.
+- **§4.1a / GAP-6 as ruled:** `LL_CODE_*` without `route=` no longer answer an
+  `io`, `getvisusalt`, `securedDetails` or `enablebinstatusupdate` command:
+  - `test_a_non_success_code_is_rejected`;
+  - `test_a_refused_salt_fails_only_its_entry`;
+  - `test_secured_details_without_an_object_is_refused`;
+  - `test_a_refused_enablebinstatusupdate_ends_the_pass`;
+  - the supervisor rows that arm `LL_CODE_901`/`503` "for the next key
+    exchange".
+- **By spec, unchanged from round 2:** the HTTP probe is recorded
+  (`kit-bootstrap-routes`), `REFUSE_CONNECTIONS` is a TCP drop, and a known
+  control without an echo answers `"0"`.
+- **Not the kit's:** `test_policy.py::test_the_documentation_table_is_the_policy_table`
+  reads `docs/transport.md`, absent in the lane.
+
+The adapting package rewrites these onto `route=`, `path=`, `revoke_token`,
+`structure_text`, `unsecure_pass` and handlers.
+
+### Non-vacuity (round 3)
+
+| defect reintroduced | failing test |
+|---|---|
+| `LL_CODE_*` without `route=` answer any command | `test_faults.py::test_kit_ll_code_target` |
+| `revoke_token` ignored by the token check | `test_auth_flow.py::test_kit_revoke_token`, `::test_killtoken_revokes_the_token` |
+| `structure_text` ignored | `test_status_updates.py::test_kit_structure_text[0/1]` |
+| the harness re-exported eagerly | `test_plugin.py::test_the_fake_never_imports_the_client` |
+| a handler's `None` not passed through | `test_endpoints_http.py::test_kit_handler_pass_through` |
+| `ll_code_401` not re-armed on a new value | `test_auth_flow.py::test_kit_401_rearm` |
+| `HTTP_STATUS` ignoring `path=` | `test_faults.py::test_kit_fault_route` |
+
+### Spec gaps after round 3
+
+- **Closed by the owner's 2026-11-11 rulings, and implemented as ruled:**
+  GAP-2 (compact JSON before encryption), GAP-3, GAP-4, GAP-5, GAP-6 (now the
+  token-command target), GAP-7, GAP-8, GAP-10, GAP-11, GAP-12, GAP-13 and
+  GAP-14.
+- **Answered by the ruling, functionality deferred:** GAP-1 (the slot-list
+  probe is a handler's job; arrays now pass) and GAP-9 (no daytimer/weather
+  data until `push_table`).
+- **Open, for the transport row:**
+  - the client does not yet implement GAP-12's predicate;
+  - no public read-out of `PUBLIC_KEY_FAILURE_LIMIT`.
+- **Open, for the owner's snapshot:** the `running` and `connections_opened`
+  names.
+
+No tool output claimed an incident; nothing outside the lane was read except
+the instruction file.
