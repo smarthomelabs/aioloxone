@@ -1,27 +1,41 @@
-"""WP-A.11 climate semantics: IRCv2, legacy IRC, AcControl, ClimateController(US).
+"""The climate families, pinned by ``docs/spec/vectors/controls-climate.json``.
 
-Literal, parametrised expectations only: every expected command string is
-written out, so a change in a builder fails a test instead of matching itself.
-Provenance of each rule is in ``src/aioloxone/controls/climate.py``; the tests
-below pin the behaviour the Home Assistant mapping (B.9) relies on.
+Every case this file claims is loaded from the vectors JSON: no expected wire
+string is retyped here. The ventilation cases of the same file are asserted in
+``test_ventilation.py``, and :func:`test_every_vector_case_is_claimed_by_a_test`
+holds the two files together so a new case cannot arrive unclaimed.
+
+Rules cite their spec sections (``docs/spec/controls/climate.md`` and the shared
+``docs/spec/controls/README.md``) with the evidence tags the specs carry.
 """
 
 from __future__ import annotations
 
+import ast
 import json
-import math
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import fields, is_dataclass, replace
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Protocol, cast
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from aioloxone.controls import CONTROL_TYPES
+from aioloxone.controls import climate as climate_module
 from aioloxone.controls.climate import (
-    OVERRIDE_REASON_UNKNOWN,
+    COOLING_ALLOWED_FLAG,
+    CUSTOM_TEMPERATURE_FLAG,
+    HEATING_ALLOWED_FLAG,
     OVERRIDE_UNTIL_OPEN,
+    TEMPERATURE_SCALE,
     TEMPERATURE_STEP,
+    TYPES,
     AcControl,
     AcControlMode,
+    AcControlStates,
     ActiveMode,
     ActiveState,
     CapabilityBits,
@@ -30,10 +44,16 @@ from aioloxone.controls.climate import (
     ClimateControllerUS,
     ClimateMode,
     ClimateTargetState,
+    CustomTemperature,
     IRoomController,
     IRoomControllerV2,
+    IRoomControllerV2States,
     LegacyRoomMode,
+    NamedMode,
     OperatingMode,
+    OverrideEntry,
+    SourceRef,
+    Ventilation,
     ac_action,
     ac_climate_mode,
     active_state_from_raw,
@@ -49,1133 +69,1723 @@ from aioloxone.controls.climate import (
     schedule_preset_commands,
     set_temperature_plan,
     step_temperature_command,
-    stop_override_command,
     temperature_unit,
     unpack_custom_temperature,
+    ventilation_modes,
+    ventilation_presets,
 )
-from aioloxone.structure import Structure, parse_structure
-from aioloxone.structure.model import Control, MsInfo
+from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure.model import Control, MsInfo, Structure
+from aioloxone.structure.parse import parse_structure
 from aioloxone.structure.units import TemperatureUnit
+from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
 
-FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+_ROOT = Path(__file__).resolve().parents[2]
+_STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/climate.pyi"
+_SOURCE = _ROOT / "src/aioloxone/controls/climate.py"
+_VECTORS = json.loads((_ROOT / "docs/spec/vectors/controls-climate.json").read_text(encoding="utf-8"))
+_CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
+_FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))
 
-
-def load(*parts: str) -> dict[str, Any]:
-    """A freshly loaded copy of one synthetic fixture (no project data, rule 2)."""
-    payload = json.loads((FIXTURES.joinpath(*parts)).read_text(encoding="utf-8"))
-    assert isinstance(payload, dict)
-    return payload
-
-
-def by_suffix(controls: dict[str, Control], suffix: str) -> Control:
-    """Pick a control of the A.11 fixture by its last uuid group (``"0001"``)."""
-    matches = [control for uuid, control in controls.items() if uuid.endswith(suffix)]
-    assert len(matches) == 1, f"{suffix} matched {len(matches)} controls"
-    return matches[0]
+#: Synthetic object ids in Loxone's printable 8-4-4-16 device shape — the only
+#: shape new synthetic material may use [SR-4.3, `fixtures.OBJECT_ID_RE`].
+_UUID = new_object_id("climate/block")
 
 
-@pytest.fixture(scope="session")
-def a11_structure() -> Structure:
-    return parse_structure(load("controls", "A.11.json"))
+#: A boolean is not a code and not a number anywhere in this family [README §Value reading].
+_BOOL_IS_NOT_A_CODE: object = True
+
+#: A digital payload that arrives as a real boolean [S inputs.md §Digital].
+_BOOL_ON: object = True
+_BOOL_OFF: object = False
+
+#: Values a digital state has no row for: none of them says on or off
+#: [S inputs.md §Digital, "empty string, everything else → None"].
+_SAYS_NOTHING: Final[tuple[object, ...]] = ("true", "false", "yes", "", "   ", "warm", None, [], {}, b"on")
 
 
-@pytest.fixture(scope="session")
-def fork_structure() -> Structure:
-    """The A.8 fixture, parsed with the A.11 classes registered."""
-    return parse_structure(load("structure", "fork-synthetic.json"))
+def _wrong(value: object) -> Any:
+    """Hand a value of the wrong shape to a builder or reader that must refuse it [README §Refusal]."""
+    return cast("Any", value)
 
 
-@pytest.fixture(scope="session")
-def ircv2(a11_structure: Structure) -> IRoomControllerV2:
-    """Dual (heating + cooling) IRCv2 with the documented details."""
-    control = by_suffix(dict(a11_structure.all_controls), "0001")
-    assert isinstance(control, IRoomControllerV2)
+#: The synthetic uuid this file places in role slots that need a state reference.
+_SRC = new_object_id("climate/linked-source")
+_AC = new_object_id("climate/linked-ac")
+
+#: The cases ``test_ventilation.py`` asserts, kept here only so the partition of
+#: the vector file is checked in both directions.
+VENTILATION_CLAIMED = frozenset({"ctl-cl-025", "ctl-cl-026", "ctl-cl-027", "ctl-cl-028"})
+
+_CONTROL_BY_TYPE: dict[str, type[Any]] = {
+    "IRoomControllerV2": IRoomControllerV2,
+    "IRoomController": IRoomController,
+    "ClimateController": ClimateController,
+    "ClimateControllerUS": ClimateControllerUS,
+    "AcControl": AcControl,
+}
+
+
+def _case(case_id: str) -> dict[str, Any]:
+    return _CASES[case_id]
+
+
+def _parse_control(entry: dict[str, Any]) -> Any:
+    """Parse one control entry through the real parser and return the model object.
+
+    The house comes from ``tests/controls/fixtures.py`` so the rooms, categories
+    and ``msInfo`` a control can be resolved against are the shared synthetic
+    ones; only the ``controls`` section is replaced by the entry under test.
+    """
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    parsed = parse_structure(document)
+    return parsed.all_controls[entry["uuidAction"]]
+
+
+def _block[T: Control](
+    cls: type[T],
+    *,
+    states: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None,
+    raw: dict[str, Any] | None = None,
+) -> T:
+    """Build one control of ``cls`` through ``fixtures.make_control`` and the parser.
+
+    ``states`` is the file's **role map** (role name → state uuid), never live
+    values [D §IRCv2 3044-3224]; a test hands a wire value to the decoder
+    directly. ``raw`` merges extra members verbatim, which is how an inline-JSON
+    text state map or a missing member is built.
+    """
+    entry = make_control(
+        cls.loxone_type,
+        name=f"{cls.loxone_type} block",
+        label=f"climate/{cls.loxone_type}",
+        uuid=_UUID,
+        uuid_action=_UUID,
+        states=states or {},
+        details=details or {},
+        raw=raw,
+    )
+    return cast("T", _parse_control(entry))
+
+
+def _fixture_control(name: str) -> Control:
+    """Parse the package's ``A.11.json`` overlay and return one named block."""
+    for control in _fixture_structure().all_controls.values():
+        if control.name == name:
+            return control
+    missing = f"{name} is not in the A.11 overlay"
+    raise AssertionError(missing)
+
+
+@lru_cache(maxsize=1)
+def _fixture_structure() -> Structure:
+    """The overlay document parsed once through the real parser."""
+    return parse_structure(_FIXTURE)
+
+
+def _fixture_block[T: Control](cls: type[T], name: str) -> T:
+    """Return one block of the package's ``A.11.json`` overlay, parsed for real."""
+    control = _fixture_control(name)
+    assert isinstance(control, cls), f"{name} parses as {type(control).__name__}, not {cls.__name__}"
     return control
 
 
-@pytest.fixture(scope="session")
-def ircv2_heat_only(a11_structure: Structure) -> IRoomControllerV2:
-    """Heat-only IRCv2 with a single comfort temperature and the co2/fan states."""
-    control = by_suffix(dict(a11_structure.all_controls), "0003")
-    assert isinstance(control, IRoomControllerV2)
-    return control
+def _role(name: str, key: str) -> Any:
+    """The value the overlay's role map carries for one documented role."""
+    return _fixture_control(name).states.get(key)
 
 
-@pytest.fixture(scope="session")
-def ac_unit(a11_structure: Structure) -> AcControl:
-    control = by_suffix(dict(a11_structure.all_controls), "0004")
-    assert isinstance(control, AcControl)
-    return control
+def _detail(name: str, key: str) -> Any:
+    """The value the overlay's details map carries for one documented key."""
+    return _fixture_control(name).details.get(key)
 
 
-@pytest.fixture(scope="session")
-def ac_unit_minimal(a11_structure: Structure) -> AcControl:
-    control = by_suffix(dict(a11_structure.all_controls), "0005")
-    assert isinstance(control, AcControl)
-    return control
+class _PrivateReader(Protocol):
+    """The shape of a block's private state reader [interface: not a public name]."""
+
+    def _decode(self, state_name: str, raw: object) -> object | None: ...
 
 
-@pytest.fixture(scope="session")
-def climate_controller(a11_structure: Structure) -> ClimateController:
-    control = by_suffix(dict(a11_structure.all_controls), "0008")
-    assert isinstance(control, ClimateController)
-    return control
+def _read(block: Control, state_name: str, raw: object) -> object | None:
+    """Read one pushed value with a block's **private** state reader.
+
+    The frozen interface of `aioloxone.controls.climate` declares the public
+    `decode` for the v2 and ventilation blocks only, so the v1 and AcControl
+    readers are private helpers reached by the shared state-reading path. This is
+    the one place the private name appears, so the test still pins the reader
+    without widening the module's public surface.
+    """
+    reader = cast("_PrivateReader", block)._decode  # noqa: SLF001 - pinned private by the interface
+    return reader(state_name, raw)
 
 
-@pytest.fixture(scope="session")
-def hvac_controller(a11_structure: Structure) -> ClimateControllerUS:
-    control = by_suffix(dict(a11_structure.all_controls), "0009")
-    assert isinstance(control, ClimateControllerUS)
-    return control
+def _refusal(call: Callable[..., object], word: str = "argument_out_of_range") -> LoxoneArgumentError:
+    """Run a builder that must refuse, and return the refusal it raised."""
+    with pytest.raises(LoxoneArgumentError) as caught:
+        call()
+    error = caught.value
+    assert error.reason == word
+    assert isinstance(error, ValueError)
+    return error
 
 
-@pytest.fixture(scope="session")
-def legacy_irc(a11_structure: Structure) -> IRoomController:
-    control = by_suffix(dict(a11_structure.all_controls), "000a")
-    assert isinstance(control, IRoomController)
-    return control
+# --- the vector file itself ------------------------------------------------
 
 
-@pytest.fixture(scope="session")
-def bare_legacy_irc() -> IRoomController:
-    """A v1 controller with nothing filled in: every optional read is ``None``."""
-    return IRoomController(uuid="a1100000-0000-4000-8000-00000000000000fe")
+def test_vector_file_is_the_climate_group() -> None:
+    assert _VECTORS["vectors_version"] == 1
+    assert _VECTORS["layer"] == "controls"
+    assert len(_CASES) == 33
 
 
-# ---------------------------------------------------------------------------
-# Structure mapping
-# ---------------------------------------------------------------------------
+def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
+    """Read the frozen interface stub: fields per class, and every declared name."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    declared: dict[str, list[str]] = {}
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names.add(node.name)
+            declared[node.name] = [
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and "ClassVar" not in ast.dump(stmt.annotation)
+            ]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            names.add(node.name)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return declared, names
 
 
-def test_a8_fixture_climate_types_map_to_a11_classes(fork_structure: Structure) -> None:
-    """Every climate type the A.8 fixture carries parses as its A.11 class."""
-    expected = {
-        "IRoomControllerV2": IRoomControllerV2,
-        "IRoomController": IRoomController,
-        "AcControl": AcControl,
-        "ClimateController": ClimateController,
-    }
-    seen: set[str] = set()
-    for control in fork_structure.all_controls.values():
-        cls = expected.get(control.type)
-        if cls is None:
+def test_every_interface_name_exists() -> None:
+    """The pinned snapshot names nothing that this lane dropped."""
+    _, names = _stub_declarations(_STUB)
+    assert names, "the stub snapshot must exist"
+    missing = sorted(name for name in names if not hasattr(climate_module, name))
+    assert missing == []
+
+
+def test_view_field_names_match_the_frozen_interface() -> None:
+    """`interface_check.py` pins functions; the view field names are pinned here."""
+    declared, _ = _stub_declarations(_STUB)
+    inherited = {field.name for field in fields(Control)}
+    checked = 0
+    for class_name, stub_fields in declared.items():
+        declared_class = getattr(climate_module, class_name)
+        if not is_dataclass(declared_class):
             continue
-        seen.add(control.type)
-        assert isinstance(control, cls), control.type
-    assert seen == set(expected)
+        checked += 1
+        # Only a Control subclass inherits base field names; a plain view keeps
+        # every one of its own, even when the base Control happens to use it too.
+        skip = inherited if isinstance(declared_class, type) and issubclass(declared_class, Control) else set()
+        own = [field.name for field in fields(declared_class) if field.name not in skip]
+        assert own == stub_fields, class_name
+    assert checked >= 15
 
 
-def test_a11_overlay_maps_every_documented_type(a11_structure: Structure) -> None:
-    """The overlay's types (including the daytimer sub-controls) are typed."""
-    types = {control.type: type(control) for control in a11_structure.all_controls.values()}
-    assert types["IRoomControllerV2"] is IRoomControllerV2
-    assert types["AcControl"] is AcControl
-    assert types["ClimateController"] is ClimateController
-    assert types["ClimateControllerUS"] is ClimateControllerUS
-    assert types["IRoomController"] is IRoomController
+def test_no_public_name_beyond_the_snapshot() -> None:
+    """Every public name this module defines is one the frozen snapshot declares.
+
+    The snapshot gives the public `decode` to the v2 and ventilation blocks only,
+    so `AcControl` and `IRoomController` hold theirs as a private `_decode`; an
+    extra public name here would be a signature no owner ruling has pinned.
+    """
+    _, names = _stub_declarations(_STUB)
+    declared_names = names | _stub_all_names(_STUB)
+    extra = sorted(_module_public_names(_SOURCE) - declared_names)
+    assert extra == [], f"public names the snapshot does not declare: {extra}"
+    assert set(climate_module.__all__) <= declared_names
+    members = _stub_class_members(_STUB)
+    for class_name, declared_members in members.items():
+        declared_class = getattr(climate_module, class_name)
+        inherited: set[str] = set()
+        for parent in getattr(declared_class, "__mro__", ()):
+            if parent.__module__ != climate_module.__name__:
+                inherited |= {name for name in vars(parent) if not name.startswith("_")}
+        own = {name for name in vars(declared_class) if not name.startswith("_")}
+        assert own - declared_members - inherited == set(), class_name
 
 
-def test_missing_optional_states_are_none(ircv2: IRoomControllerV2) -> None:
-    """A control without co2/humidity/fan reports ``None``, not a KeyError [O]."""
-    states = ircv2.typed_states
-    assert states.co2 is None
-    assert states.humidity_actual is None
-    assert states.fan is None
-    assert states.vent_mode is None
-    assert states.co2_target is None
-    # comfortTemperatureCool is a 12.1 addition: older files simply lack it.
-    assert states.comfort_temperature_cool is not None
+def _stub_class_members(path: Path) -> dict[str, set[str]]:
+    """The public members each class of the frozen snapshot declares."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    members: dict[str, set[str]] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        found: set[str] = set()
+        for statement in node.body:
+            name: str | None = None
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                name = statement.name
+            elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                name = statement.target.id
+            elif isinstance(statement, ast.Assign):
+                found.update(target.id for target in statement.targets if isinstance(target, ast.Name))
+            if name is not None and not name.startswith("_"):
+                found.add(name)
+        members[node.name] = found
+    return members
 
 
-def test_documented_optional_states_are_mapped(ircv2_heat_only: IRoomControllerV2) -> None:
-    states = ircv2_heat_only.typed_states
-    assert states.co2 == "a1100003-0000-4000-8000-0000000000000006"
-    assert states.humidity_actual == "a1100003-0000-4000-8000-0000000000000007"
-    assert states.fan == "a1100003-0000-4000-8000-0000000000000008"
-    assert states.vent_mode == "a1100003-0000-4000-8000-0000000000000009"
-    assert states.co2_target == "a1100003-0000-4000-8000-000000000000000a"
+def _stub_all_names(path: Path) -> set[str]:
+    """The snapshot's own ``__all__`` - the names it re-exports without declaring."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            values = (element for element in getattr(node.value, "elts", []) if isinstance(element, ast.Constant))
+            return {element.value for element in values if isinstance(element.value, str)}
+    return set()
 
 
-def test_typed_details_of_a_dual_controller(ircv2: IRoomControllerV2) -> None:
-    details = ircv2.typed_details
-    assert details.format == "%.1f °C"
-    assert details.possible_capabilities is CapabilityBits.ACTIVE_HEAT | CapabilityBits.ACTIVE_COOL
-    assert details.connected_inputs == 5
-    assert details.single_comfort_temperature is False
-    assert details.timer_modes[0].id == 0
-    assert named_mode_name(details.timer_modes, 1) == "Here"
-    assert named_mode_id(details.timer_modes, "Frost protect") == 2
-    assert details.linked_ac_controls == ("a1100000-0000-4000-8000-0000000000000004",)
-    assert details.linked_fancoils[0]["fanspeedSteps"] == 4
-    assert details.sources[0].name == "A11 Input Source"
-    assert ircv2.range_possible is True
+def _module_public_names(path: Path) -> set[str]:
+    """The names one module defines at top level and does not underscore."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if not node.name.startswith("_"):
+                found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            found.update(
+                target.id for target in node.targets if isinstance(target, ast.Name) and not target.id.startswith("_")
+            )
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+            if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                found.add(target.id)
+    return found
 
 
-def test_typed_details_of_a_heat_only_controller(ircv2_heat_only: IRoomControllerV2) -> None:
-    details = ircv2_heat_only.typed_details
-    assert details.possible_capabilities is CapabilityBits.ACTIVE_HEAT
-    assert details.single_comfort_temperature is True
-    assert details.timer_modes == ()
-    assert details.sources == ()
-    assert details.linked_ac_controls == ()
-    assert details.linked_fancoils == ()
-    assert details.connected_inputs is None
-    assert ircv2_heat_only.range_possible is False
+def _stub_annotations(path: Path) -> dict[str, str]:
+    """The module-level annotations the snapshot carries, as source text."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.target.id: ast.unparse(node.annotation)
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
 
 
-# ---------------------------------------------------------------------------
-# Temperature formatting and the unit rule
-# ---------------------------------------------------------------------------
+def test_module_annotations_match_the_snapshot() -> None:
+    """A module-level constant keeps the snapshot's own annotation.
+
+    The snapshot pins `TYPES` as a plain `tuple[type[Control], ...]` while the
+    counts and flags are `Final[...]`: adding `Final` here would be a different
+    declaration than the one the owner froze, and `interface_check.py` reads the
+    annotation, not the value.
+    """
+    pinned = _stub_annotations(_STUB)
+    written = _stub_annotations(_SOURCE)
+    drift = {name: (pinned[name], written.get(name)) for name in pinned if written.get(name) != pinned[name]}
+    assert drift == {}
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (21.5, "21.5"),
-        (22.0, "22"),
-        (0.5, "0.5"),
-        (-5.5, "-5.5"),
-        (21.500000000000004, "21.5"),
-        (0.1 + 0.2, "0.3"),
-        (18.0, "18"),
-    ],
-)
-def test_format_temperature_never_carries_float_noise(value: float, expected: str) -> None:
-    """The fork interpolated the float, so a computed target reached the wire noisy."""
-    assert format_temperature(value) == expected
+def test_synthetic_ids_use_the_device_shape() -> None:
+    """Every id this file mints is Loxone's printable 8-4-4-16 device shape [SR-4.3].
+
+    A five-group id (8-4-4-4-16) is not a Loxone object id, and a test that hands
+    one to a reader pins a shape no Miniserver sends.
+    """
+    minted = (_UUID, _SRC, _AC, _block(IRoomControllerV2).uuid, _block(AcControl).uuid_action)
+    for identifier in minted:
+        assert OBJECT_ID_RE.fullmatch(identifier), identifier
 
 
-@pytest.mark.parametrize(
-    ("lox_format", "temp_unit", "expected"),
-    [
-        ("%.1f°C", TemperatureUnit.CELSIUS, TemperatureUnit.CELSIUS),
-        ("%.1f°C", TemperatureUnit.FAHRENHEIT, TemperatureUnit.CELSIUS),
-        ("%.1f°F", TemperatureUnit.CELSIUS, TemperatureUnit.FAHRENHEIT),
-        ("%.1f°F", TemperatureUnit.FAHRENHEIT, TemperatureUnit.FAHRENHEIT),
-        ("%.1f°C Fußboden", TemperatureUnit.FAHRENHEIT, TemperatureUnit.CELSIUS),
-        ("%.1f°", TemperatureUnit.CELSIUS, TemperatureUnit.CELSIUS),
-        ("%.1f°", TemperatureUnit.FAHRENHEIT, TemperatureUnit.FAHRENHEIT),
-        ("%.1f", TemperatureUnit.FAHRENHEIT, TemperatureUnit.FAHRENHEIT),
-        ("", TemperatureUnit.FAHRENHEIT, TemperatureUnit.FAHRENHEIT),
-        ("", TemperatureUnit.CELSIUS, TemperatureUnit.CELSIUS),
-        (None, TemperatureUnit.FAHRENHEIT, TemperatureUnit.FAHRENHEIT),
-        ("%.1f°Fahrenheit", TemperatureUnit.CELSIUS, TemperatureUnit.CELSIUS),
-    ],
-)
-def test_temperature_unit_from_whole_tokens_then_ms_info(
-    lox_format: str | None, temp_unit: TemperatureUnit, expected: TemperatureUnit
-) -> None:
-    """Whole unit tokens decide; a bare ``°``/empty format falls back to msInfo [D]."""
-    assert temperature_unit(lox_format, MsInfo(temp_unit=temp_unit)) is expected
+def test_no_given_key_is_named_current() -> None:
+    """`current` is prose about the old library and must stay unambiguous [README §Vectors]."""
+    for case in _CASES.values():
+        assert "current" not in case["given"]
 
 
-def test_temperature_unit_without_ms_info_is_celsius() -> None:
-    assert temperature_unit("%.1f°", None) is TemperatureUnit.CELSIUS
-    assert temperature_unit("", None) is TemperatureUnit.CELSIUS
+def test_every_vector_case_is_claimed_by_a_test() -> None:
+    """The climate and ventilation handlers together own every case."""
+    assert frozenset(_CASES) == frozenset(HANDLERS) | VENTILATION_CLAIMED
+    assert not frozenset(HANDLERS) & VENTILATION_CLAIMED
 
 
-def test_control_unit_prefers_its_own_format(ircv2: IRoomControllerV2, ircv2_heat_only: IRoomControllerV2) -> None:
-    """``details.format`` wins; a bare ``°`` follows the Miniserver [D]."""
-    fahrenheit = MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)
-    assert ircv2.temperature_unit(MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)) is TemperatureUnit.CELSIUS
-    assert ircv2_heat_only.temperature_unit(MsInfo()) is TemperatureUnit.CELSIUS
-    assert ircv2_heat_only.temperature_unit(fahrenheit) is TemperatureUnit.FAHRENHEIT
-    assert ircv2_heat_only.temperature_unit() is TemperatureUnit.CELSIUS
+# --- the vector cases ------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Packed custom temperatures (IRCv2 schedule entries and manual overrides)
-# ---------------------------------------------------------------------------
+def _packed_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    packed = packed_custom_temperature(given["temperature"], heating=given["heating"], cooling=given["cooling"])
+    assert packed == case["expect"]["value"]
 
 
-def test_packed_custom_temperature_matches_the_document_example() -> None:
-    """[D] 22.5 °C with heating only is the document's own example: 57 648."""
+def _unpack_case(case: dict[str, Any]) -> None:
+    got = unpack_custom_temperature(case["given"]["raw"])
+    expect = case["expect"]
+    assert got.mode == expect["mode"]
+    assert got.is_custom is expect["is_custom"]
+    assert got.temperature == expect["temperature"]
+    assert got.heating_allowed is expect.get("heating_allowed", False)
+    assert got.cooling_allowed is expect.get("cooling_allowed", False)
+
+
+def _active_state_case(case: dict[str, Any]) -> None:
+    state = active_state_from_raw(case["given"]["raw"])
+    expect = case["expect"]
+    assert (state.mode.value if state.mode is not None else None) == expect["mode"]
+    custom = expect["custom"]
+    if custom is None:
+        assert state.custom is None
+    else:
+        assert state.custom is not None
+        assert state.custom.temperature == pytest.approx(custom["temperature"])
+        assert state.custom.heating_allowed is custom["heating_allowed"]
+        assert state.custom.cooling_allowed is custom["cooling_allowed"]
+    assert state.is_known is expect["is_known"]
+
+
+def _override_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    assert override_command(given["mode_id"], given["until"], given["temperature"]) == case["expect"]["action"]
+
+
+def _format_case(case: dict[str, Any]) -> None:
+    assert [format_temperature(value) for value in case["given"]["values"]] == case["expect"]["results"]
+
+
+def _step_case(case: dict[str, Any]) -> None:
+    action = step_temperature_command(case["given"]["delta"])
+    expected = case["expect"]["action"]
+    if expected is None:
+        # No command: the builder's "nothing to send" result is never a segment.
+        assert action == ""
+        assert action != "increasetemperature/0"
+    else:
+        assert action == expected
+
+
+def _comfort_temperature_case(case: dict[str, Any]) -> None:
+    block = _block(IRoomControllerV2)
+    given = case["given"]
+    assert block.command_comfort_temperature(given["temperature"]) == case["expect"]["action"]
+
+
+def _us_mode_case(case: dict[str, Any]) -> None:
+    block = _block(ClimateControllerUS)
+    given = case["given"]
+    if "error" in case["expect"]:
+        _refusal(lambda: block.command_mode(given["mode"]), case["expect"]["error"])
+    else:
+        assert block.command_mode(given["mode"]) == case["expect"]["action"]
+
+
+def _us_mode_timer_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    block = _block(ClimateControllerUS)
+    assert block.command_mode_timer(given["mode"], given["until"], given["mode_end"]) == case["expect"]["action"]
+
+
+def _room_mode_case(case: dict[str, Any]) -> None:
+    block = _block(IRoomController)
+    assert block.command_mode(case["given"]["mode"]) == case["expect"]["action"]
+
+
+def _room_timer_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    block = _block(IRoomController)
+    assert block.command_start_timer(given["temperature_id"], given["seconds"]) == case["expect"]["action"]
+
+
+def _room_set_temperature_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    block = _block(IRoomController)
+    assert block.command_set_temperature(given["temperature_id"], given["temperature"]) == case["expect"]["action"]
+
+
+def _tolerance_case(case: dict[str, Any]) -> None:
+    block = _block(IRoomControllerV2)
+    actions = [block.command_comfort_tolerance(value) for value in case["given"]["values"]]
+    assert actions == case["expect"]["actions"]
+
+
+def _capability_case(case: dict[str, Any]) -> None:
+    expect = case["expect"]
+    heat, cool, shading, ventilation, passive, range_capable = (
+        expect["heat"],
+        expect["cool"],
+        expect["shading"],
+        expect["ventilation"],
+        expect["passive_cooling"],
+        expect["range_capable"],
+    )
+    for position, raw in enumerate(case["given"]["raws"]):
+        flags = CapabilityBits(raw)
+        assert (CapabilityBits.ACTIVE_HEAT in flags) is heat[position]
+        assert (CapabilityBits.ACTIVE_COOL in flags) is cool[position]
+        assert (CapabilityBits.SHADING in flags) is shading[position]
+        assert (CapabilityBits.VENTILATION in flags) is ventilation[position]
+        assert (CapabilityBits.PASSIVE_COOLING in flags) is passive[position]
+        block = _block(IRoomControllerV2, details={"possibleCapabilities": raw})
+        assert block.range_possible is range_capable[position]
+        modes = capability_modes(raw)
+        assert (ClimateMode.HEAT in modes) is heat[position]
+        assert (ClimateMode.COOL in modes) is cool[position]
+        assert (ClimateMode.HEAT_COOL in modes) is (heat[position] and cool[position])
+
+
+HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {
+    "ctl-cl-001": _packed_case,
+    "ctl-cl-002": _packed_case,
+    "ctl-cl-003": _packed_case,
+    "ctl-cl-004": _packed_case,
+    "ctl-cl-005": _packed_case,
+    "ctl-cl-006": _unpack_case,
+    "ctl-cl-007": _unpack_case,
+    "ctl-cl-008": _active_state_case,
+    "ctl-cl-009": _active_state_case,
+    "ctl-cl-010": _active_state_case,
+    "ctl-cl-011": _override_case,
+    "ctl-cl-012": _override_case,
+    "ctl-cl-013": _format_case,
+    "ctl-cl-014": _step_case,
+    "ctl-cl-015": _step_case,
+    "ctl-cl-016": _step_case,
+    "ctl-cl-017": _comfort_temperature_case,
+    "ctl-cl-018": _us_mode_case,
+    "ctl-cl-019": _us_mode_case,
+    "ctl-cl-020": _us_mode_timer_case,
+    "ctl-cl-021": _us_mode_timer_case,
+    "ctl-cl-022": _room_mode_case,
+    "ctl-cl-023": _room_timer_case,
+    "ctl-cl-024": _room_set_temperature_case,
+    "ctl-cl-029": _active_state_case,
+    "ctl-cl-030": _active_state_case,
+    "ctl-cl-031": _active_state_case,
+    "ctl-cl-032": _capability_case,
+    "ctl-cl-033": _tolerance_case,
+}
+
+
+@pytest.mark.parametrize("case_id", sorted(HANDLERS))
+def test_climate_vector(case_id: str) -> None:
+    case = _case(case_id)
+    assert case["source"].startswith("["), case_id
+    HANDLERS[case_id](case)
+
+
+# --- the documented constants and the shared number encoding ---------------
+
+
+def test_documented_constants() -> None:
+    assert CUSTOM_TEMPERATURE_FLAG == 0x10
+    assert HEATING_ALLOWED_FLAG == 0x20
+    assert COOLING_ALLOWED_FLAG == 0x40
+    assert TEMPERATURE_SCALE == 10
+    assert OVERRIDE_UNTIL_OPEN == "-1"
+    assert TEMPERATURE_STEP == 0.5
+
+
+def test_temperature_formatter_shortest_form() -> None:
+    """README §Numbers on the wire, and N7: an explicit 0 stays 0."""
+    assert format_temperature(22.0) == "22"
+    assert format_temperature(21.5) == "21.5"
+    assert format_temperature(21.500000000000004) == "21.5"
+    assert format_temperature(0) == "0"
+    assert format_temperature(-0.0) == "0"
+    assert format_temperature(0.0) == "0"
+    assert format_temperature(-5) == "-5"
+    assert format_temperature(_wrong("21.5")) == "21.5"
+    _refusal(lambda: format_temperature(_wrong("warm")))
+
+
+def test_packed_custom_temperature_documented_example() -> None:
+    """22.5 °C heating only is the document's own worked example: 57648 [D 2386-2415]."""
     assert packed_custom_temperature(22.5, heating=True, cooling=False) == 57648
+    assert packed_custom_temperature(22.5, heating=True, cooling=True) == 57712
+    assert packed_custom_temperature(0.0, heating=True, cooling=True) == 112
+    assert unpack_custom_temperature(57648).temperature == 22.5
+    assert unpack_custom_temperature(packed_custom_temperature(-5.0, heating=False, cooling=True)).temperature == -5.0
+    _refusal(lambda: packed_custom_temperature(_wrong("cold"), heating=True, cooling=True))
+    _refusal(lambda: unpack_custom_temperature(_wrong(None)))
 
 
-@pytest.mark.parametrize(
-    ("raw", "temperature", "heating", "cooling"),
-    [
-        (57648, 22.5, True, False),
-        (55152, 21.5, True, True),
-        (66640, 26.0, False, True),
-        (112, 0.0, True, True),
-    ],
-)
-def test_unpack_custom_temperature_decodes_flags_and_temperature(
-    raw: int,
-    temperature: float,
-    heating: bool,  # noqa: FBT001 - pytest parametrisation
-    cooling: bool,  # noqa: FBT001 - pytest parametrisation
-) -> None:
-    decoded = unpack_custom_temperature(raw)
-    assert decoded.is_custom is True
-    assert decoded.temperature == temperature
-    assert decoded.heating_allowed is heating
-    assert decoded.cooling_allowed is cooling
+def test_active_state_decodes_on_the_flag_not_a_size_threshold() -> None:
+    """16, 48, 80 and 112 are custom temperatures of 0 °C [D §IRC Daytimer v2 2398]."""
+    for raw in (16, 48, 80, 112):
+        state = active_state_from_raw(raw)
+        assert state.custom is not None
+        assert state.mode is None
+        assert state.is_known is True
+    for code, mode in ((0, ActiveMode.ECONOMY), (1, ActiveMode.COMFORT), (4, ActiveMode.OFF)):
+        assert active_state_from_raw(code).mode is mode
+    assert active_state_from_raw(5).is_known is False
+    assert active_state_from_raw(15).is_known is False
 
 
-@pytest.mark.parametrize("raw", [0, 1, 2, 3, 4, 9])
-def test_plain_mode_values_are_not_custom_temperatures(raw: int) -> None:
-    decoded = unpack_custom_temperature(raw)
-    assert decoded.is_custom is False
-    assert decoded.temperature is None
-    assert decoded.mode == raw
+def test_active_state_reports_no_information_for_a_value_that_is_not_one() -> None:
+    for raw in (_wrong(None), _wrong("not-a-value"), _wrong(_BOOL_IS_NOT_A_CODE), _wrong([]), -1):
+        state = active_state_from_raw(raw)
+        assert state.is_known is False
 
 
-@pytest.mark.parametrize(
-    "temperature",
-    [-18.5, -0.5, 0.0, 0.1, 5.5, 21.5, 22.5, 31.0, 68.0, 74.3],
-)
-@pytest.mark.parametrize(("heating", "cooling"), [(True, False), (False, True), (True, True)])
-def test_packed_custom_temperature_round_trips(
-    temperature: float,
-    heating: bool,  # noqa: FBT001 - pytest parametrisation
-    cooling: bool,  # noqa: FBT001 - pytest parametrisation
-) -> None:
-    """Round trip, including the negative values a °F project below zero carries."""
-    packed = packed_custom_temperature(temperature, heating=heating, cooling=cooling)
-    assert 0 <= packed <= 0xFFFFFFFF
-    decoded = unpack_custom_temperature(packed)
-    assert decoded.temperature == pytest.approx(temperature)
-    assert decoded.heating_allowed is heating
-    assert decoded.cooling_allowed is cooling
+def test_override_reason_codes_and_the_unknown_word() -> None:
+    """The code table is [D §IRCv2 3086-3106]; the slugs are ours [I LC-A.11-3]."""
+    assert override_reason(0) == "none"
+    assert override_reason("1") == "presence-comfort"
+    assert override_reason(8) == "overridden-by-source"
+    assert override_reason(20) == "different-from-central"
+    for code in (21, -1, None, "reason-string", True):
+        assert override_reason(code) == "unknown"
 
 
-def test_packing_is_twice_a_hundred_per_degree_not_two_hundred() -> None:
-    """A temperature of 1 °C is 2560 above the flag byte (the fork's x2560)."""
-    assert packed_custom_temperature(1.0, heating=True, cooling=True) - 112 == 2560
+def test_override_entries_decode_tolerantly() -> None:
+    """`end` 0 means still active; a broken record is skipped, never fatal [D 3079-3126]."""
+    text = json.dumps(
+        [
+            {"start": 100, "end": 0, "reason": 11, "level": 2, "severity": 1, "source": "Owner", "isTimer": True},
+            {"start": 5, "end": 9},
+            "not a record",
+            {"end": 7},
+        ]
+    )
+    entries = parse_override_entries(text)
+    assert len(entries) == 2
+    first, second = entries
+    assert isinstance(first, OverrideEntry)
+    assert (first.start, first.end, first.reason_code, first.reason) == (100, 0, 11, "manual")
+    assert (first.level, first.severity) == (2, 1)
+    assert first.source == "Owner"
+    assert first.is_timer is True
+    assert second.reason == "unknown"
+    assert second.reason_code is None
+    assert second.source is None
+    assert second.is_timer is None
+    assert parse_override_entries({"not": "a list"}) == ()
+    assert parse_override_entries([]) == ()
+    assert parse_override_entries(None) == ()
 
 
-def test_unpack_of_the_document_wire_value_arrives_as_a_double() -> None:
-    """The wire value is a double: ``57648.0`` decodes like the int [D]."""
-    assert unpack_custom_temperature(57648.0).temperature == 22.5
+def test_override_command_slots() -> None:
+    """`{until}` never slides into `{temp}` [I LC-A.11-1]."""
+    assert override_command(3) == "override/3"
+    assert override_command("3", 12345) == "override/3/12345"
+    assert override_command(57648, None, 22.5) == f"override/57648/{OVERRIDE_UNTIL_OPEN}/22.5"
+    assert override_command(3, 12345, 21.0) == "override/3/12345/21"
+    _refusal(lambda: override_command("Away"))
+    _refusal(lambda: override_command(_wrong(None)))
 
 
-# ---------------------------------------------------------------------------
-# activeMode / operatingMode / capabilities
-# ---------------------------------------------------------------------------
+def test_schedule_preset_commands() -> None:
+    """Back to the schedule: stop the override, else the automatic mode [I LC-A.11-5]."""
+    assert schedule_preset_commands(is_overridden=True, operating_mode=OperatingMode.AUTO_HEAT) == ("stopOverride",)
+    assert schedule_preset_commands(is_overridden=False, operating_mode=None) == ("setOperatingMode/0",)
 
 
-@pytest.mark.parametrize(
-    ("raw", "mode"),
-    [
-        (0, ActiveMode.ECONOMY),
-        (1, ActiveMode.COMFORT),
-        (2, ActiveMode.BUILDING_PROTECT),
-        (3, ActiveMode.MANUAL),
-        (4, ActiveMode.OFF),
-        (5, None),
-        (14, None),
-        (111, None),
-    ],
-)
-def test_active_state_below_the_packed_range_is_a_mode_or_unknown(raw: int, mode: ActiveMode | None) -> None:
-    state = active_state_from_raw(raw)
-    assert state.mode is mode
-    assert state.custom is None
-    assert state.is_known is (mode is not None)
-
-
-@pytest.mark.parametrize("raw", [112, 113, 57648, 4294967295])
-def test_active_state_at_and_above_112_is_a_custom_temperature(raw: int) -> None:
-    """The fork's ``fixed``/``fixed_dynamic`` labels are a packed value [D, X fork]."""
-    state = active_state_from_raw(raw)
-    assert state.mode is None
-    assert state.custom is not None
-    assert state.is_known is True
-
-
-def test_active_state_flags_come_from_the_packed_byte() -> None:
-    state = active_state_from_raw(packed_custom_temperature(23.0, heating=False, cooling=True))
-    assert state.custom is not None
-    assert state.custom.temperature == 23.0
-    assert state.custom.cooling_allowed is True
-    assert state.custom.heating_allowed is False
-
-
-@pytest.mark.parametrize(
-    ("code", "expected"),
-    [
-        (-1, OperatingMode.OFF),
-        (0, OperatingMode.AUTO_HEAT_COOL),
-        (1, OperatingMode.AUTO_HEAT),
-        (2, OperatingMode.AUTO_COOL),
-        (3, OperatingMode.MANUAL_HEAT_COOL),
-        (4, OperatingMode.MANUAL_HEAT),
-        (5, OperatingMode.MANUAL_COOL),
-        (6, None),
-        (-2, None),
-        ("0", None),
-        (True, None),
-        (None, None),
-    ],
-)
-def test_operating_mode_from_code_is_tolerant(code: object, expected: OperatingMode | None) -> None:
-    assert OperatingMode.from_code(code) is expected
-
-
-@pytest.mark.parametrize(
-    ("mode", "climate_mode"),
-    [
-        (OperatingMode.OFF, ClimateMode.OFF),
-        (OperatingMode.AUTO_HEAT_COOL, ClimateMode.AUTO),
-        (OperatingMode.AUTO_HEAT, ClimateMode.AUTO),
-        (OperatingMode.AUTO_COOL, ClimateMode.AUTO),
-        (OperatingMode.MANUAL_HEAT_COOL, ClimateMode.HEAT_COOL),
-        (OperatingMode.MANUAL_HEAT, ClimateMode.HEAT),
-        (OperatingMode.MANUAL_COOL, ClimateMode.COOL),
-    ],
-)
-def test_operating_mode_to_neutral_climate_mode(mode: OperatingMode, climate_mode: ClimateMode) -> None:
-    assert mode.climate_mode is climate_mode
-
-
-@pytest.mark.parametrize(
-    ("bits", "expected"),
-    [
-        (0, (ClimateMode.AUTO, ClimateMode.OFF)),
-        (1, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT)),
-        (2, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.COOL)),
-        (3, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.HEAT_COOL)),
-        (33, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT)),
-        (34, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.COOL)),
-        (35, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.HEAT_COOL)),
-        (None, (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.HEAT_COOL)),
-        ("nonsense", (ClimateMode.AUTO, ClimateMode.OFF, ClimateMode.HEAT, ClimateMode.COOL, ClimateMode.HEAT_COOL)),
-    ],
-)
-def test_capability_modes_from_the_bitmask(bits: object, expected: tuple[ClimateMode, ...]) -> None:
-    """Bit 1 = active heat, bit 2 = active cooling; both offer a range [D]."""
-    assert capability_modes(bits) == expected
-
-
-def test_capability_modes_without_range_capability() -> None:
-    """SingleComfortTemperature means one number, so no heat_cool [D]."""
-    assert capability_modes(3, range_allowed=False) == (
-        ClimateMode.AUTO,
+def test_capability_modes_follow_the_mask() -> None:
+    both = CapabilityBits.ACTIVE_HEAT | CapabilityBits.ACTIVE_COOL
+    assert capability_modes(both) == (
         ClimateMode.OFF,
+        ClimateMode.AUTO,
+        ClimateMode.HEAT,
+        ClimateMode.COOL,
+        ClimateMode.HEAT_COOL,
+    )
+    assert capability_modes(both, range_allowed=False) == (
+        ClimateMode.OFF,
+        ClimateMode.AUTO,
         ClimateMode.HEAT,
         ClimateMode.COOL,
     )
-
-
-# ---------------------------------------------------------------------------
-# Override reasons and override entries
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("code", "slug"),
-    [
-        (0, "none"),
-        (1, "presence"),
-        (2, "window_open"),
-        (3, "comfort_override"),
-        (4, "eco_override"),
-        (5, "eco_plus_override"),
-        (6, "prepare_heat_up"),
-        (7, "prepare_cool_down"),
-        (8, "overridden_by_source"),
-        (9, "cooling_forbidden"),
-        (10, "heating_forbidden"),
-        (11, "manual"),
-        (12, "no_cooling_available"),
-        (13, "no_heating_available"),
-        (14, "low_request"),
-        (15, "pause_timer"),
-        (16, "different_mode"),
-        (17, "load_shedding"),
-        (18, "locked"),
-        (19, "device_offline"),
-        (20, "different_mode_than_central"),
-        (21, OVERRIDE_REASON_UNKNOWN),
-        (-1, OVERRIDE_REASON_UNKNOWN),
-        ("11", "manual"),
-        ("", OVERRIDE_REASON_UNKNOWN),
-        (None, OVERRIDE_REASON_UNKNOWN),
-        (1.5, OVERRIDE_REASON_UNKNOWN),
-    ],
-)
-def test_override_reason_codes(code: object, slug: str) -> None:
-    """0-20 are the v17 ``overrideEntries.reason`` table; anything else is unknown [D]."""
-    assert override_reason(code) == slug
-
-
-def test_override_entries_decode_the_documented_shape() -> None:
-    raw = (
-        '[{"start":500000000,"end":0,"reason":11,"level":-1,"severity":-1,"source":"A11 Input Source","isTimer":true}]'
+    assert capability_modes(CapabilityBits.ACTIVE_HEAT) == (
+        ClimateMode.OFF,
+        ClimateMode.AUTO,
+        ClimateMode.HEAT,
     )
-    (entry,) = parse_override_entries(raw)
-    assert entry.start == 500000000
-    assert entry.end == 0
-    assert entry.reason_code == 11
-    assert entry.reason == "manual"
-    assert entry.level == -1
-    assert entry.severity == -1
-    assert entry.source == "A11 Input Source"
-    assert entry.is_timer is True
+    assert capability_modes(CapabilityBits.SHADING) == (ClimateMode.OFF,)
+    assert capability_modes("not-a-mask") == ()
 
 
-def test_override_entries_are_tolerant_of_a_firmware_we_do_not_know() -> None:
-    assert parse_override_entries([]) == ()
-    assert parse_override_entries(None) == ()
-    assert parse_override_entries("not json") == ()
-    assert parse_override_entries({"start": 1}) == ()
-    (entry,) = parse_override_entries([{"reason": 99}, "junk", 3])
-    assert entry.reason == OVERRIDE_REASON_UNKNOWN
-    assert entry.reason_code == 99
-    assert entry.source is None
-    assert entry.is_timer is None
-    assert entry.level is None
+# --- the set-temperature plan ---------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# The override command builder
-# ---------------------------------------------------------------------------
+def _plan_state(**overrides: Any) -> ClimateTargetState:
+    values: dict[str, Any] = {
+        "operating_mode": OperatingMode.AUTO_HEAT_COOL,
+        "active_state": ActiveState(mode=ActiveMode.COMFORT, custom=None),
+        "range_possible": True,
+        "comfort_temperature": 22.0,
+        "comfort_temperature_cool": 24.0,
+        "absent_min_offset": 2.0,
+        "absent_max_offset": 2.0,
+    }
+    values.update(overrides)
+    return ClimateTargetState(**values)
 
 
-@pytest.mark.parametrize(
-    ("mode_id", "until", "temp", "expected"),
-    [
-        (2, None, None, "override/2"),
-        ("2", None, None, "override/2"),
-        (2, 500000600, None, "override/2/500000600"),
-        (2, 0, None, "override/2/0"),
-        (2, None, 21.5, f"override/2/{OVERRIDE_UNTIL_OPEN}/21.5"),
-        (2, 500000600, 21.5, "override/2/500000600/21.5"),
-        (2, 500000600, 22.0, "override/2/500000600/22"),
-        (57648, None, 22.5, f"override/57648/{OVERRIDE_UNTIL_OPEN}/22.5"),
-    ],
-)
-def test_override_command_argument_order(
-    mode_id: int | str, until: int | None, temp: float | None, expected: str
-) -> None:
-    """``override/{modeId}/[{until}]/[{temp}]`` — the documented order, ints as ints [D]."""
-    assert override_command(mode_id, until, temp) == expected
+def test_plan_custom_active_value_keeps_its_permission_bits() -> None:
+    """22.0 heating-only packs to (220 << 8) | 0x30 = 56368 [D 2404-2415]."""
+    custom = unpack_custom_temperature(packed_custom_temperature(21.0, heating=True, cooling=False))
+    state = _plan_state(active_state=ActiveState(mode=None, custom=custom))
+    assert set_temperature_plan(state, target_low=22.0) == ("override/56368/-1/22",)
+    assert set_temperature_plan(state) == ()
 
 
-def test_override_command_never_puts_a_temperature_in_the_until_slot() -> None:
-    """The fork's ``override/{temp*2560+112}/{temp}`` is what this replaces [O fork]."""
-    command = override_command(3, temp=21.5)
-    assert not command.startswith("override/55132")
-    assert command.split("/")[2] == OVERRIDE_UNTIL_OPEN
-    assert "0.5000000" not in command
+def test_plan_manual_paths_write_the_manual_target() -> None:
+    manual_active = _plan_state(active_state=ActiveState(mode=ActiveMode.MANUAL, custom=None))
+    assert set_temperature_plan(manual_active, target=20.5) == ("setManualTemperature/20.5",)
+    manual_operating = _plan_state(operating_mode=OperatingMode.MANUAL_HEAT)
+    assert set_temperature_plan(manual_operating, target_low=20.0) == ("setManualTemperature/20",)
+    single_comfort = _plan_state(range_possible=False)
+    assert set_temperature_plan(single_comfort, target=0) == ("setManualTemperature/0",)
+    assert set_temperature_plan(_plan_state(active_state=ActiveState(mode=ActiveMode.MANUAL, custom=None))) == ()
 
 
-def test_ircv2_override_command_matches_the_helper(ircv2: IRoomControllerV2) -> None:
-    assert ircv2.override_command(1, 500000600) == "override/1/500000600"
-    assert ircv2.command_stop_override() == stop_override_command() == "stopOverride"
-
-
-# ---------------------------------------------------------------------------
-# "Back to the schedule" preset
-# ---------------------------------------------------------------------------
-
-
-def test_schedule_preset_stops_the_timer_while_an_override_runs() -> None:
-    assert schedule_preset_commands(is_overridden=True, operating_mode=OperatingMode.AUTO_HEAT_COOL) == (
-        "stopOverride",
+def test_plan_comfort_window_writes_both_comfort_values() -> None:
+    assert set_temperature_plan(_plan_state(), target_low=21.5, target_high=25.0) == (
+        "setComfortTemperature/21.5",
+        "setComfortTemperatureCool/25",
     )
 
 
-@pytest.mark.parametrize(
-    "operating_mode",
-    [None, OperatingMode.AUTO_HEAT, OperatingMode.MANUAL_HEAT],
-)
-def test_schedule_preset_goes_back_to_automatic_when_nothing_overrides(
-    operating_mode: OperatingMode | None,
-) -> None:
-    assert schedule_preset_commands(is_overridden=False, operating_mode=operating_mode) == ("setOperatingMode/0",)
+def test_plan_drops_a_command_the_state_already_reports() -> None:
+    """`Code 200` proves nothing, so a redundant write is dropped [O + S]."""
+    assert set_temperature_plan(_plan_state(), target_low=22.0, target_high=25.0) == ("setComfortTemperatureCool/25",)
+    assert set_temperature_plan(_plan_state(), target_low=22.0, target_high=24.0) == ()
 
 
-def test_schedule_preset_is_also_the_way_out_of_a_non_timer_override_reason() -> None:
-    """``overrideReason`` 1/2 are presence/window, not timers — LC-A.11-5 [I]."""
-    assert schedule_preset_commands(is_overridden=True, operating_mode=None) == ("setOperatingMode/0",)
+def test_plan_economy_window_writes_floored_offsets() -> None:
+    """Comfort minus the target, onto the 0.5 step and never below 0 [D 3258-3271 + P floor].
+
+    The Economy window is `activeMode` 0 - a falsy mode - so this also pins that
+    the window is chosen by identity and not by truthiness
+    [S climate.md §Improvements].
+    """
+    state = _plan_state(active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None))
+    assert set_temperature_plan(state, target_low=19.2, target_high=26.4) == ("setAbsentMinTemperature/2.5",)
+    assert set_temperature_plan(state, target_low=23.0, target_high=20.0) == (
+        "setAbsentMinTemperature/0",
+        "setAbsentMaxTemperature/0",
+    )
+    no_comfort = _plan_state(
+        active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None),
+        comfort_temperature=None,
+        comfort_temperature_cool=None,
+    )
+    assert set_temperature_plan(no_comfort, target_low=18.0) == ("setComfortModeTemp/18",)
+    cool_only = _plan_state(active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None), comfort_temperature=None)
+    assert set_temperature_plan(cool_only, target_low=18.0, target_high=27.0) == ("setAbsentMaxTemperature/3",)
 
 
-# ---------------------------------------------------------------------------
-# set_temperature_plan (the fork's complexity-21 function, as rules)
-# ---------------------------------------------------------------------------
-
-
-def dual_state(  # noqa: PLR0913 - the whole reported state of one controller, as keywords
-    *,
-    operating_mode: OperatingMode = OperatingMode.AUTO_HEAT_COOL,
-    active_mode: ActiveMode | None = ActiveMode.COMFORT,
-    custom: bool = False,
-    range_possible: bool = True,
-    comfort: float | None = 21.5,
-    comfort_cool: float | None = 24.5,
-    frost: float | None = 8.0,
-    heat_protect: float | None = 30.0,
-) -> ClimateTargetState:
-    if custom:
-        active = ActiveState(
-            mode=None,
-            custom=unpack_custom_temperature(packed_custom_temperature(20.0, heating=True, cooling=True)),
-        )
-    else:
-        active = ActiveState(mode=active_mode, custom=None)
-    return ClimateTargetState(
-        operating_mode=operating_mode,
-        active_state=active,
-        range_possible=range_possible,
-        comfort_temperature=comfort,
-        comfort_temperature_cool=comfort_cool,
-        frost_protect_temperature=frost,
-        heat_protect_temperature=heat_protect,
-        absent_min_offset=5.0,
-        absent_max_offset=5.0,
+def test_plan_building_protection_writes_the_eco_plus_limits() -> None:
+    """[R Config command table; LC-A.11-7] - no reported Eco+ state to compare with."""
+    state = _plan_state(active_state=ActiveState(mode=ActiveMode.BUILDING_PROTECT, custom=None))
+    assert set_temperature_plan(state, target_low=16.0, target_high=27.5) == (
+        "setecoplusmintemperature/16",
+        "setecoplusmaxtemperature/27.5",
     )
 
 
-def test_plan_single_target_in_a_manual_situation() -> None:
-    plan = set_temperature_plan(dual_state(active_mode=ActiveMode.MANUAL), target=21.5)
-    assert plan == ("setManualTemperature/21.5",)
+def test_plan_falls_back_to_the_absolute_comfort_step() -> None:
+    off_window = _plan_state(active_state=ActiveState(mode=ActiveMode.OFF, custom=None))
+    assert set_temperature_plan(off_window, target=20.0) == ("setComfortModeTemp/20",)
+    # A window the plan has no row for falls through to the single-number row even
+    # when the request names both bounds (climate.md §The set-temperature plan).
+    assert set_temperature_plan(off_window, target_low=20.0, target_high=24.0) == ("setComfortModeTemp/20",)
+    not_automatic = _plan_state(operating_mode=OperatingMode.OFF)
+    assert set_temperature_plan(not_automatic, target_low=20.0) == ("setComfortModeTemp/20",)
+    assert set_temperature_plan(_plan_state()) == ()
 
 
-@pytest.mark.parametrize("operating_mode", [OperatingMode.MANUAL_HEAT, OperatingMode.MANUAL_COOL])
-def test_plan_manual_operating_mode_sets_one_number(operating_mode: OperatingMode) -> None:
-    plan = set_temperature_plan(dual_state(operating_mode=operating_mode, active_mode=None), target_low=19.0)
-    assert plan == ("setManualTemperature/19",)
+def test_plan_refuses_to_guess_a_window_for_an_unknown_active_mode() -> None:
+    """An `activeMode` the mode table does not name is **no window** [S climate.md §The set-temperature plan].
 
-
-def test_plan_dual_manual_without_range_capability_sets_one_number() -> None:
-    """``SingleComfortTemperature`` hardware gets one number, not a range [D]."""
-    plan = set_temperature_plan(
-        dual_state(operating_mode=OperatingMode.MANUAL_HEAT_COOL, active_mode=None, range_possible=False),
-        target_low=19.0,
-        target_high=25.0,
-    )
-    assert plan == ("setManualTemperature/19",)
-
-
-def test_plan_packed_custom_target_sends_an_override() -> None:
-    plan = set_temperature_plan(dual_state(custom=True), target=22.5)
-    packed = packed_custom_temperature(22.5, heating=True, cooling=True)
-    assert plan == (f"override/{packed}/{OVERRIDE_UNTIL_OPEN}/22.5",)
-
-
-def test_plan_manual_without_a_target_is_empty() -> None:
-    assert set_temperature_plan(dual_state(active_mode=ActiveMode.MANUAL)) == ()
-
-
-def test_plan_comfort_window_moves_both_comfort_temperatures() -> None:
-    plan = set_temperature_plan(dual_state(), target_low=22.0, target_high=25.0)
-    assert plan == ("setComfortTemperatureCool/25", "setComfortTemperature/22")
-
-
-def test_plan_comfort_window_skips_an_unchanged_side() -> None:
-    plan = set_temperature_plan(dual_state(), target_low=21.5, target_high=25.0)
-    assert plan == ("setComfortTemperatureCool/25",)
-
-
-def test_plan_economy_mode_moves_the_absent_offsets() -> None:
-    """The absent values are *offsets*, so the plan subtracts [D, X fork]."""
-    plan = set_temperature_plan(dual_state(active_mode=ActiveMode.ECONOMY), target_low=18.5, target_high=27.5)
-    assert plan == ("setAbsentMaxTemperature/3", "setAbsentMinTemperature/3")
-
-
-def test_plan_economy_skips_an_offset_that_already_matches() -> None:
-    state = replace(dual_state(active_mode=ActiveMode.ECONOMY), absent_min_offset=3.0, absent_max_offset=3.0)
-    assert set_temperature_plan(state, target_low=18.5, target_high=27.5) == ()
-
-
-def test_plan_economy_offsets_never_drop_below_the_step() -> None:
-    plan = set_temperature_plan(dual_state(active_mode=ActiveMode.ECONOMY), target_low=21.4, target_high=24.6)
-    assert plan == (
-        f"setAbsentMaxTemperature/{TEMPERATURE_STEP}",
-        f"setAbsentMinTemperature/{TEMPERATURE_STEP}",
+    The rule list has no "unknown activeMode" row, so such a request belongs to
+    the "anything else with one number" row. Choosing Comfort here would write two
+    absolute comfort temperatures the caller never asked for, and an
+    out-of-range `activeMode` is exactly what a newer firmware can report
+    [README §Value reading 3].
+    """
+    unknown = _plan_state(active_state=active_state_from_raw(99))
+    assert unknown.active_state.mode is None, "99 names no mode, so there is no window"
+    assert set_temperature_plan(unknown, target_low=20.0, target_high=24.0) == ("setComfortModeTemp/20",)
+    # Only the heating-side number is "one number" for the absolute row: a lone
+    # cool bound has no documented absolute command to become (the lane report
+    # carries the wording question for climate.md §The set-temperature plan).
+    assert set_temperature_plan(unknown, target_high=24.0) == ()
+    assert set_temperature_plan(unknown, target=24.0) == ("setComfortModeTemp/24",)
+    assert set_temperature_plan(unknown) == ()
+    # The named windows still take their own rows.
+    comfort = replace(unknown, active_state=active_state_from_raw(int(ActiveMode.COMFORT)))
+    assert set_temperature_plan(comfort, target_low=20.0, target_high=25.0) == (
+        "setComfortTemperature/20",
+        "setComfortTemperatureCool/25",
     )
 
 
-def test_plan_building_protection_uses_the_eco_plus_commands() -> None:
-    """``setecoplusmin/maxtemperature`` come from the Config table [R] — LC-A.11-7."""
-    plan = set_temperature_plan(dual_state(active_mode=ActiveMode.BUILDING_PROTECT), target_low=9.5, target_high=29.0)
-    assert plan == ("setecoplusmaxtemperature/29", "setecoplusmintemperature/9.5")
+# --- the shared digital decode ---------------------------------------------
 
 
-def test_plan_building_protection_low_compares_against_frost_protect() -> None:
-    """PC-02 [X fork]: the low side used the cooling comfort name and raised ``NameError``."""
-    plan = set_temperature_plan(dual_state(active_mode=ActiveMode.BUILDING_PROTECT), target_low=8.0)
-    assert plan == ()
+def test_digital_reader_follows_the_shared_table_row_by_row() -> None:
+    """`inputs.md` §Digital is the decoder's contract — and it is not "not off" [S].
+
+    The rows, on a real digital state (`openWindow`): a bool is itself; a number
+    > 0 is on and a number <= 0 is off, -1 included; a numeric string follows the
+    number rule, so `"0"` is **off**; only `on`/`off` are words (trimmed, any
+    case); everything else says nothing [D 0/1 tables, e.g. §SmokeAlarm
+    5255-5260 + S].
+    """
+    block = _block(IRoomControllerV2)
+    assert block.decode("openWindow", _BOOL_ON) is True
+    assert block.decode("openWindow", _BOOL_OFF) is False
+    for on in (1, 2, 0.5, "1", "2", "0.5", " 1 ", "on", "ON", " On "):
+        assert block.decode("openWindow", on) is True, on
+    for off in (0, -1, -0.5, "0", "0.0", "-1", "off", "OFF", " Off "):
+        assert block.decode("openWindow", off) is False, off
+    for says_nothing in _SAYS_NOTHING:
+        assert block.decode("openWindow", says_nothing) is None, says_nothing
 
 
-def test_plan_single_target_adopts_the_comfort_temperature() -> None:
-    """Outside a range-capable automatic/manual mode: absolute, not an offset (upstream #530)."""
-    plan = set_temperature_plan(
-        dual_state(operating_mode=OperatingMode.AUTO_HEAT, range_possible=False),
-        target=22.5,
+def test_the_text_boolean_is_a_details_spelling_never_a_state_spelling() -> None:
+    """`singleComfortTemperature: "true"` is the one text boolean the sources carry [O spelling].
+
+    ``tests/fixtures/controls/A.11.json`` carries that details flag as `"true"`
+    text and as a JSON boolean, so a *details* flag reads both; a live digital
+    state reads neither, because §Digital admits only `on`/`off` there and every
+    other text says "keep the previous state".
+    """
+    as_text = _block(IRoomControllerV2, details={"singleComfortTemperature": "true"})
+    assert as_text.typed_details.single_comfort_temperature is True
+    as_words = _block(IRoomControllerV2, details={"SingleComfortTemperature": "off"})
+    assert as_words.typed_details.single_comfort_temperature is False
+    unreadable = _block(IRoomControllerV2, details={"singleComfortTemperature": "warm"})
+    # A details flag that says nothing is not enabled - the state rule (keep the
+    # previous state) does not apply to a configuration read [S].
+    assert unreadable.typed_details.single_comfort_temperature is False
+    heat_only = _fixture_block(IRoomControllerV2, "A11 Heat Only Controller")
+    assert heat_only.typed_details.single_comfort_temperature is True
+    assert _block(IRoomControllerV2).decode("openWindow", "true") is None
+
+
+def test_ac_status_minus_one_reads_off() -> None:
+    """A negative `status` is off: §Digital puts every number <= 0 on the off row [S]."""
+    assert ac_action(-1, 2) is ClimateAction.OFF
+    assert ac_climate_mode(-1, 2) is ClimateMode.OFF
+    assert ac_action("0", 2) is ClimateAction.OFF
+    assert ac_action("true", 2) is ClimateAction.OFF, "a text boolean is not a power reading [S]"
+    assert ac_action("off", 2) is ClimateAction.OFF
+    assert ac_action(None, 2) is ClimateAction.OFF, "no information is not on [S README §Value reading 1]"
+    assert ac_action(1, 2) is ClimateAction.HEATING
+
+
+def test_step_command_spells_the_amount() -> None:
+    assert step_temperature_command(0.5) == "increasetemperature/0.5"
+    assert step_temperature_command(-1) == "decreasetemperature/1"
+    # `ctl-cl-016` expects *no command* for a zero delta; the frozen interface
+    # types this builder ``-> str``, so the library's no-command value here is
+    # "" and the case is reported as a BLOCKED interface/spec conflict rather
+    # than papered over. An argument that is not a number is a different thing:
+    # it is refused, not silently turned into no command [README §Arguments out
+    # of range].
+    assert step_temperature_command(0) == ""
+    with pytest.raises(LoxoneArgumentError) as refused:
+        step_temperature_command(_wrong("still"))
+    assert refused.value.reason == "argument_out_of_range"
+
+
+# --- the temperature unit --------------------------------------------------
+
+
+def test_temperature_unit_reads_a_whole_unit_token() -> None:
+    """`%.1f°C Fußboden` is Celsius: a substring test would misread it [X]."""
+    assert temperature_unit("%.1f°F", None) is TemperatureUnit.FAHRENHEIT
+    assert temperature_unit("%.1f°C Fußboden", None) is TemperatureUnit.CELSIUS
+    assert temperature_unit("%.1f°F Fußboden", None) is TemperatureUnit.FAHRENHEIT
+
+
+def test_temperature_unit_falls_back_to_the_project_unit() -> None:
+    fahrenheit = MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)
+    celsius = MsInfo(temp_unit=TemperatureUnit.CELSIUS)
+    for fmt in ("%.1f°", "%.1f", "", None):
+        assert temperature_unit(fmt, fahrenheit) is TemperatureUnit.FAHRENHEIT
+        assert temperature_unit(fmt, celsius) is TemperatureUnit.CELSIUS
+    assert temperature_unit("%.1f°K", None) is TemperatureUnit.CELSIUS
+    assert temperature_unit(None, MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)) is TemperatureUnit.FAHRENHEIT
+    assert temperature_unit(None, MsInfo(temp_unit=TemperatureUnit.CELSIUS)) is TemperatureUnit.CELSIUS
+    assert temperature_unit(None, None) is TemperatureUnit.CELSIUS
+    assert temperature_unit(None, MsInfo()) is TemperatureUnit.CELSIUS
+
+
+# --- IRoomControllerV2 -----------------------------------------------------
+
+
+def test_v2_states_name_the_documented_roles() -> None:
+    """`states` is the role map: every role carries a uuid, and no value [D §IRCv2 3044-3224]."""
+    name = "A11 Dual Controller"
+    states = _fixture_block(IRoomControllerV2, name).typed_states
+    for role, key in (
+        (states.active_mode, "activeMode"),
+        (states.operating_mode, "operatingMode"),
+        (states.current_mode, "currentMode"),
+        (states.override_reason, "overrideReason"),
+        (states.prepare_state, "prepareState"),
+        (states.temp_actual, "tempActual"),
+        (states.temp_target, "tempTarget"),
+        (states.comfort_temperature, "comfortTemperature"),
+        (states.comfort_temperature_cool, "comfortTemperatureCool"),
+        (states.comfort_tolerance, "comfortTolerance"),
+        (states.open_window, "openWindow"),
+        (states.capabilities, "capabilities"),
+        (states.co2, "co2"),
+        (states.humidity_actual, "humidityActual"),
+        (states.fan, "fan"),
+        (states.vent_mode, "ventMode"),
+        (states.co2_target, "co2Target"),
+    ):
+        assert role == _role(name, key), key
+        assert role != key, "a role carries the uuid of the state, not its name"
+    assert states.active_mode is not None
+    assert states.active_mode != _SRC, "each role carries its own state uuid"
+
+
+def test_v2_states_on_a_block_without_information() -> None:
+    """A role the file does not carry stays ``None`` — never a guessed 0 [S README §Value reading 1]."""
+    states = _block(IRoomControllerV2).typed_states
+    assert states == IRoomControllerV2States()
+    assert all(getattr(states, name) is None for name in states.__dataclass_fields__)
+
+
+def test_v2_details_read_the_configured_block() -> None:
+    details = _fixture_block(IRoomControllerV2, "A11 Dual Controller").typed_details
+    assert details.format == "%.1f °C"
+    assert details.timer_modes == (
+        NamedMode(id=0, name="Away"),
+        NamedMode(id=1, name="Here"),
+        NamedMode(id=2, name="Frost protect"),
+        NamedMode(id=50, name="Party"),
     )
-    assert plan == ("setComfortModeTemp/22.5",)
+    assert details.connected_inputs == 5
+    assert details.possible_capabilities == CapabilityBits(3)
+    assert details.single_comfort_temperature is False
+    overlay = "A11 Dual Controller"
+    assert details.linked_ac_controls == (_detail(overlay, "linkedAcControls")[0],)
+    assert details.linked_fancoils == ({**_detail(overlay, "linkedFancoils")[0]},)
+    assert details.sources == (SourceRef(name="A11 Input Source", uuid=_detail(overlay, "sources")[0]["uuid"]),)
 
 
-def test_plan_without_any_target_is_empty() -> None:
-    assert set_temperature_plan(dual_state()) == ()
-
-
-def test_plan_manual_heat_only_controller_moves_the_single_comfort_temperature(
-    ircv2_heat_only: IRoomControllerV2,
-) -> None:
-    state = dual_state(
-        operating_mode=OperatingMode.AUTO_HEAT,
-        active_mode=ActiveMode.COMFORT,
-        range_possible=ircv2_heat_only.range_possible,
-        comfort_cool=None,
+def test_v2_detail_defaults_and_inline_json_spellings() -> None:
+    """The document's "Default if not defined" values, and both key spellings [D §IRCv2 2996-3043 + O shape]."""
+    block = _block(
+        IRoomControllerV2,
+        details={
+            "timerModes": '[{"id": 0, "name": "Economy"}, {"name": "No id"}, {"id": 6, "name": "Off"}]',
+            "possibleCapabilities": "64",
+            "singleComfortTemperature": "true",
+            "linkedFancoils": "not-json",
+            "sources": [{"name": "No uuid"}, {"uuid": _SRC, "name": "Source"}],
+        },
     )
-    assert ircv2_heat_only.command_set_temperature_plan(state, target_low=22.0) == ("setComfortModeTemp/22",)
-    assert ircv2_heat_only.command_schedule_preset(is_overridden=True, operating_mode=OperatingMode.AUTO_HEAT) == (
-        "stopOverride",
+    details = block.typed_details
+    assert details.format is None
+    assert details.timer_modes == (NamedMode(id=0, name="Economy"), NamedMode(id=6, name="Off"))
+    assert details.possible_capabilities == CapabilityBits(64)
+    assert details.single_comfort_temperature is True
+    assert details.linked_ac_controls == ()
+    assert details.linked_fancoils == ()
+    assert details.sources == (SourceRef(name="Source", uuid=_SRC),)
+
+
+def test_v2_range_possible_and_capability_modes() -> None:
+    """Range capable is the heat *and* cooling bit; a single-comfort block cannot hold one [D 3029-3043]."""
+    both = _fixture_block(IRoomControllerV2, "A11 Dual Controller")
+    assert both.range_possible is True
+    heat_only = _fixture_block(IRoomControllerV2, "A11 Heat Only Controller")
+    assert heat_only.range_possible is False
+    assert capability_modes(3) == (
+        ClimateMode.OFF,
+        ClimateMode.AUTO,
+        ClimateMode.HEAT,
+        ClimateMode.COOL,
+        ClimateMode.HEAT_COOL,
+    )
+    assert capability_modes(3, range_allowed=False) == (
+        ClimateMode.OFF,
+        ClimateMode.AUTO,
+        ClimateMode.HEAT,
+        ClimateMode.COOL,
+    )
+    assert capability_modes(1) == (ClimateMode.OFF, ClimateMode.AUTO, ClimateMode.HEAT)
+    assert capability_modes(2) == (ClimateMode.OFF, ClimateMode.AUTO, ClimateMode.COOL)
+    assert capability_modes(0) == (ClimateMode.OFF,)
+    assert capability_modes("warm") == (), "an unreadable mask yields no modes, not a default [S]"
+
+
+def test_v2_capabilities_fall_back_to_an_inline_runtime_mask() -> None:
+    """`states.capabilities` is a role; only an inline number can serve as a mask [D 3193-3200]."""
+    from_role = _block(IRoomControllerV2, states={"capabilities": _SRC})
+    assert from_role.range_possible is False
+    inline = _block(IRoomControllerV2, states={"capabilities": "3"})
+    assert inline.range_possible is True
+
+
+def test_v2_temperature_unit_method() -> None:
+    block = _fixture_block(IRoomControllerV2, "A11 Dual Controller")
+    assert block.temperature_unit() is TemperatureUnit.CELSIUS
+    fahrenheit_info = MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)
+    assert _block(IRoomControllerV2).temperature_unit(fahrenheit_info) is TemperatureUnit.FAHRENHEIT
+
+
+def test_v2_override_and_stop_override_spellings() -> None:
+    block = _block(IRoomControllerV2)
+    assert block.override_command(3) == "override/3"
+    assert block.override_command(57648, 12345, 21.0) == "override/57648/12345/21"
+    assert block.override_command(57648, None, 21.0) == f"override/57648/{OVERRIDE_UNTIL_OPEN}/21"
+    assert block.command_stop_override() == "stopOverride"
+    _refusal(lambda: block.override_command(_wrong(None)))
+
+
+def test_v2_command_spellings() -> None:
+    """Every word the v17 command list names, with the temperature in shortest form [D §IRCv2 3226-3310]."""
+    block = _block(IRoomControllerV2)
+    assert block.command_manual_temperature(22.0) == "setManualTemperature/22"
+    assert block.command_comfort_temperature(21.5) == "setComfortTemperature/21.5"
+    assert block.command_comfort_temperature_cool(24) == "setComfortTemperatureCool/24"
+    assert block.command_absent_min_temperature(2) == "setAbsentMinTemperature/2"
+    assert block.command_absent_max_temperature(3.5) == "setAbsentMaxTemperature/3.5"
+    assert block.command_comfort_mode_temp(20.5) == "setComfortModeTemp/20.5"
+    assert block.command_eco_plus_min_temperature(16) == "setecoplusmintemperature/16"
+    assert block.command_eco_plus_max_temperature(27.5) == "setecoplusmaxtemperature/27.5"
+    assert block.command_heating_boundary(21) == "setHeatingBoundary/21"
+    assert block.command_cooling_boundary(25.5) == "setCoolingBoundary/25.5"
+    assert block.command_shading_temperature_heat(23) == "setshadingtemperatureheat/23"
+    assert block.command_shading_temperature_cool(26) == "setshadingtemperaturecool/26"
+    assert block.command_activate_presence_schedule() == "activatePresenceSchedule"
+    assert block.command_set_fan(2) == "setFan/2"
+    assert block.command_set_air_dir("3") == "setAirDir/3"
+    assert block.command_step_temperature(0.5) == "increasetemperature/0.5"
+    assert block.command_step_temperature(-1) == "decreasetemperature/1"
+    assert block.command_schedule_preset(is_overridden=True, operating_mode=None) == ("stopOverride",)
+    assert block.command_schedule_preset(is_overridden=False, operating_mode=OperatingMode.AUTO_HEAT) == (
+        "setOperatingMode/0",
     )
 
 
-# ---------------------------------------------------------------------------
-# The commands the fork lacked, plus the rest of the IRCv2 command set
-# ---------------------------------------------------------------------------
+def test_v2_operating_mode_is_validated_against_the_state_table() -> None:
+    """-1 … 5 only: a wrong command still answers `Code 200`, so nothing unlisted goes out [O + S]."""
+    block = _block(IRoomControllerV2)
+    for mode in OperatingMode:
+        assert block.command_set_operating_mode(mode) == f"setOperatingMode/{int(mode)}"
+    assert block.command_set_operating_mode(-1) == "setOperatingMode/-1"
+    for bad in (6, -2, "auto", None, True):
+        _refusal(lambda value=bad: block.command_set_operating_mode(value))
 
 
-@pytest.mark.parametrize(
-    ("delta", "command"),
-    [
-        (0.5, "increasetemperature/0.5"),
-        (-0.5, "decreasetemperature/0.5"),
-        (1, "increasetemperature/1"),
-        (-2.5, "decreasetemperature/2.5"),
-        (0, ""),
-    ],
-)
-def test_step_temperature_command(delta: float, command: str) -> None:
-    assert step_temperature_command(delta) == command
+def test_v2_id_arguments_refuse_rather_than_guess() -> None:
+    block = _block(IRoomControllerV2)
+    for bad in (None, True, "auto", ""):
+        _refusal(lambda value=bad: block.command_set_fan(value))
+        _refusal(lambda value=bad: block.command_set_air_dir(value))
 
 
-def test_ircv2_command_builders(ircv2: IRoomControllerV2) -> None:
-    """Every IRCv2 command word as the v17 section spells it [D]."""
-    assert ircv2.command_set_operating_mode(OperatingMode.AUTO_COOL) == "setOperatingMode/2"
-    assert ircv2.command_set_operating_mode(-1) == "setOperatingMode/-1"
-    assert ircv2.command_manual_temperature(21.5) == "setManualTemperature/21.5"
-    assert ircv2.command_comfort_temperature(21.5) == "setComfortTemperature/21.5"
-    assert ircv2.command_comfort_temperature_cool(24.5) == "setComfortTemperatureCool/24.5"
-    assert ircv2.command_comfort_tolerance(0.5) == "setComfortTolerance/0.5"
-    assert ircv2.command_absent_min_temperature(3.0) == "setAbsentMinTemperature/3"
-    assert ircv2.command_absent_max_temperature(3.5) == "setAbsentMaxTemperature/3.5"
-    assert ircv2.command_comfort_mode_temp(22.0) == "setComfortModeTemp/22"
-    assert ircv2.command_eco_plus_min_temperature(7.5) == "setecoplusmintemperature/7.5"
-    assert ircv2.command_eco_plus_max_temperature(29.5) == "setecoplusmaxtemperature/29.5"
-    assert ircv2.command_step_temperature(0.5) == "increasetemperature/0.5"
-    assert ircv2.command_step_temperature(-0.5) == "decreasetemperature/0.5"
-    assert ircv2.command_set_fan(2) == "setFan/2"
-    assert ircv2.command_set_air_dir(1) == "setAirDir/1"
-    assert ircv2.command_heating_boundary(18.5) == "setHeatingBoundary/18.5"
-    assert ircv2.command_cooling_boundary(26.5) == "setCoolingBoundary/26.5"
-    assert ircv2.command_shading_temperature_heat(25.0) == "setshadingtemperatureheat/25"
-    assert ircv2.command_shading_temperature_cool(23.0) == "setshadingtemperaturecool/23"
-    assert ircv2.command_activate_presence_schedule() == "activatePresenceSchedule"
+def test_v2_temperature_arguments_never_emit_float_noise() -> None:
+    """0 is sent as 0 (N7) and a float artefact is rounded off the wire [S README §Numbers]."""
+    block = _block(IRoomControllerV2)
+    assert block.command_comfort_temperature(0) == "setComfortTemperature/0"
+    assert block.command_comfort_temperature(0.1 + 0.2) == "setComfortTemperature/0.3"
+    assert block.command_manual_temperature(-18) == "setManualTemperature/-18"
+    for bad in ("warm", None, True):
+        _refusal(lambda value=bad: block.command_comfort_temperature(value))
+        _refusal(lambda value=bad: block.command_comfort_mode_temp(value))
 
 
-@pytest.mark.parametrize("code", [6, -2, 100])
-def test_ircv2_rejects_an_operating_mode_the_document_does_not_list(ircv2: IRoomControllerV2, code: int) -> None:
-    """A wrong code would still answer ``Code 200``, so refuse it here [O]."""
-    with pytest.raises(ValueError, match="operating mode"):
-        ircv2.command_set_operating_mode(code)
+def test_v2_decodes_the_documented_states() -> None:
+    block = _block(IRoomControllerV2)
+    assert block.decode("activeMode", 57648) == active_state_from_raw(57648)
+    timer_mode = block.decode("activeMode", 1)
+    assert isinstance(timer_mode, ActiveState)
+    assert timer_mode.mode is ActiveMode.COMFORT
+    unreadable = block.decode("activeMode", _wrong("warm"))
+    assert isinstance(unreadable, ActiveState)
+    assert unreadable.is_known is False
+    assert block.decode("operatingMode", 1) is OperatingMode.AUTO_HEAT
+    assert block.decode("operatingMode", 7) is None
+    assert block.decode("currentMode", -1) is OperatingMode.OFF
+    assert block.decode("overrideReason", 0) == "none"
+    assert block.decode("overrideReason", 99) == "unknown"
+    assert block.decode("capabilities", 3) == CapabilityBits(3)
+    assert block.decode("capabilities", -1) is None
+    nothing_opens = block.decode("openWindow", "true")
+    assert nothing_opens is None, "`true` is no word a digital state knows [S inputs.md §Digital]"
+    assert block.decode("openWindow", "on") is True
+    assert block.decode("openWindow", " Off ") is False
+    assert block.decode("openWindow", 0) is False
+    assert block.decode("openWindow", -1) is False, "a negative number is off, never on [S inputs.md §Digital]"
+    assert block.decode("temperatureBoundaryInfo", "2") == 2
+    assert block.decode("someFutureState", 1) is None, "a newer key decodes as no information"
 
 
-@pytest.mark.parametrize("tolerance", [0.49, 3.01, -1.0])
-def test_ircv2_rejects_a_comfort_tolerance_outside_the_document_range(
-    ircv2: IRoomControllerV2, tolerance: float
-) -> None:
-    with pytest.raises(ValueError, match="comfort tolerance"):
-        ircv2.command_comfort_tolerance(tolerance)
+def test_v2_prepare_state_reports_its_three_documented_codes() -> None:
+    """-1 cooling down, 0 no action, 1 heating up; anything else is no reading [D §IRCv2 3127-3131]."""
+    block = _block(IRoomControllerV2)
+    assert block.decode("prepareState", -1) == -1
+    assert block.decode("prepareState", 0) == 0
+    assert block.decode("prepareState", 1) == 1
+    for bad in (2, -2, "warm", None):
+        assert block.decode("prepareState", bad) is None
 
 
-# ---------------------------------------------------------------------------
-# decode(): the pushed states with a documented encoding
-# ---------------------------------------------------------------------------
+def test_v2_zero_is_a_reading_on_every_temperature_state() -> None:
+    """0 °C, 0 ppm and 0 % are readings; only an unparsable value is none [S README §Value reading 1]."""
+    block = _block(IRoomControllerV2)
+    for key in (
+        "tempActual",
+        "tempTarget",
+        "comfortTemperature",
+        "comfortTemperatureCool",
+        "absentMinOffset",
+        "absentMaxOffset",
+        "frostProtectTemperature",
+        "heatProtectTemperature",
+        "comfortTemperatureOffset",
+        "excessEnergyTempOffset",
+        "actualOutdoorTemp",
+        "averageOutdoorTemp",
+        "shadingCoolTemp",
+        "shadingHeatTemp",
+        "co2",
+        "co2Target",
+        "humidityActual",
+    ):
+        assert block.decode(key, 0) == 0.0, key
+        assert block.decode(key, "21.5") == 21.5, key
+        assert block.decode(key, "warm") is None, key
+        assert block.decode(key, raw=True) is None, key
+    assert block.decode("shadingOut", 1) is True
+    assert block.decode("fan", "3") == 3
+    assert block.decode("ventMode", None) is None
 
 
-def test_ircv2_decode_of_documented_states(ircv2: IRoomControllerV2) -> None:
-    assert ircv2.decode("activeMode", 1) == ActiveState(mode=ActiveMode.COMFORT, custom=None)
-    assert ircv2.decode("operatingMode", 0) is OperatingMode.AUTO_HEAT_COOL
-    assert ircv2.decode("currentMode", 4) is OperatingMode.MANUAL_HEAT
-    assert ircv2.decode("overrideReason", 11) == "manual"
-    assert ircv2.decode("capabilities", 3) is CapabilityBits.ACTIVE_HEAT | CapabilityBits.ACTIVE_COOL
-    assert ircv2.decode("possibleCapabilities", 1) is CapabilityBits.ACTIVE_HEAT
-    assert ircv2.decode("openWindow", 1) is True
-    assert ircv2.decode("openWindow", 0) is False
+def test_v2_comfort_tolerance_validates_rather_than_coerces() -> None:
+    """The *state* read reports no information outside 0.5 … 3.0 while the command clamps [D 3252-3258]."""
+    block = _block(IRoomControllerV2)
+    assert block.decode("comfortTolerance", 1.5) == 1.5
+    for bad in (0, -0.1, 3.5, "warm"):
+        assert block.decode("comfortTolerance", bad) is None
 
 
-def test_ircv2_decode_passes_plain_numbers_through_and_drops_junk(ircv2: IRoomControllerV2) -> None:
-    assert ircv2.decode("tempActual", 21.5) == 21.5
-    assert ircv2.decode("activeMode", "warm") is None
-    assert ircv2.decode("operatingMode", "0") is None
-    assert ircv2.decode("openWindow", None) is None
-    assert ircv2.decode("capabilities", None) is None
+def test_v2_override_entries_decode_tolerantly() -> None:
+    block = _block(IRoomControllerV2)
+    assert block.decode("overrideEntries", "[]") == ()
+    assert block.decode("overrideEntries", "not-json") == ()
+    payload = block.decode(
+        "overrideEntries",
+        '[{"start": 5, "end": 0, "reason": 2, "level": 3, "severity": 1, "source": "Window", "isTimer": false}, 7]',
+    )
+    assert isinstance(payload, tuple)
+    (entry,) = _wrong(payload)
+    assert entry.start == 5
+    assert entry.end == 0, "end 0 means still active [D §IRCv2 3079-3126]"
+    assert entry.reason == "window-eco"
+    assert entry.reason_code == 2
+    assert entry.level == 3
+    assert entry.severity == 1
+    assert entry.source == "Window"
+    assert entry.is_timer is False
 
 
-# ---------------------------------------------------------------------------
-# Legacy Intelligent Room Controller
-# ---------------------------------------------------------------------------
+# --- IRoomController (v1) --------------------------------------------------
 
 
-def test_legacy_controller_details_and_temperature_uuids(legacy_irc: IRoomController) -> None:
-    details = legacy_irc.typed_details
+def test_irc_v1_views_read_roles_and_temperature_table() -> None:
+    name = "A11 Legacy Controller"
+    block = _fixture_block(IRoomController, name)
+    states = block.typed_states
+    for role, key in (
+        (states.mode, "mode"),
+        (states.service_mode, "serviceMode"),
+        (states.curr_heat_temp_ix, "currHeatTempIx"),
+        (states.curr_cool_temp_ix, "currCoolTempIx"),
+        (states.temp_actual, "tempActual"),
+        (states.temp_target, "tempTarget"),
+        (states.error, "error"),
+        (states.override, "override"),
+        (states.override_total, "overrideTotal"),
+        (states.open_window, "openWindow"),
+        (states.manual_mode, "manualMode"),
+        (states.stop, "stop"),
+    ):
+        assert role == _role(name, key), key
+    details = block.typed_details
     assert details.restricted_to_mode == 0
-    assert details.heat_period_start == 31622400
-    assert details.cool_period_end == 23673600
     assert details.temperature_ids == (0, 1, 2, 3)
-    assert legacy_irc.temperature_uuids() == (
-        "a110000b-0000-4000-8000-0000000000000001",
-        "a110000b-0000-4000-8000-0000000000000002",
-        "a110000b-0000-4000-8000-0000000000000003",
-        "a110000b-0000-4000-8000-0000000000000004",
-    )
+    assert details.heat_period_start == 31622400
+    assert details.heat_period_end == 15811200
+    assert details.cool_period_start == 15811200
+    assert details.cool_period_end == 23673600
 
 
-def test_legacy_controller_missing_states_and_details(bare_legacy_irc: IRoomController) -> None:
-    states = bare_legacy_irc.typed_states
-    assert states.mode is None
-    assert states.service_mode is None
-    assert states.curr_heat_temp_ix is None
-    assert bare_legacy_irc.typed_details.temperature_ids == ()
-    assert bare_legacy_irc.temperature_uuids() == ()
+def test_irc_v1_temperature_uuids_come_from_the_raw_state_map() -> None:
+    """`temperatures` is a list state: its uuids are read raw, not as a role [D §IRC v1 3360-3420]."""
+    block = _fixture_block(IRoomController, "A11 Legacy Controller")
+    listed = cast("dict[str, Any]", block.raw["states"])["temperatures"]
+    assert block.temperature_uuids() == tuple(listed)
+    assert _block(IRoomController).temperature_uuids() == ()
+    single = _block(IRoomController, states={"temperatures": _SRC})
+    assert single.temperature_uuids() == (_SRC,)
+    inline = _block(IRoomController, raw={"states": f'{{"temperatures": "{_SRC}"}}'})
+    assert inline.temperature_uuids() == (_SRC,)
+    assert _block(IRoomController, raw={"states": "not-json"}).temperature_uuids() == ()
+    assert _block(IRoomController, raw={}).temperature_uuids() == ()
+    assert _block(IRoomController, states={"temperatures": 5}).temperature_uuids() == ()
 
 
-@pytest.mark.parametrize(
-    ("mode", "service_mode", "expected"),
-    [
-        (0, 0, ClimateMode.AUTO),
-        (1, 0, ClimateMode.AUTO),
-        (2, 0, ClimateMode.AUTO),
-        (3, 0, ClimateMode.HEAT),
-        (4, 0, ClimateMode.COOL),
-        (5, 0, ClimateMode.HEAT),
-        (6, 0, ClimateMode.COOL),
-        (7, 0, ClimateMode.OFF),
-        (None, 0, ClimateMode.OFF),
-        ("auto", 0, ClimateMode.OFF),
-        (4, 1, ClimateMode.OFF),
-        (0, 1, ClimateMode.OFF),
-    ],
-)
-def test_legacy_mode_table(
-    bare_legacy_irc: IRoomController, mode: object, service_mode: object, expected: ClimateMode
-) -> None:
-    """Service mode 1 (heating and cooling off) wins over any mode [D]."""
-    assert bare_legacy_irc.climate_mode(mode, service_mode) is expected
+def test_irc_v1_service_mode_off_wins_over_the_mode() -> None:
+    """Service mode 1 is "heating and cooling off" and beats any mode value [D §IRC v1 3423-3425]."""
+    block = _block(IRoomController)
+    assert block.climate_mode(3, 1) is ClimateMode.OFF
+    assert block.climate_mode(6, 1) is ClimateMode.OFF
+    assert block.climate_mode(0, 0) is ClimateMode.AUTO
+    assert block.climate_mode(1, 0) is ClimateMode.HEAT
+    assert block.climate_mode(2, 0) is ClimateMode.COOL
+    assert block.climate_mode(3, 3) is ClimateMode.HEAT
+    assert block.climate_mode(4, 4) is ClimateMode.COOL
+    assert block.climate_mode(5, 0) is ClimateMode.HEAT
+    assert block.climate_mode(6, 0) is ClimateMode.COOL
+    assert block.climate_mode(9, 0) is ClimateMode.OFF, "an unknown code reads as off, never a guess [S]"
+    assert block.climate_mode(None, None) is ClimateMode.OFF
+    assert block.climate_mode(mode=True, service_mode=0) is ClimateMode.OFF
 
 
-ALL_MODES = (ClimateMode.OFF, ClimateMode.AUTO, ClimateMode.COOL, ClimateMode.HEAT)
+def test_irc_v1_offered_modes_are_restricted() -> None:
+    """Codes 1 and 2 are not selectable and the restriction drops the other side [D §IRC v1 3423-3425]."""
+    assert _block(IRoomController).climate_modes() == (ClimateMode.AUTO, ClimateMode.HEAT, ClimateMode.COOL)
+    cooling = _block(IRoomController, details={"restrictedToMode": IRoomController.RESTRICTED_COOLING_ONLY})
+    assert cooling.climate_modes() == (ClimateMode.AUTO, ClimateMode.COOL)
+    heating = _block(IRoomController, details={"restrictedToMode": IRoomController.RESTRICTED_HEATING_ONLY})
+    assert heating.climate_modes() == (ClimateMode.AUTO, ClimateMode.HEAT)
 
 
-@pytest.mark.parametrize(
-    ("restricted", "expected"),
-    [
-        (None, ALL_MODES),
-        (0, ALL_MODES),
-        (1, (ClimateMode.OFF, ClimateMode.AUTO, ClimateMode.COOL)),
-        (2, (ClimateMode.OFF, ClimateMode.AUTO, ClimateMode.HEAT)),
-    ],
-)
-def test_legacy_offered_modes_respect_restricted_to_mode(
-    restricted: int | None, expected: tuple[ClimateMode, ...]
-) -> None:
-    """``restrictedToMode`` 1 = cooling only, 2 = heating only [D]."""
-    details = {} if restricted is None else {"restrictedToMode": restricted}
-    control = IRoomController(uuid="a1100000-0000-4000-8000-00000000000000aa", details=details)
-    assert control.climate_modes() == expected
+def test_irc_v1_mode_commands() -> None:
+    block = _block(IRoomController)
+    for mode in (0, 3, 4, 5, 6):
+        assert block.command_mode(mode) == f"mode/{mode}"
+    for bad in (1, 2, -1, 7, "auto", None, True):
+        _refusal(lambda value=bad: block.command_mode(value))
+    assert block.command_for_mode(ClimateMode.AUTO) == "mode/0"
+    assert block.command_for_mode(ClimateMode.HEAT) == "mode/3"
+    assert block.command_for_mode(ClimateMode.COOL) == "mode/4"
+    for unsupported in (ClimateMode.OFF, ClimateMode.DRY, ClimateMode.FAN_ONLY, ClimateMode.HEAT_COOL):
+        _refusal(lambda value=unsupported: block.command_for_mode(value), "no_such_command")
+    cooling_only = _block(IRoomController, details={"restrictedToMode": IRoomController.RESTRICTED_COOLING_ONLY})
+    _refusal(lambda: cooling_only.command_for_mode(ClimateMode.HEAT))
+    heating_only = _block(IRoomController, details={"restrictedToMode": IRoomController.RESTRICTED_HEATING_ONLY})
+    _refusal(lambda: heating_only.command_for_mode(ClimateMode.COOL))
 
 
-@pytest.mark.parametrize(
-    ("mode", "command"),
-    [
-        (ClimateMode.OFF, "service/1"),
-        (ClimateMode.AUTO, "mode/0"),
-        (ClimateMode.HEAT, "mode/3"),
-        (ClimateMode.COOL, "mode/4"),
-        (ClimateMode.DRY, "mode/0"),
-    ],
-)
-def test_legacy_command_for_mode(bare_legacy_irc: IRoomController, mode: ClimateMode, command: str) -> None:
-    """Off is the service mode; 1 and 2 are not selectable [D] — LC-A.11-4 for the syntax."""
-    assert bare_legacy_irc.command_for_mode(mode) == command
+def test_irc_v1_service_and_timer_commands() -> None:
+    """The slash forms are [I — **LC-A.11-4**]: the document names the words, not the syntax."""
+    block = _block(IRoomController)
+    for service in (0, 1, 2, 3, 4):
+        assert block.command_service(service) == f"service/{service}"
+    for bad in (-1, 5, "warm", None):
+        _refusal(lambda value=bad: block.command_service(value))
+    assert block.command_start_timer(3, 300) == "starttimer/3/300"
+    assert block.command_start_timer(0, -5) == "starttimer/0/0", "a time span clamps to 0 [README §Arguments]"
+    assert block.command_stop_timer() == "stoptimer"
+    assert block.command_set_temperature(2, 21.5) == "settemp/2/21.5"
+    assert block.command_set_temperature(0, 0) == "settemp/0/0", "an explicit 0 is sent as 0 (N7)"
 
 
-def test_legacy_command_builders(bare_legacy_irc: IRoomController) -> None:
-    assert bare_legacy_irc.command_mode(LegacyRoomMode.MANUAL_HEAT) == "mode/5"
-    assert bare_legacy_irc.command_mode(0) == "mode/0"
-    assert bare_legacy_irc.command_service(IRoomController.SERVICE_NORMAL) == "service/0"
-    assert bare_legacy_irc.command_start_timer(2, 3600) == "starttimer/2/3600"
-    assert bare_legacy_irc.command_stop_timer() == "stoptimer"
-    assert bare_legacy_irc.command_set_temperature(7, 21.5) == "settemp/7/21.5"
-    assert bare_legacy_irc.command_set_temperature(0, 18.0) == "settemp/0/18"
+def test_irc_v1_timer_id_must_exist_in_the_blocks_own_table() -> None:
+    """An id the block's table has no row for is refused as an enumeration [README §Arguments]."""
+    block = _fixture_block(IRoomController, "A11 Legacy Controller")
+    assert block.command_start_timer(2, 60) == "starttimer/2/60"
+    assert block.command_set_temperature(3, 20) == "settemp/3/20"
+    _refusal(lambda: block.command_start_timer(4, 60))
+    _refusal(lambda: block.command_start_timer(-1, 60))
+    _refusal(lambda: block.command_start_timer(_wrong("warm"), 60))
+    open_table = _block(IRoomController)
+    assert open_table.command_start_timer(7, 60) == "starttimer/7/60"
+    _refusal(lambda: open_table.command_start_timer(8, 60))
 
 
-@pytest.mark.parametrize(
-    ("mode", "heat_index", "cool_index", "expected"),
-    [
-        (0, 1, 2, 1),
-        (2, 1, 2, 2),
-        (4, 1, 2, 2),
-        (6, 1, 2, 2),
-        (2, 1, None, 1),
-        (2, None, None, None),
-        (None, 1, 2, 1),
-    ],
-)
-def test_legacy_temperature_index_follows_the_cooling_modes(
-    bare_legacy_irc: IRoomController, mode: object, heat_index: object, cool_index: object, expected: int | None
-) -> None:
-    assert bare_legacy_irc.temperature_id_for(mode, heat_index, cool_index) == expected
+def test_irc_v1_temperature_index_follows_the_mode() -> None:
+    """The cooling modes 2, 4 and 6 read the cooling index; every other mode the heating one [D 3340-3359]."""
+    block = _block(IRoomController)
+    heat, cool = "heat-index", "cool-index"
+    for mode in (0, 1, 3, 5, 7, None, "warm"):
+        assert block.temperature_id_for(mode, heat, cool) is None, "the indices are uuids, not ids [S]"
+    assert block.temperature_id_for(2, 1, 2) == 2
+    assert block.temperature_id_for(4, 1, 2) == 2
+    assert block.temperature_id_for(6, 1, 2) == 2
+    assert block.temperature_id_for(0, 1, 2) == 1
+    assert block.temperature_id_for(3, 1, 2) == 1
 
 
-# ---------------------------------------------------------------------------
-# AcControl
-# ---------------------------------------------------------------------------
+def test_irc_v1_decode() -> None:
+    block = _block(IRoomController)
+    assert _read(block, "mode", "2") == 2
+    assert _read(block, "mode", raw=True) is None
+    assert _read(block, "serviceMode", 3) == 3
+    assert _read(block, "currHeatTempIx", "1") == 1
+    assert _read(block, "currCoolTempIx", None) is None
+    assert _read(block, "manualMode", 4) == 4
+    assert _read(block, "tempActual", 0) == 0.0
+    assert _read(block, "tempTarget", "21.5") == 21.5
+    assert _read(block, "override", 0) == 0, "0 means no override timer, and it is a fact [D §IRC v1]"
+    assert _read(block, "overrideTotal", 30) == 30
+    assert _read(block, "openWindow", 1) is True
+    assert _read(block, "stop", "true") is None, "a text boolean is not a digital value [S inputs.md §Digital]"
+    assert _read(block, "stop", "on") is True
+    assert _read(block, "error", "2") == 2
+    assert _read(block, "temperatures", 1) is None, "a list state has no single-value decoder"
 
 
-def test_ac_control_details_and_inline_lists(ac_unit: AcControl, ac_unit_minimal: AcControl) -> None:
-    details = ac_unit.typed_details
-    assert details.type == "SyntheticSplit"
-    assert named_mode_name(details.modes, 3) == "Cool"
-    assert named_mode_id(details.fanspeed, "Turbo") == 3
-    assert details.airflow[1].name == "Swing"
-    assert details.connected_inputs == 1
-    assert details.external_controlled is True
-    assert details.uuid_external == "a1100000-0000-4000-8000-0000000000000001"
-    assert details.uuid_climate == "a1100000-0000-4000-8000-0000000000000008"
-    assert ac_unit.inline_mode_lists["fanspeeds"] == '[{"id":1,"name":"Auto"},{"id":2,"name":"Quiet"}]'
-    assert parse_named_modes(ac_unit.inline_mode_lists["airflows"])[1].name == "Swing"
-    assert ac_unit.typed_states.silent_mode is not None
-    assert ac_unit.typed_states.pause_reason is not None
-
-    minimal = ac_unit_minimal.typed_details
-    assert minimal.modes == ()
-    assert minimal.external_controlled is False
-    assert minimal.uuid_external is None
-    assert ac_unit_minimal.inline_mode_lists == {}
-    assert ac_unit_minimal.typed_states.target_temperature is None
+# --- ClimateController -----------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("status", "mode", "action", "climate_mode"),
-    [
-        (0, 3, ClimateAction.IDLE, ClimateMode.OFF),
-        (0, 1, ClimateAction.IDLE, ClimateMode.OFF),
-        (1, 1, ClimateAction.IDLE, ClimateMode.AUTO),
-        (1, 2, ClimateAction.HEATING, ClimateMode.HEAT),
-        (1, 3, ClimateAction.COOLING, ClimateMode.COOL),
-        (1, 4, ClimateAction.DRYING, ClimateMode.DRY),
-        (1, 5, ClimateAction.FAN, ClimateMode.FAN_ONLY),
-        (1, 9, ClimateAction.IDLE, ClimateMode.AUTO),
-        (1, None, ClimateAction.IDLE, ClimateMode.AUTO),
-        (None, 3, ClimateAction.IDLE, ClimateMode.OFF),
-        ("1", "3", ClimateAction.COOLING, ClimateMode.COOL),
-    ],
-)
-def test_ac_action_and_mode_numbering_is_one_place(
-    status: object, mode: object, action: ClimateAction, climate_mode: ClimateMode
-) -> None:
-    """1-5 are unnamed in v17; this is the fork's reading, LC-A.11-2 [X, I]."""
-    assert ac_action(status, mode) is action
-    assert ac_climate_mode(status, mode) is climate_mode
-
-
-def test_ac_control_mode_members() -> None:
-    assert int(AcControlMode.AUTO) == 1
-    assert int(AcControlMode.FAN) == 5
-
-
-def test_ac_control_command_builders(ac_unit: AcControl) -> None:
-    assert ac_unit.command_toggle() == "toggle"
-    assert ac_unit.command_on() == "on"
-    assert ac_unit.command_off() == "off"
-    assert ac_unit.command_set_target(23.5) == "setTarget/23.5"
-    assert ac_unit.command_set_target(23.0) == "setTarget/23"
-    assert ac_unit.command_set_mode(3) == "setMode/3"
-    assert ac_unit.command_set_fan(2) == "setFan/2"
-    assert ac_unit.command_set_air_dir(1) == "setAirDir/1"
-    assert ac_unit.command_start_pause(900) == "startpause/900"
-    assert ac_unit.command_cancel_pause() == "cancelpause"
-
-
-def test_ac_control_override_keeps_untouched_settings(ac_unit: AcControl) -> None:
-    """A parameter of 0 keeps the current setting; a zero duration stops [D]."""
-    assert ac_unit.command_set_override(3600, mode=3, fan=2, airflow=1, target=22.5) == ("setoverride/3600/3/2/1/22.5")
-    assert ac_unit.command_set_override(3600) == "setoverride/3600/0/0/0/0"
-    assert ac_unit.command_set_override(0) == "setoverride/0"
-    assert ac_unit.command_set_override(-5, mode=3) == "setoverride/0"
-    assert ac_unit.command_stop_override() == "setoverride/0"
-
-
-# ---------------------------------------------------------------------------
-# ClimateController and ClimateControllerUS
-# ---------------------------------------------------------------------------
-
-
-def test_climate_controller_details_and_commands(climate_controller: ClimateController) -> None:
-    details = climate_controller.typed_details
+def test_climate_controller_details_and_commands() -> None:
+    block = _fixture_block(ClimateController, "A11 Climate Controller")
+    details = block.typed_details
     assert details.capabilities == 7
     assert details.connected_parameters == 2
     assert details.connected_inputs == 1
-    assert climate_controller.typed_states.standby_reason is not None
-    assert climate_controller.typed_states.next_maintenance is not None
-
-    assert climate_controller.command_auto_mode(-1) == "autoMode/-1"
-    assert climate_controller.command_auto_mode(2) == "autoMode/2"
-    assert climate_controller.command_service_mode(0) == "setServiceMode/0"
-    assert climate_controller.command_ventilation(active=True) == "ventilation/1"
-    assert climate_controller.command_ventilation(active=False) == "ventilation/0"
-    assert climate_controller.command_heating_boundary(18.5) == "setHeatingBoundary/18.5"
-    assert climate_controller.command_cooling_boundary(26.0) == "setCoolingBoundary/26"
-    assert climate_controller.command_reset_maintenance() == "resetMaintenance"
-
-
-@pytest.mark.parametrize("mode", [-2, 3])
-def test_climate_controller_rejects_an_unknown_auto_mode(climate_controller: ClimateController, mode: int) -> None:
-    with pytest.raises(ValueError, match="autoMode"):
-        climate_controller.command_auto_mode(mode)
+    assert block.typed_states.auto_mode == _role("A11 Climate Controller", "autoMode")
+    assert block.typed_states.service_mode == _role("A11 Climate Controller", "serviceMode")
+    assert block.typed_states.ventilation == _role("A11 Climate Controller", "ventilation")
+    assert block.command_auto_mode(-1) == "autoMode/-1"
+    assert block.command_auto_mode(2) == "autoMode/2"
+    assert block.command_service_mode(2) == "setServiceMode/2"
+    assert block.command_ventilation(active=True) == "ventilation/1"
+    assert block.command_ventilation(active=False) == "ventilation/0"
+    assert block.command_heating_boundary(21.5) == "setHeatingBoundary/21.5"
+    assert block.command_cooling_boundary(25) == "setCoolingBoundary/25"
+    assert block.command_reset_maintenance() == "resetMaintenance"
 
 
-@pytest.mark.parametrize("active", [5, -1])
-def test_climate_controller_rejects_an_unknown_service_mode(climate_controller: ClimateController, active: int) -> None:
-    with pytest.raises(ValueError, match="service mode"):
-        climate_controller.command_service_mode(active)
+def test_climate_controller_auto_mode_uses_its_own_table() -> None:
+    """`autoMode` counts from -1 and never shares the US `setMode` table [D §ClimateController 1836-1842]."""
+    block = _block(ClimateController)
+    for mode in (-1, 0, 1, 2):
+        assert block.command_auto_mode(mode) == f"autoMode/{mode}"
+    for bad in (3, -2, "warm", None, True):
+        _refusal(lambda value=bad: block.command_auto_mode(value))
+    for bad in (-1, 5, None):
+        _refusal(lambda value=bad: block.command_service_mode(value))
+    _refusal(lambda: block.command_auto_mode(True))  # noqa: FBT003 - a bool is not a mode id
 
 
-def test_hvac_controller_details_and_commands(hvac_controller: ClimateControllerUS) -> None:
-    details = hvac_controller.typed_details
+# --- ClimateControllerUS ---------------------------------------------------
+
+
+def test_climate_controller_us_details_and_commands() -> None:
+    block = _fixture_block(ClimateControllerUS, "A11 HVAC Controller")
+    details = block.typed_details
     assert details.capabilities == 3
     assert details.type == 1
     assert details.ctype == 2
     assert details.connected_outputs == 4
-    assert hvac_controller.typed_states.demand_cool is not None
-    assert hvac_controller.typed_states.emergency_timer_until is not None
-
-    assert hvac_controller.command_mode(0) == "setMode/0"
-    assert hvac_controller.command_mode(3) == "setMode/3"
-    assert hvac_controller.command_mode_timer(2, 500000600, 1) == "startmodetimer/2/500000600/1"
-    assert hvac_controller.command_mode_timer(2, -1, 0) == "startmodetimer/2/-1/0"
-    assert hvac_controller.command_ventilation(active=True) == "ventilation/1"
-    assert hvac_controller.command_start_ventilation_timer(0) == "startVentilationTimer/0"
-    assert hvac_controller.command_use_emergency(active=True) == "useEmergency/1"
-    assert hvac_controller.command_use_emergency(active=False) == "useEmergency/0"
-    assert hvac_controller.command_start_emergency_timer(-1) == "startEmergencyTimer/-1"
-    assert hvac_controller.command_minimum_temp_cooling(21.5) == "setMinimumTempCooling/21.5"
-    assert hvac_controller.command_maximum_temp_heating(22.0) == "setMaximumTempHeating/22"
-    assert hvac_controller.command_service_mode(4) == "setServiceMode/4"
-
-
-@pytest.mark.parametrize("mode", [-1, 4])
-def test_hvac_controller_numbering_differs_from_auto_mode(hvac_controller: ClimateControllerUS, mode: int) -> None:
-    """``setMode`` is 0-3 while ``autoMode`` is -1..2 [D] — never share one table."""
-    with pytest.raises(ValueError, match="setMode"):
-        hvac_controller.command_mode(mode)
+    assert details.connected_inputs == 1
+    assert details.connected_parameters == 0
+    assert block.typed_states.mode == _role("A11 HVAC Controller", "mode")
+    assert block.typed_states.mode_timer_until == _role("A11 HVAC Controller", "modeTimerUntil")
+    assert block.typed_states.service_mode == _role("A11 HVAC Controller", "serviceMode")
+    assert block.command_mode(0) == "setMode/0"
+    assert block.command_mode(3) == "setMode/3"
+    assert block.command_mode_timer(1, 0, 0) == "startmodetimer/1/0/0"
+    assert block.command_mode_timer(2, -1, 0) == "startmodetimer/2/-1/0"
+    assert block.command_ventilation(active=True) == "ventilation/1"
+    assert block.command_start_ventilation_timer(0) == "startVentilationTimer/0"
+    assert block.command_start_emergency_timer(-1) == "startEmergencyTimer/-1"
+    assert block.command_use_emergency(active=True) == "useEmergency/1"
+    assert block.command_use_emergency(active=False) == "useEmergency/0"
+    assert block.command_minimum_temp_cooling(24.5) == "setMinimumTempCooling/24.5"
+    assert block.command_maximum_temp_heating(18) == "setMaximumTempHeating/18"
+    assert block.command_service_mode(4) == "setServiceMode/4"
 
 
-def test_hvac_controller_rejects_an_unknown_service_mode(hvac_controller: ClimateControllerUS) -> None:
-    with pytest.raises(ValueError, match="service mode"):
-        hvac_controller.command_service_mode(9)
+def test_climate_controller_us_mode_tables_stay_apart() -> None:
+    """`setMode` counts from 0: -1 (the European Off) is refused here [D §ClimateControllerUS 2018-2025]."""
+    us = _block(ClimateControllerUS)
+    european = _block(ClimateController)
+    _refusal(lambda: us.command_mode(-1))
+    assert european.command_auto_mode(-1) == "autoMode/-1"
+    for bad in (4, "warm", None, True):
+        _refusal(lambda value=bad: us.command_mode(value))
+    _refusal(lambda: us.command_mode_timer(0, _wrong("warm"), 0))
+    _refusal(lambda: us.command_mode_timer(0, 0, 4))
+    _refusal(lambda: us.command_start_ventilation_timer(_wrong(None)))
+    _refusal(lambda: us.command_start_emergency_timer(_wrong(None)))
+    for bad in (-1, 5, None):
+        _refusal(lambda value=bad: us.command_service_mode(value))
 
 
-# ---------------------------------------------------------------------------
-# Guard against the numeric coincidences that made the fork misfire
-# ---------------------------------------------------------------------------
+# --- AcControl -------------------------------------------------------------
 
 
-def test_zero_is_a_real_value_and_not_read_as_unknown() -> None:
-    """The fork read ``or 0``-style fallbacks; a real 0 must survive [O fork]."""
-    assert unpack_custom_temperature(0).mode == 0
-    assert not math.isnan(0.0)
-    assert format_temperature(0.0) == "0"
-
-
-# ---------------------------------------------------------------------------
-# Tolerant parsing: a structure variant we do not know must not crash [O PC-16]
-# ---------------------------------------------------------------------------
-
-
-def test_unknown_capability_mask_and_missing_details_are_not_ranges() -> None:
-    bare = IRoomControllerV2(uuid="a1100000-0000-4000-8000-00000000000000fc")
-    assert bare.range_possible is False
-    assert bare.typed_details.format is None
-    assert bare.temperature_unit() is TemperatureUnit.CELSIUS
-
-
-def test_single_comfort_temperature_spelling_variants() -> None:
-    """Both spellings seen in the wild land in the same field [O]."""
-    lowercase = IRoomControllerV2(
-        uuid="a1100000-0000-4000-8000-00000000000000fb",
-        details={"singleComfortTemperature": True, "timerModes": "not a list", "sources": [7]},
+def test_ac_views_read_the_documented_state_and_detail_shapes() -> None:
+    name = "A11 AC Unit"
+    block = _fixture_block(AcControl, name)
+    states = block.typed_states
+    for role, key in (
+        (states.status, "status"),
+        (states.mode, "mode"),
+        (states.fan, "fan"),
+        (states.default_fan, "defaultFan"),
+        (states.vent_mode, "ventMode"),
+        (states.pause_until, "pauseUntil"),
+        (states.pause_reason, "pauseReason"),
+        (states.pause_time, "pauseTime"),
+        (states.temperature, "temperature"),
+        (states.target_temperature, "targetTemperature"),
+        (states.silent_mode, "silentMode"),
+        (states.override, "override"),
+        (states.settings, "settings"),
+        (states.min_temp, "minTemp"),
+        (states.max_temp, "maxTemp"),
+    ):
+        assert role == _role(name, key), key
+    details = block.typed_details
+    assert details.type == "SyntheticSplit"
+    assert details.modes == (
+        NamedMode(id=1, name="Auto"),
+        NamedMode(id=2, name="Heat"),
+        NamedMode(id=3, name="Cool"),
+        NamedMode(id=4, name="Dry"),
+        NamedMode(id=5, name="Fan"),
     )
-    assert lowercase.typed_details.single_comfort_temperature is True
-    assert lowercase.typed_details.timer_modes == ()
-    assert lowercase.typed_details.sources == ()
+    assert details.airflow == (NamedMode(id=1, name="Auto"), NamedMode(id=2, name="Swing"))
+    assert details.fanspeed == (
+        NamedMode(id=1, name="Auto"),
+        NamedMode(id=2, name="Quiet"),
+        NamedMode(id=3, name="Turbo"),
+    )
+    assert details.connected_inputs == _detail(name, "connectedInputs")
+    assert details.connected_parameters == _detail(name, "connectedParameters")
+    assert details.external_controlled is True
+    assert details.uuid_external == _detail(name, "UuidExternal")
+    assert details.uuid_climate == _detail(name, "UuidClimate")
+    assert set(block.inline_mode_lists) == {"operatingmodes", "fanspeeds", "airflows"}
+    assert parse_named_modes(block.inline_mode_lists["operatingmodes"]) == (
+        NamedMode(id=1, name="Auto"),
+        NamedMode(id=2, name="Heat"),
+    )
+    assert block.inline_mode_lists["airflows"] == _role(name, "airflows")
 
 
-def test_junk_state_values_stay_out_of_the_inline_mode_lists(ac_unit: AcControl) -> None:
-    control = AcControl(
-        uuid="a1100000-0000-4000-8000-00000000000000fa",
+def test_ac_views_on_a_bare_block_and_inline_lists() -> None:
+    bare = _fixture_block(AcControl, "A11 Minimal AC Unit")
+    assert isinstance(bare.typed_states, AcControlStates)
+    assert _block(AcControl).typed_states == AcControlStates()
+    assert bare.typed_states.status == _role("A11 Minimal AC Unit", "status")
+    assert bare.typed_states.mode == _role("A11 Minimal AC Unit", "mode")
+    assert bare.typed_states.override is None
+    assert bare.typed_states.min_temp is None
+    assert bare.typed_details.type is None
+    assert bare.typed_details.modes == ()
+    assert bare.typed_details.external_controlled is False
+    assert bare.typed_details.uuid_external is None
+    assert bare.inline_mode_lists == {}
+    inline = _block(
+        AcControl,
         states={
-            "fanspeeds": '[{"id":1,"name":"Auto"}]',
-            "airflows": "2d646464-7265-4d0d-84cf-f0cca85f0f54",
-            "operatingmodes": "auto-modes",
+            "operatingmodes": '[{"id":1,"name":"Auto"}]',
+            "fanspeeds": '{"id":0,"name":"Quiet"}',
+            "airflows": _SRC,
         },
     )
-    assert control.inline_mode_lists == {
-        "fanspeeds": '[{"id":1,"name":"Auto"}]',
-        "operatingmodes": "auto-modes",
+    assert set(inline.inline_mode_lists) == {"operatingmodes", "fanspeeds"}
+    assert parse_named_modes(inline.inline_mode_lists["operatingmodes"]) == (NamedMode(id=1, name="Auto"),)
+
+
+def test_ac_power_and_mode_vocabularies() -> None:
+    """The five mode numbers are a documented range and never named by Loxone [I — LC-A.11-2]."""
+    assert [int(member) for member in AcControlMode] == [1, 2, 3, 4, 5]
+    assert ac_action(0, 2) is ClimateAction.OFF, "off wins over any mode number [S]"
+    assert ac_action(status=False, mode=5) is ClimateAction.OFF
+    assert ac_action(None, 2) is ClimateAction.OFF
+    assert ac_action(1, 1) is ClimateAction.IDLE
+    assert ac_action(1, 2) is ClimateAction.HEATING
+    assert ac_action(1, 3) is ClimateAction.COOLING
+    assert ac_action(1, 4) is ClimateAction.DRYING
+    assert ac_action(1, 5) is ClimateAction.FAN
+    assert ac_action(1, 9) is ClimateAction.IDLE, "an unknown mode on an on unit reads idle [S]"
+    assert ac_action(1, None) is ClimateAction.IDLE
+    assert ac_climate_mode(1, 1) is ClimateMode.AUTO
+    assert ac_climate_mode(1, 5) is ClimateMode.FAN_ONLY
+    assert ac_climate_mode(1, 9) is ClimateMode.OFF
+    assert ac_climate_mode(0, 3) is ClimateMode.OFF
+
+
+def test_ac_command_spellings() -> None:
+    block = _block(AcControl)
+    assert block.command_toggle() == "toggle"
+    assert block.command_on() == "on"
+    assert block.command_off() == "off"
+    assert block.command_set_target(21.5) == "setTarget/21.5"
+    assert block.command_set_target(0) == "setTarget/0", "an explicit 0 is sent as 0 (N7)"
+    assert block.command_set_mode(1) == "setMode/1"
+    assert block.command_set_mode(5) == "setMode/5"
+    assert block.command_set_fan(2) == "setFan/2"
+    assert block.command_set_air_dir("1") == "setAirDir/1"
+    assert block.command_start_pause(60) == "startpause/60"
+    assert block.command_start_pause(-5) == "startpause/0", "a time span clamps [README §Arguments]"
+    assert block.command_cancel_pause() == "cancelpause"
+    assert block.command_stop_override() == "setoverride/0"
+
+
+def test_ac_setoverride_slots() -> None:
+    """0 in a non-duration slot keeps the current setting; a duration ≤ 0 is the stop form [D 6686-6720]."""
+    block = _block(AcControl)
+    assert block.command_set_override(300) == "setoverride/300/0/0/0/0"
+    assert block.command_set_override(300, mode=2, fan=1, airflow=1, target=21.5) == "setoverride/300/2/1/1/21.5"
+    assert block.command_set_override(0, mode=2) == "setoverride/0"
+    assert block.command_set_override(-10) == "setoverride/0"
+    _refusal(lambda: block.command_set_mode(0))
+    _refusal(lambda: block.command_set_mode(6))
+    _refusal(lambda: block.command_set_mode(_wrong("cool")))
+    _refusal(lambda: block.command_set_override(300, mode=-1))
+    _refusal(lambda: block.command_set_override(300, fan=_wrong("fast")))
+
+
+def test_ac_decode() -> None:
+    block = _block(AcControl)
+    assert _read(block, "status", 1) is True
+    assert _read(block, "status", 0) is False
+    assert _read(block, "mode", "3") == 3
+    assert _read(block, "fan", 2) == 2
+    assert _read(block, "defaultFan", 1) == 1
+    assert _read(block, "ventMode", 4) == 4
+    assert _read(block, "pauseUntil", 0) == 0, "0 = no pause, a fact [D §ACControl 6675-6677]"
+    assert _read(block, "pauseUntil", -1) == -1, "-1 = constant pause"
+    assert _read(block, "pauseUntil", 1_700_000_000) == 1_700_000_000
+    assert _read(block, "pauseUntil", None) is None
+    assert _read(block, "pauseReason", 3) == 3
+    assert _read(block, "pauseTime", 60) == 60
+    assert _read(block, "temperature", 0) == 0.0
+    assert _read(block, "targetTemperature", "21.5") == 21.5
+    assert _read(block, "silentMode", "true") is None, "only `on`/`off` are digital words [S inputs.md §Digital]"
+    assert _read(block, "silentMode", "on") is True
+    assert _read(block, "silentMode", -1) is False
+    assert _read(block, "minTemp", 16) == 16.0
+    assert _read(block, "maxTemp", "warm") is None
+    assert _read(block, "settings", '{"a":1}') == {"a": 1}
+    assert _read(block, "settings", 0) is None
+    assert _read(block, "Override", 0) is None, "Override 0 means no override by documentation [D 6675-6677]"
+    assert _read(block, "override", "false") is None
+    assert _read(block, "Override", '{"mode":2}') == {"mode": 2}
+    assert _read(block, "override", '{"mode":2}') == {"mode": 2}, "both spellings of the state name resolve"
+    assert _read(block, "someFutureState", 1) is None
+
+
+def test_v2_plan_method_delegates_to_the_module_plan() -> None:
+    """The control's builder is the module rule with the block's own state [S climate.md §plan]."""
+    block = _block(IRoomControllerV2)
+    state = ClimateTargetState(operating_mode=OperatingMode.MANUAL_HEAT, range_possible=True)
+    assert block.command_set_temperature_plan(state, 21.5) == set_temperature_plan(state, 21.5)
+    assert block.command_set_temperature_plan(state, 21.5) == ("setManualTemperature/21.5",)
+
+
+def test_operating_mode_presents_a_neutral_mode() -> None:
+    """Each operating mode has exactly one neutral presentation [D §IRCv2 3064-3078]."""
+    assert OperatingMode.OFF.climate_mode is ClimateMode.OFF
+    assert OperatingMode.AUTO_HEAT_COOL.climate_mode is ClimateMode.AUTO
+    assert OperatingMode.AUTO_HEAT.climate_mode is ClimateMode.HEAT
+    assert OperatingMode.AUTO_COOL.climate_mode is ClimateMode.COOL
+    assert OperatingMode.MANUAL_HEAT_COOL.climate_mode is ClimateMode.HEAT_COOL
+    assert OperatingMode.MANUAL_HEAT.climate_mode is ClimateMode.HEAT
+    assert OperatingMode.MANUAL_COOL.climate_mode is ClimateMode.COOL
+
+
+def test_active_mode_from_code_refuses_no_number_and_no_label() -> None:
+    """A code with no table row yields no mode; 0 is Economy, not absence [D §IRCv2 3055-3063]."""
+    assert ActiveMode.from_code(0) is ActiveMode.ECONOMY
+    assert ActiveMode.from_code(4) is ActiveMode.OFF
+    assert ActiveMode.from_code(5) is None
+    assert ActiveMode.from_code(-1) is None
+    assert ActiveMode.from_code("1") is ActiveMode.COMFORT
+    assert ActiveMode.from_code(1.5) is None
+    assert ActiveMode.from_code(_wrong("warm")) is None
+    assert ActiveMode.from_code(_wrong(None)) is None
+    assert ActiveMode.from_code(_wrong(_BOOL_IS_NOT_A_CODE)) is None
+
+
+def test_linked_lists_accept_a_single_string() -> None:
+    """A list detail that arrives as one string is still one entry [O shape]."""
+    block = _block(IRoomControllerV2, details={"linkedAcControls": _AC, "linkedFancoils": "not-json"})
+    assert block.typed_details.linked_ac_controls == (_AC,)
+    assert block.typed_details.linked_fancoils == ()
+
+
+def test_comfort_tolerance_command_refuses_only_a_non_number() -> None:
+    """The scale clamps; a value that is not a number has no domain to clamp into [D 3252-3258]."""
+    block = _block(IRoomControllerV2)
+    _refusal(lambda: block.command_comfort_tolerance(_wrong("wide")))
+    _refusal(lambda: block.command_comfort_tolerance(_wrong(None)))
+
+
+def test_ac_climate_mode_off_and_unreadable() -> None:
+    """Off and an unreadable mode both present as off, never as an invented mode [S]."""
+    assert ac_climate_mode(status=0, mode=None) is ClimateMode.OFF
+    assert ac_climate_mode(status=1, mode=None) is ClimateMode.OFF
+    assert ac_climate_mode(status=1, mode="cool") is ClimateMode.OFF
+
+
+# --- the registry this lane owns -------------------------------------------
+
+
+def test_named_mode_lookups_match_project_text_exactly() -> None:
+    """Ids and names of a block's own list are project data, matched exactly [S structure SR-4.3]."""
+    modes = parse_named_modes('[{"id": 1, "name": "Auto"}, {"id": "quiet", "name": "Quiet"}]')
+    assert named_mode_name(modes, 1) == "Auto"
+    assert named_mode_name(modes, "1") == "Auto"
+    assert named_mode_name(modes, "quiet") == "Quiet"
+    assert named_mode_name(modes, 9) is None
+    assert named_mode_id(modes, "Auto") == 1
+    assert named_mode_id(modes, "Quiet") == "quiet"
+    assert named_mode_id(modes, "quiet") is None, "project names are case-sensitive [S]"
+    assert parse_named_modes([{"name": "No id"}, {"id": 3}]) == ()
+
+
+def test_custom_temperature_is_the_only_carrier_of_the_permission_bits() -> None:
+    """`unpack_custom_temperature` returns the record with the raw value kept [D 2383-2421]."""
+    record = unpack_custom_temperature(57648)
+    assert isinstance(record, CustomTemperature)
+    assert record.raw == 57648
+    assert record.mode == 48
+    assert record.is_custom is True
+    assert record.temperature == 22.5
+    assert record.heating_allowed is True
+    assert record.cooling_allowed is False
+
+
+def test_irc_v1_mode_table_and_class_constants() -> None:
+    """The v1 tables are capability data pinned here [D §IRC v1 3340-3420]."""
+    pinned = {
+        "SERVICE_OFF": IRoomController.SERVICE_OFF,
+        "SERVICE_NORMAL": IRoomController.SERVICE_NORMAL,
+        "RESTRICTED_COOLING_ONLY": IRoomController.RESTRICTED_COOLING_ONLY,
+        "RESTRICTED_HEATING_ONLY": IRoomController.RESTRICTED_HEATING_ONLY,
+        "COOLING_MODES": IRoomController.COOLING_MODES,
     }
-    assert ac_unit.inline_mode_lists.keys() == {"operatingmodes", "fanspeeds", "airflows"}
+    assert pinned == {
+        "SERVICE_OFF": 1,
+        "SERVICE_NORMAL": 0,
+        "RESTRICTED_COOLING_ONLY": 1,
+        "RESTRICTED_HEATING_ONLY": 2,
+        "COOLING_MODES": frozenset({2, 4, 6}),
+    }
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC] is ClimateMode.AUTO
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_HEATING] is ClimateMode.HEAT
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_COOLING] is ClimateMode.COOL
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.MANUAL_COOL] is ClimateMode.COOL
+    block = _block(IRoomController)
+    assert block.command_mode(LegacyRoomMode.AUTOMATIC_HEAT) == "mode/3"
+    assert block.command_mode(LegacyRoomMode.MANUAL_COOL) == "mode/6"
 
 
-def test_a_temperatures_state_that_is_not_a_list_is_empty() -> None:
-    control = IRoomController(uuid="a1100000-0000-4000-8000-00000000000000f9", states={"temperatures": "one"})
-    assert control.temperature_uuids() == ()
+def test_types_are_registered_under_their_loxone_names() -> None:
+    """README §Registration: the module owns its names through ``TYPES``."""
+    assert list(TYPES) == [
+        IRoomControllerV2,
+        IRoomController,
+        ClimateController,
+        ClimateControllerUS,
+        AcControl,
+        Ventilation,
+    ]
+    for cls in TYPES:
+        assert CONTROL_TYPES[cls.loxone_type] is cls
 
 
-def test_named_mode_lists_drop_everything_without_a_useable_id() -> None:
-    assert parse_named_modes('{"id": 1}') == ()
-    assert parse_named_modes("[1, null]") == ()
-    assert parse_named_modes([{"id": 1}, {"name": 2}, {"id": None, "name": "No id"}]) == ()
-    assert named_mode_id(parse_named_modes('[{"id": 3, "name": "Eco"}]'), "Nope") is None
+# --- properties ------------------------------------------------------------
 
 
-def test_temperature_plans_without_any_number_do_nothing() -> None:
-    """A caller with no target sends nothing rather than a zero [X fork]."""
-    state = dual_state(operating_mode=OperatingMode.AUTO_HEAT, range_possible=False)
-    assert set_temperature_plan(state) == ()
+@given(st.floats(min_value=-3276.7, max_value=3276.7))
+def test_packed_temperature_round_trips(value: float) -> None:
+    """Pack then unpack returns the target and both permission bits [D §IRC Daytimer v2 2383-2421].
+
+    The target field is a signed int16 in tenths, so the round trip is asserted
+    inside that domain and nowhere outside it.
+    """
+    target = round(value, 1)
+    for heating, cooling in ((True, False), (False, True), (True, True), (False, False)):
+        packed = packed_custom_temperature(target, heating=heating, cooling=cooling)
+        unpacked = unpack_custom_temperature(packed)
+        assert unpacked.is_custom is True
+        assert unpacked.temperature == pytest.approx(target)
+        assert unpacked.heating_allowed is heating
+        assert unpacked.cooling_allowed is cooling
 
 
-@pytest.mark.parametrize("active_mode", [ActiveMode.OFF, None])
-def test_a_range_target_in_a_mode_without_a_window_is_empty(active_mode: ActiveMode | None) -> None:
-    """Only Economy, Comfort and Building protection carry a low/high pair [D]."""
-    state = dual_state(active_mode=active_mode)
-    plan = set_temperature_plan(state, target_low=18.0, target_high=27.0)
-    assert plan == ()
+@given(st.floats(allow_nan=False, allow_infinity=False, width=32))
+def test_temperature_formatter_never_emits_float_noise(value: float) -> None:
+    text = format_temperature(value)
+    assert "e" not in text
+    assert "E" not in text
+    assert float(text) == pytest.approx(value, abs=1e-6)
+    assert not text.endswith(".")
+    assert text != "-0"
 
 
-def test_a_boolean_state_is_a_number_for_the_override_table() -> None:
-    assert override_reason(True) == "presence"  # noqa: FBT003 - bool positional is the point
+@given(st.integers(min_value=0, max_value=0xFFFF_FFFF))
+def test_active_mode_decodes_only_on_the_flag(raw: int) -> None:
+    """No size threshold: 0x10 means custom, the timer table 0 … 4 a mode, else unknown [D 2398]."""
+    state = active_state_from_raw(raw)
+    if raw & CUSTOM_TEMPERATURE_FLAG:
+        assert state.custom is not None
+        assert state.mode is None
+    elif raw <= int(ActiveMode.OFF):
+        assert state.mode is not None
+        assert state.custom is None
+    else:
+        assert state.is_known is False
+    assert (state.mode is not None) or (state.custom is not None) is state.is_known
 
 
-def test_active_mode_code_table_is_tolerant() -> None:
-    assert ActiveMode.from_code(True) is None  # noqa: FBT003 - bool positional is the point
-    assert ActiveMode.from_code("1") is None
-    assert ActiveMode.from_code(1) is ActiveMode.COMFORT
+@given(st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False) | st.text() | st.none())
+@settings(max_examples=80)
+def test_the_digital_decoder_is_total_and_never_invents_a_state(value: object) -> None:
+    """§Digital is a total contract: True, False, or *no information* — never a guess [S]."""
+    decoded = _block(IRoomControllerV2).decode("openWindow", value)
+    assert decoded is True or decoded is False or decoded is None
+    if isinstance(value, bool):
+        assert decoded is value
+    elif isinstance(value, (int, float)):
+        assert decoded is (value > 0)
 
 
-def test_a_list_state_that_is_not_really_a_list_stays_empty() -> None:
-    """A structure variant that spells ``temperatures`` wrong is empty, not an error."""
-    control = IRoomController(
-        uuid="a1100000-0000-4000-8000-00000000000000f8",
-        raw={"states": {"temperatures": "one"}},
-    )
-    assert control.temperature_uuids() == ()
+@given(st.binary(max_size=64) | st.text(max_size=64) | st.lists(st.none() | st.integers(), max_size=4))
+@settings(max_examples=40)
+def test_tolerant_readers_never_raise(raw: object) -> None:
+    """A state payload can never crash a consumer: these readers return, they do not raise [S]."""
+    parse_override_entries(raw)
+    parse_named_modes(raw)
+    ventilation_modes({"modes": raw})
+    ventilation_presets({"timerProfiles": raw})
+    _block(Ventilation).decode("controlInfo", raw)
+    _block(IRoomControllerV2).decode("overrideEntries", raw)
 
 
-def test_temperature_detail_ids_only_count_whole_numbers() -> None:
-    control = IRoomController(
-        uuid="a1100000-0000-4000-8000-00000000000000f7",
-        details={"temperatures": [{"id": 0}, {"id": "3"}, {"name": "No id"}, "junk", 7]},
-    )
-    assert control.typed_details.temperature_ids == (0, 3)
+@given(st.binary(max_size=32) | st.text(max_size=32) | st.floats(allow_nan=False, allow_infinity=False))
+@settings(max_examples=40)
+def test_builders_refuse_with_the_one_error_type(value: object) -> None:
+    """Outside its domain a builder raises only `LoxoneArgumentError` and sends nothing [README §Refusal]."""
+    block = _block(IRoomControllerV2)
+
+    def refusal(call: Callable[[], object]) -> BaseException | None:
+        try:
+            call()
+        except BaseException as exc:  # noqa: BLE001 - the type of the refusal is the assertion
+            return exc
+        return None
+
+    for call in (
+        lambda: block.command_set_fan(_wrong(value)),
+        lambda: block.command_set_air_dir(_wrong(value)),
+        lambda: block.command_set_operating_mode(_wrong(value)),
+        lambda: block.override_command(_wrong(value)),
+        lambda: block.command_comfort_temperature(_wrong(value)),
+    ):
+        error = refusal(call)
+        if error is not None:
+            assert isinstance(error, LoxoneArgumentError), type(error)
+            assert error.reason == "argument_out_of_range"
