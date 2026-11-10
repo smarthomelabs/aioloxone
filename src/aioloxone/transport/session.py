@@ -1,0 +1,1216 @@
+"""``MiniserverClient``: the asyncio session for **one connection pass** (transport §3-§6).
+
+The two-phase public shape of transport §3.7 (CG-G10-1's interim rule):
+
+1. :meth:`MiniserverClient.connect` — the HTTP phase (API-key probe, public
+   key) on the caller's injected session, then the websocket: the key exchange
+   as the first act on the socket (§3.2), authentication through the
+   :class:`~aioloxone.protocol.auth.AuthMachine`, the version token and the
+   cache-gated structure download on the authenticated socket (§3.4). It
+   returns with :attr:`~MiniserverClient.structure` readable, no
+   ``enablebinstatusupdate`` sent and no ``ConnectionChanged`` emitted.
+2. :meth:`MiniserverClient.start_updates` — ``enablebinstatusupdate``, then
+   the first ``ConnectionChanged(CONNECTED)`` once §3.5's predicate holds.
+
+Reconnection, back-off and the close-code policy are the supervisor's
+(WP-A.7, transport §7): this class runs one pass, ends it on the first
+failure, and reports the ending through :meth:`MiniserverClient.wait_ended`.
+
+Task layout (transport §1.3): the websocket phase runs in one pass task that
+owns an ``asyncio.TaskGroup``; the receive loop, the watchdog, the keepalive
+loop and the token-refresh loop are its children, each a plain coroutine
+method rather than a nested closure. ``close()`` cancels the pass task, the
+group cancels its children, and nothing is left behind.
+
+Logging (transport §9): command lines go through
+:func:`aioloxone.protocol.commands.command_for_log` only; no host, serial,
+token, key, salt, hash, secured detail or structure content is logged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import inspect
+import json
+import logging
+from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
+
+from aioloxone.contract import (
+    Command,
+    CommandResult,
+    ConnectionChanged,
+    ConnectionState,
+    SessionEvent,
+    SessionStats,
+    Snapshot,
+    StateValue,
+    StructureChanged,
+    StructureStore,
+    Target,
+    TextStateEvent,
+    TokenChanged,
+    TokenData,
+    Unsubscribe,
+    VerifySpec,
+)
+from aioloxone.errors import (
+    LoxoneAuthError,
+    LoxoneCommandRejected,
+    LoxoneConnectionError,
+    LoxoneError,
+    LoxoneLockedError,
+    LoxoneOutOfServiceError,
+    LoxoneProtocolError,
+    LoxoneTimeoutError,
+    LoxoneUnsupportedError,
+)
+from aioloxone.protocol import commands
+from aioloxone.protocol.auth import (
+    Authenticated,
+    AuthEvent,
+    AuthMachine,
+    Emit,
+    Fail,
+    SecuredCommandExpired,
+    SecuredCommandQueue,
+    SecuredRequest,
+    Send,
+    Token,
+    TokenKilled,
+    secured_reply_failure,
+)
+from aioloxone.protocol.crypto import (
+    Salt,
+    SessionKey,
+    decrypt_control,
+    encrypt_command,
+    load_miniserver_public_key,
+    rsa_encrypt_session_key,
+)
+from aioloxone.protocol.framing import FrameDecoder
+from aioloxone.protocol.ll import AUTH_COMMANDS, BareJson, HtmlError, LLResponse, ParsedReply, parse_ll
+from aioloxone.protocol.messages import (
+    BinaryFile,
+    DaytimerTable,
+    KeepaliveReply,
+    Message,
+    TextFile,
+    TextReply,
+    TextTable,
+    ValueTable,
+    WeatherTable,
+    to_contract_events,
+)
+from aioloxone.structure import Control, is_writable, parse_firmware_version, parse_lock, parse_structure
+from aioloxone.structure.locks import UNLOCKED
+from aioloxone.transport import tuning
+from aioloxone.transport.cloud import (
+    CLOUDDNS_URL,
+    REMOTE_CONNECT_URL,
+    DialTarget,
+    parse_url,
+    resolve_remote,
+    ws_url,
+)
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, decide_tls
+from aioloxone.transport.rules import (
+    evaluate_predicate,
+    fenc_reply,
+    fenc_value,
+    initial_tables_complete,
+    plan_dial,
+)
+from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
+
+if TYPE_CHECKING:
+    import ssl as _ssl
+
+    import aiohttp
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+
+    from aioloxone.contract import Structure
+    from aioloxone.structure.model import Structure as ParsedStructure
+
+__all__ = ["STRUCTURE_FILE", "MiniserverClient"]
+
+_LOGGER: Final = logging.getLogger(__name__)
+
+#: The structure download request [D v16 p. 24-25]; plain, on the authenticated
+#: socket (transport §3.4). Never sent under ``enc``/``fenc``.
+STRUCTURE_FILE: Final[str] = "data/LoxAPP3.json"
+
+_CODE_OK: Final[int] = 200
+_CALLBACK = Callable[[Any], Any]
+
+
+class MiniserverClient:
+    """One Miniserver session, implementing :class:`aioloxone.contract.MiniserverSession` for one pass.
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession``; the library never creates
+            one (transport §1.2). Home Assistant passes
+            ``async_get_clientsession(hass, verify_ssl=…)``.
+        host: ``host``, ``host:port`` or a full ``http``/``https`` URL (§2.1).
+        user: The Miniserver user.
+        password: The login password; it never leaves the auth machine's hash
+            chain and appears in no log or ``repr``.
+        ssl: ``False`` for plain, ``None`` for "no choice" (the probe decides,
+            §2.3), or a caller-built ``SSLContext`` (built outside the loop).
+        token: A token persisted from an earlier ``TokenChanged``.
+        client_uuid: This installation's persisted client identity; a fresh one
+            is drawn when ``None`` (persist it with the token, CG-G10-10).
+        structure_store: The persistent structure cache seam (CG-G10-3).
+        remote_serial: Dial through Remote Connect / CloudDNS for this serial
+            (§2.6) instead of ``host``.
+        clock: The time source; tests inject one so nothing sleeps on the wall clock.
+        command_timeout: Seconds one command waits for its reply.
+        initial_tables_window: ``INITIAL_TABLES_WINDOW`` (§3.5).
+        remote_connect_url: The Remote Connect service base (a test seam).
+        clouddns_url: The CloudDNS service base (a test seam).
+    """
+
+    def __init__(  # noqa: PLR0913, PLR0915 - the contract's construction surface, keyword-only; one assignment per field
+        self,
+        session: aiohttp.ClientSession,
+        host: str,
+        *,
+        user: str,
+        password: str,
+        ssl: _ssl.SSLContext | bool | None = None,
+        token: TokenData | None = None,
+        client_uuid: str | None = None,
+        structure_store: StructureStore | None = None,
+        remote_serial: str | None = None,
+        clock: Clock | None = None,
+        command_timeout: float = tuning.COMMAND_TIMEOUT,
+        initial_tables_window: float = tuning.INITIAL_TABLES_WINDOW,
+        remote_connect_url: str | None = None,
+        clouddns_url: str | None = None,
+    ) -> None:
+        """Store the configuration; no I/O happens until :meth:`connect`."""
+        self._http = session
+        self._host = host
+        self._user = user
+        self._password = password
+        self._ssl = ssl
+        self._initial_token = token
+        self._client_uuid = client_uuid or (token.client_uuid if token is not None else None)
+        if not self._client_uuid:
+            self._client_uuid = commands.new_client_uuid()
+        self._structure_store = structure_store
+        self._remote_serial = remote_serial
+        self._clock: Clock = clock or SystemClock()
+        self._command_timeout = command_timeout
+        self._tables_window = initial_tables_window
+        self._remote_connect_url = remote_connect_url or REMOTE_CONNECT_URL
+        self._clouddns_url = clouddns_url or CLOUDDNS_URL
+        # Lifecycle.
+        self._state = ConnectionState.CONNECTING
+        self._closed = False
+        self._updates_latched = False
+        self._delivering = False
+        self._connected = False
+        self._runner: asyncio.Task[None] | None = None
+        self._ended: asyncio.Future[LoxoneError] | None = None
+        # The pass.
+        self._channel: WebsocketChannel | None = None
+        self._router = ReplyRouter()
+        self._decoder = FrameDecoder()
+        self._session_key: SessionKey | None = None
+        self._salt: Salt | None = None
+        self._public_key: RSAPublicKey | None = None
+        self._dial: DialTarget | None = None
+        self._probe: ApiKeyInfo | None = None
+        self._target: Target | None = None
+        self._machine: AuthMachine | None = None
+        self._pass_authenticated = False
+        self._auth_lock = asyncio.Lock()
+        self._secured_lock = asyncio.Lock()
+        self._secured_queue = SecuredCommandQueue()
+        self._file_waiter: asyncio.Future[str] | None = None
+        self._ack_at: float | None = None
+        self._arrived: dict[int, float] = {}
+        self._tables_done = asyncio.Event()
+        self._weak_password_logged = False
+        # Data.
+        self._token_data: TokenData | None = token
+        self._cache: tuple[bytes, str] | None = None
+        self._structure: ParsedStructure | None = None
+        self._controls: dict[str, Control] = {}
+        self._states: dict[str, StateValue] = {}
+        self._verify_waiters: dict[str, list[asyncio.Future[StateValue]]] = {}
+        # Subscribers (CG-1).
+        self._state_subscribers: dict[str, list[_CALLBACK]] = {}
+        self._event_subscribers: list[_CALLBACK] = []
+        self._connection_subscribers: list[_CALLBACK] = []
+        self._structure_subscribers: list[_CALLBACK] = []
+        self._failed_subscribers: set[int] = set()
+        # Counters of closed passes (the live channel holds the current pass's).
+        self._archived = [0, 0, 0, 0]
+
+    # ------------------------------------------------------------------ contract
+
+    @property
+    def state(self) -> ConnectionState:
+        """Return the lifecycle state (contract §Lifecycle)."""
+        return self._state
+
+    @property
+    def structure(self) -> Structure:
+        """Return the applied structure; readable once :meth:`connect` returned.
+
+        Raises:
+            LoxoneConnectionError: no structure has been applied yet.
+        """
+        if self._structure is None:
+            message = "no structure has been applied yet; await connect() first"
+            raise LoxoneConnectionError(message)
+        return cast("Structure", self._structure)
+
+    @property
+    def stats(self) -> SessionStats:
+        """Return the session counters (contract §SessionStats)."""
+        counts = list(self._archived)
+        since: float | None = None
+        channel = self._channel
+        if channel is not None:
+            counts = [
+                counts[0] + channel.messages_in,
+                counts[1] + channel.messages_out,
+                counts[2] + channel.bytes_in,
+                counts[3] + channel.bytes_out,
+            ]
+            if channel.last_keepalive_reply is not None:
+                since = self._clock.monotonic() - channel.last_keepalive_reply
+        return SessionStats(
+            messages_in=counts[0],
+            messages_out=counts[1],
+            bytes_in=counts[2],
+            bytes_out=counts[3],
+            refresh_failures=self._machine.refresh_failures if self._machine is not None else 0,
+            seconds_since_keepalive=since,
+        )
+
+    @property
+    def token_rights(self) -> int | None:
+        """Return the current token's raw ``tokenRights`` (CG-G10-9), undecoded."""
+        return self._token_data.token_rights if self._token_data is not None else None
+
+    @property
+    def https_status(self) -> int | None:
+        """Return the probe's ``httpsStatus`` of the latest pass (transport §5.7)."""
+        return self._probe.https_status if self._probe is not None else None
+
+    @property
+    def target(self) -> Target:
+        """Return the resolved target the latest pass dialled (transport §5.7, CG-G10-13).
+
+        ``serial`` stays ``None``: the contract types it ``int`` while the probe's
+        ``snr`` is text (see the WP-A.6 report); no conversion is guessed.
+
+        Raises:
+            LoxoneConnectionError: no pass has resolved a target yet.
+        """
+        if self._target is None:
+            message = "no target has been resolved yet; await connect() first"
+            raise LoxoneConnectionError(message)
+        return self._target
+
+    @property
+    def probe(self) -> ApiKeyInfo | None:
+        """Return the typed API-key probe of the latest pass (transport §2.7)."""
+        return self._probe
+
+    @property
+    def token(self) -> TokenData | None:
+        """Return the token the session currently holds (persist it on ``TokenChanged``)."""
+        return self._token_data
+
+    @property
+    def client_uuid(self) -> str:
+        """Return the client identity this session authenticates as (CG-G10-10)."""
+        return cast("str", self._client_uuid)
+
+    async def connect(self) -> None:
+        """Run §3.1 up to and including the structure (transport §3.7 step 1).
+
+        Raises:
+            LoxoneAuthError: credentials or the stored token were refused.
+            LoxoneConnectionError: unreachable, refused, or a configuration
+                refusal (``url-*``, ``probe-reply-unparsable``, ``remote-*``,
+                ``tls-target-no-serial``) raised before any auth traffic.
+            LoxoneUnsupportedError: an unknown route, or firmware below the floor.
+
+        After a raise nothing keeps running.
+        """
+        if self._closed:
+            message = "the session is closed"
+            raise LoxoneConnectionError(message)
+        if self._runner is not None and not self._runner.done():
+            return
+        loop = asyncio.get_running_loop()
+        ready: asyncio.Future[None] = loop.create_future()
+        self._ended = loop.create_future()
+        try:
+            # The HTTP phase runs inside the pass task, so close() cancels it like
+            # any other step and nothing (no public-key GET, no upgrade) follows a
+            # close (transport §7.6).
+            self._runner = asyncio.create_task(self._run_pass(ready), name="aioloxone-pass")
+            await ready
+        except BaseException as exc:
+            await self._end_pass()
+            if not self._ended.done():
+                ended = exc if isinstance(exc, LoxoneError) else LoxoneConnectionError("the pass was cancelled")
+                self._ended.set_result(ended)
+            raise
+
+    async def start_updates(self) -> None:
+        """Arm the push stream: ``enablebinstatusupdate``, then ``CONNECTED`` (transport §3.7 step 3).
+
+        Idempotent and latching. In this one-pass session nothing reconnects:
+        the supervisor (WP-A.7) re-arms later passes from the latch.
+
+        Raises:
+            LoxoneConnectionError: the session is closed or has no open pass, or
+                the pass failed before the first ``CONNECTED``.
+            LoxoneTimeoutError: the value and text tables did not both arrive
+                inside ``INITIAL_TABLES_WINDOW`` (§3.5).
+        """
+        if self._closed:
+            message = "start_updates() on a closed session"
+            raise LoxoneConnectionError(message)
+        if self._connected:
+            return
+        self._updates_latched = True
+        self._delivering = True
+        try:
+            _require_ok(await self._request(commands.enablebinstatusupdate(), "plain"), "enablebinstatusupdate")
+            try:
+                async with asyncio.timeout(self._tables_window):
+                    await self._tables_done.wait()
+            except TimeoutError:
+                message = "the initial value and text tables did not arrive in time"
+                raise LoxoneTimeoutError(message) from None
+            self._raise_if_ended()
+            self._connected = True
+            self._state = ConnectionState.CONNECTED
+            await self._emit(ConnectionChanged(state=ConnectionState.CONNECTED))
+        except BaseException:
+            await self._end_pass()
+            raise
+
+    def _raise_if_ended(self) -> None:
+        """Raise the pass's own error when it ended while the caller waited (CG-G10-1 interim rule 4).
+
+        Raises:
+            LoxoneError: the error that ended the pass (a 4003 stays the fatal
+                ``LoxoneUserBlockedError``), or the propagated defect.
+        """
+        ended = self._ended
+        if ended is not None and ended.done():
+            if ended.exception() is not None:
+                raise cast("BaseException", ended.exception())
+            raise ended.result()
+
+    async def close(self) -> None:
+        """Close the session: idempotent and latching; sends no ``killtoken`` (transport §8.2)."""
+        if self._closed:
+            return
+        self._closed = True
+        await self._end_pass()
+        self._state = ConnectionState.CLOSED
+        await self._emit(ConnectionChanged(state=ConnectionState.CLOSED))
+
+    async def kill_token(self) -> None:
+        """Discard the server-side token: the explicit entry-removal call (auth §4.8).
+
+        Best-effort: any reply completes it locally, and a transport failure is
+        logged once and swallowed. ``close()`` never calls this.
+        """
+        machine = self._machine
+        if machine is None:
+            self._token_data = None
+            return
+        actions = machine.request_kill(self._clock.now())
+        try:
+            async with self._auth_lock:
+                await self._drive(actions)
+        except LoxoneError as exc:
+            _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
+        self._token_data = None
+
+    async def wait_ended(self) -> LoxoneError:
+        """Wait for the current pass to end and return why (the supervisor's input, WP-A.7).
+
+        Raises:
+            LoxoneConnectionError: no pass was started.
+        """
+        if self._ended is None:
+            message = "no pass was started"
+            raise LoxoneConnectionError(message)
+        return await asyncio.shield(self._ended)
+
+    def snapshot(self) -> Snapshot | None:
+        """Return the structure and the confirmed states, ``None`` before the first ``CONNECTED``."""
+        if not self._connected or self._structure is None:
+            return None
+        return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
+
+    def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive every value for ``uuid`` in arrival order (CG-1: sync or async)."""
+        listeners = self._state_subscribers.setdefault(uuid, [])
+        listeners.append(cb)
+        return functools.partial(_remove, listeners, cb)
+
+    def subscribe_events(self, cb: Callable[[SessionEvent], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive every event that is not a per-uuid state value."""
+        self._event_subscribers.append(cb)
+        return functools.partial(_remove, self._event_subscribers, cb)
+
+    def subscribe_connection(self, cb: Callable[[ConnectionChanged], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive the lifecycle transitions."""
+        self._connection_subscribers.append(cb)
+        return functools.partial(_remove, self._connection_subscribers, cb)
+
+    def subscribe_structure_changed(self, cb: Callable[[StructureChanged], None | Awaitable[None]]) -> Unsubscribe:
+        """Receive structure reloads."""
+        self._structure_subscribers.append(cb)
+        return functools.partial(_remove, self._structure_subscribers, cb)
+
+    async def command(self, cmd: Command) -> CommandResult:
+        """Send one ``io`` command, await its reply, read it back when asked (transport §5.1-§5.2).
+
+        Raises:
+            LoxoneUnsupportedError: the control is ``isSecured``
+                (``reason="secured-control"``), before anything is sent.
+            LoxoneLockedError: the control is locked or read-only, before sending.
+            LoxoneCommandRejected: the reply carried a non-success ``Code``.
+            LoxoneTimeoutError: no reply arrived in time.
+            LoxoneConnectionError: no open pass.
+        """
+        control = self._controls.get(cmd.uuid)
+        if control is not None and control.is_secured:
+            feature = "secured-control"
+            message = "a secured control is written through secured_command()"
+            raise LoxoneUnsupportedError(feature, message, reason=feature)
+        self._check_writable(control)
+        return await self._send_write(commands.io(cmd.uuid, cmd.action), "plain", cmd.verify)
+
+    async def secured_command(self, cmd: Command, code: str) -> CommandResult:
+        """Send one command for an ``isSecured`` control (transport §5.3, auth §6).
+
+        One ``getvisusalt`` round-trip per command, through the secured queue;
+        commands are serialised so exactly one reply releases exactly one entry.
+        ``code`` never enters a log line, a ``repr`` or a result.
+
+        Raises:
+            LoxoneSecuredCodeError: the visualisation password was wrong.
+            LoxoneCommandRejected: another non-success ``Code``, or the salt
+                reply failed (``reason`` ``salt-rejected``/``salt-unusable``).
+            LoxoneTimeoutError: the entry reached ``SECURED_COMMAND_TIMEOUT``
+                (``reason="secured-queue-expiry"``), or no reply arrived.
+            LoxoneLockedError: the control is locked, before anything is sent.
+            LoxoneConnectionError: no open pass.
+        """
+        self._check_writable(self._controls.get(cmd.uuid))
+        async with self._secured_lock:
+            self._secured_queue.push(
+                SecuredRequest(uuid=cmd.uuid, action=cmd.action, code=code, created=self._clock.now())
+            )
+            try:
+                salt_reply = await self._request(
+                    commands.getvisusalt(commands.percent_encode_credential(self._user)), "fenc"
+                )
+                if not isinstance(salt_reply, LLResponse):
+                    message = "the visualisation salt reply carries no envelope"
+                    raise LoxoneProtocolError(message, reason="ll-unparsable")
+                outcomes = self._secured_queue.on_visusalt(salt_reply, self._clock.now())
+            finally:
+                self._secured_queue.clear()
+            outcome = outcomes[0] if outcomes else None
+            if isinstance(outcome, SecuredCommandExpired):
+                if outcome.reason == "expired":
+                    message = "the secured command expired before its salt arrived"
+                    raise LoxoneTimeoutError(message, reason="secured-queue-expiry")
+                raise LoxoneCommandRejected(salt_reply.code, reason=outcome.reason)
+            if not isinstance(outcome, Send):
+                raise LoxoneCommandRejected(salt_reply.code)
+            return await self._send_write(outcome.command, "enc", cmd.verify, secured=True)
+
+    async def secured_details(self, uuid: str) -> Mapping[str, Any]:
+        """Read ``securedDetails`` encrypted (transport §5.4, auth §6.6); never logged or cached.
+
+        Raises:
+            LoxoneCommandRejected: a non-success ``Code``.
+            LoxoneProtocolError: the answer carries no object.
+        """
+        reply = await self._request(commands.secured_details(uuid), "fenc")
+        code = _code_of(reply)
+        if code != _CODE_OK:
+            raise LoxoneCommandRejected(code)
+        value: object = reply.value if isinstance(reply, LLResponse) else None
+        if isinstance(value, str):
+            with contextlib.suppress(ValueError):
+                value = json.loads(value)
+        if not isinstance(value, Mapping):
+            message = "the securedDetails answer carries no object"
+            raise LoxoneProtocolError(message)
+        return MappingProxyType(dict(value))
+
+    # ------------------------------------------------------------- HTTP phase
+
+    def _aiohttp_ssl(self) -> _ssl.SSLContext | bool:
+        """Return aiohttp's ``ssl`` value for the caller's choice: ``None`` is the session default."""
+        return True if self._ssl is None else self._ssl
+
+    async def _http_phase(self) -> None:
+        """Probe, decide the dial, fetch the public key (transport §2.3-§2.7, §3.1)."""
+        address = parse_url(self._host) if self._remote_serial is None else None
+        if address is not None:
+            decide_tls(address.scheme if address.scheme_given else None, self._ssl, None)
+            probed = DialTarget(scheme=address.scheme, host=address.host, port=address.port)
+        else:
+            probed = await resolve_remote(
+                self._http,
+                cast("str", self._remote_serial),
+                prefer_https=self._ssl is not False,
+                ssl=self._aiohttp_ssl(),
+                remote_connect_url=self._remote_connect_url,
+                clouddns_url=self._clouddns_url,
+            )
+            address = parse_url(f"{probed.scheme}://{probed.host}:{probed.port}")
+            _LOGGER.debug("the cloud service resolved the dial target")
+        api = HttpApi(self._http, probed, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep)
+        probe, final_url = await api.probe_api_key()
+        check_firmware_floor(probe)
+        plan = plan_dial(
+            address=address,
+            ssl=self._ssl,
+            probed=probed,
+            probe=probe,
+            final_url=final_url,
+            serial=self._remote_serial,
+            resolved=self._remote_serial is not None,
+        )
+        if plan.warn_expired_certificate:
+            _LOGGER.warning("the Miniserver certificate has expired; connecting without TLS")
+        dial = plan.target
+        if dial != probed:
+            _LOGGER.debug("the probe adopted another dial target")
+        key_text = await HttpApi(self._http, dial, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep).get_public_key()
+        self._public_key = load_miniserver_public_key(key_text)
+        self._probe = probe
+        self._dial = dial
+        self._target = Target(host=dial.host, port=dial.port, serial=None, cloud_domain=dial.cloud_domain)
+        if self._machine is None:
+            self._machine = AuthMachine(
+                user=self._user,
+                password=self._password,
+                firmware_version=parse_firmware_version(probe.version),
+                client_uuid=cast("str", self._client_uuid),
+            )
+
+    # ------------------------------------------------------------- the pass
+
+    async def _run_pass(self, ready: asyncio.Future[None]) -> None:
+        """Run the HTTP phase, then the websocket phase, and listen until the pass ends (transport §3.1, §4)."""
+        error: LoxoneError = LoxoneConnectionError("the pass ended")
+        defect: BaseException | None = None
+        try:
+            await self._http_phase()
+            dial = cast("DialTarget", self._dial)
+            self._channel = await WebsocketChannel.open(
+                self._http, ws_url(dial.scheme, dial.host, dial.port), ssl=self._aiohttp_ssl(), clock=self._clock
+            )
+            self._reset_pass_state()
+            async with asyncio.TaskGroup() as group:
+                group.create_task(self._channel.receive_loop(self._on_frame), name="aioloxone-receive")
+                group.create_task(self._channel.watchdog_loop(), name="aioloxone-watchdog")
+                await self._authenticate()
+                group.create_task(self._channel.keepalive_loop(), name="aioloxone-keepalive")
+                await self._load_structure()
+                # The refresh loop starts only after the structure: a refresh reply
+                # can then never land while the file request is outstanding and be
+                # taken for the file (protocol §3.5's widened file answer).
+                group.create_task(self._refresh_loop(), name="aioloxone-refresh")
+                ready.set_result(None)
+                await self._forever()
+        except LoxoneError as exc:
+            error = exc
+        except BaseExceptionGroup as group_error:
+            error, defect = _pass_error(group_error)
+        except Exception as exc:  # noqa: BLE001 - a defect outside the group still propagates (§7.2)
+            defect = exc
+        finally:
+            error = self._fatal_close(error)
+            await self._finish_pass(ready, error, defect)
+
+    async def _finish_pass(self, ready: asyncio.Future[None], error: LoxoneError, defect: BaseException | None) -> None:
+        """Fail what waits on the pass, close the socket, and record why the pass ended.
+
+        A ``defect`` — an exception that is no library error — is a bug in this
+        library's own code; it propagates to whoever waits (transport §7.2's
+        propagate row) instead of being dressed up as a connection failure.
+        """
+        failure: BaseException = defect if defect is not None else error
+        self._router.fail_all(failure)
+        if self._file_waiter is not None and not self._file_waiter.done():
+            self._file_waiter.set_exception(failure)
+        if not ready.done():
+            ready.set_exception(failure)
+        await self._close_channel()
+        ended = self._ended
+        if ended is not None and not ended.done():
+            if defect is None:
+                ended.set_result(error)
+            else:
+                _LOGGER.error("the pass ended on a defect in aioloxone itself", exc_info=defect)
+                ended.set_exception(defect)
+                ended.exception()  # retrieved here: wait_ended() re-raises it to a caller that asks
+        # Wake start_updates() if it waits on the initial tables: the pass is over,
+        # and its error — not a window timeout — is what the caller must see.
+        self._tables_done.set()
+
+    async def _forever(self) -> NoReturn:
+        """Hold the pass open until a child ends it or :meth:`close` cancels it."""
+        await asyncio.get_running_loop().create_future()
+        raise AssertionError  # pragma: no cover - the future above never resolves
+
+    def _reset_pass_state(self) -> None:
+        """Start a pass from a clean decoder, salt and initial-tables record."""
+        self._decoder.reset()
+        self._pass_authenticated = False
+        self._ack_at = None
+        self._arrived = {}
+        self._tables_done = asyncio.Event()
+
+    def _fatal_close(self, error: LoxoneError) -> LoxoneError:
+        """Let the auth machine read a close code: 4003/4006 become its fatal errors (auth §8.1)."""
+        machine = self._machine
+        if machine is None or error.close_code is None:
+            return error
+        for action in machine.on_close_code(error.close_code, self._clock.now()):
+            if isinstance(action, Fail) and isinstance(action.error, LoxoneAuthError):
+                return action.error
+        return error
+
+    async def _close_channel(self) -> None:
+        """Close the websocket and archive its counters."""
+        channel = self._channel
+        if channel is None:
+            return
+        self._channel = None
+        self._archived = [
+            self._archived[0] + channel.messages_in,
+            self._archived[1] + channel.messages_out,
+            self._archived[2] + channel.bytes_in,
+            self._archived[3] + channel.bytes_out,
+        ]
+        with contextlib.suppress(Exception):
+            await channel.close()
+
+    async def _end_pass(self) -> None:
+        """Cancel the pass task (and so every child) and wait for its teardown."""
+        runner = self._runner
+        if runner is not None and not runner.done():
+            runner.cancel()
+            with contextlib.suppress(asyncio.CancelledError, LoxoneError):
+                await runner
+        await self._close_channel()
+
+    # ------------------------------------------------------------- auth
+
+    async def _authenticate(self) -> None:
+        """Key exchange as the first act on the socket, then the auth machine (transport §3.1-§3.2)."""
+        machine = cast("AuthMachine", self._machine)
+        self._session_key = SessionKey.generate()
+        self._salt = Salt.generate(self._clock.now())
+        encrypted_key = rsa_encrypt_session_key(cast("RSAPublicKey", self._public_key), self._session_key)
+        token = None
+        if self._initial_token is not None and machine.token is None:
+            token = Token.from_data(self._initial_token)
+        actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
+        async with self._auth_lock:
+            await self._drive(actions)
+        if not self._pass_authenticated:
+            # Every §4.10 row that ends the auth phase without a Fail emits Authenticated;
+            # a row that forgets it stops the bootstrap loudly instead of running on.
+            message = "authentication did not complete"
+            raise LoxoneConnectionError(message)
+
+    async def _drive(self, actions: list[Send | Emit | Fail]) -> None:
+        """Run the machine's actions in order, feeding each reply back (auth §4.10).
+
+        Raises:
+            LoxoneError: the error of a ``Fail`` action.
+        """
+        machine = cast("AuthMachine", self._machine)
+        queue: deque[Send | Emit | Fail] = deque(actions)
+        while queue:
+            action = queue.popleft()
+            if isinstance(action, Fail):
+                raise action.error
+            if isinstance(action, Emit):
+                await self._on_auth_event(action.event)
+                continue
+            try:
+                reply = await self._request(action.command, self._form_of(action))
+            except LoxoneTimeoutError:
+                more = machine.on_timeout(self._clock.now())
+            else:
+                more = machine.on_reply(reply, self._clock.now())
+            for diagnostic in machine.diagnostics:
+                _LOGGER.debug("auth machine diagnostic: %s", diagnostic)
+            queue.extendleft(reversed(more))
+        if machine.weak_password and not self._weak_password_logged:
+            self._weak_password_logged = True
+            _LOGGER.warning("the Miniserver reports this user's password as weak; change it in Loxone Config")
+
+    @staticmethod
+    def _form_of(action: Send) -> Form:
+        """Return the wrapper a ``Send`` travels in: plain, or the §7.6 table's form."""
+        if not action.encrypted:
+            return "plain"
+        return commands.command_encryption_form(commands.command_word_of_control(action.command))
+
+    async def _on_auth_event(self, event: AuthEvent) -> None:
+        """Handle one machine event: persist-and-forward a token, mark the pass authenticated."""
+        if isinstance(event, TokenChanged):
+            data = replace(event.token, client_uuid=self._client_uuid)
+            self._token_data = data
+            await self._emit(TokenChanged(token=data))
+        elif isinstance(event, Authenticated):
+            # Only the first ``Authenticated`` of a pass advances the bootstrap; a
+            # later one (refresh, check) moves no step and is not forwarded (§3.1).
+            self._pass_authenticated = True
+        elif isinstance(event, TokenKilled):
+            self._token_data = None
+
+    async def _refresh_loop(self) -> NoReturn:
+        """Refresh the token at the machine's computed point (auth §4.6)."""
+        machine = cast("AuthMachine", self._machine)
+        while True:
+            due = machine.next_refresh
+            if due is None:
+                await self._clock.sleep(tuning.KEEPALIVE_INTERVAL)
+                continue
+            delay = (due - self._clock.now()).total_seconds()
+            if delay > 0:
+                await self._clock.sleep(delay)
+                continue
+            actions = machine.on_tick(self._clock.now())
+            async with self._auth_lock:
+                await self._drive(actions)
+            if machine.next_refresh == due:
+                await self._clock.sleep(tuning.KEEPALIVE_INTERVAL)
+
+    # ------------------------------------------------------------- structure
+
+    async def _load_structure(self) -> None:
+        """Version token, then the cache-gated download, parsed off the loop (transport §3.4)."""
+        cached = self._cache
+        if cached is None and self._structure_store is not None:
+            stored = await self._structure_store.load()
+            if stored is not None and stored[0]:
+                cached = stored
+        reply = _require_ok(await self._request(commands.loxappversion3(), "plain"), "LoxAPPversion3")
+        marker = reply.value if isinstance(reply.value, str) else json.dumps(reply.value)
+        structure = None
+        if cached is not None and cached[1] == marker:
+            structure = await _parse_matching(cached[0], marker)
+        if structure is None:
+            body = (await self._fetch_file(STRUCTURE_FILE)).encode()
+            structure = await _parse_matching(body, marker)
+            if structure is None:
+                # An LL refusal or any other text answering the file request is not
+                # the structure the version token announced: fail the pass, keep
+                # nothing (transport §3.4 compares exactly these two markers).
+                message = "the structure file answer does not carry the announced lastModified"
+                raise LoxoneConnectionError(message)
+            self._cache = (body, marker)
+            if self._structure_store is not None:
+                await self._structure_store.save(body, marker)
+        self._apply_structure(structure)
+
+    async def _fetch_file(self, request: str) -> str:
+        """Send a file request and await the text body that answers it (protocol §3.5).
+
+        While the request is outstanding a text body under identifier 0 **or** 1
+        answers it ([I] **LC-F.8-1**); the body is never parsed as LL.
+        """
+        channel = self._live_channel()
+        waiter: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._file_waiter = waiter
+        try:
+            await channel.send_text(request)
+            async with asyncio.timeout(tuning.FILE_TIMEOUT):
+                return await waiter
+        except TimeoutError:
+            message = "the structure file did not arrive in time"
+            raise LoxoneTimeoutError(message) from None
+        finally:
+            self._file_waiter = None
+
+    def _apply_structure(self, structure: ParsedStructure) -> None:
+        """Apply a parsed structure and index its controls by both addresses."""
+        self._structure = structure
+        index: dict[str, Control] = {}
+        for control in structure.all_controls.values():
+            index[control.uuid] = control
+            if control.uuid_action:
+                index[control.uuid_action] = control
+        self._controls = index
+
+    # ------------------------------------------------------------- receive pump
+
+    async def _on_frame(self, frame: bytes | str) -> None:
+        """Feed one websocket message to the framer and handle what completes (transport §4.1).
+
+        Raises:
+            LoxoneProtocolError: the framer lost the stream; the pass ends.
+            LoxoneOutOfServiceError: the out-of-service header arrived.
+        """
+        messages = self._decoder.feed(frame)
+        for diagnostic in self._decoder.drain_diagnostics():
+            _LOGGER.debug("frame decoder diagnostic: %s %s", diagnostic.reason, diagnostic.detail)
+        for message in messages:
+            await self._handle_message(message)
+
+    async def _handle_message(self, message: Message) -> None:
+        """Route one completed message (protocol §3.5, transport §4.1-§4.2)."""
+        waiter = self._file_waiter
+        if isinstance(message, TextReply | TextFile) and waiter is not None and not waiter.done():
+            waiter.set_result(message.text)
+            return
+        if isinstance(message, TextReply):
+            self._route_text(message.text)
+        elif isinstance(message, ValueTable | TextTable | DaytimerTable | WeatherTable):
+            await self._apply_table(message)
+        elif isinstance(message, KeepaliveReply):
+            if self._channel is not None:
+                self._channel.last_keepalive_reply = self._clock.monotonic()
+        elif isinstance(message, TextFile | BinaryFile):
+            _LOGGER.debug("unsolicited file body dropped (no file request outstanding)")
+        else:
+            if self._delivering:
+                for event in to_contract_events(message):
+                    await self._emit(cast("SessionEvent", event))
+            message_text = "the Miniserver announced a restart (out of service)"
+            raise LoxoneOutOfServiceError(message_text)
+
+    def _route_text(self, text: str) -> None:
+        """Parse one text reply and resolve the command it answers (transport §4.2)."""
+        try:
+            reply = parse_ll(text)
+        except LoxoneProtocolError:
+            _LOGGER.debug("unsolicited reply: unparsable text of %d bytes", len(text))
+            return
+        entry = self._router.match(reply)
+        if entry is None:
+            _LOGGER.debug("unsolicited reply: %s", _describe(reply))
+            return
+        try:
+            decoded = self._decode_reply(reply, entry)
+        except LoxoneProtocolError as exc:
+            if not entry.future.done():  # a late reply after the command's own timeout
+                entry.future.set_exception(exc)
+            return
+        if entry.word == "enablebinstatusupdate" and _code_of(decoded) == _CODE_OK:
+            self._ack_at = self._clock.monotonic()
+        if not entry.future.done():
+            entry.future.set_result(decoded)
+
+    def _decode_reply(self, reply: ParsedReply, entry: Outstanding) -> ParsedReply:
+        """Read a routed reply with the request side's knowledge (auth §7.5, §7.7).
+
+        An ``fenc`` reply value is decrypted with the session key; an envelope-less
+        reply to an auth command is flagged as auth traffic (protocol §6.4).
+        """
+        if isinstance(reply, BareJson):
+            if entry.word in AUTH_COMMANDS and isinstance(reply.data, str):
+                return BareJson(data=reply.data, is_auth_token=True)
+            return reply
+        if not isinstance(reply, LLResponse) or entry.form != "fenc":
+            return reply
+        if not isinstance(reply.value, str) or not reply.value or self._session_key is None:
+            return reply
+        try:
+            text = decrypt_control(self._session_key, reply.value)
+        except LoxoneProtocolError:
+            if reply.code == _CODE_OK:
+                raise
+            return reply
+        return fenc_reply(reply, fenc_value(text))
+
+    async def _apply_table(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
+        """Apply one event table; count it toward §3.5's predicate; deliver when armed."""
+        self._record_arrival(table)
+        received = self._clock.now()
+        events = to_contract_events(table)
+        if isinstance(table, ValueTable):
+            for entry, event in zip(table.entries, events, strict=True):
+                value = cast("StateValue", event)
+                await self._apply_state(entry.uuid, replace(value, ts=received))
+            return
+        if isinstance(table, TextTable):
+            for text_entry, event in zip(table.entries, events, strict=True):
+                text = self._redacted_text(text_entry.uuid, text_entry.text)
+                await self._apply_state(text_entry.uuid, StateValue(value=text, ts=received, confirmed=True))
+                if self._delivering:
+                    await self._emit(replace(cast("TextStateEvent", event), text=text))
+            return
+        if self._delivering:
+            for event in events:
+                await self._emit(cast("SessionEvent", event))
+
+    def _redacted_text(self, uuid: str, text: str) -> str:
+        """Redact a credential-bearing text state before it is cached or delivered.
+
+        Owner ruling 2026-11-10: the transport is the step; the rule is the
+        structure's (``StructureIndex.redact_value``, structure.md SR-7.1/SR-7.6),
+        never a second rule set here. An element-wise redacted value (the NFC
+        learn result) is delivered as its JSON text.
+        """
+        structure = self._structure
+        if structure is None:
+            return text
+        redacted = structure.index.redact_value(uuid, text)
+        return redacted if isinstance(redacted, str) else json.dumps(redacted)
+
+    def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
+        """Record a table after the acknowledgement and evaluate §3.5's predicate."""
+        if self._ack_at is None or self._tables_done.is_set():
+            return
+        identifier = {ValueTable: 2, TextTable: 3, DaytimerTable: 4, WeatherTable: 7}[type(table)]
+        elapsed = self._clock.monotonic() - self._ack_at
+        self._arrived.setdefault(identifier, elapsed)
+        if initial_tables_complete(acked=True, arrived=self._arrived, now=elapsed, window=self._tables_window):
+            self._tables_done.set()
+
+    async def _apply_state(self, uuid: str, value: StateValue) -> None:
+        """Store a confirmed value, settle read-backs, deliver to subscribers when armed."""
+        self._states[uuid] = value
+        for waiter in self._verify_waiters.pop(uuid, []):
+            if not waiter.done():
+                waiter.set_result(value)
+        if self._delivering:
+            for callback in list(self._state_subscribers.get(uuid, ())):
+                await self._invoke(callback, value)
+
+    # ------------------------------------------------------------- dispatch
+
+    async def _emit(self, event: SessionEvent) -> None:
+        """Deliver one event to the event subscribers and its filtered views."""
+        targets = list(self._event_subscribers)
+        if isinstance(event, ConnectionChanged):
+            targets += self._connection_subscribers
+        elif isinstance(event, StructureChanged):
+            targets += self._structure_subscribers
+        for callback in targets:
+            await self._invoke(callback, event)
+
+    async def _invoke(self, callback: _CALLBACK, payload: object) -> None:
+        """Call one subscriber; await an awaitable; contain and log an exception once (CG-1)."""
+        try:
+            result = callback(payload)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:  # noqa: BLE001 - CG-1: a subscriber's failure never ends the session
+            if id(callback) not in self._failed_subscribers:
+                self._failed_subscribers.add(id(callback))
+                _LOGGER.warning("a subscriber callback raised; delivery continues", exc_info=True)
+
+    # ------------------------------------------------------------- sending
+
+    def _live_channel(self) -> WebsocketChannel:
+        """Return the open channel, or refuse: there is no open pass."""
+        channel = self._channel
+        if channel is None or channel.closed or self._closed:
+            message = "no open pass"
+            raise LoxoneConnectionError(message)
+        return channel
+
+    def _wire(self, command: str, form: Form) -> str:
+        """Return the wire line: plain, or the salted ``enc``/``fenc`` cipher (auth §7.2, transport §5.5)."""
+        if form == "plain":
+            return command
+        session_key = cast("SessionKey", self._session_key)
+        salt = cast("Salt", self._salt)
+        now = self._clock.now()
+        if salt.needs_rotation(now):
+            fresh = Salt.generate(now)
+            line = encrypt_command(command, salt, session_key, rotate_to=fresh, fenc=form == "fenc")
+            self._salt = fresh
+            return line
+        self._salt = salt.record_use()
+        return encrypt_command(command, salt, session_key, fenc=form == "fenc")
+
+    async def _request(self, command: str, form: Form) -> ParsedReply:
+        """Send one command and await the reply routed to it (transport §4.2, §5.1).
+
+        Raises:
+            LoxoneTimeoutError: no reply in ``timeout``.
+            LoxoneConnectionError: no open pass, or the pass ended meanwhile.
+        """
+        channel = self._live_channel()
+        line = self._wire(command, form)
+        entry = self._router.expect(command, form)
+        try:
+            await channel.send_text(line)
+            _LOGGER.debug("sent %s (%s)", commands.command_for_log(command), form)
+            async with asyncio.timeout(self._command_timeout):
+                return await entry.future
+        except TimeoutError:
+            message = "no reply arrived in time"
+            raise LoxoneTimeoutError(message) from None
+        finally:
+            self._router.discard(entry)
+
+    def _check_writable(self, control: Control | None) -> None:
+        """Refuse a locked or read-only control before anything is sent (contract §Errors)."""
+        if control is None:
+            return
+        lock_uuid = control.states.get("jLocked")
+        current = self._states.get(lock_uuid) if lock_uuid else None
+        lock = parse_lock(current.value) if current is not None else UNLOCKED
+        if not is_writable(control, lock):
+            raise LoxoneLockedError("jLocked" if lock.is_locked else "read-only")
+
+    async def _send_write(
+        self, command: str, form: Form, verify: VerifySpec | None, *, secured: bool = False
+    ) -> CommandResult:
+        """Send a write, map its reply, and read it back when asked (transport §5.1-§5.3)."""
+        waiter = self._verify_waiter(verify) if verify is not None else None
+        try:
+            reply = await self._request(command, form)
+            if secured and isinstance(reply, LLResponse) and (failure := secured_reply_failure(reply)) is not None:
+                raise failure
+            code = _code_of(reply)
+            if code != _CODE_OK:
+                raise LoxoneCommandRejected(code)
+            verified = await self._read_back(cast("VerifySpec", verify), waiter) if waiter is not None else None
+        finally:
+            if waiter is not None and verify is not None:
+                self._drop_waiter(verify.state_uuid, waiter)
+        return CommandResult(code=code, value=_value_text(reply), verified=verified)
+
+    def _verify_waiter(self, verify: VerifySpec) -> asyncio.Future[StateValue]:
+        """Register for the next streamed value of the read-back state, before sending."""
+        waiter: asyncio.Future[StateValue] = asyncio.get_running_loop().create_future()
+        self._verify_waiters.setdefault(verify.state_uuid, []).append(waiter)
+        return waiter
+
+    def _drop_waiter(self, uuid: str, waiter: asyncio.Future[StateValue]) -> None:
+        """Forget a read-back waiter that was settled, timed out or abandoned."""
+        waiters = self._verify_waiters.get(uuid)
+        if waiters is not None and waiter in waiters:
+            waiters.remove(waiter)
+            if not waiters:
+                del self._verify_waiters[uuid]
+        if not waiter.done():
+            waiter.cancel()
+
+    async def _read_back(self, verify: VerifySpec, waiter: asyncio.Future[StateValue]) -> bool:
+        """Return whether the first streamed value satisfies the predicate (transport §5.2).
+
+        No update inside the timeout, or a non-matching one, is ``False`` —
+        debug-logged, never raised: ``Code 200`` proved nothing [O].
+        """
+        try:
+            async with asyncio.timeout(verify.timeout):
+                value = await waiter
+        except TimeoutError:
+            _LOGGER.debug("read-back: no update arrived within %.1f s", verify.timeout)
+            return False
+        matched = evaluate_predicate(verify.predicate, value.value)
+        if not matched:
+            _LOGGER.debug("read-back: the streamed value does not satisfy the predicate")
+        return matched
+
+
+async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
+    """Parse ``body`` off the loop; return it only when its ``lastModified`` equals ``marker``.
+
+    A body that does not parse, or whose marker differs from the version token,
+    is no answer to the version just announced (transport §3.4) and returns ``None``.
+    """
+    try:
+        structure = await asyncio.to_thread(parse_structure, body)
+    except LoxoneError:
+        return None
+    return structure if structure.last_modified == marker else None
+
+
+def _remove(listeners: list[_CALLBACK], callback: _CALLBACK) -> None:
+    """Unsubscribe ``callback``; safe to call twice (contract §The three operations)."""
+    if callback in listeners:
+        listeners.remove(callback)
+
+
+def _pass_error(group: BaseExceptionGroup[BaseException]) -> tuple[LoxoneError, BaseException | None]:
+    """Pick the error that ended the pass out of the task group's failures.
+
+    Returns:
+        The library error to report — the one carrying a close code first — and
+        the first non-library exception, if any: a defect that propagates
+        (transport §7.2's propagate row).
+    """
+    leaves = _leaves(group)
+    defects = [leaf for leaf in leaves if not isinstance(leaf, LoxoneError | asyncio.CancelledError)]
+    errors = [leaf for leaf in leaves if isinstance(leaf, LoxoneError)]
+    closed = [leaf for leaf in errors if leaf.close_code is not None]
+    chosen = (closed or errors or [LoxoneConnectionError("the pass ended")])[0]
+    return chosen, defects[0] if defects else None
+
+
+def _leaves(group: BaseExceptionGroup[BaseException]) -> list[BaseException]:
+    """Flatten a (nested) exception group."""
+    leaves: list[BaseException] = []
+    for exc in group.exceptions:
+        if isinstance(exc, BaseExceptionGroup):
+            leaves.extend(_leaves(exc))
+        else:
+            leaves.append(exc)
+    return leaves
+
+
+def _require_ok(reply: ParsedReply, word: str) -> LLResponse:
+    """Return ``reply`` as an LL ``Code 200`` reply, or refuse it as a connection failure."""
+    code = _code_of(reply)
+    if code != _CODE_OK or not isinstance(reply, LLResponse):
+        message = f"the Miniserver did not accept {word}"
+        raise LoxoneConnectionError(message, code=code)
+    return reply
+
+
+def _code_of(reply: ParsedReply) -> int:
+    """Return the code a reply carries: the LL ``Code``, the HTML error number, 200 for bare JSON."""
+    if isinstance(reply, LLResponse):
+        return reply.code
+    if isinstance(reply, HtmlError):
+        return reply.code or 404
+    return _CODE_OK
+
+
+def _value_text(reply: ParsedReply) -> str | None:
+    """Return a reply's value as the text :class:`CommandResult` carries."""
+    value: object = reply.value if isinstance(reply, LLResponse) else getattr(reply, "data", None)
+    if value is None:
+        return None
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _describe(reply: ParsedReply) -> str:
+    """Describe an unsolicited reply for a log line without any secret slot."""
+    if isinstance(reply, LLResponse):
+        try:
+            return f"{commands.correlation_key(reply.control)} code {reply.code}"
+        except LoxoneProtocolError:
+            return f"unroutable code {reply.code}"
+    return reply.dialect.value
