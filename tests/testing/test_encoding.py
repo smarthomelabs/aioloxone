@@ -250,5 +250,5 @@ def test_arbitrary_header_bytes_raise_only_the_protocol_error(raw: bytes) -> Non
     try:
         parse_header(raw)
     except LoxoneProtocolError as exc:
-        reasons.add(exc.reason)
+        reasons.add(str(exc.reason))
     assert reasons <= {"header-length", "header-byte-0", "header-identifier"}

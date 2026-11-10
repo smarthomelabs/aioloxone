@@ -1,142 +1,492 @@
-# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The
-# implementation is absent by design: this repository never held a derived
-# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot
-# bytes; module-level constants bind a placeholder sentinel of their type
-# (values the snapshot carries are kept verbatim) so package imports
-# resolve; every function body raises so a stale cross-lane import fails
-# loudly instead of answering None. Imports the snapshot needs only for
-# annotations may sit under TYPE_CHECKING to keep the stub import graph
-# acyclic (round 2: the snapshot import set is a superset of what the
-# real modules execute at runtime, and that superset cycles). ruff: noqa
+"""The fake Miniserver: a real aiohttp HTTP + ``/ws/rfc6455`` device on loopback.
+
+Specification: ``docs/spec/testing.md`` (§1-§6). A test gets a *device*, not a
+patched object: the fake speaks real HTTP and a real websocket through the
+same aiohttp machinery a client uses, performs the RSA key exchange, the token
+machine, encrypted and secured commands and the binary framing, injects faults
+and replays a corpus entry. Every rule below names the spec row it honours;
+the §2 table of ``testing.md`` is the source and this docstring is its one
+second home (§10, "the §2 table lives in the kit's code docstrings").
+
+What the device does (testing §2):
+
+* **HTTP is GET-only**; any other method answers ``501`` and is still recorded
+  (transport §3.6 row 12) [O R4 §2.1].
+* **Unknown route** — a path outside the ``jdev/sys``, ``jdev/sps`` and
+  ``jdev/cfg`` areas the fake models, over HTTP or the websocket — answers an
+  HTML page carrying ``<errorcode>404</errorcode>`` and no ``LL`` (protocol
+  §6.5) [O].
+* **LL algebra**: an unknown command word inside a modelled area, an unknown
+  control or an unknown action answers ``Code 200`` with value ``"0"`` —
+  indistinguishable from a real zero (protocol preamble) [O].
+* **Reply dialects**: ``getkey2``/``getvisusalt`` answer the lower-case
+  ``code`` + object dialect; ordinary commands the ``Code``-string dialect;
+  token commands answer an object value in the ``Code`` spelling, and
+  ``authwithtoken`` the ``LL`` envelope with an object value by default — the
+  bare JSON string is the ``auth_with_token_bare`` knob (protocol §6, §6.4;
+  auth §4.5) [X + I → LC-F.6-1].
+* **Challenges never reject a user name** (auth §3.4): a configured user gets
+  a stable salt and its own ``hashAlg``; an unknown or mis-cased one a fresh
+  salt per call and ``SHA256`` [O].
+* **A plain ``getjwt`` is refused ``400``** (auth §1.1) [D v16 p. 30].
+* ``jdev/sys/getPublicKey`` (HTTP, unauthenticated) answers the RSA public key
+  in SPKI form between ``CERTIFICATE`` markers on one line (auth §2.3);
+  ``jdev/sys/getcertificate`` answers a certificate **chain** (transport
+  §3.1) [D v16 p. 30 + P].
+* **Key exchange**: the session ``"{key}:{iv}"`` is RSA-decrypted (PKCS#1
+  v1.5) and held per socket, with no per-message IV; ``keyexchange_401``
+  makes it answer ``401`` (auth §2, §4.10 ``keyexchange.401``).
+* **A session key is one-time**: every token-hash command — ``authwithtoken``,
+  ``refreshjwt``, ``getjwt``'s login hash, ``checktoken``, ``killtoken`` and the
+  ``?autht=`` HTTP form — must be preceded by its own key request; a key
+  already spent, or a hash that does not match the key minted for it, is
+  refused ``401`` on that command. ``stale_key_401_after`` is the single flip
+  (auth §4.4a, §3.3; transport §5.7) [P; LC-F.7-3, LC-F.7-1].
+* **``?autht={hash}&user={user}``** is accepted for the **file family only**
+  (transport §5.7); the structure file is served on the authenticated
+  websocket and nowhere else, so an HTTP request for it is refused (transport
+  §3.4) [D v16 p. 26, 31 + I → LC-F.12-5].
+* **Encrypted commands**: ``jdev/sys/enc/`` and ``jdev/sys/fenc/`` are
+  decrypted with the socket's session key; the ``salt/…`` and
+  ``nextSalt/…`` envelopes are tracked; ``fenc`` encrypts the reply value
+  (auth §5, §7.2, §7.6, §7.7) [D v16 p. 26-27].
+* **Token machine**: ``getjwt``, ``authwithtoken``, ``refreshjwt``,
+  ``killtoken``, and ``checktoken`` only on an authenticated socket (auth §1,
+  §4, §4.4a, §4.7). ``ll_code_401`` answers ``401`` for the first ``count``
+  token/password commands or for ``seconds`` after a socket opens.
+* ``getvisusalt`` → ``ios/{hash}/…``: one challenge per command, a wrong hash
+  answers ``Code 500``; with no challenge outstanding ``ios`` answers ``Code
+  500`` and ``checkuservisupwd`` ``Code 401`` (auth §6.1-§6.3) [D v16 p. 14 +
+  I → LC-A.5-1 item 5].
+* A **plain ``io`` write to a control marked ``isSecured``** is accepted and
+  changes nothing (LC-A.5-1 item 6): the refusal ever under test is the
+  client's (transport §5.1/§5.3).
+* **Every message is preceded by its own exact 8-byte header** as a separate
+  websocket message: identifier 0 before a text reply, the ``file_identifier``
+  knob (0 or 1) before the structure file, and the exact zero-length header
+  alone for an announced-empty table (protocol §1.1, §1.2, §3.1, §3.5) [D +
+  I → LC-F.8-1, LC-A.5-2].
+* **``enablebinstatusupdate``**: the acknowledgement, then the initial tables
+  as header + body pairs, value then text by default; deltas afterwards as
+  one-table pushes (``initial_tables``, ``ack_after_tables``,
+  ``announce_empty_tables``) [D v16 p. 22 + I → LC-A.5-2].
+* A ``str`` state rides the text table (icon uuid, ceil-4 padding), a number
+  the value table (protocol §5.1-§5.2) [D v16 p. 21].
+* ``keepalive`` answers a header with identifier 6 and no body (protocol §8.1).
+* **Out of service**: header identifier 5, no body, then close (§2.2).
+* **Close codes** 4003 (blocked) close right after the handshake; 4004-4008
+  close at the moment the armed fault says (auth §8.1, transport §7.4).
+* **Authentication deadline**: an unauthenticated socket is answered ``420``
+  and closed after ``auth_deadline`` seconds (auth §1.2) [D v16 p. 9; the
+  number → LC-A.5-1].
+* The structure file carries ``lastModified`` and ``jdev/sps/LoxAPPversion3``
+  answers it; both requests ride the **authenticated** websocket, and an
+  unauthenticated one is refused ``400`` (transport §3.4).
+* ``jdev/cfg/apiKey`` answers transport §2.7's shape: an LL string value of
+  single-quoted pseudo-JSON with ``snr``, ``version``, ``key``, ``local``,
+  ``isInTrust`` and ``httpsStatus`` only when the ``https_status`` knob says so.
+* The **secured-details** route answers only on the encrypted path (auth §6.6).
+
+The **authentication gate** of testing §3 rides :class:`AuthMode`:
+:attr:`AuthMode.BASIC` (the default) enforces the authentication the real
+device needs — no protected websocket command answers an unauthenticated
+socket, and a protected HTTP route needs the HTTP basic credentials of a
+configured user — while :attr:`AuthMode.NONE` switches the gate off for
+hand-written kit tests only.
+
+Nothing here contacts anything but ``127.0.0.1`` (testing §1.2), and every
+salt, key pair, token and key the fake mints comes from the config's ``seed``
+(§1.4).
+"""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
-from .corpus import Corpus
-from aiohttp import web
-from aioloxone.protocol.crypto import HashAlg, Salt, SessionKey
-from aioloxone.protocol.framing import MessageType
+import inspect
+import json
+import math
+import random
+import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Final, Self, cast
+from urllib.parse import unquote
 
-__all__ = ['AuthMode', 'Fault', 'SentCommand', 'FakeMiniserverConfig', 'FakeMiniserver', 'run_fake_miniserver']
+from aiohttp import WSMsgType, web
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.x509.oid import NameOID
 
+from aioloxone.protocol.crypto import HashAlg, Salt, SessionKey, hmac_hex, user_password_hash
+from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.tables import StateEntry, TextEntry
+from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
+
+from .corpus import HASH_PLACEHOLDER, Corpus, load_corpus
+from .encoding import encode_header, encode_text_table, encode_value_table
+from .structures import DEFAULT_ICON_UUID, DEFAULT_LAST_MODIFIED, default_states, default_structure
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Mapping
+    from pathlib import Path
+
+__all__ = [
+    "AuthMode",
+    "EchoRule",
+    "FakeMiniserver",
+    "FakeMiniserverConfig",
+    "FakeMiniserverFactory",
+    "Fault",
+    "LlCode401",
+    "SentCommand",
+    "UserAccount",
+    "run_fake_miniserver",
+]
+
+#: What a route handler returns: the text sent back verbatim (behind its own
+#: identifier-0 header on the websocket, as the HTTP body over HTTP), or
+#: ``None`` for no answer at all.
 CommandReply = str | None
+#: ``handler(command, args, fake)``: the command text without the matched
+#: prefix's leading slash, the path segments after the prefix, and the fake.
 CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[CommandReply]]
 
+# Synthetic credentials (AGENTS.md rule 2): invented, never a real value.
+FAKE_USER: Final[str] = "fake-user"
+FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
+FAKE_VISU_CODE: Final[str] = "fake-visu"
+FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
+FAKE_SERIAL: Final[str] = "001122334455"
+FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
+
+#: The token rights number the fake claims for every token it issues (auth
+#: §4.1: a documented bitmap, v16 p. 16-17). A claim the fake makes about
+#: itself, carried undecoded by the client.
+_TOKEN_RIGHTS: Final[int] = 4
+#: The permission the client requests; any other value is accepted too.
+_RSA_BITS: Final[int] = 1024
+_RSA_EXPONENT: Final[int] = 65537
+_KEY_HEX_CHARS: Final[int] = 40
+_SALT_HEX_CHARS: Final[int] = 32
+_DEFAULT_TOKEN_TTL: Final = timedelta(days=7)
+#: Transport §6.5's bound (the client's own 5 MiB constant); OVERSIZED_FRAME
+#: sends one message frame larger than it.
+_FRAME_BOUND: Final[int] = 5 * 1024 * 1024
+_HEADER_ONLY_FAULT_BODY: Final[int] = 24
+_CLOSE_ABNORMAL: Final[int] = 1006
+_HTML_404: Final[str] = "<html><head><title>error</title></head><body><errorcode>404</errorcode></body></html>"
+_SYS_INFO_XML: Final[str] = (
+    '﻿<?xml version="1.0" encoding="utf-8"?>'
+    '<MiniserverInfo Version="{version}" ContentVersion="1" Boot="0" Load="0" IP="127.0.0.1" Name="{name}">'
+    '<WatchdogWarnings n="0"/><AuthErrors n="0"/></MiniserverInfo>'
+)
+#: The areas the fake models; a ``jdev`` path outside them is an unknown route.
+_AREAS: Final = frozenset({"sys", "sps", "cfg"})
+#: Words a socket may send before it authenticates (auth §1.2): the key
+#: exchange, the key requests and the token/password acquisition commands.
+_PRE_AUTH_WORDS: Final = frozenset({"keyexchange", "getkey", "getkey2", "getjwt", "authwithtoken", "keepalive"})
+#: Token-hash and password commands: the set ``ll_code_401`` and the LL code
+#: faults answer (testing §3, §4.2).
+_TOKEN_WORDS: Final = frozenset({"getjwt", "authwithtoken", "checktoken", "refreshjwt"})
+#: The pre-JWT commands below the 10.2 floor (auth §4.9): refused, never served.
+_LEGACY_WORDS: Final = frozenset({"gettoken", "refreshtoken"})
+
+
 class AuthMode(StrEnum):
-    NONE = 'none'
-    BASIC = 'basic'
+    """The kit's authentication gate (testing §3, "authentication gate").
+
+    ``BASIC`` (default): the fake enforces the authentication the real device
+    needs — a protected websocket command needs an authenticated socket and a
+    protected HTTP route needs HTTP basic credentials of a configured user.
+    ``NONE``: the gate is off; for hand-written kit tests only, never a
+    conformance scenario's default.
+    """
+
+    NONE = "none"
+    BASIC = "basic"
+
 
 class Fault(StrEnum):
-    CLOSE_4003 = 'close_4003'
-    CLOSE_4004 = 'close_4004'
-    CLOSE_4005 = 'close_4005'
-    CLOSE_4006 = 'close_4006'
-    CLOSE_4007 = 'close_4007'
-    CLOSE_4008 = 'close_4008'
-    CLOSE_1011 = 'close_1011'
-    CLOSE_1000 = 'close_1000'
-    CLOSE_CODE = 'close_code'
-    STALL = 'stall'
-    DROP_TCP = 'drop_tcp'
-    REFUSE_CONNECTIONS = 'refuse_connections'
-    NO_REPLIES = 'no_replies'
-    REPLY_DELAY = 'reply_delay'
-    AUTH_TIMEOUT = 'auth_timeout'
-    LL_CODE_503 = 'll_code_503'
-    LL_CODE_901 = 'll_code_901'
-    LL_CODE_477 = 'll_code_477'
-    OUT_OF_SERVICE = 'out_of_service'
-    ESTIMATED_HEADER = 'estimated_header'
-    GARBAGE_HEADER = 'garbage_header'
-    TRUNCATED_BODY = 'truncated_body'
-    CHANGE_LAST_MODIFIED = 'change_last_modified'
+    """Every fault the fake can inject — the enumeration of testing §4.
+
+    One call style (§4.1): ``fake.inject(Fault.CLOSE_CODE, code=4999)`` arms a
+    fault, ``fake.clear_faults()`` disarms every one. The row each fault must
+    end in on the client side lives only in ``docs/spec/testing.md`` §4.2.
+
+    Socket faults (every ``CLOSE_*``, ``DROP_TCP``, ``OVERSIZED_FRAME``,
+    ``OUT_OF_SERVICE``, ``ESTIMATED_HEADER``, ``GARBAGE_HEADER``,
+    ``TRUNCATED_BODY``) act on every open socket at the moment of ``inject``;
+    with no socket open they act on the next ``count`` (default 1) sockets
+    right after their handshake — the documented moment of 4003.
+    ``STALL``, ``NO_REPLIES``, ``REPLY_DELAY`` and ``AUTH_TIMEOUT`` hold until
+    cleared. ``REFUSE_CONNECTIONS``, ``HTTP_STATUS`` and the ``LL_CODE_*``
+    faults count down ``count`` (default 1) requests.
+    ``CHANGE_LAST_MODIFIED`` moves the version token at once.
+    """
+
+    CLOSE_4003 = "close_4003"
+    CLOSE_4004 = "close_4004"
+    CLOSE_4005 = "close_4005"
+    CLOSE_4006 = "close_4006"
+    CLOSE_4007 = "close_4007"
+    CLOSE_4008 = "close_4008"
+    CLOSE_1011 = "close_1011"
+    CLOSE_1000 = "close_1000"
+    CLOSE_CODE = "close_code"
+    STALL = "stall"
+    DROP_TCP = "drop_tcp"
+    REFUSE_CONNECTIONS = "refuse_connections"
+    NO_REPLIES = "no_replies"
+    REPLY_DELAY = "reply_delay"
+    AUTH_TIMEOUT = "auth_timeout"
+    LL_CODE_503 = "ll_code_503"
+    LL_CODE_901 = "ll_code_901"
+    LL_CODE_477 = "ll_code_477"
+    OUT_OF_SERVICE = "out_of_service"
+    ESTIMATED_HEADER = "estimated_header"
+    GARBAGE_HEADER = "garbage_header"
+    TRUNCATED_BODY = "truncated_body"
+    CHANGE_LAST_MODIFIED = "change_last_modified"
+    OVERSIZED_FRAME = "oversized_frame"
+    LL_CODE_423 = "ll_code_423"
+    HTTP_STATUS = "http_status"
+
+
+_CLOSE_CODES: Final[dict[Fault, int]] = {
+    Fault.CLOSE_4003: 4003,
+    Fault.CLOSE_4004: 4004,
+    Fault.CLOSE_4005: 4005,
+    Fault.CLOSE_4006: 4006,
+    Fault.CLOSE_4007: 4007,
+    Fault.CLOSE_4008: 4008,
+    Fault.CLOSE_1000: 1000,
+    Fault.CLOSE_1011: 1011,
+}
+_SOCKET_FAULTS: Final = frozenset(
+    {
+        *_CLOSE_CODES,
+        Fault.CLOSE_CODE,
+        Fault.DROP_TCP,
+        Fault.OVERSIZED_FRAME,
+        Fault.OUT_OF_SERVICE,
+        Fault.ESTIMATED_HEADER,
+        Fault.GARBAGE_HEADER,
+        Fault.TRUNCATED_BODY,
+    }
+)
+_LL_CODE_FAULTS: Final[dict[Fault, int]] = {
+    Fault.LL_CODE_423: 423,
+    Fault.LL_CODE_477: 477,
+    Fault.LL_CODE_503: 503,
+    Fault.LL_CODE_901: 901,
+}
+_REQUIRED_PARAMS: Final[dict[Fault, str]] = {
+    Fault.CLOSE_CODE: "code",
+    Fault.HTTP_STATUS: "code",
+    Fault.REPLY_DELAY: "seconds",
+}
+
+
+def _now() -> datetime:
+    """Return the wall-clock instant, aware UTC (the default ``clock``)."""
+    return datetime.now(UTC)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SentCommand:
+    """One command the fake accepted (testing §5.1).
+
+    ``command`` is the **decrypted** command text (no query string: an
+    ``?autht=`` credential is never kept); ``route`` its route — the first
+    three segments of a ``jdev/…`` path, the first segment of an un-prefixed
+    one, the whole path of a ``data/…`` file — and ``args`` the segments after
+    it. ``encrypted`` says it arrived through ``enc``/``fenc``, ``secured``
+    that it was an ``ios``/``checkuservisupwd`` command, ``authenticated``
+    that the socket (or HTTP request) was authenticated when it arrived.
+    """
+
     command: str = field(repr=False)
     route: str
-    args: tuple[str, ...] = ...
-    encrypted: bool = ...
-    secured: bool = ...
-    authenticated: bool = ...
-    user: str | None = ...
-    transport: str = ...
-    monotonic: float = ...
-    received_at: datetime = field(default_factory=dict)
+    args: tuple[str, ...] = ()
+    encrypted: bool = False
+    secured: bool = False
+    authenticated: bool = False
+    user: str | None = None
+    transport: str = "ws"
+    monotonic: float = 0.0
+    received_at: datetime = field(default_factory=_now)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UserAccount:
+    """A user the fake knows: its password and the ``hashAlg`` its challenge speaks (auth §3.1a, §3.4)."""
+
     password: str = field(repr=False)
-    hash_alg: HashAlg = ...
+    hash_alg: HashAlg = HashAlg.SHA256
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EchoRule:
+    """A write that moves a state (testing §5.2).
+
+    An ``io`` (or released ``ios``) write to ``action_uuid`` with ``action``
+    (``None`` matches any action) sets ``state_uuid`` to ``value`` and pushes
+    it. ``value=None`` takes the action's own number (``…/50`` → ``50.0``); a
+    rule with ``value=None`` never fires for an action that is not a number.
+    """
+
     action_uuid: str
     action: str | None
     state_uuid: str
     value: float | str | None
 
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LlCode401:
+    """The ``ll_code_401`` knob (testing §3): the booting-Miniserver stretch.
+
+    ``count``: refuse the first ``count`` token/password commands the fake
+    receives with ``401``. ``seconds``: refuse every such command arriving
+    within ``seconds`` of its socket opening. Either or both may be set.
+    """
+
+    count: int = 0
+    seconds: float = 0.0
+
+
 @dataclass(slots=True)
 class FakeMiniserverConfig:
-    structure: dict[str, Any] | None = ...
-    states: dict[str, float | str] | None = ...
-    users: dict[str, UserAccount] | None = ...
-    visu_code: str = ...
-    auth_mode: AuthMode = ...
-    username: str = ...
-    credential: str = ...
-    api_version: str = ...
-    firmware_version: str = ...
-    serial: str = ...
-    device_name: str = ...
-    mac_address: str = ...
-    api_key: str = ...
-    tokens: tuple[str, ...] = ...
-    token_ttl: timedelta | None = ...
-    max_token_ttl: timedelta = ...
-    auth_with_token_bare: bool = ...
-    initial_tables: tuple[MessageType, ...] = ...
-    auth_deadline: float = ...
-    enforce_salt_registration: bool = ...
-    require_visu_challenge: bool = ...
-    seed: int | None = ...
-    corpus: Corpus | None = ...
-    def resolved_structure(self) -> dict[str, Any]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def resolved_states(self) -> dict[str, float | str]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def resolved_users(self) -> dict[str, UserAccount]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    """Everything a test can steer before the fake starts (testing §3).
+
+    Each knob that deviates from firmware on purpose is documented in
+    ``docs/spec/testing.md`` §3, together with the live check that would settle
+    it; the fields below carry their default and the pin of §9.3.
+
+    A config carries **either** a ``corpus`` **or** a ``structure``/``states``
+    pair, never both (§6.1): a silently ignored config beside a corpus is a
+    trap, so the combination raises :class:`ValueError`.
+    """
+
+    structure: dict[str, Any] | None = None
+    states: dict[str, float | str] | None = None
+    users: dict[str, UserAccount] | None = None
+    visu_code: str = FAKE_VISU_CODE
+    auth_mode: AuthMode = AuthMode.BASIC
+    username: str = FAKE_USER
+    credential: str = FAKE_PASSWORD
+    #: Carried for the interface; no spec row names a route that answers it.
+    api_version: str = "17.0.0.0"
+    #: The ``version`` of ``jdev/cfg/apiKey`` (transport §2.7).
+    firmware_version: str = "17.0.0.0"
+    serial: str = FAKE_SERIAL
+    device_name: str = "Synthetic Miniserver"
+    #: Carried for the interface; no spec row names a route that answers it.
+    mac_address: str = FAKE_MAC_ADDRESS
+    api_key: str = FAKE_API_KEY
+    #: Tokens the fake accepts from the start (the persisted-token restart path, §5.5).
+    tokens: tuple[str, ...] = ()
+    token_ttl: timedelta | None = None
+    max_token_ttl: timedelta = _DEFAULT_TOKEN_TTL
+    auth_with_token_bare: bool = False
+    initial_tables: tuple[MessageType, ...] = (MessageType.VALUE_TABLE, MessageType.TEXT_TABLE)
+    auth_deadline: float = 5.0
+    enforce_salt_registration: bool = False
+    require_visu_challenge: bool = True
+    seed: int | None = None
+    corpus: Corpus | None = None
+    announce_empty_tables: bool = False
+    ack_after_tables: bool = False
+    file_identifier: int = 1
+    stale_key_401_after: int = 0
+    keyexchange_401: bool = False
+    ll_code_401: LlCode401 | None = None
+    https_status: int | None = None
+    #: The fake's clock (``validUntil``, ``received_at``, certificates); ``None``
+    #: is the wall clock. Inject a fixed one for byte-identical runs (§1.4).
+    clock: Callable[[], datetime] | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a corpus beside a structure or states (§6.1) and a bad identifier."""
+        if self.corpus is not None and (self.structure is not None or self.states is not None):
+            message = "a fake is built from a corpus or from a structure, never both (testing §6.1)"
+            raise ValueError(message)
+        if self.file_identifier not in (0, 1):
+            message = "file_identifier is 0 or 1 (testing §3)"
+            raise ValueError(message)
+
+    def resolved_structure(self) -> dict[str, Any]:
+        """Return the structure the fake serves: the corpus's, the config's, or the default house.
+
+        ``msInfo.serialNr`` and ``msName`` follow ``serial`` and
+        ``device_name`` when the document has an ``msInfo`` section.
+        """
+        if self.corpus is not None and self.corpus.structure is not None:
+            document = json.loads(json.dumps(self.corpus.structure))
+        elif self.structure is not None:
+            document = json.loads(json.dumps(self.structure))
+        else:
+            document = default_structure()
+        info = document.get("msInfo")
+        if isinstance(info, dict):
+            info["serialNr"] = self.serial
+            info["msName"] = self.device_name
+        return document  # type: ignore[no-any-return]
+
+    def resolved_states(self) -> dict[str, float | str]:
+        """Return the initial state store: the config's, empty beside a corpus, else the default house's."""
+        if self.states is not None:
+            return dict(self.states)
+        if self.corpus is not None:
+            return {}
+        return default_states()
+
+    def resolved_users(self) -> dict[str, UserAccount]:
+        """Return the users: ``users`` when given, else ``username`` with ``credential`` and SHA256 (§3)."""
+        if self.users is not None:
+            return dict(self.users)
+        return {self.username: UserAccount(password=self.credential)}
+
 
 @dataclass(slots=True)
 class _Challenge:
     key: str
     salt: Salt
     hash_alg: HashAlg
+    user: str = ""
+
 
 @dataclass(slots=True)
 class _Connection:
     ws: web.WebSocketResponse[bool] | _NullWebSocket
     request: web.Request
-    session: SessionKey | None = ...
-    user: str | None = ...
-    token: str | None = ...
-    token_valid_until: datetime | None = ...
-    authenticated: bool = ...
-    status_enabled: bool = ...
-    pending_tables: bool = ...
-    challenge: _Challenge | None = ...
+    session: SessionKey | None = None
+    user: str | None = None
+    token: str | None = None
+    token_valid_until: datetime | None = None
+    authenticated: bool = False
+    status_enabled: bool = False
+    pending_tables: bool = False
+    challenge: _Challenge | None = None
     visu_challenges: deque[_Challenge] = field(default_factory=deque)
     known_salts: set[str] = field(default_factory=set)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    deadline: asyncio.TimerHandle | None = ...
-    closed: bool = ...
+    deadline: asyncio.TimerHandle | None = None
+    closed: bool = False
     writes: list[bytes | str] = field(default_factory=list)
+    key: str | None = None
+    key_uses: int = 0
+    current_salt: str | None = None
+    opened: float = 0.0
+    last_visu: _Challenge | None = None
+
 
 @dataclass(slots=True, kw_only=True)
 class _FaultState:
@@ -144,60 +494,1250 @@ class _FaultState:
     remaining: int
     params: Mapping[str, Any] = field(default_factory=dict)
 
-class FakeMiniserver:
-    config: Incomplete
-    states: dict[str, float | str]
-    def __init__(self, config: FakeMiniserverConfig | None = None) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @classmethod
-    def from_corpus(cls, path: str | Path, **overrides: Any) -> Self: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def sent(self) -> tuple[SentCommand, ...]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def url(self) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def ws_url(self) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def last_modified(self) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def connections(self) -> int: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def issued_tokens(self) -> tuple[str, ...]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def public_key_pem(self) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def feed(self, uuid: str, value: float | str) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def push(self, uuid: str, value: float | str) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def set_states(self, states: Mapping[str, float | str]) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def set_last_modified(self, stamp: str) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def echo(self, uuid: str, action: str | None, state_uuid: str, value: float | str | None = None) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def add_handler(self, prefix: str, handler: CommandHandler) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def inject(self, fault: Fault, **params: Any) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def clear_faults(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def start(self, *, host: str = '127.0.0.1', port: int = 0) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def stop(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def build_app(self) -> web.Application: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def revoked_tokens(self) -> tuple[str, ...]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    @property
-    def tokens_issued(self) -> tuple[str, ...]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def accept_token(self, token: str) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def assert_sent_matches_corpus(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+
+@dataclass(slots=True)
+class _Token:
+    user: str | None
+    valid_until: datetime
+
 
 class _NullWebSocket:
-    closed: bool
+    """The websocket stand-in of an HTTP-carried command: it collects the reply text."""
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.texts: list[str] = []
+
+    async def send_bytes(self, data: bytes) -> None:
+        """Drop a header: HTTP carries the body alone."""
+
+    async def send_str(self, data: str) -> None:
+        """Keep the reply body."""
+        self.texts.append(data)
+
+    async def close(self, *, code: int = 1000, drain: bool = False) -> bool:
+        """Close nothing: an HTTP exchange ends with its response."""
+        del code, drain
+        self.closed = True
+        return True
+
 
 class _SeededStream:
-    seed: Incomplete
-    label: Incomplete
-    salts_issued: set[str]
-    def __init__(self, seed: int | None) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def hex(self, chars: int) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def token(self, *, user: str, permission: int, client_uuid: str) -> str: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    """Every value the fake mints, from one injectable seed (testing §1.4).
+
+    With a seed the stream is :class:`random.Random` — reproducible, which is
+    the point; without one it is :class:`random.SystemRandom`. Either way the
+    values are synthetic test material, never a real credential.
+    """
+
+    def __init__(self, seed: int | None) -> None:
+        self.seed = seed
+        self.label = "unseeded" if seed is None else f"seed-{seed}"
+        # S311: the kit needs reproducible synthetic values, not secrets.
+        self._rng: random.Random = random.SystemRandom() if seed is None else random.Random(seed)  # noqa: S311
+        self.salts_issued: set[str] = set()
+
+    def hex(self, chars: int) -> str:
+        """Return ``chars`` lower-case hex digits."""
+        return self._rng.randbytes((chars + 1) // 2).hex()[:chars]
+
+    def bits(self, count: int) -> int:
+        """Return a ``count``-bit random integer."""
+        return self._rng.getrandbits(count)
+
+    def salt(self) -> str:
+        """Return a fresh challenge salt, remembered as issued."""
+        value = self.hex(_SALT_HEX_CHARS)
+        self.salts_issued.add(value)
+        return value
+
+    def token(self, *, user: str, permission: int, client_uuid: str) -> str:
+        """Return a synthetic JWT-shaped token (three base64url parts) for ``user``."""
+        head = _b64url({"alg": "HS256", "typ": "JWT"})
+        body = _b64url({"user": user, "permission": permission, "client": client_uuid, "nonce": self.hex(16)})
+        return f"{head}.{body}.{self.hex(43)}"
+
+
+def _b64url(document: Mapping[str, Any]) -> str:
+    """Return the unpadded base64url of a compact JSON document."""
+    raw = json.dumps(document, separators=(",", ":"), sort_keys=True).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+_SMALL_PRIMES: Final = (3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97)
+_MILLER_RABIN_ROUNDS: Final[int] = 24
+
+
+def _is_probable_prime(candidate: int, stream: _SeededStream) -> bool:
+    """Miller-Rabin over ``stream``-drawn bases (enough for a throw-away test key)."""
+    if any(candidate % prime == 0 for prime in _SMALL_PRIMES):
+        return False
+    odd = candidate - 1
+    shift = 0
+    while odd % 2 == 0:
+        odd //= 2
+        shift += 1
+    for _ in range(_MILLER_RABIN_ROUNDS):
+        witness = pow(2 + stream.bits(candidate.bit_length() - 2) % (candidate - 3), odd, candidate)
+        if witness in (1, candidate - 1):
+            continue
+        for _ in range(shift - 1):
+            witness = pow(witness, 2, candidate)
+            if witness == candidate - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _prime(bits: int, stream: _SeededStream) -> int:
+    """Return a ``bits``-bit prime whose top two bits are set and that suits exponent 65537."""
+    while True:
+        candidate = stream.bits(bits) | (3 << (bits - 2)) | 1
+        if candidate % _RSA_EXPONENT != 1 and _is_probable_prime(candidate, stream):
+            return candidate
+
+
+def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
+    """Return the fake's RSA key pair, drawn from the seeded stream (testing §1.4).
+
+    1024 bits, the size observed on a device (auth §2.3). The primes come from
+    the stream so one seed yields one key pair, and so byte-identical frames.
+    """
+    half = _RSA_BITS // 2
+    first = _prime(half, stream)
+    second = _prime(half, stream)
+    while second == first:  # pragma: no cover - a 512-bit collision does not happen
+        second = _prime(half, stream)
+    modulus = first * second
+    private = pow(_RSA_EXPONENT, -1, (first - 1) * (second - 1))
+    numbers = rsa.RSAPrivateNumbers(
+        p=first,
+        q=second,
+        d=private,
+        dmp1=rsa.rsa_crt_dmp1(private, first),
+        dmq1=rsa.rsa_crt_dmq1(private, second),
+        iqmp=rsa.rsa_crt_iqmp(first, second),
+        public_numbers=rsa.RSAPublicNumbers(_RSA_EXPONENT, modulus),
+    )
+    return numbers.private_key()
+
+
+def _echo(command: str) -> str:
+    """Return the ``control`` echo of a command: ``jdev/…`` echoes as ``dev/…`` (protocol §6.8)."""
+    return command[1:] if command[:5].lower() == "jdev/" else command
+
+
+def _ll(control: str, value: Any, code: int, *, lower: bool = False) -> str:
+    """Return an ``LL`` envelope: ``Code`` as a string, or the lower-case ``code`` integer (protocol §6.1, §6.2)."""
+    envelope: dict[str, Any] = {"control": control, "value": value}
+    if lower:
+        envelope["code"] = code
+    else:
+        envelope["Code"] = str(code)
+    return json.dumps({"LL": envelope}, separators=(",", ":"))
+
+
+def _format_value(value: float | str) -> str:
+    """Return a state value as reply text: a whole number without a fraction."""
+    if isinstance(value, str):
+        return value
+    return str(int(value)) if value.is_integer() else repr(value)
+
+
+def _split(command: str) -> tuple[str, tuple[str, ...]]:
+    """Return ``(route, args)`` of a command path (see :class:`SentCommand`)."""
+    segments = command.split("/")
+    first = segments[0].lower()
+    if first in ("jdev", "dev") and len(segments) >= 3:  # noqa: PLR2004 - area/word prefix
+        if segments[2].lower() == "keyexchange":
+            # The base64 argument may itself hold "/" (auth §2.4a): one argument.
+            return "/".join(segments[:3]), ("/".join(segments[3:]),)
+        return "/".join(segments[:3]), tuple(segments[3:])
+    if first == "data":
+        return command, ()
+    return segments[0], tuple(segments[1:])
+
+
+class FakeMiniserver:
+    """A running fake Miniserver on ``127.0.0.1`` (testing §1-§6).
+
+    Start it with :meth:`start` (or :func:`run_fake_miniserver`), reach it at
+    :attr:`url` / :attr:`ws_url`, steer it with :meth:`push`,
+    :meth:`push_text`, :meth:`feed`, :meth:`echo`, :meth:`inject`, and read
+    what it received from :attr:`sent`. :meth:`stop` is idempotent, cancels
+    every task the fake started and frees the port (§1.4).
+    """
+
+    def __init__(self, config: FakeMiniserverConfig | None = None) -> None:
+        """Build a fake from ``config`` (the synthetic default device when ``None``)."""
+        self.config = FakeMiniserverConfig() if config is None else config
+        self._clock: Callable[[], datetime] = self.config.clock or _now
+        self._stream = _SeededStream(self.config.seed)
+        self._private_key = _rsa_key(self._stream)
+        self._structure = self.config.resolved_structure()
+        self.states: dict[str, float | str] = self.config.resolved_states()
+        self._users = self.config.resolved_users()
+        self._last_modified = str(self._structure.get("lastModified", DEFAULT_LAST_MODIFIED))
+        self._icons: dict[str, str] = {}
+        self._echo_rules: list[EchoRule] = []
+        self._handlers: dict[str, CommandHandler] = {}
+        self._faults: dict[Fault, _FaultState] = {}
+        self._sent: list[SentCommand] = []
+        self._open: list[_Connection] = []
+        self._connection_count = 0
+        self._tokens: dict[str, _Token] = {}
+        self._issued: list[str] = []
+        self._revoked: list[str] = []
+        self._http_keys: dict[str, int] = {}
+        self._user_salts: dict[str, Salt] = {}
+        self._visu_salts: dict[str, Salt] = {}
+        self._ll401_used = 0
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._handler_tasks: set[asyncio.Task[Any]] = set()
+        self._runner: web.AppRunner | None = None
+        self._port: int | None = None
+        self._certificate: str | None = None
+        for token in self.config.tokens:
+            self.accept_token(token)
+
+    # -- construction --------------------------------------------------------------------------
+
+    @classmethod
+    def from_corpus(cls, path: str | Path, **overrides: Any) -> Self:
+        """Build a fake that replays the corpus entry at ``path`` (testing §6.1).
+
+        ``overrides`` are further :class:`FakeMiniserverConfig` fields (a seed, a
+        knob). ``structure`` or ``states`` beside the corpus is refused: the
+        entry's own ``structure.json`` is what the fake serves.
+        """
+        return cls(FakeMiniserverConfig(corpus=load_corpus(path), **overrides))
+
+    # -- read-only views -----------------------------------------------------------------------
+
+    @property
+    def sent(self) -> tuple[SentCommand, ...]:
+        """Every command the fake accepted, in arrival order, decrypted (§5.1)."""
+        return tuple(self._sent)
+
+    @property
+    def url(self) -> str:
+        """The HTTP base, ``http://127.0.0.1:{port}``."""
+        return f"http://127.0.0.1:{self._require_port()}"
+
+    @property
+    def ws_url(self) -> str:
+        """The websocket URL, ``ws://127.0.0.1:{port}/ws/rfc6455`` (transport §2.2)."""
+        return f"ws://127.0.0.1:{self._require_port()}/ws/rfc6455"
+
+    @property
+    def last_modified(self) -> str:
+        """The version token ``jdev/sps/LoxAPPversion3`` answers."""
+        return self._last_modified
+
+    @property
+    def connections(self) -> int:
+        """How many websockets were opened so far (§5.1's device-side counter)."""
+        return self._connection_count
+
+    @property
+    def issued_tokens(self) -> tuple[str, ...]:
+        """Every token the fake minted (``getjwt``, ``refreshjwt``), in order."""
+        return tuple(self._issued)
+
+    @property
+    def tokens_issued(self) -> tuple[str, ...]:
+        """Alias of :attr:`issued_tokens` (the shipped interface carries both)."""
+        return self.issued_tokens
+
+    @property
+    def revoked_tokens(self) -> tuple[str, ...]:
+        """Every token ``killtoken`` revoked, in order."""
+        return tuple(self._revoked)
+
+    @property
+    def public_key_pem(self) -> str:
+        """The public key as ``jdev/sys/getPublicKey`` serves it: SPKI between ``CERTIFICATE`` markers, one line."""
+        der = self._private_key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        return f"-----BEGIN CERTIFICATE-----{base64.b64encode(der).decode()}-----END CERTIFICATE-----"
+
+    def _require_port(self) -> int:
+        if self._port is None:
+            message = "the fake Miniserver is not running"
+            raise RuntimeError(message)
+        return self._port
+
+    # -- steering (testing §5) -----------------------------------------------------------------
+
+    def feed(self, uuid: str, value: float | str) -> None:
+        """Set a state **without** broadcasting it (§5.2)."""
+        self.states[uuid] = value
+
+    def push(self, uuid: str, value: float | str) -> None:
+        """Set a state and broadcast it: a ``str`` on the text table, a number on the value table (§5.2)."""
+        if isinstance(value, str):
+            self.push_text(uuid, value, icon_uuid=self._icons.get(uuid, DEFAULT_ICON_UUID))
+            return
+        self.states[uuid] = float(value)
+        body = encode_value_table([StateEntry(uuid=uuid, value=float(value))])
+        self._broadcast(MessageType.VALUE_TABLE, body)
+
+    def push_text(self, uuid: str, text: str, *, icon_uuid: str = DEFAULT_ICON_UUID) -> None:
+        """Set a text state and broadcast it on the text table with ``icon_uuid`` (§5.2, protocol §5.1)."""
+        self.states[uuid] = text
+        self._icons[uuid] = icon_uuid
+        body = encode_text_table([TextEntry(uuid=uuid, icon_uuid=icon_uuid, text=text)])
+        self._broadcast(MessageType.TEXT_TABLE, body)
+
+    def set_states(self, states: Mapping[str, float | str]) -> None:
+        """Replace values in the store without broadcasting (§5.2)."""
+        self.states.update(states)
+
+    def set_last_modified(self, stamp: str) -> None:
+        """Move the structure's ``lastModified`` and the version token with it (§5.2)."""
+        self._last_modified = stamp
+        self._structure["lastModified"] = stamp
+
+    def echo(self, uuid: str, action: str | None, state_uuid: str, value: float | str | None = None) -> None:
+        """Teach the fake that a write to ``uuid`` with ``action`` moves ``state_uuid`` (§5.2).
+
+        Without an echo rule an ``io`` write is accepted and changes nothing,
+        exactly like the real trap (``Code 200`` proves nothing).
+        """
+        self._echo_rules.append(EchoRule(action_uuid=uuid, action=action, state_uuid=state_uuid, value=value))
+
+    def add_handler(self, prefix: str, handler: CommandHandler) -> None:
+        """Answer every command starting with ``prefix`` through ``handler`` (§5.4).
+
+        The longest matching prefix wins; matching is case-insensitive and
+        ignores a leading slash. The handler's text is sent back verbatim.
+        """
+        self._handlers[prefix.strip("/").lower()] = handler
+
+    def accept_token(self, token: str) -> None:
+        """Accept ``token`` — captured earlier, maybe from another fake — for any configured user (§5.5)."""
+        self._tokens[token] = _Token(user=None, valid_until=self._clock() + self._token_lifetime())
+
+    def inject(self, fault: Fault, **params: Any) -> None:
+        """Arm ``fault`` with keyword parameters (testing §4.1); see :class:`Fault` for the timing."""
+        required = _REQUIRED_PARAMS.get(fault)
+        if required is not None and required not in params:
+            message = f"{fault.value} needs {required}="
+            raise ValueError(message)
+        if fault is Fault.CHANGE_LAST_MODIFIED:
+            stamp = params.get("last_modified", f"{self._last_modified}+1")
+            self.set_last_modified(str(stamp))
+            return
+        count = int(params.get("count", 1))
+        state = _FaultState(kind=fault, remaining=count, params=dict(params))
+        self._faults[fault] = state
+        if fault in _SOCKET_FAULTS and self._open:
+            for conn in list(self._open):
+                self._spawn(self._apply_socket_fault(conn, state))
+            del self._faults[fault]
+        elif fault is Fault.AUTH_TIMEOUT:
+            for conn in list(self._open):
+                self._arm_deadline(conn, forced=True)
+
+    def clear_faults(self) -> None:
+        """Disarm every fault (testing §4.1)."""
+        self._faults.clear()
+
+    # -- lifecycle -----------------------------------------------------------------------------
+
+    def build_app(self) -> web.Application:
+        """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
+        app = web.Application()
+        app.router.add_route("GET", "/ws/rfc6455", self._websocket)
+        app.router.add_route("*", "/{tail:.*}", self._http)
+        return app
+
+    async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
+        """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2)."""
+        if host != "127.0.0.1":
+            message = "the fake Miniserver binds 127.0.0.1 only (testing §1.2)"
+            raise ValueError(message)
+        if self._runner is not None:
+            return
+        # access_log=None: an ``?autht=`` URL carries a credential and is never
+        # logged (testing §2, transport §5.7).
+        runner = web.AppRunner(self.build_app(), handle_signals=False, access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, host, port)
+        await site.start()
+        self._runner = runner
+        self._port = int(runner.addresses[0][1])
+
+    async def stop(self) -> None:
+        """Close every socket, cancel every task, free the port; idempotent (§1.4)."""
+        runner, self._runner = self._runner, None
+        tasks = [*self._tasks, *self._handler_tasks]
+        for task in tasks:
+            task.cancel()
+        # Cancelling a socket's handler ends it: its ``finally`` cancels the
+        # deadline and leaves the open list, and aiohttp closes the transport.
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._open.clear()
+        if runner is not None:
+            await runner.cleanup()
+        self._port = None
+
+    # -- corpus --------------------------------------------------------------------------------
+
+    def assert_sent_matches_corpus(self) -> None:
+        """Assert the recorded commands contain the corpus's ``dir: "out"`` frames, in order (testing §6.3).
+
+        Matching is on the decrypted command text: ``{hash}`` matches any hash
+        segment, everything else byte-exacts, and the login command's client
+        uuid and info slots are not compared.
+
+        Raises:
+            AssertionError: an expected frame is missing, or the fake has no corpus.
+        """
+        corpus = self.config.corpus
+        if corpus is None:
+            message = "this fake was not built from a corpus"
+            raise AssertionError(message)
+        expected = [frame.text or "" for frame in corpus.frames if frame.direction == "out" and frame.kind == "text"]
+        recorded = [command.command for command in self._sent]
+        cursor = 0
+        for line in expected:
+            while cursor < len(recorded) and not _matches(line, recorded[cursor]):
+                cursor += 1
+            if cursor == len(recorded):
+                message = f"{corpus.name}: expected command {line!r} was not sent (in order)"
+                raise AssertionError(message)
+            cursor += 1
+
+    # -- internals: tasks and sockets ----------------------------------------------------------
+
+    def _spawn(self, coroutine: Awaitable[None]) -> None:
+        task: asyncio.Task[None] = asyncio.ensure_future(coroutine)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _token_lifetime(self) -> timedelta:
+        wanted = self.config.token_ttl or self.config.max_token_ttl
+        return min(wanted, self.config.max_token_ttl)
+
+    def _fault(self, kind: Fault) -> _FaultState | None:
+        return self._faults.get(kind)
+
+    def _take(self, kind: Fault) -> _FaultState | None:
+        """Return an armed counted fault and spend one of its uses, or ``None`` when it is not armed."""
+        return None if kind not in self._faults else self._spend(kind)
+
+    def _spend(self, kind: Fault) -> _FaultState:
+        """Spend one use of the armed fault ``kind``; disarm it when none is left."""
+        state = self._faults[kind]
+        state.remaining -= 1
+        if state.remaining <= 0:
+            del self._faults[kind]
+        return state
+
+    async def _write(self, conn: _Connection, *frames: bytes | str, reply: bool = True) -> None:
+        """Send ``frames`` in order as separate websocket messages, honouring the reply faults."""
+        if self._fault(Fault.STALL) is not None:
+            return
+        if reply and self._fault(Fault.NO_REPLIES) is not None:
+            return
+        delay = self._fault(Fault.REPLY_DELAY)
+        if reply and delay is not None:
+            await asyncio.sleep(float(delay.params["seconds"]))
+        async with conn.send_lock:
+            for frame in frames:
+                if conn.closed or conn.ws.closed:
+                    return
+                conn.writes.append(frame)
+                if isinstance(frame, bytes):
+                    await conn.ws.send_bytes(frame)
+                else:
+                    await conn.ws.send_str(frame)
+
+    def _text_frames(self, text: str, identifier: MessageType = MessageType.TEXT) -> tuple[bytes, str]:
+        """Return the exact header plus the text body of one text message (protocol §1.1)."""
+        return encode_header(identifier, text.encode()), text
+
+    async def _reply(self, conn: _Connection, text: str) -> None:
+        await self._write(conn, *self._text_frames(text))
+
+    def _broadcast(self, table: MessageType, body: bytes) -> None:
+        for conn in self._open:
+            if conn.status_enabled:
+                self._spawn(self._write(conn, encode_header(table, body), body, reply=False))
+
+    async def _close(self, conn: _Connection, code: int) -> None:
+        conn.closed = True
+        if conn.deadline is not None:
+            conn.deadline.cancel()
+        if code == _CLOSE_ABNORMAL:
+            self._abort(conn)
+            return
+        with contextlib.suppress(Exception):
+            await conn.ws.close(code=code, drain=False)
+
+    def _abort(self, conn: _Connection) -> None:
+        conn.closed = True
+        transport = conn.request.transport
+        if transport is not None:  # pragma: no branch - aiohttp detaches it only once the connection is gone
+            transport.abort()
+
+    async def _apply_socket_fault(self, conn: _Connection, state: _FaultState) -> None:
+        """Act out one socket fault on ``conn`` (testing §4.2)."""
+        kind = state.kind
+        if kind in _CLOSE_CODES:
+            await self._close(conn, _CLOSE_CODES[kind])
+        elif kind is Fault.CLOSE_CODE:
+            await self._close(conn, int(state.params["code"]))
+        elif kind is Fault.DROP_TCP:
+            self._abort(conn)
+        elif kind is Fault.OUT_OF_SERVICE:
+            await self._write(conn, encode_header(MessageType.OUT_OF_SERVICE, b""), reply=False)
+            await self._close(conn, 1000)
+        elif kind is Fault.OVERSIZED_FRAME:
+            body = bytes(int(state.params.get("size", _FRAME_BOUND + _HEADER_ONLY_FAULT_BODY)))
+            await self._write(conn, encode_header(MessageType.VALUE_TABLE, body) + body, reply=False)
+        elif kind is Fault.ESTIMATED_HEADER:
+            # An estimated header whose exact replacement never comes, then a
+            # body of another length: the decoder's resync branch (protocol §3.2).
+            header = encode_header(MessageType.VALUE_TABLE, bytes(_HEADER_ONLY_FAULT_BODY), estimated=True)
+            await self._write(conn, header, bytes(_HEADER_ONLY_FAULT_BODY // 2), reply=False)
+        elif kind is Fault.GARBAGE_HEADER:
+            await self._write(conn, b"\xff" * 8, reply=False)
+        else:  # Fault.TRUNCATED_BODY: a body shorter than its nLen
+            body = bytes(_HEADER_ONLY_FAULT_BODY)
+            header = encode_header(MessageType.VALUE_TABLE, body, declare=2 * len(body))
+            await self._write(conn, header, body, reply=False)
+
+    def _arm_deadline(self, conn: _Connection, *, forced: bool = False) -> None:
+        """Answer ``420`` and close after ``auth_deadline`` unless the socket authenticated (auth §1.2)."""
+        if conn.deadline is not None:
+            conn.deadline.cancel()
+        loop = asyncio.get_running_loop()
+        conn.deadline = loop.call_later(self.config.auth_deadline, self._deadline_due, conn, forced)
+
+    def _deadline_due(self, conn: _Connection, forced: bool) -> None:  # noqa: FBT001 - call_later passes positionally
+        conn.deadline = None
+        if conn.closed or (conn.authenticated and not forced):
+            return
+        self._spawn(self._deadline_close(conn))
+
+    async def _deadline_close(self, conn: _Connection) -> None:
+        await self._write(conn, *self._text_frames(_ll("", "", 420)), reply=False)
+        await self._close(conn, 1000)
+
+    # -- the websocket -------------------------------------------------------------------------
+
+    async def _websocket(self, request: web.Request) -> web.StreamResponse:
+        refused = self._refuse(request)
+        if refused is not None:
+            return refused
+        ws = web.WebSocketResponse(protocols=("remotecontrol",), autoping=True, max_msg_size=0)
+        await ws.prepare(request)
+        conn = _Connection(ws=ws, request=request, opened=time.monotonic())
+        self._connection_count += 1
+        self._open.append(conn)
+        handler = cast("asyncio.Task[Any]", asyncio.current_task())
+        self._handler_tasks.add(handler)
+        if self.config.auth_mode is AuthMode.BASIC or self._fault(Fault.AUTH_TIMEOUT) is not None:
+            self._arm_deadline(conn, forced=self._fault(Fault.AUTH_TIMEOUT) is not None)
+        for kind in sorted(_SOCKET_FAULTS & self._faults.keys()):
+            await self._apply_socket_fault(conn, self._spend(kind))
+        try:
+            async for message in ws:
+                # The device reads text commands only; a binary frame from a
+                # client carries no command and is ignored.
+                if message.type is WSMsgType.TEXT:
+                    await self._on_text(conn, str(message.data))
+        finally:
+            if conn.deadline is not None:
+                conn.deadline.cancel()
+            conn.closed = True
+            with contextlib.suppress(ValueError):
+                self._open.remove(conn)
+            self._handler_tasks.discard(handler)
+        return ws
+
+    def _refuse(self, request: web.Request) -> web.StreamResponse | None:
+        """Drop the TCP connection while ``REFUSE_CONNECTIONS`` has uses left (testing §4.2)."""
+        if self._take(Fault.REFUSE_CONNECTIONS) is None:
+            return None
+        transport = request.transport
+        if transport is not None:  # pragma: no branch - aiohttp detaches it only once the connection is gone
+            transport.abort()
+        return web.Response(status=503)
+
+    async def _on_text(self, conn: _Connection, text: str) -> None:
+        if self._fault(Fault.STALL) is not None:
+            return
+        command = text.strip().lstrip("/")
+        if command.lower() == "keepalive":
+            self._record(conn, command, transport="ws")
+            await self._write(conn, encode_header(MessageType.KEEPALIVE, b""))
+            return
+        lowered = command.lower()
+        if lowered.startswith(("jdev/sys/enc/", "jdev/sys/fenc/")):
+            fenc = lowered.startswith("jdev/sys/fenc/")
+            inner = self._decrypt(conn, command.split("/", 3)[3])
+            if inner is None:
+                await self._reply(conn, _ll(_echo(command), "", 401))
+                return
+            await self._execute(conn, inner, encrypted=True, fenc=fenc, transport="ws")
+            return
+        await self._execute(conn, command, encrypted=False, fenc=False, transport="ws")
+
+    def _decrypt(self, conn: _Connection, cipher: str) -> str | None:  # noqa: PLR0911 - one exit per envelope rule
+        """Return the command inside an ``enc``/``fenc`` cipher, salt envelope removed (auth §7.2), or ``None``."""
+        if conn.session is None:
+            return None
+        try:
+            raw = base64.b64decode(unquote(cipher), validate=True)
+            decryptor = Cipher(algorithms.AES(conn.session.key), modes.CBC(conn.session.iv)).decryptor()
+            plain = (decryptor.update(raw) + decryptor.finalize()).rstrip(b"\x00").decode()
+        except (binascii.Error, ValueError):
+            return None
+        segments = plain.split("/")
+        if segments[0].lower() == "salt" and len(segments) > 2:  # noqa: PLR2004 - salt/{hex}/{cmd}
+            if not self._use_salt(conn, segments[1], None):
+                return None
+            return "/".join(segments[2:])
+        if segments[0].lower() == "nextsalt" and len(segments) > 3:  # noqa: PLR2004 - nextSalt/{prev}/{next}/{cmd}
+            if not self._use_salt(conn, segments[1], segments[2]):
+                return None
+            return "/".join(segments[3:])
+        return None
+
+    def _use_salt(self, conn: _Connection, salt: str, rotate_to: str | None) -> bool:
+        """Track the per-message salt (auth §5); refuse a stale one under ``enforce_salt_registration``."""
+        strict = self.config.enforce_salt_registration
+        if conn.current_salt is None:
+            if strict and salt in conn.known_salts:
+                return False
+            conn.current_salt = salt
+            conn.known_salts.add(salt)
+        elif strict and salt != conn.current_salt:
+            return False
+        if rotate_to is not None:
+            if strict and rotate_to in conn.known_salts:
+                return False
+            conn.current_salt = rotate_to
+            conn.known_salts.add(rotate_to)
+        return True
+
+    def _record(
+        self,
+        conn: _Connection,
+        command: str,
+        *,
+        transport: str,
+        encrypted: bool = False,
+        secured: bool = False,
+    ) -> None:
+        route, args = _split(command)
+        self._sent.append(
+            SentCommand(
+                command=command,
+                route=route,
+                args=args,
+                encrypted=encrypted,
+                secured=secured,
+                authenticated=conn.authenticated,
+                user=conn.user,
+                transport=transport,
+                monotonic=time.monotonic(),
+                received_at=self._clock(),
+            )
+        )
+
+    # -- the command table ---------------------------------------------------------------------
+
+    async def _execute(  # noqa: PLR0913 - the command plus how it arrived
+        self,
+        conn: _Connection,
+        command: str,
+        *,
+        encrypted: bool,
+        fenc: bool,
+        transport: str,
+        gate: bool = True,
+    ) -> None:
+        """Record and answer one command (decrypted when it arrived encrypted).
+
+        ``gate=False`` marks an unauthenticated HTTP route (the probe and the
+        two key endpoints, transport §3.1) that the authentication gate never
+        guards.
+        """
+        segments = command.split("/")
+        lowered = [segment.lower() for segment in segments]
+        word = lowered[2] if lowered[0] == "jdev" and len(lowered) > 2 else lowered[0]  # noqa: PLR2004
+        secured = word in ("ios", "checkuservisupwd")
+        self._record(conn, command, transport=transport, encrypted=encrypted, secured=secured)
+        if gate and self._gate_on and not conn.authenticated and word not in _PRE_AUTH_WORDS:
+            # Auth §1.2: before authentication anything outside the auth set is
+            # answered 400 — the structure file and handler routes included.
+            await self._reply(conn, _ll(_echo(command), "", 400))
+            return
+        handler = self._handler_for(command)
+        if handler is not None:
+            await self._run_handler(conn, command, handler)
+            return
+        if lowered[0] == "data" and lowered[1:] == ["loxapp3.json"]:
+            await self._structure_file(conn)
+            return
+        known_area = lowered[0] == "jdev" and len(lowered) > 2 and lowered[1] in _AREAS  # noqa: PLR2004
+        if not known_area and lowered[0] != "authwithtoken":
+            await self._reply(conn, _HTML_404)
+            return
+        await self._answer(conn, command, segments, word, encrypted=encrypted, fenc=fenc)
+
+    @property
+    def _gate_on(self) -> bool:
+        return self.config.auth_mode is AuthMode.BASIC
+
+    def _handler_for(self, command: str) -> CommandHandler | None:
+        lowered = command.lower()
+        best: str | None = None
+        for prefix in self._handlers:
+            if lowered.startswith(prefix) and (best is None or len(prefix) > len(best)):
+                best = prefix
+        return None if best is None else self._handlers[best]
+
+    async def _run_handler(self, conn: _Connection, command: str, handler: CommandHandler) -> None:
+        prefix = next(p for p in sorted(self._handlers, key=len, reverse=True) if command.lower().startswith(p))
+        args = tuple(segment for segment in command[len(prefix) :].split("/") if segment)
+        result = handler(command, args, self)
+        reply = await result if inspect.isawaitable(result) else result
+        if reply is not None:
+            await self._reply(conn, reply)
+
+    async def _answer(  # noqa: C901, PLR0912, PLR0913 - one branch per documented command word
+        self,
+        conn: _Connection,
+        command: str,
+        segments: list[str],
+        word: str,
+        *,
+        encrypted: bool,
+        fenc: bool,
+    ) -> None:
+        control = _echo(command)
+        args = segments[3:] if segments[0].lower() == "jdev" else segments[1:]
+        if word in _TOKEN_WORDS:
+            refusal = self._token_refusal(conn)
+            if refusal is not None:
+                await self._reply(conn, _ll(control, "", refusal))
+                return
+        if word == "keyexchange":
+            await self._reply(conn, _ll(control, "", self._key_exchange(conn, "/".join(args))))
+        elif word == "getkey":
+            conn.key, conn.key_uses = self._stream.hex(_KEY_HEX_CHARS), 0
+            await self._value_reply(conn, control, conn.key, fenc=fenc)
+        elif word in ("getkey2", "getvisusalt"):
+            await self._challenge(conn, control, word, args[0] if args else "", fenc=fenc)
+        elif word == "getjwt":
+            await self._getjwt(conn, control, args, encrypted=encrypted, fenc=fenc)
+        elif word in ("authwithtoken", "checktoken", "refreshjwt", "killtoken"):
+            await self._token_command(conn, control, word, args, fenc=fenc)
+        elif word in _LEGACY_WORDS:
+            await self._reply(conn, _ll(control, "", 400))
+        elif word == "ios":
+            await self._secured(conn, control, args)
+        elif word == "checkuservisupwd":
+            await self._check_visu(conn, control, args)
+        elif word == "io":
+            await self._io(conn, control, args, encrypted=encrypted, fenc=fenc)
+        elif word == "loxappversion3":
+            await self._reply(conn, _ll(control, self._last_modified, 200))
+        elif word == "enablebinstatusupdate":
+            await self._enable_status(conn, control)
+        elif word == "info" and segments[1].lower() == "sys":
+            await self._reply(conn, self._sys_info())
+        elif word == "apikey":
+            await self._reply(conn, self._api_key_reply())
+        elif word == "getpublickey":
+            await self._reply(conn, _ll(control, self.public_key_pem, 200))
+        elif word == "getcertificate":
+            await self._reply(conn, _ll(control, self._certificate_chain(), 200))
+        else:
+            await self._reply(conn, _ll(control, "0", 200))
+
+    async def _value_reply(
+        self,
+        conn: _Connection,
+        control: str,
+        value: Any,
+        *,
+        fenc: bool,
+        lower: bool = False,
+    ) -> None:
+        """Answer ``Code 200`` with ``value``; under ``fenc`` the value is encrypted (auth §7.7)."""
+        if fenc and conn.session is not None:
+            plain = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
+            value = base64.b64encode(conn.session.aes_encrypt(plain)).decode()
+        await self._reply(conn, _ll(control, value, 200, lower=lower))
+
+    def _token_refusal(self, conn: _Connection) -> int | None:
+        """Return the code a token/password command is refused with right now, if any (testing §3, §4.2)."""
+        knob = self.config.ll_code_401
+        if knob is not None:
+            if self._ll401_used < knob.count:
+                self._ll401_used += 1
+                return 401
+            if time.monotonic() - conn.opened < knob.seconds:
+                return 401
+        for fault, code in _LL_CODE_FAULTS.items():
+            if self._take(fault) is not None:
+                return code
+        return None
+
+    def _key_exchange(self, conn: _Connection, blob: str) -> int:
+        """RSA-decrypt ``"{key}:{iv}"`` and hold it for the socket (auth §2.1, §2.5); return the code."""
+        if self.config.keyexchange_401:
+            return 401
+        try:
+            plain = self._private_key.decrypt(base64.b64decode(blob, validate=True), padding.PKCS1v15()).decode()
+            key_hex, iv_hex = plain.split(":")
+            conn.session = SessionKey(key=bytes.fromhex(key_hex), iv=bytes.fromhex(iv_hex))
+        except ValueError:
+            return 401
+        conn.current_salt = None
+        return 200
+
+    def _user_salt(self, table: dict[str, Salt], user: str) -> tuple[Salt, HashAlg]:
+        """Return a stable salt for a configured user, a fresh one and SHA256 otherwise (auth §3.4)."""
+        account = self._users.get(user)
+        if account is None:
+            return Salt(hex=self._stream.salt(), created=self._clock()), HashAlg.SHA256
+        if user not in table:
+            table[user] = Salt(hex=self._stream.salt(), created=self._clock())
+        return table[user], account.hash_alg
+
+    async def _challenge(self, conn: _Connection, control: str, word: str, user: str, *, fenc: bool) -> None:
+        """Answer ``getkey2``/``getvisusalt`` in the lower-case ``code`` + object dialect (auth §3.1, §6.1)."""
+        visu = word == "getvisusalt"
+        salt, alg = self._user_salt(self._visu_salts if visu else self._user_salts, user)
+        challenge = _Challenge(key=self._stream.hex(_KEY_HEX_CHARS), salt=salt, hash_alg=alg, user=user)
+        if visu:
+            conn.visu_challenges.append(challenge)
+            conn.last_visu = challenge
+        else:
+            conn.challenge = challenge
+        value = {"key": challenge.key, "salt": salt.hex, "hashAlg": alg.value}
+        await self._value_reply(conn, control, value, fenc=fenc, lower=True)
+
+    def _token_fields(self, token: str) -> dict[str, Any]:
+        record = self._tokens[token]
+        return {
+            "validUntil": loxone_time_to_2009_epoch(record.valid_until),
+            "tokenRights": _TOKEN_RIGHTS,
+            "unsecurePass": False,
+        }
+
+    def _mint(self, conn: _Connection, user: str, permission: int, client_uuid: str) -> str:
+        token = self._stream.token(user=user, permission=permission, client_uuid=client_uuid)
+        self._tokens[token] = _Token(user=user, valid_until=self._clock() + self._token_lifetime())
+        self._issued.append(token)
+        conn.authenticated, conn.user, conn.token = True, user, token
+        conn.token_valid_until = self._tokens[token].valid_until
+        return token
+
+    async def _getjwt(self, conn: _Connection, control: str, args: list[str], *, encrypted: bool, fenc: bool) -> None:
+        """``getjwt/{hash}/{user}/{perm}/{uuid}/{info}``: the password login (auth §3.2, §4.1)."""
+        if not encrypted:
+            await self._reply(conn, _ll(control, "", 400))
+            return
+        challenge, conn.challenge = conn.challenge, None
+        if len(args) < 5 or challenge is None:  # noqa: PLR2004 - five documented slots
+            await self._reply(conn, _ll(control, "", 401))
+            return
+        login_hash, user, permission = args[0], unquote(args[1]), args[2]
+        account = self._users.get(user)
+        if account is None or challenge.user != user:
+            await self._reply(conn, _ll(control, "", 401))
+            return
+        pw_hash = user_password_hash(challenge.hash_alg, account.password, challenge.salt.hex)
+        if hmac_hex(challenge.hash_alg, challenge.key, f"{user}:{pw_hash}") != login_hash:
+            await self._reply(conn, _ll(control, "", 401))
+            return
+        token = self._mint(conn, user, int(permission) if permission.isdigit() else 0, args[3])
+        value = {"token": token, **self._token_fields(token), "key": self._stream.hex(_KEY_HEX_CHARS)}
+        await self._value_reply(conn, control, value, fenc=fenc)
+
+    def _spend_key(self, conn: _Connection) -> str | None:
+        """Return the socket's one-time key for one more use, or ``None`` when spent (auth §4.4a)."""
+        allowed = max(1, self.config.stale_key_401_after)
+        if conn.key is None or conn.key_uses >= allowed:
+            return None
+        conn.key_uses += 1
+        return conn.key
+
+    def _token_for(self, key: str, hashed: str, user: str) -> str | None:
+        """Return the live token whose HMAC under ``key`` is ``hashed``, for ``user`` (auth §3.2)."""
+        account = self._users.get(user)
+        if account is None:
+            return None
+        now = self._clock()
+        for token, record in self._tokens.items():
+            if record.user not in (None, user) or record.valid_until <= now or token in self._revoked:
+                continue
+            if hmac_hex(account.hash_alg, key, token) == hashed:
+                return token
+        return None
+
+    async def _token_command(self, conn: _Connection, control: str, word: str, args: list[str], *, fenc: bool) -> None:
+        """``authwithtoken``/``checktoken``/``refreshjwt``/``killtoken`` (auth §4.4-§4.8)."""
+        key = self._spend_key(conn)
+        user = unquote(args[1]) if len(args) > 1 else ""
+        token = None if key is None or not args else self._token_for(key, args[0], user)
+        if token is None:
+            await self._reply(conn, _ll(control, "", 401))
+            return
+        if word == "killtoken":
+            self._revoked.append(token)
+            await self._reply(conn, _ll(control, "", 200))
+            return
+        if word == "refreshjwt":
+            token = self._mint(conn, user, _TOKEN_RIGHTS, "")
+            await self._value_reply(conn, control, {"token": token, **self._token_fields(token)}, fenc=fenc)
+            return
+        conn.authenticated, conn.user, conn.token = True, user, token
+        conn.token_valid_until = self._tokens[token].valid_until
+        if word == "authwithtoken" and self.config.auth_with_token_bare:
+            await self._reply(conn, json.dumps(token))
+            return
+        await self._value_reply(conn, control, self._token_fields(token), fenc=fenc)
+
+    def _visu_ok(self, conn: _Connection, hashed: str) -> bool | None:
+        """Check a visualisation hash against the outstanding challenge; ``None`` when there is none (auth §6.1)."""
+        if self.config.require_visu_challenge:
+            challenge = conn.visu_challenges.popleft() if conn.visu_challenges else None
+        else:
+            challenge = conn.last_visu
+        if challenge is None:
+            return None
+        visu_hash = user_password_hash(challenge.hash_alg, self.config.visu_code, challenge.salt.hex)
+        return hmac_hex(challenge.hash_alg, challenge.key, visu_hash) == hashed
+
+    async def _secured(self, conn: _Connection, control: str, args: list[str]) -> None:
+        """``ios/{hash}/{uuid}/{action}``: one challenge releases one command; wrong or none → ``500`` (auth §6.2)."""
+        if len(args) < 3 or not self._visu_ok(conn, args[0]):  # noqa: PLR2004 - hash/uuid/action
+            await self._reply(conn, _ll(control, "", 500))
+            return
+        moved = self._apply_echo(args[1], "/".join(args[2:]))
+        await self._reply(conn, _ll(control, "0" if moved is None else _format_value(moved), 200))
+
+    async def _check_visu(self, conn: _Connection, control: str, args: list[str]) -> None:
+        """``checkuservisupwd/{hash}``: no challenge → ``401``, wrong → ``500``, right → ``200`` (auth §6.3)."""
+        verdict = self._visu_ok(conn, args[0]) if args else None
+        code = 401 if verdict is None else (200 if verdict else 500)
+        await self._reply(conn, _ll(control, "", code))
+
+    async def _io(self, conn: _Connection, control: str, args: list[str], *, encrypted: bool, fenc: bool) -> None:
+        """``io/{uuid}/{action}``: echo rules move states; a secured control's plain write does nothing (§2)."""
+        uuid = args[0] if args else ""
+        action = "/".join(args[1:])
+        if action.lower() == "secureddetails":
+            if not encrypted:
+                await self._reply(conn, _ll(control, "", 400))
+                return
+            await self._value_reply(conn, control, self._secured_details(), fenc=fenc)
+            return
+        if self._is_secured(uuid):
+            await self._reply(conn, _ll(control, "0", 200))
+            return
+        moved = self._apply_echo(uuid, action)
+        await self._reply(conn, _ll(control, "0" if moved is None else _format_value(moved), 200))
+
+    def _is_secured(self, uuid: str) -> bool:
+        controls = self._structure.get("controls")
+        if not isinstance(controls, dict):
+            return False
+        for key, entry in controls.items():
+            if isinstance(entry, dict) and uuid.lower() in (key.lower(), str(entry.get("uuidAction", "")).lower()):
+                return bool(entry.get("isSecured"))
+        return False
+
+    def _apply_echo(self, uuid: str, action: str) -> float | str | None:
+        """Apply the first matching echo rule and push its state; return the new value (§5.2)."""
+        for rule in self._echo_rules:
+            if rule.action_uuid.lower() != uuid.lower() or rule.action not in (None, action):
+                continue
+            value = rule.value
+            if value is None:
+                try:
+                    value = float(action)
+                except ValueError:
+                    continue
+                if not math.isfinite(value):
+                    continue
+            self.push(rule.state_uuid, value)
+            return value
+        return None
+
+    def _secured_details(self) -> dict[str, Any]:
+        """Return a synthetic secured-details object: video and audio stream info (controls/intercom.md)."""
+        return {
+            "videoInfo": {"streamUrl": "http://127.0.0.1/fake-stream", "user": FAKE_USER, "pass": FAKE_PASSWORD},
+            "audioInfo": {"host": "127.0.0.1", "user": FAKE_USER, "pass": FAKE_PASSWORD},
+        }
+
+    async def _structure_file(self, conn: _Connection) -> None:
+        """Serve ``LoxAPP3.json`` on the authenticated socket under ``file_identifier`` (transport §3.4).
+
+        The authentication gate has already refused an unauthenticated socket
+        (``400``, :meth:`_execute`).
+        """
+        text = json.dumps(self._structure, separators=(",", ":"))
+        await self._write(conn, *self._text_frames(text, MessageType(self.config.file_identifier)))
+
+    def _table(self, table: MessageType) -> bytes:
+        if table is MessageType.VALUE_TABLE:
+            numbers = [StateEntry(uuid=u, value=float(v)) for u, v in self.states.items() if not isinstance(v, str)]
+            return encode_value_table(numbers)
+        if table is MessageType.TEXT_TABLE:
+            texts = [
+                TextEntry(uuid=u, icon_uuid=self._icons.get(u, DEFAULT_ICON_UUID), text=v)
+                for u, v in self.states.items()
+                if isinstance(v, str)
+            ]
+            return encode_text_table(texts)
+        return b""  # the fake keeps no daytimer or weather data: those tables are only ever empty
+
+    def _table_frames(self) -> list[list[bytes | str]]:
+        frames: list[list[bytes | str]] = []
+        for table in self.config.initial_tables:
+            body = self._table(table)
+            if body:
+                frames.append([encode_header(table, body), body])
+            elif self.config.announce_empty_tables:
+                frames.append([encode_header(table, b"")])
+        return frames
+
+    async def _enable_status(self, conn: _Connection, control: str) -> None:
+        """Acknowledge, then send the initial tables and the corpus's inbound frames (protocol §5, transport §3.5)."""
+        conn.status_enabled = True
+        ack: list[bytes | str] = list(self._text_frames(_ll(control, "1", 200)))
+        groups = self._table_frames()
+        if self.config.ack_after_tables and groups:
+            groups.insert(1, ack)
+        else:
+            groups.insert(0, ack)
+        groups.extend(self._corpus_frames())
+        for group in groups:
+            await self._write(conn, *group)
+
+    def _corpus_frames(self) -> list[list[bytes | str]]:
+        """Return the corpus's ``dir: "in"`` frames in the strict wire form (testing §6.1)."""
+        corpus = self.config.corpus
+        if corpus is None:
+            return []
+        frames: list[list[bytes | str]] = []
+        for frame in corpus.frames:
+            if frame.direction != "in":
+                continue
+            if frame.kind == "text":
+                frames.append(list(self._text_frames(frame.text or "")))
+                continue
+            payload = frame.payload_bytes()
+            frames.append([frame.header_bytes(), payload] if payload else [frame.header_bytes()])
+        return frames
+
+    def _api_key_reply(self) -> str:
+        """``jdev/cfg/apiKey``: an LL string value of single-quoted pseudo-JSON (transport §2.7)."""
+        fields_ = [
+            f"'snr': '{self.config.serial}'",
+            f"'version': '{self.config.firmware_version}'",
+            f"'key': '{self.config.api_key}'",
+            "'local': true",
+            "'isInTrust': false",
+        ]
+        if self.config.https_status is not None:
+            fields_.append(f"'httpsStatus': {int(self.config.https_status)}")
+        return _ll("dev/cfg/apiKey", "{" + ", ".join(fields_) + "}", 200)
+
+    def _sys_info(self) -> str:
+        """``/jdev/sys/info``: synthetic BOM-prefixed XML, never an ``LL`` reply (controls/system.md)."""
+        return _SYS_INFO_XML.format(version=self.config.firmware_version, name=self.config.device_name)
+
+    def _certificate_chain(self) -> str:
+        """``jdev/sys/getcertificate``: a two-certificate chain built on the fake's key (auth §2.3)."""
+        if self._certificate is None:
+            name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fake-miniserver.invalid")])
+            now = self._clock()
+            certificate = (
+                x509.CertificateBuilder()
+                .subject_name(name)
+                .issuer_name(name)
+                .public_key(self._private_key.public_key())
+                .serial_number(self._stream.bits(64) | 1)
+                .not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=365))
+                .sign(self._private_key, hashes.SHA256())
+            )
+            self._certificate = certificate.public_bytes(serialization.Encoding.PEM).decode()
+        return self._certificate * 2
+
+    # -- HTTP ----------------------------------------------------------------------------------
+
+    async def _http(self, request: web.Request) -> web.StreamResponse:  # noqa: PLR0911 - one exit per §2 HTTP row
+        """Answer one HTTP request (testing §2's HTTP rows)."""
+        refused = self._refuse(request)
+        if refused is not None:
+            return refused
+        path = request.match_info.get("tail", "").strip("/")
+        sink = _NullWebSocket()
+        conn = _Connection(ws=sink, request=request)
+        if request.method != "GET":
+            self._record(conn, path, transport="http")
+            return web.Response(status=501)
+        status = self._take(Fault.HTTP_STATUS)
+        if status is not None:
+            return _status_response(int(status.params["code"]))
+        early = await self._http_route(request, conn, path)
+        if early is not None:
+            return early
+        if not sink.texts:
+            return web.Response(status=200, text="")
+        body = sink.texts[-1]
+        if body.lstrip().startswith("<html"):
+            return _status_response(404)
+        return web.Response(status=200, text=body)
+
+    async def _http_route(self, request: web.Request, conn: _Connection, path: str) -> web.StreamResponse | None:
+        """Route one GET; return a finished response, or ``None`` when the reply sits in the sink."""
+        lowered = path.lower()
+        if lowered in ("jdev/cfg/apikey", "jdev/sys/getpublickey", "jdev/sys/getcertificate"):
+            await self._execute(conn, path, encrypted=False, fenc=False, transport="http", gate=False)
+            return None
+        if lowered == "jdev/sys/getkey":
+            self._record(conn, path, transport="http")
+            key = self._stream.hex(_KEY_HEX_CHARS)
+            self._http_keys[key] = 0
+            return web.Response(status=200, text=_ll("dev/sys/getkey", key, 200))
+        if lowered in ("data/loxapp3.json", "jdev/sps/enablebinstatusupdate"):
+            # The structure rides the authenticated websocket only (transport
+            # §3.4); the status command is websocket-only (transport §3.5).
+            self._record(conn, path, transport="http")
+            return web.Response(status=401) if lowered.startswith("data/") else _status_response(404)
+        if "autht" in request.query and not lowered.startswith("jdev/"):
+            if not self._file_auth(request):
+                self._record(conn, path, transport="http")
+                return web.Response(status=401)
+            conn.authenticated, conn.user = True, request.query.get("user")
+        else:
+            user = self._basic_auth(request)
+            if self._gate_on and user is None:
+                self._record(conn, path, transport="http")
+                return web.Response(status=401)
+            conn.authenticated, conn.user = True, user
+        await self._execute(conn, path, encrypted=False, fenc=False, transport="http")
+        return None
+
+    def _file_auth(self, request: web.Request) -> bool:
+        """``?autht={hash}&user={user}`` under one HTTP-issued one-time key (transport §5.7, auth §4.4a)."""
+        hashed = request.query.get("autht", "")
+        user = request.query.get("user", "")
+        allowed = max(1, self.config.stale_key_401_after)
+        for key, uses in list(self._http_keys.items()):
+            if uses >= allowed:
+                continue
+            if self._token_for(key, hashed, user) is not None:
+                self._http_keys[key] = uses + 1
+                return True
+        return False
+
+    def _basic_auth(self, request: web.Request) -> str | None:
+        """Return the configured user whose HTTP basic credentials the request carries, else ``None``."""
+        scheme, _, encoded = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "basic":
+            return None
+        try:
+            user, _, password = base64.b64decode(encoded, validate=True).decode().partition(":")
+        except (binascii.Error, ValueError):
+            return None
+        account = self._users.get(user)
+        return user if account is not None and account.password == password else None
+
+
+def _status_response(code: int) -> web.Response:
+    """Return an HTTP status; ``404`` carries the HTML error page (protocol §6.5)."""
+    if code == 404:  # noqa: PLR2004 - the HTML page carrier
+        return web.Response(status=404, text=_HTML_404, content_type="text/html")
+    return web.Response(status=code)
+
+
+def _matches(expected: str, sent: str) -> bool:
+    """Compare a corpus command line with a recorded one (testing §6.2, §6.3)."""
+    want = expected.split("/")
+    got = sent.split("/")
+    if len(want) != len(got):
+        return False
+    login = [segment.lower() for segment in want[:3]] == ["jdev", "sys", "getjwt"]
+    for index, (left, right) in enumerate(zip(want, got, strict=True)):
+        if left == HASH_PLACEHOLDER or (login and index >= 6):  # noqa: PLR2004 - getjwt client uuid + info slots
+            continue
+        if left != right:
+            return False
+    return True
+
 
 class FakeMiniserverFactory:
-    def __init__(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def create(self, config: FakeMiniserverConfig | None = None, *, corpus: str | Path | None = None) -> FakeMiniserver: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def stop(self, fake: FakeMiniserver) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    async def aclose(self) -> None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    """Builds extra fakes and stops every one on :meth:`aclose` (testing §7.1)."""
+
+    def __init__(self) -> None:
+        """Start with no fakes."""
+        self._fakes: list[FakeMiniserver] = []
+
+    async def create(
+        self,
+        config: FakeMiniserverConfig | None = None,
+        *,
+        corpus: str | Path | None = None,
+    ) -> FakeMiniserver:
+        """Build and start a fake from ``config`` or from a ``corpus`` entry — never both (§6.1)."""
+        if config is not None and corpus is not None:
+            message = "a fake is built from a config or from a corpus, never both (testing §6.1)"
+            raise ValueError(message)
+        fake = FakeMiniserver.from_corpus(corpus) if corpus is not None else FakeMiniserver(config)
+        await fake.start()
+        self._fakes.append(fake)
+        return fake
+
+    async def __call__(
+        self,
+        config: FakeMiniserverConfig | None = None,
+        *,
+        corpus: str | Path | None = None,
+    ) -> FakeMiniserver:
+        """Call style of :meth:`create`."""
+        return await self.create(config, corpus=corpus)
+
+    async def stop(self, fake: FakeMiniserver) -> None:
+        """Stop one fake mid-test."""
+        await fake.stop()
+        with contextlib.suppress(ValueError):
+            self._fakes.remove(fake)
+
+    async def aclose(self) -> None:
+        """Stop every fake this factory built."""
+        fakes, self._fakes = self._fakes, []
+        for fake in fakes:
+            await fake.stop()
+
 
 @contextlib.asynccontextmanager
-async def run_fake_miniserver(config: FakeMiniserverConfig | None = None, *, host: str = '127.0.0.1', port: int = 0) -> AsyncIterator[FakeMiniserver]: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+async def run_fake_miniserver(
+    config: FakeMiniserverConfig | None = None,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 0,
+) -> AsyncIterator[FakeMiniserver]:
+    """Run a fake for the ``async with`` block and stop it afterwards (testing §1.4)."""
+    fake = FakeMiniserver(config)
+    await fake.start(host=host, port=port)
+    try:
+        yield fake
+    finally:
+        await fake.stop()

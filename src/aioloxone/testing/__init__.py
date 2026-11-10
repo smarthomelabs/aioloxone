@@ -24,12 +24,15 @@ Usage from the library and from the integration:
     from aioloxone.testing import FakeMiniserverConfig, run_fake_miniserver
 
     async with run_fake_miniserver(FakeMiniserverConfig(seed=7)) as fake:
-        await session.ws_connect(fake.ws_url)
-        fake.push(SWITCH_STATE_UUID, 1.0)
+        async with session.ws_connect(fake.ws_url, protocols=("remotecontrol",)) as ws:
+            await ws.send_str("keepalive")
+            await ws.receive()  # the identifier-6 header, no body (protocol §8.1)
         assert [command.command for command in fake.sent] == ["keepalive"]
 
-See ``docs/testing/fake-miniserver.md`` for the fixtures, the fault list and
-the table of modelled protocol behaviours with their evidence tags.
+The behaviour is specified in ``docs/spec/testing.md``: the rules the fake
+honours (§2, restated in :mod:`aioloxone.testing.server`'s docstring), the
+knobs that deviate from firmware on purpose (§3), the fault list (§4), the
+corpus replay (§6) and the pytest plugin pairing (§7).
 """
 
 from .corpus import (
@@ -50,6 +53,7 @@ from .server import (
     FakeMiniserverConfig,
     FakeMiniserverFactory,
     Fault,
+    LlCode401,
     SentCommand,
     UserAccount,
     run_fake_miniserver,
@@ -104,6 +108,7 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "FakeMiniserverFactory",
     "EchoRule",
     "Fault",
+    "LlCode401",
     "SentCommand",
     "UserAccount",
     "decode_frames",
