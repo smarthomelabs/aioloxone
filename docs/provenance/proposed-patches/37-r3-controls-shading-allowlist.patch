@@ -1,7 +1,7 @@
 diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
 --- a/scripts/provenance/allowlist.toml
 +++ b/scripts/provenance/allowlist.toml
-@@ -559,2 +559,153 @@
+@@ -559,2 +559,146 @@
  shape = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
  reason = "The standard Python test for 'a JSON number, never a bool' (bool is a subclass of int, so it must be refused first). docs/spec/structure.md SR-5.7 step 2 makes exactly this the definition of a number for a numeric format, and SR-2.1/SR-3.2/SR-6.3 apply the same rule. Added for src/aioloxone/structure/units.py (_as_float, structure lane round 2), which hit on an unrelated select.py helper of the reference with the same two-line guard."
 +
@@ -26,13 +26,6 @@ diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.to
 +id = "intercom-device-state-table"
 +snippet = """{0: IntercomDeviceState.UNKNOWN, 1: IntercomDeviceState.OK, 2: IntercomDeviceState.REBOOTING, 3: IntercomDeviceState.INITIALIZING,}"""
 +reason = "The IntercomV2 deviceState table 0 unknown, 1 ok, 2 rebooting, 3 initializing [D SF v17 §IntercomV2 3591-3595; docs/spec/controls/intercom.md]; the IntercomDeviceState members are pinned by docs/provenance/interface/aioloxone/controls/intercom.pyi. Data only, both passes. Added for src/aioloxone/controls/intercom.py (INTERCOM_DEVICE_STATES, R.3 lane controls-shading)."
-+
-+[[allow]]
-+id = "frozenset-of-enum-members"
-+pass = "shape"
-+tokens = "N ( { N . N , N . N , N . N , N . N , N . N , N . N ,"
-+shape = "N ( { N . N , N . N , N . N , N . N , N . N , N . N ,"
-+reason = "The opening of a frozenset({...}) of six or more enum members: a membership set held as an immutable constant, data only. The attribute twin of frozenset-of-strings, anchored on the same `N ( {` opener. Added for src/aioloxone/controls/security.py (NFC_ALLOWED_HISTORY_TYPES, the allowed half of the NFC type table [D SF v17 §NFC 3916-3931 + docs/spec/controls/access-security.md; vector ctl-se-014])."
 +
 +[[allow]]
 +id = "annotated-final-number-run"
