@@ -1,26 +1,76 @@
-# Interface stub written by scripts/r3/build-lane-repo.sh (WP-H.2). The
-# implementation is absent by design: this repository never held a derived
-# body (WP-R R.3, red-team A-1/A-2). Signatures are the committed snapshot
-# bytes; module-level constants bind a placeholder sentinel of their type
-# (values the snapshot carries are kept verbatim) so package imports
-# resolve; every function body raises so a stale cross-lane import fails
-# loudly instead of answering None. Imports the snapshot needs only for
-# annotations may sit under TYPE_CHECKING to keep the stub import graph
-# acyclic (round 2: the snapshot import set is a superset of what the
-# real modules execute at runtime, and that superset cycles). ruff: noqa
+"""The weather section of a structure file and the weather table streams.
+
+Behaviour source: ``docs/spec/controls/weather.md`` with the shared conventions of
+``docs/spec/controls/README.md``.  Wire facts: Loxone *Structure File* v17
+§weatherServer (388-420) for the section, and the observed identifier-7 table shape
+owned by ``docs/spec/protocol.md`` §5 for the values.
+
+This family is **not** a control type — nothing here registers in the area registry
+[snapshot: no ``TYPES``].  Weather values do not arrive as ordinary per-uuid state
+pushes but as an identifier-7 *table* on two stream uuids, ``actual`` (the situation
+right now) and ``forecast`` (the next 96 hours) [D §weatherServer 397-404 + O].  The
+section exists **only** when a (cloud) weather service is configured [D 389], so
+"no weatherServer section" is a normal configuration: every accessor tolerates its
+absence and answers *no information* rather than an empty-but-broken view
+[vector ``ctl-we-004``].
+
+The `weatherStation` hardware blocks are not part of this family and deliver no
+values here; a project may feed the section from the cloud or from a station and the
+decoding above is identical either way [D].
+"""
 
 from __future__ import annotations
 
-from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry
-from aioloxone.structure.model import WeatherServerInfo
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
+from typing import TYPE_CHECKING, Final
 
-__all__ = ['WeatherCondition', 'WeatherField', 'WeatherServer', 'ForecastEntry', 'WeatherSnapshot', 'decode_weather_table']
+from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from aioloxone.structure.model import WeatherServerInfo
+
+__all__ = [
+    # addition this rebuild adds on top of the snapshot, named by the spec:
+    "STREAM_NAMES",
+    "ForecastEntry",
+    "WeatherCondition",
+    "WeatherField",
+    "WeatherServer",
+    "WeatherSnapshot",
+    "decode_weather_table",
+]
+
+#: The two documented weather stream names [D §weatherServer 397-404].  A missing
+#: weather section is *no subscription*, which is a different fact from an empty
+#: table and from a decoded 0 [weather.md §Improvements].
+STREAM_NAMES: Final[tuple[str, ...]] = ("actual", "forecast")
+
+#: Ids the device list marks "not in use"; they decode as unknown like any id
+#: outside the table [O LC-A.12-8 gap].
+_NOT_IN_USE: Final[frozenset[int]] = frozenset({8, 9})
+
 
 class WeatherCondition(IntEnum):
+    """The condition ids a Miniserver weather entry can carry.
+
+    The entry's ``weatherType`` is a numeric **id**, never text [D], and the ids are
+    the wire fact: they come from the device's own ``weatherTypeTexts`` list
+    [O — firmware-17 device list, **LC-A.12-8**].  The member names spell the device
+    English wording; ids 8 and 9 are documented "not in use", and every id outside
+    this table decodes as :attr:`UNKNOWN` rather than a guess for a future firmware
+    [S; vectors ``ctl-we-001``/``ctl-we-002``].
+
+    The public Loxone knowledge base words ids 4-7 differently.  On that conflict the
+    **device text wins**, because it is what this Miniserver means; **LC-A.12-8** asks
+    for the read-only ``weatherTypeTexts`` dump that settles it — and a rename can
+    never move an id [weather.md §Condition decoding].
+    """
+
     UNKNOWN = 0
     CLEAR_SKY = 1
     CLEAR = 2
@@ -49,49 +99,287 @@ class WeatherCondition(IntEnum):
     HEAVY_SLEET = 27
     LIGHT_SLEET_SHOWERS = 28
     HEAVY_SLEET_SHOWERS = 29
+
     @classmethod
-    def from_type_id(cls, type_id: object) -> WeatherCondition: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def from_type_id(cls, type_id: object) -> WeatherCondition:
+        """Return the condition a ``weatherType`` value names, or *unknown*.
+
+        Ids 8 and 9 are the documented gap, and a boolean, a container or an
+        unparsable value decodes the same way: never guess a condition
+        [README §Value reading rules 1-4; S].
+        """
+        if isinstance(type_id, bool) or type_id is None:
+            return cls.UNKNOWN
+        candidate = _whole(type_id)
+        if candidate is None or candidate in _NOT_IN_USE:
+            return cls.UNKNOWN
+        try:
+            return cls(int(candidate))
+        except ValueError:
+            return cls.UNKNOWN
+
+
+def _int_text(value: object) -> int | None:
+    """Return the integer a numeric string carries, or nothing when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return int(value.strip())
+    except ValueError:
+        return None
+
+
+def _whole(value: object) -> int | None:
+    """Return the integral number a value carries.
+
+    A numeric string counts — a state stream carries numbers as text
+    [README §Value reading rule 4] — and a non-integral number names no id.
+    Booleans are rejected by the only caller, which must keep them apart from 0
+    and 1 [README §Value reading rule 2].
+    """
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        return int(value)
+    return _int_text(value)
+
+
+def _text(value: object) -> str:
+    """Return a value as display text, or the empty string when it is not text."""
+    return value if isinstance(value, str) else ""
+
+
+def _optional_text(value: object) -> str | None:
+    """Return an optional text field, keeping "no value" apart from an empty one."""
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _flag(value: object) -> bool:
+    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return math.isfinite(float(value)) and float(value) != 0
+    if isinstance(value, str) and value.strip() in ("0", "1"):
+        return value.strip() == "1"
+    return False
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherField:
+    """One entry of ``weatherFieldTypes`` — labelling material, never a decoding input.
+
+    A field without ``unit`` is *unknown-unit*, not unitless-by-declaration
+    [weather.md §Improvements; D §weatherServer 415-417].
+    """
+
     id: int
-    name: str = ...
-    analog: bool = ...
-    unit: str | None = ...
-    format: str | None = ...
+    name: str = ""
+    analog: bool = False
+    unit: str | None = None
+    format: str | None = None
+
+
+def _parse_field_types(raw: object) -> tuple[WeatherField, ...]:
+    """Parse ``weatherFieldTypes`` (an array, or an object keyed per entry).
+
+    Entries without an integer ``id`` are skipped, and the consumer-visible order is
+    **sorted by id**, because JSON object order carries no meaning [D §weatherServer
+    415-417 + S; vector ``ctl-we-003``].
+    """
+    candidates: Sequence[object]
+    if isinstance(raw, Mapping):
+        candidates = tuple(raw.values())
+    elif isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
+        candidates = raw
+    else:
+        return ()
+    parsed: list[WeatherField] = []
+    for item in candidates:
+        if not isinstance(item, Mapping):
+            continue
+        raw_id = item.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+            continue  # entries without an **int** id are skipped [D 415-417 + S]
+        field_id = raw_id
+        parsed.append(
+            WeatherField(
+                id=field_id,
+                name=_text(item.get("name")),
+                analog=_flag(item.get("analog")),
+                unit=_optional_text(item.get("unit")),
+                format=_optional_text(item.get("format")),
+            )
+        )
+    return tuple(sorted(parsed, key=lambda entry: entry.id))
+
+
+def _parse_type_texts(raw: object) -> Mapping[int, str]:
+    """Parse ``weatherTypeTexts`` (condition id → project-language text) [D 412-414].
+
+    Keys are decimal-integer strings; anything that is not an integer key or a text
+    value is skipped [D §weatherServer 412-414 + structure.md SR-3.6].
+    """
+    if not isinstance(raw, Mapping):
+        return {}
+    texts: dict[int, str] = {}
+    for key, value in raw.items():
+        field_id = key if isinstance(key, int) and not isinstance(key, bool) else _int_text(key)
+        if field_id is None or not isinstance(value, str):
+            continue
+        texts[field_id] = value
+    return texts
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherServer:
+    """The typed view of the ``weatherServer`` section of a structure file."""
+
     states: Mapping[str, str]
     formats: Mapping[str, str]
-    fields: tuple[WeatherField, ...] = ...
+    fields: tuple[WeatherField, ...] = ()
     type_texts: Mapping[int, str] = field(default_factory=dict)
+
     @classmethod
-    def from_info(cls, info: WeatherServerInfo | None) -> WeatherServer | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def from_info(cls, info: WeatherServerInfo | None) -> WeatherServer | None:
+        """Return the typed view of a parsed section, or nothing when there is none.
+
+        Absence is a normal configuration — no (cloud) weather service is configured
+        — so this answers ``None`` instead of an empty view [D §weatherServer 389;
+        vector ``ctl-we-004``].
+        """
+        if info is None:
+            return None
+        raw = info.raw
+        return cls(
+            states=info.states,
+            formats=info.formats,
+            fields=_parse_field_types(raw.get("weatherFieldTypes")),
+            type_texts=_parse_type_texts(raw.get("weatherTypeTexts")),
+        )
+
     @property
-    def actual_uuid(self) -> str | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def actual_uuid(self) -> str | None:
+        """Return the uuid of the ``actual`` stream, or nothing when it is absent."""
+        return self.states.get("actual")
+
     @property
-    def forecast_uuid(self) -> str | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def state_name(self, uuid: str) -> str | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def condition_text(self, condition: WeatherCondition) -> str | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
-    def field(self, field_id: int) -> WeatherField | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def forecast_uuid(self) -> str | None:
+        """Return the uuid of the ``forecast`` stream, or nothing when it is absent."""
+        return self.states.get("forecast")
+
+    def state_name(self, uuid: str) -> str | None:
+        """Invert the section's stream map: the name a state uuid belongs to, or none."""
+        for name, state_uuid in self.states.items():
+            if state_uuid == uuid:
+                return name
+        return None
+
+    def stream_of(self, uuid: str) -> str | None:
+        """Return which documented stream (``actual``/``forecast``) a uuid names.
+
+        A weather table on its own does not say which stream it came from, so this is
+        how a decoded :class:`WeatherSnapshot` gets its ``kind`` [D §weatherServer
+        397-404].
+        """
+        name = self.state_name(uuid)
+        return name if name in STREAM_NAMES else None
+
+    def condition_text(self, condition: WeatherCondition) -> str | None:
+        """Return the section's project-language text for a condition, or nothing.
+
+        Display fallback is the consumer's job [D §weatherServer 412-414].
+        """
+        return self.type_texts.get(int(condition))
+
+    def field(self, field_id: int) -> WeatherField | None:
+        """Return the field type with this Loxone field id, or nothing."""
+        for entry in self.fields:
+            if entry.id == field_id:
+                return entry
+        return None
+
+    def snapshot(self, table: WeatherTableEntry) -> WeatherSnapshot:
+        """Decode a weather table and label it with the stream it arrived on.
+
+        Field types ride along so a consumer can label and unit-check values by Loxone
+        field id; **no entry value depends on them** — an unknown field id still
+        yields its number [D + O].
+        """
+        decoded = decode_weather_table(table, self.fields)
+        return replace(decoded, kind=self.stream_of(decoded.uuid))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ForecastEntry:
+    """One decoded entry of a weather table.
+
+    The raw protocol entry stays next to the converted values so the open epoch
+    question is a flip, not a rewrite [I — **LC-A.3-3** / **LC-A.12-5**].
+    """
+
     raw: WeatherEntry
+
     @property
-    def time(self) -> datetime: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def time(self) -> datetime:
+        """Return the entry's timestamp, converted by the protocol layer's helper.
+
+        Whether the raw int32 is Unix or Loxone-2009 based is unverified
+        [I — **LC-A.3-3** / **LC-A.12-5**]; :func:`weather_entry_time` is the single
+        flip, and a consumer that must not be wrong compares entries to each other
+        (spacing, ordering) instead of trusting the absolute wall clock [S].
+        """
+        return weather_entry_time(self.raw.timestamp_raw)
+
     @property
-    def condition(self) -> WeatherCondition: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    def condition(self) -> WeatherCondition:
+        """Return the condition this entry's numeric ``weatherType`` names."""
+        return WeatherCondition.from_type_id(self.raw.weather_type)
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherSnapshot:
+    """A decoded weather table: its stream uuid, its entries and their field types."""
+
     uuid: str
     last_update: datetime
     entries: tuple[ForecastEntry, ...]
     fields: Mapping[int, WeatherField]
-    kind: str | None = ...
-    @property
-    def first(self) -> ForecastEntry | None: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    kind: str | None = None
 
-def decode_weather_table(table: WeatherTableEntry, fields: Sequence[WeatherField] | Mapping[int, WeatherField] = ()) -> WeatherSnapshot: raise NotImplementedError('lane stub: implementation absent by design (WP-H.2)')
+    @property
+    def first(self) -> ForecastEntry | None:
+        """Return the first entry — the current situation on the ``actual`` stream [O]."""
+        return self.entries[0] if self.entries else None
+
+
+def _fields_by_id(fields: Sequence[WeatherField] | Mapping[int, WeatherField]) -> Mapping[int, WeatherField]:
+    """Index the field types a caller supplied by their Loxone field id."""
+    if isinstance(fields, Mapping):
+        return fields
+    return {entry.id: entry for entry in fields}
+
+
+def decode_weather_table(
+    table: WeatherTableEntry,
+    fields: Sequence[WeatherField] | Mapping[int, WeatherField] = (),
+) -> WeatherSnapshot:
+    """Map a protocol-layer weather table onto typed entries.
+
+    The protocol layer decodes the identifier-7 table; this family names the streams,
+    decodes the condition id and attaches the field types a caller knows
+    [D §weatherServer + docs/spec/protocol.md §5].  ``kind`` stays ``None`` here: a
+    table carries no stream name of its own, so label it with
+    :meth:`WeatherServer.stream_of` when the caller knows which stream it read
+    [weather.md §The model, in one paragraph].
+    """
+    return WeatherSnapshot(
+        uuid=table.uuid,
+        last_update=table.last_update,
+        entries=tuple(ForecastEntry(raw=entry) for entry in table.forecasts),
+        fields=_fields_by_id(fields),
+    )
