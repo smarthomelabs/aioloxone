@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig, FakeMiniserverFactory
+from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig, FakeMiniserverFactory, MiniserverHarness
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -90,4 +90,139 @@ def test_the_plugin_exports_its_fixture_names() -> None:
         "fake_miniserver",
         "fake_miniserver_config",
         "fake_miniserver_factory",
+        "miniserver_harness",
     }
+
+
+# -- the integration harness (§8) -----------------------------------------------------------
+
+
+def test_every_section_8_4_name_imports() -> None:
+    """Testing §10: one test imports every name of the §8.4 table — a rename fails here."""
+    from aioloxone.testing import (
+        DEFAULT_ICON_UUID,
+        FakeMiniserver,
+        Fault,
+        MiniserverHarness,
+        SentCommand,
+        run_harness,
+    )
+    from aioloxone.testing.pytest_plugin import (
+        fake_miniserver,
+        fake_miniserver_config,
+        fake_miniserver_factory,
+        miniserver_harness,
+    )
+
+    assert {fake_miniserver, fake_miniserver_config, fake_miniserver_factory, miniserver_harness}
+    assert {FakeMiniserver, SentCommand, DEFAULT_ICON_UUID, run_harness}
+    for member in ("DROP_TCP", "STALL", "CLOSE_4003", "CLOSE_4004", "CLOSE_4005", "CLOSE_4006", "CLOSE_4007"):
+        assert member in Fault.__members__
+    assert {"CLOSE_4008", "CLOSE_CODE"} <= set(Fault.__members__)
+    for attribute in ("setup", "push", "push_text", "feed", "echo", "inject", "clear_faults", "sent"):
+        assert hasattr(MiniserverHarness, attribute)
+
+
+async def test_the_harness_fixture_is_set_up_and_steerable(miniserver_harness: MiniserverHarness) -> None:
+    """§8.2: events flowing and commands recorded, not sockets."""
+    from aioloxone.contract import Command, ConnectionState, VerifySpec
+    from aioloxone.testing import SWITCH_ACTION_UUID, SWITCH_STATE_UUID
+
+    harness = miniserver_harness
+    assert harness.session.state is ConnectionState.CONNECTED
+    assert harness.fake.config.device_name == "Plugin Steered"  # this module's fake_miniserver_config
+    harness.echo(SWITCH_ACTION_UUID, "on", SWITCH_STATE_UUID, 1.0)
+    verify = VerifySpec(state_uuid=SWITCH_STATE_UUID, predicate="== 1", timeout=2.0)
+    result = await harness.session.command(Command(uuid=SWITCH_ACTION_UUID, action="on", verify=verify))
+    assert result.verified is True
+    assert harness.sent[-1].route == "jdev/sps/io"
+    assert isinstance(harness.sent, tuple)  # a read-only view (§5.1)
+
+
+async def test_the_harness_steers_states_and_faults_through_the_client() -> None:
+    import asyncio
+
+    import aiohttp
+
+    from aioloxone.contract import StateValue, TextStateEvent
+    from aioloxone.errors import LoxoneConnectionError
+    from aioloxone.testing import INFO_STATE_UUID, TEXT_STATE_UUID, Fault, run_harness
+
+    async with aiohttp.ClientSession() as session, run_harness(client_session=session) as harness:
+        values: list[StateValue] = []
+        texts: list[object] = []
+        harness.session.subscribe(INFO_STATE_UUID, values.append)
+        harness.session.subscribe_events(
+            lambda event: texts.append(event) if isinstance(event, TextStateEvent) else None
+        )
+        await harness.setup()
+        harness.feed(INFO_STATE_UUID, 9.0)  # no broadcast
+        harness.push(INFO_STATE_UUID, 3.0)
+        harness.push_text(TEXT_STATE_UUID, "hello", icon_uuid="0f1e5a17-7002-4a01-a1b2c3d4e5f67002")
+        for _ in range(200):
+            if values[-1:] and values[-1].value == 3.0 and texts:
+                break
+            await asyncio.sleep(0.01)
+        assert values[-1].value == 3.0
+        assert all(value.value != 9.0 for value in values)
+        assert any(getattr(event, "text", None) == "hello" for event in texts)
+        harness.inject(Fault.NO_REPLIES)
+        harness.clear_faults()
+        harness.inject(Fault.CLOSE_4007)
+        ended = await asyncio.wait_for(harness.session.wait_ended(), 5)
+        assert isinstance(ended, LoxoneConnectionError)
+        assert ended.close_code == 4007
+    assert session.closed  # closed by our own ``async with``, not by the harness
+
+
+async def test_run_harness_owns_teardown_and_never_closes_the_callers_session() -> None:
+    import asyncio
+
+    import aiohttp
+
+    from aioloxone.contract import ConnectionState
+    from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig, run_harness
+
+    baseline = len(asyncio.all_tasks())
+    async with aiohttp.ClientSession() as session:
+        async with run_harness(client_session=session, config=FakeMiniserverConfig(seed=3)) as harness:
+            await harness.setup()
+            built = harness.fake
+        assert harness.session.state is ConnectionState.CLOSED
+        assert built.connections == 0
+        with pytest.raises(RuntimeError, match="not running"):
+            _ = built.url  # the harness stopped the device it built
+        assert not session.closed
+        mine = FakeMiniserver(FakeMiniserverConfig(seed=4))
+        await mine.start()
+        async with run_harness(client_session=session, fake=mine) as harness:
+            assert harness.fake is mine
+            await harness.setup()
+        assert mine.url  # a running device the caller brought stays the caller's
+        await mine.stop()
+        stopped = FakeMiniserver(FakeMiniserverConfig(seed=5))
+        async with run_harness(client_session=session, fake=stopped) as harness:
+            await harness.setup()
+        with pytest.raises(RuntimeError, match="not running"):
+            _ = stopped.url  # started by the harness, so stopped by it
+        with pytest.raises(ValueError, match="never both"):
+            async with run_harness(client_session=session, fake=mine, config=FakeMiniserverConfig()):
+                pass
+    await asyncio.sleep(0.05)
+    assert len(asyncio.all_tasks()) <= baseline
+
+
+async def test_the_harness_logs_in_as_the_devices_configured_user() -> None:
+    import aiohttp
+
+    from aioloxone.testing import FakeMiniserverConfig, UserAccount, run_harness
+
+    users = {"second user": UserAccount(password="other")}
+    config = FakeMiniserverConfig(seed=6, users=users, username="second user")
+    async with aiohttp.ClientSession() as session, run_harness(client_session=session, config=config) as harness:
+        await harness.setup()
+        assert harness.sent[-1].user == "second user"
+    # A username without an account falls back to ``credential``: the client is built, nothing is sent.
+    lonely = FakeMiniserverConfig(seed=7, users=users, username="nobody")
+    async with aiohttp.ClientSession() as session, run_harness(client_session=session, config=lonely) as harness:
+        assert harness.sent == ()

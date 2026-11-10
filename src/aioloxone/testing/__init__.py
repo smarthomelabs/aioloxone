@@ -54,9 +54,11 @@ from .server import (
     FakeMiniserverFactory,
     Fault,
     LlCode401,
+    MiniserverHarness,
     SentCommand,
     UserAccount,
     run_fake_miniserver,
+    run_harness,
 )
 from .structures import (
     CATEGORY_UUID,
@@ -109,6 +111,7 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "EchoRule",
     "Fault",
     "LlCode401",
+    "MiniserverHarness",
     "SentCommand",
     "UserAccount",
     "decode_frames",
@@ -117,5 +120,6 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "load_all_corpora",
     "load_corpus",
     "run_fake_miniserver",
+    "run_harness",
     "to_expected",
 ]
