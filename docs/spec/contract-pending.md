@@ -1075,3 +1075,16 @@ permission constant already lives where `auth.md` §4.1 puts it.
 
 **Compatibility.** Contract prose only — no API, no behaviour, no class. This
 is the cheapest item on the list and it removes a live ambiguity.
+
+## Owner rulings of 2026-11-10 (WP-A.6 review)
+
+- **`Target.serial` is `str | None`** (amends CG-G10-13; v1 is unreleased, so this is a
+  correction, not a MAJOR). The Miniserver serial is hex/MAC text (the probe's `snr`), forwarded
+  verbatim into URLs; an `int` cannot hold it. The transport fills it from the probe. The
+  contract module, `schema/contract-v1.json` and the interface snapshot change together in the
+  owner's snapshot update.
+- **The transport redacts credential-bearing text states.** Only the transport holds both the
+  structure and the delivery point, so it applies the structure's credential-state rule
+  (`structure.md` SR-7.6, the single hook) to every text state before the value is stored in the
+  state cache and before it is delivered to any subscriber. No consumer receives the raw value of
+  a credential state. This must land before any integration platform consumes text states.
