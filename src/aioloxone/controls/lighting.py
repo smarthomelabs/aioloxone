@@ -888,10 +888,17 @@ class LightControllerV2(Control):
         """The light circuits of this block, in structure order.
 
         Circuit types are ``Dimmer``, ``ColorPickerV2`` and ``Switch`` [D §LCV2
-        Subcontrols 4218-4235]: the master brightness and master colour
-        references are excluded (they are not circuits), and a sub-control of
-        any other type is not a circuit either — a fictional or unknown type
-        contributes no level.
+        Subcontrols 4218-4235], and the sub-controls are "one per light circuit
+        plus optional master brightness and master colour" [D §LCV2 4218-4235] —
+        the two master references are separate roles, so they are excluded here.
+        That also keeps the two axes of §On-state apart: the circuit axis and the
+        master axis are asked in that order, and counting the master's own
+        sub-control as a circuit would collapse them.  A sub-control of any other
+        type is not a circuit either — a fictional or unknown type contributes no
+        level.  A project that points a master reference *at* one of its
+        circuits therefore loses that circuit here and gains it on
+        :attr:`master_control` / :attr:`master_color_control` [O — the synthetic
+        house names its ``AI2`` picker as the master colour].
         """
         details = self.typed_details
         masters = {uuid for uuid in (details.master_value, details.master_color) if uuid is not None}

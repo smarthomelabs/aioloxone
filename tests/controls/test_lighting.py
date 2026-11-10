@@ -322,6 +322,19 @@ def test_lcv2_plain_turn_on_accepts_the_three_element_shapes() -> None:
     assert lcv2_plain_turn_on_command(()) == "plus"
 
 
+def test_the_all_on_mood_is_found_under_both_spellings() -> None:
+    """``777`` and ``ID777`` are the same mood (§Mood ids are text tokens).
+
+    A token-spelled project holds ``ID777``; matching only the numeric spelling
+    the document writes would skip the all-on mood and play the first ordinary
+    mood instead — a different room atmosphere, not a near miss (**LC-A.9-1**).
+    When a list carries both spellings, the documented numeric one is played.
+    """
+    assert lcv2_plain_turn_on_command(["ID777"]) == "changeTo/ID777"
+    assert lcv2_plain_turn_on_command(["ID1", "ID777"]) == "changeTo/ID777"
+    assert lcv2_plain_turn_on_command(["ID777", "777"]) == "changeTo/777"
+
+
 # ---------------------------------------------------------------------------
 # Mood ids: the single normaliser (§Mood ids are text tokens)
 # ---------------------------------------------------------------------------
@@ -594,3 +607,17 @@ def test_scene_number_refuses_a_number_the_block_does_not_offer() -> None:
     assert excinfo.value.reason == "argument_out_of_range"
     assert build("LightsceneRGB").command_scene(9) == "9"  # no list reported → nothing to check
     assert lighting.lightscene_scene_lookup({}) == ((), ())
+
+
+def test_a_negative_scene_number_never_reaches_the_wire() -> None:
+    """The bare builder refuses a number no scene numbering produces (README §Arguments out of range).
+
+    The block-level check above needs a reported scene list to miss against; this
+    builder has nothing to compare with, so the sign is all it has — and a block
+    that reports no list would otherwise send ``-1`` and hear ``Code 200`` back.
+    """
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        lighting.lightscene_scene_command(-1)
+    assert excinfo.value.reason == "argument_out_of_range"
+    assert lighting.lightscene_scene_command(0) == "0"  # 0 is unusual but not impossible
+    assert lighting.lightscene_scene_command(12) == "12"
