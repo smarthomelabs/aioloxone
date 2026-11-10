@@ -634,3 +634,254 @@ for h in end-of-file-fixer trailing-whitespace ruff-check ruff-format gitleaks p
   uv run --no-sync prek run $h --files src/aioloxone/controls/*.py tests/controls/*.py LIVE-CHECKS.md
 done
 ```
+
+---
+
+# Round 2 — the review's items, answered by number
+
+Lane base: `.r3-removal` = `2876b21e3949d90dc5bbda6554d05c2c31b788d3`, whose subject
+is `lane base (controls-shading, from 6109845a…)`. `git rev-list --count
+2876b21..HEAD` is 8 at the time of writing: the five round-1 commits plus the
+three round-2 commits in §R2.7. The branch carries exactly that one lane base
+commit and this lane's work on top of it.
+
+## R2.0 What moved under the session (so the numbers are reproducible)
+
+The lane repository is the same one round 1 reported on, but the tooling around
+it is not, and one round-1 statement was wrong:
+
+* `.venv` existed but held **no packages**, so the first `uv run --no-sync pytest`
+  failed with `No module named 'aioloxone'` while resolving pytest from
+  `/opt/homebrew`. `uv sync --frozen` then failed with
+  `Readme file does not exist: README.md` — the lane base commit carries no
+  `README.md` (`git cat-file -e 2876b21:README.md` → *does not exist*), while
+  `pyproject.toml:14` declares `readme = "README.md"`, so the project itself
+  cannot be built or installed here.
+* `uv sync --frozen --no-install-project` installs the locked dev dependencies
+  and nothing of the project's own. `uv.lock` is untouched afterwards
+  (`git diff --quiet -- uv.lock` → UNCHANGED). No `uv add`, no `pip install`, no
+  vendored copy, no `uv lock`.
+* With that environment `uv run --no-sync ruff …` and `… mypy` run; `uv run
+  --no-sync pytest` still fails at `import aioloxone`, because the project is not
+  installed, so every pytest run below adds `PYTHONPATH=src`. `uv run --no-sync
+  python -c "import aioloxone"` fails for the same reason — this is the lane tree
+  lacking `README.md`, not a dependency question.
+* `$RE` is unset in this session and no shared checkout is reachable: `find $HOME
+  -maxdepth 4 -name run_gate.sh` (excluding the denied root) returns nothing, and
+  `ls $HOME/r3-lanes` → `Operation not permitted`. The lane tree carries no
+  `scripts/provenance/` and no `scripts/r3/`, so the two gate lines and
+  `scripts/r3/gate.sh` cannot run here (§R2.6).
+* Round 1's §5 claim of an interface "divergence" traced to `structure/model.py`
+  being a stub no longer applies: `aioloxone.structure`, `aioloxone.protocol`,
+  `aioloxone.contract` and `aioloxone.redaction` are real in this base and every
+  statement below is measured against them.
+
+## R2.1 Provenance items — the new expression, the rule it cites, the proof
+
+Each construct is now written the way its spec rule reads, and each is shown live
+by reintroducing the defect it replaces (§R2.3, mutation matrix). `Central` in
+`shading.py` and every other construct the review left alone is untouched.
+
+| item | the expression now | rule it follows | mutation → the test that fails |
+|---|---|---|---|
+| D1 `parse_window_states` | `_window_states_text` returns the comma-separated text the state carries; `_window_state_from_text` reads one contact code (empty field → `0`, unreadable → `None`); one comprehension builds the tuple | §WindowMonitor 6225-6232 for the shape, 6213-6214 for the empty field; an unreadable code is never a guessed 0 | empty field read as no data → `test_parse_window_states_shapes`; numeric payload dropped → same test |
+| D2 `WindowMonitor.contacts` | `_window_contact(index, entry) -> WindowContact \| None` plus a comprehension over `enumerate(_detail_rows(...))` | §WindowMonitor 6205-6224: the array index **is** the position in `windowStates` | `index + 1` → `test_window_monitor_reads_contacts_in_array_order` |
+| D3 `central_members` | `_central_member(entry) -> CentralMember \| None` plus a comprehension over `_detail_rows(details["controls"])` | §Central Objects 1746-1749: a member needs its uuid **and** its `selectedcontrols` id | a member without an id kept with id 0 → `test_central_members_skip_junk` |
+| D2+D3 shared helper | `_detail_rows(value) -> tuple[object, ...]`: a `details` list's rows, and no rows for anything that is not a list | README §Value reading rule 1: a missing list is *no entries*, not an error | (covered by both rows above) |
+| S1 `alarm_mode_from_states` | decodes both states, then `ALARM_MODE_BY_STATES.get(pair)` — the §Alarm decision table written out, with every pair containing a missing state deliberately absent | §Alarm 1053-1054, 1095-1096 + the owner's read-back run; vector `ctl-se-016` | adding `(None, None): DISARMED` → `test_security_vector[ctl-se-016]`; swapping the two armed levels → `test_security_vector[ctl-se-016]` |
+| S2 `nfc_access_events` | `_history_rows` (payload → rows), `_access_event` (one row → record), `_entry_user` (named user-name reader); the one-line `_entry_output` forwarder is folded into `_access_event`, where its `-1`/`0` documentation belongs | §NFC 3901-3931; `-1` denial and `0` first 2FA factor, so an absent output is `None` — vector `ctl-se-010` | output defaulting to `0` → `test_security_vector[ctl-se-010]`; empty user kept as text → `test_history_entries_accept_text_and_objects` |
+| S3 security `_whole` | `_number(value)` plus the integrality test — the same two steps shading and intercom use | §NFC codes are enumerations and bitmaps; a fraction is not one of them | fractions truncating to a code → `test_a_fraction_is_not_a_state_code` (new) |
+| I1 `_outputs` (intercom) | `_pushbutton_output(sub) -> IntercomOutput \| None` plus a comprehension | §Intercom 3527-3530: the sub-controls are the `Pushbutton` ones | matching every sub-control → `test_outputs_match_on_the_wire_type` |
+
+## R2.2 Correctness items
+
+* **R1 — `CentralAlarm` inherits `Control`.** `docs/provenance/interface/…
+  /security.pyi:135` declares `class CentralAlarm(Control)`; the module now says
+  the same and the `Central` import is gone from the class line (`Central` itself
+  stays in `shading.py`, unchanged). New test
+  `test_central_alarm_is_an_ordinary_control` pins `CentralAlarm.__mro__[1] is
+  Control` and `Central.__bases__ == (Control,)`. Mutation:
+  inheriting the shading central → that test fails.
+* **R2 — `NfcCodeTouch.output_command`.** Membership of the `1 … 6` enumeration is
+  tested on the number itself (`_output_number`), so `3.0` can no longer render
+  `output/3.0`, and `"3"`, `" 3 "`, `True`, `False`, `[3]` all raise
+  `LoxoneArgumentError(reason="argument_out_of_range")` instead of a `TypeError`.
+  Tests: `test_nfc_output_command_refuses_everything_that_is_not_a_member` (new)
+  alongside the round-1 range test
+  `test_nfc_output_command_refuses_outside_the_table`, which only tried values
+  Python could compare. Mutation: decoding through `_whole` first → the new test
+  fails.
+* **R3 — `lamelle_command` refuses non-finite input.** `_tilt_argument` reads the
+  number with `_number` (which is *no information* for a non-finite float, text
+  and a boolean) and refuses; an in-range number still clamps, so every round-1
+  clamp expectation is unchanged. Tests
+  `test_a_tilt_that_is_no_number_refuses_instead_of_clamping` (module function and
+  `Jalousie.lamelle_command`, for `nan`, `±inf`, `"tilt"`, `True`, `None`),
+  `test_a_jitter_that_is_no_number_refuses_too`, and
+  `test_numeric_text_is_read_as_the_number_it_spells` for the accepted text form.
+  Mutation: clamping a no-number to `0.0` → the first test fails.
+* **R4 — tests build controls through `tests/controls/fixtures.py`.** All three
+  modules now use `make_control` + `new_object_id` + `load_synthetic_house` and get
+  their `Control` from `parse_structure(house).controls[key]`; nothing assembles a
+  model object by hand any more, and `pushbutton(...)` returns a structure entry.
+  `VECTORS` is `Path(__file__).resolve().parents[2] / "docs/spec/vectors/…"` in all
+  three files, so the run does not depend on the working directory.
+  One consequence is documented in the test file rather than worked around: the
+  answer array of `IntercomV2` is a live payload, and the structure layer keeps
+  only `name → uuid` text in `states` (`parse._string_map`), so
+  `v2_with_answers(payload)` injects the value with `dataclasses.replace` on a
+  fixture-built, parsed control. That is a spec tension worth a look by the
+  structure lane, not something a controls lane may settle.
+* **R5 — mypy.** The two `arg-type` errors in `test_shading.py` are the two
+  `central_members(...)` payloads; both locals now carry
+  `dict[str, JsonValue]`. With the real wave-1 modules present, mypy reports
+  **0 errors in all six lane files** (§R2.3).
+* **R6 — this report.** §3 line 172 of round 1 said "acknowledge `ack`": that was
+  wrong, the word is **`quit`** — `alarm_ack_command()` returns `"quit"`
+  (`security.py:265-267`) and vector `ctl-se-004` expects `"quit"`. No test output
+  below is attributed to a stub: the wave-1 modules are real, and the failures that
+  remain in this tree are traced to files the lane repository does not carry (§R2.6).
+  Irrigation stays BLOCKED (§R2.6).
+
+## R2.3 Verification, round 2 (every number from a run in this tree)
+
+| command | result |
+|---|---|
+| `uv run --no-sync ruff check` on the six lane files | `All checks passed!` |
+| `uv run --no-sync ruff format --check` on the six lane files | `6 files already formatted` |
+| `uv run --no-sync ruff check .` (whole tree) | `Found 2226 errors`, in the sibling interface stubs (`climate.py` 443, `inputs.py` 265, `energy.py` 171, `lighting.py` 158, `media.py` 139 …); 0 in the six lane files |
+| `uv run --no-sync mypy` on the six lane files | **0 errors in `shading.py`, `security.py`, `intercom.py`, `test_shading.py`, `test_security.py`, `test_intercom.py`** |
+| `uv run --no-sync mypy` (whole tree) | `Found 367 errors in 8 files (checked 97 source files)`: `controls/climate.py` 165, `testing/server.py` 46, `controls/energy.py` 41, `controls/inputs.py` 40, `controls/system.py` 29, `controls/lighting.py` 27, `controls/daytimer.py` 13, `controls/weather.py` 6 — all sibling stubs, none in this lane |
+| `PYTHONPATH=src uv run --no-sync pytest tests/controls/test_{shading,security,intercom}.py` | **268 passed** (shading 97, security 105, intercom 66); 12 `@given` property tests |
+| same three files with `--cov-branch` | `shading.py 358 stmts 70 br 100%`, `security.py 332 stmts 58 br 100%`, `intercom.py 251 stmts 56 br 100%` — 100 % statements **and** branches per module |
+| `uv run --no-sync pytest` (whole tree, as written in the gate block) | `Interrupted: 10 errors during collection` — `tests/r3/*` (9) and `tests/test_package.py`, each `FileNotFoundError` for files the lane tree does not carry (runbook, guard scripts, `README.md`) |
+| same with `--ignore=tests/r3 --ignore=tests/test_package.py` | `1772 passed, 24 failed, 2 skipped, 19 errors`; the failures are `tests/meta/test_hook_wrappers.py` (11 errors), `tests/test_gitleaks_allowlist.py` (9), `tests/meta/test_opencode_patch_parser.py` (8 errors), `tests/meta/test_agent_files.py` (7), `tests/meta/test_guard_budget.py` (6), `tests/meta/test_repo_hygiene.py` (1), `tests/protocol/test_no_io_imports.py` (1 — the subprocess cannot import an uninstalled package). **Nothing under `tests/controls/`, `tests/structure/` or `tests/corpus/` fails**, so the wave-1 layers that consume these three modules are green |
+| `git ls-files -- <six lane paths>` | all six listed (nothing outside the row is tracked by this branch's work) |
+| vectors | `controls-shading-security-intercom.json`: 41 ids in the file, 41 collected and asserted (`ctl-sh` 18, `ctl-se` 16, `ctl-ic` 7), 0 unaccounted in either direction — checked by diffing the collected `[ctl-*-nnn]` ids against the JSON |
+| non-vacuity | 13 mutations, **13 caught**, 0 vacuous, tree byte-identical after the run |
+| interface conformance | see §R2.4 |
+| `uv run --no-sync prek run --files <six files> --skip provenance-gate` | large-files, private-key, end-of-files, trailing-whitespace, `ruff check`, `ruff format`, **gitleaks**, protected-files, guard-parity: **Passed**; `mypy --strict`: Failed (the 367 sibling-stub errors); `pytest-fast`: Failed (`No module named 'aioloxone'`, §R2.0); `provenance-gate`: Skipped by request — it cannot run (§R2.6) |
+| `uv run --no-sync prek run --all-files` | `Failed to run /…/scripts/provenance/run_gate.sh: No such file or directory` — the hook exists in `.pre-commit-config.yaml` but its script is not in the lane file set |
+
+The mutation matrix ran from `/tmp/r3_nonvacuity.py` (outside the repository;
+nothing in the lane tree is added or left modified — the three modules' sha256 is
+checked before and after). It backs up each module, applies one defect, runs that
+module's own test file with `-x --tb=no`, and restores.
+
+Mutation runs not required of this row: `mutmut` is installed (`mutmut` is in the
+base's dev group) but `pyproject.toml`'s `[tool.mutmut]` target set belongs to the
+protocol and auth lanes, and `docs/spec/vectors/controls-irrigation.json` is not
+mine to cover (§R2.6). `pytest-benchmark` likewise: no benchmark belongs to
+controls.
+
+## R2.4 Interface conformance, round 2
+
+`scripts/provenance/interface_check.py` is not in the lane file set, so the same
+question was answered from the committed snapshot with an AST comparison
+(`/tmp/r3_iface_check.py`, outside the repository): for every public name in
+`docs/provenance/interface/aioloxone/controls/{shading,security,intercom}.pyi` —
+module functions with their parameter names, kinds, annotations and defaults, class
+bases, methods with their decorators and signatures, dataclass fields, enum
+members, and every `__all__` entry.
+
+Result: `interface comparison: 1 problem, 16 additions`.
+
+* **The 1 problem** is `NfcAccessEvent.output`: the snapshot says `int`
+  (`security.pyi:102`), the module says `int | None`. The widening is forced by
+  the spec — "**A missing `output` decodes to `null`, never to `0`**"
+  (`docs/spec/controls/access-security.md`, §NFC history decoding, with
+  `ctl-se-010` as its vector) — so narrowing the field back to `int` would
+  fabricate the 2FA factor the spec forbids. **BLOCKED: contract moved** (§R2.6);
+  the field stays `int | None` until a CG ruling patches the snapshot.
+* **The 16 additions** are module constants the snapshot does not name
+  (`LAMELLE_JITTER`, `LAMELLE_JITTER_LIMIT`, `AUTO_*_STATE`, `GATE_ANIMATIONS`,
+  `JALOUSIE_ANIMATIONS`, `NFC_*`, `SMOKE_CAUSE_BITS`,
+  `ALARM_MOVEMENT_ENABLE_ARGUMENT`, `BELL_RINGING_THRESHOLD`,
+  `INTERCOM_DEVICE_STATES`, and the new `ALARM_MODE_BY_STATES`). None is in
+  `__all__`; `__all__` matches the snapshot exactly in all three modules.
+* No public name was removed, no signature, base, dataclass field or enum member
+  changed, apart from the one widening above. `CentralAlarm` now matches its
+  snapshot base exactly (R1).
+
+## R2.5 Corrections to the round-1 text
+
+* §3: "acknowledge `ack`" → the acknowledge word is **`quit`** (code
+  `security.py:265-267`, vector `ctl-se-004`). The rest of that sentence — `off`
+  for disarm, `delayedon/0` and `delayedon/1` for the two arm modes — is right.
+* §5 and §6.3: the interface and mypy findings are no longer attributed to
+  `structure/model.py` or other stubs. The wave-1 modules are real in this base;
+  the lane's own six files are mypy-clean and the only interface question left is
+  `NfcAccessEvent.output` (§R2.4).
+* §6.1: "0 errors" held for the six lane files and still holds; the whole-tree
+  number in this tree is 2226 findings in the sibling stubs, and `ruff check`
+  cannot be run with `--fix` here for that reason (§R2.6).
+
+## R2.6 Blocked items (round 2)
+
+1. **BLOCKED: gate reference/tooling.** `scripts/provenance/run_gate.sh`,
+   `scripts/provenance/interface_check.py` and `scripts/r3/gate.sh` are not in the
+   lane file set (`git ls-files | grep scripts/provenance` → nothing) and no
+   shared checkout is reachable from this sandbox. So
+   `PROVENANCE_TARGETS='<six paths>' uv run --no-sync scripts/provenance/run_gate.sh
+   --blocking --prerewrite 7de6aed` and
+   `uv run --no-sync python scripts/provenance/interface_check.py <three src paths>`
+   could not be run, in round 1 or now. The binding runs belong to the
+   orchestrator: `scripts/r3/gate.sh controls-shading` after
+   `scripts/r3/import-lane.sh`. The similarity numbers in §6 of round 1 were
+   produced in a session where a shared checkout was reachable; treat the
+   orchestrator's run as the only witness.
+2. **BLOCKED: contract moved** (one item). `NfcAccessEvent.output`: snapshot `int`
+   vs spec-mandated `int | None` with vector `ctl-se-010`. Needs a CG ruling; the
+   snapshot patch is the fix, not the field.
+3. **BLOCKED: irrigation.** My row names `docs/spec/controls/irrigation.md` and the
+   10 `ctl-ir-*` vectors of `controls-irrigation.json`, but the row's rebuild list
+   has no irrigation module, `git ls-files` shows no
+   `src/aioloxone/controls/irrigation.py`, and `docs/provenance/interface/…/controls/`
+   carries no `irrigation.pyi`. With no interface to conform to there is nothing
+   legal to implement. **The owner must add `irrigation.pyi` to the snapshot and a
+   row that owns `controls/irrigation.py`** (or move `ctl-ir-001…010` to that row);
+   until then 0 of those 10 vectors are covered by any test in the repository.
+4. **BLOCKED: integration smoke.** As §7.1 of round 1: the lane sandbox denies the
+   reference root and `git worktree add` under `CLEAN_ROOM=1`. The orchestrator
+   runs the smoke block against the imported branch. The in-tree substitute is
+   §R2.3's whole-suite line: the structure, corpus and controls-boundary suites
+   pass against these three modules.
+5. **BLOCKED: `scripts/check_coverage.py`** — not in the lane file set; the
+   per-module 100 % figures above are the substitute.
+6. **Not blocked, but worth the orchestrator's attention:** `pyproject.toml` names a
+   `README.md` that `2876b21` does not carry, so no lane can `uv sync` its own
+   project. Adding `README.md` to the lane file set (or `--no-install-project` +
+   `PYTHONPATH=src` in the runbook's lane loop) would make
+   `uv run --no-sync pytest`, the `pytest-fast` hook and
+   `tests/test_package.py` behave the same inside a lane as outside it.
+
+## R2.7 Round-2 commits (this repository's ids)
+
+| id | subject | items |
+|---|---|---|
+| `42cbd87` | `controls: read shading rows one entry at a time, refuse a tilt with no number` | D1, D2, D3, R3, R4, R5 (shading) |
+| `03d62f6` | `controls: decide the alarm mode from the state pair, read NFC rows one by one` | S1, S2, S3, R1, R2, R4, R5 (security) |
+| `1c9755f` | `controls: read intercom pushbutton outputs with one reader` | I1, R4, R5 (intercom) |
+| this report | `docs: report the round-2 review fixes for the controls-shading lane` | R6 |
+
+No commit carries an AI attribution trailer, an `Assisted-by:`, or a
+`Signed-off-by:`; the human sending the PR signs the DCO and discloses the AI help
+in the PR description.
+
+## R2.8 Clean-room statement, round 2
+
+Nothing that `.r3-forbidden` lists was opened in this session, in either sense the
+rule cares about: no `git show`, `git log -p`, `git blame`, `git diff`, `read` or
+`grep` touched the sibling lanes' modules or tests, `legacy/`, the reference
+project, any installed reference package, or any other checkout's `src/`, `tests/`
+or `dist/`. The only paths of that list this session read are **this lane's own
+three modules and their tests** — the files this lane rebuilt, which hold this
+lane's own code and nothing else. Inputs were `AGENTS.md`, the lane row, `WP-R` §3
+§4 §5 §7.3, `docs/spec/**` (including `controls/README.md`, `shading.md`,
+`access-security.md`, `intercom.md`, `irrigation.md` and both vector files),
+`docs/provenance/interface/**`, `docs/provenance/contract-gate.md`, `LIVE-CHECKS.md`,
+the wave-1 modules named as readable by the orchestrator's note
+(`structure`, `protocol`, `contract`, `redaction`) and `tests/controls/fixtures.py`
+plus `tests/fixtures/structure/synthetic-house.json`. No dependency was added,
+`uv.lock` is byte-identical to the base, and no file outside the six lane paths and
+this report was written.
