@@ -1,8 +1,8 @@
 """``MiniserverClient`` against the fake Miniserver over loopback (transport §3-§6, §8).
 
 No mock of ``aiohttp``: the client runs on a real ``ClientSession`` the test
-owns, against :class:`~tests.transport.conftest.SpecFake` (the shipped fake plus
-the bridge stub described in ``conftest.py``).
+owns, against the shipped :class:`~aioloxone.testing.FakeMiniserver`, steered
+through its public API only (``docs/spec/testing.md``).
 """
 
 from __future__ import annotations
@@ -43,18 +43,21 @@ from aioloxone.testing import (
     SWITCH_ACTION_UUID,
     SWITCH_STATE_UUID,
     TEXT_STATE_UUID,
+    FakeMiniserver,
     Fault,
+    SentCommand,
     UserAccount,
     default_states,
     default_structure,
 )
+from aioloxone.transport import tuning
 
 from .conftest import (
     PASSWORD,
     USER,
+    InstantClock,
     ManualClock,
     RequestLog,
-    SpecFake,
     eventually,
     make_client,
     settle,
@@ -64,8 +67,13 @@ from .conftest import (
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
 
-def _routes(fake: SpecFake) -> list[str]:
+def _routes(fake: FakeMiniserver) -> list[str]:
     return [sent.route for sent in fake.sent if sent.route != "keepalive"]
+
+
+def _ws(fake: FakeMiniserver, since: int = 0) -> list[SentCommand]:
+    """The websocket commands from ``since`` on (the fake records the HTTP probe too, testing §5.1)."""
+    return [sent for sent in fake.sent[since:] if sent.transport == "ws" and sent.route != "keepalive"]
 
 
 class MemoryStore:
@@ -83,7 +91,7 @@ class MemoryStore:
         self.stored = (body, last_modified)
 
 
-async def _connected(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Any:
+async def _connected(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Any:
     client = make_client(fake, http, **kw)
     clients.append(client)
     await client.connect()
@@ -95,29 +103,32 @@ async def _connected(fake: SpecFake, http: aiohttp.ClientSession, clients: list[
 
 
 async def test_bootstrap_runs_in_the_documented_order(
-    fake: SpecFake, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
     await client.connect()
     assert request_log.paths == ["/jdev/cfg/apiKey", "/jdev/sys/getPublicKey", "/ws/rfc6455"]
-    assert _routes(fake) == [
-        "jdev/sys/keyexchange",
-        "jdev/sys/getkey2",
-        "jdev/sys/getjwt",
-        "jdev/sps/LoxAPPversion3",
-        "data",
+    # The fake records the two HTTP requests too (testing §9.3 kit-bootstrap-routes).
+    assert [(sent.route, sent.transport) for sent in fake.sent] == [
+        ("jdev/cfg/apiKey", "http"),
+        ("jdev/sys/getPublicKey", "http"),
+        ("jdev/sys/keyexchange", "ws"),
+        ("jdev/sys/getkey2", "ws"),
+        ("jdev/sys/getjwt", "ws"),
+        ("jdev/sps/LoxAPPversion3", "ws"),
+        ("data", "ws"),
     ]
     assert fake.sent[-1].command == "data/LoxAPP3.json"
     assert not fake.sent[-1].encrypted
-    assert not fake.sent[3].encrypted  # the version token travels plain (transport §3.4)
+    assert not _ws(fake)[3].encrypted  # the version token travels plain (transport §3.4)
     await client.start_updates()
     assert _routes(fake)[-1] == "jdev/sps/enablebinstatusupdate"
     assert "getcertificate" not in " ".join(request_log.paths)
 
 
 async def test_the_injected_session_carries_every_request(
-    fake: SpecFake,
+    fake: FakeMiniserver,
     http: aiohttp.ClientSession,
     request_log: RequestLog,
     clients: list[Any],
@@ -138,7 +149,7 @@ async def test_the_injected_session_carries_every_request(
 
 
 async def test_connect_returns_with_the_structure_and_nothing_delivered(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
@@ -159,7 +170,7 @@ async def test_connect_returns_with_the_structure_and_nothing_delivered(
 
 
 async def test_connected_only_after_the_initial_tables(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
@@ -199,16 +210,18 @@ async def test_the_initial_tables_window_ends_the_pass(
 
 
 async def test_the_text_file_may_arrive_under_identifier_0(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    fake.file_identifier = int(MessageType.TEXT)
+    fake = await fake_factory(spec_config(file_identifier=int(MessageType.TEXT)))
     client = make_client(fake, http)
     clients.append(client)
     await client.connect()
     assert client.structure.last_modified == fake.last_modified
 
 
-async def test_a_cache_hit_skips_the_download(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_a_cache_hit_skips_the_download(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     store = MemoryStore()
     first = make_client(fake, http, structure_store=store)
     clients.append(first)
@@ -225,7 +238,7 @@ async def test_a_cache_hit_skips_the_download(fake: SpecFake, http: aiohttp.Clie
 
 
 async def test_a_changed_marker_downloads_again(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     store = MemoryStore((b'{"lastModified": "old"}', "old"))
     client = make_client(fake, http, structure_store=store)
@@ -236,7 +249,7 @@ async def test_a_changed_marker_downloads_again(
 
 
 async def test_the_token_path_reuses_a_stored_token(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     tokens: list[TokenChanged] = []
     first = make_client(fake, http)
@@ -251,15 +264,16 @@ async def test_the_token_path_reuses_a_stored_token(
     second = make_client(fake, http, token=changed.token)
     clients.append(second)
     await second.connect()
-    routes = [sent.route for sent in fake.sent[before:]]
+    sent = _ws(fake, before)
+    routes = [item.route for item in sent]
     assert routes[:3] == ["jdev/sys/keyexchange", "jdev/sys/getkey", "authwithtoken"]
     assert "jdev/sys/getjwt" not in routes
-    assert not fake.sent[before + 1].encrypted  # the pre-auth getkey is plain (auth §7.6)
+    assert not sent[1].encrypted  # the pre-auth getkey is plain (auth §7.6)
     assert second.client_uuid == first.client_uuid
 
 
 async def test_a_wrong_password_is_the_credentials_error(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http, password="wrong")
     clients.append(client)
@@ -269,7 +283,7 @@ async def test_a_wrong_password_is_the_credentials_error(
 
 
 async def test_close_4006_on_open_is_the_user_disabled_error(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     fake.inject(Fault.CLOSE_4006)
     client = make_client(fake, http)
@@ -281,30 +295,50 @@ async def test_close_4006_on_open_is_the_user_disabled_error(
 
 
 async def test_a_refused_upgrade_carries_the_status(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
 ) -> None:
-    fake.inject(Fault.REFUSE_CONNECTIONS)
+    fake.inject(Fault.HTTP_STATUS, code=503, path="/ws/rfc6455")  # only the upgrade is refused (testing §4.1a)
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneConnectionError) as caught:
         await client.connect()
     assert caught.value.code == 503
+    assert request_log.paths == ["/jdev/cfg/apiKey", "/jdev/sys/getPublicKey", "/ws/rfc6455"]
+    assert _ws(fake) == []
+
+
+async def test_refused_connections_exhaust_the_bootstrap_budget(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
+) -> None:
+    """``REFUSE_CONNECTIONS`` drops TCP with no status (testing §4.2): §3.3's budget, then §3.6 row 9."""
+    # More refusals than the budget has tries: aiohttp may re-send a GET whose
+    # connection dropped on its own, and that silent re-send spends a refusal too.
+    fake.inject(Fault.REFUSE_CONNECTIONS, count=4 * tuning.HTTP_CONNECT_TRIES)
+    clock = InstantClock()
+    client = make_client(fake, http, clock=clock)
+    clients.append(client)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await client.connect()
+    assert caught.value.code is None  # no socket was ever answered: there is no status to carry
+    assert request_log.paths == ["/jdev/cfg/apiKey"] * tuning.HTTP_CONNECT_TRIES
+    assert clock.sleeps == [1.0, 2.0]
+    assert fake.sent == ()
 
 
 async def test_firmware_below_the_floor_is_refused_before_the_socket(
-    fake: SpecFake, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
+    fake_factory: Any, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
 ) -> None:
-    fake.probe_version = "9.3.2.20"
+    fake = await fake_factory(spec_config(firmware_version="9.3.2.20"))
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneUnsupportedError):
         await client.connect()
     assert request_log.paths == ["/jdev/cfg/apiKey"]
-    assert fake.sent == ()
+    assert [(sent.route, sent.transport) for sent in fake.sent] == [("jdev/cfg/apiKey", "http")]
 
 
 async def test_a_configuration_refusal_comes_before_any_traffic(
-    fake: SpecFake, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: RequestLog, clients: list[Any]
 ) -> None:
     client = make_client(fake, http, host=fake.url.replace("http://", "https://"), ssl=False)
     clients.append(client)
@@ -315,7 +349,7 @@ async def test_a_configuration_refusal_comes_before_any_traffic(
 
 
 async def test_remote_resolution_dials_the_resolved_device(
-    fake: SpecFake, http: aiohttp.ClientSession, serve: Any, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, serve: Any, clients: list[Any]
 ) -> None:
     from aiohttp import web
 
@@ -339,8 +373,10 @@ async def test_remote_resolution_dials_the_resolved_device(
     assert (client.target.host, client.target.port) == ("127.0.0.1", port)
 
 
-async def test_the_session_reports_its_probe(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
-    fake.https_status = 2
+async def test_the_session_reports_its_probe(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    fake = await fake_factory(spec_config(https_status=2))
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneConnectionError):
@@ -362,19 +398,23 @@ async def test_the_session_reports_its_probe(fake: SpecFake, http: aiohttp.Clien
 
 
 async def test_two_concurrent_commands_are_correlated(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
+    # Echo rules give each command its own reply value; without them both answer
+    # the "0" of the Code 200 algebra (testing §2), which proves no correlation.
+    fake.echo(SWITCH_ACTION_UUID, None, SWITCH_STATE_UUID)
+    fake.echo(DIMMER_VALUE_UUID, None, DIMMER_VALUE_UUID)
     first, second = await asyncio.gather(
         client.command(Command(uuid=SWITCH_ACTION_UUID, action="on")),
         client.command(Command(uuid=DIMMER_VALUE_UUID, action="42")),
     )
-    assert (first.code, first.value, first.verified) == (200, "OK", None)
-    assert (second.code, second.value) == (200, "OK")
+    assert (first.code, first.value, first.verified) == (200, "1", None)
+    assert (second.code, second.value) == (200, "42")
 
 
 async def test_code_200_zero_with_verify_is_not_verified(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     unknown = "c0ffee99-0001-0002-0304050607080999"
@@ -386,7 +426,7 @@ async def test_code_200_zero_with_verify_is_not_verified(
     assert (result.code, result.value, result.verified) == (200, "0", False)
 
 
-async def test_the_echo_rule_verifies(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_the_echo_rule_verifies(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> None:
     client = await _connected(fake, http, clients)
     fake.echo(SWITCH_ACTION_UUID, None, SWITCH_STATE_UUID)
     result = await client.command(
@@ -396,7 +436,7 @@ async def test_the_echo_rule_verifies(fake: SpecFake, http: aiohttp.ClientSessio
 
 
 async def test_a_different_streamed_value_is_not_verified(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     fake.echo(SWITCH_ACTION_UUID, None, SWITCH_STATE_UUID, value=0.5)
@@ -406,9 +446,11 @@ async def test_a_different_streamed_value_is_not_verified(
     assert result.verified is False
 
 
-async def test_a_non_success_code_is_rejected(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_a_non_success_code_is_rejected(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
-    fake.inject(Fault.LL_CODE_503)
+    fake.inject(Fault.LL_CODE_503, route="jdev/sps/io")  # an LL fault hits token commands unless routed (§4.1a)
     with pytest.raises(LoxoneCommandRejected) as caught:
         await client.command(
             Command(
@@ -418,7 +460,9 @@ async def test_a_non_success_code_is_rejected(fake: SpecFake, http: aiohttp.Clie
     assert caught.value.code == 503
 
 
-async def test_no_reply_is_the_timeout_error(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_no_reply_is_the_timeout_error(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients, command_timeout=0.2)
     fake.inject(Fault.NO_REPLIES)
     with pytest.raises(LoxoneTimeoutError):
@@ -426,7 +470,7 @@ async def test_no_reply_is_the_timeout_error(fake: SpecFake, http: aiohttp.Clien
 
 
 async def test_a_secured_control_is_refused_before_sending(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     before = len(fake.sent)
@@ -457,7 +501,7 @@ async def test_a_locked_control_is_refused_before_sending(
 
 
 async def test_a_secured_command_succeeds_and_hides_its_code(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
     client = await _connected(fake, http, clients)
@@ -477,7 +521,7 @@ async def test_a_secured_command_succeeds_and_hides_its_code(
 
 
 async def test_a_wrong_visualisation_code_is_the_secured_code_error(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     with pytest.raises(LoxoneSecuredCodeError):
@@ -486,7 +530,7 @@ async def test_a_wrong_visualisation_code_is_the_secured_code_error(
     assert result.code == 200
 
 
-async def test_secured_command_expired(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_secured_command_expired(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> None:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock)
     clients.append(client)
@@ -503,10 +547,10 @@ async def test_secured_command_expired(fake: SpecFake, http: aiohttp.ClientSessi
 
 
 async def test_a_refused_salt_fails_only_its_entry(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
-    fake.inject(Fault.LL_CODE_503)
+    fake.inject(Fault.LL_CODE_503, route="jdev/sys/getvisusalt")
     with pytest.raises(LoxoneCommandRejected) as caught:
         await client.secured_command(Command(uuid=SECURED_ACTION_UUID, action="on"), "0000")
     assert caught.value.reason == "salt-rejected"
@@ -514,7 +558,7 @@ async def test_a_refused_salt_fails_only_its_entry(
 
 
 async def test_secured_details_are_read_encrypted(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
     secret = "sip-secret-value"  # noqa: S105 - a synthetic stream credential the test hunts for
@@ -536,17 +580,19 @@ async def test_secured_details_are_read_encrypted(
 
 
 async def test_secured_details_without_an_object_is_refused(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     with pytest.raises(LoxoneProtocolError):
         await client.secured_details(SECURED_ACTION_UUID)
-    fake.inject(Fault.LL_CODE_503)
+    fake.inject(Fault.LL_CODE_503, route=f"jdev/sps/io/{SECURED_ACTION_UUID}/securedDetails")
     with pytest.raises(LoxoneCommandRejected):
         await client.secured_details(SECURED_ACTION_UUID)
 
 
-async def test_commands_need_an_open_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_commands_need_an_open_pass(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneConnectionError):
@@ -557,7 +603,7 @@ async def test_commands_need_an_open_pass(fake: SpecFake, http: aiohttp.ClientSe
 
 
 async def test_keepalive_is_sent_every_30_seconds(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock)
@@ -578,7 +624,7 @@ async def test_keepalive_is_sent_every_30_seconds(
 
 
 async def test_the_watchdog_ends_a_stalled_pass(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock)
@@ -593,7 +639,9 @@ async def test_the_watchdog_ends_a_stalled_pass(
     await eventually(lambda: fake.connections == 0)
 
 
-async def test_out_of_service_ends_the_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_out_of_service_ends_the_pass(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
     events: list[object] = []
     client.subscribe_events(events.append)
@@ -605,7 +653,7 @@ async def test_out_of_service_ends_the_pass(fake: SpecFake, http: aiohttp.Client
 
 
 async def test_a_server_close_is_surfaced_with_its_code(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     fake.inject(Fault.CLOSE_4007)
@@ -615,7 +663,9 @@ async def test_a_server_close_is_surfaced_with_its_code(
     assert ended.close_code == 4007
 
 
-async def test_a_framing_error_ends_the_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_a_framing_error_ends_the_pass(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
     fake.inject(Fault.GARBAGE_HEADER)
     fake.push(SWITCH_STATE_UUID, 1.0)
@@ -627,7 +677,7 @@ async def test_a_framing_error_ends_the_pass(fake: SpecFake, http: aiohttp.Clien
 
 
 async def test_a_raising_subscriber_never_stops_delivery(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     client = await _connected(fake, http, clients)
     received: list[float | str] = []
@@ -651,7 +701,7 @@ async def test_a_raising_subscriber_never_stops_delivery(
     assert result.code == 200
 
 
-async def test_unsubscribe_is_safe_twice(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_unsubscribe_is_safe_twice(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> None:
     client = await _connected(fake, http, clients)
     received: list[object] = []
     unsubscribe = client.subscribe(SWITCH_STATE_UUID, received.append)
@@ -666,7 +716,9 @@ async def test_unsubscribe_is_safe_twice(fake: SpecFake, http: aiohttp.ClientSes
     assert received == []
 
 
-async def test_text_states_reach_both_streams(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_text_states_reach_both_streams(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
     values: list[StateValue] = []
     events: list[object] = []
@@ -682,7 +734,7 @@ async def test_text_states_reach_both_streams(fake: SpecFake, http: aiohttp.Clie
 
 
 async def test_close_leaves_no_task_and_sends_no_killtoken(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     before = asyncio.all_tasks()
     client = await _connected(fake, http, clients)
@@ -703,7 +755,7 @@ async def test_close_leaves_no_task_and_sends_no_killtoken(
 
 
 async def test_close_during_connect_leaves_nothing(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     before = asyncio.all_tasks()
     client = make_client(fake, http)
@@ -718,7 +770,7 @@ async def test_close_during_connect_leaves_nothing(
     assert asyncio.all_tasks() - before == set()
 
 
-async def test_kill_token_is_explicit(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_kill_token_is_explicit(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> None:
     client = await _connected(fake, http, clients)
     issued = fake.issued_tokens[-1]
     await client.kill_token()
@@ -728,7 +780,7 @@ async def test_kill_token_is_explicit(fake: SpecFake, http: aiohttp.ClientSessio
 
 
 async def test_kill_token_without_a_pass_is_local(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
@@ -740,7 +792,9 @@ async def test_kill_token_without_a_pass_is_local(
     assert "jdev/sys/killtoken" not in _routes(fake)
 
 
-async def test_stats_count_both_directions(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_stats_count_both_directions(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
     stats = client.stats
     assert stats.messages_in > 0

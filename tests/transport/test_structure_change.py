@@ -6,11 +6,12 @@ sees the structure the event announces, and no state of a newly-appearing
 control reaches a subscriber before the event (contract ordering guarantee 3).
 """
 
-# ruff: noqa: SLF001 - the tests add a control to the fake's served document
+# ruff: noqa: SLF001 - the tests read the client's file waiter and hold buffer
 
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import aiohttp
@@ -21,12 +22,13 @@ from aioloxone.testing import (
     CATEGORY_UUID,
     ROOM_UUID,
     SWITCH_ACTION_UUID,
+    FakeMiniserver,
     Fault,
     default_states,
     default_structure,
 )
 
-from .conftest import FACTOR, Live, SpecFake, eventually, finish, spec_config, start_live
+from .conftest import FACTOR, Live, eventually, finish, spec_config, start_live
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
@@ -37,19 +39,24 @@ NEW_MARKER = "2026-02-02T02:02:02"
 
 
 @pytest.fixture
-async def watched(fake_factory: Any) -> SpecFake:
+async def watched(fake_factory: Any) -> FakeMiniserver:
     """A fake whose structure publishes the ``modifications`` global state (structure SR-3.3)."""
     structure = default_structure()
     structure["globalStates"] = {"modifications": MODIFICATIONS_UUID}
     states = dict(default_states())
     states[MODIFICATIONS_UUID] = 0.0
-    made: SpecFake = await fake_factory(spec_config(structure=structure, states=states))
+    made: FakeMiniserver = await fake_factory(spec_config(structure=structure, states=states))
     return made
 
 
-def _deploy(fake: SpecFake) -> None:
-    """Change the served structure the way a deploy would: a new control, a new marker."""
-    fake._structure["controls"][NEW_CONTROL_UUID] = {
+def _deploy(fake: FakeMiniserver) -> None:
+    """Change the served structure the way a deploy would: a new control, a new marker.
+
+    The new document is served verbatim through ``structure_text`` (testing §3,
+    K5); ``set_last_modified`` moves the version token with it.
+    """
+    document = fake.config.resolved_structure()
+    document["controls"][NEW_CONTROL_UUID] = {
         "name": "New Switch",
         "type": "Switch",
         "uuidAction": NEW_CONTROL_UUID,
@@ -58,6 +65,8 @@ def _deploy(fake: SpecFake) -> None:
         "isSecured": False,
         "states": {"value": NEW_STATE_UUID},
     }
+    document["lastModified"] = NEW_MARKER
+    fake.config.structure_text = json.dumps(document)
     fake.feed(NEW_STATE_UUID, 1.0)
     fake.set_last_modified(NEW_MARKER)
 
@@ -84,12 +93,12 @@ def _watch(live: Live) -> list[str]:
     return order
 
 
-def _downloads(fake: SpecFake) -> int:
+def _downloads(fake: FakeMiniserver) -> int:
     return [sent.command for sent in fake.sent].count("data/LoxAPP3.json")
 
 
 async def test_a_changed_structure_on_reconnect_is_applied_then_announced_then_its_states_flow(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     order = _watch(live)
@@ -109,7 +118,7 @@ async def test_a_changed_structure_on_reconnect_is_applied_then_announced_then_i
 
 
 async def test_an_unchanged_structure_on_reconnect_is_neither_downloaded_nor_announced(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
@@ -121,7 +130,7 @@ async def test_an_unchanged_structure_on_reconnect_is_neither_downloaded_nor_ann
 
 
 async def test_a_modifications_push_rechecks_on_the_live_socket(
-    watched: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    watched: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """The push triggers §3.4's gate at once, on the live socket; the push itself is held until after the event."""
     live = await start_live(watched, http, clients)
@@ -143,7 +152,7 @@ async def test_a_modifications_push_rechecks_on_the_live_socket(
 
 
 async def test_an_unchanged_modifications_value_triggers_nothing(
-    watched: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    watched: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(watched, http, clients)
     order = _watch(live)
@@ -155,7 +164,7 @@ async def test_an_unchanged_modifications_value_triggers_nothing(
 
 
 async def test_a_recheck_that_finds_no_change_announces_nothing(
-    watched: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    watched: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(watched, http, clients)
     order = _watch(live)
@@ -168,23 +177,42 @@ async def test_a_recheck_that_finds_no_change_announces_nothing(
 
 
 async def test_a_command_reply_inside_the_file_window_is_not_taken_for_the_file(
-    watched: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    watched: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """On the live socket a command can be outstanding while the file is: its LL reply is its own."""
     live = await start_live(watched, http, clients)
     order = _watch(live)
-    release = asyncio.Event()
-    watched.held_replies["jdev/sps/io"] = release  # the command's reply waits ...
+    commands: list[asyncio.Task[Any]] = []
     gate = asyncio.Event()
-    watched.file_gate = gate  # ... and so does the file
-    command = asyncio.create_task(live.client.command(Command(uuid=SWITCH_ACTION_UUID, action="on")))
-    await eventually(lambda: "jdev/sps/io" not in watched.held_replies)
+
+    # The fake serves one frame at a time per socket (testing §5.4), so the frame
+    # order is built with handlers that return None (the core answer follows):
+    # version token, then the command, then the file request.
+    async def version(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        sent = live.client.stats.messages_out
+        commands.append(asyncio.create_task(live.client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))))
+        await eventually(lambda: live.client.stats.messages_out > sent)  # on the wire before the version answer
+
+    async def io(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await eventually(lambda: live.client._file_waiter is not None)  # answer inside the file window
+
+    async def structure_file(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await gate.wait()  # the file waits for the test
+
+    watched.add_handler("jdev/sps/LoxAPPversion3", version)
+    watched.add_handler("jdev/sps/io", io)
+    watched.add_handler("data/LoxAPP3.json", structure_file)
     _deploy(watched)
     watched.push(MODIFICATIONS_UUID, 1.0)
-    await eventually(lambda: _downloads(watched) == 2)  # the live re-check's file request is outstanding
-    release.set()  # the command's LL reply now arrives inside the file window
-    result = await asyncio.wait_for(command, 5)
+    await eventually(lambda: bool(commands))
+    result = await asyncio.wait_for(commands[0], 5)  # its LL reply came while the file was outstanding
     assert result.code == 200
+    assert _downloads(watched) == 2  # the live re-check's file request is outstanding
+    assert live.client._file_waiter is not None
+    assert not live.client._file_waiter.done()
     watched.push(NEW_STATE_UUID, 0.0)  # a state of the new control, pushed while the file is outstanding
     await eventually(lambda: len(live.client._held) == 2)  # held behind the re-check, in arrival order
     assert "new-state" not in order
@@ -197,16 +225,16 @@ async def test_a_command_reply_inside_the_file_window_is_not_taken_for_the_file(
 
 
 async def test_a_failed_recheck_ends_the_pass_and_the_next_pass_rechecks(
-    watched: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    watched: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(watched, http, clients)
     order = _watch(live)
     _deploy(watched)
-    watched.file_close_code = 1011  # the live download is answered with a close
+    watched.inject(Fault.CLOSE_1011, route="data/LoxAPP3.json")  # the live download is answered with a close
     watched.push(MODIFICATIONS_UUID, 1.0)
     await eventually(lambda: live.client.state is ConnectionState.RECONNECTING)
     assert "structure_changed" not in order
-    watched.file_close_code = None
+    assert _downloads(watched) == 2  # the fault fired on the file request and is spent (count 1)
     await live.back_off(1 * FACTOR)
     await live.connected()
     assert order.index("structure_changed") < order.index("new-state")

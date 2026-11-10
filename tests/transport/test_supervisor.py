@@ -1,7 +1,7 @@
 """The supervisor against the fake Miniserver: one test per policy row, flips, back-off, close (transport §7).
 
-Every row test drives the fake's fault injection (or the stub's
-``scripted_codes``) and asserts three things: the exact event sequence, the
+Every row test drives the fake's fault injection (testing §4.1a, ``route=``
+included) or its ``ll_code_401`` knob (testing §3), and asserts three things: the exact event sequence, the
 back-off the supervisor scheduled on the injected clock (the jitter source is a
 fixed factor, so the schedule is exact), and what the fake recorded. No test
 sleeps on the wall clock: the back-off is passed by advancing a
@@ -36,7 +36,7 @@ from aioloxone.errors import (
     LoxoneUserDisabledError,
 )
 from aioloxone.protocol.framing import MessageType
-from aioloxone.testing import SWITCH_STATE_UUID, Fault
+from aioloxone.testing import SWITCH_STATE_UUID, FakeMiniserver, Fault, LlCode401
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 
 from .conftest import (
@@ -44,7 +44,6 @@ from .conftest import (
     FixedRng,
     ManualClock,
     RequestLog,
-    SpecFake,
     eventually,
     finish,
     make_client,
@@ -66,7 +65,7 @@ AUTH_REQUIRED = ConnectionState.AUTH_REQUIRED.value
 
 @pytest.mark.parametrize("code", [1000, 1001, 1011, 1009, 1012, 1013])
 async def test_an_ordinary_close_reconnects_on_the_schedule(
-    code: int, fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    code: int, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Rows close 1000/1001/1006/1011, close 1009 and close 1012/1013: the plain schedule, the standard flip."""
     live = await start_live(fake, http, clients)
@@ -84,7 +83,7 @@ async def test_an_ordinary_close_reconnects_on_the_schedule(
 
 
 async def test_an_abrupt_tcp_drop_is_the_network_row(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.DROP_TCP)
@@ -95,7 +94,7 @@ async def test_an_abrupt_tcp_drop_is_the_network_row(
 
 
 async def test_the_watchdog_ending_is_the_network_row(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     for _ in range(5):
@@ -111,7 +110,7 @@ async def test_the_watchdog_ending_is_the_network_row(
 
 
 async def test_an_unlisted_close_code_reconnects_with_its_reason(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row "any other server-sent close code": survive it, name it on the flip, no auth action."""
     live = await start_live(fake, http, clients)
@@ -125,7 +124,7 @@ async def test_an_unlisted_close_code_reconnects_with_its_reason(
 
 
 async def test_a_firmware_update_backs_off_at_least_a_minute(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row close 4007: the 60 s floor, the reason on the flip, no extra reauthentication."""
     live = await start_live(fake, http, clients)
@@ -140,7 +139,7 @@ async def test_a_firmware_update_backs_off_at_least_a_minute(
 
 @pytest.mark.parametrize("fault", [Fault.CLOSE_4004, Fault.CLOSE_4005])
 async def test_a_user_change_reconnects_promptly_from_attempt_zero(
-    fault: Fault, fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fault: Fault, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row close 4004/4005: ``reset_backoff`` — after two failed attempts the next delay is attempt 0's again."""
     live = await start_live(fake, http, clients)
@@ -162,12 +161,12 @@ async def test_a_user_change_reconnects_promptly_from_attempt_zero(
 
 
 async def test_slots_exhausted_is_reported_once_per_outage(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row close 4008 / LL 901: keep trying, one ``SlotsExhausted`` for the whole outage."""
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_4008)
-    fake.inject(Fault.LL_CODE_901)  # the next pass's key exchange is answered 901
+    fake.inject(Fault.LL_CODE_901)  # the next pass's token command is answered 901 (testing §4.1a)
     await live.back_off(1 * FACTOR)
     await live.back_off(2 * FACTOR)
     await live.connected()
@@ -180,13 +179,13 @@ async def test_slots_exhausted_is_reported_once_per_outage(
 
 
 async def test_out_of_service_is_reported_once_per_outage(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row LL 503 / out-of-service header: back off, one ``OutOfService``, the token path unchanged."""
     live = await start_live(fake, http, clients)
     fake.inject(Fault.OUT_OF_SERVICE)
     fake.push(SWITCH_STATE_UUID, 1.0)  # the next binary message carries the header instead
-    fake.inject(Fault.LL_CODE_503)  # the next pass's key exchange is answered 503
+    fake.inject(Fault.LL_CODE_503)  # the next pass's token command is answered 503 (testing §4.1a)
     await live.back_off(1 * FACTOR)
     mark = live.mark()
     await live.back_off(2 * FACTOR)
@@ -196,13 +195,26 @@ async def test_out_of_service_is_reported_once_per_outage(
     await finish(live)
 
 
-async def test_the_auth_deadline_is_retried(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
-    """Row LL 420: an ordinary retry on the schedule."""
+async def test_the_auth_deadline_is_retried(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Row LL 420: an ordinary retry on the schedule.
+
+    ``AUTH_TIMEOUT`` is testing §4.2's trigger for the row: the fake answers
+    ``420`` and closes at ``auth_deadline`` (zero here: right after the
+    handshake). It holds until cleared, so it is cleared before the next pass.
+    """
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["jdev/sys/getkey"] = [420]  # the next pass's token key request
+    fake.config.auth_deadline = 0.0
+    fake.inject(Fault.AUTH_TIMEOUT)
+    opened = fake.connections_opened
     await live.back_off(1 * FACTOR)
-    await live.back_off(2 * FACTOR)
+    await eventually(lambda: live.sleeping(2 * FACTOR))  # the 420 pass failed; the schedule advanced
+    assert fake.connections_opened == opened + 1
+    fake.clear_faults()
+    fake.config.auth_deadline = 5.0
+    await live.clock.advance(2 * FACTOR)
     await live.connected()
     assert [item[:2] for item in live.seen] == [("flip", RECONNECTING), ("flip", CONNECTED)]
     await finish(live)
@@ -212,12 +224,12 @@ async def test_the_auth_deadline_is_retried(fake: SpecFake, http: aiohttp.Client
 
 
 async def test_an_invalid_token_logs_in_with_the_password_in_the_same_pass(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row LL 477: drop the token (never kill it), one password login in this pass, no second reconnect."""
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["authwithtoken"] = [477]
+    fake.inject(Fault.LL_CODE_477, route="authwithtoken")
     mark = live.mark()
     await live.back_off(1 * FACTOR)
     await live.connected()
@@ -231,12 +243,12 @@ async def test_an_invalid_token_logs_in_with_the_password_in_the_same_pass(
 
 
 async def test_a_first_401_on_the_stored_token_retries_with_a_fresh_key(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row LL 401 (stored token): a machine signal — a fresh key and the same command, no supervisor action."""
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["authwithtoken"] = [401]
+    fake.config.ll_code_401 = LlCode401(count=1)  # re-armed between passes: the next token command (K2)
     mark = live.mark()
     await live.back_off(1 * FACTOR)
     await live.connected()
@@ -259,7 +271,7 @@ async def test_a_fatal_close_is_never_retried(  # noqa: PLR0913 - three paramete
     code: int,
     reason: str,
     error: type[LoxoneError],
-    fake: SpecFake,
+    fake: FakeMiniserver,
     http: aiohttp.ClientSession,
     clients: list[Any],
     request_log: RequestLog,
@@ -282,7 +294,7 @@ async def test_a_fatal_close_is_never_retried(  # noqa: PLR0913 - three paramete
 
 
 async def test_a_4003_at_the_reconnect_open_ends_the_supervisor(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
 ) -> None:
     """The blocked socket "closes right after it opens" [D v16 p. 9] — on a reconnect, that is fatal too."""
     live = await start_live(fake, http, clients)
@@ -304,13 +316,13 @@ async def test_a_4003_at_the_reconnect_open_ends_the_supervisor(
 
 
 async def test_a_423_on_the_token_command_is_the_user_disabled_fatal(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Row LL 423: the same user fact as 4006 — fatal, no close code on the flip, the token kept."""
     live = await start_live(fake, http, clients)
     token = live.client.token
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["authwithtoken"] = [423]
+    fake.inject(Fault.LL_CODE_423, route="authwithtoken")
     await live.back_off(1 * FACTOR)
     assert live.task is not None
     with pytest.raises(LoxoneUserDisabledError):
@@ -325,7 +337,7 @@ async def test_a_423_on_the_token_command_is_the_user_disabled_fatal(
 
 
 async def test_a_booting_miniservers_401s_escalate_only_after_five_failures_and_300_seconds(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Rows LL 401 (password) below and past the §7.5 window — the 2026-09-02 incident.
 
@@ -336,8 +348,8 @@ async def test_a_booting_miniservers_401s_escalate_only_after_five_failures_and_
     """
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["authwithtoken"] = [477]
-    fake.scripted_codes["jdev/sys/getjwt"] = [401] * 20
+    fake.inject(Fault.LL_CODE_477, route="authwithtoken")  # answers before the 401 knob (testing §4.1a)
+    fake.config.ll_code_401 = LlCode401(count=20)
     delays = [FACTOR * 2**n for n in range(10)]
     elapsed = [sum(delays[1:n]) for n in range(1, 11)]  # failure n happens this long after failure 1
     escalating = next(n for n, span in enumerate(elapsed) if n >= 4 and span >= 300)
@@ -360,13 +372,12 @@ async def test_a_booting_miniservers_401s_escalate_only_after_five_failures_and_
 
 
 async def test_three_failed_attempts_emit_no_extra_events(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """One outage, four passes: exactly one RECONNECTING and one CONNECTED; the schedule advances."""
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
-    for _ in range(3):
-        fake.inject(Fault.DROP_TCP)
+    fake.inject(Fault.DROP_TCP, count=3)  # re-arming replaces: three drops are one call (testing §4.1)
     for n in range(4):
         await live.back_off(FACTOR * 2**n)
     await live.connected()
@@ -376,7 +387,7 @@ async def test_three_failed_attempts_emit_no_extra_events(
 
 
 async def test_close_during_backoff_returns_within_one_tick(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_4007)
@@ -393,7 +404,7 @@ async def test_close_during_backoff_returns_within_one_tick(
 
 
 async def test_close_during_a_reconnect_pass_ends_it(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
@@ -408,7 +419,7 @@ async def test_close_during_a_reconnect_pass_ends_it(
 
 
 async def test_cancelling_run_closes_the_session(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     assert live.task is not None
@@ -421,7 +432,7 @@ async def test_cancelling_run_closes_the_session(
 
 
 async def test_a_defect_in_the_pass_factory_propagates_out_of_run(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Transport §7.2's propagate row: a programming error is not retried and not dressed up."""
     live = await start_live(fake, http, clients)
@@ -441,7 +452,9 @@ async def test_a_defect_in_the_pass_factory_propagates_out_of_run(
     assert "defect" in caplog.text
 
 
-async def test_a_subscriber_error_is_no_defect(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_a_subscriber_error_is_no_defect(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     """CG-1: a raising subscriber never ends the session, so it never reaches the propagate row."""
     live = await start_live(fake, http, clients)
 
@@ -459,7 +472,7 @@ async def test_a_subscriber_error_is_no_defect(fake: SpecFake, http: aiohttp.Cli
 
 
 async def test_two_hundred_reconnect_cycles_leave_nothing_behind(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """A short soak (the long one is A.16): no task, no socket, no event left over."""
     live = await start_live(fake, http, clients)
@@ -604,7 +617,7 @@ async def test_a_connected_pass_starts_a_new_401_window() -> None:
 
 
 async def test_two_concurrent_start_updates_send_one_enablebinstatusupdate(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http, clock=ManualClock(), rng=FixedRng())
     clients.append(client)
@@ -671,10 +684,10 @@ def _passes_started(supervisor: Supervisor, count: int) -> bool:
 
 
 async def test_first_pass_401s_below_the_line_keep_retrying_quietly(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
 ) -> None:
     """A booting Miniserver refuses the first login: run() retries, CONNECTING, no AuthRequired."""
-    fake.scripted_codes["jdev/sys/getjwt"] = [401] * 4
+    fake.config.ll_code_401 = LlCode401(count=4)
     live = await start_first_pass(fake, http, clients)
     for n in range(4):  # failures at 0, 0.75, 2.25, 5.25 s: below both bounds
         await live.back_off(FACTOR * 2**n)
@@ -687,9 +700,9 @@ async def test_first_pass_401s_below_the_line_keep_retrying_quietly(
 
 
 async def test_first_pass_401s_past_the_line_raise_auth_required_once(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    fake.scripted_codes["jdev/sys/getjwt"] = [401] * 20
+    fake.config.ll_code_401 = LlCode401(count=20)
     live = await start_first_pass(fake, http, clients)
     delays = [FACTOR * 2**n for n in range(10)]
     elapsed = [sum(delays[:n]) for n in range(10)]  # failure n+1 happens this long after failure 1
@@ -708,9 +721,9 @@ async def test_first_pass_401s_past_the_line_raise_auth_required_once(
 
 
 async def test_a_first_pass_401_then_success_connects_without_auth_required(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    fake.scripted_codes["jdev/sys/getjwt"] = [401]
+    fake.config.ll_code_401 = LlCode401(count=1)
     live = await start_first_pass(fake, http, clients)
     await live.back_off(FACTOR)
     await live.connected()
@@ -725,7 +738,7 @@ async def test_a_first_pass_401_then_success_connects_without_auth_required(
 
 
 async def test_a_fatal_first_pass_4003_is_immediate(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
 ) -> None:
     fake.inject(Fault.CLOSE_4003)
     live = await start_first_pass(fake, http, clients)
@@ -742,10 +755,10 @@ async def test_a_fatal_first_pass_4003_is_immediate(
 
 
 async def test_bare_connect_still_raises_its_own_401(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """The grace window belongs to the supervisor: connect() outside run() gets that pass's error."""
-    fake.scripted_codes["jdev/sys/getjwt"] = [401]
+    fake.config.ll_code_401 = LlCode401(count=1)
     client = make_client(fake, http, clock=ManualClock(), rng=FixedRng())
     clients.append(client)
     with pytest.raises(LoxoneInvalidCredentialsError):
@@ -754,9 +767,9 @@ async def test_bare_connect_still_raises_its_own_401(
 
 
 async def test_close_during_the_first_pass_window_ends_run(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    fake.scripted_codes["jdev/sys/getjwt"] = [401] * 20
+    fake.config.ll_code_401 = LlCode401(count=20)
     live = await start_first_pass(fake, http, clients)
     await eventually(lambda: live.sleeping(FACTOR))
     await live.client.close()
