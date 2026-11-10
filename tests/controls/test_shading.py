@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
@@ -60,33 +60,40 @@ from aioloxone.controls.shading import (
     window_unlocked,
 )
 from aioloxone.errors import LoxoneArgumentError
-from aioloxone.structure.model import Control
+from aioloxone.structure import parse_structure
+from aioloxone.structure.model import JsonValue
+from fixtures import load_synthetic_house, make_control, new_object_id
 
-VECTORS = Path("docs/spec/vectors/controls-shading-security-intercom.json")
-GROUP = json.loads(VECTORS.read_text())
+#: The committed vectors, resolved next to this file so the test runs from any
+#: working directory.
+VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
 CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-sh-")}
 
 
 def control(
     loxone_type: str,
     *,
-    states: dict[str, Any] | None = None,
+    states: dict[str, str] | None = None,
     details: dict[str, Any] | None = None,
     secured: bool = False,
-    subs: tuple[Control, ...] = (),
+    subs: dict[str, dict[str, Any]] | None = None,
 ) -> Any:
-    """Build one control of a registered type through the area registry."""
-    cls = CONTROL_TYPES[loxone_type]
-    return cls(
-        uuid=f"uuid-{loxone_type.lower()}",
-        uuid_action=f"action-{loxone_type.lower()}",
-        name=f"Demo {loxone_type}",
-        type=loxone_type,
-        states=states or {},
-        details=details or {},
-        sub_controls=subs,
-        is_secured=secured,
-    )
+    """Return one control of a registered type, built and parsed the documented way.
+
+    The entry comes from :func:`make_control` and is parsed inside the synthetic
+    house, so a test holds exactly the :class:`Control` the structure layer
+    hands a consumer — never a hand-assembled model object.
+
+    The return is untyped on purpose: the area registry picks the concrete
+    class from the type string at runtime, so each caller works with the
+    attribute set of the type it asked for.
+    """
+    house = load_synthetic_house()
+    key = new_object_id(f"controls-shading/{loxone_type}")
+    entry = make_control(loxone_type, states=states or {}, details=details, secured=secured, sub_controls=subs)
+    house["controls"][key] = entry
+    return parse_structure(house).controls[key]
 
 
 # -------------------------------------------------------------------------------------------
@@ -263,6 +270,39 @@ def test_lamelle_command_jitter_is_adjustable_and_capped() -> None:
     assert lamelle_command(30, 0.001) == "manualLamelle/70.001"
     assert lamelle_command(30, 0.5) == "manualLamelle/70.009"
     assert lamelle_command(30, -1) == "manualLamelle/70"
+
+
+@pytest.mark.parametrize("not_a_number", [float("nan"), float("inf"), float("-inf"), "tilt", True, None])
+def test_a_tilt_that_is_no_number_refuses_instead_of_clamping(not_a_number: object) -> None:
+    """A continuous scale clamps a number; it refuses a value that is no number.
+
+    Clamping a nan or a text argument would put an invented slat position on the
+    wire — the argument never had a position to clamp
+    (README §Arguments out of range, rule 1).
+    """
+    builders = (lamelle_command, control("Jalousie").lamelle_command)
+    for builder in builders:
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            builder(cast("float", not_a_number))
+        assert excinfo.value.reason == "argument_out_of_range", not_a_number
+
+
+@pytest.mark.parametrize("not_a_number", [float("nan"), float("inf"), "wide", True])
+def test_a_jitter_that_is_no_number_refuses_too(not_a_number: object) -> None:
+    """The jitter is a number on the wire too, so it is validated the same way."""
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        lamelle_command(30, cast("float", not_a_number))
+    assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_numeric_text_is_read_as_the_number_it_spells() -> None:
+    """A numeric argument delivered as text is a number, then it clamps.
+
+    Reading numeric text as its number is the shared value rule; the refusal is
+    only for a value that carries no number at all (README §Value reading,
+    §Arguments out of range).
+    """
+    assert lamelle_command(cast("float", "30"), cast("float", "0.002")) == "manualLamelle/70.002"
 
 
 def test_lamelle_jitter_never_leaves_the_documented_domain() -> None:
@@ -556,6 +596,8 @@ def test_parse_window_states_shapes() -> None:
     assert parse_window_states(None) is None
     assert parse_window_states(0) == (0,)
     assert parse_window_states(4.0) == (4,)
+    assert parse_window_states("4") == (4,)
+    assert parse_window_states(2.5) is None
     assert parse_window_states(["1"]) is None
 
 
@@ -593,7 +635,16 @@ def test_window_monitor_parses_states_through_the_static_helper() -> None:
 
 def test_central_members_skip_junk() -> None:
     """``details.controls`` carries ``{uuid, id}`` refs; junk entries are skipped."""
-    details = {"controls": [{"uuid": "m1", "id": 0}, {"uuid": "m2", "id": "2"}, {"uuid": ""}, {"id": 1}, "junk"]}
+    details: dict[str, JsonValue] = {
+        "controls": [
+            {"uuid": "m1", "id": 0},
+            {"uuid": "m2", "id": "2"},
+            {"uuid": ""},
+            {"uuid": "m3"},
+            {"id": 1},
+            "junk",
+        ]
+    }
     assert central_members(details) == (CentralMember(uuid="m1", id=0), CentralMember(uuid="m2", id=2))
     assert central_members({}) == ()
     assert central_members({"controls": "junk"}) == ()
@@ -721,7 +772,7 @@ def test_open_percent_clamps_and_keeps_fractional_digits() -> None:
 
 def test_central_members_skip_without_stopping() -> None:
     """An unusable member is skipped and the members after it still arrive."""
-    details = {
+    details: dict[str, JsonValue] = {
         "controls": [
             "not-an-entry",
             {"uuid": "member-a", "id": 1},

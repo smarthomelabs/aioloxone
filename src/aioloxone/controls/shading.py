@@ -276,6 +276,21 @@ def jalousie_position_command(percent: object) -> str:
     return f"manualPosition/{_decimal(_PERCENT_SCALE - _open_percent_argument(percent))}"
 
 
+def _tilt_argument(value: object, *, limit: float = _PERCENT_SCALE) -> float:
+    """Validate a tilt-scale command argument and clamp it to ``0 … limit``.
+
+    A tilt is a continuous scale, so an in-range number clamps; a value that is
+    no number at all — text, a boolean, a non-finite float — is refused,
+    because clamping a value that never had a position would send a movement
+    nobody asked for (README §Arguments out of range, rule 1).
+    """
+    number = _number(value)
+    if number is None:
+        msg = f"tilt must be a number between 0 and {_decimal(limit)}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return _clamp(number, 0.0, limit)
+
+
 def lamelle_command(position: float, jitter: float | None = None) -> str:
     """Build ``manualLamelle/{0-100}`` from an open-tilt percent.
 
@@ -285,8 +300,8 @@ def lamelle_command(position: float, jitter: float | None = None) -> str:
     because a slat command equal to the current position is reported to be
     ignored [I — LC-A.10-1]; pass ``0`` for the bare command.
     """
-    target = _PERCENT_SCALE - _clamp(position, 0.0, _PERCENT_SCALE)
-    delta = LAMELLE_JITTER if jitter is None else _clamp(jitter, 0.0, LAMELLE_JITTER_LIMIT)
+    target = _PERCENT_SCALE - _tilt_argument(position)
+    delta = LAMELLE_JITTER if jitter is None else _tilt_argument(jitter, limit=LAMELLE_JITTER_LIMIT)
     return f"manualLamelle/{_decimal(min(target + delta, _PERCENT_SCALE))}"
 
 
@@ -323,31 +338,41 @@ def window_open_command() -> str:
     return "fullopen"
 
 
+def _window_states_text(raw: object) -> str | None:
+    """Return the comma-separated contact text the state carries.
+
+    Text carries itself and a whole number is a one-contact payload; anything
+    else — a fraction, a boolean, a container — is *no information* rather than
+    an empty list [D §WindowMonitor 6225-6232]. An empty string is the text of
+    "nothing reported yet" and is returned as such.
+    """
+    if isinstance(raw, str):
+        return raw.strip()
+    code = _whole(raw)
+    return None if code is None else str(code)
+
+
+def _window_state_from_text(field: str) -> int | None:
+    """Read one contact code of the packed text.
+
+    An empty field inside the list is 0 [D §WindowMonitor 6213-6214]; an
+    unreadable field is ``None`` for that contact, never a guessed 0 [S].
+    """
+    stripped = field.strip()
+    return 0 if not stripped else _whole(stripped)
+
+
 def parse_window_states(raw: object) -> tuple[int | None, ...] | None:
     """Split a ``windowStates`` payload into one code per contact.
 
     The state is one integer per contact, comma separated, the position in the
-    text matching ``details.windows`` [D §WindowMonitor 6225-6232]. An empty
-    field inside the list is 0 [D §WindowMonitor 6213-6214]; an unreadable
-    field is ``None`` for that contact, never a guessed 0 [S]; a payload that
-    is not text or a number is *no information* at all.
+    text matching ``details.windows`` [D §WindowMonitor 6225-6232], so the
+    contact text splits into exactly one entry per reported contact.
     """
-    if raw is None:
+    text = _window_states_text(raw)
+    if text is None:
         return None
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        fields = [str(raw)]
-    elif isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            return ()
-        fields = text.split(",")
-    else:
-        return None
-    codes: list[int | None] = []
-    for field in fields:
-        stripped = field.strip()
-        codes.append(0 if not stripped else _whole(stripped))
-    return tuple(codes)
+    return () if not text else tuple(_window_state_from_text(field) for field in text.split(","))
 
 
 def window_position(value: object) -> WindowPosition | None:
@@ -395,6 +420,11 @@ def has_lock_info(value: object) -> bool:
 def _text(value: object) -> str:
     """Return a detail rendered as text, or the empty string."""
     return value if isinstance(value, str) else ""
+
+
+def _detail_rows(value: object) -> tuple[object, ...]:
+    """Return the rows of a ``details`` list; a payload that is not a list has none."""
+    return tuple(value) if isinstance(value, (list, tuple)) else ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -706,6 +736,27 @@ class Window(Control):
         return "close/on" if start else "close/off"
 
 
+def _window_contact(index: int, entry: object) -> WindowContact | None:
+    """Read one ``details.windows`` row as a contact.
+
+    ``index`` is the row's position in the array, which is the position of its
+    value inside ``windowStates`` [D §WindowMonitor 6205-6224]. A row with no
+    usable ``uuid`` is not a contact.
+    """
+    if not isinstance(entry, dict):
+        return None
+    uuid = entry.get("uuid")
+    if not isinstance(uuid, str) or not uuid:
+        return None
+    return WindowContact(
+        uuid=uuid,
+        name=_text(entry.get("name")),
+        room=_text(entry.get("room")),
+        install_place=_text(entry.get("installPlace")),
+        index=index,
+    )
+
+
 class WindowMonitor(Control):
     """The window and door monitor block [D §WindowMonitor 6201-6248]."""
 
@@ -713,31 +764,11 @@ class WindowMonitor(Control):
 
     @property
     def contacts(self) -> tuple[WindowContact, ...]:
-        """Return one record per ``details.windows`` entry, in array order.
-
-        Entries that carry no usable ``uuid`` are skipped; the array index is
-        the contact's position in ``windowStates`` [D §WindowMonitor 6205-6224].
-        """
-        entries = self.details.get("windows")
-        if not isinstance(entries, list):
-            return ()
-        contacts: list[WindowContact] = []
-        for index, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                continue
-            uuid = entry.get("uuid")
-            if not isinstance(uuid, str) or not uuid:
-                continue
-            contacts.append(
-                WindowContact(
-                    uuid=uuid,
-                    name=_text(entry.get("name")),
-                    room=_text(entry.get("room")),
-                    install_place=_text(entry.get("installPlace")),
-                    index=index,
-                )
-            )
-        return tuple(contacts)
+        """Return one record per ``details.windows`` row, in array order."""
+        rows = enumerate(_detail_rows(self.details.get("windows")))
+        return tuple(
+            contact for contact in (_window_contact(index, entry) for index, entry in rows) if contact is not None
+        )
 
     @staticmethod
     def parse_states(raw: object) -> tuple[int | None, ...] | None:
@@ -756,26 +787,30 @@ class CentralMember:
     id: int
 
 
+def _central_member(entry: object) -> CentralMember | None:
+    """Read one ``details.controls`` row as a member.
+
+    A member needs both its uuid and its ``selectedcontrols`` id; a row that
+    carries neither is not a member [D §Central Objects 1746-1749].
+    """
+    if not isinstance(entry, dict):
+        return None
+    uuid = entry.get("uuid")
+    identifier = _whole(entry.get("id"))
+    if not isinstance(uuid, str) or not uuid or identifier is None:
+        return None
+    return CentralMember(uuid=uuid, id=identifier)
+
+
 def central_members(details: Mapping[str, JsonValue]) -> tuple[CentralMember, ...]:
-    """Read ``details.controls`` into members, skipping entries that are not usable.
+    """Read ``details.controls`` into members, one reader per row.
 
     [D §Central Objects 1746-1749] Dispatching through the central is out of
     modelled scope — consumers drive the members (shading §Central shading
     objects).
     """
-    entries = details.get("controls")
-    if not isinstance(entries, list):
-        return ()
-    members: list[CentralMember] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        uuid = entry.get("uuid")
-        identifier = _whole(entry.get("id"))
-        if not isinstance(uuid, str) or not uuid or identifier is None:
-            continue
-        members.append(CentralMember(uuid=uuid, id=identifier))
-    return tuple(members)
+    rows = _detail_rows(details.get("controls"))
+    return tuple(member for member in (_central_member(entry) for entry in rows) if member is not None)
 
 
 class Central(Control):
