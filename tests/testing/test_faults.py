@@ -1,315 +1,389 @@
-"""Every :class:`~aioloxone.testing.Fault` member, seen from the wire.
+"""Fault injection (``docs/spec/testing.md`` §4).
 
-A fault is only worth having if the client-side symptom is what the real
-Miniserver produces, so each test asserts on what the *decoder* and the socket
-show, not on the fake's internals: which close code arrived, whether the
-frame decoder errored, whether the command still landed in ``sent``.
-
-The negative cases use :meth:`Driver.is_silent` (a quarter of a second on
-loopback is a long time), so the whole module runs in about a second.
+§4.4: a test walks **every** :class:`Fault` member and injects it, so a fault
+added later cannot go untested — :func:`test_every_fault_member_has_a_trigger_check`
+fails on a member :data:`TRIGGERS` does not name. Each check asserts what the
+device does on the wire (the trigger); the client-side row of §4.2 each one
+ends in is the supervisor package's scenario, not the kit's.
 """
 
 from __future__ import annotations
 
-import re
-from datetime import UTC, datetime
-from pathlib import Path
-from time import monotonic
-from typing import TYPE_CHECKING
+import asyncio
+from collections.abc import Awaitable, Callable
 
 import aiohttp
 import pytest
 
-from aioloxone.contract import OutOfService
+from aioloxone.errors import LoxoneProtocolError
 from aioloxone.protocol import commands
-from aioloxone.protocol.ll import LLResponse
-from aioloxone.protocol.messages import KeepaliveReply, TextTable, ValueTable
-from aioloxone.testing import Fault
+from aioloxone.protocol.framing import MessageType, parse_header
+from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll
+from aioloxone.protocol.messages import KeepaliveReply, OutOfService, ValueTable
+from aioloxone.testing import INFO_STATE_UUID, FakeMiniserver, Fault, LlCode401
 
-from .harness import Driver, DriverError, DriverFactory
+from .conftest import RawClient, basic
 
-if TYPE_CHECKING:
-    from aioloxone.testing import FakeMiniserver, FakeMiniserverFactory
-
-
-#: [D R4 §2.8] the codes the server answers with right after the upgrade.
-_CLOSE_AT_OPEN = [(Fault.CLOSE_4003, 4003), (Fault.CLOSE_4006, 4006)]
-
-#: [D R4 §2.8] the codes that end an established command socket.
-_CLOSE_ON_COMMAND = [
-    (Fault.CLOSE_4004, 4004),
-    (Fault.CLOSE_4005, 4005),
-    (Fault.CLOSE_4007, 4007),
-    (Fault.CLOSE_4008, 4008),
-    (Fault.CLOSE_1011, 1011),
-    (Fault.CLOSE_1000, 1000),
-]
+Connect = Callable[..., Awaitable[RawClient]]
+Check = Callable[[Connect, aiohttp.ClientSession], Awaitable[None]]
 
 
-@pytest.mark.parametrize(("fault", "code"), _CLOSE_AT_OPEN)
-async def test_close_at_open_ends_the_socket_before_any_command(
-    fake_miniserver: FakeMiniserver,
-    driver_factory: DriverFactory,
-    fault: Fault,
-    code: int,
-) -> None:
-    """4003/4006 are fatal: the socket is over before the first frame."""
-    fake_miniserver.inject(fault)
-    client = await driver_factory.create(fake_miniserver)
-    assert await client.wait_closed(1.0) is True
-    assert client.ws.close_code == code
-    assert fake_miniserver.sent == ()  # nothing was ever served on it
+async def _close_code(client: RawClient) -> int | None:
+    assert client.ws is not None
+    while await client.frame() is not None:
+        pass
+    return client.ws.close_code
 
 
-@pytest.mark.parametrize(("fault", "code"), _CLOSE_ON_COMMAND)
-async def test_close_on_command_ends_an_authenticated_socket(
-    connected_driver: Driver,
-    fault: Fault,
-    code: int,
-) -> None:
-    """The command is swallowed by the close: no reply, and the code is the point."""
-    connected_driver.fake.inject(fault)
-    with pytest.raises(DriverError):
-        await connected_driver.send(commands.loxappversion3())
-    assert connected_driver.ws.close_code == code
+async def _streaming(raw: Connect, fake: FakeMiniserver | None = None) -> RawClient:
+    client = await raw(fake=fake) if fake is not None else await raw()
+    await client.authenticate()
+    await client.enable_status()
+    return client
 
 
-async def test_close_code_takes_an_arbitrary_code(connected_driver: Driver) -> None:
-    """``inject(Fault.CLOSE_CODE, code=…)`` covers a code the enum has not got."""
-    connected_driver.fake.inject(Fault.CLOSE_CODE, code=4444)
-    with pytest.raises(DriverError):
-        await connected_driver.send(commands.loxappversion3())
-    assert connected_driver.ws.close_code == 4444
+def _close_check(fault: Fault, code: int) -> Check:
+    async def check(raw: Connect, _session: aiohttp.ClientSession) -> None:
+        client = await _streaming(raw)
+        client.fake.inject(fault)
+        assert await _close_code(client) == code
+        # With no socket open the fault waits for the next one, right after its handshake.
+        client.fake.inject(fault)
+        late = await raw(fake=client.fake)
+        assert await _close_code(late) == code
+        fresh = await raw(fake=client.fake)  # one-shot: the third socket is left alone
+        assert isinstance(await _keepalive(fresh), KeepaliveReply)
+
+    return check
 
 
-async def test_drop_tcp_leaves_no_close_frame(connected_driver: Driver) -> None:
-    """The half-open case A.7 must tell apart from a polite close: code 1006."""
-    connected_driver.fake.inject(Fault.DROP_TCP)
-    with pytest.raises(DriverError):
-        await connected_driver.send(commands.loxappversion3())
-    assert await connected_driver.wait_closed(1.0) is True
-    assert connected_driver.ws.close_code == 1006  # CLOSE_ABNORMAL: no close frame
+async def _keepalive(client: RawClient) -> object:
+    await client.send(commands.keepalive())
+    return await client.message()
 
 
-async def test_stall_silences_the_command_that_arms_it(driver: Driver) -> None:
-    """Nothing answers, the socket stays open and the command is never executed.
-
-    ``sent`` is the proof that ``STALL`` fires *before* the command engine: a
-    fault that ran the command and then went quiet would look identical to the
-    client but leave a different log.
-    """
-    driver.fake.inject(Fault.STALL)
-    await driver.send_now("jdev/sps/home")
-    assert await driver.is_silent() is True
-    assert driver.ws.closed is False
-    assert driver.fake.sent == ()
-    reply = await driver.send("jdev/sps/home")  # the arming is spent
-    assert isinstance(reply, LLResponse)
+async def _close_code_any(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    for code in (4999, 1012):
+        client = await _streaming(raw)
+        client.fake.inject(Fault.CLOSE_CODE, code=code)
+        assert await _close_code(client) == code
+    client = await _streaming(raw)
+    client.fake.inject(Fault.CLOSE_CODE, code=1006)  # abnormal: no close frame, the TCP dies
+    assert client.ws is not None
+    assert await client.frame() is None
+    assert client.ws.close_code in (1006, None)
 
 
-async def test_no_replies_runs_the_command_and_swallows_only_the_answer(
-    driver: Driver,
-) -> None:
-    """The other quiet fault: the server did the work and forgot to answer."""
-    driver.fake.inject(Fault.NO_REPLIES)
-    await driver.send_now("jdev/sps/home")
-    assert await driver.is_silent() is True
-    assert [record.command for record in driver.fake.sent] == ["jdev/sps/home"]
-    assert driver.ws.closed is False
+async def _drop_tcp(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.DROP_TCP)
+    assert await client.frame() is None
+    client.fake.inject(Fault.DROP_TCP)
+    late = await raw(fake=client.fake)
+    assert await late.frame() is None
 
 
-async def test_reply_delay_holds_the_answer(driver: Driver) -> None:
-    """A slow answer still answers — and only for the command that armed it."""
-    driver.fake.inject(Fault.REPLY_DELAY, seconds=0.2)
-    started = monotonic()
-    reply = await driver.send("jdev/sps/home")
-    elapsed = monotonic() - started
-    assert isinstance(reply, LLResponse)
-    assert elapsed >= 0.15
-    started = monotonic()
-    await driver.send("jdev/sps/home")
-    assert monotonic() - started < 0.15
+async def _stall(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    seen = len(client.fake.sent)
+    client.fake.inject(Fault.STALL)
+    await client.send(commands.keepalive())
+    client.fake.push(INFO_STATE_UUID, 5.0)
+    assert client.ws is not None
+    with pytest.raises(asyncio.TimeoutError):
+        await client.ws.receive(timeout=0.2)
+    assert len(client.fake.sent) == seen  # a half-open socket sees nothing
+    client.fake.clear_faults()
+    assert isinstance(await _keepalive(client), KeepaliveReply)
 
 
-async def test_auth_timeout_answers_420_then_closes(driver: Driver) -> None:
-    """[D R4 §2.1] the unauthenticated socket is expired with ``420``."""
-    driver.fake.inject(Fault.AUTH_TIMEOUT)
-    reply = await driver.send(commands.loxappversion3())
+async def _no_replies(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.NO_REPLIES)
+    await client.send(commands.keepalive())
+    assert client.ws is not None
+    with pytest.raises(asyncio.TimeoutError):
+        await client.ws.receive(timeout=0.2)
+    assert client.fake.sent[-1].route == "keepalive"  # accepted, recorded, unanswered
+    client.fake.push(INFO_STATE_UUID, 5.0)  # pushes still flow
+    assert isinstance(await client.message(), ValueTable)
+
+
+async def _reply_delay(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.REPLY_DELAY, seconds=0.2)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    assert isinstance(await _keepalive(client), KeepaliveReply)  # late but correct
+    assert loop.time() - started >= 0.2
+
+
+async def _refuse_connections(raw: Connect, session: aiohttp.ClientSession) -> None:
+    """``count`` refusals at connect; aiohttp may retry a dropped GET once on its own, spending one."""
+    client = await raw()
+
+    async def probe() -> None:
+        async with session.get(f"{client.fake.url}/jdev/cfg/apiKey") as response:
+            assert response.status == 200
+
+    async def socket() -> None:
+        await _keepalive(await raw(fake=client.fake))
+
+    for attempt in (probe, socket):
+        client.fake.inject(Fault.REFUSE_CONNECTIONS, count=2)
+        failures = 0
+        while True:
+            try:
+                await attempt()
+                break
+            except aiohttp.ClientError:
+                failures += 1
+        assert 1 <= failures <= 2
+
+
+async def _auth_timeout(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await raw(auth_deadline=0.1)
+    await client.authenticate()
+    client.fake.inject(Fault.AUTH_TIMEOUT)  # forced: even an authenticated socket gets 420
+    reply = await client.reply()
     assert isinstance(reply, LLResponse)
     assert reply.code == 420
-    assert await driver.wait_closed(1.0) is True
+    assert await client.frame() is None
+    late = await raw(fake=client.fake)
+    await late.authenticate()
+    assert isinstance(await late.reply(), LLResponse)
 
 
-async def test_auth_timeout_does_not_touch_an_authenticated_socket(
-    connected_driver: Driver,
-) -> None:
-    """``420`` is the *authentication* timeout: a logged-in socket is exempt."""
-    connected_driver.fake.inject(Fault.AUTH_TIMEOUT)
-    reply = await connected_driver.send(commands.loxappversion3())
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 200
-    assert connected_driver.ws.closed is False
+def _ll_code_check(fault: Fault, code: int) -> Check:
+    async def check(raw: Connect, _session: aiohttp.ClientSession) -> None:
+        client = await raw()
+        client.fake.inject(fault)  # without route=: the next token or password command (§4.1a)
+        await client.key_exchange()  # the key exchange and getkey2 pass untouched
+        assert (await client.login()).code == code  # getjwt answered with the code
+        assert (await client.login()).code == 200  # count defaults to one
+        client.fake.inject(fault, route="jdev/sps/LoxAPPversion3")  # route=: exactly that command
+        assert (await client.ll(commands.loxappversion3())).code == code
+        assert (await client.ll(commands.loxappversion3())).code == 200
+
+    return check
 
 
-async def test_refuse_connections_answers_service_unavailable_n_times(
-    fake_miniserver: FakeMiniserver,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """The no-event-slot-refuses-upgrade case: ``503`` on the upgrade itself."""
-    fake_miniserver.inject(Fault.REFUSE_CONNECTIONS, count=2)
-    for _ in range(2):
-        with pytest.raises(aiohttp.WSServerHandshakeError) as error:
-            async with client_session.ws_connect(fake_miniserver.ws_url):
-                pass  # pragma: no cover - the upgrade never completes
-        assert error.value.status == 503
-    async with client_session.ws_connect(fake_miniserver.ws_url) as ws:
-        assert ws.closed is False
+async def _out_of_service(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.OUT_OF_SERVICE)
+    assert isinstance(await client.message(), OutOfService)
+    assert client.frames[-1] == bytes.fromhex("0305000000000000")
+    assert await client.frame() is None
 
 
-@pytest.mark.parametrize(("fault", "code"), [(Fault.LL_CODE_503, 503), (Fault.LL_CODE_901, 901)])
-async def test_ll_code_faults_answer_a_plain_reply_with_an_error_code(
-    connected_driver: Driver,
-    fault: Fault,
-    code: int,
-) -> None:
-    """[D] 503 restarting / 901 slots full ride the LL envelope, value ``"0"``."""
-    connected_driver.fake.inject(fault)
-    reply = await connected_driver.send(commands.loxappversion3())
-    assert isinstance(reply, LLResponse)
-    assert (reply.code, reply.value) == (code, "0")
-    after = await connected_driver.send(commands.loxappversion3())
-    assert isinstance(after, LLResponse)
-    assert after.code == 200
+async def _estimated_header(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.ESTIMATED_HEADER)
+    header = await client.frame()
+    assert isinstance(header, bytes)
+    assert parse_header(header).estimated is True
+    body = await client.frame()
+    assert isinstance(body, bytes)
+    assert len(body) != parse_header(header).length  # the exact header never came
+    for frame in (header, body):
+        client.decoder.feed(frame)
+    assert [diagnostic.reason for diagnostic in client.decoder.drain_diagnostics()] == ["mid-body-resync"]
 
 
-async def test_invalid_token_code_477_answers_the_next_command(
-    connected_driver: Driver,
-) -> None:
-    """[X lxcommunicator] 477 is how firmware rejects a dead token."""
-    connected_driver.fake.inject(Fault.LL_CODE_477)
-    reply = await connected_driver.send("authwithtoken/deadbeef/loxone")
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 477
+async def _garbage_header(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.GARBAGE_HEADER)
+    with pytest.raises(LoxoneProtocolError) as broken:
+        await client.message()
+    assert broken.value.reason == "header-byte-0"
 
 
-async def test_out_of_service_header_precedes_the_close(
-    driver: Driver,
-) -> None:
-    """[D v16.0 p. 20] identifier 5, then the server closes the socket."""
-    driver.fake.inject(Fault.OUT_OF_SERVICE)
-    ack = await driver.send(commands.enablebinstatusupdate())
-    assert isinstance(ack, LLResponse)
-    assert isinstance(await driver.next_frame(), OutOfService)
-    assert await driver.wait_closed(1.0) is True
+async def _truncated_body(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.TRUNCATED_BODY)
+    header, body = await client.frame(), await client.frame()
+    assert isinstance(header, bytes)
+    assert isinstance(body, bytes)
+    assert len(body) < parse_header(header).length
+    assert client.decoder.feed(header) == []
+    assert client.decoder.feed(body) == []  # still waiting: never a silent partial message
 
 
-async def test_estimated_header_is_followed_by_the_exact_one(
-    driver: Driver,
-) -> None:
-    """[D v16.0 p. 20] the estimated header is a hint; each table still arrives once."""
-    driver.fake.inject(Fault.ESTIMATED_HEADER)
-    _, tables = await driver.enable_status_updates(tables=2)
-    assert [type(table) for table in tables] == [ValueTable, TextTable]
-    assert driver.protocol_errors == []
-    assert await driver.is_silent() is True  # the estimated header sent no extra table
+async def _change_last_modified(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await raw()
+    await client.authenticate()
+    client.fake.inject(Fault.CHANGE_LAST_MODIFIED, last_modified="2026-06-06 06:06:06")
+    assert (await client.ll(commands.loxappversion3())).value == "2026-06-06 06:06:06"
+    before = client.fake.last_modified
+    client.fake.inject(Fault.CHANGE_LAST_MODIFIED)
+    assert client.fake.last_modified != before
 
 
-async def test_garbage_header_is_a_protocol_error(driver: Driver) -> None:
-    """A header that does not start with ``0x03`` must be refused, not guessed.
-
-    The keepalive is the vehicle: it is the smallest binary message the fake
-    sends, so "nothing completes" can only mean the header was rejected.
-    """
-    driver.fake.inject(Fault.GARBAGE_HEADER)
-    await driver.send_now(commands.keepalive())
-    assert await driver.is_silent() is True
-    assert driver.protocol_errors, "the frame decoder must report the bad header"
-    assert isinstance(await driver.keepalive(), KeepaliveReply)  # resynced on the next header
-
-
-async def test_truncated_body_never_completes_and_the_stream_resyncs(
-    driver: Driver,
-) -> None:
-    """A body shorter than its header announced never completes — and is dropped.
-
-    The decoder resyncs on the next header, so the *following* table still
-    arrives and a keepalive still answers: A.7's reconnect decision has to tell
-    "this one message never finished" apart from "the socket is dead".
-    """
-    driver.fake.inject(Fault.TRUNCATED_BODY)
-    ack = await driver.send(commands.enablebinstatusupdate())
-    assert isinstance(ack, LLResponse)
-    table = await driver.next_table()
-    assert isinstance(table, TextTable)  # the value table it replaced is gone
-    assert [frame for frame in driver.frames if isinstance(frame, ValueTable)] == []
-    assert driver.protocol_errors == []  # incomplete is not invalid
-    assert isinstance(await driver.keepalive(), KeepaliveReply)
+async def _oversized_frame(raw: Connect, _session: aiohttp.ClientSession) -> None:
+    client = await _streaming(raw)
+    client.fake.inject(Fault.OVERSIZED_FRAME)
+    # The raw client keeps aiohttp's default 4 MiB bound, under transport §6.5's
+    # 5 MiB: the frame is refused as too big (1009), never truncated.
+    assert await client.frame() is None
+    assert client.ws is not None
+    assert client.ws.close_code == 1009
+    big = await raw(fake=client.fake)
+    assert big.ws is not None
+    await big.ws.close()
+    big.ws = await big.session.ws_connect(big.fake.ws_url, protocols=("remotecontrol",), max_msg_size=0)
+    big.fake.inject(Fault.OVERSIZED_FRAME, size=5 * 1024 * 1024 + 8)
+    frame = await big.frame()
+    assert isinstance(frame, bytes)
+    assert len(frame) > 5 * 1024 * 1024  # one message frame over transport §6.5's bound
+    assert parse_header(frame[:8]).type is MessageType.VALUE_TABLE
 
 
-async def test_change_last_modified_moves_the_structure_stamp(
-    fake_miniserver: FakeMiniserver,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """The structure-changed path: one request answers a new ``lastModified``."""
-    before = fake_miniserver.last_modified
-    fake_miniserver.inject(Fault.CHANGE_LAST_MODIFIED)
-    async with client_session.get(f"{fake_miniserver.url}/data/LoxAPP3.json") as response:
-        structure = await response.json()
-    assert structure["lastModified"] != before
-    assert fake_miniserver.last_modified == structure["lastModified"]
+async def _http_status(raw: Connect, session: aiohttp.ClientSession) -> None:
+    client = await raw()
+    url = f"{client.fake.url}/jdev/cfg/apiKey"
+    for code in (401, 403, 423, 429, 477, 500, 503, 901):
+        client.fake.inject(Fault.HTTP_STATUS, code=code)
+        async with session.get(url) as response:
+            assert response.status == code
+    client.fake.inject(Fault.HTTP_STATUS, code=404)
+    async with session.get(url, headers=basic()) as response:
+        assert response.status == 404
+        assert isinstance(parse_ll(await response.text()), HtmlError)
+    async with session.get(url) as response:
+        assert response.status == 200  # count defaults to one
 
 
-async def test_change_last_modified_accepts_an_exact_stamp(
-    fake_miniserver: FakeMiniserver,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """A test that must land on one stamp asks for it (the ISO form the file uses)."""
-    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
-    fake_miniserver.inject(Fault.CHANGE_LAST_MODIFIED, last_modified=stamp)
-    async with client_session.get(f"{fake_miniserver.url}/data/LoxAPP3.json") as response:
-        structure = await response.json()
-    assert structure["lastModified"] == stamp
+TRIGGERS: dict[Fault, Check] = {
+    Fault.CLOSE_4003: _close_check(Fault.CLOSE_4003, 4003),
+    Fault.CLOSE_4004: _close_check(Fault.CLOSE_4004, 4004),
+    Fault.CLOSE_4005: _close_check(Fault.CLOSE_4005, 4005),
+    Fault.CLOSE_4006: _close_check(Fault.CLOSE_4006, 4006),
+    Fault.CLOSE_4007: _close_check(Fault.CLOSE_4007, 4007),
+    Fault.CLOSE_4008: _close_check(Fault.CLOSE_4008, 4008),
+    Fault.CLOSE_1000: _close_check(Fault.CLOSE_1000, 1000),
+    Fault.CLOSE_1011: _close_check(Fault.CLOSE_1011, 1011),
+    Fault.CLOSE_CODE: _close_code_any,
+    Fault.STALL: _stall,
+    Fault.DROP_TCP: _drop_tcp,
+    Fault.REFUSE_CONNECTIONS: _refuse_connections,
+    Fault.NO_REPLIES: _no_replies,
+    Fault.REPLY_DELAY: _reply_delay,
+    Fault.AUTH_TIMEOUT: _auth_timeout,
+    Fault.LL_CODE_423: _ll_code_check(Fault.LL_CODE_423, 423),
+    Fault.LL_CODE_477: _ll_code_check(Fault.LL_CODE_477, 477),
+    Fault.LL_CODE_503: _ll_code_check(Fault.LL_CODE_503, 503),
+    Fault.LL_CODE_901: _ll_code_check(Fault.LL_CODE_901, 901),
+    Fault.OUT_OF_SERVICE: _out_of_service,
+    Fault.ESTIMATED_HEADER: _estimated_header,
+    Fault.GARBAGE_HEADER: _garbage_header,
+    Fault.TRUNCATED_BODY: _truncated_body,
+    Fault.CHANGE_LAST_MODIFIED: _change_last_modified,
+    Fault.OVERSIZED_FRAME: _oversized_frame,
+    Fault.HTTP_STATUS: _http_status,
+}
 
 
-async def test_inject_rejects_a_parameter_the_fault_does_not_take(
-    fake_miniserver: FakeMiniserver,
-) -> None:
-    """A knob nobody reads is worse than no knob: raise instead of ignoring it."""
-    with pytest.raises(TypeError, match="takes no parameters"):
-        fake_miniserver.inject(Fault.STALL, seconds=1)
+def test_every_fault_member_has_a_trigger_check() -> None:
+    """Testing §4.4: the enum is the enumeration; an unnamed member fails here."""
+    assert set(TRIGGERS) == set(Fault)
 
 
-async def test_clear_faults_disarms_what_was_armed(connected_driver: Driver) -> None:
-    """A test that armed a fault in a fixture can hand a clean socket onward."""
-    connected_driver.fake.inject(Fault.LL_CODE_503)
-    connected_driver.fake.clear_faults()
-    reply = await connected_driver.send(commands.loxappversion3())
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 200
+@pytest.mark.parametrize("fault", list(Fault), ids=[fault.value for fault in Fault])
+async def test_walk_every_fault(fault: Fault, raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    await TRIGGERS[fault](raw, client_session)
 
 
-async def test_repeated_arming_takes_effect_repeatedly(
-    driver_factory: DriverFactory,
-    fake_miniserver_factory: FakeMiniserverFactory,
-) -> None:
-    """Two armings mean two events — a supervisor backoff test needs that."""
-    fake = await fake_miniserver_factory.create()
-    fake.inject(Fault.CLOSE_4003)
-    fake.inject(Fault.CLOSE_4003)
-    for _ in range(2):
-        client = await driver_factory.create(fake)
-        assert await client.wait_closed(1.0) is True
-    third = await driver_factory.create(fake)
-    await third.keyexchange(third.http)  # the armings are spent: this one works
-    assert third.ws.closed is False
+@pytest.mark.parametrize(
+    ("fault", "param"), [(Fault.CLOSE_CODE, "code"), (Fault.HTTP_STATUS, "code"), (Fault.REPLY_DELAY, "seconds")]
+)
+async def test_a_fault_without_its_parameter_is_refused(raw: Connect, fault: Fault, param: str) -> None:
+    client = await raw()
+    with pytest.raises(ValueError, match=param):
+        client.fake.inject(fault)
 
 
-def test_no_fault_member_is_left_unarmed() -> None:
-    """A fault no self-test arms is a fault nobody will notice is wrong.
+async def test_clear_faults_disarms_everything(raw: Connect) -> None:
+    client = await raw()
+    client.fake.inject(Fault.NO_REPLIES)
+    client.fake.inject(Fault.LL_CODE_503, count=5)
+    client.fake.clear_faults()
+    assert isinstance(await _keepalive(client), KeepaliveReply)
+    await client.key_exchange()
+    assert (await client.login()).code == 200
 
-    The set is read from this module's own source, so extending
-    :class:`~aioloxone.testing.Fault` without extending the suite fails here
-    instead of quietly understating what the kit can do.
-    """
-    armed = set(re.findall(r"Fault\.([A-Z_0-9]+)", Path(__file__).read_text(encoding="utf-8")))
-    assert {fault.name for fault in Fault} - armed == set()
+
+async def test_the_401_family_lives_in_knobs_not_faults() -> None:
+    """Testing §4.2: ``ll_code_401``, ``stale_key_401_after`` and ``keyexchange_401`` are §3 knobs."""
+    names = {fault.value for fault in Fault}
+    assert not {"ll_code_401", "stale_key_401_after", "keyexchange_401"} & names
+
+
+# -- §4.1a: route=, path=, the token-command target, re-arming (raw self-tests) -------------
+
+
+async def test_kit_fault_route(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    """``kit-fault-route`` (K1): ``route=`` fires on the matching command; ``path=`` on the matching request."""
+    client = await raw()
+    await client.authenticate()
+    fake = client.fake
+    fake.inject(Fault.CLOSE_4004, route="/DATA/loxapp3.json")  # a prefix, case-insensitive, leading / ignored
+    assert (await client.ll(commands.loxappversion3())).code == 200  # an unmatched command answers normally
+    await client.send("data/LoxAPP3.json")
+    assert await _close_code(client) == 4004  # closed while the file is outstanding; never answered
+    assert fake.sent[-1].route == "data"  # still recorded (§4.1a)
+    assert not [frame for frame in client.frames if isinstance(frame, str) and "lastModified" in frame]
+
+    second = await raw(fake=fake)
+    await second.authenticate()
+    fake.inject(Fault.LL_CODE_503, route="data/LoxAPP3.json")
+    reply = await second.ll("data/LoxAPP3.json")
+    assert (reply.code, reply.control) == (503, "data/LoxAPP3.json")
+
+    fake.inject(Fault.LL_CODE_503, route="jdev/sps/LoxAPPversion3")  # over HTTP too: the LL envelope
+    async with client_session.get(f"{fake.url}/jdev/sps/io/x/on", headers=basic()) as response:
+        untouched = parse_ll(await response.text())  # another HTTP route passes the armed fault by
+    assert isinstance(untouched, LLResponse)
+    assert untouched.code == 200
+    async with client_session.get(f"{fake.url}/jdev/sps/LoxAPPversion3") as response:
+        http_reply = parse_ll(await response.text())
+    assert isinstance(http_reply, LLResponse)
+    assert http_reply.code == 503
+
+    fake.inject(Fault.HTTP_STATUS, code=503, path="/ws/rfc6455")
+    async with client_session.get(f"{fake.url}/jdev/cfg/apiKey") as response:
+        assert response.status == 200  # the probe still answers
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await raw(fake=fake)
+    assert refused.value.status == 503
+    third = await raw(fake=fake)  # spent: the next upgrade succeeds
+
+    await third.authenticate()
+    fake.inject(Fault.LL_CODE_901, route="jdev/sps/LoxAPPversion3", count=5)
+    fake.inject(Fault.LL_CODE_901, route="jdev/sps/LoxAPPversion3", count=3)  # re-arming replaces
+    codes = [(await third.ll(commands.loxappversion3())).code for _ in range(4)]
+    assert codes == [901, 901, 901, 200]
+
+
+async def test_kit_ll_code_target(raw: Connect) -> None:
+    """``kit-ll-code-target``: armed between passes, the fault answers the token command, not the key requests."""
+    client = await raw(ll_code_401=LlCode401(count=1))
+    client.fake.inject(Fault.LL_CODE_477)
+    await client.key_exchange()  # the key exchange passes untouched
+    challenge = await client.getkey2()  # so does the key request
+    assert challenge["key"]
+    assert (await client.login()).code == 477  # the fault answers first ...
+    assert (await client.login()).code == 401  # ... and did not spend the knob's count
+    assert (await client.login()).code == 200
+    routes = [command.route for command in client.fake.sent]
+    assert routes.count("jdev/sys/getjwt") == 3  # every answered command is recorded
+
+
+async def test_a_socket_fault_with_route_waits_for_its_command(raw: Connect) -> None:
+    """A routed socket fault never fires at the handshake, only on its command (§4.1a)."""
+    client = await raw()
+    client.fake.inject(Fault.DROP_TCP, route="jdev/sps/enablebinstatusupdate")
+    late = await raw(fake=client.fake)
+    assert isinstance(await _keepalive(late), KeepaliveReply)
+    await late.authenticate()
+    await late.send(commands.enablebinstatusupdate())
+    assert await late.frame() is None

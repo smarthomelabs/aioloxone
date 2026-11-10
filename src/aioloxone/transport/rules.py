@@ -56,10 +56,12 @@ def initial_tables_complete(*, acked: bool, arrived: Mapping[int, float], now: f
     """Return whether the pass may report ``CONNECTED`` (transport §3.5) [P].
 
     Args:
-        acked: The ``enablebinstatusupdate`` acknowledgement arrived; nothing
-            counts before it.
+        acked: The ``enablebinstatusupdate`` acknowledgement arrived; without
+            it nothing completes (vector ``initial-005``).
         arrived: Table identifier → seconds after the acknowledgement it
-            completed (an announced-empty table counts).
+            completed, negative for a table that completed after the send but
+            before the acknowledgement, which counts (owner ruling 2026-11-11,
+            GAP-12; vector ``initial-008``); an announced-empty table counts.
         now: Seconds since the acknowledgement.
         window: ``INITIAL_TABLES_WINDOW``.
 

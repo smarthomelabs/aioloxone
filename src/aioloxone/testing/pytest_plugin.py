@@ -16,14 +16,23 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import aiohttp
 import pytest
 
+from .harness import MiniserverHarness, run_harness
 from .server import FakeMiniserver, FakeMiniserverConfig, FakeMiniserverFactory
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-__all__ = ["FakeMiniserverFactory", "fake_miniserver", "fake_miniserver_config", "fake_miniserver_factory"]
+__all__ = [
+    "FakeMiniserverFactory",
+    "client_session",
+    "fake_miniserver",
+    "fake_miniserver_config",
+    "fake_miniserver_factory",
+    "miniserver_harness",
+]
 
 
 @pytest.fixture
@@ -70,3 +79,34 @@ async def fake_miniserver(request: pytest.FixtureRequest) -> AsyncIterator[FakeM
         yield fake
     finally:
         await fake.stop()
+
+
+@pytest.fixture
+async def client_session() -> AsyncIterator[aiohttp.ClientSession]:
+    """Open the test's ``aiohttp.ClientSession`` and close it after the harness (testing §8.6).
+
+    The one place in ``src/`` that creates a session: a fixture has no caller
+    to borrow one from. Overridable — a consumer that defines its own
+    ``client_session`` fixture hands the harness its own session, and owns it.
+    """
+    async with aiohttp.ClientSession() as session:
+        yield session
+
+
+@pytest.fixture
+async def miniserver_harness(
+    request: pytest.FixtureRequest, client_session: aiohttp.ClientSession
+) -> AsyncIterator[MiniserverHarness]:
+    """Yield a :class:`~aioloxone.testing.MiniserverHarness`, already set up and torn down (testing §8.4).
+
+    The device is built from the ``fake_miniserver_config`` fixture; the client
+    has run ``connect()`` and ``start_updates()`` on the ``client_session``
+    fixture's session, which this fixture never opens or closes (§8.6). Extend
+    it by requesting it under your own fixture name — redefining this name in a
+    ``conftest.py`` replaces the kit's teardown (testing §8.4, "Extending the
+    fixture without shadowing it").
+    """
+    config: FakeMiniserverConfig = request.getfixturevalue("fake_miniserver_config")
+    async with run_harness(client_session=client_session, config=config) as harness:
+        await harness.setup()
+        yield harness

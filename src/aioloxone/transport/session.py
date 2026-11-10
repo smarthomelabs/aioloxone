@@ -250,6 +250,7 @@ class MiniserverClient:
         self._secured_lock = asyncio.Lock()
         self._secured_queue = SecuredCommandQueue()
         self._file_waiter: asyncio.Future[str] | None = None
+        self._sent_at: float | None = None
         self._ack_at: float | None = None
         self._arrived: dict[int, float] = {}
         self._tables_done = asyncio.Event()
@@ -829,6 +830,8 @@ class MiniserverClient:
             LoxoneConnectionError: the acknowledgement was refused or the pass ended.
             LoxoneTimeoutError: the value and text tables missed the window.
         """
+        # Tables count from the send, not from the ack (transport §3.5, GAP-12).
+        self._sent_at = self._clock.monotonic()
         _require_ok(await self._request(commands.enablebinstatusupdate(), "plain"), "enablebinstatusupdate")
         await self._wait_tables()
         self._raise_if_ended()
@@ -916,6 +919,7 @@ class MiniserverClient:
         """Start a pass from a clean decoder, salt, initial-tables record and hold buffer."""
         self._decoder.reset()
         self._pass_authenticated = False
+        self._sent_at = None
         self._ack_at = None
         self._arrived = {}
         self._tables_done = asyncio.Event()
@@ -1216,6 +1220,7 @@ class MiniserverClient:
             return
         if entry.word == "enablebinstatusupdate" and _code_of(decoded) == _CODE_OK:
             self._ack_at = self._clock.monotonic()
+            self._check_tables()  # tables that completed before the ack count (§3.5, GAP-12)
         if not entry.future.done():
             entry.future.set_result(decoded)
 
@@ -1309,13 +1314,26 @@ class MiniserverClient:
         return redacted if isinstance(redacted, str) else json.dumps(redacted)
 
     def _record_arrival(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
-        """Record a table after the acknowledgement and evaluate §3.5's predicate."""
-        if self._ack_at is None or self._tables_done.is_set():
+        """Record a table that completed after ``enablebinstatusupdate`` was sent (transport §3.5).
+
+        Owner ruling 2026-11-11, GAP-12: a table only has to follow the *send*;
+        one that completes before the acknowledgement counts, as a negative
+        offset from it (vector ``initial-008``).
+        """
+        if self._sent_at is None or self._tables_done.is_set():
             return
         identifier = {ValueTable: 2, TextTable: 3, DaytimerTable: 4, WeatherTable: 7}[type(table)]
-        elapsed = self._clock.monotonic() - self._ack_at
-        self._arrived.setdefault(identifier, elapsed)
-        if initial_tables_complete(acked=True, arrived=self._arrived, now=elapsed, window=self._tables_window):
+        self._arrived.setdefault(identifier, self._clock.monotonic())
+        self._check_tables()
+
+    def _check_tables(self) -> None:
+        """Evaluate §3.5's predicate on the arrivals so far, as offsets from the acknowledgement."""
+        if self._ack_at is None or self._tables_done.is_set():
+            return
+        ack_at = self._ack_at
+        arrived = {identifier: at - ack_at for identifier, at in self._arrived.items()}
+        now = self._clock.monotonic() - ack_at
+        if initial_tables_complete(acked=True, arrived=arrived, now=now, window=self._tables_window):
             self._tables_done.set()
 
     async def _apply_state(self, uuid: str, value: StateValue) -> None:

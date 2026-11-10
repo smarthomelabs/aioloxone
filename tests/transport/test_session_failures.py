@@ -30,12 +30,12 @@ from aioloxone.protocol import auth as auth_module
 from aioloxone.protocol.auth import Authenticated, AuthMachine, Emit
 from aioloxone.protocol.framing import MessageType
 from aioloxone.structure import REDACTION
-from aioloxone.testing import Fault, default_states, default_structure
+from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
 from aioloxone.transport import session as session_module
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor
 from aioloxone.transport.websocket import WebsocketChannel
 
-from .conftest import InstantClock, ManualClock, SpecFake, eventually, make_client, settle, spec_config
+from .conftest import InstantClock, ManualClock, eventually, make_client, settle, spec_config
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
@@ -63,17 +63,17 @@ class MemoryStore:
 
 @pytest.mark.parametrize(
     "answer",
-    [
-        '{"LL": {"control": "dev/data/LoxAPP3.json", "Code": "500", "value": "0"}}',
-        '["not", "a structure"]',
-        "garbage, not JSON",
-    ],
+    [None, '["not", "a structure"]', "garbage, not JSON"],
     ids=["ll-refusal", "json-not-a-structure", "unparsable"],
 )
 async def test_a_file_answer_that_is_not_the_structure_fails_the_pass(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], answer: str
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], answer: str | None
 ) -> None:
-    fake.file_answer = answer
+    # ``structure_text`` serves raw text as the file (testing §3, K5); the LL
+    # refusal is an LL fault routed to the file request (testing §4.1a).
+    fake = await fake_factory(spec_config(structure_text=answer))
+    if answer is None:
+        fake.inject(Fault.LL_CODE_503, route="data/LoxAPP3.json")
     store = MemoryStore()
     client = make_client(fake, http, structure_store=store)
     clients.append(client)
@@ -82,11 +82,12 @@ async def test_a_file_answer_that_is_not_the_structure_fails_the_pass(
     assert store.saved == []
     with pytest.raises(LoxoneConnectionError):
         _ = client.structure
+    assert [sent.command for sent in fake.sent][-1] == "data/LoxAPP3.json"
     await eventually(lambda: fake.connections == 0)
 
 
 async def test_a_corrupt_cached_document_is_downloaded_again(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     store = MemoryStore((b'{"LL": {"control": "x", "Code": "500", "value": "0"}}', fake.last_modified))
     client = make_client(fake, http, structure_store=store)
@@ -141,36 +142,30 @@ async def test_close_during_the_table_window_returns_promptly(
 # ---------------------------------------------------------------- close, late replies, auth guard
 
 
-class SlowProbe(SpecFake):
-    """A fake whose API-key probe takes a moment, so close() lands inside the HTTP phase."""
-
-    async def _handle_api_key(self, request: Any) -> Any:
-        await asyncio.sleep(0.4)
-        return await super()._handle_api_key(request)
-
-
 async def test_close_during_the_http_phase_stops_the_pass(
-    http: aiohttp.ClientSession, request_log: Any, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: Any, clients: list[Any]
 ) -> None:
-    fake = SlowProbe(spec_config())
-    await fake.start()
-    try:
-        client = make_client(fake, http)
-        clients.append(client)
-        task = asyncio.create_task(client.connect())
-        await eventually(lambda: request_log.paths == ["/jdev/cfg/apiKey"])
-        await client.close()
-        with pytest.raises(LoxoneConnectionError):
-            await task
-        await asyncio.sleep(0.5)  # past the slow probe: nothing may follow it
-        assert request_log.paths == ["/jdev/cfg/apiKey"]
-        assert fake.sent == ()
-    finally:
-        await fake.stop()
+    async def slow(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await asyncio.sleep(0.4)  # the probe takes a moment, so close() lands inside the HTTP phase
+        # None: the core probe answer follows (testing §5.4)
+
+    fake.add_handler("jdev/cfg/apiKey", slow)
+    client = make_client(fake, http)
+    clients.append(client)
+    task = asyncio.create_task(client.connect())
+    await eventually(lambda: request_log.paths == ["/jdev/cfg/apiKey"])
+    await client.close()
+    with pytest.raises(LoxoneConnectionError):
+        await task
+    await asyncio.sleep(0.5)  # past the slow probe: nothing may follow it
+    assert request_log.paths == ["/jdev/cfg/apiKey"]
+    # The fake records the probe itself (testing §5.1), and nothing after it.
+    assert [(sent.route, sent.transport) for sent in fake.sent] == [("jdev/cfg/apiKey", "http")]
 
 
 async def test_a_late_unreadable_reply_after_a_timeout_does_not_end_the_pass(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
@@ -193,7 +188,7 @@ class SilentMachine(AuthMachine):
 
 
 async def test_the_pass_learns_authentication_only_from_the_machine(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(session_module, "AuthMachine", SilentMachine)
     client = make_client(fake, http)
@@ -225,7 +220,14 @@ async def test_no_refresh_runs_while_the_file_is_outstanding(
     fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = await fake_factory(spec_config(token_ttl=timedelta(seconds=1)))
-    fake.file_delay = 1.5  # longer than the 1 s token's refresh point
+    file_answered: list[float] = []
+
+    async def delayed(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await asyncio.sleep(1.5)  # longer than the 1 s token's refresh point
+        file_answered.append(time.monotonic())
+
+    fake.add_handler("data/LoxAPP3.json", delayed)
     client = make_client(fake, http)
     clients.append(client)
     during_file: list[int] = []
@@ -239,6 +241,7 @@ async def test_no_refresh_runs_while_the_file_is_outstanding(
 
     monkeypatch.setattr(WebsocketChannel, "send_text", recording)
     await client.connect()
+    assert file_answered  # the file really was held past the refresh point
     await eventually(lambda: "jdev/sys/refreshjwt" in [sent.route for sent in fake.sent], rounds=600)
     assert during_file == []
 

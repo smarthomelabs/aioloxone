@@ -7,8 +7,6 @@ kills it and only ``kill_token()`` does; a refresh that failed for connection
 reasons keeps it.
 """
 
-# ruff: noqa: SLF001 - the tests revoke tokens inside the fake
-
 from __future__ import annotations
 
 from typing import Any
@@ -17,9 +15,9 @@ import aiohttp
 import pytest
 
 from aioloxone.contract import ConnectionState, TokenChanged
-from aioloxone.testing import Fault
+from aioloxone.testing import FakeMiniserver, Fault, LlCode401
 
-from .conftest import FACTOR, ManualClock, SpecFake, eventually, finish, make_client, start_live
+from .conftest import FACTOR, ManualClock, eventually, finish, make_client, start_live
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
@@ -29,7 +27,7 @@ def _tokens(events: list[Any]) -> list[TokenChanged]:
 
 
 async def test_a_refresh_during_a_long_session_emits_token_changed_and_the_reconnect_uses_it(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     first = live.client.token
@@ -42,7 +40,7 @@ async def test_a_refresh_during_a_long_session_emits_token_changed_and_the_recon
     assert live.client.token == changed.token
     # The old token is dead on the device: a reconnect that presented it would be
     # refused twice and fall back to the password. It presents the refreshed one.
-    fake._revoked_tokens.add(first.token)
+    fake.revoke_token(first.token)  # testing §5.5 (K4)
     await live.end_pass_with(Fault.CLOSE_1011)
     mark = live.mark()
     await live.back_off(1 * FACTOR)
@@ -57,7 +55,7 @@ async def test_a_refresh_during_a_long_session_emits_token_changed_and_the_recon
 
 
 async def test_close_never_kills_the_token_and_kill_token_does(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_1011)
@@ -81,7 +79,7 @@ async def test_close_never_kills_the_token_and_kill_token_does(
 
 
 async def test_a_refresh_lost_to_a_close_keeps_the_token(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Auth §4.6/§8.3: a refresh that failed for connection reasons never drops or kills the token."""
     live = await start_live(fake, http, clients)
@@ -102,7 +100,7 @@ async def test_a_refresh_lost_to_a_close_keeps_the_token(
 
 
 async def test_the_constructor_token_is_adopted_once(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """A token the machine dropped as dead is never re-adopted from the constructor on a later pass."""
     seed = make_client(fake, http)
@@ -114,8 +112,8 @@ async def test_the_constructor_token_is_adopted_once(
 
     live = await start_live(fake, http, clients, token=persisted)
     await live.end_pass_with(Fault.CLOSE_1011)
-    fake.scripted_codes["authwithtoken"] = [477]  # the token is dead now ...
-    fake.scripted_codes["jdev/sys/getjwt"] = [401]  # ... and the booting device refuses the password once
+    fake.inject(Fault.LL_CODE_477, route="authwithtoken")  # the token is dead now ...
+    fake.config.ll_code_401 = LlCode401(count=1)  # ... and the booting device refuses the password once
     await live.back_off(1 * FACTOR)  # this pass drops the token, then its login is refused
     await eventually(lambda: live.sleeping(2 * FACTOR))
     mark = live.mark()

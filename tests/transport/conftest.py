@@ -1,49 +1,18 @@
 """Fixtures for the transport tests: the fake Miniserver, a recording session, a manual clock.
 
 The rule of this directory: no mock of ``aiohttp`` and no patch of the shipped
-fake. Every test talks to a real ``aiohttp`` server over loopback.
-
-**The bridge stub.** ``aioloxone.testing`` is still the pre-R.3 kit; the R.3
-testing lane rebuilds it after this package (WP-G.10 §2.4). Four of its answers
-predate the specs this transport is built from, so :class:`SpecFake` — a
-test-local subclass, nothing shipped — answers them the way ``docs/spec/testing.md``
-§2 states them, and nothing else:
-
-* ``jdev/cfg/apiKey`` answers transport §2.7's single-quoted pseudo-JSON
-  (testing §2, row "``jdev/cfg/apiKey`` answers exactly transport §2.7's shape");
-* an ``fenc`` reply carries its **value** encrypted (auth §7.7; testing §2's
-  "``fenc`` encrypts the reply value too");
-* ``jdev/sys/getkey`` mints a one-time key (auth §4.4a; testing §2's one-time row);
-* ``jdev/sps/LoxAPPversion3`` and ``data/LoxAPP3.json`` are answered on the
-  authenticated websocket, the file as a header plus a text body under
-  identifier 1 or 0 (transport §3.4; testing §2, §3 ``file_identifier``).
-
-WP-A.7 adds one behaviour and one knob. A token the fake issues is accepted on
-every later socket (``accept_token`` of testing §5.5, applied to the fake's own
-tokens), as a device keeps the tokens it issued until they expire; the kit
-forgets them with the socket, so a reconnect could never reuse its token. The
-knobs are ``scripted_codes``: a route → queue of LL codes the fake
-answers before it falls back to its normal answer (a booting Miniserver's 401s
-on ``getjwt``, a 423 or 477 on ``authwithtoken``). The kit can inject 477, 503
-and 901 on "the next command" only, which on a reconnect is the key exchange;
-the policy rows need the code on one named command — and ``file_gate``, an
-event the file answer waits for, and ``held_replies``, a route → event whose
-command is answered only once the event is set (off the frame loop), so a test
-can put a command's reply inside the file window deterministically.
-
-The overrides reach into the kit's private hooks on purpose: that is the
-"smallest test-local stub" the dispatch allows until the testing lane lands,
-and it is deleted then.
+fake. Every test talks to a real ``aiohttp`` server over loopback — the shipped
+:class:`~aioloxone.testing.FakeMiniserver`, steered through its public API only
+(``docs/spec/testing.md``): config knobs (§3), ``inject``/``clear_faults`` with
+``route=``/``path=``/``count=`` (§4.1a), ``add_handler`` (§5.4),
+``accept_token``/``revoke_token`` (§5.5) and the ``sent`` record (§5.1).
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import json
 import random
-import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -64,141 +33,13 @@ from aioloxone.contract import (
     StructureChanged,
 )
 from aioloxone.errors import LoxoneError
-from aioloxone.protocol.framing import MessageType
 from aioloxone.testing import SWITCH_ACTION_UUID, FakeMiniserver, FakeMiniserverConfig, Fault
-from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient
 from aioloxone.transport.cloud import DialTarget
 
 USER = "loxone"
 PASSWORD = "fake-password"  # noqa: S105 - the fake's synthetic default credential
 STRUCTURE_FILE = "data/LoxAPP3.json"
-
-
-class SpecFake(FakeMiniserver):
-    """The shipped fake with the four spec-shaped answers this package needs (see module doc)."""
-
-    def __init__(self, config: FakeMiniserverConfig | None = None) -> None:
-        """Build the fake; the knobs below are the stub's own."""
-        super().__init__(config)
-        self.https_status: int | None = None
-        self.probe_version: str | None = None
-        self.file_identifier: int = int(MessageType.BINARY_FILE)
-        self.file_close_code: int | None = None
-        self.file_delay: float = 0.0
-        self.file_answer: str | None = None
-        self.file_answered_at: float | None = None
-        self.weak_password = False
-        self.scripted_codes: dict[str, list[int]] = {}
-        self.file_gate: asyncio.Event | None = None
-        self.held_replies: dict[str, asyncio.Event] = {}
-
-    def _issue_token(self, connection: Any, args: tuple[str, ...]) -> str:
-        value = json.loads(super()._issue_token(connection, args))
-        self.accept_token(value["token"])  # a device keeps what it issued across sockets
-        value["unsecurePass"] = self.weak_password
-        return json.dumps(value, separators=(",", ":"))
-
-    async def _handle_api_key(self, request: Any) -> Any:
-        fields = {
-            "snr": self.config.serial,
-            "version": self.probe_version or self.config.firmware_version,
-            "key": self.config.api_key,
-            "local": True,
-            "isInTrust": False,
-        }
-        if self.https_status is not None:
-            fields["httpsStatus"] = self.https_status
-        value = "{" + ", ".join(f"'{key}': {_pseudo(item)}" for key, item in fields.items()) + "}"
-        del request
-        return self._ll_http("jdev/cfg/apiKey", value)
-
-    async def _auth_command(self, connection: Any, command: str, route: str, args: tuple[str, ...]) -> Any:
-        scripted = self.scripted_codes.get(route)
-        if scripted:
-            return "0", scripted.pop(0)
-        if route == "jdev/sys/getkey":
-            return self._getkey2(connection, (connection.user or self.config.username,)), 200
-        return await super()._auth_command(connection, command, route, args)
-
-    async def _command(self, connection: Any, command: str, route: str, args: tuple[str, ...]) -> Any:
-        if route.lower() == "jdev/sps/loxappversion3":
-            if not connection.authenticated:
-                return "0", 400
-            return self.last_modified, 200
-        return await super()._command(connection, command, route, args)
-
-    async def _answer_command(  # noqa: PLR0913 - the kit's own hook signature
-        self,
-        connection: Any,
-        command: str,
-        route: str,
-        args: tuple[str, ...],
-        *,
-        encrypted: bool,
-        fenc: bool,
-        salt: str,
-    ) -> None:
-        held = self.held_replies.pop(route, None)
-        if held is not None:
-            # Answer this command later, off the frame loop, so the fake goes on
-            # serving the next frames (the kit serves frames one at a time).
-            answer = super()._answer_command
-
-            async def later() -> None:
-                await held.wait()
-                await answer(connection, command, route, args, encrypted=encrypted, fenc=fenc, salt=salt)
-
-            self._spawn(later())
-            return
-        if command != STRUCTURE_FILE:
-            await super()._answer_command(connection, command, route, args, encrypted=encrypted, fenc=fenc, salt=salt)
-            return
-        self._record(connection, command, route, args, encrypted=encrypted, transport="ws")
-        if not connection.authenticated:
-            await self._send_ll(connection, command, 400, "0")
-            return
-        if self.file_close_code is not None:
-            await self._close_with(connection, self.file_close_code)
-            return
-        if self.file_delay:
-            await asyncio.sleep(self.file_delay)
-        if self.file_gate is not None:
-            await self.file_gate.wait()  # the test decides when the file answer goes out
-        if self.file_answer is not None:
-            await self._send_raw(connection, self.file_answer)  # a text answer that is not the file
-            return
-        body = json.dumps(self._structure, separators=(",", ":"))
-        await self._send_raw(connection, encode_header(MessageType(self.file_identifier), body.encode()))
-        await self._send_raw(connection, body)
-        self.file_answered_at = time.monotonic()
-
-    async def _send_ll(  # noqa: PLR0913 - the kit's own hook signature
-        self,
-        connection: Any,
-        control: str,
-        code: int,
-        value: str,
-        *,
-        fenc: bool = False,
-        salt_prefix: str = "",
-    ) -> None:
-        if not fenc or connection.session is None:
-            await super()._send_ll(connection, control, code, value, salt_prefix=salt_prefix)
-            return
-        cipher = base64.b64encode(connection.session.aes_encrypt(value)).decode("ascii")
-        key = "code" if value.startswith("{") else "Code"
-        text = json.dumps({"LL": {"control": control, key: code, "value": cipher}}, separators=(",", ":"))
-        await self._send_raw(connection, text)
-
-
-def _pseudo(value: object) -> str:
-    """Render one probe field the way transport §2.7 shows it: single quotes, bare literals."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    return f"'{value}'"
 
 
 def spec_config(**overrides: Any) -> FakeMiniserverConfig:
@@ -210,11 +51,11 @@ def spec_config(**overrides: Any) -> FakeMiniserverConfig:
 
 @pytest.fixture
 async def fake_factory() -> AsyncIterator[Callable[..., Any]]:
-    """Start :class:`SpecFake` instances on loopback; stop them all afterwards."""
-    started: list[SpecFake] = []
+    """Start :class:`FakeMiniserver` instances on loopback; stop them all afterwards."""
+    started: list[FakeMiniserver] = []
 
-    async def make(config: FakeMiniserverConfig | None = None) -> SpecFake:
-        fake = SpecFake(config or spec_config())
+    async def make(config: FakeMiniserverConfig | None = None) -> FakeMiniserver:
+        fake = FakeMiniserver(config or spec_config())
         await fake.start()
         started.append(fake)
         return fake
@@ -227,9 +68,9 @@ async def fake_factory() -> AsyncIterator[Callable[..., Any]]:
 
 
 @pytest.fixture
-async def fake(fake_factory: Callable[..., Any]) -> SpecFake:
-    """One started :class:`SpecFake` with the default config."""
-    made: SpecFake = await fake_factory()
+async def fake(fake_factory: Callable[..., Any]) -> FakeMiniserver:
+    """One started :class:`FakeMiniserver` with the default config."""
+    made: FakeMiniserver = await fake_factory()
     return made
 
 
@@ -323,7 +164,7 @@ async def eventually(predicate: Callable[[], bool], *, rounds: int = 400) -> Non
     raise AssertionError(message)
 
 
-def make_client(fake: SpecFake, http: aiohttp.ClientSession, **overrides: Any) -> MiniserverClient:
+def make_client(fake: FakeMiniserver, http: aiohttp.ClientSession, **overrides: Any) -> MiniserverClient:
     """Build a client for ``fake`` on the injected session."""
     values: dict[str, Any] = {"user": USER, "password": PASSWORD, "ssl": False}
     values.update(overrides)
@@ -405,7 +246,7 @@ def describe(event: SessionEvent) -> tuple[Any, ...] | None:
 class Live:
     """A client started with ``run()`` on a manual clock, and what it emitted since it went live."""
 
-    def __init__(self, client: MiniserverClient, clock: ManualClock, fake: SpecFake) -> None:
+    def __init__(self, client: MiniserverClient, clock: ManualClock, fake: FakeMiniserver) -> None:
         self.client = client
         self.clock = clock
         self.fake = fake
@@ -422,7 +263,8 @@ class Live:
         return len(self.fake.sent)
 
     def routes_since(self, mark: int) -> list[str]:
-        return [sent.route for sent in self.fake.sent[mark:] if sent.route != "keepalive"]
+        """The websocket routes since ``mark`` (the fake records the HTTP probe too, testing §5.1)."""
+        return [sent.route for sent in self.fake.sent[mark:] if sent.transport == "ws" and sent.route != "keepalive"]
 
     async def end_pass_with(self, fault: Fault, **params: Any) -> None:
         """Arm ``fault`` for the next command and send one, so the live pass ends on it."""
@@ -449,7 +291,7 @@ class Live:
         )
 
 
-async def start_live(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
+async def start_live(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock, rng=FixedRng(), **kw)
     clients.append(client)
@@ -466,7 +308,7 @@ async def finish(live: Live) -> None:
     await asyncio.wait_for(live.task, 5)
 
 
-async def start_first_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
+async def start_first_pass(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
     """Start ``run()`` and return at once: the first pass is the test's to observe (ruling 2026-11-11)."""
     clock = ManualClock()
     client = make_client(fake, http, clock=clock, rng=FixedRng(), **kw)

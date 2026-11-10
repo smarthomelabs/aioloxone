@@ -32,21 +32,28 @@ from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneT
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.ll import BareJson, Dialect, HtmlError, LLResponse
 from aioloxone.protocol.tables import DaytimerTableEntry, WeatherTableEntry
-from aioloxone.testing import DIMMER_VALUE_UUID, SECURED_ACTION_UUID, SWITCH_ACTION_UUID, SWITCH_STATE_UUID, Fault
+from aioloxone.testing import (
+    DIMMER_VALUE_UUID,
+    SECURED_ACTION_UUID,
+    SWITCH_ACTION_UUID,
+    SWITCH_STATE_UUID,
+    FakeMiniserver,
+    Fault,
+)
 from aioloxone.testing.encoding import encode_daytimer_table, encode_header, encode_weather_table
 from aioloxone.transport import session as session_module
 from aioloxone.transport import tuning
 from aioloxone.transport.session import _code_of, _describe, _leaves, _pass_error, _value_text
 from aioloxone.transport.websocket import WebsocketChannel
 
-from .conftest import ManualClock, SpecFake, eventually, make_client
+from .conftest import STRUCTURE_FILE, ManualClock, eventually, make_client, spec_config
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
 DAYTIMER_UUID = "c0ffee20-0001-0002-0304050607080901"
 
 
-async def _connected(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Any:
+async def _connected(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Any:
     client = make_client(fake, http, **kw)
     clients.append(client)
     await client.connect()
@@ -55,7 +62,7 @@ async def _connected(fake: SpecFake, http: aiohttp.ClientSession, clients: list[
 
 
 async def test_a_probe_redirect_is_adopted(
-    fake: SpecFake, http: aiohttp.ClientSession, serve: Any, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, serve: Any, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
 
@@ -76,16 +83,16 @@ async def test_a_probe_redirect_is_adopted(
 
 
 async def test_an_expired_certificate_warns(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake.https_status = 2
+    fake = await fake_factory(spec_config(https_status=2))
     client = make_client(fake, http, host=fake.url.removeprefix("http://"), ssl=None)
     clients.append(client)
     await client.connect()
     assert "certificate has expired" in caplog.text
 
 
-async def test_connect_twice_is_one_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_connect_twice_is_one_pass(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> None:
     client = make_client(fake, http)
     clients.append(client)
     await client.connect()
@@ -93,7 +100,9 @@ async def test_connect_twice_is_one_pass(fake: SpecFake, http: aiohttp.ClientSes
     assert [sent.route for sent in fake.sent].count("jdev/sys/keyexchange") == 1
 
 
-async def test_an_auth_timeout_fails_the_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_an_auth_timeout_fails_the_pass(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     fake.inject(Fault.NO_REPLIES)
     client = make_client(fake, http, command_timeout=0.2)
     clients.append(client)
@@ -102,12 +111,12 @@ async def test_an_auth_timeout_fails_the_pass(fake: SpecFake, http: aiohttp.Clie
 
 
 async def test_a_refused_enablebinstatusupdate_ends_the_pass(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = make_client(fake, http)
     clients.append(client)
     await client.connect()
-    fake.inject(Fault.LL_CODE_503)
+    fake.inject(Fault.LL_CODE_503, route="jdev/sps/enablebinstatusupdate")
     with pytest.raises(LoxoneConnectionError) as caught:
         await client.start_updates()
     assert caught.value.code == 503
@@ -115,27 +124,27 @@ async def test_a_refused_enablebinstatusupdate_ends_the_pass(
 
 
 async def test_the_structure_file_timeout(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = SpecFake._answer_command
+    never = asyncio.Event()
 
-    async def answer(self: SpecFake, connection: Any, command: str, *args: Any, **kw: Any) -> None:
-        if command == "data/LoxAPP3.json":
-            return  # the file never comes
-        await original(self, connection, command, *args, **kw)
+    async def withheld(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await never.wait()  # the file never comes; stop() cancels the handler (testing §5.4)
 
+    fake.add_handler(STRUCTURE_FILE, withheld)
     monkeypatch.setattr(tuning, "FILE_TIMEOUT", 0.2)
-    monkeypatch.setattr(SpecFake, "_answer_command", answer)
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneTimeoutError):
         await client.connect()
+    assert [sent.command for sent in fake.sent][-1] == STRUCTURE_FILE
 
 
 async def test_a_close_while_the_file_is_outstanding(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    fake.file_close_code = 4004
+    fake.inject(Fault.CLOSE_4004, route=STRUCTURE_FILE)  # fires on the file request (testing §4.1a)
     client = make_client(fake, http)
     clients.append(client)
     with pytest.raises(LoxoneConnectionError) as caught:
@@ -144,7 +153,7 @@ async def test_a_close_while_the_file_is_outstanding(
 
 
 async def test_the_token_is_refreshed_at_the_computed_point(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock)
@@ -162,7 +171,9 @@ async def test_the_token_is_refreshed_at_the_computed_point(
     assert client.state is ConnectionState.CONNECTED
 
 
-async def test_the_salt_rotates_after_an_hour(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_the_salt_rotates_after_an_hour(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     clock = ManualClock()
     client = make_client(fake, http, clock=clock)
     clients.append(client)
@@ -175,16 +186,16 @@ async def test_the_salt_rotates_after_an_hour(fake: SpecFake, http: aiohttp.Clie
 
 
 async def test_a_weak_password_is_warned_once(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake.weak_password = True
+    fake = await fake_factory(spec_config(unsecure_pass=True))
     client = await _connected(fake, http, clients)
     await client.kill_token()
     assert caplog.text.count("password as weak") == 1
 
 
 async def test_daytimer_and_weather_tables_are_delivered_never_waited_for(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     events: list[object] = []
@@ -201,7 +212,7 @@ async def test_daytimer_and_weather_tables_are_delivered_never_waited_for(
 
 
 async def test_stray_frames_are_diagnosed_never_fatal(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
     client = await _connected(fake, http, clients)
@@ -222,7 +233,7 @@ async def test_stray_frames_are_diagnosed_never_fatal(
 
 
 async def test_decoder_diagnostics_are_logged(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
     client = await _connected(fake, http, clients)
@@ -232,7 +243,7 @@ async def test_decoder_diagnostics_are_logged(
 
 
 async def test_an_unreadable_fenc_value_fails_only_its_command(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     client = await _connected(fake, http, clients)
     entry = client._router.expect("jdev/sys/getvisusalt/user", "fenc")
@@ -255,7 +266,9 @@ async def test_an_unreadable_fenc_value_fails_only_its_command(
     assert reply.is_auth_token
 
 
-async def test_two_read_backs_of_one_state(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any]) -> None:
+async def test_two_read_backs_of_one_state(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
     client = await _connected(fake, http, clients)
     fake.echo(SWITCH_ACTION_UUID, None, SWITCH_STATE_UUID)
     verify = VerifySpec(state_uuid=SWITCH_STATE_UUID, predicate="== 1", timeout=1.0)
@@ -269,7 +282,7 @@ async def test_two_read_backs_of_one_state(fake: SpecFake, http: aiohttp.ClientS
 
 
 async def test_a_defect_propagates_instead_of_posing_as_a_connection_error(
-    fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = await _connected(fake, http, clients)
 
@@ -300,7 +313,7 @@ async def test_open_failures_are_connection_errors(http: aiohttp.ClientSession, 
         )
 
 
-async def test_a_closed_channel_refuses_to_send(fake: SpecFake, http: aiohttp.ClientSession) -> None:
+async def test_a_closed_channel_refuses_to_send(fake: FakeMiniserver, http: aiohttp.ClientSession) -> None:
     channel = await WebsocketChannel.open(http, fake.ws_url, ssl=False, clock=ManualClock())
     assert channel.close_code is None
     await channel.close()
