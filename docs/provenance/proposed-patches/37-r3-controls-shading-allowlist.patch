@@ -1,0 +1,157 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -559,2 +559,153 @@
+ shape = "if isinstance ( value , bool ) : return None if isinstance ( value , ( int , float ) ) :"
+ reason = "The standard Python test for 'a JSON number, never a bool' (bool is a subclass of int, so it must be refused first). docs/spec/structure.md SR-5.7 step 2 makes exactly this the definition of a number for a numeric format, and SR-2.1/SR-3.2/SR-6.3 apply the same rule. Added for src/aioloxone/structure/units.py (_as_float, structure lane round 2), which hit on an unrelated select.py helper of the reference with the same two-line guard."
++
++[[allow]]
++id = "jalousie-animation-table"
++pass = "exact"
++tokens = "{ 0 : CoverKind . BLIND , 1 : CoverKind . SHUTTER , 2 : CoverKind . CURTAIN , 4 : CoverKind . CURTAIN , 5 : CoverKind . CURTAIN , }"
++shape = "{ 0 : CoverKind . BLIND , 1 : CoverKind . SHUTTER , 2 : CoverKind . CURTAIN , 4 : CoverKind . CURTAIN , 5 : CoverKind . CURTAIN , }"
++reason = "The Jalousie details.animation table as data: 0 Blinds, 1 Shutters, 2/4/5 Curtain [D SF v17 §Jalousie 3694-3701], with 3 and 6 deliberately absent (docs/spec/controls/shading.md §The animation values the document does not name; vector ctl-sh-016). The CoverKind member names are pinned by docs/provenance/interface/aioloxone/controls/shading.pyi. Exact pass only (the shape pass already masks a five-row table via structure-int-keyed-member-table). Added for src/aioloxone/controls/shading.py (JALOUSIE_ANIMATIONS, R.3 lane controls-shading)."
++
++[[allow]]
++id = "gate-animation-table"
++snippet = """{0: CoverKind.GARAGE, 1: CoverKind.GATE, 2: CoverKind.GATE, 3: CoverKind.GATE, 4: CoverKind.DOOR, 5: CoverKind.DOOR,}"""
++reason = "The Gate details.animation table as data: 0 garage door, 1-3 gates, 4-5 folding doors [D SF v17 §Gate 2834-2840; docs/spec/controls/shading.md, Device-class mapping]. The CoverKind member names are pinned by docs/provenance/interface/aioloxone/controls/shading.pyi. Both passes: in the shape pass this is any six-row int-to-member table literal, data only. Added for src/aioloxone/controls/shading.py (GATE_ANIMATIONS, R.3 lane controls-shading)."
++
++[[allow]]
++id = "nfc-history-type-table"
++snippet = """{0: NfcHistoryType.CODE, 1: NfcHistoryType.CODE_NAMED, 2: NfcHistoryType.CODE_AMBIGUOUS, 3: NfcHistoryType.NFC, 4: NfcHistoryType.NFC_NAMED, 5: NfcHistoryType.NFC_AMBIGUOUS, 6: NfcHistoryType.APP, 7: NfcHistoryType.DENIED_CODE, 8: NfcHistoryType.DENIED_NFC, 9: NfcHistoryType.DENIED_APP, 10: NfcHistoryType.ALLOWED_EXTERNAL, 11: NfcHistoryType.DENIED_EXTERNAL, 12: NfcHistoryType.CODE_DISABLED, 13: NfcHistoryType.NFC_DISABLED,}"""
++reason = "The NFC history entry type table 0-13 in the document's order [D SF v17 §NFC Code Touch 3916-3931; docs/spec/controls/access-security.md; vectors ctl-se-014/015]; the NfcHistoryType members are pinned by docs/provenance/interface/aioloxone/controls/security.pyi. Data only, both passes. Added for src/aioloxone/controls/security.py (NFC_HISTORY_TYPES, R.3 lane controls-shading)."
++
++[[allow]]
++id = "intercom-device-state-table"
++snippet = """{0: IntercomDeviceState.UNKNOWN, 1: IntercomDeviceState.OK, 2: IntercomDeviceState.REBOOTING, 3: IntercomDeviceState.INITIALIZING,}"""
++reason = "The IntercomV2 deviceState table 0 unknown, 1 ok, 2 rebooting, 3 initializing [D SF v17 §IntercomV2 3591-3595; docs/spec/controls/intercom.md]; the IntercomDeviceState members are pinned by docs/provenance/interface/aioloxone/controls/intercom.pyi. Data only, both passes. Added for src/aioloxone/controls/intercom.py (INTERCOM_DEVICE_STATES, R.3 lane controls-shading)."
++
++[[allow]]
++id = "frozenset-of-enum-members"
++pass = "shape"
++tokens = "N ( { N . N , N . N , N . N , N . N , N . N , N . N ,"
++shape = "N ( { N . N , N . N , N . N , N . N , N . N , N . N ,"
++reason = "The opening of a frozenset({...}) of six or more enum members: a membership set held as an immutable constant, data only. The attribute twin of frozenset-of-strings, anchored on the same `N ( {` opener. Added for src/aioloxone/controls/security.py (NFC_ALLOWED_HISTORY_TYPES, the allowed half of the NFC type table [D SF v17 §NFC 3916-3931 + docs/spec/controls/access-security.md; vector ctl-se-014])."
++
++[[allow]]
++id = "annotated-final-number-run"
++pass = "shape"
++tokens = "N : N [ N ] = # N : N [ N ] = # N : N [ N ] = #"
++shape = "N : N [ N ] = # N : N [ N ] = # N : N [ N ] = #"
++reason = "Three consecutive annotated numeric constants (`NAME: Final[int] = n`): the annotated twin of numeric-constant-run. Data only. Added for src/aioloxone/controls/security.py (the module's named state keys and NFC output bounds, R.3 lane controls-shading)."
++
++[[allow]]
++id = "strenum-class-head"
++pass = "shape"
++tokens = "class N ( N ) : N = S N = S N = S"
++shape = "class N ( N ) : N = S N = S N = S"
++reason = "A class with one base whose body opens with three string-valued members: a StrEnum declaration whose members and values docs/provenance/interface/aioloxone/controls/*.pyi pins verbatim (the interface mask hides them from the pre-rewrite scan, not from the reference scan). Added for src/aioloxone/controls/security.py (AlarmMode, AlarmAction, SmokeCause, NfcHistoryType; R.3 lane controls-shading), whose enum run hit the reference light.py and const.py; it also clears the CoverKind/MotionDirection/WindowPosition/JalousieAutoMode run of src/aioloxone/controls/shading.py."
++
++[[allow]]
++id = "controls-integral-code-reader"
++snippet = '''
++def _whole(value: object) -> int | None:
++    number = _number(value)
++    if number is None or number != int(number):
++        return None
++    return int(number)
++'''
++reason = "An integral-code reader on top of a number reader: a code is a whole number, a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4; vector ctl-sh-016 pins '4' and 4.0 as 4, 4.5 as nothing). The integrality test `n is None or n != int(n)` is the stock Python spelling. Added for src/aioloxone/controls/shading.py and intercom.py (R.3 lane controls-shading), which hit the pin's climate.py."
++
++[[allow]]
++id = "controls-digital-reader"
++snippet = '''
++def _digital(value: object) -> bool | None:
++    if isinstance(value, bool):
++        return value
++    number = _number(value)
++    if number is None:
++        return None
++    return number != 0
++'''
++reason = "The digital-value reader docs/spec/controls/README.md §Value reading states rule by rule: a boolean payload is a boolean (rule 2), a number decodes as non-zero (rule 4), an unreadable value is no information (rule 3). Same signature as the pinned _shared.raw_bool (docs/provenance/interface/aioloxone/controls/_shared.pyi), which the lane may not read. Added for src/aioloxone/controls/shading.py, security.py and intercom.py (R.3 lane controls-shading), which hit the pin's _shared.py."
++
++[[allow]]
++id = "clamp-min-max"
++pass = "exact"
++tokens = "def _clamp ( value : float , low : float , high : float ) -> float : return min ( max ( value , low ) , high )"
++shape = "def _clamp ( value : float , low : float , high : float ) -> float : return min ( max ( value , low ) , high )"
++reason = "The stock clamp one-liner, min(max(v, lo), hi); docs/spec/controls/README.md §Arguments out of range makes clamping the rule for every continuous scale. Exact pass only. Added for src/aioloxone/controls/shading.py (R.3 lane controls-shading), which hit the pin's climate.py."
++
++[[allow]]
++id = "keyword-field-fill-from-mapping"
++pass = "shape"
++tokens = "N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
++shape = "N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
++reason = "Three keyword arguments, each one reader applied to one key of a mapping: building a record whose field names the interface snapshot pins from the wire keys the spec names. The shape-pass generalisation of the structure-parse-*-fill entries. Added for src/aioloxone/controls/shading.py (WindowContact from details.windows, docs/spec/controls/shading.md §WindowMonitor), security.py (NfcAccessEvent, access-security.md §NFC) and intercom.py (SecuredDetails, intercom.md), R.3 lane controls-shading."
++
++[[allow]]
++id = "test-shading-public-names-import"
++pass = "exact"
++tokens = "Window , WindowContact , WindowMonitor , WindowPosition , central_members , cover_kind , gate_position_command , gate_stop_command , has_lock_info , jalousie_auto_command , jalousie_auto_mode , jalousie_open_percent , jalousie_position_command , lamelle_command , parse_window_states , window_open_command , window_position , window_stop_command , window_unlocked , )"
++shape = "Window , WindowContact , WindowMonitor , WindowPosition , central_members , cover_kind , gate_position_command , gate_stop_command , has_lock_info , jalousie_auto_command , jalousie_auto_mode , jalousie_open_percent , jalousie_position_command , lamelle_command , parse_window_states , window_open_command , window_position , window_stop_command , window_unlocked , )"
++reason = "Public names of docs/provenance/interface/aioloxone/controls/shading.pyi in ruff's isort order: a test importing the module under test (as framing-public-names-import). Added for tests/controls/test_shading.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-security-public-names-import"
++pass = "exact"
++tokens = "alarm_ack_command , alarm_arm_command , alarm_command , alarm_delay , alarm_disarm_command , alarm_mode_from_states , nfc_access_events , nfc_timestamp , requires_code , smoke_causes , tracker_entries , unix_timestamp , )"
++shape = "alarm_ack_command , alarm_arm_command , alarm_command , alarm_delay , alarm_disarm_command , alarm_mode_from_states , nfc_access_events , nfc_timestamp , requires_code , smoke_causes , tracker_entries , unix_timestamp , )"
++reason = "Public function names of docs/provenance/interface/aioloxone/controls/security.pyi in ruff's isort order: a test importing the module under test. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-intercom-public-names-import"
++pass = "exact"
++tokens = "Intercom , IntercomDeviceState , IntercomOutput , IntercomV2 , SecuredDetails , StreamAddressParts , bell_active , parse_last_bell_events , parse_secured_details , secured_details_request , )"
++shape = "Intercom , IntercomDeviceState , IntercomOutput , IntercomV2 , SecuredDetails , StreamAddressParts , bell_active , parse_last_bell_events , parse_secured_details , secured_details_request , )"
++reason = "Public names of docs/provenance/interface/aioloxone/controls/intercom.pyi in ruff's isort order: a test importing the module under test. Added for tests/controls/test_intercom.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-alarm-mode-truth-table-head"
++pass = "exact"
++tokens = '( ( "armed" , "disabled_move" , "mode" ) , [ ( 0 , 0 , AlarmMode . DISARMED ) , ( 0 , 1 , AlarmMode . DISARMED ) ,'
++shape = '( ( "armed" , "disabled_move" , "mode" ) , [ ( 0 , 0 , AlarmMode . DISARMED ) , ( 0 , 1 , AlarmMode . DISARMED ) ,'
++reason = "The head of a parametrised truth table over alarm_mode_from_states(armed, disabled_move): the column names are the pinned parameter names (docs/provenance/interface/aioloxone/controls/security.pyi) and the first two rows are the not-armed rows of the decision table docs/spec/controls/access-security.md §Alarm and vector ctl-se-016 fix. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-smoke-cause-table-head"
++pass = "exact"
++tokens = '( ( "bits" , "causes" ) , [ ( 0 , frozenset ( ) ) , ( 1 , frozenset ( { SmokeCause . SMOKE } ) ) ,'
++shape = '( ( "bits" , "causes" ) , [ ( 0 , frozenset ( ) ) , ( 1 , frozenset ( { SmokeCause . SMOKE } ) ) ,'
++reason = "The head of a parametrised decode table over smoke_causes(bits): the pinned parameter name (docs/provenance/interface/aioloxone/controls/security.pyi) and the first two rows of the alarmCause bit table, 0 = no cause and 1 = smoke [D SF v17 §SmokeAlarm 5261-5266]. Added for tests/controls/test_security.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-requires-code-both-values"
++pass = "exact"
++tokens = "assert requires_code ( is_secured = True ) is True assert requires_code ( is_secured = False )"
++shape = "assert requires_code ( is_secured = True ) is True assert requires_code ( is_secured = False )"
++reason = "The two possible calls of the pinned keyword-only requires_code(*, is_secured) (docs/provenance/interface/aioloxone/controls/security.pyi; vector ctl-se-008). Added for tests/controls/test_security.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "test-command-word-assertion-run"
++pass = "shape"
++tokens = "assert N . N ( ) == S assert N . N ( ) == S"
++shape = "assert N . N ( ) == S assert N . N ( ) == S"
++reason = "Consecutive asserts that a no-argument command builder returns its documented word (`assert gate.open_command() == 'open'`): one line per command row of a family spec table. Added for tests/controls/test_shading.py and test_security.py (R.3 lane controls-shading)."
++
++[[allow]]
++id = "parametrize-int-pair-member-rows"
++pass = "shape"
++tokens = "( # , # , N . N ) , ( # , # , N . N ) ,"
++shape = "( # , # , N . N ) , ( # , # , N . N ) ,"
++reason = "Two parametrize rows of two numbers and an enum member: a decision table over two streamed values and the decoded result. Data only. Added for tests/controls/test_security.py (the alarm_mode_from_states table, docs/spec/controls/access-security.md §Alarm, vector ctl-se-016; R.3 lane controls-shading)."
++
++[[allow]]
++id = "parametrize-int-member-rows"
++pass = "shape"
++tokens = "( # , N . N ) , ( # , N . N ) ,"
++shape = "( # , N . N ) , ( # , N . N ) ,"
++reason = "Two parametrize rows of a number and an enum member: a code-to-member decode table. Data only. Added for tests/controls/test_shading.py (the cover_kind and window-position tables, docs/spec/controls/shading.md; R.3 lane controls-shading)."
++
++[[allow]]
++id = "jog-pair-assertions"
++pass = "shape"
++tokens = "assert N . N ( N = True ) == S assert N . N ( N = False ) == S"
++shape = "assert N . N ( N = True ) == S assert N . N ( N = False ) == S"
++reason = "The two calls of a builder with one keyword-only boolean, each asserted against its documented word (`jog_open_command(start=True) == 'open/on'`, `start=False` -> 'open/off'). Pinned signatures (docs/provenance/interface/aioloxone/controls/shading.pyi), words from docs/spec/controls/shading.md §Window. Added for tests/controls/test_shading.py (R.3 lane controls-shading)."
