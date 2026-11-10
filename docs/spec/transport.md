@@ -423,7 +423,7 @@ route answers HTML 404 and that is not a bug [O R4 §2.4 step 6].
 Success of the whole pass is defined by **one named predicate**, not by
 a table count:
 
-* the `Code 200` acknowledgement of `enablebinstatusupdate` starts a
+* the `Code 200` acknowledgement of `enablebinstatusupdate` opens a
   bounded window — the single constant `INITIAL_TABLES_WINDOW` (default
   5 s, tuning module §6.4) [P — the acknowledgement-before-tables order,
   the table set and the empty-table announcement are the [I] of
@@ -432,10 +432,25 @@ a table count:
   one flip per open sub-question];
 * `initial_tables_complete(acked, arrived, now, window)` [P — one pure
   function, the single source of the pass-success decision; vectors
-  `initial-*`] holds once a **value** table (identifier 2) and a **text**
-  table (identifier 3) have each completed since the acknowledgement; an
-  announced-empty table counts as arrived (protocol §3.1: an exact
-  zero-length header completes as an empty message; WP-F.6) [D + P];
+  `initial-*`] holds once the acknowledgement has arrived and a **value**
+  table (identifier 2) and a **text** table (identifier 3) have each
+  completed **after `enablebinstatusupdate` was sent** and before the
+  window closes; an announced-empty table counts as arrived (protocol
+  §3.1: an exact zero-length header completes as an empty message;
+  WP-F.6) [D + P];
+* **a table that completes before the acknowledgement counts**
+  [P — owner ruling 2026-11-11, GAP-12]. The window *opens* at the ack,
+  but a table only has to follow the *send*, not the ack. A pass sends
+  `enablebinstatusupdate` exactly once, so every table that completes
+  after that send belongs to this pass, and no stale table can exist.
+  The client therefore records table arrivals from the moment it sends
+  the command, and the predicate's `arrived` input holds only tables
+  that completed after the send. An arrival before the ack is a negative
+  offset from it (vector `initial-008`). No acknowledgement still means
+  no completion (vector `initial-005`). This is how a client survives
+  firmware that acknowledges after the first table, the fourth doubt of
+  **LC-A.5-2**, which the fake's `ack_after_tables` knob drives
+  (`testing.md` §3, scenario `kit-ack-after-tables`);
 * daytimer (identifier 4) and weather (identifier 7) tables are
   **applied when they arrive and are never waited for**: weather arrives
   only "If an active Weather-Abo is up and running" [D v16 p. 22], so a
