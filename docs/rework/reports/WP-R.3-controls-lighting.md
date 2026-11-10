@@ -51,27 +51,13 @@ tests/controls/test_inputs.py         624 lines   new (114 tests)
 decoding rules were satisfied by the file as it stands once the two family modules export
 their `TYPES`. It is therefore not judged, and it is still at 100 %.
 
-Commits on the lane branch, newest first (subject only; bodies carry the reasoning):
-
-```
-42be005 controls: a blank master reference is no reference
-f1d012e docs: report the WP-R.3 controls-lighting rebuild
-8e741c1 tests: undo the TextInput escapes in the order that inverts them
-b7a6e30 tests: pin what the shared module ships
-f4bbc5c tests: read vector completeness from the file, not from run history
-04ffa92 controls: register through TYPES and drop a convenience method
-7c39194 tests: pin the non-finite number rule and type the mood shapes
-d45b650 controls: say why the master references are not circuits
-5dfe1ac tests: close the last lane gaps and pin the shared value rules
-55a2f59 tests: cover the input families and the lighting classes through the parser
-8f26b89 tests: run every ctl-lt vector against the lighting helpers
-6147aa7 controls: rebuild lighting and inputs from the spec
-b34c591 lane base (controls-lighting, from 6109845a6338240f5194d0b50d1f537741b1f61a)
-```
+Commits on the lane branch: `git log --oneline b34c591..HEAD` — one subject per concern
+(`controls:` / `tests:` / `docs:`) with the reasoning in the body. The branch is lane-local;
+nothing was pushed, so this range is the whole lane.
 
 Every commit message on the branch passes the repository's own guard,
-`scripts/guard/check_commit_msg.sh`, run once per commit: `11 OK, 0 REJECTED`. No message
-carries an AI attribution trailer or a `Signed-off-by:`.
+`scripts/guard/check_commit_msg.sh` over `git rev-list b34c591..HEAD`: every message accepted,
+none rejected. No message carries an AI attribution trailer or a `Signed-off-by:`.
 
 ## Clean-room statement
 
