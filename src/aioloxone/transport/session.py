@@ -1,4 +1,4 @@
-"""``MiniserverClient``: the asyncio session for **one connection pass** (transport §3-§6).
+"""``MiniserverClient``: the asyncio Miniserver session (transport §3-§8).
 
 The two-phase public shape of transport §3.7 (CG-G10-1's interim rule):
 
@@ -10,16 +10,20 @@ The two-phase public shape of transport §3.7 (CG-G10-1's interim rule):
    returns with :attr:`~MiniserverClient.structure` readable, no
    ``enablebinstatusupdate`` sent and no ``ConnectionChanged`` emitted.
 2. :meth:`MiniserverClient.start_updates` — ``enablebinstatusupdate``, then
-   the first ``ConnectionChanged(CONNECTED)`` once §3.5's predicate holds.
+   the first ``ConnectionChanged(CONNECTED)`` once §3.5's predicate holds. It
+   also arms the :class:`~aioloxone.transport.supervisor.Supervisor` (§7.1):
+   from then on every pass that ends is followed by another one — the whole
+   sequence again, ``enablebinstatusupdate`` included — until :meth:`close`
+   or a fatal row of the policy table.
 
-Reconnection, back-off and the close-code policy are the supervisor's
-(WP-A.7, transport §7): this class runs one pass, ends it on the first
-failure, and reports the ending through :meth:`MiniserverClient.wait_ended`.
+:meth:`MiniserverClient.run` is exactly ``connect()`` then ``start_updates()``
+(CG-G10-1 interim rule 6), and then waits until the session ends.
 
-Task layout (transport §1.3): the websocket phase runs in one pass task that
-owns an ``asyncio.TaskGroup``; the receive loop, the watchdog, the keepalive
-loop and the token-refresh loop are its children, each a plain coroutine
-method rather than a nested closure. ``close()`` cancels the pass task, the
+Task layout (transport §1.3): one session task runs the passes and, between
+them, the supervisor. Each pass runs **inline** in that task and owns an
+``asyncio.TaskGroup`` whose children are the receive loop, the watchdog, the
+keepalive loop and the token-refresh loop (plus a live structure re-check when
+the ``modifications`` state moves). ``close()`` cancels the session task, the
 group cancels its children, and nothing is left behind.
 
 Logging (transport §9): command lines go through
@@ -64,6 +68,7 @@ from aioloxone.errors import (
     LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneError,
+    LoxoneInvalidCredentialsError,
     LoxoneLockedError,
     LoxoneOutOfServiceError,
     LoxoneProtocolError,
@@ -126,9 +131,11 @@ from aioloxone.transport.rules import (
     initial_tables_complete,
     plan_dial,
 )
+from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
 
 if TYPE_CHECKING:
+    import random
     import ssl as _ssl
 
     import aiohttp
@@ -169,6 +176,7 @@ class MiniserverClient:
         remote_serial: Dial through Remote Connect / CloudDNS for this serial
             (§2.6) instead of ``host``.
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
+        rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
         command_timeout: Seconds one command waits for its reply.
         initial_tables_window: ``INITIAL_TABLES_WINDOW`` (§3.5).
         remote_connect_url: The Remote Connect service base (a test seam).
@@ -188,6 +196,7 @@ class MiniserverClient:
         structure_store: StructureStore | None = None,
         remote_serial: str | None = None,
         clock: Clock | None = None,
+        rng: random.Random | None = None,
         command_timeout: float = tuning.COMMAND_TIMEOUT,
         initial_tables_window: float = tuning.INITIAL_TABLES_WINDOW,
         remote_connect_url: str | None = None,
@@ -214,10 +223,17 @@ class MiniserverClient:
         self._state = ConnectionState.CONNECTING
         self._closed = False
         self._updates_latched = False
+        self._arming: asyncio.Future[None] | None = None
         self._delivering = False
-        self._connected = False
-        self._runner: asyncio.Task[None] | None = None
+        self._ever_connected = False
+        self._pass_connected = False
+        self._main: asyncio.Task[None] | None = None
+        self._done: asyncio.Future[None] | None = None
         self._ended: asyncio.Future[LoxoneError] | None = None
+        self._supervisor = Supervisor(
+            self._reconnect_pass, flip=self._set_state, emit=self._emit, clock=self._clock, rng=rng
+        )
+        self._supervising = False
         # The pass.
         self._channel: WebsocketChannel | None = None
         self._router = ReplyRouter()
@@ -238,6 +254,9 @@ class MiniserverClient:
         self._arrived: dict[int, float] = {}
         self._tables_done = asyncio.Event()
         self._weak_password_logged = False
+        self._group: asyncio.TaskGroup | None = None
+        self._holding = False
+        self._held: list[ValueTable | TextTable | DaytimerTable | WeatherTable] = []
         # Data.
         self._token_data: TokenData | None = token
         self._cache: tuple[bytes, str] | None = None
@@ -293,6 +312,7 @@ class MiniserverClient:
             messages_out=counts[1],
             bytes_in=counts[2],
             bytes_out=counts[3],
+            reconnects=self._supervisor.reconnects,
             refresh_failures=self._machine.refresh_failures if self._machine is not None else 0,
             seconds_since_keepalive=since,
         )
@@ -340,11 +360,15 @@ class MiniserverClient:
     async def connect(self) -> None:
         """Run §3.1 up to and including the structure (transport §3.7 step 1).
 
+        A ``TokenChanged`` from the login is delivered before this returns
+        (owner ruling 2026-11-08, transport §3.1/§8.1); nothing else is.
+
         Raises:
             LoxoneAuthError: credentials or the stored token were refused.
-            LoxoneConnectionError: unreachable, refused, or a configuration
+            LoxoneConnectionError: unreachable, refused, a configuration
                 refusal (``url-*``, ``probe-reply-unparsable``, ``remote-*``,
-                ``tls-target-no-serial``) raised before any auth traffic.
+                ``tls-target-no-serial``) raised before any auth traffic, or a
+                session whose supervisor already ended.
             LoxoneUnsupportedError: an unknown route, or firmware below the floor.
 
         After a raise nothing keeps running.
@@ -352,29 +376,31 @@ class MiniserverClient:
         if self._closed:
             message = "the session is closed"
             raise LoxoneConnectionError(message)
-        if self._runner is not None and not self._runner.done():
+        if self._main is not None and not self._main.done():
             return
+        if self._supervising:
+            message = "the session has ended; build a new one"
+            raise LoxoneConnectionError(message)
         loop = asyncio.get_running_loop()
         ready: asyncio.Future[None] = loop.create_future()
-        self._ended = loop.create_future()
+        self._done = loop.create_future()
+        # The HTTP phase runs inside the session task, so close() cancels it like
+        # any other step and nothing (no public-key GET, no upgrade) follows a
+        # close (transport §7.6).
+        self._main = asyncio.create_task(self._session_main(ready), name="aioloxone-session")
         try:
-            # The HTTP phase runs inside the pass task, so close() cancels it like
-            # any other step and nothing (no public-key GET, no upgrade) follows a
-            # close (transport §7.6).
-            self._runner = asyncio.create_task(self._run_pass(ready), name="aioloxone-pass")
             await ready
-        except BaseException as exc:
+        except BaseException:
             await self._end_pass()
-            if not self._ended.done():
-                ended = exc if isinstance(exc, LoxoneError) else LoxoneConnectionError("the pass was cancelled")
-                self._ended.set_result(ended)
             raise
 
     async def start_updates(self) -> None:
         """Arm the push stream: ``enablebinstatusupdate``, then ``CONNECTED`` (transport §3.7 step 3).
 
-        Idempotent and latching. In this one-pass session nothing reconnects:
-        the supervisor (WP-A.7) re-arms later passes from the latch.
+        Idempotent and latching: a concurrent second call waits for the first
+        and sends nothing; a later call is a no-op. Once the first
+        ``CONNECTED`` is out the supervisor is armed (§7.1), and every later
+        pass re-arms itself from the latch without the caller.
 
         Raises:
             LoxoneConnectionError: the session is closed or has no open pass, or
@@ -385,25 +411,80 @@ class MiniserverClient:
         if self._closed:
             message = "start_updates() on a closed session"
             raise LoxoneConnectionError(message)
-        if self._connected:
+        arming = self._arming
+        if arming is not None:
+            await asyncio.shield(arming)
             return
+        arming = asyncio.get_running_loop().create_future()
+        self._arming = arming
         self._updates_latched = True
         self._delivering = True
         try:
-            _require_ok(await self._request(commands.enablebinstatusupdate(), "plain"), "enablebinstatusupdate")
-            try:
-                async with asyncio.timeout(self._tables_window):
-                    await self._tables_done.wait()
-            except TimeoutError:
-                message = "the initial value and text tables did not arrive in time"
-                raise LoxoneTimeoutError(message) from None
-            self._raise_if_ended()
-            self._connected = True
-            self._state = ConnectionState.CONNECTED
-            await self._emit(ConnectionChanged(state=ConnectionState.CONNECTED))
-        except BaseException:
+            await self._arm_updates()
+        except BaseException as exc:
+            # A first-pass failure ends the session as connect() does (CG-G10-1
+            # interim rule 4): nothing keeps running, and a later call may try again.
+            self._arming = None
+            failure = exc if isinstance(exc, Exception) else LoxoneConnectionError("start_updates() was cancelled")
+            arming.set_exception(failure)
+            arming.exception()  # retrieved: a concurrent caller re-raises it through the shield
             await self._end_pass()
             raise
+        arming.set_result(None)
+
+    async def run(self) -> None:
+        """Keep the session alive in place: ``connect()``, ``start_updates()``, then supervise (transport §7.1).
+
+        Exactly ``connect()`` followed by ``start_updates()`` (CG-G10-1 interim
+        rule 6), then it waits while the supervisor reconnects pass after pass.
+        It returns after :meth:`close`; cancelling it closes the session.
+
+        A credentials rejection (401) on the first pass is not raised at once:
+        it enters the supervisor's §7.5 window like any later one (owner ruling
+        2026-11-11), with the session ``CONNECTING`` and no ``AuthRequired``
+        until the window's line is crossed.
+
+        Raises:
+            LoxoneAuthError: a fatal first-pass ending (4003, 4006, LL 423, or
+                any other auth error), or a fatal row of the policy table later
+                (``LoxoneUserBlockedError`` for 4003, ``LoxoneUserDisabledError``
+                for 4006 / LL 423, ``LoxoneInvalidCredentialsError`` past the
+                §7.5 window — the first pass included).
+            LoxoneConnectionError: the first pass failed.
+            Exception: a defect in this library, unchanged (§7.2).
+        """
+        try:
+            try:
+                await self.connect()
+                await self.start_updates()
+            except LoxoneInvalidCredentialsError as exc:
+                if self._closed:
+                    raise
+                self._grace_first_pass(exc)
+            await asyncio.shield(cast("asyncio.Future[None]", self._done))
+        except asyncio.CancelledError:
+            await self.close()
+            raise
+
+    def _grace_first_pass(self, error: LoxoneInvalidCredentialsError) -> None:
+        """Hand a first-pass credentials rejection to the supervisor (owner ruling 2026-11-11).
+
+        A booting Miniserver answers 401 to valid credentials (the 2026-09-02
+        incident), so under :meth:`run` the first pass follows the same §7.5
+        window as every later one: retried with back-off while the session stays
+        ``CONNECTING``, and surfaced as ``AuthRequired`` only past the line. The
+        bare :meth:`connect` still raises its own pass's error.
+        """
+        self._updates_latched = True
+        self._delivering = True
+        loop = asyncio.get_running_loop()
+        arming: asyncio.Future[None] = loop.create_future()
+        arming.set_result(None)  # run() armed the session: a later start_updates() is a no-op
+        self._arming = arming
+        self._done = loop.create_future()
+        self._main = asyncio.create_task(
+            self._supervise(PassEnding(error=error, connected=False)), name="aioloxone-session"
+        )
 
     def _raise_if_ended(self) -> None:
         """Raise the pass's own error when it ended while the caller waited (CG-G10-1 interim rule 4).
@@ -419,13 +500,20 @@ class MiniserverClient:
             raise ended.result()
 
     async def close(self) -> None:
-        """Close the session: idempotent and latching; sends no ``killtoken`` (transport §8.2)."""
+        """Close the session: idempotent and latching; sends no ``killtoken`` (transport §7.6, §8.2).
+
+        During a back-off or a pass it ends the session within one tick; the
+        final event is ``ConnectionChanged(CLOSED)``.
+        """
         if self._closed:
             return
         self._closed = True
+        await self._supervisor.close()
         await self._end_pass()
-        self._state = ConnectionState.CLOSED
-        await self._emit(ConnectionChanged(state=ConnectionState.CLOSED))
+        await self._set_state(ConnectionState.CLOSED)
+        done = self._done
+        if done is not None and not done.done():
+            done.set_result(None)
 
     async def kill_token(self) -> None:
         """Discard the server-side token: the explicit entry-removal call (auth §4.8).
@@ -446,7 +534,7 @@ class MiniserverClient:
         self._token_data = None
 
     async def wait_ended(self) -> LoxoneError:
-        """Wait for the current pass to end and return why (the supervisor's input, WP-A.7).
+        """Wait for the current pass to end and return why (the supervisor's input).
 
         Raises:
             LoxoneConnectionError: no pass was started.
@@ -457,8 +545,12 @@ class MiniserverClient:
         return await asyncio.shield(self._ended)
 
     def snapshot(self) -> Snapshot | None:
-        """Return the structure and the confirmed states, ``None`` before the first ``CONNECTED``."""
-        if not self._connected or self._structure is None:
+        """Return the structure and the confirmed states, ``None`` before the first ``CONNECTED``.
+
+        It never goes backwards: while reconnecting it keeps the last known
+        values (contract ordering guarantee 4).
+        """
+        if not self._ever_connected or self._structure is None:
             return None
         return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
 
@@ -618,8 +710,79 @@ class MiniserverClient:
 
     # ------------------------------------------------------------- the pass
 
-    async def _run_pass(self, ready: asyncio.Future[None]) -> None:
-        """Run the HTTP phase, then the websocket phase, and listen until the pass ends (transport §3.1, §4)."""
+    async def _session_main(self, ready: asyncio.Future[None]) -> None:
+        """Run the first pass; once ``start_updates()`` reached ``CONNECTED``, supervise (transport §7.1).
+
+        A first pass that never reaches ``CONNECTED`` ends quietly — its error
+        already went to ``connect()``/``start_updates()``. The outcome of the
+        supervised phase (a final row's error, a defect, or ``None`` after
+        :meth:`close`) is what :meth:`run` returns or raises.
+        """
+        ending = await self._pass_or_report(ready)
+        if ending is not None and ending.connected and not self._closed:
+            await self._supervise(ending)
+        else:
+            self._settle_done(None)
+
+    async def _pass_or_report(self, ready: asyncio.Future[None]) -> PassEnding | None:
+        """Run the first pass; a defect already went to ``connect()``, so it only settles ``run()``."""
+        try:
+            return await self._pass(ready, arm=False)
+        except Exception as exc:  # noqa: BLE001 - a defect: connect() raised it already (§7.2)
+            self._settle_done(exc)
+            return None
+
+    async def _supervise(self, ending: PassEnding) -> None:
+        """Run the supervisor from ``ending`` and settle what :meth:`run` waits for (transport §7.1)."""
+        self._supervising = True
+        outcome: BaseException | None = None
+        try:
+            await self._supervisor.run(ending)
+        except LoxoneError as exc:  # a final row of the policy table; AUTH_REQUIRED is out
+            outcome = exc
+        except Exception as exc:  # a defect propagates to run() (§7.2)
+            outcome = exc
+            if self._supervising and not self._closed:
+                # Nothing can reconnect a session whose own code failed: it closes,
+                # so a consumer that does not await run() still sees it end.
+                _LOGGER.exception("the supervisor stopped on a defect in aioloxone itself; the session is closed")
+                self._closed = True
+                await self._set_state(ConnectionState.CLOSED)
+        finally:
+            self._settle_done(outcome)
+
+    def _settle_done(self, outcome: BaseException | None) -> None:
+        """Resolve what :meth:`run` waits for: ``None`` (closed or ended quietly) or the error."""
+        done = self._done
+        if done is not None and not done.done():
+            if outcome is None:
+                done.set_result(None)
+            else:
+                done.set_exception(outcome)
+                done.exception()  # retrieved: run() re-raises it to a caller that waits
+
+    async def _reconnect_pass(self) -> PassEnding:
+        """Run one supervised pass: the whole sequence, re-armed from the latch (transport §3.7, §7.1)."""
+        return await self._pass(None, arm=self._updates_latched)
+
+    async def _pass(self, ready: asyncio.Future[None] | None, *, arm: bool) -> PassEnding:
+        """Run the HTTP phase, then the websocket phase, and listen until the pass ends (transport §3.1, §4).
+
+        Args:
+            ready: Resolved once the structure is applied (``connect()`` waits
+                on it); ``None`` on a supervised pass.
+            arm: Send ``enablebinstatusupdate`` and announce ``CONNECTED`` inside
+                the pass (every supervised pass once the latch is set).
+
+        Returns:
+            Why the pass ended, and whether it had reached ``CONNECTED``.
+
+        Raises:
+            Exception: a defect of this library (transport §7.2's propagate row),
+                after every waiter was failed with it.
+        """
+        self._ended = asyncio.get_running_loop().create_future()
+        self._pass_connected = False
         error: LoxoneError = LoxoneConnectionError("the pass ended")
         defect: BaseException | None = None
         try:
@@ -630,6 +793,7 @@ class MiniserverClient:
             )
             self._reset_pass_state()
             async with asyncio.TaskGroup() as group:
+                self._group = group
                 group.create_task(self._channel.receive_loop(self._on_frame), name="aioloxone-receive")
                 group.create_task(self._channel.watchdog_loop(), name="aioloxone-watchdog")
                 await self._authenticate()
@@ -639,7 +803,10 @@ class MiniserverClient:
                 # can then never land while the file request is outstanding and be
                 # taken for the file (protocol §3.5's widened file answer).
                 group.create_task(self._refresh_loop(), name="aioloxone-refresh")
-                ready.set_result(None)
+                if ready is not None:
+                    ready.set_result(None)
+                if arm:
+                    await self._arm_updates()
                 await self._forever()
         except LoxoneError as exc:
             error = exc
@@ -648,10 +815,73 @@ class MiniserverClient:
         except Exception as exc:  # noqa: BLE001 - a defect outside the group still propagates (§7.2)
             defect = exc
         finally:
+            self._group = None
             error = self._fatal_close(error)
             await self._finish_pass(ready, error, defect)
+        if defect is not None:
+            raise defect
+        return PassEnding(error=error, connected=self._pass_connected)
 
-    async def _finish_pass(self, ready: asyncio.Future[None], error: LoxoneError, defect: BaseException | None) -> None:
+    async def _arm_updates(self) -> None:
+        """``enablebinstatusupdate``, §3.5's predicate, then the pass's ``CONNECTED`` (transport §3.5, §3.7).
+
+        Raises:
+            LoxoneConnectionError: the acknowledgement was refused or the pass ended.
+            LoxoneTimeoutError: the value and text tables missed the window.
+        """
+        _require_ok(await self._request(commands.enablebinstatusupdate(), "plain"), "enablebinstatusupdate")
+        await self._wait_tables()
+        self._raise_if_ended()
+        self._pass_connected = True
+        self._ever_connected = True
+        await self._set_state(ConnectionState.CONNECTED)
+
+    async def _wait_tables(self) -> None:
+        """Wait for §3.5's predicate inside ``INITIAL_TABLES_WINDOW``, on the injected clock.
+
+        The window and the arrivals it judges are read from one clock — the
+        session's — so a test that moves the clock moves both (transport §10).
+
+        Raises:
+            LoxoneTimeoutError: the window passed without both required tables.
+        """
+        done = self._tables_done
+        if done.is_set():
+            return
+        waiter = asyncio.ensure_future(done.wait())
+        expiry = asyncio.ensure_future(self._clock.sleep(self._tables_window))
+        try:
+            await asyncio.wait({waiter, expiry}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiter.cancel()
+            expiry.cancel()
+        if not done.is_set():
+            message = "the initial value and text tables did not arrive in time"
+            raise LoxoneTimeoutError(message)
+
+    async def _set_state(
+        self, state: ConnectionState, *, reason: str | None = None, close_code: int | None = None
+    ) -> None:
+        """Move to ``state``; emit ``ConnectionChanged`` only on a real flip (transport §1.4).
+
+        The one place the lifecycle state changes, so retries inside one outage
+        can never emit a second ``RECONNECTING`` and a recovery logs once.
+        """
+        previous = self._state
+        if state is ConnectionState.RECONNECTING and not self._ever_connected:
+            # Retries before the first CONNECTED (the first-pass 401 window) are
+            # still the no-information branch: the session stays CONNECTING.
+            state = ConnectionState.CONNECTING
+        if state is previous:
+            return
+        self._state = state
+        if state is ConnectionState.CONNECTED and previous is ConnectionState.RECONNECTING:
+            _LOGGER.info("reconnected to the Miniserver")
+        await self._emit(ConnectionChanged(state=state, reason=reason, close_code=close_code))
+
+    async def _finish_pass(
+        self, ready: asyncio.Future[None] | None, error: LoxoneError, defect: BaseException | None
+    ) -> None:
         """Fail what waits on the pass, close the socket, and record why the pass ended.
 
         A ``defect`` — an exception that is no library error — is a bug in this
@@ -662,7 +892,7 @@ class MiniserverClient:
         self._router.fail_all(failure)
         if self._file_waiter is not None and not self._file_waiter.done():
             self._file_waiter.set_exception(failure)
-        if not ready.done():
+        if ready is not None and not ready.done():
             ready.set_exception(failure)
         await self._close_channel()
         ended = self._ended
@@ -683,17 +913,24 @@ class MiniserverClient:
         raise AssertionError  # pragma: no cover - the future above never resolves
 
     def _reset_pass_state(self) -> None:
-        """Start a pass from a clean decoder, salt and initial-tables record."""
+        """Start a pass from a clean decoder, salt, initial-tables record and hold buffer."""
         self._decoder.reset()
         self._pass_authenticated = False
         self._ack_at = None
         self._arrived = {}
         self._tables_done = asyncio.Event()
+        self._holding = False
+        self._held = []
 
     def _fatal_close(self, error: LoxoneError) -> LoxoneError:
-        """Let the auth machine read a close code: 4003/4006 become its fatal errors (auth §8.1)."""
+        """Let the auth machine read a close code: 4003/4006 become its fatal errors (auth §8.1).
+
+        An auth error the machine already raised is not a close, although the
+        fatal classes carry their close code as an attribute: an LL ``423`` stays
+        the reply it was (transport §7.4 row LL 423, no close code on the flip).
+        """
         machine = self._machine
-        if machine is None or error.close_code is None:
+        if machine is None or error.close_code is None or isinstance(error, LoxoneAuthError):
             return error
         for action in machine.on_close_code(error.close_code, self._clock.now()):
             if isinstance(action, Fail) and isinstance(action.error, LoxoneAuthError):
@@ -716,12 +953,13 @@ class MiniserverClient:
             await channel.close()
 
     async def _end_pass(self) -> None:
-        """Cancel the pass task (and so every child) and wait for its teardown."""
-        runner = self._runner
-        if runner is not None and not runner.done():
-            runner.cancel()
-            with contextlib.suppress(asyncio.CancelledError, LoxoneError):
-                await runner
+        """Cancel the session task (and so the pass and every child) and wait for its teardown."""
+        main = self._main
+        if main is not None and not main.done():
+            main.cancel()
+            if main is not asyncio.current_task():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await main
         await self._close_channel()
 
     # ------------------------------------------------------------- auth
@@ -734,7 +972,11 @@ class MiniserverClient:
         encrypted_key = rsa_encrypt_session_key(cast("RSAPublicKey", self._public_key), self._session_key)
         token = None
         if self._initial_token is not None and machine.token is None:
+            # The constructor's token is adopted once. From then on the machine
+            # holds the session's token across passes; a token it dropped as dead
+            # (auth §4.7) is never re-adopted from the constructor on a later pass.
             token = Token.from_data(self._initial_token)
+            self._initial_token = None
         actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
         async with self._auth_lock:
             await self._drive(actions)
@@ -813,7 +1055,16 @@ class MiniserverClient:
     # ------------------------------------------------------------- structure
 
     async def _load_structure(self) -> None:
-        """Version token, then the cache-gated download, parsed off the loop (transport §3.4)."""
+        """Version token, then the cache-gated download, parsed off the loop (transport §3.4, §7.7).
+
+        On a later pass (or a live re-check) whose marker differs from the
+        applied structure's, the order is fixed: download, **apply**, then emit
+        ``StructureChanged(last_modified)`` — so a subscriber reading
+        :attr:`structure` inside the callback sees the structure the event
+        announces — and only then are states dispatched (contract ordering
+        guarantee 3).
+        """
+        previous = self._structure.last_modified if self._structure is not None else None
         cached = self._cache
         if cached is None and self._structure_store is not None:
             stored = await self._structure_store.load()
@@ -837,6 +1088,22 @@ class MiniserverClient:
             if self._structure_store is not None:
                 await self._structure_store.save(body, marker)
         self._apply_structure(structure)
+        if previous is not None and previous != marker:
+            _LOGGER.info("the Miniserver structure changed; the new one is applied")
+            await self._emit(StructureChanged(last_modified=marker))
+
+    async def _recheck_structure(self) -> None:
+        """Run §3.4's cache gate on the live socket after a ``modifications`` change (transport §7.7).
+
+        Tables that arrive meanwhile are held and applied afterwards, in arrival
+        order, so a state of a newly-appearing control never reaches a
+        subscriber before its ``StructureChanged`` (contract ordering guarantee
+        3). A failure here ends the pass like any other; the next pass re-checks.
+        """
+        await self._load_structure()
+        while self._held:
+            await self._apply_table_now(self._held.pop(0))
+        self._holding = False
 
     async def _fetch_file(self, request: str) -> str:
         """Send a file request and await the text body that answers it (protocol §3.5).
@@ -886,7 +1153,8 @@ class MiniserverClient:
         """Route one completed message (protocol §3.5, transport §4.1-§4.2)."""
         waiter = self._file_waiter
         if isinstance(message, TextReply | TextFile) and waiter is not None and not waiter.done():
-            waiter.set_result(message.text)
+            if not (isinstance(message, TextReply) and self._answers_outstanding(message.text)):
+                waiter.set_result(message.text)
             return
         if isinstance(message, TextReply):
             self._route_text(message.text)
@@ -898,11 +1166,32 @@ class MiniserverClient:
         elif isinstance(message, TextFile | BinaryFile):
             _LOGGER.debug("unsolicited file body dropped (no file request outstanding)")
         else:
-            if self._delivering:
-                for event in to_contract_events(message):
-                    await self._emit(cast("SessionEvent", event))
+            # The OutOfService event is the policy table's to emit, once per outage
+            # (transport §7.4 row LL 503 / identifier 5); the pump only ends the pass.
             message_text = "the Miniserver announced a restart (out of service)"
             raise LoxoneOutOfServiceError(message_text)
+
+    def _answers_outstanding(self, text: str) -> bool:
+        """Resolve ``text`` when it is an LL envelope answering an outstanding command; else ``False``.
+
+        While a file request is outstanding a text body under identifier 0 or 1
+        answers it (protocol §3.5). On a live re-check (transport §7.7) a
+        command's own LL reply can arrive in that window too; an ``LL`` envelope
+        whose control word an outstanding command waits for is that command's
+        reply, never the file [P]. Anything else — an LL refusal of the file
+        request included — still answers the file request.
+        """
+        if not text.lstrip().startswith('{"LL"'):
+            return False
+        try:
+            reply = parse_ll(text)
+        except LoxoneProtocolError:
+            return False
+        entry = self._router.match(reply)
+        if entry is None:
+            return False
+        self._resolve(reply, entry)
+        return True
 
     def _route_text(self, text: str) -> None:
         """Parse one text reply and resolve the command it answers (transport §4.2)."""
@@ -915,6 +1204,10 @@ class MiniserverClient:
         if entry is None:
             _LOGGER.debug("unsolicited reply: %s", _describe(reply))
             return
+        self._resolve(reply, entry)
+
+    def _resolve(self, reply: ParsedReply, entry: Outstanding) -> None:
+        """Decode a routed reply and settle the command that waits for it."""
         try:
             decoded = self._decode_reply(reply, entry)
         except LoxoneProtocolError as exc:
@@ -949,6 +1242,38 @@ class MiniserverClient:
         return fenc_reply(reply, fenc_value(text))
 
     async def _apply_table(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
+        """Apply one event table — or hold it while a live structure re-check runs (transport §7.7)."""
+        if self._holding:
+            self._held.append(table)
+            return
+        if self._signals_modification(table):
+            self._holding = True
+            self._held.append(table)
+            cast("asyncio.TaskGroup", self._group).create_task(self._recheck_structure(), name="aioloxone-recheck")
+            return
+        await self._apply_table_now(table)
+
+    def _signals_modification(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> bool:
+        """Return whether ``table`` moves the structure's ``modifications`` global state (transport §7.7).
+
+        The uuid is the structure's (``globalStates.modifications``, structure
+        SR-3.3). Only a change of a value already known on a pass that reached
+        ``CONNECTED`` counts: the pass's own bootstrap has just compared the
+        version token, and the initial tables merely restate the current value.
+        """
+        if not self._pass_connected or self._group is None or self._structure is None:
+            return False
+        uuid = self._structure.global_states.states.get("modifications")
+        if uuid is None or not isinstance(table, ValueTable | TextTable):
+            return False
+        known = self._states.get(uuid)
+        if known is None:
+            return False
+        if isinstance(table, ValueTable):
+            return any(entry.uuid == uuid and entry.value != known.value for entry in table.entries)
+        return any(entry.uuid == uuid and entry.text != known.value for entry in table.entries)
+
+    async def _apply_table_now(self, table: ValueTable | TextTable | DaytimerTable | WeatherTable) -> None:
         """Apply one event table; count it toward §3.5's predicate; deliver when armed."""
         self._record_arrival(table)
         received = self._clock.now()
