@@ -15,8 +15,11 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import ClassVar
 
+import aiohttp
 import pytest
 
 from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig, FakeMiniserverFactory, MiniserverHarness
@@ -87,6 +90,7 @@ def test_the_plugin_exports_its_fixture_names() -> None:
 
     assert set(pytest_plugin.__all__) == {
         "FakeMiniserverFactory",
+        "client_session",
         "fake_miniserver",
         "fake_miniserver_config",
         "fake_miniserver_factory",
@@ -226,3 +230,69 @@ async def test_the_harness_logs_in_as_the_devices_configured_user() -> None:
     lonely = FakeMiniserverConfig(seed=7, users=users, username="nobody")
     async with aiohttp.ClientSession() as session, run_harness(client_session=session, config=lonely) as harness:
         assert harness.sent == ()
+
+
+# -- §8.5 / §8.6 guards ---------------------------------------------------------------------
+
+
+def test_the_fake_never_imports_the_client() -> None:
+    """§8.5: importing ``aioloxone.testing.server`` in a fresh interpreter leaves the transport out."""
+    code = (
+        "import sys, aioloxone.testing.server; "
+        "assert 'aioloxone.transport' not in sys.modules, sorted(m for m in sys.modules if 'transport' in m)"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH")]))
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_client_session_is_created_exactly_once_in_src() -> None:
+    """§8.6: the text ``ClientSession(`` occurs once in ``src/``, in the plugin's ``client_session`` fixture."""
+    hits = [
+        (path, number, line)
+        for path in sorted((ROOT / "src").rglob("*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if "ClientSession(" in line
+    ]
+    assert len(hits) == 1, hits
+    path, number, _ = hits[0]
+    assert path == ROOT / "src" / "aioloxone" / "testing" / "pytest_plugin.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    owner = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.lineno <= number <= (node.end_lineno or node.lineno)
+    )
+    assert owner.name == "client_session"
+
+
+async def test_the_plugin_client_session_is_open_during_the_test(client_session: aiohttp.ClientSession) -> None:
+    assert isinstance(client_session, aiohttp.ClientSession)
+    assert not client_session.closed
+
+
+class TestAConsumerOverridesClientSession:
+    """§8.6: a consumer's own ``client_session`` reaches the harness, and the kit never closes it."""
+
+    sessions: ClassVar[list[aiohttp.ClientSession]] = []
+
+    @pytest.fixture
+    async def client_session(self) -> AsyncIterator[aiohttp.ClientSession]:
+        session = aiohttp.ClientSession()
+        self.sessions.append(session)
+        yield session
+        assert not session.closed  # the harness and its fixture left it alone
+        await session.close()
+
+    async def test_the_harness_uses_the_consumers_session(self, miniserver_harness: MiniserverHarness) -> None:
+        assert len(self.sessions) == 1
+        assert miniserver_harness.session.state.value == "connected"
+
+
+def test_the_package_names_only_what_it_exports() -> None:
+    import aioloxone.testing as kit
+
+    assert kit.run_harness is __import__("aioloxone.testing.harness", fromlist=["run_harness"]).run_harness
+    with pytest.raises(AttributeError, match="no attribute"):
+        _ = kit.not_a_kit_name

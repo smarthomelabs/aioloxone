@@ -52,8 +52,10 @@ What the device does (testing §2):
   (auth §5, §7.2, §7.6, §7.7) [D v16 p. 26-27].
 * **Token machine**: ``getjwt``, ``authwithtoken``, ``refreshjwt``,
   ``killtoken``, and ``checktoken`` only on an authenticated socket (auth §1,
-  §4, §4.4a, §4.7). ``ll_code_401`` answers ``401`` for the first ``count``
-  token/password commands or for ``seconds`` after a socket opens.
+  §4, §4.4a, §4.7). ``ll_code_401`` answers ``401`` for the next ``count``
+  token/password commands or for ``seconds``, counted from the moment the
+  knob is set (re-armable, K2); ``unsecure_pass`` sets every token reply's
+  ``unsecurePass`` (K3); ``revoke_token`` forgets a token (K4).
 * ``getvisusalt`` → ``ios/{hash}/…``: one challenge per command, a wrong hash
   answers ``Code 500``; with no challenge outstanding ``ios`` answers ``Code
   500`` and ``checkuservisupwd`` ``Code 401`` (auth §6.1-§6.3) [D v16 p. 14 +
@@ -68,7 +70,8 @@ What the device does (testing §2):
   I → LC-F.8-1, LC-A.5-2].
 * **``enablebinstatusupdate``**: the acknowledgement, then the initial tables
   as header + body pairs, value then text by default; deltas afterwards as
-  one-table pushes (``initial_tables``, ``ack_after_tables``,
+  one-table pushes (``initial_tables``; ``ack_after_tables`` sends the ack
+  after the first table's header+body pair, before the next table's header;
   ``announce_empty_tables``) [D v16 p. 22 + I → LC-A.5-2].
 * A ``str`` state rides the text table (icon uuid, ceil-4 padding), a number
   the value table (protocol §5.1-§5.2) [D v16 p. 21].
@@ -81,7 +84,8 @@ What the device does (testing §2):
   number → LC-A.5-1].
 * The structure file carries ``lastModified`` and ``jdev/sps/LoxAPPversion3``
   answers it; both requests ride the **authenticated** websocket, and an
-  unauthenticated one is refused ``400`` (transport §3.4).
+  unauthenticated one is refused ``400`` (transport §3.4). ``structure_text``
+  answers the authenticated file request with exactly that text instead (K5).
 * ``jdev/cfg/apiKey`` answers transport §2.7's shape: an LL string value of
   single-quoted pseudo-JSON with ``snr``, ``version``, ``key``, ``local``,
   ``isInTrust`` and ``httpsStatus`` only when the ``https_status`` knob says so.
@@ -129,7 +133,6 @@ from aioloxone.protocol.crypto import HashAlg, Salt, SessionKey, hmac_hex, user_
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.tables import StateEntry, TextEntry
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
-from aioloxone.transport import MiniserverClient
 
 from .corpus import HASH_PLACEHOLDER, Corpus, load_corpus
 from .encoding import encode_header, encode_text_table, encode_value_table
@@ -139,7 +142,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
     from pathlib import Path
 
-    import aiohttp
 
 __all__ = [
     "AuthMode",
@@ -149,17 +151,16 @@ __all__ = [
     "FakeMiniserverFactory",
     "Fault",
     "LlCode401",
-    "MiniserverHarness",
     "SentCommand",
     "UserAccount",
     "run_fake_miniserver",
-    "run_harness",
 ]
 
-#: What a route handler returns: the text sent back verbatim (behind its own
-#: identifier-0 header on the websocket, as the HTTP body over HTTP), or
-#: ``None`` for no answer at all.
-CommandReply = str | None
+#: Any JSON value (testing §5.4).
+type JSONValue = str | int | float | bool | list[JSONValue] | dict[str, JSONValue]
+#: What a route handler returns: the ``Code 200`` value in its JSON type, or
+#: ``None`` to pass the command on to the core answer (testing §5.4, GAP-14).
+CommandReply = JSONValue | None
 #: ``handler(command, args, fake)``: the command text without the matched
 #: prefix's leading slash, the path segments after the prefix, and the fake.
 CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[CommandReply]]
@@ -197,10 +198,12 @@ _SYS_INFO_XML: Final[str] = (
 _AREAS: Final = frozenset({"sys", "sps", "cfg"})
 #: Words a socket may send before it authenticates (auth §1.2): the key
 #: exchange, the key requests and the token/password acquisition commands.
-_PRE_AUTH_WORDS: Final = frozenset({"keyexchange", "getkey", "getkey2", "getjwt", "authwithtoken", "keepalive"})
+_PRE_AUTH_WORDS: Final = frozenset(
+    {"keyexchange", "getkey", "getkey2", "getjwt", "gettoken", "authwithtoken", "keepalive"}
+)
 #: Token-hash and password commands: the set ``ll_code_401`` and the LL code
 #: faults answer (testing §3, §4.2).
-_TOKEN_WORDS: Final = frozenset({"getjwt", "authwithtoken", "checktoken", "refreshjwt"})
+_TOKEN_WORDS: Final = frozenset({"getjwt", "gettoken", "authwithtoken", "refreshjwt", "checktoken"})
 #: The pre-JWT commands below the 10.2 floor (auth §4.9): refused, never served.
 _LEGACY_WORDS: Final = frozenset({"gettoken", "refreshtoken"})
 
@@ -226,15 +229,27 @@ class Fault(StrEnum):
     fault, ``fake.clear_faults()`` disarms every one. The row each fault must
     end in on the client side lives only in ``docs/spec/testing.md`` §4.2.
 
-    Socket faults (every ``CLOSE_*``, ``DROP_TCP``, ``OVERSIZED_FRAME``,
-    ``OUT_OF_SERVICE``, ``ESTIMATED_HEADER``, ``GARBAGE_HEADER``,
-    ``TRUNCATED_BODY``) act on every open socket at the moment of ``inject``;
-    with no socket open they act on the next ``count`` (default 1) sockets
-    right after their handshake — the documented moment of 4003.
-    ``STALL``, ``NO_REPLIES``, ``REPLY_DELAY`` and ``AUTH_TIMEOUT`` hold until
-    cleared. ``REFUSE_CONNECTIONS``, ``HTTP_STATUS`` and the ``LL_CODE_*``
-    faults count down ``count`` (default 1) requests.
-    ``CHANGE_LAST_MODIFIED`` moves the version token at once.
+    When a fault fires is §4.1a's, exactly:
+
+    * socket faults (every ``CLOSE_*``, ``CLOSE_CODE``, ``DROP_TCP``,
+      ``OVERSIZED_FRAME``, ``OUT_OF_SERVICE``, ``ESTIMATED_HEADER``,
+      ``GARBAGE_HEADER``, ``TRUNCATED_BODY``) without ``route=`` act on every
+      open socket at the moment of ``inject``; with no socket open, on the
+      next ``count`` (default 1) sockets right after the handshake;
+    * ``LL_CODE_*`` without ``route=`` answer the next token or password
+      command (``getjwt``, ``gettoken``, ``authwithtoken``, ``refreshjwt``,
+      ``checktoken``) with ``Code <n>``, before the ``ll_code_401`` knob;
+    * ``route=`` (``LL_CODE_*`` and socket faults) fires on the first command
+      whose decrypted text starts with it — a socket fault on the websocket the
+      command came on, an ``LL_CODE_*`` fault over HTTP too;
+    * ``HTTP_STATUS`` answers the next HTTP request whose path starts with
+      ``path=`` (any path without it), the ``/ws/rfc6455`` upgrade included;
+    * ``STALL``, ``NO_REPLIES``, ``REPLY_DELAY`` and ``AUTH_TIMEOUT`` hold until
+      cleared; ``REFUSE_CONNECTIONS`` counts down connection attempts;
+      ``CHANGE_LAST_MODIFIED`` moves the version token at once.
+
+    Arming an armed fault replaces it; counts never add up. A fault answers
+    before any ``add_handler`` handler, and its command is still recorded.
     """
 
     CLOSE_4003 = "close_4003"
@@ -414,6 +429,11 @@ class FakeMiniserverConfig:
     keyexchange_401: bool = False
     ll_code_401: LlCode401 | None = None
     https_status: int | None = None
+    #: The ``unsecurePass`` flag every token reply carries (testing §3, K3).
+    unsecure_pass: bool = False
+    #: A raw text answer to the authenticated structure request instead of the
+    #: serialised structure (testing §3, K5); ``None`` serves the structure.
+    structure_text: str | None = None
     #: The fake's clock (``validUntil``, ``received_at``, certificates); ``None``
     #: is the wall clock. Inject a fixed one for byte-identical runs (§1.4).
     clock: Callable[[], datetime] | None = None
@@ -711,7 +731,9 @@ class FakeMiniserver:
         self._http_keys: dict[str, int] = {}
         self._user_salts: dict[str, Salt] = {}
         self._visu_salts: dict[str, Salt] = {}
+        self._ll401_knob: LlCode401 | None = self.config.ll_code_401
         self._ll401_used = 0
+        self._ll401_since = time.monotonic()
         self._tasks: set[asyncio.Task[None]] = set()
         self._handler_tasks: set[asyncio.Task[Any]] = set()
         self._runner: web.AppRunner | None = None
@@ -835,14 +857,31 @@ class FakeMiniserver:
     def add_handler(self, prefix: str, handler: CommandHandler) -> None:
         """Answer every command starting with ``prefix`` through ``handler`` (§5.4).
 
-        The longest matching prefix wins; matching is case-insensitive and
-        ignores a leading slash. The handler's text is sent back verbatim.
+        ``handler(command, args, fake)`` sees the decrypted command (an HTTP
+        request's path) and the segments after the prefix. The longest
+        matching prefix wins; matching is case-insensitive and ignores a
+        leading slash. A non-``None`` return is the ``Code 200`` value in its
+        JSON type (encrypted under ``fenc``); ``None`` passes the command on
+        to the core answer. A coroutine handler may wait as long as it likes:
+        only its own socket (or HTTP request) waits, and ``stop()`` cancels it.
+        An armed fault that matches the command answers before any handler.
         """
         self._handlers[prefix.strip("/").lower()] = handler
 
     def accept_token(self, token: str) -> None:
         """Accept ``token`` — captured earlier, maybe from another fake — for any configured user (§5.5)."""
         self._tokens[token] = _Token(user=None, valid_until=self._clock() + self._token_lifetime())
+
+    def revoke_token(self, token: str) -> None:
+        """Forget ``token`` without a ``killtoken`` (§5.5, K4).
+
+        From now on every token-hash command presenting it is answered ``401``
+        on every socket; a socket already authenticated with it stays open.
+        The token is listed in :attr:`revoked_tokens`; an unknown token is
+        recorded too, and revoking twice changes nothing.
+        """
+        if token not in self._revoked:
+            self._revoked.append(token)
 
     def inject(self, fault: Fault, **params: Any) -> None:
         """Arm ``fault`` with keyword parameters (testing §4.1); see :class:`Fault` for the timing."""
@@ -856,8 +895,8 @@ class FakeMiniserver:
             return
         count = int(params.get("count", 1))
         state = _FaultState(kind=fault, remaining=count, params=dict(params))
-        self._faults[fault] = state
-        if fault in _SOCKET_FAULTS and self._open:
+        self._faults[fault] = state  # re-arming replaces: counts never add up (§4.1)
+        if fault in _SOCKET_FAULTS and "route" not in params and self._open:
             for conn in list(self._open):
                 self._spawn(self._apply_socket_fault(conn, state))
             del self._faults[fault]
@@ -1062,6 +1101,8 @@ class FakeMiniserver:
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
         refused = self._refuse(request)
+        if refused is None:
+            refused = self._http_status(request)  # the upgrade is an HTTP request too (§4.1a)
         if refused is not None:
             return refused
         ws = web.WebSocketResponse(protocols=("remotecontrol",), autoping=True, max_msg_size=0)
@@ -1074,7 +1115,8 @@ class FakeMiniserver:
         if self.config.auth_mode is AuthMode.BASIC or self._fault(Fault.AUTH_TIMEOUT) is not None:
             self._arm_deadline(conn, forced=self._fault(Fault.AUTH_TIMEOUT) is not None)
         for kind in sorted(_SOCKET_FAULTS & self._faults.keys()):
-            await self._apply_socket_fault(conn, self._spend(kind))
+            if "route" not in self._faults[kind].params:
+                await self._apply_socket_fault(conn, self._spend(kind))
         try:
             async for message in ws:
                 # The device reads text commands only; a binary frame from a
@@ -1204,16 +1246,13 @@ class FakeMiniserver:
         word = lowered[2] if lowered[0] == "jdev" and len(lowered) > 2 else lowered[0]  # noqa: PLR2004
         secured = word in ("ios", "checkuservisupwd")
         self._record(conn, command, transport=transport, encrypted=encrypted, secured=secured)
+        if await self._fire_command_fault(conn, command, word, transport):
+            return
         if gate and self._gate_on and not conn.authenticated and word not in _PRE_AUTH_WORDS:
             # Auth §1.2: before authentication anything outside the auth set is
             # answered 400 — the structure file and handler routes included.
             await self._reply(conn, _ll(_echo(command), "", 400))
             return
-        if transport == "ws":
-            refusal = self._next_command_refusal()
-            if refusal is not None:
-                await self._reply(conn, _ll(_echo(command), "", refusal))
-                return
         handler = self._handler_for(command)
         if handler is not None and await self._run_handler(conn, command, handler, fenc=fenc):
             return
@@ -1225,6 +1264,11 @@ class FakeMiniserver:
             await self._reply(conn, _HTML_404)
             return
         await self._answer(conn, command, segments, word, encrypted=encrypted, fenc=fenc)
+
+    @property
+    def running(self) -> bool:
+        """Whether the fake is serving (between :meth:`start` and :meth:`stop`)."""
+        return self._runner is not None
 
     @property
     def _gate_on(self) -> bool:
@@ -1262,7 +1306,7 @@ class FakeMiniserver:
         control = _echo(command)
         args = segments[3:] if segments[0].lower() == "jdev" else segments[1:]
         if word in _TOKEN_WORDS:
-            refusal = self._token_refusal(conn)
+            refusal = self._token_refusal()
             if refusal is not None:
                 await self._reply(conn, _ll(control, "", refusal))
                 return
@@ -1315,23 +1359,65 @@ class FakeMiniserver:
             value = base64.b64encode(conn.session.aes_encrypt(plain)).decode()
         await self._reply(conn, _ll(control, value, 200, lower=lower))
 
-    def _token_refusal(self, conn: _Connection) -> int | None:
-        """Return the code a token/password command is refused with right now, if any (testing §3, §4.2)."""
+    def _token_refusal(self) -> int | None:
+        """Return ``401`` while the ``ll_code_401`` knob holds (testing §3, K2), else ``None``.
+
+        The count and the clock run from the moment the knob was set: each
+        assignment of a new value to ``config.ll_code_401`` restarts both, and
+        ``None`` disarms it.
+        """
         knob = self.config.ll_code_401
-        if knob is not None:
-            if self._ll401_used < knob.count:
-                self._ll401_used += 1
-                return 401
-            if time.monotonic() - conn.opened < knob.seconds:
-                return 401
+        if knob is not self._ll401_knob:
+            self._ll401_knob, self._ll401_used, self._ll401_since = knob, 0, time.monotonic()
+        if knob is None:
+            return None
+        if self._ll401_used < knob.count:
+            self._ll401_used += 1
+            return 401
+        if time.monotonic() - self._ll401_since < knob.seconds:
+            return 401
         return None
 
-    def _next_command_refusal(self) -> int | None:
-        """Return the code an armed ``LL_CODE_*`` fault answers the next command with (testing §4.2)."""
-        for fault, code in _LL_CODE_FAULTS.items():
-            if self._take(fault) is not None:
-                return code
+    async def _fire_command_fault(self, conn: _Connection, command: str, word: str, transport: str) -> bool:
+        """Fire the armed fault that targets this command, if any (testing §4.1a); return whether one fired.
+
+        An ``LL_CODE_*`` fault answers ``Code <n>`` in place of the normal
+        answer — without ``route=`` only a token or password command, with
+        ``route=`` the first command whose text starts with it (HTTP included).
+        A socket fault with ``route=`` fires on the websocket the command
+        arrived on, instead of answering it.
+        """
+        for kind, state in list(self._faults.items()):
+            route = state.params.get("route")
+            if kind in _LL_CODE_FAULTS:
+                hit = word in _TOKEN_WORDS if route is None else _prefixed(command, str(route))
+                if hit:
+                    self._spend(kind)
+                    await self._reply(conn, _ll(_echo(command), "", _LL_CODE_FAULTS[kind]))
+                    return True
+            elif route is not None and transport == "ws" and _prefixed(command, str(route)):
+                await self._apply_socket_fault(conn, self._spend(kind))
+                return True
+        return False
+
+    def _ll_route_fault(self, command: str) -> Fault | None:
+        """Return an armed ``LL_CODE_*`` fault whose ``route=`` matches ``command``."""
+        for kind, state in self._faults.items():
+            route = state.params.get("route")
+            if kind in _LL_CODE_FAULTS and route is not None and _prefixed(command, str(route)):
+                return kind
         return None
+
+    def _http_status(self, request: web.Request) -> web.StreamResponse | None:
+        """Answer an armed ``HTTP_STATUS`` whose ``path=`` matches this request (testing §4.1a)."""
+        state = self._faults.get(Fault.HTTP_STATUS)
+        if state is None:
+            return None
+        path = state.params.get("path")
+        if path is not None and not _prefixed(request.path, str(path)):
+            return None
+        self._spend(Fault.HTTP_STATUS)
+        return _status_response(int(state.params["code"]))
 
     def _key_exchange(self, conn: _Connection, blob: str) -> int:
         """RSA-decrypt ``"{key}:{iv}"`` and hold it for the socket (auth §2.1, §2.5); return the code."""
@@ -1373,7 +1459,7 @@ class FakeMiniserver:
         return {
             "validUntil": loxone_time_to_2009_epoch(record.valid_until),
             "tokenRights": _TOKEN_RIGHTS,
-            "unsecurePass": False,
+            "unsecurePass": self.config.unsecure_pass,
         }
 
     def _mint(self, conn: _Connection, user: str, permission: int, client_uuid: str) -> str:
@@ -1520,7 +1606,9 @@ class FakeMiniserver:
         The authentication gate has already refused an unauthenticated socket
         (``400``, :meth:`_execute`).
         """
-        text = json.dumps(self._structure, separators=(",", ":"))
+        text = self.config.structure_text
+        if text is None:
+            text = json.dumps(self._structure, separators=(",", ":"))
         await self._write(conn, *self._text_frames(text, MessageType(self.config.file_identifier)))
 
     def _table(self, table: MessageType) -> bytes:
@@ -1623,10 +1711,15 @@ class FakeMiniserver:
         if request.method != "GET":
             self._record(conn, path, transport="http")
             return web.Response(status=501)
-        status = self._take(Fault.HTTP_STATUS)
+        status = self._http_status(request)
         if status is not None:
-            return _status_response(int(status.params["code"]))
-        early = await self._http_route(request, conn, path)
+            return status
+        handler = cast("asyncio.Task[Any]", asyncio.current_task())
+        self._handler_tasks.add(handler)  # a blocking route handler is cancelled by stop() (§5.4)
+        try:
+            early = await self._http_route(request, conn, path)
+        finally:
+            self._handler_tasks.discard(handler)
         if early is not None:
             return early
         body = sink.texts[-1]  # every executed route answers exactly once
@@ -1634,7 +1727,9 @@ class FakeMiniserver:
             return _status_response(404)
         return web.Response(status=200, text=body)
 
-    async def _http_route(self, request: web.Request, conn: _Connection, path: str) -> web.StreamResponse | None:
+    async def _http_route(  # noqa: PLR0911 - one exit per §2 HTTP row
+        self, request: web.Request, conn: _Connection, path: str
+    ) -> web.StreamResponse | None:
         """Route one GET; return a finished response, or ``None`` when the reply sits in the sink."""
         lowered = path.lower()
         if lowered in ("jdev/cfg/apikey", "jdev/sys/getpublickey", "jdev/sys/getcertificate"):
@@ -1645,6 +1740,9 @@ class FakeMiniserver:
             key = self._stream.hex(_KEY_HEX_CHARS)
             self._http_keys[key] = 0
             return web.Response(status=200, text=_ll("dev/sys/getkey", key, 200))
+        if lowered.startswith(("jdev/", "data/")) and self._ll_route_fault(path) is not None:
+            await self._execute(conn, path, encrypted=False, fenc=False, transport="http", gate=False)
+            return None
         if lowered in ("data/loxapp3.json", "jdev/sps/enablebinstatusupdate"):
             # The structure rides the authenticated websocket only (transport
             # §3.4); the status command is websocket-only (transport §3.5).
@@ -1688,6 +1786,11 @@ class FakeMiniserver:
             return None
         account = self._users.get(user)
         return user if account is not None and account.password == password else None
+
+
+def _prefixed(text: str, prefix: str) -> bool:
+    """Whether ``text`` starts with ``prefix``: case-insensitive, a leading ``/`` ignored on both."""
+    return text.lstrip("/").lower().startswith(prefix.lstrip("/").lower())
 
 
 def _status_response(code: int) -> web.Response:
@@ -1770,101 +1873,3 @@ async def run_fake_miniserver(
         yield fake
     finally:
         await fake.stop()
-
-
-# -- the integration harness (testing.md §8) ---------------------------------------------------
-
-
-class MiniserverHarness:
-    """One fake Miniserver bound to one contract-shaped client (testing §8.2, §8.4).
-
-    Built by :func:`run_harness`, never directly by a consumer. ``fake`` is the
-    :class:`FakeMiniserver`; ``session`` is the real
-    :class:`aioloxone.transport.MiniserverClient` dialled at it with the fake's
-    own synthetic credentials. The steering methods are the fake's, under the
-    names §8.4 fixes; the harness adds no behaviour of its own and uses only
-    the public kit API (§8.2).
-    """
-
-    def __init__(self, fake: FakeMiniserver, session: MiniserverClient) -> None:
-        """Pair ``fake`` with ``session``; :func:`run_harness` owns both lifecycles."""
-        self.fake = fake
-        self.session = session
-
-    async def setup(self) -> None:
-        """Run the whole documented pass: ``connect()`` then ``start_updates()`` (transport §3.7)."""
-        await self.session.connect()
-        await self.session.start_updates()
-
-    @property
-    def sent(self) -> tuple[SentCommand, ...]:
-        """Every command the device received, decrypted — a read-only view (§5.1)."""
-        return self.fake.sent
-
-    def push(self, uuid: str, value: float | str) -> None:
-        """Broadcast a state; the table follows the value's type (§5.2)."""
-        self.fake.push(uuid, value)
-
-    def push_text(self, uuid: str, text: str, *, icon_uuid: str = DEFAULT_ICON_UUID) -> None:
-        """Broadcast a text state with the icon its text entry carries (§5.2)."""
-        self.fake.push_text(uuid, text, icon_uuid=icon_uuid)
-
-    def feed(self, uuid: str, value: float | str) -> None:
-        """Set a state without broadcasting it (§5.2)."""
-        self.fake.feed(uuid, value)
-
-    def echo(self, action_uuid: str, action: str | None, state_uuid: str, value: float | str | None = None) -> None:
-        """Teach the device that a write moves a state (§5.2)."""
-        self.fake.echo(action_uuid, action, state_uuid, value)
-
-    def inject(self, fault: Fault, **params: Any) -> None:
-        """Arm a fault (§4.1)."""
-        self.fake.inject(fault, **params)
-
-    def clear_faults(self) -> None:
-        """Disarm every fault (§4.1)."""
-        self.fake.clear_faults()
-
-
-@contextlib.asynccontextmanager
-async def run_harness(
-    *,
-    client_session: aiohttp.ClientSession,
-    fake: FakeMiniserver | None = None,
-    config: FakeMiniserverConfig | None = None,
-    **client_options: Any,
-) -> AsyncIterator[MiniserverHarness]:
-    """Build a device and a client on loopback, and tear both down afterwards (testing §8.4).
-
-    ``client_session`` is the caller's ``aiohttp.ClientSession``; the harness
-    never closes it (the kit mirror of ``AGENTS.md`` rule 5). ``config=`` builds
-    a device from that config; ``fake=`` brings a device the caller already
-    built (a running one is used as is, a stopped one is started); both together
-    are refused, because a config beside a device it does not steer is the
-    silently ignored config §6.1 refuses. ``client_options`` go to
-    :class:`~aioloxone.transport.MiniserverClient` (a stored ``token``, a
-    ``clock``, a ``structure_store`` …).
-
-    Teardown is the harness's (§8.2): the client is closed, and every device the
-    harness built or started is stopped, so no task, socket or fake outlives the
-    block. The harness yields **before** :meth:`MiniserverHarness.setup`, so a
-    consumer may drive the two steps itself.
-    """
-    if fake is not None and config is not None:
-        message = "run_harness takes a fake or a config, never both (testing §8.4)"
-        raise ValueError(message)
-    device = fake if fake is not None else FakeMiniserver(config)
-    owned = device._runner is None  # noqa: SLF001 - start only what is not running, stop only what we started
-    if owned:
-        await device.start()
-    user = device.config.username
-    account = device.config.resolved_users().get(user)
-    password = account.password if account is not None else device.config.credential
-    options: dict[str, Any] = {"user": user, "password": password, "ssl": False, **client_options}
-    session = MiniserverClient(client_session, device.url, **options)
-    try:
-        yield MiniserverHarness(device, session)
-    finally:
-        await session.close()
-        if owned:
-            await device.stop()

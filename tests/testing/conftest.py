@@ -150,7 +150,7 @@ class RawClient:
         reply = await self.ll(line)
         if fenc and reply.code == 200 and isinstance(reply.value, str) and reply.value:
             text = decrypt_control(self.key, reply.value)
-            value: Any = json.loads(text) if text.startswith("{") else text
+            value: Any = json.loads(text) if text.startswith(("{", "[")) else text
             spelling = "code" if reply.dialect.value.startswith("lower") else "Code"
             clear = parse_ll(json.dumps({"LL": {"control": reply.control, spelling: reply.code, "value": value}}))
             assert isinstance(clear, LLResponse)
@@ -233,12 +233,6 @@ def basic(user: str = FAKE_USER, password: str = FAKE_PASSWORD) -> dict[str, str
 
 
 @pytest.fixture
-async def client_session() -> AsyncIterator[aiohttp.ClientSession]:
-    async with aiohttp.ClientSession() as session:
-        yield session
-
-
-@pytest.fixture
 async def make_fake() -> AsyncIterator[Callable[..., Awaitable[FakeMiniserver]]]:
     """Build and start fakes with ``seed=7`` and the fixed clock; stop them all afterwards."""
     fakes: list[FakeMiniserver] = []
@@ -254,6 +248,10 @@ async def make_fake() -> AsyncIterator[Callable[..., Awaitable[FakeMiniserver]]]
     yield build
     for fake in fakes:
         await fake.stop()
+
+
+# ``client_session`` is the plugin's own fixture (testing §8.6): the kit's tests
+# use it, so the shipped fixture is exercised rather than shadowed.
 
 
 @pytest.fixture

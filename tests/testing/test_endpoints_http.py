@@ -8,6 +8,7 @@ form under a one-time HTTP key whose URL never reaches a log line.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -17,9 +18,11 @@ import aiohttp
 import pytest
 
 from aioloxone.errors import LoxoneProtocolError
+from aioloxone.protocol import commands
 from aioloxone.protocol.crypto import HashAlg, hmac_hex, load_miniserver_public_key
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
-from aioloxone.testing import AuthMode, FakeMiniserver
+from aioloxone.protocol.messages import KeepaliveReply, ValueTable
+from aioloxone.testing import INFO_STATE_UUID, AuthMode, FakeMiniserver
 
 from .conftest import RawClient, basic
 
@@ -254,3 +257,78 @@ async def test_a_handler_route_is_gated_like_every_other_command(raw: Connect) -
     client.fake.add_handler("jdev/sps/stats", lambda _command, _args, _fake: '"never"')
     await client.key_exchange()
     assert (await client.ll("jdev/sps/stats/day")).code == 400
+
+
+async def test_kit_handler_pass_through(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    """``kit-handler-pass-through`` (§5.4): JSON values, ``None`` falls through, a waiting handler holds one socket."""
+    client = await raw()
+    await client.authenticate()
+    fake = client.fake
+    values: dict[str, Any] = {"s": "text", "n": 42, "f": 1.5, "b": True, "a": ["a", 1], "o": {"k": [1, 2]}}
+    fake.add_handler("jdev/sps/json", lambda _command, args, _fake: values[args[0]] if args else None)
+    for name, value in values.items():
+        assert (await client.ll(f"jdev/sps/json/{name}")).value == value  # its JSON type, not a string
+        # Under fenc the value is encrypted: a string as it is, anything else as compact JSON (§2).
+        plain = value if isinstance(value, str | list | dict) else json.dumps(value)
+        assert (await client.encrypted(f"jdev/sps/json/{name}")).value == plain
+    assert (await client.ll("jdev/sps/json")).value == "0"  # None: the core answer
+    async with client_session.get(f"{fake.url}/jdev/sps/json/a", headers=basic()) as response:
+        http_reply = parse_ll(await response.text())
+    assert isinstance(http_reply, LLResponse)
+    assert http_reply.value == ["a", 1]
+
+    gate = asyncio.Event()
+    started = asyncio.Event()
+
+    async def blocking(_command: str, _args: tuple[str, ...], _fake: Any) -> str:
+        started.set()
+        await gate.wait()
+        return "released"
+
+    fake.add_handler("jdev/sps/slow", blocking)
+    other = await raw(fake=fake)
+    await other.authenticate()
+    await other.enable_status()
+    await client.send("jdev/sps/slow")
+    await started.wait()
+    await client.send(commands.keepalive())  # held behind the waiting handler on this socket
+    assert isinstance(await _keepalive(other), KeepaliveReply)  # another socket goes on
+    fake.push(INFO_STATE_UUID, 2.0)  # and so does push
+    assert isinstance(await other.message(), ValueTable)
+    assert client.ws is not None
+    with pytest.raises(TimeoutError):
+        await client.ws.receive(timeout=0.1)
+    gate.set()
+    reply = await client.reply()
+    assert isinstance(reply, LLResponse)
+    assert reply.value == "released"  # replies leave in request order: the handler's first,
+    assert isinstance(await client.message(), KeepaliveReply)  # then the held keepalive
+
+
+async def test_stop_cancels_a_handler_that_never_returns(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    client = await raw(auth_mode=AuthMode.NONE)
+    fake = client.fake
+    started = asyncio.Event()
+
+    async def forever(_command: str, _args: tuple[str, ...], _fake: Any) -> str:
+        started.set()
+        await asyncio.Event().wait()
+        return "never"
+
+    fake.add_handler("jdev/sps/forever", forever)
+    await client.send("jdev/sps/forever")
+    pending = asyncio.ensure_future(client_session.get(f"{fake.url}/jdev/sps/forever"))
+    await started.wait()
+    await asyncio.sleep(0.05)
+    baseline = len(asyncio.all_tasks())
+    await fake.stop()
+    with pytest.raises(aiohttp.ClientError):
+        await pending
+    assert await client.frame() is None
+    await asyncio.sleep(0.05)
+    assert len(asyncio.all_tasks()) < baseline
+
+
+async def _keepalive(client: RawClient) -> object:
+    await client.send(commands.keepalive())
+    return await client.message()

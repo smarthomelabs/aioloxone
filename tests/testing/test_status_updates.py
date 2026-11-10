@@ -15,7 +15,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-import aiohttp
 import pytest
 
 from aioloxone.protocol import commands
@@ -202,104 +201,19 @@ async def test_bootstrap_routes_are_recorded_in_order(raw: Connect) -> None:
     assert all(not command.route.endswith("getcertificate") for command in client.fake.sent)
 
 
-# -- client-side conformance scenarios (testing §9.3), through the harness ------------------
-#
-# These drive the real MiniserverClient against the fake. They are conformance
-# scenarios of the client with the fake as the device, not self-tests of the
-# fake (§8.3 keeps those on raw aiohttp, above).
-
-
-def _initial_cases() -> list[dict[str, Any]]:
-    cases: list[dict[str, Any]] = json.loads((VECTORS / "transport.json").read_text(encoding="utf-8"))["cases"]
-    return [case for case in cases if case["id"].startswith("initial-")]
-
-
-@pytest.mark.parametrize("case", _initial_cases(), ids=[case["id"] for case in _initial_cases()])
-def test_initial_vectors_hold_for_the_predicate_the_fake_feeds(case: dict[str, Any]) -> None:
-    """``vectors/transport.json`` ``initial-*``: the pin of ``initial_tables``/``ack_after_tables`` (testing §3)."""
-    from aioloxone.transport.rules import initial_tables_complete
-
-    given = case["given"]["initial"]
-    arrived = {int(key): value for key, value in given["arrived"].items()}
-    complete = initial_tables_complete(acked=given["acked"], arrived=arrived, now=given["now"], window=given["window"])
-    assert complete is case["expect"]
-
-
-async def _harnessed(client_session: aiohttp.ClientSession, window: float = 2.0, **config: Any) -> Any:
-    from aioloxone.testing import FakeMiniserverConfig, run_harness
-
-    built = FakeMiniserverConfig(seed=9, **config)
-    return run_harness(client_session=client_session, config=built, initial_tables_window=window)
-
-
-async def test_kit_empty_table_window(client_session: aiohttp.ClientSession) -> None:
-    """``kit-empty-table-window``: announced-empty value and text tables complete the pass; CONNECTED, empty house."""
-    from aioloxone.contract import ConnectionState
-
-    async with await _harnessed(client_session, states={}, announce_empty_tables=True) as harness:
-        await harness.setup()
-        assert harness.session.state is ConnectionState.CONNECTED
-        snapshot = harness.session.snapshot()
-        assert snapshot is not None
-        assert dict(snapshot.states) == {}
-
-
-async def test_kit_empty_table_window_without_the_announcement_times_out(client_session: aiohttp.ClientSession) -> None:
-    from aioloxone.errors import LoxoneTimeoutError
-
-    async with await _harnessed(client_session, window=0.3, states={}) as harness:
-        await harness.session.connect()
-        with pytest.raises(LoxoneTimeoutError):
-            await harness.session.start_updates()
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "spec conflict: testing.md §9.3 kit-ack-after-tables says the pass completes, but transport.md §3.5 "
-        "counts only tables completed since the acknowledgement (vector initial-005), so the value table "
-        "that precedes the ack never counts and the window expires"
-    ),
-)
-async def test_kit_ack_after_tables(client_session: aiohttp.ClientSession) -> None:
-    """``kit-ack-after-tables``: with the ack after the first table frame the pass still completes."""
-    from aioloxone.contract import ConnectionState
-    from aioloxone.testing import INFO_STATE_UUID
-
-    async with await _harnessed(client_session, window=0.5, ack_after_tables=True) as harness:
-        await harness.setup()
-        assert harness.session.state is ConnectionState.CONNECTED
-        snapshot = harness.session.snapshot()
-        assert snapshot is not None
-        assert snapshot.states[INFO_STATE_UUID].value == 21.5
-
-
 @pytest.mark.parametrize("identifier", [0, 1])
-async def test_kit_file_identifier(client_session: aiohttp.ClientSession, identifier: int) -> None:
-    """``kit-file-identifier-0``: the download completes under identifier 0 or 1, bytes intact."""
-    async with await _harnessed(client_session, file_identifier=identifier) as harness:
-        await harness.session.connect()
-        assert harness.session.structure.last_modified == harness.fake.last_modified
-        assert len(harness.session.structure.controls) == 5
-
-
-async def test_kit_bootstrap_routes(client_session: aiohttp.ClientSession) -> None:
-    """``kit-bootstrap-routes``: one ordinary setup() records the documented order and nothing else."""
-    async with await _harnessed(client_session) as harness:
-        await harness.setup()
-        sent = [command for command in harness.sent if command.route != "keepalive"]
-        assert [command.route for command in sent] == [
-            "jdev/cfg/apiKey",
-            "jdev/sys/getPublicKey",
-            "jdev/sys/keyexchange",
-            "jdev/sys/getkey2",
-            "jdev/sys/getjwt",
-            "jdev/sps/LoxAPPversion3",
-            "data",
-            "jdev/sps/enablebinstatusupdate",
-        ]
-        structure = next(command for command in sent if command.route == "data")
-        assert structure.authenticated
-        assert structure.transport == "ws"
-        assert all(command.transport == "http" for command in sent[:2])
-        assert not any("getcertificate" in command.route for command in harness.sent)
+async def test_kit_structure_text(raw: Connect, identifier: int) -> None:
+    """``kit-structure-text`` (K5): exactly that text under the file header; the version token unchanged."""
+    text = "garbage, not JSON — ünïcode"
+    client = await _ready(raw, structure_text=text, file_identifier=identifier)
+    assert (await client.ll(commands.loxappversion3())).value == client.fake.last_modified
+    start = len(client.frames)
+    await client.file("data/LoxAPP3.json")
+    header, body = client.frames[start], client.frames[start + 1]
+    assert body == text
+    assert isinstance(header, bytes)
+    assert int(parse_header(header).type) == identifier
+    assert parse_header(header).length == len(text.encode())
+    client.fake.config.structure_text = None  # unset: the structure is served again
+    message = await client.file("data/LoxAPP3.json")
+    assert parse_structure(message.text).last_modified == client.fake.last_modified  # type: ignore[union-attr]

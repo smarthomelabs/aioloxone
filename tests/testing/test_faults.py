@@ -20,8 +20,7 @@ from aioloxone.protocol import commands
 from aioloxone.protocol.framing import MessageType, parse_header
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll
 from aioloxone.protocol.messages import KeepaliveReply, OutOfService, ValueTable
-from aioloxone.testing import INFO_STATE_UUID, FakeMiniserver, Fault
-from aioloxone.testing.server import FAKE_USER
+from aioloxone.testing import INFO_STATE_UUID, FakeMiniserver, Fault, LlCode401
 
 from .conftest import RawClient, basic
 
@@ -158,12 +157,13 @@ async def _auth_timeout(raw: Connect, _session: aiohttp.ClientSession) -> None:
 def _ll_code_check(fault: Fault, code: int) -> Check:
     async def check(raw: Connect, _session: aiohttp.ClientSession) -> None:
         client = await raw()
-        await client.key_exchange()
-        client.fake.inject(fault)  # the next command, whatever it is, gets the code
-        assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == code
+        client.fake.inject(fault)  # without route=: the next token or password command (§4.1a)
+        await client.key_exchange()  # the key exchange and getkey2 pass untouched
+        assert (await client.login()).code == code  # getjwt answered with the code
         assert (await client.login()).code == 200  # count defaults to one
-        client.fake.inject(fault)
+        client.fake.inject(fault, route="jdev/sps/LoxAPPversion3")  # route=: exactly that command
         assert (await client.ll(commands.loxappversion3())).code == code
+        assert (await client.ll(commands.loxappversion3())).code == 200
 
     return check
 
@@ -316,3 +316,74 @@ async def test_the_401_family_lives_in_knobs_not_faults() -> None:
     """Testing §4.2: ``ll_code_401``, ``stale_key_401_after`` and ``keyexchange_401`` are §3 knobs."""
     names = {fault.value for fault in Fault}
     assert not {"ll_code_401", "stale_key_401_after", "keyexchange_401"} & names
+
+
+# -- §4.1a: route=, path=, the token-command target, re-arming (raw self-tests) -------------
+
+
+async def test_kit_fault_route(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    """``kit-fault-route`` (K1): ``route=`` fires on the matching command; ``path=`` on the matching request."""
+    client = await raw()
+    await client.authenticate()
+    fake = client.fake
+    fake.inject(Fault.CLOSE_4004, route="/DATA/loxapp3.json")  # a prefix, case-insensitive, leading / ignored
+    assert (await client.ll(commands.loxappversion3())).code == 200  # an unmatched command answers normally
+    await client.send("data/LoxAPP3.json")
+    assert await _close_code(client) == 4004  # closed while the file is outstanding; never answered
+    assert fake.sent[-1].route == "data"  # still recorded (§4.1a)
+    assert not [frame for frame in client.frames if isinstance(frame, str) and "lastModified" in frame]
+
+    second = await raw(fake=fake)
+    await second.authenticate()
+    fake.inject(Fault.LL_CODE_503, route="data/LoxAPP3.json")
+    reply = await second.ll("data/LoxAPP3.json")
+    assert (reply.code, reply.control) == (503, "data/LoxAPP3.json")
+
+    fake.inject(Fault.LL_CODE_503, route="jdev/sps/LoxAPPversion3")  # over HTTP too: the LL envelope
+    async with client_session.get(f"{fake.url}/jdev/sps/io/x/on", headers=basic()) as response:
+        untouched = parse_ll(await response.text())  # another HTTP route passes the armed fault by
+    assert isinstance(untouched, LLResponse)
+    assert untouched.code == 200
+    async with client_session.get(f"{fake.url}/jdev/sps/LoxAPPversion3") as response:
+        http_reply = parse_ll(await response.text())
+    assert isinstance(http_reply, LLResponse)
+    assert http_reply.code == 503
+
+    fake.inject(Fault.HTTP_STATUS, code=503, path="/ws/rfc6455")
+    async with client_session.get(f"{fake.url}/jdev/cfg/apiKey") as response:
+        assert response.status == 200  # the probe still answers
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await raw(fake=fake)
+    assert refused.value.status == 503
+    third = await raw(fake=fake)  # spent: the next upgrade succeeds
+
+    await third.authenticate()
+    fake.inject(Fault.LL_CODE_901, route="jdev/sps/LoxAPPversion3", count=5)
+    fake.inject(Fault.LL_CODE_901, route="jdev/sps/LoxAPPversion3", count=3)  # re-arming replaces
+    codes = [(await third.ll(commands.loxappversion3())).code for _ in range(4)]
+    assert codes == [901, 901, 901, 200]
+
+
+async def test_kit_ll_code_target(raw: Connect) -> None:
+    """``kit-ll-code-target``: armed between passes, the fault answers the token command, not the key requests."""
+    client = await raw(ll_code_401=LlCode401(count=1))
+    client.fake.inject(Fault.LL_CODE_477)
+    await client.key_exchange()  # the key exchange passes untouched
+    challenge = await client.getkey2()  # so does the key request
+    assert challenge["key"]
+    assert (await client.login()).code == 477  # the fault answers first ...
+    assert (await client.login()).code == 401  # ... and did not spend the knob's count
+    assert (await client.login()).code == 200
+    routes = [command.route for command in client.fake.sent]
+    assert routes.count("jdev/sys/getjwt") == 3  # every answered command is recorded
+
+
+async def test_a_socket_fault_with_route_waits_for_its_command(raw: Connect) -> None:
+    """A routed socket fault never fires at the handshake, only on its command (§4.1a)."""
+    client = await raw()
+    client.fake.inject(Fault.DROP_TCP, route="jdev/sps/enablebinstatusupdate")
+    late = await raw(fake=client.fake)
+    assert isinstance(await _keepalive(late), KeepaliveReply)
+    await late.authenticate()
+    await late.send(commands.enablebinstatusupdate())
+    assert await late.frame() is None
