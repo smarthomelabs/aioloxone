@@ -319,6 +319,12 @@ connected.
 
 ### Fixed
 
+- A connection no longer fails when the Miniserver acknowledges the status
+  stream after it has already sent the first state table. A table that
+  arrives after `enablebinstatusupdate` was sent now counts towards
+  `CONNECTED`, even when it comes before the acknowledgement (transport §3.5,
+  owner ruling GAP-12; whether real firmware does this is LC-A.5-2).
+
 - Auth replies are recognised as auth replies on an encrypted socket
   (`aioloxone.protocol.ll.is_auth_response`): the reply's `salt/<hex>/`
   envelope is stripped before the command word is compared, and `checktoken`

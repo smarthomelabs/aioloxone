@@ -196,6 +196,11 @@ def test_initial_tables(case: dict[str, Any]) -> None:
     assert complete is case["expect"]
 
 
+def test_the_gap_12_vectors_are_loaded() -> None:
+    """``initial-008`` (a table before the ack counts) and ``initial-005`` (no ack, no completion) stay pinned."""
+    assert {"initial-005", "initial-008"} <= set(_ids(_INITIAL))
+
+
 _HTTP = _cases("http")
 
 

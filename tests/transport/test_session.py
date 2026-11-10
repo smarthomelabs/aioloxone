@@ -193,6 +193,29 @@ async def test_connected_only_after_the_initial_tables(
     assert _routes(fake).count("jdev/sps/enablebinstatusupdate") == 1
 
 
+async def test_a_table_completed_before_the_ack_counts(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Transport §3.5 as amended by GAP-12 (vector ``initial-008``): a table only has to follow the send.
+
+    ``ack_after_tables`` puts the acknowledgement after the value table (testing
+    §3): the value table completes before the ack and still counts, so the pass
+    completes instead of waiting out the window.
+    """
+    fake = await fake_factory(spec_config(ack_after_tables=True))
+    client = make_client(fake, http, initial_tables_window=2.0)
+    clients.append(client)
+    connection: list[ConnectionChanged] = []
+    client.subscribe_connection(connection.append)
+    await client.connect()
+    await client.start_updates()
+    assert client.state is ConnectionState.CONNECTED
+    assert connection == [ConnectionChanged(state=ConnectionState.CONNECTED)]
+    snapshot = client.snapshot()
+    assert snapshot is not None
+    assert snapshot.states[SWITCH_STATE_UUID].confirmed  # the value table that came before the ack
+
+
 async def test_the_initial_tables_window_ends_the_pass(
     fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:

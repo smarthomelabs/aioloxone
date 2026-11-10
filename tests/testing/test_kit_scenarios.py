@@ -161,15 +161,6 @@ async def test_kit_empty_table_window_without_the_announcement_times_out(
             await harness.session.start_updates()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "transport row: MiniserverClient._record_arrival still ignores a table that completes before the "
-        "acknowledgement, so it does not yet implement transport.md §3.5 as amended by GAP-12 (vector "
-        "initial-008); the fake's half is test_status_updates.py::test_ack_after_tables_puts_the_ack_after"
-        "_the_first_table. This xfail turns into a failure the day the client is fixed: remove it then."
-    ),
-)
 async def test_kit_ack_after_tables(client_session: aiohttp.ClientSession) -> None:
     """``kit-ack-after-tables``: the ack after the first table, and the pass **completes** (CONNECTED)."""
     async with _harnessed(client_session, window=0.5, ack_after_tables=True) as harness:
