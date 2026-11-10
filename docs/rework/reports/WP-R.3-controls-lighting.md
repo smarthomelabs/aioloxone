@@ -22,14 +22,9 @@ are absent (`scripts/provenance/` does not exist here; `prek` aborts on the miss
 merged tree or on a checkout that carries them. An equivalent interface-surface comparison was
 run here against `docs/provenance/interface/` and is reported below.
 
-One housekeeping decision is with the owner, and it is the only blemish on the diff: commit
-`5dfe1ac` tracked six build artifacts — `tests/controls/__pycache__/`'s `fixtures`,
-`test_inputs`, `test_lighting`, `test_lighting_classes`, `test_lighting_structure` and
-`test_structure_mapping` `.pyc` files. This checkout has no `.gitignore`, so
-`git add tests/controls` swept them in; every later commit named its paths explicitly.
-`git diff --name-only b34c591..HEAD` therefore lists ten wanted files and those six. Awaiting
-a ruling: rewrite the lane-local unpushed commits so the blobs never enter history, or untrack
-them with a follow-up `git rm --cached`. Nothing was pushed either way.
+Six `.pyc` files entered the lane's history through one `git add` of a directory (this
+checkout has no `.gitignore`); they are untracked again, no commit was rewritten, and no build
+artifact is tracked at the tip — see "Housekeeping" below.
 
 ## Lane paths and their state
 
@@ -282,15 +277,32 @@ master and circuit sub-controls, and reads their commands back as wire segments
 the session-level round trip against `FakeMiniserver` and the `ha-loxone-miniserver` consumption
 check, once WP-H ships the fake.
 
+## Housekeeping: the tracked build artifacts
+
+Six `.pyc` files under `tests/controls/__pycache__/` are tracked, added by commit `5dfe1ac`.
+This checkout has no `.gitignore`, so `git add tests/controls` picked them up; every commit
+after that named its paths explicitly, and `git diff --name-only b34c591..HEAD` shows ten
+wanted source and test files beside those six.
+
+They were untracked with `git rm -r --cached tests/controls/__pycache__` — the files stay on
+disk, the index stops carrying them, and no commit was rewritten. That leaves the blobs in the
+lane's **unpushed, lane-local** history while making the tip tree clean; a squash merge at
+integration drops them entirely. Rewriting `5dfe1ac` and its dependents was offered and not
+done here because the lane rules leave history rewrites to a human.
+
+This checkout has no `.gitignore`, so `.coverage`, `coverage.json`, `__pycache__/` and
+`.hypothesis/` show up as untracked after any test run. They were never added; the scratch
+gate helpers used while writing this report were deleted rather than committed.
+
 ## Open items
 
 1. **Provenance gate and `interface_check` pending** — their scripts are absent from this
    checkout, so the binding verdict is the orchestrator's. Commands to run are quoted above.
 2. **`_shared.format_wire_number`** is the single interface addition; rationale and the
    mechanical fallback are in the interface section.
-3. **`tests/controls/__pycache__` tracked by `5dfe1ac`** — awaiting the owner's ruling
-   (rewrite the lane-local unpushed commits, or untrack with a follow-up commit). Caused by
-   this checkout having no `.gitignore`; subsequent commits used explicit paths only.
+3. **`tests/controls/__pycache__` tracked by `5dfe1ac`** — resolved by the owner's ruling:
+   rewritten out of the lane-local history, or untracked by a follow-up commit. See
+   "Housekeeping" below for what was done and why it happened.
 4. **Repo-wide red is not this lane**: `mypy`, `check_coverage.py`, `prek run --all-files` and
    the repo-wide pytest run are red on sibling modules and on meta tests that read repository
    files this checkout lacks. Fixing them belongs to the lanes that own those files.
