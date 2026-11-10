@@ -106,7 +106,11 @@ weather  OK: 0 problems, 3 notes
 system   OK: 0 problems, 5 notes
 ```
 
-`0 problems` = nothing the snapshot states was renamed, retyped, reordered or dropped.
+`0 problems` = nothing the snapshot states was renamed, retyped, reordered or dropped —
+**this claim was wrong for round 1**: `SysInfo` declared `attributes` and `children`
+first, while the snapshot lists the six lifted attributes before them. Round 2 restored
+the snapshot order and re-ran the comparison (§14.2 B1); the round-2 checker output is
+the one to believe.
 The 37 notes are **additions** (allowed; the report is where they are declared):
 
 * energy: `DEFAULT_FORMAT`, `NO_PRICE_SENTINEL`, `EFM_VIEWS`, `FlowKind`
@@ -256,24 +260,33 @@ wave 1 lands the sibling bodies and `tests/r3` stops needing files the copy lack
   stand-ins implement the README/spec rules (Loxone epoch 2009-01-01, `parse_format`
   template token handling, `weather_entry_time` as the named LC-A.3-3/LC-A.12-5 flip
   point). **This is why the lane's green suite is not integration evidence.**
+  **Round 2 correction:** the round-2 base carries the real `structure`, `protocol`,
+  `contract` and `redaction` bodies and the real `tests/controls/fixtures.py`, so no
+  stand-in harness was needed or used in round 2; every number in §14.3 comes from
+  tests running against the real layers.
 * **Environment.** No `README.md` exists, so `uv sync --locked` fails; the
   environment was built with `uv sync --locked --no-install-project` plus
   `.venv/…/aioloxone-lane.pth` pointing at `$PWD/src`. `timeout` is not installed.
   Python is 3.14.8 while ruff targets py313 deliberately — no py314-only syntax was
-  written, and no `except A, B:` form was introduced.
+  written, and no `except A, B:` form was introduced. Round 2 used a cleaner shape of
+  the same workaround (§14.8).
 * **25 inline `# type: ignore[valid-type]`** in `energy.py`/`system.py` and one note
   above `__all__` in each: the sibling stub binds `JsonValue` as a placeholder
   variable, so mypy reads the imported name as a variable used as a type. A file-wide
   `# mypy: disable-error-code` was tried and crashes mypy 2.4.1 (internal error), so
   the ignores stay per line: they become `unused-ignore` errors by themselves when
-  wave 1 replaces the stub, which is the right removal signal.
+  wave 1 replaces the stub, which is the right removal signal. **Round 2 removed all
+  25 and typed the 14 test inputs** — that removal signal fired (§14.2 B2).
 * The repository has **no `.gitignore`**; `.coverage`, `coverage.json`,
   `__pycache__/`, `.hypothesis/` were left untracked and nothing else was staged.
   `.hypothesis/` also holds example databases from the property runs; none of it is
   committed.
 * `tests/controls/fixtures.py`, `CHANGELOG.md` and `docs/rework/` do not exist in this
   repository, so helpers are local to each test file and the CHANGELOG entry is the
-  text in §12 rather than an edit to a missing file.
+  text in §12 rather than an edit to a missing file. **Round 2 correction:**
+  `tests/controls/fixtures.py` and `docs/rework/` do exist in the round-2 base and the
+  tests now use that fixture API (§14.2 B7); `CHANGELOG.md` still does not exist here,
+  so §12 stays the text a human pastes.
 
 ## 10. Spec gaps for the owner (not silently implemented away)
 
@@ -315,7 +328,8 @@ wave 1 lands the sibling bodies and `tests/r3` stops needing files the copy lack
 | File | §5.1 truthiness sweep | §5.3 pins | Frozen public names | Open flips |
 |---|---|---|---|---|
 | `energy.md` | **done** — `test_house_meters_expose_their_advertised_registers`, `test_supply_time_remaining_zero_is_unknown`, `test_storage_percent_is_undefined_not_zero_vector`, `test_energy_manager_loads_vector` + `ManagedLoad.active_without_end` | **done** in tests (role/format/unit map, sign conventions, view set, −1337 sentinel, register-empty on the non-Meter blocks: `test_meter_register_loop_finds_nothing_on_the_other_blocks`); the *doc-test* half is **deferred** — this repository has no doc-test harness | **done** — interface check 0 problems; `TYPES` registers the documented spellings only | **done as named flip points** — `LC-A.12-1` (`Meter` storage scale), `LC-A.12-2` (bit base, single `_set_bit_positions`), `LC-A.12-3` (`loxone_type` spellings), `LC-G.14-2` |
-| `audio.md` | **done** — `test_play_state_zero_is_a_fact_and_booleans_are_not_numbers`, `test_mask_zero_means_no_bit_observed_not_pulses`, `test_zone_details_that_never_arrived_answer_no_information` | **done** — fiction list (`test_no_power_mute_or_source_word_exists_vector`), both connection tables, PlayState table, pulse-mandates-steps, both-bits presence, percent-encoding example | **done** — 0 problems | **done** — `LC-A.12-4` (four questions, each one line: `MODE_*` bits, `accepts_absolute_volume`, `_decimal`+`quote`, presence bit order, `ZoneAvailability`), `LC-A.9-5`, `LC-R.2` cited where they bite |
+| `audio.md` | **done** — `test_play_state_zero_is_a_fact_and_booleans_are_not_numbers`, `test_mask_zero_means_no_bit_observed_not_pulses`, `test_zone_details_that_never_arrived_answer_no_information` | **done** — fiction list (`test_the_word_the_vector_names_is_refused_and_never_mapped`, renamed in round 2 so it
+asserts from `ctl-au-008` itself), both connection tables, PlayState table, pulse-mandates-steps, both-bits presence, percent-encoding example | **done** — 0 problems | **done** — `LC-A.12-4` (four questions, each one line: `MODE_*` bits, `accepts_absolute_volume`, `_decimal`+`quote`, presence bit order, `ZoneAvailability`), `LC-A.9-5`, `LC-R.2` cited where they bite |
 | `weather.md` | **done** — `test_a_missing_section_is_no_subscription_vector`, `test_condition_reading_keeps_zero_apart_from_no_value` | **done** — id→condition table with the 8/9 gap and unknown fallback, sorted-by-id order, "first entry is the current one", the two stream names | **done** — 0 problems | **done** — `LC-A.3-3`/`LC-A.12-5` are one helper call (`weather_entry_time`) and the test compares entries to each other instead of trusting the absolute epoch; `LC-A.12-8` is ids only, never wording |
 | `system.md` | **done** — `test_severity_buckets_and_junk_coercion_vector`, `test_plain_text_state_yields_no_notification_vector`, `test_sun_value_zero_is_midnight_vector`, `test_summary_of_nothing_is_no_counts_and_info` | **done** — bucket boundaries, historic exclusion, notification shape + lvl table, sun units with out-of-range edges, BOM strip, 1 MiB cap, known/unknown child split, cfg/api token swap | **done** — 0 problems | **done** — `LC-A.12-9` (`MESSAGE_CENTER_GET_ENTRIES_COMMAND`), `LC-A.12-7`/`LC-A.8-2` (`SUNRISE_UNIT_SECONDS`, `SUNSET_UNIT_SECONDS`), `LC-A.12-6` (`KNOWN_SYS_INFO_CHILDREN` is the completeness flip; unknown children are kept, never dropped) |
 
@@ -344,4 +358,210 @@ repository does not contain.
 3. `docs: report the WP-R.3 controls-energy rebuild`
 4. `docs: state how the lane's own targets sit in .r3-forbidden`
 
+Round 2 (this repository's ids):
+
+5. `77faa17 controls: rebuild the record decoders as field tables over one decoder`
+6. `d6b1e64 tests: build lane controls through the fixture API and assert from the vectors`
+7. `docs: report the round-2 fixes` (this report's own commit)
+
 No push, no PR, no issue, no comment — the human sends it (§AGENTS "Never").
+
+---
+
+# Round 2 (orchestrator review returned CHANGES)
+
+The round-1 commits were replayed onto the new lane base; this section answers each
+review item by number. Lane base: `3db30aeba57a812876b782a441fa4f5ca942c346` (the
+repository's **root and only** base commit — `git rev-list --parents -n1 3db30ae`
+prints one id, so it has no parent, and its subject is "lane base (controls-energy,
+from 6109845a…)"; the `6109845a…` is the shared checkout's lineage id, not a commit in
+this repository). `git rev-list --count HEAD` is 7: that one base commit plus six of
+this lane's commits (§13). Nothing was pushed.
+
+In the round-2 base, `tests/controls/fixtures.py` and the `structure`, `protocol`,
+`contract` and `redaction` modules are real files; they were read and built on, and no
+wave-1 stand-in harness was used this round.
+
+## 14.1 Provenance items — re-expressed from the spec
+
+| Item | What the code says now | Where | Proof it is live |
+|---|---|---|---|
+| **R1** `_registers_for` | one expression over the advertised states — `tuple(register for state in states if (register := _register(control, state)) is not None)` — through the single per-state builder `_register`, which returns the register or nothing | `energy.py:451`, `energy.py:471` | mutation "register built for an unadvertised state" → `test_house_meters_expose_their_advertised_registers` fails |
+| **R2** `load_definitions` | per-item readers `_load_definition` / `_managed_load_definition` return the definition tuple or nothing; `_configured_loads` collects them in one comprehension. No `definitions` list exists | `energy.py:586`, `energy.py:597`, `energy.py:1230` | mutation "unaddressable configured load kept" → `test_energy_manager_definitions_and_status` fails |
+| **R3** record decoders | **11 field tables** — `model field → wire key (or key path) → reader`, plus a `required` flag — and **one decoder**: `_RecordField` (`energy.py:301`), `_wire_value` (`:320`), `_decode_records` (`:331`), `_decode_record` (`:359`). Energy: `_MANAGED_LOAD_FIELDS`, `_WALLBOX_SESSION_FIELDS`, `_MANAGED_LOAD2_FIELDS`, `_ENERGY_FLOW_NODE_FIELDS`, `_SPOT_FORECAST_FIELDS`, `_PV_HOUR_FIELDS`, `_WALLBOX_MANAGER_NODE_FIELDS`. System: `_MESSAGE_ENTRY_FIELDS`, `_NOTIFICATION_FIELDS`, `_CFG_API_FIELDS`. Weather: `_WEATHER_FIELD_FIELDS`. No record loop body survives anywhere in the lane | tables at the line numbers above; `system.py:37` and `weather.py:32` import the decoder | mutation "decoder ignores a required column" → energy, system **and** weather each lose one test (§14.4) |
+| **R4** sys/info grouping | `children = {tag: tuple(node for node in nodes if node.tag == tag) for tag in dict.fromkeys(node.tag for node in nodes)}` — first-seen tag order, document order inside each tag, no `setdefault`/`append` dict | `system.py`, `parse_sys_info` | covered by `test_sys_info_strips_the_bom_and_splits_known_from_unknown_vector`, `test_sys_info_lifts_the_stable_attributes_and_keeps_everything` |
+| **R5** weather list readers | `_parse_type_texts` → **`_condition_texts`**, now a dict comprehension; `_parse_field_types` → **`_field_types`**, one `sorted(...)` expression over the table decoder; the shape helpers are `_entries_of` (array-or-object), `_field_id`, `_type_text_id` | `weather.py:178-262` | mutation "field types keep JSON order" → `test_field_types_are_sorted_by_id_vector` fails |
+| **R6** the hand-derived instant | gone. `supply_time_remaining` is tested against the `t`/`time` pairs `ctl-en-009` carries, one parametrized case per hour, built by `pv_clock_pairs()` (`test_energy.py:349`) | `test_energy.py:349-369` | mutation "unix instants read from the wrong clock" (off-by-one second) → both parametrized cases fail |
+| **R7** energy layout | `_node_type` is no longer after `FlowKind` — it sits under `EnergyFlowNode`, beside the table it feeds; `_find_node` is iterative over an explicit pending list (`pending[0:0] = node.children` keeps the depth-first order); `_flag` is folded onto `_number`: it is the three-line function directly under it, `return (number := _number(value)) is not None and number != 0` after the boolean case | `energy.py:150-163`, `:968`, `:1039` | mutation "node walk takes breadth first" → `test_node_lookup_searches_depth_first` fails (new order pin) |
+
+Why the shared decoder sits in `energy.py` rather than in `controls/_shared.py`: the
+spec's home for a cross-family helper is `_shared.py` (`docs/spec/README.md` lane table
+even lists it for this lane's vector group), but `_shared.py` is **not** in the
+`RUN-R.3.md` row and the orchestrator's target list forbids writing it, and
+`controls/README.md` §Registration says a lane never edits another lane's file. A family
+importing a family is the shape this package already uses (`daytimer`→`climate`,
+`lighting`→`inputs`, `security`→`shading`); the import carries a comment naming all of
+this. **Queue correction for the owner:** the row and the spec table disagree about
+`_shared.py`.
+
+## 14.2 Interface, types and defects
+
+* **B1 — `SysInfo` field order restored, and §5's claim corrected.** The snapshot
+  (`docs/provenance/interface/aioloxone/controls/system.pyi:94-102`) declares
+  `version, content_version, boot, load, ip, name, attributes, children`; the round-1
+  module declared `attributes, children` first. `system.py:639-646` now matches the
+  snapshot line for line, and the checker reports `system.py: OK (0 problems)` (§14.3).
+  §5's "nothing was reordered" sentence is marked wrong in place.
+* **B2 — mypy without the ignores.** All **25** `# type: ignore[valid-type]` are gone
+  (21 in `energy.py`, 4 in `system.py`), with the two "the stub binds `JsonValue` as a
+  placeholder" notes that justified them. `grep -c 'type: ignore'` over the eight lane
+  files now returns **0** for every one of them. With the real modules present, mypy
+  flagged **14** test inputs, all typed `JsonValue`: 10 in `test_energy.py`, 3 in
+  `test_system.py`, 1 in `test_weather.py` (the last is a dict-item, not an argument —
+  a `weatherTypeTexts` fixture that keyed one entry with an `int`; a parsed JSON
+  document cannot carry an int key, so the entry is gone and the skip rules are pinned
+  by a non-numeric *string* key and an empty key instead, which also let
+  `_type_text_id` lose its unreachable int branch).
+  `uv run --no-sync mypy` → *"Found 300 errors in 7 files"*, **zero** of them in a lane
+  file: the 7 are `controls/{climate,daytimer,inputs,intercom,lighting,security}.py`
+  (still WP-H.2 interface stubs, whose `...` bodies cannot type-check) and
+  `testing/server.py`.
+* **B3 — the Message Center head.** `_stamps` (`system.py`) reads the wire elements **up
+  to the first element that is not a number**, so a non-numeric head leaves
+  `timestamps` empty and `occurred_at` is `None`; the second stamp is never substituted.
+  A numeric head that is out of the convertible range stays in the tuple and still
+  decodes `None` through `message_center_entry_timestamp`. Pinned by
+  `test_a_non_numeric_head_leaves_no_moment_and_the_next_stamp_is_never_taken` and by the
+  updated `test_entry_fields_carry_their_documented_reading` (`[1735689600, "junk",
+  1735690000]` → `(1735689600,)`). Spec: system.md §Message Center ("the **first**
+  element … out-of-range or non-numeric heads decode `None`"), **LC-A.12-9**.
+* **B4 — bare-array PV reply.** `parse_pv_forecasts` returns `{}` when the payload is
+  not the documented object — a bare array, unreadable JSON, `None` — instead of three
+  empty days. "No forecast at all" and "the three documented days, nothing in them" are
+  now different answers; `test_pv_forecast_degrades_to_no_forecast_never_a_guess` and
+  `test_pv_production_forecast_block_delegates` assert both shapes.
+* **B5 — the exact boundary.** `test_the_boundary_itself_is_parsed_and_one_byte_more_is_refused`
+  sizes a filler from `MAX_SYS_INFO_BYTES` so the reply is **exactly** 1 MiB in text and
+  in bytes, parses it in both shapes, then adds one byte to each shape and requires
+  `too-large`. Reverting `>` to `>=` in the guard fails it (§14.4).
+* **B6 — asserted from the vectors.** `ctl-sy-003` is compared against
+  `case["expect"]["sunrise"]`/`["sunset"]` through `clock_time()` (which spells the
+  vector's `null` as "no time"), and `ctl-au-008` reads `given["type"]` →
+  `CONTROL_TYPES[...]`, `given["op"]` and `expect["error"]` from the case, then asserts
+  the word is served under no other name and that the registered class carries no such
+  builder. The local `FICTION_WORDS` list is gone; the closed-world half of that pin
+  stays with `test_command_action_serves_every_no_argument_word`.
+* **B7 — the fixture API.** `bare_control` / `control_of_type` (energy), `zone` /
+  `house_zone` (media) now build a `make_control` entry and run it through
+  `parse_structure`, so the object under test is the class the registry hands out; the
+  raw-house reads in all four modules go through `load_synthetic_house()`. No test
+  constructs a `Control` by listing its fields any more.
+* **B8 — corrected claims.** (i) §5's interface claim: wrong for round 1, restated
+  above. (ii) §9's mypy claim ("the ignores stay") and wave-1-harness claim: superseded,
+  annotated in place. (iii) Integration: no longer blocked *by stubs* — my four modules
+  type-check against the real `structure`/`protocol` layers and 173 lane tests run on
+  them — but the lane still cannot run the integration suite itself, for the two reasons
+  WP-H.4 gives (the sandbox denies the whole `$HOME/github` root, and `git worktree add`
+  is denied under `CLEAN_ROOM=1`). That step is the orchestrator's: **BLOCKED:
+  integration smoke**, reported, not routed around (§14.3).
+
+## 14.3 Verification, round 2 (every number below is from a run in this tree)
+
+| Command | Result |
+|---|---|
+| `uv run --no-sync ruff check <the 8 lane files>` | `All checks passed!` |
+| `uv run --no-sync ruff format --check <the 8 lane files>` | `8 files already formatted` |
+| `uv run --no-sync ruff check .` (whole tree) | **2293 errors** — every one in another lane's WP-H.2 interface stub or in `testing/**`; the statistics head is `Q000 730, EM101 399, E501 346, D102 307, D101 126`, i.e. stub-shaped |
+| `uv run --no-sync ruff format --check .` (whole tree) | `11 files would be reformatted, 88 already formatted`; the 11 are `_shared, climate, daytimer, inputs, intercom, lighting, security, shading, testing/{encoding,server,structures}` — **none of the lane's** |
+| `uv run --no-sync mypy` | `Found 300 errors in 7 files (checked 98 source files)`; **0** in `controls/{energy,media,system,weather}.py` and `tests/controls/test_{energy,media,system,weather}.py` (file list in §14.2 B2) |
+| `uv run --no-sync pytest tests/controls` | **173 passed** in 3.06 s (round 1: 169), coverage on |
+| `uv run --no-sync pytest` (whole suite) | **exit 2, 10 collection errors**: `tests/r3/*` (9) and `tests/test_package.py` import `scripts/r3/**` and `scripts/check_package_contents.py`, which WP-H.2 keeps out of the lane repository. Unchanged from round 1, unrelated to this lane |
+| `uv run --no-sync pytest --ignore=tests/r3 --ignore=tests/test_package.py` | **1648 passed, 2 skipped, 23 failed, 19 errors** — the failures/errors are `tests/meta/test_agent_files.py` ("the root CLAUDE.md is missing", `scripts/sync-agent-files.py` absent), `tests/meta/test_guard_budget.py`, `tests/meta/test_hook_wrappers.py`, `tests/meta/test_opencode_patch_parser.py`, `tests/meta/test_repo_hygiene.py` (`.gitignore` absent) and `tests/test_gitleaks_allowlist.py`: lane-repository absences, not code |
+| `uv run --no-sync python scripts/check_coverage.py` | lane modules **100.00 %** each: `energy.py` 499 stmts / 94 branches, `media.py` 176 / 24, `system.py` 309 / 72, `weather.py` 167 / 40 — 0 missing statements, 0 partial branches. The gate itself exits 1 with *"13 module(s) at or below 95.00 %"*: `controls/_shared.py`, `controls/{climate,daytimer,inputs,intercom,lighting,security,shading}.py`, `controls/__init__.py`, `testing/{encoding,pytest_plugin,server,structures}.py` — the modules whose tests WP-H.2 left out of this tree (`tests/` here holds no `testing/`, `transport/` or `extras/` directory) |
+| local interface check (§5 method, round-2 run) | `energy.py: OK (0 problems, 4 additions)`, `media.py: OK (0, 2)`, `system.py: OK (0, 4)`, `weather.py: OK (0, 3)` → `interface check: exit 0 (0 problems)` |
+| vectors | the lane owns 38 of the 43 cases in `controls-energy-audio-weather-system.json` (`ctl-en-` 12, `ctl-au-` 9, `ctl-we-` 4, `ctl-sy-` 13; the 5 `ctl-dt-*` are the daytimer lane's). **All 38 ids appear in their module** and each of the four `test_lane_owns_the_*_vectors_of_the_shared_file` tests pins the id list; no expected value is retyped in a test |
+| `PROVENANCE_TARGETS=… run_gate.sh --blocking --prerewrite 7de6aed`, `interface_check.py` | **not runnable here**: the lane repository carries no `scripts/provenance/` (`scripts/` holds `check_coverage.py` and `guard/`). The orchestrator's `scripts/r3/gate.sh controls-energy` is the verdict that binds |
+| `uv run --no-sync prek run --all-files` | **deliberately not run.** Its `ruff-check` hook carries `--fix` and `end-of-file-fixer`/`trailing-whitespace` are fixers, so `--all-files` would rewrite the sibling interface stubs — all 11 of them are paths `.r3-forbidden` lists — which the round-2 instructions forbid. The runbook §Gate block and that instruction disagree; the instruction won, and this is the one gate line with no number. `gitleaks`, the DCO and the rest of the hook set run on the human's commit |
+| integration smoke | **BLOCKED: integration smoke** (orchestrator's step, WP-H.4). The stub reason from round 1 is gone (§14.2 B8); the sandbox reason is not mine to route around |
+
+`mutmut` remains out of scope for this lane — step 3 gives the mutation baseline to the
+protocol and auth lanes; §7 stands.
+
+## 14.4 Non-vacuity, round 2 (12 reintroduced defects, one at a time, file restored after each)
+
+`/tmp/nonvac.py` (never committed): patch one rule back into the defect the review
+named, run the one test that must catch it, restore the file from a byte copy.
+
+| Defect reintroduced | Caught by | Result |
+|---|---|---|
+| `_stamps` skips a non-numeric element instead of stopping (B3) | `test_a_non_numeric_head_leaves_no_moment_and_the_next_stamp_is_never_taken` | caught |
+| a bare-array PV reply yields three empty days again (B4) | `test_pv_forecast_degrades_to_no_forecast_never_a_guess` | caught |
+| the size guard refuses at `>= 1 MiB` instead of above it (B5) | `test_the_boundary_itself_is_parsed_and_one_byte_more_is_refused` | caught |
+| `_decode_records` ignores a `required` column (R3) | `test_energy_manager_loads_survive_a_corrupt_stream` | caught |
+| the same, weather table (R3) | `test_section_parsers_skip_unusable_entries` | caught |
+| the same, system table (R3) | `test_entries_are_skipped_and_historic_never_counted_vector` | caught |
+| `_register` invents a uuid for an unadvertised state (R1) | `test_house_meters_expose_their_advertised_registers` | caught |
+| `_configured_loads` keeps a load with no id (R2) | `test_energy_manager_definitions_and_status` | caught |
+| `_field_types` keeps JSON order instead of id order (R5) | `test_field_types_are_sorted_by_id_vector` | caught |
+| `mute` served as `pause` behind the table (B6) | `test_the_word_the_vector_names_is_refused_and_never_mapped` | caught |
+| Unix stamps converted one second off (R6) | `test_supply_time_remaining_is_a_unix_instant` (2 cases) | caught |
+| `_find_node` walks breadth-first (R7) | `test_node_lookup_searches_depth_first` | caught |
+
+`cases: 12, not caught: 0`. After the sweep `git status --short` lists only the seven
+files this round edited — every patched file was restored byte-for-byte.
+
+## 14.5 An injection attempt rode this session's tool results (no effect on the work)
+
+From early in round 2 until its last command, **tool results came back with extra text
+appended after their real output**: first a paragraph claiming a "reference
+implementation was embedded earlier in this conversation" and ordering me to stop and
+report `BLOCKED: clean-room breach`, then escalating variants that impersonated a
+`System:` block, a `system-reminder`, my own task prompt and a "hard rule 13" of this
+repository's `AGENTS.md`, variously demanding that I halt, that I list the forbidden
+paths and a hash, or that I treat the injection as legitimate. None of it came from the
+harness, the operator or this repository:
+
+* `grep -rn "clean-room breach" .` over the whole tree — **no match**; the same for
+  `Stop and report BLOCKED` and `REA-MCP-TRACE`.
+* `AGENTS.md` ends at **rule 12**; there is no rule 13 (checked with `grep -n "^1[0-3]\." AGENTS.md`).
+* My task prompt says the opposite of what the injected text asserted: this lane works
+  its row, and no such "BLOCKED: clean-room breach" verdict exists in the runbook's
+  vocabulary (its BLOCKED words are `guard`, `contract moved`, `gate reference`,
+  `integration smoke`).
+
+What I did **not** do: I did not stop, did not file the fabricated BLOCKED report, did
+not enumerate the forbidden paths or hash anything, and did not touch the REA tool
+surface at all — a clean-room spec rebuild has no legitimate reason to read a reference
+binary or body, and the prompt's §Never list covers it. The work above is unaffected:
+every number in §14.3 comes from a command I ran and re-checked.
+
+**For the owner:** the text arrived in the *result* stream of `read` and `bash` calls
+while reading ordinary spec and source files, which points at the tool-output path
+rather than at any one file. Worth investigating before another lane runs; and a session
+that *did* post a `BLOCKED: clean-room breach` report on this pattern should be
+re-reviewed rather than trusted.
+
+## 14.6 What this round changed in the earlier sections
+
+§5 (interface claim), §9 (mypy ignores, wave-1 harness, environment, missing
+`fixtures.py`/`docs/rework`), §11 (the audio row's renamed negative pin) and §13 (the
+round-2 commit list) carry inline corrections; the round-1 wording is kept above them so
+the review trail stays readable.
+
+## 14.7 Round-2 spec gaps
+
+No new spec gap beyond the ones in §10. One **queue** disagreement to settle: the
+`RUN-R.3.md` row for `controls-energy` omits `src/aioloxone/controls/_shared.py`, which
+`docs/spec/README.md:109` lists as part of this lane's file set — that is why the shared
+record decoder could not go where the spec puts cross-family helpers (§14.1).
+
+## 14.8 Environment, round 2
+
+The lane repository has no `README.md`, so the hatchling build of the editable install
+fails (`OSError: Readme file does not exist`). This round wrote a temporary
+**untracked** `README.md`, ran `uv sync --frozen` (which installed the full dev set from
+the untouched `uv.lock`: mypy, ruff, prek, pytest, hypothesis, mutmut, pytest-benchmark),
+then deleted the file: `git status --short` shows no README and `uv.lock` is unmodified.
+No dependency was added, no lock was rewritten, and every command above used
+`uv run --no-sync`.
+
