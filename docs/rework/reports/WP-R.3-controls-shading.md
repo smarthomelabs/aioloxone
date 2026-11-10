@@ -640,10 +640,11 @@ done
 # Round 2 — the review's items, answered by number
 
 Lane base: `.r3-removal` = `2876b21e3949d90dc5bbda6554d05c2c31b788d3`, whose subject
-is `lane base (controls-shading, from 6109845a…)`. `git rev-list --count
-2876b21..HEAD` is 8 at the time of writing: the five round-1 commits plus the
-three round-2 commits in §R2.7. The branch carries exactly that one lane base
-commit and this lane's work on top of it.
+is `lane base (controls-shading, from 6109845a…)`. Everything above that commit is
+this lane's work — five round-1 commits and the four round-2 commits of §R2.7, in
+that order, and nothing else: `git log --oneline $(cat .r3-removal)..HEAD` lists
+them. The branch carries exactly that one lane base commit and this lane's work on
+top of it.
 
 ## R2.0 What moved under the session (so the numbers are reproducible)
 
@@ -862,7 +863,7 @@ Result: `interface comparison: 1 problem, 16 additions`.
 | `42cbd87` | `controls: read shading rows one entry at a time, refuse a tilt with no number` | D1, D2, D3, R3, R4, R5 (shading) |
 | `03d62f6` | `controls: decide the alarm mode from the state pair, read NFC rows one by one` | S1, S2, S3, R1, R2, R4, R5 (security) |
 | `1c9755f` | `controls: read intercom pushbutton outputs with one reader` | I1, R4, R5 (intercom) |
-| this report | `docs: report the round-2 review fixes for the controls-shading lane` | R6 |
+| this report | `docs: report the round-2 review fixes for the controls-shading lane` (and the follow-up docs-only commit that fixed the commit list in this section) | R6 |
 
 No commit carries an AI attribution trailer, an `Assisted-by:`, or a
 `Signed-off-by:`; the human sending the PR signs the DCO and discloses the AI help
