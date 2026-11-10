@@ -161,6 +161,12 @@ keeps its states and gains the edges marked *first pass*):
 1. `await session.connect()` returns with `session.structure` readable, no
    `enablebinstatusupdate` sent, no subscriber callback run, no
    `ConnectionChanged` emitted, `snapshot() is None`, `state == CONNECTING`.
+   **One exception — `TokenChanged`** (owner ruling 2026-11-08): a token the
+   Miniserver issues or refreshes during `connect()` is delivered to the
+   caller's token callback before `connect()` returns, as `transport.md`
+   §3.1/§8.1 already require ("the caller already holds any new token"), so a
+   crash mid-connect never loses a freshly issued token. No other event or
+   subscriber callback runs during `connect()`.
 2. `await session.start_updates()` sends `enablebinstatusupdate` and returns
    when `transport.md` §3.5's predicate holds; the pass's first
    `ConnectionChanged(CONNECTED)` follows it. It is idempotent and latching:
