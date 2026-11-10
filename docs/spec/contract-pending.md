@@ -161,6 +161,12 @@ keeps its states and gains the edges marked *first pass*):
 1. `await session.connect()` returns with `session.structure` readable, no
    `enablebinstatusupdate` sent, no subscriber callback run, no
    `ConnectionChanged` emitted, `snapshot() is None`, `state == CONNECTING`.
+   **One exception — `TokenChanged`** (owner ruling 2026-11-08): a token the
+   Miniserver issues or refreshes during `connect()` is delivered to the
+   caller's token callback before `connect()` returns, as `transport.md`
+   §3.1/§8.1 already require ("the caller already holds any new token"), so a
+   crash mid-connect never loses a freshly issued token. No other event or
+   subscriber callback runs during `connect()`.
 2. `await session.start_updates()` sends `enablebinstatusupdate` and returns
    when `transport.md` §3.5's predicate holds; the pass's first
    `ConnectionChanged(CONNECTED)` follows it. It is idempotent and latching:
@@ -1069,3 +1075,16 @@ permission constant already lives where `auth.md` §4.1 puts it.
 
 **Compatibility.** Contract prose only — no API, no behaviour, no class. This
 is the cheapest item on the list and it removes a live ambiguity.
+
+## Owner rulings of 2026-11-10 (WP-A.6 review)
+
+- **`Target.serial` is `str | None`** (amends CG-G10-13; v1 is unreleased, so this is a
+  correction, not a MAJOR). The Miniserver serial is hex/MAC text (the probe's `snr`), forwarded
+  verbatim into URLs; an `int` cannot hold it. The transport fills it from the probe. The
+  contract module, `schema/contract-v1.json` and the interface snapshot change together in the
+  owner's snapshot update.
+- **The transport redacts credential-bearing text states.** Only the transport holds both the
+  structure and the delivery point, so it applies the structure's credential-state rule
+  (`structure.md` SR-7.6, the single hook) to every text state before the value is stored in the
+  state cache and before it is delivered to any subscriber. No consumer receives the raw value of
+  a credential state. This must land before any integration platform consumes text states.

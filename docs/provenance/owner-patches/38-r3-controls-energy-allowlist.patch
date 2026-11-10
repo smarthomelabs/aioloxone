@@ -1,0 +1,158 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -710,2 +710,154 @@
+ shape = "assert N . N ( N = True ) == S assert N . N ( N = False ) == S"
+ reason = "The two calls of a builder with one keyword-only boolean, each asserted against its documented word (`jog_open_command(start=True) == 'open/on'`, `start=False` -> 'open/off'). Pinned signatures (docs/provenance/interface/aioloxone/controls/shading.pyi), words from docs/spec/controls/shading.md §Window. Added for tests/controls/test_shading.py (R.3 lane controls-shading)."
++
++# --- R.3 lane `controls-energy` (patch 38): windows the R.3 controls-energy review
++# judged FORCED (docs/spec/controls/{README,energy,audio,weather,system}.md, the
++# controls-energy-audio-weather-system vectors, docs/provenance/interface/aioloxone/
++# {controls,structure,protocol}/*.pyi, Loxone state and child names) or boilerplate,
++# branch wp/R.3-controls-energy f896d9e. The DERIVED spans are deliberately not
++# excused: the hand-written decode scaffolding (record loops and reader-call
++# keyword fills) of energy.py, system.py and weather.py, energy.py _registers_for
++# and the load_definitions accumulators, system.py parse_sys_info's grouping,
++# weather.py _parse_type_texts, and the test_energy supply_time_remaining instant.
++# They go back to the lane. Every entry is necessary: dropping any one re-flags or
++# adds hits to a lane file. ---
++
++[[allow]]
++id = "sys-info-known-children-set"
++pass = "exact"
++tokens = 'frozenset ( { "WatchdogWarnings" , "RebootReason" , "CrashedPicoC" , "CarrierErrors" , "SdUsage" , "Suspicious" , "AuthErrors" , "SocketErrors" , "ResolvErrors" , "MissingFileErrors" , "BootAreaErrors" , "TooLessMemoryErrors" , "WeatherErrors" , "FilesystemErrors" , "ProtocolErrors" , "NTPErrors" , "MailErrors" , "SiaErrors" , "LastTimeChanged" , "SDerrors" , "SDlocks" , "MaxHeap" , "RdPerf" , "WrPerf" , "Link" , "LAN" , } )'
++shape = 'frozenset ( { "WatchdogWarnings" , "RebootReason" , "CrashedPicoC" , "CarrierErrors" , "SdUsage" , "Suspicious" , "AuthErrors" , "SocketErrors" , "ResolvErrors" , "MissingFileErrors" , "BootAreaErrors" , "TooLessMemoryErrors" , "WeatherErrors" , "FilesystemErrors" , "ProtocolErrors" , "NTPErrors" , "MailErrors" , "SiaErrors" , "LastTimeChanged" , "SDerrors" , "SDlocks" , "MaxHeap" , "RdPerf" , "WrPerf" , "Link" , "LAN" , } )'
++reason = "The 26 /jdev/sys/info child names docs/spec/controls/system.md §/jdev/sys/info lists as the frozen KNOWN_SYS_INFO_CHILDREN set, in the spec's own order, held as frozenset({...}): live-observed Loxone element names [R live run 2026-10-18 §13], not expression. This exact list only. Exact pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin system.py."
++
++[[allow]]
++id = "meter-register-state-order"
++pass = "exact"
++tokens = '( "actual" , "total" , "totalNeg" , "storage" , "totalDay" , "totalWeek" , "totalMonth" , "totalYear" , "totalNegDay" , "totalNegWeek" , "totalNegMonth" , "totalNegYear" , )'
++shape = '( "actual" , "total" , "totalNeg" , "storage" , "totalDay" , "totalWeek" , "totalMonth" , "totalYear" , "totalNegDay" , "totalNegWeek" , "totalNegMonth" , "totalNegYear" , )'
++reason = "The twelve Meter register states in the order docs/spec/controls/energy.md §Meter states them (actual, total, totalNeg, storage, totalDay/Week/Month/Year, totalNeg{Day,Week,Month,Year}; v17 §Meter 4398-4430): Structure File state names as a tuple literal, data only. Exact pass. Added for src/aioloxone/controls/energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin energy.py."
++
++[[allow]]
++id = "controls-number-reader-guard"
++pass = "exact"
++tokens = 'if isinstance ( value , bool ) or value is None : return None if isinstance ( value , ( int , float ) ) :'
++shape = 'if isinstance ( value , bool ) or value is None : return None if isinstance ( value , ( int , float ) ) :'
++reason = "README §Value reading rules 2-3 as the opening of a number reader: refuse a bool (a bool is not a number, and bool subclasses int) or a missing value before accepting int or float. The json-number-not-bool-check guard with the None test folded in. Exact pass. Added for src/aioloxone/controls/energy.py, media.py and system.py (_number, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin controls/_shared.py and the reference sensor.py."
++
++[[allow]]
++id = "controls-number-reader-guard-shape"
++pass = "shape"
++tokens = 'if N ( N , N ) or N is None : return None if N ( N , ( N , N ) ) :'
++shape = 'if N ( N , N ) or N is None : return None if N ( N , ( N , N ) ) :'
++reason = "The shape of controls-number-reader-guard (the bool-or-missing refusal, then the int/float test), for the reference scan's shape pass. Shape pass. Added for src/aioloxone/controls/energy.py, media.py and system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the reference sensor.py."
++
++[[allow]]
++id = "controls-flag-reader-bool-first"
++pass = "exact"
++tokens = 'if isinstance ( value , bool ) : return value if isinstance ( value , ( int , float ) ) :'
++shape = 'if isinstance ( value , bool ) : return value if isinstance ( value , ( int , float ) ) :'
++reason = "README §Value reading rule 2 for a flag reader: a bool is returned as the fact it is, and only then is a number read (0 is off, a value, not absence). Exact pass. Added for src/aioloxone/controls/weather.py (_flag, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the reference binary_sensor.py."
++
++[[allow]]
++id = "message-center-block-field-map"
++pass = "exact"
++tokens = 'uuid = entry . uuid , name = entry . name , uuid_action = entry . uuid_action or entry . uuid , changed_state_uuid = entry . states . get ( "changed" ) ,'
++shape = 'uuid = entry . uuid , name = entry . name , uuid_action = entry . uuid_action or entry . uuid , changed_state_uuid = entry . states . get ( "changed" ) ,'
++reason = "MessageCenter.from_section_entry: each keyword is a controls/system.pyi MessageCenter field filled from the structure/model.pyi MessageCenterEntry field of the same meaning; the uuidAction-falls-back-to-the-key rule is docs/spec/structure.md's, and changed is the one state system.md §Message Center documents. Exact pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin system.py."
++
++[[allow]]
++id = "message-center-block-field-map-shape"
++pass = "shape"
++tokens = 'N = N . N , N = N . N , N = N . N or N . N , N = N . N . N ( S ) , )'
++shape = 'N = N . N , N = N . N , N = N . N or N . N , N = N . N . N ( S ) , )'
++reason = "The shape of message-center-block-field-map, through the closing parenthesis. Shape pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "sys-info-children-split"
++pass = "exact"
++tokens = 'return { tag : nodes for tag , nodes in self . children . items ( ) if tag'
++shape = 'return { tag : nodes for tag , nodes in self . children . items ( ) if tag'
++reason = "SysInfo.known_children / unknown_children (both pinned by controls/system.pyi over the pinned children mapping): the one-line filter of children by membership in KNOWN_SYS_INFO_CHILDREN that system.md's known/unknown split defines. The common prefix of both properties. Exact pass. Added for src/aioloxone/controls/system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin system.py."
++
++[[allow]]
++id = "audio-step-volume-command"
++pass = "exact"
++tokens = 'return Command ( uuid = self . uuid_action , action = volume_step_command ( up = up , volume_modes = self . volume_modes ) )'
++shape = 'return Command ( uuid = self . uuid_action , action = volume_step_command ( up = up , volume_modes = self . volume_modes ) )'
++reason = "AudioZoneV2.step_volume delegating to volume_step_command: method, builder and both keyword names are pinned by controls/media.pyi, and Command(uuid, action) is the contract's. Exact pass. Added for src/aioloxone/controls/media.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin media.py."
++
++[[allow]]
++id = "audio-tts-optional-volume"
++pass = "shape"
++tokens = 'N = N ( N , N = S , N = S , N = S ) if N is None : return S S { N } S return S S { N } S { N ( N ) } S'
++shape = 'N = N ( N , N = S , N = S , N = S ) if N is None : return S S { N } S return S S { N } S { N ( N ) } S'
++reason = "tts_command: quote() with safe='' and an explicit UTF-8 encoding (audio.md §Commands: every character outside the RFC 3986 unreserved set), then tts/{text} or tts/{text}/{volume} for the optional volume the spec's tts/{text}[/{volume}] form describes. This exact shape. Shape pass. Added for src/aioloxone/controls/media.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin media.py."
++
++[[allow]]
++id = "weather-snapshot-from-table"
++pass = "exact"
++tokens = 'WeatherSnapshot ( uuid = table . uuid , last_update = table . last_update , entries = tuple ( ForecastEntry ( raw = entry ) for entry in table . forecasts ) ,'
++shape = 'WeatherSnapshot ( uuid = table . uuid , last_update = table . last_update , entries = tuple ( ForecastEntry ( raw = entry ) for entry in table . forecasts ) ,'
++reason = "decode_weather_table: controls/weather.pyi WeatherSnapshot fields filled from protocol WeatherTableEntry fields, one ForecastEntry(raw=...) per forecast: the controls-side twin of weather-event-field-map. Exact pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin weather.py."
++
++[[allow]]
++id = "weather-snapshot-from-table-shape"
++pass = "shape"
++tokens = 'return N ( N = N . N , N = N . N , N = N ( N ( N = N ) for N in N . N ) ,'
++shape = 'return N ( N = N . N , N = N . N , N = N ( N ( N = N ) for N in N . N ) ,'
++reason = "The shape of weather-snapshot-from-table. Shape pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "weather-state-name-inverse"
++pass = "exact"
++tokens = 'for name , state_uuid in self . states . items ( ) : if state_uuid == uuid : return name return None'
++shape = 'for name , state_uuid in self . states . items ( ) : if state_uuid == uuid : return name return None'
++reason = "WeatherServer.state_name (pinned by controls/weather.pyi): weather.md says it inverts the states map, unknown uuid gives None; this is that reverse lookup over the name-to-uuid map and nothing else. Exact pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin weather.py."
++
++[[allow]]
++id = "weather-state-name-inverse-shape"
++pass = "shape"
++tokens = 'for N , N in N . N . N ( ) : if N == N : return N return None'
++shape = 'for N , N in N . N . N ( ) : if N == N : return N return None'
++reason = "The shape of weather-state-name-inverse. Shape pass. Added for src/aioloxone/controls/weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "test-energy-public-names-import"
++pass = "exact"
++tokens = 'from aioloxone . controls . energy import ( DEFAULT_FORMAT , EFM_VIEWS , NO_PRICE_SENTINEL , TYPES , EnergyFlowMonitor , EnergyFlowNode , EnergyFlowNodeType , EnergyManager , EnergyManager2 , EnergyRole , FlowKind , LoadManager , ManagedLoad , ManagedLoad2 , Meter , MeterType , PowerUnit , PowerUnitFlag , PVProductionForecast , SpotForecast , SpotPriceOptimizer , Wallbox , Wallbox2 , WallboxManager , device_info_flags , flow_kind , fuse_outputs , load_manager_mask , meter_format , meter_registers , node_value_command , parse_energy_flow_nodes , parse_energy_manager2_loads , parse_energy_manager_loads , parse_pv_forecasts , parse_spot_forecasts , parse_wallbox_manager_nodes , parse_wallbox_session , storage_percent , supply_time_remaining , totals_command , )'
++shape = 'from aioloxone . controls . energy import ( DEFAULT_FORMAT , EFM_VIEWS , NO_PRICE_SENTINEL , TYPES , EnergyFlowMonitor , EnergyFlowNode , EnergyFlowNodeType , EnergyManager , EnergyManager2 , EnergyRole , FlowKind , LoadManager , ManagedLoad , ManagedLoad2 , Meter , MeterType , PowerUnit , PowerUnitFlag , PVProductionForecast , SpotForecast , SpotPriceOptimizer , Wallbox , Wallbox2 , WallboxManager , device_info_flags , flow_kind , fuse_outputs , load_manager_mask , meter_format , meter_registers , node_value_command , parse_energy_flow_nodes , parse_energy_manager2_loads , parse_energy_manager_loads , parse_pv_forecasts , parse_spot_forecasts , parse_wallbox_manager_nodes , parse_wallbox_session , storage_percent , supply_time_remaining , totals_command , )'
++reason = "A test importing the public names of aioloxone.controls.energy (controls/energy.pyi plus the lane's named constants), in ruff isort's order: names only, and the interface mask does not cover tests. This exact list only. Exact pass. Added for tests/controls/test_energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "test-system-public-names-import"
++pass = "exact"
++tokens = 'from aioloxone . controls . system import ( KNOWN_SYS_INFO_CHILDREN , MAX_SYS_INFO_BYTES , MESSAGE_CENTER_GET_ENTRIES_COMMAND , SUNRISE_UNIT_SECONDS , SUNSET_UNIT_SECONDS , TYPES , CfgApi , MessageCenter , MessageCenterSummary , MessageEntry , Notification , NotificationLevel , Severity , SysInfo , SysInfoNode , coerce_severity , message_center_entry_timestamp , message_center_issue_id , message_center_summary , parse_cfg_api , parse_message_entries , parse_notification , parse_sys_info , sun_times , )'
++shape = 'from aioloxone . controls . system import ( KNOWN_SYS_INFO_CHILDREN , MAX_SYS_INFO_BYTES , MESSAGE_CENTER_GET_ENTRIES_COMMAND , SUNRISE_UNIT_SECONDS , SUNSET_UNIT_SECONDS , TYPES , CfgApi , MessageCenter , MessageCenterSummary , MessageEntry , Notification , NotificationLevel , Severity , SysInfo , SysInfoNode , coerce_severity , message_center_entry_timestamp , message_center_issue_id , message_center_summary , parse_cfg_api , parse_message_entries , parse_notification , parse_sys_info , sun_times , )'
++reason = "A test importing the public names of aioloxone.controls.system (controls/system.pyi plus the spec-named KNOWN_SYS_INFO_CHILDREN and the two sun-unit constants), in ruff isort's order. This exact list only. Exact pass. Added for tests/controls/test_system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "test-sys-info-lifted-field-asserts"
++pass = "shape"
++tokens = 'assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N [ S ] == S assert N . N ( S ) == { S : S } assert N . N ( S ) == { }'
++shape = 'assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N == S assert N . N [ S ] == S assert N . N ( S ) == { S : S } assert N . N ( S ) == { }'
++reason = "One assert per root attribute system.md lifts to a named field (Version, ContentVersion, Boot, Load, IP, Name; the SysInfo fields of controls/system.pyi), then the raw mapping and the counters lookup: test arrangement, no logic. This exact run only. Shape pass. Added for tests/controls/test_system.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin test_system.py."
++
++[[allow]]
++id = "test-weather-server-info-empty"
++pass = "exact"
++tokens = 'info = WeatherServerInfo ( states = { } , formats = { } , raw = {'
++shape = 'info = WeatherServerInfo ( states = { } , formats = { } , raw = {'
++reason = "A test building the structure/model.pyi WeatherServerInfo with its three fields, states and formats empty, to feed raw section keys: test arrangement. Exact pass. Added for tests/controls/test_weather.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e)."
++
++[[allow]]
++id = "int-text-reader-tail"
++pass = "exact"
++tokens = 'try : return int ( value . strip ( ) ) except ValueError : return None'
++shape = 'try : return int ( value . strip ( ) ) except ValueError : return None'
++reason = "README §Value reading rule 4 (a numeric string is a number) as the str branch of an int reader: strip, int(), and no information on ValueError. Exact pass. Added for tests/controls/test_weather.py (read_int, R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin lighting.py and the reference lightcontroller.py."
++
++[[allow]]
++id = "enum-keyed-enum-table"
++pass = "shape"
++tokens = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
++shape = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
++reason = "A closed dict literal of exactly five Enum.MEMBER: Enum.MEMBER pairs: a lookup table between two enums, data only. Here the EnergyFlowMonitor sign conventions energy.md §EnergyFlowMonitor states per node type (D §EFM 2643-2668; vector ctl-en-011), one table per sign, one row per documented node type (Grid, Storage, Production, Load, Wallbox). Shape pass. Added for src/aioloxone/controls/energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin climate.py."
