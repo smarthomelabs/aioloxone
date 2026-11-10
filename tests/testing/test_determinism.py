@@ -1,94 +1,59 @@
-"""A seeded fake produces the same bytes; an unseeded one does not.
+"""Determinism under a seed (``docs/spec/testing.md`` §1.4).
 
-Determinism is what makes a recorded expectation reviewable: with
-``FakeMiniserverConfig(seed=n)`` the salts, challenge keys and tokens come from
-a labelled stream instead of ``secrets``, so two runs of the same command
-script send byte-identical frames.  Without a seed they must *not* match, or
-the seed would be decorative.
+Every salt, key pair, token and key the fake mints comes from the injectable
+seed, so two runs with one seed (and the fixed clock) produce byte-identical
+frames — asserted against the raw websocket bytes, not decoded values.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from collections.abc import Awaitable, Callable
 
 import aiohttp
 
 from aioloxone.protocol import commands
-from aioloxone.testing import FakeMiniserverConfig
+from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig
 
-from .harness import record_raw_frames
-
-if TYPE_CHECKING:
-    from aioloxone.testing import FakeMiniserverFactory
+from .conftest import RawClient, fixed_clock
 
 
-#: Plain (never encrypted) commands only: the client's own RSA padding and AES
-#: session key are fresh every run, so an encrypted command could not be
-#: compared byte for byte even with both sides seeded.
-_SCRIPT: Final = (
-    (commands.getkey2("loxone"), "text"),
-    (commands.getvisusalt("loxone"), "text"),
-    ("jdev/sps/home", "text"),
-    (commands.loxappversion3(), "text"),
-    (commands.enablebinstatusupdate(), "text"),
-    (commands.keepalive(), "binary"),
-)
+async def _session_frames(session: aiohttp.ClientSession, seed: int) -> tuple[list[bytes | str], FakeMiniserver]:
+    fake = FakeMiniserver(FakeMiniserverConfig(seed=seed, clock=fixed_clock))
+    await fake.start()
+    try:
+        client = await RawClient(session, fake, seed=11).open()
+        await client.key_exchange()
+        exchange_frames = len(client.frames)
+        await client.login()
+        await client.token_command(commands.refreshjwt)
+        await client.ll(commands.loxappversion3())
+        await client.file("data/LoxAPP3.json")
+        await client.enable_status()
+        await client.encrypted(commands.getvisusalt("loxone"))
+        await client.close()
+        # The key-exchange reply echoes the client's RSA blob, which PKCS#1 v1.5
+        # randomises on the client side; everything the fake minted follows it.
+        return client.frames[exchange_frames:], fake
+    finally:
+        await fake.stop()
 
 
-async def test_the_same_seed_produces_the_same_frames(
-    fake_miniserver_factory: FakeMiniserverFactory,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """Two fakes, one seed, one script: identical bytes out."""
-    first = await fake_miniserver_factory.create(FakeMiniserverConfig(seed=7))
-    second = await fake_miniserver_factory.create(FakeMiniserverConfig(seed=7))
-    sent_first = await record_raw_frames(first, client_session, _SCRIPT)
-    sent_second = await record_raw_frames(second, client_session, _SCRIPT)
-    assert sent_first == sent_second
-    assert len(sent_first) >= 6, "the script must actually have produced frames"
+async def test_one_seed_gives_byte_identical_frames(client_session: aiohttp.ClientSession) -> None:
+    first, fake_one = await _session_frames(client_session, 7)
+    second, fake_two = await _session_frames(client_session, 7)
+    assert first == second
+    assert fake_one.public_key_pem == fake_two.public_key_pem
+    assert fake_one.issued_tokens == fake_two.issued_tokens
 
 
-async def test_a_different_seed_changes_the_challenge(
-    fake_miniserver_factory: FakeMiniserverFactory,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """Non-vacuity for the test above: the frames differ when the seed does."""
-    seven = await fake_miniserver_factory.create(FakeMiniserverConfig(seed=7))
-    eight = await fake_miniserver_factory.create(FakeMiniserverConfig(seed=8))
-    assert await record_raw_frames(seven, client_session, _SCRIPT) != await record_raw_frames(
-        eight, client_session, _SCRIPT
-    )
+async def test_another_seed_mints_other_values(client_session: aiohttp.ClientSession) -> None:
+    first, fake_one = await _session_frames(client_session, 7)
+    second, fake_two = await _session_frames(client_session, 8)
+    assert first != second
+    assert fake_one.public_key_pem != fake_two.public_key_pem
+    assert fake_one.issued_tokens != fake_two.issued_tokens
 
 
-async def test_without_a_seed_nothing_repeats(
-    fake_miniserver_factory: FakeMiniserverFactory,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """The default is a real random device: a second fake answers differently.
-
-    This is why a test that compares recorded bytes has to name a seed.
-    """
-    first = await fake_miniserver_factory.create()
-    second = await fake_miniserver_factory.create()
-    assert await record_raw_frames(first, client_session, _SCRIPT) != await record_raw_frames(
-        second, client_session, _SCRIPT
-    )
-
-
-async def test_a_seeded_fake_reuses_its_own_challenge_shape(
-    fake_miniserver_factory: FakeMiniserverFactory,
-    client_session: aiohttp.ClientSession,
-) -> None:
-    """The stream is per-purpose, so two commands never share a salt.
-
-    Same seed, but ``getkey2`` and ``getvisusalt`` must not answer the same
-    challenge — a client that mixed them up would then go unnoticed.
-    """
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(seed=7))
-    async with client_session.ws_connect(fake.ws_url) as ws:
-        await ws.send_str(commands.getkey2("loxone"))
-        key = await ws.receive_json()
-        await ws.send_str(commands.getvisusalt("loxone"))
-        visu = await ws.receive_json()
-    assert key["LL"]["value"] != visu["LL"]["value"]
-    assert key["LL"]["value"]["salt"] != visu["LL"]["value"]["salt"]
+async def test_without_a_seed_two_fakes_differ(make_fake: Callable[..., Awaitable[FakeMiniserver]]) -> None:
+    one, two = await make_fake(seed=None), await make_fake(seed=None)
+    assert one.public_key_pem != two.public_key_pem

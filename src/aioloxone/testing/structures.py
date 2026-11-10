@@ -1,23 +1,45 @@
-"""The synthetic default structure the fake Miniserver serves (WP-A.5).
+"""The synthetic default device the fake Miniserver serves (``docs/spec/testing.md`` §1.2, §1.3).
 
-Everything here is **invented for the test kit**: the room, the category,
-the control names and every uuid are placeholders, never a value from the
-maintainer's project (AGENTS.md rule 2, prompts README §4.3.3). The shape
-follows the *Structure File* v17 sections the structure model reads
-(:mod:`aioloxone.structure`, R4 §2.9), so a fake built on this structure
-also feeds A.8's parser.
+Every name, serial and uuid here is invented: nothing in the kit has ever seen
+a real project (``AGENTS.md`` rule 2). The uuid constants exist **once**, in
+this module, and every fixture, test and doc cites them (§10 "Single
+sources"), so a test never has to invent an id and never reaches for a real
+device's.
 
-The uuids use the ``c0ffee``/``deadbeef`` placeholder style of
-``tests/corpus/**`` so a reader instantly sees they are synthetic, and are
-exported as constants so tests never hard-code one.
+The ids use the device's own printable shape — 8-4-4-16, lower-case hex, the
+last group without a dash — and none holds a run of four zeros, so a short
+synthetic code such as the default visualisation code ``0000`` can never be
+found inside an id in a log line (``docs/spec/protocol.md`` §4.2) — because the fake
+puts them on the wire through :func:`aioloxone.testing.encoding.uuid_to_bytes_le`
+and a consumer reads them back through the protocol layer's decoder.
+
+The house is deliberately small: one room, one category and five controls,
+each picked to exercise one side of the kit —
+
+* a ``Switch`` whose command address (``uuidAction``) differs from its file
+  key, so a test can tell the two apart;
+* a ``Dimmer`` with a numeric ``position`` state (value table);
+* an ``InfoOnlyAnalog`` with a numeric ``value`` state (value table);
+* a ``TextState`` whose ``textAndIcon`` state rides the **text** table
+  (protocol §5.2: icon uuid + text);
+* a ``Pushbutton`` marked ``isSecured`` — the control the secured-command
+  rows of §2 and the client-side refusal of transport §5.1 are about.
+
+The top level carries what ``docs/spec/structure.md`` §3 lists for a minimal
+synthetic house that the kit needs: ``lastModified``, ``msInfo`` (with
+``tempUnit`` and ``miniserverType``), ``globalStates`` (``sunrise`` and
+``sunset``), ``rooms``, ``cats`` and ``controls``.
 """
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Final
 
 __all__ = [
     "CATEGORY_UUID",
+    "DEFAULT_ICON_UUID",
+    "DEFAULT_LAST_MODIFIED",
     "DIMMER_UUID",
     "DIMMER_VALUE_UUID",
     "INFO_STATE_UUID",
@@ -34,141 +56,115 @@ __all__ = [
     "default_structure",
 ]
 
-#: Synthetic room and category the two controls live in.
-ROOM_UUID: Final = "c0ffee10-0001-0002-0304050607080901"
-CATEGORY_UUID: Final = "c0ffee11-0001-0002-0304050607080902"
+ROOM_UUID: Final[str] = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+CATEGORY_UUID: Final[str] = "0f1e5a17-1002-4a01-a1b2c3d4e5f61002"
+SWITCH_UUID: Final[str] = "0f1e5a17-2001-4a01-a1b2c3d4e5f62001"
+SWITCH_ACTION_UUID: Final[str] = "0f1e5a17-2002-4a01-a1b2c3d4e5f62002"
+SWITCH_STATE_UUID: Final[str] = "0f1e5a17-2003-4a01-a1b2c3d4e5f62003"
+DIMMER_UUID: Final[str] = "0f1e5a17-3001-4a01-a1b2c3d4e5f63001"
+DIMMER_VALUE_UUID: Final[str] = "0f1e5a17-3002-4a01-a1b2c3d4e5f63002"
+INFO_UUID: Final[str] = "0f1e5a17-4001-4a01-a1b2c3d4e5f64001"
+INFO_STATE_UUID: Final[str] = "0f1e5a17-4002-4a01-a1b2c3d4e5f64002"
+TEXT_UUID: Final[str] = "0f1e5a17-5001-4a01-a1b2c3d4e5f65001"
+TEXT_STATE_UUID: Final[str] = "0f1e5a17-5002-4a01-a1b2c3d4e5f65002"
+SECURED_UUID: Final[str] = "0f1e5a17-6001-4a01-a1b2c3d4e5f66001"
+SECURED_ACTION_UUID: Final[str] = "0f1e5a17-6002-4a01-a1b2c3d4e5f66002"
 
-#: The plain switch: ``uuidAction`` plus one float state.
-SWITCH_UUID: Final = "c0ffee12-0001-0002-0304050607080903"
-SWITCH_ACTION_UUID: Final = "c0ffee13-0001-0002-0304050607080904"
-SWITCH_STATE_UUID: Final = "c0ffee14-0001-0002-0304050607080905"
+#: The icon a text-table entry carries when a test names none (§1.3, §5.2):
+#: protocol §5.1 makes a text entry "icon uuid + text", so the kit needs one.
+DEFAULT_ICON_UUID: Final[str] = "0f1e5a17-7001-4a01-a1b2c3d4e5f67001"
 
-#: The dimmer: ``uuidAction`` plus the analog value state the delta tests use.
-DIMMER_UUID: Final = "c0ffee15-0001-0002-0304050607080906"
-DIMMER_VALUE_UUID: Final = "c0ffee16-0001-0002-0304050607080907"
+#: The ``lastModified`` marker of the default structure, and the version token
+#: ``jdev/sps/LoxAPPversion3`` answers until a test moves it (§2, transport §3.4).
+DEFAULT_LAST_MODIFIED: Final[str] = "2026-01-01 00:00:00"
 
-#: An analog read-only info block (float state only).
-INFO_UUID: Final = "c0ffee17-0001-0002-0304050607080908"
-INFO_STATE_UUID: Final = "c0ffee18-0001-0002-0304050607080909"
+#: The secured control's own state. Private because no test needs to name it:
+#: a plain ``io`` write to a secured control changes nothing (§2), and a secured
+#: write moves a state only through an echo rule the test writes itself.
+_SECURED_STATE_UUID: Final[str] = "0f1e5a17-6003-4a01-a1b2c3d4e5f66003"
 
-#: A text-state block; its state is the fake's one text table entry.
-TEXT_UUID: Final = "c0ffee19-0001-0002-030405060708090a"
-TEXT_STATE_UUID: Final = "c0ffee1a-0001-0002-030405060708090b"
+#: The ``globalStates`` ids of the minimal house: ids only, nothing pushes them.
+_SUNRISE_UUID: Final[str] = "0f1e5a17-8001-4a01-a1b2c3d4e5f68001"
+_SUNSET_UUID: Final[str] = "0f1e5a17-8002-4a01-a1b2c3d4e5f68002"
 
-#: A ``isSecured`` switch, so secured-command tests have a control to hit.
-SECURED_UUID: Final = "c0ffee1b-0001-0002-030405060708090c"
-SECURED_ACTION_UUID: Final = "c0ffee1c-0001-0002-030405060708090d"
-
-#: Icon uuid the fake puts into every text-table entry when the caller
-#: does not name one (text tables always carry an icon uuid [D v16.0 p. 21]).
-DEFAULT_ICON_UUID: Final = "deadbeef-0001-0002-030405060708090c"
-
-#: ``lastModified`` of the default structure; the ``LoxAPPversion3`` reply
-#: and the structure download both report it, and the
-#: :attr:`~aioloxone.testing.Fault.CHANGE_LAST_MODIFIED` fault changes it.
-DEFAULT_LAST_MODIFIED: Final = "2026-01-01T00:00:00"
+_DEFAULT_TEXT: Final[str] = "test text"
 
 
-def default_structure(*, last_modified: str = DEFAULT_LAST_MODIFIED) -> dict[str, Any]:
-    """Return the synthetic LoxAPP3 document the fake serves by default.
+def _control(
+    name: str,
+    control_type: str,
+    uuid_action: str,
+    states: dict[str, str],
+    *,
+    secured: bool = False,
+) -> dict[str, Any]:
+    """Return one ``controls`` entry carrying the entry's mandatory fields.
 
-    A fresh dict every call — handlers and tests may write into it.
-    Sections: ``lastModified``, ``msInfo``, one room, one category, four
-    controls (Switch, Dimmer, InfoOnlyAnalog, InfoOnlyText) and the
-    secured switch. ``softwareVersion`` is *absent* on purpose: firmware
-    17 reports no firmware field in ``msInfo`` [O R4 §2.4]; the version
-    comes from ``GET /jdev/cfg/apiKey``.
+    ``name``, ``type``, ``uuidAction``, ``defaultRating`` and ``isSecured`` are
+    mandatory; ``room``, ``cat`` and ``states`` are optional, and every default
+    control carries them (``docs/spec/structure.md`` §3).
     """
     return {
-        "LastModified": last_modified,
-        "lastModified": last_modified,
-        "msInfo": {
-            "serialNr": "TEST-FAKE-0001",
-            "miniserverType": 1,
-            "tempUnit": 0,
-            "currency": "EUR",
-            "latitude": 48.2,
-            "longitude": 16.37,
-            "altitude": 180.5,
-            "sortByRating": False,
-        },
-        "rooms": {
-            ROOM_UUID: {
-                "name": "Test Room",
-                "image": "00000000-0000-0000-0000000000000000",
-                "defaultRating": 3,
-            }
-        },
-        "cats": {
-            CATEGORY_UUID: {
-                "name": "Test Category",
-                "type": "lights",
-                "color": 1,
-                "colorShade": 2,
-            }
-        },
-        "controls": {
-            SWITCH_UUID: {
-                "name": "Test Switch",
-                "type": "Switch",
-                "uuidAction": SWITCH_ACTION_UUID,
-                "room": ROOM_UUID,
-                "cat": CATEGORY_UUID,
-                "isSecured": False,
-                "states": {"value": SWITCH_STATE_UUID},
-            },
-            DIMMER_UUID: {
-                "name": "Test Dimmer",
-                "type": "Dimmer",
-                "uuidAction": DIMMER_VALUE_UUID,
-                "room": ROOM_UUID,
-                "cat": CATEGORY_UUID,
-                "isSecured": False,
-                "states": {"value": DIMMER_VALUE_UUID},
-            },
-            INFO_UUID: {
-                "name": "Test Info",
-                "type": "InfoOnlyAnalog",
-                "uuidAction": INFO_STATE_UUID,
-                "room": ROOM_UUID,
-                "cat": CATEGORY_UUID,
-                "isSecured": False,
-                "states": {"value": INFO_STATE_UUID},
-            },
-            TEXT_UUID: {
-                "name": "Test Text",
-                "type": "InfoOnlyText",
-                "uuidAction": TEXT_STATE_UUID,
-                "room": ROOM_UUID,
-                "cat": CATEGORY_UUID,
-                "isSecured": False,
-                "states": {"text": TEXT_STATE_UUID},
-            },
-            SECURED_UUID: {
-                "name": "Test Secured Switch",
-                "type": "Switch",
-                "uuidAction": SECURED_ACTION_UUID,
-                "room": ROOM_UUID,
-                "cat": CATEGORY_UUID,
-                "isSecured": True,
-                "states": {"value": SECURED_ACTION_UUID},
-            },
-        },
+        "name": name,
+        "type": control_type,
+        "uuidAction": uuid_action,
+        "room": ROOM_UUID,
+        "cat": CATEGORY_UUID,
+        "defaultRating": 0,
+        "isSecured": secured,
+        "states": dict(states),
     }
 
 
-def default_states() -> dict[str, float | str]:
-    """Return the initial state store matching :func:`default_structure`.
+_TEMPLATE: Final[dict[str, Any]] = {
+    "msInfo": {
+        "serialNr": "000000000000",
+        "msName": "Synthetic Miniserver",
+        "projectName": "Synthetic House",
+        "miniserverType": 0,
+        "tempUnit": 0,
+    },
+    "globalStates": {"sunrise": _SUNRISE_UUID, "sunset": _SUNSET_UUID},
+    "rooms": {ROOM_UUID: {"uuid": ROOM_UUID, "name": "Synthetic Room", "defaultRating": 0}},
+    "cats": {CATEGORY_UUID: {"uuid": CATEGORY_UUID, "name": "Synthetic Category", "defaultRating": 0}},
+    "controls": {
+        SWITCH_UUID: _control("Synthetic Switch", "Switch", SWITCH_ACTION_UUID, {"active": SWITCH_STATE_UUID}),
+        DIMMER_UUID: _control("Synthetic Dimmer", "Dimmer", DIMMER_UUID, {"position": DIMMER_VALUE_UUID}),
+        INFO_UUID: _control("Synthetic Value", "InfoOnlyAnalog", INFO_UUID, {"value": INFO_STATE_UUID}),
+        TEXT_UUID: _control("Synthetic Text", "TextState", TEXT_UUID, {"textAndIcon": TEXT_STATE_UUID}),
+        SECURED_UUID: _control(
+            "Synthetic Secured Button",
+            "Pushbutton",
+            SECURED_ACTION_UUID,
+            {"active": _SECURED_STATE_UUID},
+            secured=True,
+        ),
+    },
+}
 
-    ``str`` values are text states (they travel in identifier-3 tables),
-    numbers are value states (identifier 2) — the fake branches on the
-    Python type, which is the same split the wire makes between the two
-    tables [D v16.0 p. 21].
+
+def default_structure(*, last_modified: str = DEFAULT_LAST_MODIFIED) -> dict[str, Any]:
+    """Return a fresh copy of the synthetic default structure file (``LoxAPP3.json`` shape).
+
+    ``last_modified`` is the file's top-level ``lastModified`` marker — the
+    value a client compares the version token against (transport §3.4). Every
+    call returns an independent deep copy, so a test may edit its own house
+    without touching another test's.
+    """
+    return {"lastModified": last_modified, **copy.deepcopy(_TEMPLATE)}
+
+
+def default_states() -> dict[str, float | str]:
+    """Return the initial state store of the default device.
+
+    Numbers ride the value table and strings the text table (protocol §5.1,
+    §5.2 — the kit's by-type rule, ``docs/spec/testing.md`` §5.2). Every value
+    is synthetic.
     """
     return {
         SWITCH_STATE_UUID: 0.0,
         DIMMER_VALUE_UUID: 0.0,
-        INFO_STATE_UUID: 21.0,
-        TEXT_STATE_UUID: "test text",
-        SECURED_ACTION_UUID: 0.0,
+        INFO_STATE_UUID: 21.5,
+        TEXT_STATE_UUID: _DEFAULT_TEXT,
+        _SECURED_STATE_UUID: 0.0,
     }

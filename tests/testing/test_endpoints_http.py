@@ -1,269 +1,334 @@
-"""The HTTP half of the fake_miniserver: bootstrap endpoints, command URLs, error shapes.
+"""The fake's HTTP side (testing §2's HTTP rows; transport §2.7, §3.1, §3.4, §5.7).
 
-Everything here talks to the running fake_miniserver with a plain ``aiohttp`` session and
-parses the reply with :func:`aioloxone.protocol.ll.parse_ll`, the function the
-transport uses — so a wrong reply *shape* (not just a wrong value) fails.
+GET-only (POST answers 501 and is still recorded), the HTML 404 page for an
+unknown route, the probe's single-quoted pseudo-JSON, the two key endpoints,
+the structure refused over HTTP, the basic-auth gate, and the ``?autht=`` file
+form under a one-time HTTP key whose URL never reaches a log line.
 """
 
 from __future__ import annotations
 
-import base64
+import asyncio
 import json
-from datetime import datetime
-from typing import TYPE_CHECKING, Final
-from xml.etree import ElementTree as ET
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import aiohttp
+import pytest
 
-from aioloxone.protocol.crypto import load_miniserver_public_key
-from aioloxone.protocol.ll import BareJson, HtmlError, LLResponse, ParsedReply, parse_ll
-from aioloxone.testing import (
-    SWITCH_ACTION_UUID,
-    SWITCH_STATE_UUID,
-    SWITCH_UUID,
-    AuthMode,
-    FakeMiniserverConfig,
-    Fault,
-    default_structure,
-)
+from aioloxone.errors import LoxoneProtocolError
+from aioloxone.protocol import commands
+from aioloxone.protocol.crypto import HashAlg, hmac_hex, load_miniserver_public_key
+from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
+from aioloxone.protocol.messages import KeepaliveReply, ValueTable
+from aioloxone.testing import INFO_STATE_UUID, AuthMode, FakeMiniserver
 
-if TYPE_CHECKING:
-    from aioloxone.testing import FakeMiniserver, FakeMiniserverFactory
+from .conftest import RawClient, basic
+
+Connect = Callable[..., Awaitable[RawClient]]
+Make = Callable[..., Awaitable[FakeMiniserver]]
 
 
-async def _fetch(device: FakeMiniserver, path: str) -> str:
-    """GET one path and hand back the raw body."""
-    async with aiohttp.ClientSession() as session, session.get(f"{device.url}{path}") as response:
-        return await response.text()
+async def _get(session: aiohttp.ClientSession, url: str, **kwargs: Any) -> tuple[int, str]:
+    async with session.get(url, **kwargs) as response:
+        return response.status, await response.text()
 
 
-async def _get(device: FakeMiniserver, path: str) -> ParsedReply:
-    """GET one path and parse the reply the way the library would."""
-    return parse_ll(await _fetch(device, path))
-
-
-async def test_api_key_carries_the_bootstrap_fields(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.4] ``/jdev/cfg/apiKey`` answers the object the config flow reads.
-
-    An object payload means the lowercase ``code`` dialect [O], which is what
-    the structure-file fetch and the config flow rely on.
-    """
-    reply = await _get(fake_miniserver, "/jdev/cfg/apiKey")
+def _probe(text: str) -> dict[str, Any]:
+    """Transport §2.7's normaliser, applied to the probe value: swap the quotes, parse JSON."""
+    reply = parse_ll(text)
     assert isinstance(reply, LLResponse)
-    assert reply.dialect.name == "LOWER_CODE_OBJECT"
-    value = reply.value
-    assert isinstance(value, dict)
-    assert value["snr"] == "TEST-FAKE-0001"
-    assert value["Version"] == "17.0.9.42"
-    int(str(value["key"]), 16)  # the API key is hex
-    assert value["httpsStatus"] == "valid"
-    assert value["local"] is True
-    assert value["isInTrust"] is True
+    assert isinstance(reply.value, str)
+    document: dict[str, Any] = json.loads(reply.value.replace("'", '"'))
+    return document
 
 
-async def test_cfg_api_reports_api_version_and_event_slots(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.4] ``/jdev/cfg/api`` is the api-version and event-slot probe."""
-    reply = await _get(fake_miniserver, "/jdev/cfg/api")
+async def test_api_key_answers_the_single_quoted_probe_shape(
+    client_session: aiohttp.ClientSession, make_fake: Make
+) -> None:
+    fake = await make_fake()
+    status, text = await _get(client_session, f"{fake.url}/jdev/cfg/apiKey")
+    assert status == 200
+    assert "'snr'" in text
+    probe = _probe(text)
+    assert set(probe) == {"snr", "version", "key", "local", "isInTrust"}  # Gen 1: no httpsStatus
+    assert (probe["snr"], probe["version"]) == (fake.config.serial, fake.config.firmware_version)
+    assert fake.sent[-1].authenticated is False
+
+
+@pytest.mark.parametrize("https_status", [1, 2])
+async def test_https_status_knob_adds_the_field(
+    client_session: aiohttp.ClientSession, make_fake: Make, https_status: int
+) -> None:
+    fake = await make_fake(https_status=https_status)
+    _, text = await _get(client_session, f"{fake.url}/jdev/cfg/apiKey")
+    assert _probe(text)["httpsStatus"] == https_status
+
+
+async def test_get_public_key_serves_spki_and_getcertificate_a_chain(
+    client_session: aiohttp.ClientSession, make_fake: Make
+) -> None:
+    fake = await make_fake()
+    _, text = await _get(client_session, f"{fake.url}/jdev/sys/getPublicKey")
+    reply = parse_ll(text)
     assert isinstance(reply, LLResponse)
-    value = reply.value
-    assert isinstance(value, dict)
-    assert value["Loxone::Version"] == "10.2.0.1"
-    assert value["hasEventSlots"] is True
+    assert reply.value == fake.public_key_pem
+    assert "\n" not in fake.public_key_pem
+    assert load_miniserver_public_key(fake.public_key_pem).key_size == 1024
+    status, chain = await _get(client_session, f"{fake.url}/jdev/sys/getcertificate")
+    assert status == 200
+    chain_reply = parse_ll(chain)
+    assert isinstance(chain_reply, LLResponse)
+    assert isinstance(chain_reply.value, str)
+    assert chain_reply.value.count("BEGIN CERTIFICATE") == 2
+    with pytest.raises(LoxoneProtocolError) as refused:
+        load_miniserver_public_key(chain_reply.value)
+    assert refused.value.reason == "public-key-not-spki"
+    _, again = await _get(client_session, f"{fake.url}/jdev/sys/getcertificate")
+    assert again == chain
 
 
-async def test_public_key_is_spki_the_crypto_layer_accepts(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.4] the key is base64 SPKI between CERTIFICATE markers."""
-    reply = await _get(fake_miniserver, "/jdev/sys/getPublicKey")
-    assert isinstance(reply, LLResponse)
-    pem = str(reply.value)
-    assert pem.startswith("-----BEGIN CERTIFICATE-----")
-    assert pem.rstrip().endswith("-----END CERTIFICATE-----")
-    assert load_miniserver_public_key(pem).key_size >= 2048
-
-
-async def test_sys_info_is_xml_with_the_documented_children(fake_miniserver: FakeMiniserver) -> None:
-    """[D v16.0 §16, R4 §2.12] ``/jdev/sys/info`` answers status XML, not LL."""
-    assert isinstance(await _get(fake_miniserver, "/jdev/sys/info"), HtmlError)  # XML is not JSON
-    # S314: the document is the fake_miniserver's own XML, and defusedxml is not a
-    # dependency of this repository.
-    root = ET.fromstring(await _fetch(fake_miniserver, "/jdev/sys/info"))  # noqa: S314
-    assert root.tag == "information"
-    names = {child.tag for child in root.iter()}
-    assert {"about", "status"} <= names
-    assert {"Version", "ContentVersion", "Boot", "Load", "IP", "Name"} <= names
-    assert {"WatchdogWarnings", "RebootReason", "SDerrors", "MaxHeap"} <= names
-    assert root.findtext("about/Name") == "FakeMiniserver"
-    assert root.findtext("about/Serial") == "TEST-FAKE-0001"
-
-
-async def test_structure_is_the_synthetic_document_with_a_stamp(fake_miniserver: FakeMiniserver) -> None:
-    """The structure ships with a ``lastModified`` the version probe repeats."""
-    document = json.loads(await _fetch(fake_miniserver, "/data/LoxAPP3.json"))
-    assert document["lastModified"] == fake_miniserver.last_modified
-    switch = document["controls"][SWITCH_UUID]
-    assert switch["type"] == "Switch"
-    assert switch["uuidAction"] == SWITCH_ACTION_UUID
-    assert switch["states"]["value"] == SWITCH_STATE_UUID
-    assert document["msInfo"]["serialNr"] == "TEST-FAKE-0001"
-
-
-async def test_lox_app_version_is_bare_json_on_both_paths(fake_miniserver: FakeMiniserver) -> None:
-    """[O] the version probe has no ``LL`` envelope, on either URL."""
-    for path in ("/data/LoxAPPversion3.json", "/jdev/sps/LoxAPPversion3"):
-        reply = await _get(fake_miniserver, path)
-        assert isinstance(reply, BareJson), path
-        assert reply.data["Loxone::Version"] == fake_miniserver.last_modified
-
-
-async def test_home_http_answers_the_state_map(fake_miniserver: FakeMiniserver) -> None:
-    """``/jdev/sps/home`` is the non-pushing read path for states."""
-    reply = await _get(fake_miniserver, "/jdev/sps/home")
-    assert isinstance(reply, LLResponse)
-    value = reply.value
-    assert isinstance(value, dict)
-    assert value[SWITCH_STATE_UUID] == 0.0
-
-
-async def test_http_write_is_visible_on_read_back(fake_miniserver: FakeMiniserver) -> None:
-    """A command URL changes state only when an echo rule is registered for it.
-
-    Hard rule 7: the ``Code 200`` reply proves nothing, so the assertion is on
-    the state read back afterwards.
-    """
-    fake_miniserver.echo(SWITCH_ACTION_UUID, "on", SWITCH_STATE_UUID)
-    write = await _get(fake_miniserver, f"/jdev/sps/io/{SWITCH_ACTION_UUID}/on")
-    assert isinstance(write, LLResponse)
-    assert write.code == 200
-    states = await _get(fake_miniserver, "/jdev/sps/home")
-    assert isinstance(states, LLResponse)
-    assert isinstance(states.value, dict)
-    assert states.value[SWITCH_STATE_UUID] == 1.0
-    # Both calls are commands, so both are in the log, oldest first.
-    assert [record.command for record in fake_miniserver.sent] == [
-        f"jdev/sps/io/{SWITCH_ACTION_UUID}/on",
-        "jdev/sps/home",
-    ]
-    assert [record.transport for record in fake_miniserver.sent] == ["http", "http"]
-
-
-async def test_unknown_command_answers_the_zero_trap(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.8] an unknown *command* is ``Code 200`` with ``"0"``."""
-    reply = await _get(fake_miniserver, "/jdev/sps/io/no-such-uuid/on")
-    assert isinstance(reply, LLResponse)
-    assert (reply.code, reply.value) == (200, "0")
-
-
-async def test_unknown_route_answers_html_not_ll(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.8] an unknown *route* answers an HTML error page with no ``LL``."""
-    for path in ("/jdev/cfg/nonsense", "/data/nope.json"):
-        reply = await _get(fake_miniserver, path)
-        assert isinstance(reply, HtmlError), path
-        assert reply.code == 404
-
-
-async def test_post_is_refused(fake_miniserver: FakeMiniserver) -> None:
-    """[O R4 §2.1] the protocol is GET and websocket only."""
-    async with aiohttp.ClientSession() as session, session.post(f"{fake_miniserver.url}/jdev/sps/io/x/on") as response:
+async def test_post_answers_501_and_is_recorded(client_session: aiohttp.ClientSession, make_fake: Make) -> None:
+    fake = await make_fake()
+    async with client_session.post(f"{fake.url}/jdev/sps/io/x/on") as response:
         assert response.status == 501
+    assert (fake.sent[-1].route, fake.sent[-1].transport) == ("jdev/sps/io", "http")
 
 
-async def test_plain_getjwt_is_declined_over_http_too(fake_miniserver: FakeMiniserver) -> None:
-    """[D p. 30] the encrypted-only rule belongs to the command engine, not the socket."""
-    reply = await _get(fake_miniserver, "/jdev/sys/getjwt/deadbeef/loxone/4/client-uuid/aioloxone")
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 400
-
-
-async def test_listening_probe_answers_a_slot_list(fake_miniserver: FakeMiniserver) -> None:
-    """[R fork] the fork asks ``io/listening`` before trusting event slots."""
-    reply = await _get(fake_miniserver, "/jdev/sps/io/listening")
-    assert isinstance(reply, LLResponse)
-    assert reply.value == "[]"  # a list payload travels as a string, Code dialect [O]
-    assert reply.dialect.name == "UPPER_CODE_STRING"
-
-
-#: Every route the fake guards with HTTP Basic when ``auth_mode=BASIC``.  The
-#: catch-all ``/jdev/...`` and ``/data/...`` routes are deliberately *not* in the
-#: list: an unknown route answers an HTML 404 whatever the credentials are.
-GUARDED_PATHS: Final = (
-    "/jdev/cfg/apiKey",
-    "/jdev/cfg/api",
-    "/jdev/sys/getPublicKey",
-    "/jdev/sys/info",
-    "/data/LoxAPP3.json",
-    "/data/LoxAPPversion3.json",
-    "/jdev/sps/LoxAPPversion3",
-    "/jdev/sps/home",
-    "/jdev/sps/io/listening",
-    f"/jdev/sps/io/{SWITCH_ACTION_UUID}/on",
-    "/jdev/sps/something-the-router-does-not-know",
-    "/jdev/sys/neither-does-this",
-)
-
-
-async def test_basic_auth_guards_every_route(fake_miniserver_factory: FakeMiniserverFactory) -> None:
-    """[design] knob: ``auth_mode=BASIC`` gates ``/jdev`` and ``/data``."""
-    fake_miniserver = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_mode=AuthMode.BASIC))
-    async with aiohttp.ClientSession() as anonymous:
-        for path in GUARDED_PATHS:
-            async with anonymous.get(f"{fake_miniserver.url}{path}") as response:
-                assert response.status == 401, path
-                assert response.headers["WWW-Authenticate"].startswith("Basic realm=")
-    headers = {"Authorization": aiohttp.encode_basic_auth("loxone", "fake-password")}
-    async with aiohttp.ClientSession(headers=headers) as session:
-        for path in GUARDED_PATHS:
-            async with session.get(f"{fake_miniserver.url}{path}") as response:
-                assert response.status == 200, path
-    assert fake_miniserver.sent  # the guarded routes are commands, not just status pages
-
-
-async def test_a_malformed_basic_header_refuses_like_a_wrong_one(
-    fake_miniserver_factory: FakeMiniserverFactory,
+@pytest.mark.parametrize("path", ["nosuch/route", "jdev/nosuch/word", "jdev"])
+async def test_an_unknown_route_answers_the_html_404_page(
+    client_session: aiohttp.ClientSession, make_fake: Make, path: str
 ) -> None:
-    """Base64 that is not base64, or not text, is a refusal — never a crash."""
-    fake_miniserver = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_mode=AuthMode.BASIC))
-    garbage = {"Authorization": "Basic not-base64-at-all!!"}
-    undecodable = {"Authorization": f"Basic {base64.b64encode(b'\\xff\\xfe').decode()}"}
-    async with aiohttp.ClientSession() as session:
-        for headers in (garbage, undecodable):
-            async with session.get(f"{fake_miniserver.url}/jdev/cfg/api", headers=headers) as response:
-                assert response.status == 401, headers
-    assert fake_miniserver.sent == ()
+    fake = await make_fake(auth_mode=AuthMode.NONE)
+    status, text = await _get(client_session, f"{fake.url}/{path}")
+    assert status == 404
+    page = parse_ll(text)
+    assert isinstance(page, HtmlError)
+    assert page.code == 404
+    assert '"LL"' not in text
 
 
-async def test_any_sps_path_is_a_command(fake_miniserver: FakeMiniserver) -> None:
-    """``/jdev/sps/...`` the router has no handler for still reaches the engine.
-
-    [D p. 33] the URL path *is* the command, so a route the kit does not model
-    behaves like the unknown command it is: ``Code 200`` with ``"0"``, and a
-    line in :attr:`FakeMiniserver.sent`.
-    """
-    reply = await _get(fake_miniserver, "/jdev/sps/something-the-router-does-not-know")
-    assert isinstance(reply, LLResponse)
-    assert (reply.code, reply.value) == (200, "0")
-    assert fake_miniserver.sent[-1].command == "jdev/sps/something-the-router-does-not-know"
+async def test_an_unknown_websocket_route_answers_the_html_page_too(raw: Connect) -> None:
+    client = await raw()
+    await client.authenticate()
+    for line in ("nosuch/route", "jdev/xyz/word"):
+        assert isinstance(await client.command(line), HtmlError)
 
 
-async def test_a_stamp_that_is_not_a_date_is_replaced_by_the_clock(
-    fake_miniserver_factory: FakeMiniserverFactory,
+async def test_enablebinstatusupdate_over_http_is_the_html_404(
+    client_session: aiohttp.ClientSession, make_fake: Make
 ) -> None:
-    """``CHANGE_LAST_MODIFIED`` on a structure with a junk stamp still moves it on."""
-    junk = "sometime last spring"
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(structure=default_structure(last_modified=junk)))
-    fake.inject(Fault.CHANGE_LAST_MODIFIED)
-    await _fetch(fake, "/data/LoxAPP3.json")
-
-    assert fake.last_modified != junk
-    datetime.fromisoformat(fake.last_modified)  # the fallback is a stamp a client can read
+    fake = await make_fake()
+    status, text = await _get(client_session, f"{fake.url}/jdev/sps/enablebinstatusupdate", headers=basic())
+    assert status == 404
+    assert recognise_html_error(text) is not None
 
 
-async def test_wrong_basic_credential_is_refused(fake_miniserver_factory: FakeMiniserverFactory) -> None:
-    """A wrong HTTP credential does not reach the command engine."""
-    fake_miniserver = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_mode=AuthMode.BASIC))
-    headers = {"Authorization": aiohttp.encode_basic_auth("loxone", "not-the-account-value")}
-    async with (
-        aiohttp.ClientSession(headers=headers) as session,
-        session.get(f"{fake_miniserver.url}/jdev/cfg/api") as response,
-    ):
-        assert response.status == 401
-    assert fake_miniserver.sent == ()
+async def test_the_structure_file_is_refused_over_http(client_session: aiohttp.ClientSession, make_fake: Make) -> None:
+    """Transport §3.4: served on the authenticated websocket and nowhere else."""
+    fake = await make_fake(auth_mode=AuthMode.NONE)
+    status, text = await _get(client_session, f"{fake.url}/data/LoxAPP3.json", headers=basic())
+    assert status == 401
+    assert "lastModified" not in text
+    assert (fake.sent[-1].route, fake.sent[-1].args) == ("data", ("LoxAPP3.json",))
+
+
+async def test_a_protected_http_route_needs_basic_credentials(
+    client_session: aiohttp.ClientSession, make_fake: Make
+) -> None:
+    fake = await make_fake()
+    url = f"{fake.url}/jdev/sps/LoxAPPversion3"
+    assert (await _get(client_session, url))[0] == 401
+    assert (await _get(client_session, url, headers={"Authorization": "Bearer x"}))[0] == 401
+    assert (await _get(client_session, url, headers={"Authorization": "Basic !!!"}))[0] == 401
+    assert (await _get(client_session, url, headers=basic(password="wrong")))[0] == 401
+    status, text = await _get(client_session, url, headers=basic())
+    assert status == 200
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert reply.value == fake.last_modified
+    assert (fake.sent[-1].authenticated, fake.sent[-1].user) == (True, "loxone")
+
+
+async def test_sys_info_is_xml_that_no_ll_parse_accepts(client_session: aiohttp.ClientSession, make_fake: Make) -> None:
+    fake = await make_fake()
+    status, text = await _get(client_session, f"{fake.url}/jdev/sys/info", headers=basic())
+    assert status == 200
+    assert text.startswith("﻿<?xml")
+    with pytest.raises(LoxoneProtocolError) as refused:
+        parse_ll(text)
+    assert refused.value.reason == "ll-unparsable"
+
+
+async def test_a_handler_without_a_reply_leaves_the_core_answer(
+    client_session: aiohttp.ClientSession, make_fake: Make
+) -> None:
+    fake = await make_fake(auth_mode=AuthMode.NONE)
+    fake.add_handler("jdev/sps/silent", lambda _command, _args, _fake: None)
+    status, text = await _get(client_session, f"{fake.url}/jdev/sps/silent")
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert (status, reply.code, reply.value) == (200, 200, "0")
+
+
+async def _login_token(raw: Connect) -> RawClient:
+    client = await raw()
+    await client.authenticate()
+    return client
+
+
+async def _http_key(session: aiohttp.ClientSession, fake: FakeMiniserver) -> str:
+    _, text = await _get(session, f"{fake.url}/jdev/sys/getkey")
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    return str(reply.value)
+
+
+async def test_file_fetch_autht_succeeds_once_per_key_and_is_never_logged(
+    raw: Connect, client_session: aiohttp.ClientSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Pin ``kit-file-fetch-autht`` (fake side): plain getkey, then ``?autht=…&user=…``."""
+    caplog.set_level(logging.DEBUG)
+    client = await _login_token(raw)
+    fake = client.fake
+    fake.add_handler("camimage", lambda command, args, _fake: f"image:{'/'.join(args)}")
+    key = await _http_key(client_session, fake)
+    token_hash = hmac_hex(HashAlg.SHA256, key, client.token or "")
+    url = f"{fake.url}/camimage/0f1e/123?autht={token_hash}&user=loxone"
+    status, text = await _get(client_session, url)
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert (status, reply.value) == (200, "image:0f1e/123")
+    assert (fake.sent[-1].command, fake.sent[-1].transport) == ("camimage/0f1e/123", "http")
+    assert (await _get(client_session, url))[0] == 401  # the key is spent
+    assert token_hash not in caplog.text
+    assert "autht" not in caplog.text
+
+
+async def test_file_fetch_with_a_wrong_hmac_is_refused(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    client = await _login_token(raw)
+    fake = client.fake
+    key = await _http_key(client_session, fake)
+    wrong = hmac_hex(HashAlg.SHA256, key, "not-the-token")
+    assert (await _get(client_session, f"{fake.url}/camimage/x?autht={wrong}&user=loxone"))[0] == 401
+
+
+async def test_stale_key_401_after_lets_one_http_key_serve_two_fetches(
+    raw: Connect, client_session: aiohttp.ClientSession
+) -> None:
+    client = await raw(stale_key_401_after=2)
+    await client.authenticate()
+    fake = client.fake
+    fake.add_handler("camimage", lambda _command, _args, _fake: "image")
+    key = await _http_key(client_session, fake)
+    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=loxone"
+    assert [(await _get(client_session, url))[0] for _ in range(3)] == [200, 200, 401]
+
+
+async def test_a_file_route_nobody_handles_is_the_html_404(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    client = await _login_token(raw)
+    fake = client.fake
+    key = await _http_key(client_session, fake)
+    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=loxone"
+    assert (await _get(client_session, url))[0] == 404
+
+
+async def test_add_handler_longest_prefix_wins_and_awaitables_are_awaited(raw: Connect) -> None:
+    """Testing §5.4: the longest prefix answers; its text is the ``Code 200`` value."""
+    client = await raw()
+    await client.authenticate()
+
+    async def specific(command: str, args: tuple[str, ...], fake: Any) -> str:
+        return "+".join(args)
+
+    client.fake.add_handler("/jdev/sps/stat", lambda command, args, fake: "generic")
+    client.fake.add_handler("jdev/sps/stats/day", specific)
+    assert (await client.ll("jdev/sps/stats/day/a/b")).value == "a+b"
+    assert (await client.ll("jdev/sps/statistics")).value == "generic"
+    assert client.fake.sent[-1].route == "jdev/sps/statistics"
+    encrypted = await client.encrypted("jdev/sps/stats/day/c")  # fenc: the value is encrypted too
+    assert encrypted.value == "c"
+
+
+async def test_a_handler_route_is_gated_like_every_other_command(raw: Connect) -> None:
+    """Auth §1.2: before authentication a handler route answers 400 too — the gate comes first."""
+    client = await raw()
+    client.fake.add_handler("jdev/sps/stats", lambda _command, _args, _fake: '"never"')
+    await client.key_exchange()
+    assert (await client.ll("jdev/sps/stats/day")).code == 400
+
+
+async def test_kit_handler_pass_through(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    """``kit-handler-pass-through`` (§5.4): JSON values, ``None`` falls through, a waiting handler holds one socket."""
+    client = await raw()
+    await client.authenticate()
+    fake = client.fake
+    values: dict[str, Any] = {"s": "text", "n": 42, "f": 1.5, "b": True, "a": ["a", 1], "o": {"k": [1, 2]}}
+    fake.add_handler("jdev/sps/json", lambda _command, args, _fake: values[args[0]] if args else None)
+    for name, value in values.items():
+        assert (await client.ll(f"jdev/sps/json/{name}")).value == value  # its JSON type, not a string
+        # Under fenc the value is encrypted: a string as it is, anything else as compact JSON (§2).
+        plain = value if isinstance(value, str | list | dict) else json.dumps(value)
+        assert (await client.encrypted(f"jdev/sps/json/{name}")).value == plain
+    assert (await client.ll("jdev/sps/json")).value == "0"  # None: the core answer
+    async with client_session.get(f"{fake.url}/jdev/sps/json/a", headers=basic()) as response:
+        http_reply = parse_ll(await response.text())
+    assert isinstance(http_reply, LLResponse)
+    assert http_reply.value == ["a", 1]
+
+    gate = asyncio.Event()
+    started = asyncio.Event()
+
+    async def blocking(_command: str, _args: tuple[str, ...], _fake: Any) -> str:
+        started.set()
+        await gate.wait()
+        return "released"
+
+    fake.add_handler("jdev/sps/slow", blocking)
+    other = await raw(fake=fake)
+    await other.authenticate()
+    await other.enable_status()
+    await client.send("jdev/sps/slow")
+    await started.wait()
+    await client.send(commands.keepalive())  # held behind the waiting handler on this socket
+    assert isinstance(await _keepalive(other), KeepaliveReply)  # another socket goes on
+    fake.push(INFO_STATE_UUID, 2.0)  # and so does push
+    assert isinstance(await other.message(), ValueTable)
+    assert client.ws is not None
+    with pytest.raises(TimeoutError):
+        await client.ws.receive(timeout=0.1)
+    gate.set()
+    reply = await client.reply()
+    assert isinstance(reply, LLResponse)
+    assert reply.value == "released"  # replies leave in request order: the handler's first,
+    assert isinstance(await client.message(), KeepaliveReply)  # then the held keepalive
+
+
+async def test_stop_cancels_a_handler_that_never_returns(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    client = await raw(auth_mode=AuthMode.NONE)
+    fake = client.fake
+    started = asyncio.Event()
+
+    async def forever(_command: str, _args: tuple[str, ...], _fake: Any) -> str:
+        started.set()
+        await asyncio.Event().wait()
+        return "never"
+
+    fake.add_handler("jdev/sps/forever", forever)
+    await client.send("jdev/sps/forever")
+    pending = asyncio.ensure_future(client_session.get(f"{fake.url}/jdev/sps/forever"))
+    await started.wait()
+    await asyncio.sleep(0.05)
+    baseline = len(asyncio.all_tasks())
+    await fake.stop()
+    with pytest.raises(aiohttp.ClientError):
+        await pending
+    assert await client.frame() is None
+    await asyncio.sleep(0.05)
+    assert len(asyncio.all_tasks()) < baseline
+
+
+async def _keepalive(client: RawClient) -> object:
+    await client.send(commands.keepalive())
+    return await client.message()

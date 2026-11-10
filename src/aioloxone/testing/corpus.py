@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CORPUS_EXPECTED_TYPES",
     "CORPUS_SCHEMA_VERSION",
+    "HASH_PLACEHOLDER",
     "CommandRecord",
     "Corpus",
     "CorpusError",
@@ -40,6 +41,13 @@ __all__ = [
 _HEADER_BYTES = 8
 
 CORPUS_SCHEMA_VERSION = 1
+
+#: The literal a corpus command line writes in a credential-hash position
+#: (``docs/spec/testing.md`` §6.2, contract-gate item CG-4): a real hash is a
+#: secret and a stable one a replayable credential. This is the one place the
+#: string exists (testing §10); the fake's replay matcher reads it from here and
+#: ``schema/corpus-v1.json`` cites it.
+HASH_PLACEHOLDER = "{hash}"
 
 #: The complete ``expected.jsonl`` type enum of ``schema/corpus-v1.json``
 #: ($defs/Expected.properties.type.enum). ``tests/test_corpus_schema.py``
@@ -344,7 +352,8 @@ def _parse_command(row: Mapping[str, Any], number: int, entry: str) -> CommandRe
     if not isinstance(wire, str) or not isinstance(secured, bool):
         msg = f"{where}: wire must be a string and secured a boolean"
         raise CorpusError(msg)
-    if "{hash}" not in wire and f"jdev/sps/io/{call['uuid']}" not in wire.replace("jdev/sps/ios/", "jdev/sps/io/"):
+    addressed = f"jdev/sps/io/{call['uuid']}" in wire.replace("jdev/sps/ios/", "jdev/sps/io/")
+    if HASH_PLACEHOLDER not in wire and not addressed:
         # Unsecured wire forms must name the control they address; secured
         # forms carry the {hash} placeholder instead of a real secret hash.
         msg = f"{where}: wire {wire!r} does not address the call's uuid (use {{hash}} for secured commands)"
