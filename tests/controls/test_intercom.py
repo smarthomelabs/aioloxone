@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import inspect
 import json
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
@@ -35,10 +36,14 @@ from aioloxone.controls.intercom import (
     secured_details_request,
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
-from aioloxone.structure.model import Control
+from aioloxone.structure import parse_structure
+from aioloxone.structure.model import Control, JsonValue
+from fixtures import load_synthetic_house, make_control, new_object_id
 
-VECTORS = Path("docs/spec/vectors/controls-shading-security-intercom.json")
-GROUP = json.loads(VECTORS.read_text())
+#: The committed vectors, resolved next to this file so the test runs from any
+#: working directory.
+VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
 CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-ic-")}
 
 FAKE_STREAM_LABEL = "synthetic-stream-label"
@@ -54,35 +59,47 @@ DEMO_DOMAIN = "loxonecloud.cn"
 def control(
     loxone_type: str,
     *,
-    states: dict[str, Any] | None = None,
+    states: dict[str, str] | None = None,
     details: dict[str, Any] | None = None,
     secured: bool = False,
-    subs: tuple[Control, ...] = (),
+    subs: dict[str, dict[str, Any]] | None = None,
 ) -> Any:
-    """Build one control of a registered type through the area registry."""
-    cls = CONTROL_TYPES[loxone_type]
-    return cls(
-        uuid=f"uuid-{loxone_type.lower()}",
-        uuid_action=f"action-{loxone_type.lower()}",
-        name=f"Demo {loxone_type}",
-        type=loxone_type,
-        states=states or {},
-        details=details or {},
-        sub_controls=subs,
-        is_secured=secured,
+    """Return one control of a registered type, built and parsed the documented way.
+
+    The entry and its sub-controls come from :func:`make_control` and are
+    parsed inside the synthetic house, so a test holds exactly the
+    :class:`Control` the structure layer hands a consumer — never a
+    hand-assembled model object.
+
+    The return is untyped on purpose: the area registry picks the concrete
+    class from the type string at runtime, so each caller works with the
+    attribute set of the type it asked for.
+    """
+    house = load_synthetic_house()
+    key = new_object_id(f"controls-intercom/{loxone_type}")
+    entry = make_control(loxone_type, states=states or {}, details=details, secured=secured, sub_controls=subs)
+    house["controls"][key] = entry
+    return parse_structure(house).controls[key]
+
+
+def pushbutton(action: str, *, name: str = "Demo Output", active: str | None = "active-uuid") -> dict[str, Any]:
+    """Return one ``Pushbutton`` sub-control entry of an intercom [D §Intercom 3527-3528]."""
+    return make_control(
+        "Pushbutton", name=name, uuid_action=action, states={} if active is None else {"active": active}
     )
 
 
-def pushbutton(uuid_action: str, *, name: str = "Demo Output", active: str | None = "active-uuid") -> Control:
-    """Build one ``Pushbutton`` sub-control of an intercom [D §Intercom 3527-3528]."""
-    return Control(
-        uuid=uuid_action,
-        uuid_action=uuid_action,
-        name=name,
-        type="Pushbutton",
-        states={} if active is None else {"active": active},
-        details={},
-    )
+def v2_with_answers(payload: object) -> IntercomV2:
+    """Return an ``IntercomV2`` whose ``answers`` state carries ``payload``.
+
+    The answer array is a live payload: the structure file keeps ``name → uuid``
+    text in ``states`` (structure §SR-4.1 reads only those), so the shapes the
+    decoder tolerates cannot arrive through :func:`make_control`. The control
+    still comes from the fixture and the parse; only the state value is the one
+    the push API would hand the property.
+    """
+    live = replace(control("IntercomV2"), states={"answers": cast("JsonValue", payload)})
+    return cast("IntercomV2", live)
 
 
 def dyndns_host(ip: str, serial: str, cloud_domain: str) -> str:
@@ -119,7 +136,7 @@ def _run_intercom_case(given: dict[str, Any]) -> dict[str, Any]:
     """Apply the spec rule a vector names and return its ``expect`` shape."""
     op = given["op"]
     if op in {"command_answer", "command_mute", "command_tts", "output_pulse"}:
-        subject = control(given["type"], subs=(pushbutton(f"{given['type'].lower()}/0"),))
+        subject = control(given["type"], subs={f"{given['type'].lower()}/0": pushbutton(f"{given['type'].lower()}/0")})
         return {"action": _command_segment(subject, given, op)}
     if op == "secured_details_request":
         return {"request": secured_details_request(given["uuid_action"])}
@@ -199,18 +216,18 @@ def test_outputs_match_on_the_wire_type() -> None:
     """Outputs resolve without waiting for any other control class to load."""
     subject = control(
         "Intercom",
-        subs=(
-            pushbutton("act/0"),
-            pushbutton("act/1", name="Strike"),
-            Control(uuid="x", type="Relay", states={}, details={}),
-        ),
+        subs={
+            "act/0": pushbutton("act/0"),
+            "act/1": pushbutton("act/1", name="Strike"),
+            "relay": make_control("Relay", uuid_action="act/relay"),
+        },
     )
     assert subject.outputs == (
         IntercomOutput(uuid_action="act/0", name="Demo Output", active_state_uuid="active-uuid"),
         IntercomOutput(uuid_action="act/1", name="Strike", active_state_uuid="active-uuid"),
     )
     assert subject.outputs[0].pulse_command == "pulse"
-    assert control("IntercomV2", subs=(pushbutton("act/0", active=None),)).outputs == (
+    assert control("IntercomV2", subs={"act/0": pushbutton("act/0", active=None)}).outputs == (
         IntercomOutput(uuid_action="act/0", name="Demo Output", active_state_uuid=None),
     )
     assert control("Intercom").outputs == ()
@@ -219,7 +236,7 @@ def test_outputs_match_on_the_wire_type() -> None:
 def test_an_output_after_another_kind_is_still_found() -> None:
     """A sub-control of another type is skipped, it does not end the scan."""
     mixed = control(
-        "Intercom", subs=(Control(uuid="relay", type="Relay", states={}, details={}), pushbutton("act/late"))
+        "Intercom", subs={"relay": make_control("Relay", uuid_action="act/relay"), "late": pushbutton("act/late")}
     )
     assert [output.uuid_action for output in mixed.outputs] == ["act/late"]
 
@@ -287,18 +304,18 @@ def test_v2_address_state_and_direct_stream() -> None:
 )
 def test_v2_answers_accept_the_documented_and_tolerated_shapes(payload: object) -> None:
     """Every delivered shape yields the same two texts [I — LC-A.10-6]."""
-    assert control("IntercomV2", states={"answers": payload}).answers == ("Welcome", "Come back later")
+    assert v2_with_answers(payload).answers == ("Welcome", "Come back later")
 
 
 def test_v2_answers_yield_nothing_for_uuid_only_entries() -> None:
     """A uuid-only entry carries no text; a plain string is one answer."""
     uuid_entry = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
-    assert control("IntercomV2", states={"answers": [uuid_entry, "Hello"]}).answers == ("Hello",)
-    assert control("IntercomV2", states={"answers": "Hello there"}).answers == ("Hello there",)
-    assert control("IntercomV2", states={"answers": "[broken"}).answers == ("[broken",)
-    assert control("IntercomV2", states={"answers": {"value": "Only"}}).answers == ("Only",)
+    assert v2_with_answers([uuid_entry, "Hello"]).answers == ("Hello",)
+    assert v2_with_answers("Hello there").answers == ("Hello there",)
+    assert v2_with_answers("[broken").answers == ("[broken",)
+    assert v2_with_answers({"value": "Only"}).answers == ("Only",)
     assert control("IntercomV2", states={"answers": ""}).answers == ()
-    assert control("IntercomV2", states={"answers": [{"uuid": uuid_entry}]}).answers == ()
+    assert v2_with_answers([{"uuid": uuid_entry}]).answers == ()
     assert control("IntercomV2").answers == ()
 
 
@@ -553,17 +570,17 @@ def test_a_video_section_wins_over_a_top_level_stream_url() -> None:
 
 def test_an_object_delivered_as_text_is_parsed() -> None:
     """Answer text that arrives as a JSON object string is parsed, not echoed."""
-    assert control("IntercomV2", states={"answers": '{"answer": "Hi"}'}).answers == ("Hi",)
-    assert control("IntercomV2", states={"answers": "{not json"}).answers == ("{not json",)
+    assert v2_with_answers('{"answer": "Hi"}').answers == ("Hi",)
+    assert v2_with_answers("{not json").answers == ("{not json",)
 
 
 def test_an_answer_text_must_be_text() -> None:
     """A non-text answer field carries no text and is skipped, not coerced."""
-    assert control("IntercomV2", states={"answers": [{"answer": 5}, "ok"]}).answers == ("ok",)
+    assert v2_with_answers([{"answer": 5}, "ok"]).answers == ("ok",)
 
 
 def test_only_the_id_shape_is_dropped_from_the_answers() -> None:
     """An entry is an id only when every group is hex of the documented width [structure §SR-4.3]."""
     hex_id = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
     wrong_shape = "zzzzzzzz-1234-5678-9012345678901234"
-    assert control("IntercomV2", states={"answers": [hex_id, wrong_shape]}).answers == (wrong_shape,)
+    assert v2_with_answers([hex_id, wrong_shape]).answers == (wrong_shape,)

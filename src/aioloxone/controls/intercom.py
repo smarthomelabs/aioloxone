@@ -329,20 +329,24 @@ class IntercomOutput:
         return "pulse"
 
 
+def _pushbutton_output(sub: Control) -> IntercomOutput | None:
+    """Read one sub-control as an intercom output, or nothing when it is not one.
+
+    The match is on the wire ``type``, so no other control class has to be
+    loaded to read an intercom [D §Intercom 3527-3530].
+    """
+    if sub.type != _PUSHBUTTON_TYPE:
+        return None
+    return IntercomOutput(
+        uuid_action=sub.uuid_action,
+        name=sub.name,
+        active_state_uuid=sub.states.get(_PUSHBUTTON_ACTIVE_STATE) or None,
+    )
+
+
 def _outputs(control: Control) -> tuple[IntercomOutput, ...]:
-    """Match the sub-controls on the wire ``type`` so no other class must load."""
-    outputs: list[IntercomOutput] = []
-    for sub in control.sub_controls:
-        if sub.type != _PUSHBUTTON_TYPE:
-            continue
-        outputs.append(
-            IntercomOutput(
-                uuid_action=sub.uuid_action,
-                name=sub.name,
-                active_state_uuid=sub.states.get(_PUSHBUTTON_ACTIVE_STATE) or None,
-            )
-        )
-    return tuple(outputs)
+    """Return the ``Pushbutton`` outputs of an intercom, in sub-control order."""
+    return tuple(output for output in (_pushbutton_output(sub) for sub in control.sub_controls) if output is not None)
 
 
 def _answer_texts(payload: object) -> tuple[str, ...]:
