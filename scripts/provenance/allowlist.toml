@@ -1468,3 +1468,10 @@ pass = "shape"
 tokens = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
 shape = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
 reason = "The last SentCommand read back and three of its docs/spec/testing.md §5.1 fields asserted at once: a secured write is recorded on the jdev/sps/ios route (auth.md §6.2) with secured and encrypted both true. Shape pass. Added for tests/testing/test_secured_commands.py (R.3 testing), which hit the pin tests/testing/test_secured_commands.py."
+
+[[allow]]
+id = "async-context-fixture-yield"
+pass = "shape"
+tokens = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
+shape = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
+reason = "The stock pytest async fixture that opens a resource with `async with` and yields it — here the one `aiohttp.ClientSession` docs/spec/testing.md §8.6 (owner ruling 2026-11-11) requires the plugin's `client_session` fixture to open. A body of one statement has no other spelling. Added for src/aioloxone/testing/pytest_plugin.py (R.3 lane testing, round 3); the matching window was an unrelated session fixture in the pre-rewrite tests' conftest."
