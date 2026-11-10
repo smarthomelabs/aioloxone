@@ -9,5 +9,5 @@
     "tool": "hand-built",
     "version": "n/a"
   },
-  "notes": "Text table (identifier 3): textLength is padded to a multiple of 4 [D v16.0 p.21 'if textLength is not a multiple of 4 then padding bytes are appended']; text byte lengths [0, 5, 7] give padded lengths [0, 8, 8] and record lengths [36, 44, 44]; UTF-8 multi-byte text. Layout [D] (v16.0 p.21-22, fork message.py:252 alignment formula)."
+  "notes": "Text table (identifier 3): one frame, three records, textLength 0 then 5 then 7. Layout [D] (v16.0 p.21-22, R4 \u00a72.7): uuid(16) + icon-uuid(16) + uint32 textLength + text bytes, with padding bytes appended until the next record starts on a multiple of 4. The three lengths pin the three shapes that rule allows \u2014 no text and no pad (a 36-byte record), three pad bytes after five ASCII bytes, and one pad byte after seven UTF-8 bytes that are only three characters, so a multi-byte sequence counts in bytes. The padding belongs to the text field, not to the record: record size is 36 + ceil4(textLength). The body is 124 bytes and the third record ends exactly at the declared length, so this entry never asks what a body that stops inside the final pad means."
 }

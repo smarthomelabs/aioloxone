@@ -1,17 +1,29 @@
-"""WP-A.10 intercom tests: bell, missed rings, outputs, secured details.
+"""Intercom family tests: the ``ctl-ic-*`` vectors plus the spec rules.
 
-Synthetic fixtures only (AGENTS.md rule 2): the sentinel credential values
-below are placeholders, never real, and a test greps every formatted form
-of ``SecuredDetails`` for them. Evidence tags in ``intercom.py``.
+Spec: ``docs/spec/controls/intercom.md`` and
+``docs/spec/controls/README.md``. Every vector of the intercom group in
+``docs/spec/vectors/controls-shading-security-intercom.json`` is loaded from
+the file and asserted here; expected values are never retyped (RUN-R.3 step 3).
 """
 
 from __future__ import annotations
 
-import pytest
+import inspect
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
 
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.intercom import (
+    BELL_RINGING_THRESHOLD,
     INTERCOM_SECURED_DETAILS_ACTION,
     INTERCOM_TYPES,
+    TYPES,
     Intercom,
     IntercomDeviceState,
     IntercomOutput,
@@ -23,320 +35,552 @@ from aioloxone.controls.intercom import (
     parse_secured_details,
     secured_details_request,
 )
-from aioloxone.structure import Control
-from fixtures import a10_structure, control_of, fork_structure
+from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.structure import parse_structure
+from aioloxone.structure.model import Control, JsonValue
+from fixtures import load_synthetic_house, make_control, new_object_id
 
-# ---------------------------------------------------------------------------
-# bell state
-# ---------------------------------------------------------------------------
+#: The committed vectors, resolved next to this file so the test runs from any
+#: working directory.
+VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
+CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-ic-")}
 
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("0", False),
-        ("1", True),
-        (0, False),
-        (1, True),
-        ("0.6", True),  # [I fork event.py:45] threshold 0.5, LC-A.10-6
-        ("", None),
-        ("ringing", None),
-        (None, None),
-    ],
-)
-def test_bell_active_decodes(raw: object, expected: bool | None) -> None:  # noqa: FBT001 - pytest parametrisation
-    """[D SF 3496-3497] 0 = idle, 1 = ringing; anything unreadable stays None."""
-    assert bell_active(raw) is expected
-    assert Intercom.bell_active(raw) is expected
-    assert IntercomV2.bell_active(raw) is expected
+FAKE_STREAM_LABEL = "synthetic-stream-label"
+FAKE_VIEWER_NAME = "synthetic-viewer"
+FAKE_VIEWER_TEXT = "synthetic-token-value"
+FAKE_SIP_HOST = "sip.example.invalid"
+DEMO_UUID = "00000000-0000-0000-0000000000000001"
+DEMO_IP = "192.0.2.10"
+DEMO_SERIAL = "08669876"
+DEMO_DOMAIN = "loxonecloud.cn"
 
 
-# ---------------------------------------------------------------------------
-# lastBellEvents
-# ---------------------------------------------------------------------------
+def control(
+    loxone_type: str,
+    *,
+    states: dict[str, str] | None = None,
+    details: dict[str, Any] | None = None,
+    secured: bool = False,
+    subs: dict[str, dict[str, Any]] | None = None,
+) -> Any:
+    """Return one control of a registered type, built and parsed the documented way.
 
+    The entry and its sub-controls come from :func:`make_control` and are
+    parsed inside the synthetic house, so a test holds exactly the
+    :class:`Control` the structure layer hands a consumer — never a
+    hand-assembled model object.
 
-def test_last_bell_events_splits_and_validates() -> None:
-    """[D SF 3498-3503] ``YYYYMMDDHHMMSS`` stamps separated by ``|``.
-
-    The payload keeps the raw strings: the document gives no timezone [D]
-    and whether the Miniserver stamps local time is [I] (LC-A.10-6), so
-    converting here would bake a guess in.
+    The return is untyped on purpose: the area registry picks the concrete
+    class from the type string at runtime, so each caller works with the
+    attribute set of the type it asked for.
     """
-    raw = "20261101073012|20261101190559"
-    assert parse_last_bell_events(raw) == ("20261101073012", "20261101190559")
-    assert Intercom.last_bell_events(raw) == ("20261101073012", "20261101190559")
+    house = load_synthetic_house()
+    key = new_object_id(f"controls-intercom/{loxone_type}")
+    entry = make_control(loxone_type, states=states or {}, details=details, secured=secured, sub_controls=subs)
+    house["controls"][key] = entry
+    return parse_structure(house).controls[key]
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        None,
-        "",
-        "   ",
-        "2026-11-01 07:30",  # wrong shape
-        "20261301073012",  # month 13
-        "20261100235959",  # day 00
-        "202611O1073012",  # not all digits
-        "20261101073012|junk|202611011905590",  # bad members dropped
-    ],
-)
-def test_last_bell_events_unusable_gives_empty(raw: object) -> None:
-    events = parse_last_bell_events(raw)
-    if isinstance(raw, str) and "junk" in raw:
-        assert events == ("20261101073012",)  # only the good member survives
-    else:
-        assert events == ()
-
-
-# ---------------------------------------------------------------------------
-# secured details request + reply parsing
-# ---------------------------------------------------------------------------
-
-
-def test_secured_details_request_path() -> None:
-    """[D SF 3461, R4 §2.6] jdev/sps/io/{uuid}/securedDetails, uuid is not a secret."""
-    assert (
-        secured_details_request("63746c3a-0a10-9c7d-ffff-00000000000000000101")
-        == "jdev/sps/io/63746c3a-0a10-9c7d-ffff-00000000000000000101/securedDetails"
-    )
-    assert INTERCOM_SECURED_DETAILS_ACTION in secured_details_request("u")
-    assert Intercom.secured_details_request("u") == secured_details_request("u")
-    with pytest.raises(ValueError, match="non-empty uuid"):
-        secured_details_request("")
-
-
-VIDEO_CRED_USER = "video-user-x1"
-VIDEO_CRED_VALUE = "video-pass-x2"
-AUDIO_CRED_USER = "audio-user-x3"
-AUDIO_CRED_VALUE = "audio-pass-x4"
-
-FULL_REPLY = {
-    "videoInfo": {
-        "alertImage": "alert.jpg",
-        "streamUrl": "http://cloudDNS/mjpg/video.mjpg",
-        "user": VIDEO_CRED_USER,
-        "pass": VIDEO_CRED_VALUE,
-    },
-    "audioInfo": {
-        "host": "sip.example.invalid",
-        "user": AUDIO_CRED_USER,
-        "pass": AUDIO_CRED_VALUE,
-    },
-}
-
-
-def test_parse_secured_details_documented_shape() -> None:
-    """[D SF 3461-3494] videoInfo{alertImage,streamUrl,user,pass} + audioInfo{host,user,pass}."""
-    details = parse_secured_details(FULL_REPLY)
-    assert details is not None
-    assert details.alert_image == "alert.jpg"
-    assert details.stream_url == "http://cloudDNS/mjpg/video.mjpg"
-    assert details.sip_host == "sip.example.invalid"
-    assert details.credential("video") == (VIDEO_CRED_USER, VIDEO_CRED_VALUE)
-    assert details.credential("audio") == (AUDIO_CRED_USER, AUDIO_CRED_VALUE)
-    assert details.has_video_credentials
-    assert details.has_audio_credentials
-
-
-def test_parse_secured_details_accepts_text_and_bytes() -> None:
-    import json
-
-    text = json.dumps(FULL_REPLY)
-    assert parse_secured_details(text) == parse_secured_details(FULL_REPLY)
-    assert parse_secured_details(text.encode()) == parse_secured_details(FULL_REPLY)
-
-
-def test_parse_secured_details_flat_guess_lc_a10_6() -> None:
-    """[I] reply envelope not captured (LC-A.10-6): a top-level streamUrl is read as the video info."""
-    details = parse_secured_details({"streamUrl": "http://198.51.100.7/mjpg/video.mjpg"})
-    assert details is not None
-    assert details.stream_url == "http://198.51.100.7/mjpg/video.mjpg"
-    assert not details.has_video_credentials
-
-
-@pytest.mark.parametrize("raw", ["not json", 42, ["a"], None, b"\xff\xfe"])
-def test_parse_secured_details_unusable_gives_none(raw: object) -> None:
-    assert parse_secured_details(raw) is None
-
-
-def test_parse_secured_details_wrong_shapes_are_empty() -> None:
-    """videoInfo present but not a mapping, or absent without a streamUrl, gives empty fields."""
-    empty = parse_secured_details({"videoInfo": "nope", "audioInfo": 3})
-    assert empty is not None
-    assert empty == SecuredDetails()
-    assert not empty.has_video_credentials
-
-
-def test_secured_details_credentials_hidden_in_repr_and_str() -> None:
-    """AGENTS.md rule 2: the reply carries passwords; no formatted form may leak them."""
-    details = parse_secured_details(FULL_REPLY)
-    assert details is not None
-    for text in (repr(details), str(details), f"{details}"):
-        for secret in (VIDEO_CRED_USER, VIDEO_CRED_VALUE, AUDIO_CRED_USER, AUDIO_CRED_VALUE):
-            assert secret not in text
-    assert "video_credentials=set" in repr(details)
-    assert "audio_credentials=set" in repr(details)
-    assert Intercom.parse_secured_details(FULL_REPLY) == details
-
-
-def test_secured_details_credential_channel_unknown() -> None:
-    with pytest.raises(ValueError, match="unknown secured-details channel"):
-        SecuredDetails().credential("siren")
-
-
-# ---------------------------------------------------------------------------
-# stream URL placeholder replacement
-# ---------------------------------------------------------------------------
-
-
-def test_resolve_stream_url_cloud_dns() -> None:
-    """[D SF 3470-3472] ``cloudDNS`` becomes the resolved Miniserver IP."""
-    details = SecuredDetails(stream_url="https://cloudDNS/mjpg/video.mjpg")
-    resolved = details.resolve_stream_url(StreamAddressParts(resolved_ip="198.51.100.7"))
-    assert resolved == "https://198.51.100.7/mjpg/video.mjpg"
-
-
-def test_resolve_stream_url_remote_connect() -> None:
-    """[D SF 3473-3479] ``remoteConnect`` becomes host:port from Remote Connect."""
-    details = SecuredDetails(stream_url="https://remoteConnect/mjpg/video.mjpg")
-    parts = StreamAddressParts(remote_host="adopted.snr.dyndns.loxonecloud.invalid", remote_port=1234)
-    assert details.resolve_stream_url(parts) == "https://adopted.snr.dyndns.loxonecloud.invalid:1234/mjpg/video.mjpg"
-    # missing parts leave the URL untouched (caller has no Remote Connect yet)
-    assert details.resolve_stream_url(StreamAddressParts()) == "https://remoteConnect/mjpg/video.mjpg"
-    assert (
-        details.resolve_stream_url(StreamAddressParts(remote_host="h.invalid"))
-        == "https://remoteConnect/mjpg/video.mjpg"
+def pushbutton(action: str, *, name: str = "Demo Output", active: str | None = "active-uuid") -> dict[str, Any]:
+    """Return one ``Pushbutton`` sub-control entry of an intercom [D §Intercom 3527-3528]."""
+    return make_control(
+        "Pushbutton", name=name, uuid_action=action, states={} if active is None else {"active": active}
     )
 
 
-def test_resolve_stream_url_plain_url_untouched() -> None:
-    details = SecuredDetails(stream_url="http://198.51.100.7/mjpg/video.mjpg")
-    parts = StreamAddressParts(resolved_ip="198.51.100.99", remote_host="h.invalid", remote_port=1)
-    assert details.resolve_stream_url(parts) == "http://198.51.100.7/mjpg/video.mjpg"
-    assert Intercom.resolve_stream_url(details, parts) == details.stream_url
+def v2_with_answers(payload: object) -> IntercomV2:
+    """Return an ``IntercomV2`` whose ``answers`` state carries ``payload``.
 
-
-# ---------------------------------------------------------------------------
-# outputs (Pushbutton sub-controls)
-# ---------------------------------------------------------------------------
-
-
-def test_intercom_v1_outputs_from_fork_fixture() -> None:
-    """[D SF 3524-3526] 0-3 Pushbutton sub-controls, structure order."""
-    intercom = control_of(fork_structure(), "Intercom")
-    assert isinstance(intercom, Intercom)
-    (opener,) = intercom.outputs
-    assert isinstance(opener, IntercomOutput)
-    assert opener.name == "Door Opener"
-    assert opener.uuid_action  # command target [D]
-    assert opener.active_state_uuid  # wired in the fixture
-    assert opener.pulse_command == "pulse"  # [D SF 3526] door-strike lesson (fork #466)
-
-
-def test_intercom_v2_outputs_from_a10_fixture() -> None:
-    v2 = control_of(a10_structure(), "IntercomV2")
-    assert isinstance(v2, IntercomV2)
-    opener, lights = v2.outputs
-    assert (opener.name, lights.name) == ("Door opener", "Lights")
-    assert opener.active_state_uuid is not None
-    assert lights.active_state_uuid is None  # sub without an active state [O]
-
-
-def test_intercom_outputs_skip_non_pushbutton_and_actionless() -> None:
-    intercom = Intercom(
-        uuid="p",
-        sub_controls=(
-            Control(uuid="p/light", type="Light", uuid_action="a-light"),
-            Control(uuid="p/x", type="Pushbutton"),  # no uuidAction -> unusable
-            Control(uuid="p/ok", type="Pushbutton", uuid_action="a-ok", states={"active": "s-active"}),
-        ),
-    )
-    (ok,) = intercom.outputs
-    # unnamed sub falls back to the uuid action as display name
-    assert (ok.uuid_action, ok.name, ok.active_state_uuid) == ("a-ok", "a-ok", "s-active")
-
-
-# ---------------------------------------------------------------------------
-# Intercom (v1) class
-# ---------------------------------------------------------------------------
-
-
-def test_intercom_v1_fixture_shape() -> None:
-    intercom = control_of(fork_structure(), "Intercom")
-    assert isinstance(intercom, Intercom)
-    assert intercom.loxone_type in INTERCOM_TYPES
-    assert intercom.answer_command() == "answer"  # [D SF 3519-3520]
-    assert not intercom.stores_bell_images  # fork fixture has no lastBellEventImages
-    assert intercom.states["lastBellEvents"]  # state uuids wired [D SF 3498]
-    assert intercom.states["lastBellTimestamp"]  # [D SF 3505-3511, since 12.2.9.14]
-
-
-def test_intercom_stores_bell_images_flag() -> None:
-    """[D SF 3453-3456, since 8.3] details.lastBellEventImages gates camimage/{uuid}/{ts}."""
-    storing = Intercom(uuid="x", details={"lastBellEventImages": 1})
-    assert storing.stores_bell_images is True
-
-
-# ---------------------------------------------------------------------------
-# IntercomV2 states and commands
-# ---------------------------------------------------------------------------
-
-
-def test_intercom_v2_fixture_shape() -> None:
-    v2 = control_of(a10_structure(), "IntercomV2")
-    assert isinstance(v2, IntercomV2)
-    assert v2.answer_command() == "answer"  # [D SF 3603-3604]
-    assert v2.mute_command(muted=True) == "mute/1"  # [D SF 3609-3610]
-    assert v2.mute_command(muted=False) == "mute/0"
-    assert v2.play_answer_command(1) == "playTts/1"  # [D SF 3606-3608]
-    with pytest.raises(ValueError, match="index must be >= 0"):
-        v2.play_answer_command(-1)
-    assert v2.address_state_uuid == v2.states["address"]  # [D SF 3574-3576]
-    assert v2.answers == ("Hello?", "Who is it?")  # [D SF 3584, details form]
-
-
-def test_intercom_v2_answers_forms() -> None:
-    """[D SF 3584] answers is documented under States but appears under details [O fork].
-
-    A structure file offering only the state *uuid* (the fork base entry)
-    yields the empty tuple: the texts arrive on the wire, not here.
+    The answer array is a live payload: the structure file keeps ``name → uuid``
+    text in ``states`` (structure §SR-4.1 reads only those), so the shapes the
+    decoder tolerates cannot arrive through :func:`make_control`. The control
+    still comes from the fixture and the parse; only the state value is the one
+    the push API would hand the property.
     """
-    fork_v2 = control_of(fork_structure(), "IntercomV2")
-    assert isinstance(fork_v2, IntercomV2)
-    assert fork_v2.answers == ()  # only a state uuid in the fixture entry
-    assert fork_v2.address_state_uuid == fork_v2.states["address"]
-    v2_json = IntercomV2(uuid="c", raw={"states": {"answers": '["Yes?"]'}})
-    assert v2_json.answers == ("Yes?",)
-    assert IntercomV2(uuid="c", raw={"states": {"answers": "not json"}}).answers == ()
-    assert IntercomV2(uuid="c").address_state_uuid is None
+    live = replace(control("IntercomV2"), states={"answers": cast("JsonValue", payload)})
+    return cast("IntercomV2", live)
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("0", IntercomDeviceState.UNKNOWN),
-        ("1", IntercomDeviceState.OK),
-        ("2", IntercomDeviceState.REBOOTING),
-        ("3", IntercomDeviceState.INITIALIZING),
-        ("9", IntercomDeviceState.UNKNOWN),  # newer firmware codes [D SF 3596-3601]
-        (None, None),
-        ("offline", None),
-    ],
-)
-def test_intercom_v2_device_state(raw: object, expected: IntercomDeviceState | None) -> None:
-    assert IntercomV2.device_state(raw) is expected
+def dyndns_host(ip: str, serial: str, cloud_domain: str) -> str:
+    """Build the adopted-domain host the transport hands to the resolver.
+
+    The shape belongs to transport (``transport.md`` §2.4 owns
+    ``dyndns_hostname``); this test builds it the documented way so the
+    intercom layer is exercised with the value its caller really passes.
+    """
+    return f"{ip.replace('.', '-')}.{serial}.dyndns.{cloud_domain}"
 
 
-def test_intercom_v2_muted() -> None:
-    """[D SF 3586-3587] the Qb ``muted`` flag."""
-    assert IntercomV2.muted("0") is False
-    assert IntercomV2.muted("1") is True
-    assert IntercomV2.muted("off") is False  # text forms decode like the websocket hands them
-    assert IntercomV2.muted(True) is True  # noqa: FBT003 - the bool pass-through IS the test
+# -------------------------------------------------------------------------------------------
+# The vectors, one test case per case id
+# -------------------------------------------------------------------------------------------
+
+
+def test_vectors_are_loaded_and_grouped() -> None:
+    """The intercom group of the committed vectors is loaded whole, with its ids."""
+    assert GROUP["layer"] == "controls"
+    assert len(CASES) == 7
+    assert next(iter(CASES)) == "ctl-ic-001"
+
+
+@pytest.mark.parametrize("case_id", sorted(CASES))
+def test_intercom_vector(case_id: str) -> None:
+    """Assert one vector of the intercom group against the rebuilt surface."""
+    case = CASES[case_id]
+    result = _run_intercom_case(case["given"])
+    assert result == case["expect"], f"{case_id}: {result!r} != {case['expect']!r}"
+
+
+def _run_intercom_case(given: dict[str, Any]) -> dict[str, Any]:
+    """Apply the spec rule a vector names and return its ``expect`` shape."""
+    op = given["op"]
+    if op in {"command_answer", "command_mute", "command_tts", "output_pulse"}:
+        subject = control(given["type"], subs={f"{given['type'].lower()}/0": pushbutton(f"{given['type'].lower()}/0")})
+        return {"action": _command_segment(subject, given, op)}
+    if op == "secured_details_request":
+        return {"request": secured_details_request(given["uuid_action"])}
+    if op == "bell_active":
+        return {"results": [bell_active(value) for value in given["values"]]}
+    return _resolve_stream_url_case(given)
+
+
+def _resolve_stream_url_case(given: dict[str, Any]) -> dict[str, Any]:
+    """Resolve the placeholders with the transport's own host shape."""
+    details = SecuredDetails(stream_url=given["template"])
+    parts = StreamAddressParts(
+        resolved_ip=given["ip"],
+        remote_host=dyndns_host(given["ip"], given["serial"], given["cloud_domain"]),
+        remote_port=given["port"],
+    )
+    return {"url": Intercom.resolve_stream_url(details, parts)}
+
+
+def _command_segment(subject: Any, given: dict[str, Any], op: str) -> Any:
+    """Build the action segment one command vector asks for."""
+    if op == "command_answer":
+        return subject.answer_command()
+    if op == "command_mute":
+        return subject.mute_command(muted=given["muted"])
+    if op == "command_tts":
+        return subject.play_answer_command(given["index"])
+    return subject.outputs[0].pulse_command
+
+
+# -------------------------------------------------------------------------------------------
+# Bell, stamps and outputs
+# -------------------------------------------------------------------------------------------
+
+
+def test_bell_threshold_is_one_constant() -> None:
+    """The ringing threshold is the single flip point of LC-A.10-6 [I]."""
+    assert BELL_RINGING_THRESHOLD == 0.5
+    assert bell_active(0) is False
+    assert bell_active("0") is False
+    assert bell_active(1) is True
+    assert bell_active(0.5) is True
+    assert bell_active(0.49) is False
+
+
+@pytest.mark.parametrize("junk", [None, "", "ringing", {}, True])
+def test_bell_junk_is_no_information(junk: object) -> None:
+    """An unreadable bell value is *no information*, so a falsy read clears ringing."""
+    assert bell_active(junk) is None
+    assert Intercom.bell_active(junk) is None
+    assert IntercomV2.bell_active(junk) is None
+
+
+def test_last_bell_events_keep_the_raw_order() -> None:
+    """Stamps stay as delivered, in order, with no timezone invented [D §Intercom 3510-3513]."""
+    stamps = "20151001074904|20151001075008|20151008171552"
+    assert parse_last_bell_events(stamps) == ("20151001074904", "20151001075008", "20151008171552")
+    assert Intercom.last_bell_events(stamps) == parse_last_bell_events(stamps)
+
+
+def test_a_bell_member_must_be_digits_as_well_as_long() -> None:
+    """A fourteen-character member that is not all digits is malformed [D §Intercom 3510-3513]."""
+    assert parse_last_bell_events("2015100107490X") == ()
+    assert parse_last_bell_events("2015100107490X|20151001074904") == ("20151001074904",)
+    assert parse_last_bell_events("20151301074904") == ()
+
+
+def test_last_bell_events_drop_malformed_members() -> None:
+    """Malformed members are dropped; an unusable payload is the empty list."""
+    assert parse_last_bell_events("20151001074904|junk|20151301074904|123") == ("20151001074904",)
+    assert parse_last_bell_events("") == ()
+    assert parse_last_bell_events(None) == ()
+    assert parse_last_bell_events(20151001074904) == ()
+
+
+def test_outputs_match_on_the_wire_type() -> None:
+    """Outputs resolve without waiting for any other control class to load."""
+    subject = control(
+        "Intercom",
+        subs={
+            "act/0": pushbutton("act/0"),
+            "act/1": pushbutton("act/1", name="Strike"),
+            "relay": make_control("Relay", uuid_action="act/relay"),
+        },
+    )
+    assert subject.outputs == (
+        IntercomOutput(uuid_action="act/0", name="Demo Output", active_state_uuid="active-uuid"),
+        IntercomOutput(uuid_action="act/1", name="Strike", active_state_uuid="active-uuid"),
+    )
+    assert subject.outputs[0].pulse_command == "pulse"
+    assert control("IntercomV2", subs={"act/0": pushbutton("act/0", active=None)}).outputs == (
+        IntercomOutput(uuid_action="act/0", name="Demo Output", active_state_uuid=None),
+    )
+    assert control("Intercom").outputs == ()
+
+
+def test_an_output_after_another_kind_is_still_found() -> None:
+    """A sub-control of another type is skipped, it does not end the scan."""
+    mixed = control(
+        "Intercom", subs={"relay": make_control("Relay", uuid_action="act/relay"), "late": pushbutton("act/late")}
+    )
+    assert [output.uuid_action for output in mixed.outputs] == ["act/late"]
+
+
+def test_stores_bell_images_reads_the_detail() -> None:
+    """``details.lastBellEventImages`` says whether images are fetchable [D §Intercom 3460-3463]."""
+    assert control("Intercom", details={"lastBellEventImages": True}).stores_bell_images is True
+    assert control("Intercom", details={"lastBellEventImages": False}).stores_bell_images is False
+    assert control("Intercom").stores_bell_images is False
+
+
+# -------------------------------------------------------------------------------------------
+# Commands
+# -------------------------------------------------------------------------------------------
+
+
+def test_answer_and_mute_words() -> None:
+    """``answer`` deactivates the bell; ``mute/1`` and ``mute/0`` are the v2 pair."""
+    assert control("Intercom").answer_command() == "answer"
+    assert control("IntercomV2").answer_command() == "answer"
+    assert control("IntercomV2").mute_command(muted=True) == "mute/1"
+    assert control("IntercomV2").mute_command(muted=False) == "mute/0"
+
+
+def test_play_answer_index_is_an_enumeration() -> None:
+    """An index that names no answer refuses before the wire."""
+    subject = control("IntercomV2")
+    assert subject.play_answer_command(0) == "playTts/0"
+    assert subject.play_answer_command("2") == "playTts/2"
+    for bad in (-1, 1.5, "two", None):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            subject.play_answer_command(bad)
+        assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_v2_device_state_and_mute_decoders() -> None:
+    """``deviceState`` decodes by table; 0 genuinely *is* unknown [D §IntercomV2 3591-3595]."""
+    assert IntercomV2.device_state(0) is IntercomDeviceState.UNKNOWN
+    assert IntercomV2.device_state(1) is IntercomDeviceState.OK
+    assert IntercomV2.device_state(2) is IntercomDeviceState.REBOOTING
+    assert IntercomV2.device_state(3) is IntercomDeviceState.INITIALIZING
+    assert IntercomV2.device_state(9) is IntercomDeviceState.UNKNOWN
+    assert IntercomV2.device_state("x") is None
+    assert IntercomV2.muted(0) is False
+    assert IntercomV2.muted(1) is True
     assert IntercomV2.muted(None) is None
 
 
-def test_intercom_v2_stream_url_third_party_lc_a10_6() -> None:
-    """[X homebridge-loxone-proxy] v2 stream path is not in the structure file — LC-A.10-6."""
-    assert IntercomV2.stream_url_from_address("198.51.100.7") == "http://198.51.100.7/mjpg/video.mjpg"
+def test_v2_address_state_and_direct_stream() -> None:
+    """The direct stream path is its own constant [X — LC-A.10-6]."""
+    subject = control("IntercomV2", states={"address": "addr"})
+    assert subject.address_state_uuid == "addr"
+    assert control("IntercomV2").address_state_uuid is None
+    assert IntercomV2.stream_url_from_address(DEMO_IP) == f"http://{DEMO_IP}/mjpg/video.mjpg"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '["Welcome", "Come back later"]',
+        ["Welcome", "Come back later"],
+        {"answers": ["Welcome", "Come back later"]},
+        [{"answer": "Welcome"}, {"text": "Come back later"}],
+    ],
+)
+def test_v2_answers_accept_the_documented_and_tolerated_shapes(payload: object) -> None:
+    """Every delivered shape yields the same two texts [I — LC-A.10-6]."""
+    assert v2_with_answers(payload).answers == ("Welcome", "Come back later")
+
+
+def test_v2_answers_yield_nothing_for_uuid_only_entries() -> None:
+    """A uuid-only entry carries no text; a plain string is one answer."""
+    uuid_entry = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    assert v2_with_answers([uuid_entry, "Hello"]).answers == ("Hello",)
+    assert v2_with_answers("Hello there").answers == ("Hello there",)
+    assert v2_with_answers("[broken").answers == ("[broken",)
+    assert v2_with_answers({"value": "Only"}).answers == ("Only",)
+    assert control("IntercomV2", states={"answers": ""}).answers == ()
+    assert v2_with_answers([{"uuid": uuid_entry}]).answers == ()
+    assert control("IntercomV2").answers == ()
+
+
+# -------------------------------------------------------------------------------------------
+# Secured details
+# -------------------------------------------------------------------------------------------
+
+
+def test_secured_details_request_is_one_fixed_word() -> None:
+    """The request is the documented read at the control address [D §Secured Details 933-935]."""
+    assert INTERCOM_SECURED_DETAILS_ACTION == "securedDetails"
+    assert secured_details_request(DEMO_UUID) == f"jdev/sps/io/{DEMO_UUID}/securedDetails"
+    assert Intercom.secured_details_request(DEMO_UUID) == secured_details_request(DEMO_UUID)
+
+
+def _reply() -> dict[str, Any]:
+    """A v1-shaped secured-details reply with synthetic credentials."""
+    return {
+        "videoInfo": {
+            "streamUrl": "https://remoteConnect/cgi-bin/viewer/video.jpg",
+            "alertImage": "/cgi-bin/alertImage.jpg",
+            "user": FAKE_VIEWER_NAME,
+            "pass": FAKE_VIEWER_TEXT,
+        },
+        "audioInfo": {"host": FAKE_SIP_HOST, "user": FAKE_STREAM_LABEL, "pass": FAKE_VIEWER_TEXT},
+    }
+
+
+def test_parse_secured_details_keeps_the_public_fields() -> None:
+    """The stream, alert image and SIP host are the fields a consumer may show."""
+    details = parse_secured_details(_reply())
+    assert details is not None
+    assert details.stream_url.startswith("https://remoteConnect")
+    assert details.alert_image == "/cgi-bin/alertImage.jpg"
+    assert details.sip_host == FAKE_SIP_HOST
+    assert details.has_video_credentials is True
+    assert details.has_audio_credentials is True
+
+
+def test_credentials_are_only_behind_the_accessor() -> None:
+    """The pair never enters ``repr``/``str`` or equality [S — access-security §Credentials]."""
+    details = parse_secured_details(json.dumps(_reply()))
+    assert details is not None
+    assert FAKE_VIEWER_TEXT not in repr(details)
+    assert FAKE_VIEWER_TEXT not in str(details)
+    assert FAKE_VIEWER_NAME not in repr(details)
+    assert details.credential("video") == (FAKE_VIEWER_NAME, FAKE_VIEWER_TEXT)
+    assert details.credential("audio") == (FAKE_STREAM_LABEL, FAKE_VIEWER_TEXT)
+    assert Intercom.parse_secured_details(json.dumps(_reply())) == details
+
+
+def test_equality_ignores_the_credential_fields() -> None:
+    """Two records with the same public text are equal whether or not they carry credentials."""
+    loaded = parse_secured_details(_reply())
+    assert loaded is not None
+    bare = SecuredDetails(stream_url=loaded.stream_url, alert_image=loaded.alert_image, sip_host=loaded.sip_host)
+    assert loaded == bare
+    assert loaded != SecuredDetails(stream_url="https://host/other")
+
+
+def test_credential_channel_refuses_a_typo() -> None:
+    """An unknown channel refuses instead of returning the other pair."""
+    details = SecuredDetails()
+    assert details.has_video_credentials is False
+    assert details.has_audio_credentials is False
+    assert details.credential("video") == ("", "")
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        details.credential("stream")
+    assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_parse_secured_details_accepts_the_unwrapped_guess() -> None:
+    """A payload with a top-level streamUrl and no wrapper *is* the video info [I]."""
+    details = parse_secured_details({"streamUrl": "http://192.0.2.1/mjpg/video.mjpg", "user": FAKE_VIEWER_NAME})
+    assert details is not None
+    assert details.stream_url == "http://192.0.2.1/mjpg/video.mjpg"
+    assert details.sip_host == ""
+    assert details.has_audio_credentials is False
+
+
+@pytest.mark.parametrize("junk", ['{"a": 1}', {"videoInfo": "junk"}, {"audioInfo": 5}])
+def test_parse_secured_details_tolerates_bad_sections(junk: object) -> None:
+    """A section that is not an object is absent, not an error."""
+    details = parse_secured_details(junk)
+    assert details is not None
+    assert details.stream_url == ""
+
+
+@pytest.mark.parametrize("empty", [None, "", "   "])
+def test_parse_secured_details_reports_nothing_for_no_payload(empty: object) -> None:
+    """An absent payload is *no information*."""
+    assert parse_secured_details(empty) is None
+
+
+@pytest.mark.parametrize("not_object", ["[]", '"text"', "5", '[{"a": 1}]', 5, ["a"]])
+def test_parse_secured_details_refuses_a_non_object(not_object: object) -> None:
+    """A reply that is not a JSON object refuses with the documented word [README]."""
+    with pytest.raises(LoxoneProtocolError) as excinfo:
+        parse_secured_details(not_object)
+    assert excinfo.value.reason == "not_an_object"
+
+
+def test_stream_url_placeholders_use_the_adopted_domain() -> None:
+    """``remoteConnect`` carries the adopted data-centre domain, never a suffix."""
+    details = SecuredDetails(stream_url="https://remoteConnect/cgi-bin/viewer/video.jpg")
+    parts = StreamAddressParts(
+        resolved_ip=DEMO_IP,
+        remote_host=dyndns_host(DEMO_IP, DEMO_SERIAL, DEMO_DOMAIN),
+        remote_port=443,
+    )
+    resolved = details.resolve_stream_url(parts)
+    assert (
+        resolved
+        == f"https://{DEMO_IP.replace('.', '-')}.{DEMO_SERIAL}.dyndns.{DEMO_DOMAIN}:443/cgi-bin/viewer/video.jpg"
+    )
+    assert "loxonecloud.com" not in resolved
+
+
+def test_stream_url_cloud_dns_placeholder_uses_the_resolved_ip() -> None:
+    """``cloudDNS`` becomes the resolved Miniserver address [D §Intercom 3480-3481]."""
+    details = SecuredDetails(stream_url="http://cloudDNS/cgi-bin/snapshot.jpg")
+    assert (
+        details.resolve_stream_url(StreamAddressParts(resolved_ip=DEMO_IP)) == f"http://{DEMO_IP}/cgi-bin/snapshot.jpg"
+    )
+
+
+def test_stream_url_without_a_port_carries_the_host_alone() -> None:
+    """A lookup that returned no port does not invent a colon."""
+    details = SecuredDetails(stream_url="https://remoteConnect/stream")
+    resolved = details.resolve_stream_url(StreamAddressParts(remote_host="host.example.invalid"))
+    assert resolved == "https://host.example.invalid/stream"
+
+
+def test_no_placeholder_survives_a_resolve() -> None:
+    """Both placeholders in one URL are replaced."""
+    details = SecuredDetails(stream_url="https://remoteConnect/x?dns=cloudDNS")
+    resolved = details.resolve_stream_url(
+        StreamAddressParts(resolved_ip=DEMO_IP, remote_host="h.invalid", remote_port=1)
+    )
+    assert "remoteConnect" not in resolved
+    assert "cloudDNS" not in resolved
+
+
+# -------------------------------------------------------------------------------------------
+# Registration and the frozen surface
+# -------------------------------------------------------------------------------------------
+
+
+def test_module_registers_the_intercom_types() -> None:
+    """Importing the module is what makes its types resolvable."""
+    assert {cls.loxone_type for cls in TYPES} == {"Intercom", "IntercomV2"}
+    assert {"Intercom", "IntercomV2"} == INTERCOM_TYPES
+    for cls in TYPES:
+        assert CONTROL_TYPES[cls.loxone_type] is cls
+    assert issubclass(Intercom, Control)
+    assert issubclass(IntercomV2, Control)
+
+
+def test_no_intercom_builder_takes_a_credential() -> None:
+    """Builders stay code-free; only the secured-details read carries credentials."""
+    subject = control("IntercomV2", secured=True)
+    for name in ("answer_command", "mute_command", "play_answer_command"):
+        taken = set(inspect.signature(getattr(subject, name)).parameters)
+        assert taken.isdisjoint({"code", "password", "user", "pass", "hash"})
+
+
+# -------------------------------------------------------------------------------------------
+# Properties (RUN-R.3 step 3)
+# -------------------------------------------------------------------------------------------
+
+
+@given(st.one_of(st.none(), st.booleans(), st.integers(), st.floats(), st.text(), st.lists(st.text())))
+def test_readers_never_raise_on_an_arbitrary_payload(value: object) -> None:
+    """Every reader of this module reports *no information* instead of raising."""
+    ringing = bell_active(value)
+    assert ringing is None or isinstance(ringing, bool)
+    assert isinstance(parse_last_bell_events(value), tuple)
+    assert IntercomV2.device_state(value) is None or isinstance(IntercomV2.device_state(value), IntercomDeviceState)
+    muted = IntercomV2.muted(value)
+    assert muted is None or isinstance(muted, bool)
+
+
+@given(
+    st.one_of(
+        st.none(), st.text(), st.lists(st.text(max_size=4)), st.dictionaries(st.text(max_size=4), st.text(max_size=4))
+    )
+)
+def test_bell_events_never_raise_and_only_emit_stamps(payload: object) -> None:
+    """Any payload becomes zero or more 14-digit stamps."""
+    events = parse_last_bell_events(payload)
+    assert all(len(event) == 14 and event.isdigit() for event in events)
+
+
+@given(st.one_of(st.text(max_size=40), st.integers(), st.none(), st.lists(st.integers())))
+def test_only_the_protocol_error_escapes_the_secured_details_read(payload: object) -> None:
+    """A reply is either no information, a record, or the documented refusal."""
+    outcome, value = _read_secured_details(payload)
+    assert outcome in {"ok", "refused"}
+    if outcome == "refused":
+        assert value == "not_an_object"
+    else:
+        assert value is None or isinstance(value, SecuredDetails)
+
+
+def _read_secured_details(payload: object) -> tuple[str, Any]:
+    """Return ``(outcome, value)`` for one secured-details payload."""
+    try:
+        return "ok", parse_secured_details(payload)
+    except LoxoneProtocolError as error:
+        return "refused", error.reason
+
+
+@given(st.text(max_size=60), st.one_of(st.none(), st.integers()))
+def test_resolving_a_stream_url_keeps_it_a_url(template: str, port: int | None) -> None:
+    """Resolving never raises and never leaves a placeholder behind."""
+    details = SecuredDetails(stream_url=template)
+    resolved = details.resolve_stream_url(
+        StreamAddressParts(resolved_ip="192.0.2.1", remote_host="h.invalid", remote_port=port)
+    )
+    assert "remoteConnect" not in resolved
+    assert "cloudDNS" not in resolved
+
+
+# -------------------------------------------------------------------------------------------
+# Reading edges the vectors do not reach (mutation baseline, RUN-R.3 step 3)
+# -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("not_a_finite_number", [float("inf"), float("-inf"), float("nan")])
+def test_an_infinite_number_is_no_information(not_a_finite_number: float) -> None:
+    """A streamed value that is not finite decodes as *no information*, never as ringing."""
+    assert bell_active(not_a_finite_number) is None
+    assert IntercomV2.muted(not_a_finite_number) is None
+    assert IntercomV2.device_state(not_a_finite_number) is None
+
+
+@pytest.mark.parametrize(("reader", "raw", "expected"), [("Intercom", 1, True), ("IntercomV2", 0, False)])
+def test_the_class_readers_pass_their_value_through(reader: str, raw: object, expected: object) -> None:
+    """The class-level decoders forward the value, they do not discard it."""
+    cls: Any = {"Intercom": Intercom, "IntercomV2": IntercomV2}[reader]
+    assert cls.bell_active(raw) is expected
+
+
+def test_a_video_section_wins_over_a_top_level_stream_url() -> None:
+    """The wrapped reply is read from its section; the unwrap is only for an empty one."""
+    details = parse_secured_details(
+        {"videoInfo": {"streamUrl": "https://section/stream"}, "streamUrl": "https://top/stream"}
+    )
+    assert details is not None
+    assert details.stream_url == "https://section/stream"
+
+
+def test_an_object_delivered_as_text_is_parsed() -> None:
+    """Answer text that arrives as a JSON object string is parsed, not echoed."""
+    assert v2_with_answers('{"answer": "Hi"}').answers == ("Hi",)
+    assert v2_with_answers("{not json").answers == ("{not json",)
+
+
+def test_an_answer_text_must_be_text() -> None:
+    """A non-text answer field carries no text and is skipped, not coerced."""
+    assert v2_with_answers([{"answer": 5}, "ok"]).answers == ("ok",)
+
+
+def test_only_the_id_shape_is_dropped_from_the_answers() -> None:
+    """An entry is an id only when every group is hex of the documented width [structure §SR-4.3]."""
+    hex_id = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    wrong_shape = "zzzzzzzz-1234-5678-9012345678901234"
+    assert v2_with_answers([hex_id, wrong_shape]).answers == (wrong_shape,)

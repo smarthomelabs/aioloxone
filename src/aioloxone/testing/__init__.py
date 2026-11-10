@@ -24,13 +24,18 @@ Usage from the library and from the integration:
     from aioloxone.testing import FakeMiniserverConfig, run_fake_miniserver
 
     async with run_fake_miniserver(FakeMiniserverConfig(seed=7)) as fake:
-        await session.ws_connect(fake.ws_url)
-        fake.push(SWITCH_STATE_UUID, 1.0)
+        async with session.ws_connect(fake.ws_url, protocols=("remotecontrol",)) as ws:
+            await ws.send_str("keepalive")
+            await ws.receive()  # the identifier-6 header, no body (protocol §8.1)
         assert [command.command for command in fake.sent] == ["keepalive"]
 
-See ``docs/testing/fake-miniserver.md`` for the fixtures, the fault list and
-the table of modelled protocol behaviours with their evidence tags.
+The behaviour is specified in ``docs/spec/testing.md``: the rules the fake
+honours (§2, restated in :mod:`aioloxone.testing.server`'s docstring), the
+knobs that deviate from firmware on purpose (§3), the fault list (§4), the
+corpus replay (§6) and the pytest plugin pairing (§7).
 """
+
+from typing import TYPE_CHECKING, Any
 
 from .corpus import (
     CommandRecord,
@@ -50,6 +55,7 @@ from .server import (
     FakeMiniserverConfig,
     FakeMiniserverFactory,
     Fault,
+    LlCode401,
     SentCommand,
     UserAccount,
     run_fake_miniserver,
@@ -73,6 +79,26 @@ from .structures import (
     default_states,
     default_structure,
 )
+
+if TYPE_CHECKING:
+    from .harness import MiniserverHarness, run_harness
+
+#: The two names of :mod:`aioloxone.testing.harness`, re-exported **lazily**:
+#: the harness imports the client, and the device must stay importable without
+#: it (testing §8.5) — ``import aioloxone.testing.server`` runs this package
+#: first, so an eager import here would drag the transport in.
+_HARNESS_NAMES = frozenset({"MiniserverHarness", "run_harness"})
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve the harness names on first use (PEP 562)."""
+    if name in _HARNESS_NAMES:
+        from . import harness  # noqa: PLC0415 - deferred on purpose, see _HARNESS_NAMES
+
+        return getattr(harness, name)
+    message = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(message)
+
 
 __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     # Synthetic structure ids: the only uuids the fake knows by default, so a
@@ -104,6 +130,8 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "FakeMiniserverFactory",
     "EchoRule",
     "Fault",
+    "LlCode401",
+    "MiniserverHarness",
     "SentCommand",
     "UserAccount",
     "decode_frames",
@@ -112,5 +140,6 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "load_all_corpora",
     "load_corpus",
     "run_fake_miniserver",
+    "run_harness",
     "to_expected",
 ]

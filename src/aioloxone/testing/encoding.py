@@ -1,36 +1,44 @@
-"""Server-side encoders: the exact inverse of :mod:`aioloxone.protocol.tables`.
+"""Server-side encoders: the bytes a Miniserver puts on the wire (``docs/spec/testing.md`` §2).
 
-The fake Miniserver must *write* what the library *reads*, so every layout
-here is the byte-for-byte mirror of the A.3 decoder it pairs with, cited in
-:func:`~aioloxone.protocol.framing.parse_header` and the four
-``decode_*_table`` functions ([D] *Communicating with the Miniserver*
-v16.0 p. 19-23; the page cites live in ``protocol/tables.py``). Round-trip
-tests feed every encoder's output back through its decoder
-(``tests/testing/test_encoding.py``), so a layout mistake cannot hide in
-one direction only.
+The fake Miniserver builds every binary frame it sends through this module,
+and the kit's own tests use it to hand-build frames for the protocol layer.
+Each encoder is the exact inverse of a decoder in
+:mod:`aioloxone.protocol.framing` / :mod:`aioloxone.protocol.tables`, and the
+round trip is pinned by ``docs/spec/vectors/framing.json`` (headers) and
+``docs/spec/vectors/tables.json`` (table bodies) — protocol §10.3's
+"for every encoder there is a decoder".
 
-Sans-I/O like the decoders: pure ``bytes`` in, ``bytes`` out.
+Layouts, all little-endian and IEEE-754 binary64 [D v16 p. 19-23]:
+
+* header — ``<BBBBI``: ``0x03``, identifier, info flags (bit 0 = estimated),
+  reserved ``0``, payload length (protocol §2.1, §2.4);
+* uuid — ``Data1`` uint32 LE, ``Data2``/``Data3`` uint16 LE, ``Data4`` eight
+  raw bytes (protocol §4.1);
+* value record — ``uuid + float64`` (§5.1);
+* text record — ``uuid + icon uuid + uint32 length + UTF-8 text``, the text
+  padded with zeros to a multiple of four (§5.2);
+* daytimer record — ``uuid + float64 default + int32 count`` then ``count``
+  ``{int32 mode, int32 from, int32 to, int32 needActivate, float64 value}``
+  (§5.3);
+* weather record — ``uuid + uint32 lastUpdate + int32 count`` then ``count``
+  68-byte entries of five int32 and six float64 (§5.4); ``lastUpdate`` is
+  seconds since 2009-01-01 UTC (§5.5).
+
+Nothing here does I/O, reads a clock or logs.
 """
 
 from __future__ import annotations
 
-import struct
-import uuid as uuid_module
+from struct import Struct
 from typing import TYPE_CHECKING, Final
 
-from aioloxone.protocol.framing import IDENTIFIER_BYTE, MessageType
-from aioloxone.protocol.tables import UUID_BYTES
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from aioloxone.protocol.tables import (
-        DaytimerTableEntry,
-        StateEntry,
-        TextEntry,
-        WeatherTableEntry,
-    )
+    from aioloxone.protocol.framing import MessageType
+    from aioloxone.protocol.tables import DaytimerTableEntry, StateEntry, TextEntry, WeatherTableEntry
 
 __all__ = [
     "encode_daytimer_table",
@@ -41,33 +49,38 @@ __all__ = [
     "uuid_to_bytes_le",
 ]
 
-#: ``cBinType, cIdentifier, cInfo, cReserved, nLen`` — the header the
-#: fake puts in front of every binary message. [D v16.0 p. 19]
-_HEADER_STRUCT: Final = struct.Struct("<BBBBI")
-
-#: [D v16.0 p. 20] info bit 0 marks a length as *estimated*; the position
-#: is A.3's ``ESTIMATED_FLAG_BIT``, reused so fake and decoder cannot drift.
-_ESTIMATED_INFO_BIT: Final = 0x01
-
-_VALUE_STRUCT: Final = struct.Struct("<16sd")  # [D v16.0 p. 21]
-_TEXT_FIXED: Final = 2 * UUID_BYTES + 4  # uuid + icon uuid + uint32 length [D p. 21]
-_TEXT_ALIGN: Final = 4
-_DAYTIMER_HEADER: Final = struct.Struct("<16sdi")  # [D v16.0 p. 22]
-_DAYTIMER_ENTRY: Final = struct.Struct("<4id")
-_WEATHER_HEADER: Final = struct.Struct("<16sIi")  # [D v16.0 p. 22-23]
-_WEATHER_ENTRY: Final = struct.Struct("<5i6d")
+_HEADER: Final = Struct("<BBBBI")
+_HEADER_BYTE: Final[int] = 0x03
+_ESTIMATED: Final[int] = 0x01
+_U32: Final = Struct("<I")
+_FLOAT: Final = Struct("<d")
+_DAYTIMER_HEAD: Final = Struct("<di")
+_DAYTIMER_ENTRY: Final = Struct("<iiiid")
+_WEATHER_HEAD: Final = Struct("<Ii")
+_WEATHER_ENTRY: Final = Struct("<iiiiidddddd")
+_UUID_HEX_DIGITS: Final[int] = 32
+_TEXT_ALIGNMENT: Final[int] = 4
 
 
 def uuid_to_bytes_le(value: str) -> bytes:
-    """Encode a Loxone 8-4-4-16 uuid string to its 16 wire bytes. [D].
+    """Return the 16 wire bytes of a printable uuid (protocol §4.1, §4.2).
 
-    The inverse of :func:`aioloxone.protocol.tables.uuid_from_bytes_le`:
-    ``Data1``/``Data2``/``Data3`` little-endian, ``Data4`` raw — i.e.
-    ``UUID(...).bytes_le``. Accepts the dashed Loxone spelling and the
-    plain 32-hex-digit form.
+    Accepts the Loxone 8-4-4-16 form and the 8-4-4-4-12 spelling alike — the
+    dashes carry no information, only the 32 hex digits do — in either case
+    (comparison is case-insensitive, §4.2). ``Data1``, ``Data2`` and ``Data3``
+    are written little-endian; ``Data4`` is copied raw and never swapped.
+
+    Raises:
+        ValueError: ``value`` does not hold exactly 32 hex digits. A kit caller
+            passing a malformed id has a bug; this is not a wire decode, so the
+            protocol error type of §10.2 does not apply.
     """
-    parsed = uuid_module.UUID(hex=value.replace("-", ""))
-    return parsed.bytes_le
+    digits = value.replace("-", "")
+    if len(digits) != _UUID_HEX_DIGITS:
+        message = f"a uuid has {_UUID_HEX_DIGITS} hex digits"
+        raise ValueError(message)
+    raw = bytes.fromhex(digits)
+    return raw[3::-1] + raw[5:3:-1] + raw[7:5:-1] + raw[8:]
 
 
 def encode_header(
@@ -77,69 +90,65 @@ def encode_header(
     estimated: bool = False,
     declare: int | None = None,
 ) -> bytes:
-    """Build the 8-byte header in front of ``payload``. [D v16.0 p. 19-20].
+    """Return the 8-byte header that announces ``payload`` (protocol §2.1).
 
-    ``declare`` overrides the announced length — only the
-    ``estimated``-header fault uses it, because a gateway's estimated
-    header carries a *guessed* size and the exact header follows [D p. 20].
+    ``nLen`` is ``len(payload)`` unless ``declare`` overrides it — the fake's
+    framing faults announce a length the body does not have (testing §4.2:
+    ``TRUNCATED_BODY``, ``ESTIMATED_HEADER``). ``estimated`` sets bit 0 of the
+    info byte, the documented estimated flag (§2.4); the reserved byte is
+    always written as ``0``.
     """
-    info = _ESTIMATED_INFO_BIT if estimated else 0
     length = len(payload) if declare is None else declare
-    return _HEADER_STRUCT.pack(IDENTIFIER_BYTE, int(message_type), info, 0, length)
+    return _HEADER.pack(_HEADER_BYTE, int(message_type), _ESTIMATED if estimated else 0, 0, length)
 
 
 def encode_value_table(entries: Iterable[StateEntry]) -> bytes:
-    """Encode identifier-2 entries: uuid + float64, 24 bytes each. [D p. 21]."""
-    return b"".join(_VALUE_STRUCT.pack(uuid_to_bytes_le(entry.uuid), float(entry.value)) for entry in entries)
+    """Return an identifier-2 body: one 24-byte ``uuid + float64`` record per entry (§5.1)."""
+    return b"".join(uuid_to_bytes_le(entry.uuid) + _FLOAT.pack(entry.value) for entry in entries)
 
 
 def encode_text_table(entries: Iterable[TextEntry]) -> bytes:
-    """Encode identifier-3 entries with the 4-byte text alignment. [D p. 21-22, X].
+    """Return an identifier-3 body (§5.2).
 
-    ``36 + ceil4(textLength)`` per record: the *text field* is NUL-padded,
-    not the record, so a 0-length text yields a 36-byte record and an
-    aligned length gets no extra pad — the exact rule A.3 pinned from
-    lxcommunicator ``BinaryEvent.js`` [X] and ``tests/corpus/tables-text-alignment``.
+    Each record is ``uuid + icon uuid + uint32 textLength + text``; the text is
+    UTF-8, its length counts **bytes**, and only the text field is padded with
+    zeros up to the next multiple of four — a length already aligned gets no pad.
     """
-    out = bytearray()
+    parts: list[bytes] = []
     for entry in entries:
-        raw = entry.text.encode()
-        pad = -len(raw) % _TEXT_ALIGN
-        out += uuid_to_bytes_le(entry.uuid)
-        out += uuid_to_bytes_le(entry.icon_uuid)
-        out += struct.pack("<I", len(raw))
-        out += raw + b"\x00" * pad
-    return bytes(out)
+        text = entry.text.encode("utf-8")
+        pad = -len(text) % _TEXT_ALIGNMENT
+        parts.append(
+            uuid_to_bytes_le(entry.uuid) + uuid_to_bytes_le(entry.icon_uuid) + _U32.pack(len(text)) + text + bytes(pad)
+        )
+    return b"".join(parts)
 
 
 def encode_daytimer_table(entries: Iterable[DaytimerTableEntry]) -> bytes:
-    """Encode identifier-4 entries. [D v16.0 p. 22]."""
-    out = bytearray()
+    """Return an identifier-4 body (§5.3): head, then one 24-byte entry per timer."""
+    parts: list[bytes] = []
     for entry in entries:
-        out += _DAYTIMER_HEADER.pack(uuid_to_bytes_le(entry.uuid), float(entry.default_value), len(entry.timers))
-        for timer in entry.timers:
-            out += _DAYTIMER_ENTRY.pack(
-                timer.mode, timer.from_minutes, timer.to_minutes, timer.need_activate, timer.value
-            )
-    return bytes(out)
+        parts.append(uuid_to_bytes_le(entry.uuid) + _DAYTIMER_HEAD.pack(entry.default_value, len(entry.timers)))
+        parts.extend(
+            _DAYTIMER_ENTRY.pack(timer.mode, timer.from_minutes, timer.to_minutes, timer.need_activate, timer.value)
+            for timer in entry.timers
+        )
+    return b"".join(parts)
 
 
 def encode_weather_table(entries: Iterable[WeatherTableEntry]) -> bytes:
-    """Encode identifier-7 entries. [D v16.0 p. 22-23].
+    """Return an identifier-7 body (§5.4).
 
-    ``last_update`` goes back through the single named epoch helper
-    (:func:`~aioloxone.protocol.timebase.loxone_time_to_2009_epoch`,
-    seconds since 2009-01-01 UTC [D p. 22]); forecast timestamps keep the
-    raw value the entry carries, because their epoch is unverified
-    (LC-A.3-3) and encoding one here would promote that belief.
+    ``last_update`` goes back to seconds since 2009-01-01 UTC through the one
+    timebase helper (§5.5, §9); each forecast's ``timestamp_raw`` is written
+    raw, because its epoch is unverified (LC-A.3-3) and the kit never guesses.
     """
-    out = bytearray()
+    parts: list[bytes] = []
     for entry in entries:
-        out += _WEATHER_HEADER.pack(
-            uuid_to_bytes_le(entry.uuid), loxone_time_to_2009_epoch(entry.last_update), len(entry.forecasts)
-        )
-        for forecast in entry.forecasts:
-            out += _WEATHER_ENTRY.pack(
+        seconds = loxone_time_to_2009_epoch(entry.last_update)
+        parts.append(uuid_to_bytes_le(entry.uuid) + _WEATHER_HEAD.pack(seconds, len(entry.forecasts)))
+        parts.extend(
+            _WEATHER_ENTRY.pack(
                 forecast.timestamp_raw,
                 forecast.weather_type,
                 forecast.wind_direction,
@@ -152,4 +161,6 @@ def encode_weather_table(entries: Iterable[WeatherTableEntry]) -> bytes:
                 forecast.wind_speed,
                 forecast.barometric_pressure,
             )
-    return bytes(out)
+            for forecast in entry.forecasts
+        )
+    return b"".join(parts)

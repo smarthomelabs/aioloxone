@@ -1,0 +1,217 @@
+"""The bootstrap HTTP phase against a real local ``aiohttp`` server (transport §2.7, §3.3, §3.6)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from typing import Any
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from aioloxone import errors
+from aioloxone.errors import (
+    LoxoneConnectionError,
+    LoxoneProtocolError,
+    LoxoneTimeoutError,
+    LoxoneUnsupportedError,
+)
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, parse_probe
+
+from .conftest import InstantClock
+
+_PROBE = "{'snr': '001122334455', 'version': '17.2.8.28', 'httpsStatus': 1}"
+
+
+def _ll(control: str, value: Any, code: int = 200) -> str:
+    return json.dumps({"LL": {"control": control, "Code": code, "value": value}})
+
+
+def _answer(text: str, *, status: int = 200, content_type: str = "text/plain") -> Any:
+    """Return an async handler that answers ``text`` (aiohttp deprecates bare functions)."""
+
+    async def handler(_: web.Request) -> web.Response:
+        return web.Response(text=text, status=status, content_type=content_type)
+
+    return handler
+
+
+async def _api(serve: Callable[..., Any], http: aiohttp.ClientSession, app: web.Application, **kw: Any) -> HttpApi:
+    target = await serve(app)
+    clock = kw.pop("clock", InstantClock())
+    return HttpApi(http, target, ssl=False, sleep=clock.sleep, **kw)
+
+
+async def test_probe_reads_the_pseudo_json_and_the_final_url(serve: Any, http: aiohttp.ClientSession) -> None:
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", _answer(_ll("dev/cfg/apiKey", _PROBE)))
+    api = await _api(serve, http, app)
+    info, final_url = await api.probe_api_key()
+    assert info == ApiKeyInfo(serial="001122334455", version="17.2.8.28", https_status=1)
+    assert final_url.endswith("/jdev/cfg/apiKey")
+    assert "001122334455" not in repr(info)
+
+
+async def test_a_transport_failure_is_retried_then_succeeds(serve: Any, http: aiohttp.ClientSession) -> None:
+    calls: list[int] = []
+
+    async def flaky(_: web.Request) -> web.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            await asyncio.sleep(0.5)  # past the per-request timeout: a transport-level failure
+        return web.Response(text=_ll("dev/cfg/apiKey", _PROBE))
+
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", flaky)
+    clock = InstantClock()
+    api = await _api(serve, http, app, clock=clock, timeout=0.1)
+    info, _ = await api.probe_api_key()
+    assert info.serial == "001122334455"
+    assert len(calls) == 2
+    assert clock.sleeps == [1.0]
+
+
+async def test_the_budget_is_three_tries_with_exponential_delays(serve: Any, http: aiohttp.ClientSession) -> None:
+    async def drop(request: web.Request) -> web.StreamResponse:
+        assert request.transport is not None
+        request.transport.close()
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", drop)
+    clock = InstantClock()
+    api = await _api(serve, http, app, clock=clock)
+    with pytest.raises(LoxoneConnectionError) as caught:
+        await api.probe_api_key()
+    assert type(caught.value) is LoxoneConnectionError
+    assert clock.sleeps == [1.0, 2.0]
+
+
+async def test_timeouts_exhaust_into_the_timeout_error(serve: Any, http: aiohttp.ClientSession) -> None:
+    async def slow(_: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(text="late")
+
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", slow)
+    api = await _api(serve, http, app, timeout=0.05)
+    with pytest.raises(LoxoneTimeoutError):
+        await api.probe_api_key()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (401, "LoxoneInvalidCredentialsError"),
+        (403, "LoxoneAuthError"),
+        (423, "LoxoneUserDisabledError"),
+        (429, "LoxoneAuthError"),
+        (477, "LoxoneTokenError"),
+        (500, "LoxoneConnectionError"),
+        (503, "LoxoneOutOfServiceError"),
+        (901, "LoxoneSlotsExhaustedError"),
+    ],
+)
+async def test_each_answered_status_maps_once_and_is_never_retried(
+    serve: Any, http: aiohttp.ClientSession, status: int, expected: str
+) -> None:
+    calls: list[int] = []
+
+    async def answer(_: web.Request) -> web.Response:
+        calls.append(1)
+        return web.Response(status=status, text="refused")
+
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", answer)
+    clock = InstantClock()
+    api = await _api(serve, http, app, clock=clock)
+    with pytest.raises(errors.LoxoneError) as caught:
+        await api.probe_api_key()
+    assert type(caught.value) is getattr(errors, expected)
+    assert caught.value.code == status
+    assert calls == [1]
+    assert clock.sleeps == []
+
+
+async def test_an_ll_code_inside_a_200_maps_through_the_same_table(serve: Any, http: aiohttp.ClientSession) -> None:
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", _answer(_ll("dev/cfg/apiKey", "0", code=423)))
+    api = await _api(serve, http, app)
+    with pytest.raises(errors.LoxoneUserDisabledError):
+        await api.probe_api_key()
+
+
+async def test_the_html_404_page_is_unsupported(serve: Any, http: aiohttp.ClientSession) -> None:
+    page = "<html><head></head><body><errorcode>404</errorcode></body></html>"
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", _answer(page, status=404, content_type="text/html"))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneUnsupportedError) as caught:
+        await api.probe_api_key()
+    assert caught.value.reason == "route-unknown"
+
+
+async def test_an_html_page_with_200_is_unsupported_too(serve: Any, http: aiohttp.ClientSession) -> None:
+    page = "<html><body><errorcode>404</errorcode></body></html>"
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", _answer(page, content_type="text/html"))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneUnsupportedError):
+        await api.probe_api_key()
+
+
+async def test_a_bare_json_body_is_no_ll_reply(serve: Any, http: aiohttp.ClientSession) -> None:
+    app = web.Application()
+    app.router.add_get("/jdev/cfg/apiKey", _answer(json.dumps({"snr": "x"}), content_type="application/json"))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneProtocolError):
+        await api.probe_api_key()
+
+
+async def test_the_public_key_is_returned_verbatim(serve: Any, http: aiohttp.ClientSession) -> None:
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "KEY")))
+    api = await _api(serve, http, app)
+    assert await api.get_public_key() == "KEY"
+
+
+async def test_an_empty_public_key_is_refused(serve: Any, http: aiohttp.ClientSession) -> None:
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getPublicKey", _answer(_ll("dev/sys/getPublicKey", "")))
+    api = await _api(serve, http, app)
+    with pytest.raises(LoxoneProtocolError) as caught:
+        await api.get_public_key()
+    assert caught.value.reason == "public-key-not-spki"
+
+
+def test_the_firmware_floor_is_checked_from_the_probe() -> None:
+    check_firmware_floor(ApiKeyInfo(serial="s", version="10.2.0.0"))
+    with pytest.raises(LoxoneUnsupportedError) as caught:
+        check_firmware_floor(ApiKeyInfo(serial="s", version="9.3.2.20"))
+    assert caught.value.reason == "firmware-below-floor"
+    assert "9.3.2.20" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ({"snr": "s", "version": "17.0"}, ApiKeyInfo(serial="s", version="17.0")),
+        (
+            "{'snr': 's', 'version': '17.0', 'httpsStatus': null, 'local': true}",
+            ApiKeyInfo(serial="s", version="17.0", local=True),
+        ),
+        ("{'snr': 's', 'version': '17.0', 'httpsStatus': true}", ApiKeyInfo(serial="s", version="17.0")),
+        ("{'snr': 's', 'version': '17.0', 'isInTrust': 'yes'}", ApiKeyInfo(serial="s", version="17.0")),
+    ],
+)
+def test_probe_optional_fields(value: object, expected: ApiKeyInfo) -> None:
+    assert parse_probe(value) == expected
+
+
+@pytest.mark.parametrize("value", [42, "{'snr': '', 'version': '1'}", "{'snr': 's', 'version': 17}"])
+def test_probe_required_fields(value: object) -> None:
+    with pytest.raises(LoxoneConnectionError) as caught:
+        parse_probe(value)
+    assert caught.value.reason == "probe-reply-unparsable"

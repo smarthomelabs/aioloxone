@@ -1,74 +1,28 @@
-"""Intercom v1/v2: door stations, bells, outputs and secured details.
+"""Intercom controls: ``Intercom``, ``IntercomV2`` and the secured-details read.
 
-Typed :class:`~aioloxone.structure.model.Control` subclasses plus the pure
-helpers for the doorbell state, the missed-bell list, the Pushbutton
-outputs and the encrypted ``securedDetails`` reply with its stream URL and
-credentials. Evidence tags per skill ``loxone-protocol``: [D] *Structure
-File* v17 (line numbers of the local text export), [O] observed on the
-maintainer's Miniserver fw 17.2.8.28, [X] the PyLoxone fork at
-``d266d8e`` or another third-party implementation, [I] inferred — behind
-a named helper with a ``LIVE-CHECKS.md`` entry.
+Behaviour source: ``docs/spec/controls/intercom.md`` with the shared rules of
+``docs/spec/controls/README.md``. Line anchors are the *Structure File* v17
+text export: §Intercom 3439-3530, §IntercomV2 3531-3631, §Secured Details
+929-935.
 
-Facts this module rests on (SF v17 line numbers):
-
-* Intercom (SF 3439-3530): details ``deviceType``, ``videoInfo``/
-  ``audioInfo`` empty since 8.1 — their content moved to
-  ``securedDetails`` [D SF 3448-3459]; states ``bell`` 0/1,
-  ``lastBellEvents`` (``YYYYMMDDHHMMSS`` stamps separated by ``|``,
-  unanswered rings) [D SF 3496-3504], ``version``, ``lastBellTimestamp``
-  (12.2.9.14) [D SF 3505-3511]; command ``answer`` deactivates the bell
-  [D SF 3519-3520]; sub-controls 0-3 of type ``Pushbutton`` (``pulse``
-  since 8.0) [D SF 3524-3526].
-* Secured details (SF 3461-3494): ``videoInfo`` with ``alertImage``,
-  ``streamUrl`` (mjpg or jpg; the URL may carry ``cloudDNS`` or
-  ``remoteConnect`` placeholders that must be replaced [D SF 3467-3479]),
-  ``user``/``pass``, and ``audioInfo`` with SIP ``host``/``user``/``pass``
-  [D SF 3484-3494]. The request must travel on the encrypted path
-  (``jdev/sps/io/{uuid}/securedDetails``) [D SF "Secured Details", R4
-  §2.6]; the reply shape on the wire has not been captured here:
-  LC-A.10-6.
-* IntercomV2 (SF 3531-3631): states ``bell``, ``address`` (resolved IP),
-  ``answers`` (array), ``muted`` (the Qb output), ``deviceState``
-  0-3 [D SF 3576-3602]; commands ``answer``, ``playTts/{idx}``,
-  ``mute/{0|1}``, ``setAnswers/...`` and the video-setting commands
-  [D SF 3603-3625]; outputs again ``Pushbutton`` sub-controls [D SF
-  3629-3630]. The v2 stream path ``http://<address>/mjpg/video.mjpg`` is
-  third-party knowledge [X homebridge-loxone-proxy, verification debt 6]
-  — LC-A.10-6.
-* ``lastBellEvents`` timestamps carry no timezone in the document
-  [D SF 3499]; whether they are Miniserver-local is [I] — LC-A.10-6 keeps
-  the raw string authoritative.
-* Bell decoding ``float(value) >= 0.5`` is the fork's [X ``event.py:45``]
-  — LC-A.10-6.
-
-This package builds and parses only; sending the encrypted request is
-A.6's encrypted path, and the owner's contract decision keeps
-``secured_details(uuid)`` a session contract operation (docs/contract.md,
-"Decisions from the owner's contract review") — no second API is added
-here. ``securedDetails`` is *not* a streamed state, so A.8's credential
-state rule (``structure/index.py``) does not see its passwords: hiding
-them is this module's ``__repr__`` plus the callers' duty (B.22, B.29).
+Everything uncaptured here rides on **LC-A.10-6**. Credentials (the stream and
+SIP user/password pairs) exist only behind :meth:`SecuredDetails.credential`:
+they never enter ``repr``, ``str``, a log line or any serialised payload
+(access-security §Credential-bearing fields, ``docs/contract.md`` decision 1).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, ClassVar, Final
+from typing import ClassVar, Final
 
-# Order matters (see security.py): the structure package must be loaded
-# before this module can be imported from the middle of the controls
-# package's own import of it.
+from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.structure.model import Control
-
-from ._shared import raw_bool, raw_number
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from aioloxone.structure.model import JsonValue
 
 __all__ = [
     "INTERCOM_SECURED_DETAILS_ACTION",
@@ -86,212 +40,38 @@ __all__ = [
     "secured_details_request",
 ]
 
-#: The Loxone type names both intercom generations report on the wire [D].
-INTERCOM_TYPES: Final = ("Intercom", "IntercomV2")
+#: The two intercom control types this module owns.
+INTERCOM_TYPES: Final[frozenset[str]] = frozenset({"Intercom", "IntercomV2"})
 
-#: The action word of the encrypted secured-details request [D SF 3461].
-#: A.6 sends it on the encrypted path; this package only builds it.
-INTERCOM_SECURED_DETAILS_ACTION: Final = "securedDetails"
+#: The read for a control whose ``securedDetails`` flag is set; it travels on
+#: the encrypted, authenticated path [D §Secured Details 929-935].
+INTERCOM_SECURED_DETAILS_ACTION: Final[str] = "securedDetails"
 
-#: Stream-path placeholders the ``streamUrl`` may carry instead of a host
-#: [D SF 3470-3479].
-CLOUD_DNS_PLACEHOLDER: Final = "cloudDNS"
-REMOTE_CONNECT_PLACEHOLDER: Final = "remoteConnect"
+#: A bell value at or above this reads as ringing. The document lists only 0
+#: and 1, so the threshold is the single flip point of LC-A.10-6 [I].
+BELL_RINGING_THRESHOLD: Final[float] = 0.5
 
-#: The third-party v2 stream path suffix [X homebridge-loxone-proxy,
-#: verification debt 6] — unverified, LC-A.10-6.
-V2_STREAM_SUFFIX: Final = "/mjpg/video.mjpg"
-
-_BELL_EVENT_LENGTH: Final = 14  # YYYYMMDDHHMMSS [D SF 3499]
-_BELL_RING_THRESHOLD: Final = 0.5  # [I fork event.py:45] any non-idle value
-_MAX_BELL_MONTH: Final = 12  # calendar bounds for the stamp, not protocol
-_MAX_BELL_DAY: Final = 31
-
-
-def bell_active(raw: object) -> bool | None:
-    """Decode the ``bell`` state: ``True`` ringing, ``False`` idle, ``None`` unreadable.
-
-    [D SF 3496-3497] ``0`` = not ringing, ``1`` = ringing. [I, fork
-    ``event.py:45-49``] any value of at least 0.5 counts as ringing — the
-    threshold has not been observed with other values: LC-A.10-6. A
-    rising edge, not the level, is a ring; edge detection and the
-    after-reconnect baseline are the integration's (B.16).
-    """
-    number = raw_number(raw)
-    if number is None:
-        return None
-    return number >= _BELL_RING_THRESHOLD
-
-
-def parse_last_bell_events(raw: object) -> tuple[str, ...]:
-    """Split ``lastBellEvents`` into its ``YYYYMMDDHHMMSS`` stamps, oldest first.
-
-    The format and pipe separation are [D SF 3510-3513]. "Oldest first"
-    is [I]: the document's example is ascending but never states the
-    order — LC-A.10-6. The document gives no timezone [D]; whether the
-    Miniserver stamps local time is [I] (LC-A.10-6), so the raw strings
-    stay authoritative — parse them with the Miniserver's zone when you
-    need an instant (e.g. for ``camimage/{uuidAction}/{timestamp}``
-    [D SF 3514-3515]).
-    Malformed fields are dropped; an unusable payload gives the empty
-    tuple.
-    """
-    if not isinstance(raw, str) or not raw.strip():
-        return ()
-    events: list[str] = []
-    for part in raw.split("|"):
-        text = part.strip()
-        if len(text) != _BELL_EVENT_LENGTH or not text.isdigit():
-            continue
-        month, day = int(text[4:6]), int(text[6:8])
-        if not 1 <= month <= _MAX_BELL_MONTH or not 1 <= day <= _MAX_BELL_DAY:
-            continue
-        events.append(text)
-    return tuple(events)
-
-
-def secured_details_request(uuid: str) -> str:
-    """Build the secured-details request path for one intercom [D SF 3461, R4 §2.6].
-
-    ``jdev/sps/io/{uuid}/securedDetails`` — the reply carries the stream
-    URL and the credentials, so the request must travel on the encrypted
-    path (A.6 sends it; the owner's contract review keeps
-    ``secured_details(uuid)`` as the session operation). The ``uuid`` is a
-    Loxone id, not a secret.
-    """
-    if not uuid:
-        msg = "secured_details_request needs a non-empty uuid"
-        raise ValueError(msg)
-    return f"jdev/sps/io/{uuid}/{INTERCOM_SECURED_DETAILS_ACTION}"
-
-
-def _text(mapping: Mapping[str, JsonValue], key: str) -> str:
-    value = mapping.get(key)
-    return value if isinstance(value, str) else ""
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class StreamAddressParts:
-    """The two replacement bases for a ``streamUrl`` placeholder [D SF 3470-3479]."""
-
-    resolved_ip: str = ""
-    """Current resolved Miniserver IP — replaces ``cloudDNS``."""
-
-    remote_host: str = ""
-    """Current Remote-Connect hostname — replaces the host of ``remoteConnect``."""
-
-    remote_port: int | None = None
-    """Current Remote-Connect port — replaces the port of ``remoteConnect``."""
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SecuredDetails:
-    """The decrypted ``securedDetails`` reply of an intercom [D SF 3461-3494].
-
-    ``user``/``pass`` of both channels are credentials: they never appear
-    in ``repr()``/``str()`` (a test greps the formatted output) and only
-    :meth:`credential` hands them out on purpose. The whole object must
-    never be logged, cached in diagnostics or placed on an event bus
-    (AGENTS.md rule 2).
-    """
-
-    stream_url: str = ""
-    alert_image: str = ""
-    sip_host: str = ""
-    _video_user: str = field(default="", repr=False)
-    _video_pass: str = field(default="", repr=False)
-    _audio_user: str = field(default="", repr=False)
-    _audio_pass: str = field(default="", repr=False)
-
-    @property
-    def has_video_credentials(self) -> bool:
-        """Whether the reply carried a video user *and* password."""
-        return bool(self._video_user and self._video_pass)
-
-    @property
-    def has_audio_credentials(self) -> bool:
-        """Whether the reply carried an audio (SIP) user *and* password."""
-        return bool(self._audio_user and self._audio_pass)
-
-    def credential(self, channel: str) -> tuple[str, str]:
-        """Return ``(user, pass)`` for ``"video"`` or ``"audio"``.
-
-        The values are credentials — the caller (B.22's camera/image)
-        must treat them like a password: no logs, no diagnostics.
-        """
-        if channel == "video":
-            return (self._video_user, self._video_pass)
-        if channel == "audio":
-            return (self._audio_user, self._audio_pass)
-        msg = f"unknown secured-details channel {channel!r}"
-        raise ValueError(msg)
-
-    def resolve_stream_url(self, parts: StreamAddressParts) -> str:
-        """Replace the ``cloudDNS``/``remoteConnect`` placeholders [D SF 3470-3479].
-
-        ``cloudDNS`` becomes the resolved Miniserver IP. For
-        ``remoteConnect`` the host *and* port become
-        ``https://{adoptedip}.{snr}.dyndns.loxonecloud.com:{port}`` — the
-        caller resolves that hostname (A.6/A.15 own Remote Connect, so
-        this helper takes the text, it never looks anything up). When the
-        matching part is missing the URL is returned unchanged.
-        """
-        url = self.stream_url
-        if CLOUD_DNS_PLACEHOLDER in url and parts.resolved_ip:
-            url = url.replace(CLOUD_DNS_PLACEHOLDER, parts.resolved_ip)
-        if REMOTE_CONNECT_PLACEHOLDER in url and parts.remote_host and parts.remote_port is not None:
-            url = url.replace(REMOTE_CONNECT_PLACEHOLDER, f"{parts.remote_host}:{parts.remote_port}")
-        return url
-
-    def __repr__(self) -> str:
-        """Format without the credentials: names of the channels, never their values."""
-        video = "set" if self.has_video_credentials else "none"
-        audio = "set" if self.has_audio_credentials else "none"
-        return (
-            f"SecuredDetails(stream_url={self.stream_url!r}, alert_image={self.alert_image!r}, "
-            f"sip_host={self.sip_host!r}, video_credentials={video}, audio_credentials={audio})"
-        )
-
-
-def parse_secured_details(raw: object) -> SecuredDetails | None:
-    """Parse a ``securedDetails`` reply body (JSON text or loaded mapping).
-
-    [D SF 3461-3494] the shape is ``{"videoInfo": {...}, "audioInfo":
-    {...}}``. [I] The exact reply envelope has not been captured here
-    (LC-A.10-6): if the payload carries no ``videoInfo`` but ``streamUrl``
-    at its top level, the payload itself is read as the video info — the
-    one guess this parser makes, behind this named helper. An unusable
-    payload gives ``None``.
-    """
-    payload: object = raw
-    if isinstance(payload, (bytes, bytearray)):
-        payload = payload.decode("utf-8", "replace")
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except ValueError:
-            return None
-    if not isinstance(payload, Mapping):
-        return None
-    video = payload.get("videoInfo")
-    if not isinstance(video, Mapping):
-        video = payload if "streamUrl" in payload else {}
-    audio = payload.get("audioInfo")
-    if not isinstance(audio, Mapping):
-        audio = {}
-    return SecuredDetails(
-        stream_url=_text(video, "streamUrl"),
-        alert_image=_text(video, "alertImage"),
-        sip_host=_text(audio, "host"),
-        _video_user=_text(video, "user"),
-        _video_pass=_text(video, "pass"),
-        _audio_user=_text(audio, "user"),
-        _audio_pass=_text(audio, "pass"),
-    )
+_PUSHBUTTON_TYPE: Final[str] = "Pushbutton"
+_PUSHBUTTON_ACTIVE_STATE: Final[str] = "active"
+_BELL_EVENTS_STATE: Final[str] = "lastBellEvents"
+_ANSWERS_STATE: Final[str] = "answers"
+_ADDRESS_STATE: Final[str] = "address"
+_BELL_IMAGES_DETAIL: Final[str] = "lastBellEventImages"
+_BELL_STAMP_LENGTH: Final[int] = 14
+_STREAM_PATH_FROM_ADDRESS: Final[str] = "/mjpg/video.mjpg"
+_CLOUD_DNS_PLACEHOLDER: Final[str] = "cloudDNS"
+_REMOTE_CONNECT_PLACEHOLDER: Final[str] = "remoteConnect"
+_VIDEO_CHANNEL: Final[str] = "video"
+_AUDIO_CHANNEL: Final[str] = "audio"
+_VIDEO_SECTION: Final[str] = "videoInfo"
+_AUDIO_SECTION: Final[str] = "audioInfo"
+_STAMP_DIGITS: Final[str] = "0123456789"
+_HEX_DIGITS: Final[str] = "0123456789abcdef"
+_ID_GROUP_LENGTHS: Final[tuple[int, ...]] = (8, 4, 4, 16)
 
 
 class IntercomDeviceState(StrEnum):
-    """``deviceState`` of an IntercomV2 [D SF 3596-3601]."""
+    """The v2 device state, decoded by table [D §IntercomV2 3591-3595]."""
 
     UNKNOWN = "unknown"
     OK = "ok"
@@ -299,7 +79,9 @@ class IntercomDeviceState(StrEnum):
     INITIALIZING = "initializing"
 
 
-_DEVICE_STATE_BY_CODE: Final[Mapping[int, IntercomDeviceState]] = {
+#: Wire code -> device state; ``0`` genuinely *is* the unknown code [D §IntercomV2
+#: 3591-3595], so this decodes by table and never by truthiness.
+INTERCOM_DEVICE_STATES: Final[dict[int, IntercomDeviceState]] = {
     0: IntercomDeviceState.UNKNOWN,
     1: IntercomDeviceState.OK,
     2: IntercomDeviceState.REBOOTING,
@@ -307,21 +89,230 @@ _DEVICE_STATE_BY_CODE: Final[Mapping[int, IntercomDeviceState]] = {
 }
 
 
-def _device_state(raw: object) -> IntercomDeviceState | None:
-    number = raw_number(raw)
+def _number(value: object) -> float | None:
+    """Read a streamed number; a boolean is not a number and junk is nothing."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _whole(value: object) -> int | None:
+    """Read an integral code without inventing one."""
+    number = _number(value)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _digital(value: object) -> bool | None:
+    """Decode a digital payload: a boolean stays a boolean, 0 is off [S — README rule 2]."""
+    if isinstance(value, bool):
+        return value
+    number = _number(value)
     if number is None:
         return None
-    return _DEVICE_STATE_BY_CODE.get(int(number), IntercomDeviceState.UNKNOWN)
+    return number != 0
+
+
+def _text(value: object) -> str:
+    """Return a wire value rendered as text, or the empty string."""
+    return value if isinstance(value, str) else ""
+
+
+def bell_active(raw: object) -> bool | None:
+    """Report whether a ``bell`` state rings.
+
+    0 is idle and 1 is ringing [D §Intercom 3507-3509, §IntercomV2 3576-3578];
+    a value at or above :data:`BELL_RINGING_THRESHOLD` rings and a value below
+    it does not — values other than 0 and 1 have never been observed [I —
+    LC-A.10-6]. A missing or unreadable value is *no information*, so a
+    falsy reading always clears the ringing view instead of keeping it.
+    """
+    number = _number(raw)
+    if number is None:
+        return None
+    return number >= BELL_RINGING_THRESHOLD
+
+
+def _is_bell_stamp(member: str) -> bool:
+    """Report whether one ``lastBellEvents`` member is a ``YYYYMMDDHHMMSS`` stamp.
+
+    A member is kept when it is fourteen digits whose first eight form a real
+    calendar date; anything else is a malformed member and is dropped
+    [D §Intercom 3510-3513, intercom §States].
+    """
+    if len(member) != _BELL_STAMP_LENGTH or any(char not in _STAMP_DIGITS for char in member):
+        return False
+    return _is_real_date(member)
+
+
+def _is_real_date(member: str) -> bool:
+    """Report whether the date part of a stamp names a real day."""
+    try:
+        dt.date.fromisoformat(f"{member[:4]}-{member[4:6]}-{member[6:8]}")
+    except ValueError:
+        return False
+    return True
+
+
+def parse_last_bell_events(raw: object) -> tuple[str, ...]:
+    """Split ``lastBellEvents`` into its raw stamps, in the delivered order.
+
+    The state is text of ``YYYYMMDDHHMMSS`` stamps separated by ``|``
+    [D §Intercom 3510-3513]. Malformed members are dropped and an unusable
+    payload yields the empty list; the *absence* of the state is the consumer's
+    unknown, so no conversion is guessed and no timezone is applied
+    (intercom §States, LC-A.10-6 for the "oldest first" order).
+    """
+    if not isinstance(raw, str):
+        return ()
+    return tuple(member for member in (part.strip() for part in raw.split("|")) if _is_bell_stamp(member))
+
+
+def secured_details_request(uuid: str) -> str:
+    """Build the secured-details request for a control address.
+
+    [D §Secured Details 933-935] The request is the fixed word at the control
+    address; the session operation ``secured_details(uuid)`` owns sending it
+    on the encrypted path (``docs/contract.md`` decision 1).
+    """
+    return f"jdev/sps/io/{uuid}/{INTERCOM_SECURED_DETAILS_ACTION}"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StreamAddressParts:
+    """The addresses a stream URL placeholder is resolved against.
+
+    ``remote_host`` is transport's ``dyndns_hostname(ip, serial, cloud_domain)``
+    (transport.md §2.4) — the intercom layer never builds that host itself, and
+    the adopted data-centre domain is part of it [P — CG-G10-13 interim rule].
+    """
+
+    resolved_ip: str = ""
+    remote_host: str = ""
+    remote_port: int | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ChannelCredentials:
+    """One channel's user/password pair; never rendered, never compared."""
+
+    user: str = ""
+    password: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SecuredDetails:
+    """The non-credential half of a ``securedDetails`` reply, plus one accessor.
+
+    [D §Intercom 3470-3503] The credential pairs are held in fields excluded
+    from ``repr`` and equality, so the generated ``repr``/``str`` of this
+    record is safe to log and only :meth:`credential` reaches the values
+    (access-security §Credential-bearing fields, AGENTS rule 2).
+    """
+
+    stream_url: str = ""
+    alert_image: str = ""
+    sip_host: str = ""
+    _video: _ChannelCredentials = field(default_factory=_ChannelCredentials, repr=False, compare=False)
+    _audio: _ChannelCredentials = field(default_factory=_ChannelCredentials, repr=False, compare=False)
+
+    @property
+    def has_video_credentials(self) -> bool:
+        """Report whether the video channel carries any credential at all."""
+        return bool(self._video.user or self._video.password)
+
+    @property
+    def has_audio_credentials(self) -> bool:
+        """Report whether the SIP channel carries any credential at all."""
+        return bool(self._audio.user or self._audio.password)
+
+    def credential(self, channel: str) -> tuple[str, str]:
+        """Return the ``(user, password)`` pair of one channel.
+
+        This is the only accessor; an unknown channel name is an enumeration
+        refusal, so a typo cannot silently return the other channel's pair.
+        """
+        if channel == _VIDEO_CHANNEL:
+            return (self._video.user, self._video.password)
+        if channel == _AUDIO_CHANNEL:
+            return (self._audio.user, self._audio.password)
+        msg = f"unknown secured-details channel {channel!r}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+
+    def resolve_stream_url(self, parts: StreamAddressParts) -> str:
+        """Replace the stream URL's placeholders textually [D §Intercom 3475-3489].
+
+        ``cloudDNS`` becomes the resolved Miniserver IP and ``remoteConnect``
+        becomes ``{host}:{port}`` from the Remote Connect lookup the transport
+        owns — with the *adopted* data-centre domain inside that host, never a
+        hard-coded ``loxonecloud.com`` (vector ``ctl-ic-007``).
+        """
+        url = self.stream_url
+        url = url.replace(_CLOUD_DNS_PLACEHOLDER, parts.resolved_ip)
+        authority = parts.remote_host
+        if parts.remote_port is not None:
+            authority = f"{authority}:{parts.remote_port}"
+        return url.replace(_REMOTE_CONNECT_PLACEHOLDER, authority)
+
+
+def _channel(payload: object) -> dict[str, object]:
+    """Return one reply section, or an empty one when it is not an object."""
+    return dict(payload) if isinstance(payload, dict) else {}
+
+
+def parse_secured_details(raw: object) -> SecuredDetails | None:
+    """Decode a ``securedDetails`` reply into :class:`SecuredDetails`.
+
+    The reply is a JSON object with ``videoInfo`` (``streamUrl``, optional
+    ``alertImage``, ``user``, ``pass``) and ``audioInfo`` (``host``, optional
+    ``user``, ``pass``) [D §Intercom 3470-3503]. The envelope itself has never
+    been captured here, so the one documented guess is kept: a payload with a
+    top-level ``streamUrl`` and no ``videoInfo`` wrapper *is* the video info
+    [I — LC-A.10-6]. Text that is not JSON, and JSON that is not an object,
+    refuse with ``not_an_object`` (README §Refusal words); an empty payload is
+    *no information*.
+    """
+    payload = raw
+    if payload is None:
+        return None
+    if isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return None
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            msg = "secured details reply is not JSON"
+            raise LoxoneProtocolError(msg, reason="not_an_object") from None
+    if not isinstance(payload, dict):
+        msg = "secured details reply is not a JSON object"
+        raise LoxoneProtocolError(msg, reason="not_an_object")
+    video = _channel(payload.get(_VIDEO_SECTION))
+    if not video and "streamUrl" in payload:
+        video = dict(payload)
+    audio = _channel(payload.get(_AUDIO_SECTION))
+    return SecuredDetails(
+        stream_url=_text(video.get("streamUrl")),
+        alert_image=_text(video.get("alertImage")),
+        sip_host=_text(audio.get("host")),
+        _video=_ChannelCredentials(user=_text(video.get("user")), password=_text(video.get("pass"))),
+        _audio=_ChannelCredentials(user=_text(audio.get("user")), password=_text(audio.get("pass"))),
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class IntercomOutput:
-    """One intercom output: a ``Pushbutton`` sub-control [D SF 3524-3526, 3629-3630].
-
-    ``pulse_command`` is ``pulse`` — the fork's door-strike lesson:
-    a switch holding ``on`` kept the strike energised (0.10.x, #466);
-    since 8.0 the intercom honours ``pulse`` [D SF 3526].
-    """
+    """One ``Pushbutton`` output of an intercom [D §Intercom 3527-3530]."""
 
     uuid_action: str
     name: str
@@ -329,162 +320,207 @@ class IntercomOutput:
 
     @property
     def pulse_command(self) -> str:
-        """``pulse`` — one impulse on the output [D SF 3526]."""
+        """Return the door-strike word: one impulse, never a held ``on``.
+
+        A held ``on`` keeps the strike energised is another client's field
+        guidance [X]; ``pulse`` is handled by the outputs since 8.0
+        [D §Intercom 3529-3530, LC-A.10-6 to confirm on hardware].
+        """
         return "pulse"
 
 
-def _intercom_outputs(control: Control) -> tuple[IntercomOutput, ...]:
-    """Collect the Pushbutton sub-controls of an intercom, in structure order."""
-    outputs: list[IntercomOutput] = []
-    for sub in control.sub_controls:
-        # Match the wire type field: until the Pushbutton class is
-        # registered the generic instance reports loxone_type "", but its
-        # declared type is still "Pushbutton" [D SF 3524].
-        if sub.type != "Pushbutton":
-            continue
-        if not sub.uuid_action:
-            continue
-        outputs.append(
-            IntercomOutput(
-                uuid_action=sub.uuid_action,
-                name=sub.name or sub.uuid_action,
-                active_state_uuid=sub.states.get("active") or None,
-            )
-        )
-    return tuple(outputs)
+def _pushbutton_output(sub: Control) -> IntercomOutput | None:
+    """Read one sub-control as an intercom output, or nothing when it is not one.
+
+    The match is on the wire ``type``, so no other control class has to be
+    loaded to read an intercom [D §Intercom 3527-3530].
+    """
+    if sub.type != _PUSHBUTTON_TYPE:
+        return None
+    return IntercomOutput(
+        uuid_action=sub.uuid_action,
+        name=sub.name,
+        active_state_uuid=sub.states.get(_PUSHBUTTON_ACTIVE_STATE) or None,
+    )
 
 
-def _answers_of(control: Control) -> tuple[str, ...]:
-    """Read the ``answers`` array: typed detail first, raw-state fallback [D SF 3584]."""
-    raw_states = control.raw.get("states")
-    raw_answers = raw_states.get("answers") if isinstance(raw_states, Mapping) else None
-    candidates: Iterable[object] = (control.details.get("answers"), raw_answers)
-    for candidate in candidates:
-        payload = candidate
-        if isinstance(payload, str):
+def _outputs(control: Control) -> tuple[IntercomOutput, ...]:
+    """Return the ``Pushbutton`` outputs of an intercom, in sub-control order."""
+    return tuple(output for output in (_pushbutton_output(sub) for sub in control.sub_controls) if output is not None)
+
+
+def _answer_texts(payload: object) -> tuple[str, ...]:
+    """Read the v2 ``answers`` state through every shape this repository has seen.
+
+    The document states only "Array of Answers" [D §IntercomV2 3581-3582]; the
+    JSON-string, ``details``-copy and uuid-only shapes are decoder tolerance
+    for payloads never captured here [I — LC-A.10-6]. An entry that is only a
+    uuid yields no text.
+    """
+    texts = [text for entry in _answer_entries(payload) if (text := _answer_entry(entry))]
+    return tuple(texts)
+
+
+def _answer_entries(payload: object) -> tuple[object, ...]:
+    """Return the answer entries of whichever shape arrived."""
+    if isinstance(payload, str):
+        text = payload.strip()
+        if text.startswith(("[", "{")):
             try:
-                payload = json.loads(payload)
+                payload = json.loads(text)
             except ValueError:
-                continue
-        if isinstance(payload, list):
-            return tuple(item for item in payload if isinstance(item, str))
+                return (text,) if text else ()
+        else:
+            return (text,) if text else ()
+    if isinstance(payload, Mapping):
+        nested = payload.get(_ANSWERS_STATE)
+        return _answer_entries(nested) if nested is not None else (payload,)
+    if isinstance(payload, list):
+        return tuple(payload)
     return ()
 
 
+def _answer_entry(entry: object) -> str:
+    """Return the text of one answer entry, or the empty string for none."""
+    if isinstance(entry, dict):
+        for key in ("answer", "text", "value"):
+            candidate = entry.get(key)
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        return ""
+    text = _text(entry)
+    return "" if not text or _is_loxone_id(text) else text
+
+
+def _is_loxone_id(text: str) -> bool:
+    """Report whether an entry is nothing but a Loxone object id.
+
+    The id shape belongs to ``docs/spec/structure.md`` SR-4.3: four lowercase
+    hex groups of 8-4-4-16. An answer entry in that shape carries no text
+    [I — LC-A.10-6].
+    """
+    groups = text.casefold().split("-")
+    if len(groups) != len(_ID_GROUP_LENGTHS):
+        return False
+    return all(
+        len(group) == width and all(char in _HEX_DIGITS for char in group)
+        for group, width in zip(groups, _ID_GROUP_LENGTHS, strict=True)
+    )
+
+
 class Intercom(Control):
-    """Loxone Intercom (v1, Door Controller) — SF v17 3439-3530."""
+    """The Loxone Intercom [D §Intercom 3439-3530]."""
 
     loxone_type: ClassVar[str] = "Intercom"
 
     @property
     def outputs(self) -> tuple[IntercomOutput, ...]:
-        """The 0-3 ``Pushbutton`` outputs [D SF 3524-3526]."""
-        return _intercom_outputs(self)
+        """Return the pushbutton outputs (ids 0-3) [D §Intercom 3527-3528]."""
+        return _outputs(self)
 
     @property
     def stores_bell_images(self) -> bool:
-        """``details.lastBellEventImages`` — the Miniserver stores bell pictures [D SF 3453-3456, since 8.3]."""
-        return bool(self.details.get("lastBellEventImages"))
+        """Report whether recorded bell images are fetchable, 8.3+ [D §Intercom 3460-3463]."""
+        return _digital(self.details.get(_BELL_IMAGES_DETAIL)) is True
 
     @staticmethod
     def bell_active(raw: object) -> bool | None:
-        """Decode a pushed ``bell`` value — see :func:`bell_active`."""
+        """Decode a ``bell`` value (see :func:`bell_active`)."""
         return bell_active(raw)
 
     @staticmethod
     def last_bell_events(raw: object) -> tuple[str, ...]:
-        """Split a pushed ``lastBellEvents`` value — see :func:`parse_last_bell_events`."""
+        """Split ``lastBellEvents`` (see :func:`parse_last_bell_events`)."""
         return parse_last_bell_events(raw)
 
     def answer_command(self) -> str:
-        """``answer`` — deactivate the bell [D SF 3519-3520]."""
+        """Return the word that deactivates the bell [D §Intercom 3525-3526]."""
         return "answer"
 
     @staticmethod
     def secured_details_request(uuid: str) -> str:
-        """Encrypted request path — see :func:`secured_details_request`."""
+        """Build the secured-details request (see :func:`secured_details_request`)."""
         return secured_details_request(uuid)
 
     @staticmethod
     def parse_secured_details(raw: object) -> SecuredDetails | None:
-        """Parse the reply — see :func:`parse_secured_details`."""
+        """Decode a secured-details reply (see :func:`parse_secured_details`)."""
         return parse_secured_details(raw)
 
     @staticmethod
     def resolve_stream_url(details: SecuredDetails, parts: StreamAddressParts) -> str:
-        """Replace the URL placeholders — see :meth:`SecuredDetails.resolve_stream_url`."""
+        """Resolve the stream URL placeholders of ``details`` (see :meth:`SecuredDetails.resolve_stream_url`)."""
         return details.resolve_stream_url(parts)
 
 
 class IntercomV2(Control):
-    """Loxone Intercom Gen 2 — SF v17 3531-3631.
-
-    ``details.serialNo`` is a device serial [D SF 3543]: redact it before
-    it enters a log or fixture (skill ``untrusted-input``); this class
-    deliberately offers no accessor for it.
-    """
+    """The Loxone Intercom V2 [D §IntercomV2 3531-3631]."""
 
     loxone_type: ClassVar[str] = "IntercomV2"
 
     @property
     def outputs(self) -> tuple[IntercomOutput, ...]:
-        """The 0-N ``Pushbutton`` outputs [D SF 3629-3630]."""
-        return _intercom_outputs(self)
+        """Return the pushbutton outputs (ids 0-N) [D §IntercomV2 3624-3625]."""
+        return _outputs(self)
 
     @property
     def answers(self) -> tuple[str, ...]:
-        """The configured answer texts [D SF 3584].
-
-        The document files ``answers`` under *States*, real structure files
-        under *details* [O fork fixture] — both are read, the typed
-        ``details`` mapping first; a JSON-string form is accepted.
-        """
-        return _answers_of(self)
+        """Return the answer texts (see :func:`_answer_texts`)."""
+        return _answer_texts(self.states.get(_ANSWERS_STATE))
 
     @property
     def address_state_uuid(self) -> str | None:
-        """The ``address`` state uuid (the device's resolved IP) [D SF 3574-3576]."""
-        return self.states.get("address") or None
+        """Return the uuid of the ``address`` state [D §IntercomV2 3579-3580]."""
+        return self.states.get(_ADDRESS_STATE) or None
 
     @staticmethod
     def bell_active(raw: object) -> bool | None:
-        """Decode a pushed ``bell`` value — see :func:`bell_active`."""
+        """Decode a ``bell`` value (see :func:`bell_active`)."""
         return bell_active(raw)
 
     @staticmethod
     def device_state(raw: object) -> IntercomDeviceState | None:
-        """Decode ``deviceState`` (0-3, newer codes → ``UNKNOWN``) [D SF 3596-3601]."""
-        return _device_state(raw)
+        """Decode ``deviceState`` by table; an unnamed code is *unknown* [D §IntercomV2 3591-3595]."""
+        code = _whole(raw)
+        if code is None:
+            return None
+        return INTERCOM_DEVICE_STATES.get(code, IntercomDeviceState.UNKNOWN)
 
     @staticmethod
     def muted(raw: object) -> bool | None:
-        """Decode the ``muted`` (Qb) flag [D SF 3586-3587]."""
-        return raw_bool(raw)
+        """Decode ``muted`` — the Qb output [D §IntercomV2 3583-3584]."""
+        return _digital(raw)
 
     def answer_command(self) -> str:
-        """``answer`` — deactivate the bell [D SF 3603-3604]."""
+        """Return the word that deactivates the bell [D §IntercomV2 3607-3608]."""
         return "answer"
 
     def mute_command(self, *, muted: bool) -> str:
-        """``mute/1`` / ``mute/0`` — mute or unmute the control block [D SF 3609-3610]."""
+        """Build ``mute/1`` or ``mute/0`` for the control block [D §IntercomV2 3612-3613]."""
         return "mute/1" if muted else "mute/0"
 
     def play_answer_command(self, index: int) -> str:
-        """``playTts/{idx}`` — play answer number ``idx`` [D SF 3606-3608]."""
-        if index < 0:
-            msg = f"answer index must be >= 0, got {index}"
-            raise ValueError(msg)
-        return f"playTts/{index}"
+        """Build ``playTts/{idx}`` for one answer text [D §IntercomV2 3609-3611].
+
+        The index is an enumeration of the delivered answers, so a negative or
+        non-integral index names nothing and refuses instead of sending.
+        """
+        whole = _whole(index)
+        if whole is None or whole < 0:
+            msg = "answer index must be a non-negative integer"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        return f"playTts/{whole}"
 
     @staticmethod
     def stream_url_from_address(address: str) -> str:
-        """Build the third-party v2 stream URL ``http://{address}/mjpg/video.mjpg`` [X].
+        """Build the direct MJPG stream URL of a v2 device.
 
-        [I→LC-A.10-6, verification debt 6] the stream path is *not* in the
-        structure file; this is homebridge-loxone-proxy's observation,
-        kept behind one helper so a live check can flip it in one place.
+        [X — another client's knowledge, not a structure-file fact; LC-A.10-6
+        asks a volunteer to confirm it. This one constant is the flip point, so
+        a confirmed negative deletes it.]
         """
-        return f"http://{address}{V2_STREAM_SUFFIX}"
+        return f"http://{address}{_STREAM_PATH_FROM_ADDRESS}"
 
 
+#: The intercom types this module registers with the area registry.
 TYPES: tuple[type[Control], ...] = (Intercom, IntercomV2)

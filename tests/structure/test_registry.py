@@ -1,92 +1,199 @@
-"""Control-type registry: stubs, no double registration (WP-A.8 skeleton).
+"""The typed class a control gets, its registry hook, and the debug line (SR-3.9).
 
-A.9-A.12 fill the area modules; this pins the contract between them: one
-module per area, ``TYPES`` per module, one name per type across all of them
-(``build_registry`` raises at import otherwise), and the parser's fallback
-to the plain base class for unknown types [policy R4 §3.8].
+SR-3.9 assigns three things to this layer: consult the registry hook, hand out
+the *generic* control for a name nothing registers (an empty type means "do not
+visualise", so `visualised` is exactly "the type string is not empty"), and log
+each unknown type **once per process** at debug level.
+
+The table lives where `docs/spec/controls/README.md` §Registration puts it —
+``aioloxone.controls.CONTROL_TYPES``, filled by each family module through the
+shared module — and that package imports *this* one, so the parser reads it
+**at parse time** behind a function-local import.  The tests below therefore
+register a class of their own rather than depending on which families have
+landed: `test_a_registered_class_is_the_one_parsed_out` would fail the moment
+the lookup moved back to import time or stopped consulting the table at all.
 """
 
 from __future__ import annotations
 
-import types
+import logging
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, ClassVar
+from uuid import uuid4
 
 import pytest
 
-from aioloxone.controls import AREA_MODULES, CONTROL_TYPES, build_registry
-from aioloxone.structure import Control
+from aioloxone.structure import parse
+from aioloxone.structure.model import Control, Structure
+
+if TYPE_CHECKING:
+    from _pytest.monkeypatch import MonkeyPatch
+
+_GENERIC_TYPE_FIELDS = ("loxone_type",)
 
 
-def test_area_modules_expose_types() -> None:
-    names = [module.__name__.rsplit(".", 1)[-1] for module in AREA_MODULES]
-    assert names == [
-        "lighting",
-        "inputs",
-        "shading",
-        "security",
-        "intercom",
-        "climate",
-        "daytimer",
-        "energy",
-        "media",
-        "weather",
-        "system",
-    ]
-    for module in AREA_MODULES:
-        assert isinstance(module.TYPES, tuple)
+def probe_type(prefix: str = "RegistryProbe") -> str:
+    """A type string no other test in the process has seen (the log set is per-process)."""
+    return f"{prefix}{uuid4().hex}"
 
 
-def test_no_two_modules_register_the_same_type() -> None:
-    """The real registry today (and after A.9-A.12) has no shadowed names."""
-    total = sum(len(module.TYPES) for module in AREA_MODULES)
-    assert len(CONTROL_TYPES) == total
+def one_control_document(control_type: str, name: str = "Probe Block") -> dict[str, Any]:
+    """A one-control document with an invented name and key."""
+    return {"controls": {"a1000000-0000-0000-ffff000000000001": {"name": name, "type": control_type}}}
 
 
-def test_registry_is_read_only() -> None:
-    with pytest.raises(TypeError):
-        CONTROL_TYPES["Switch"] = Control  # type: ignore[index]
+def parse_structure_document(document: dict[str, Any]) -> Control:
+    """Parse a one-control document and hand back its single control."""
+    parsed = parse.parse_structure(document)
+    return parsed.controls["a1000000-0000-0000-ffff000000000001"]
 
 
-def _module_with(*classes: type[Control]) -> types.ModuleType:
-    module = types.ModuleType("temp_area")
-    module.TYPES = classes  # type: ignore[attr-defined]
-    return module
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ProbeControl(Control):
+    """A stand-in for a per-type class: exactly what R.2c declares on a subclass.
+
+    The subclass contract of ``aioloxone/controls/__init__.py`` — behaviour over
+    the frozen base fields, one ``loxone_type`` naming the Loxone type, no extra
+    ``__init__`` fields — so the parser can build it with the generic field set.
+    """
+
+    loxone_type: ClassVar[str] = "ProbeTypedType"
+
+    @property
+    def probe_marker(self) -> str:
+        """The one thing that tells a built-by-registry control from a generic one."""
+        return "typed"
 
 
-def _named(name: str) -> type[Control]:
-    return type(f"ControlFor{name}", (Control,), {"loxone_type": name})
+def register_type(monkeypatch: MonkeyPatch, control_type: str, control_class: type[Control]) -> None:
+    """Add one row to the registry table for the duration of one test."""
+    from aioloxone import controls
+
+    monkeypatch.setattr(controls, "CONTROL_TYPES", MappingProxyType({control_type: control_class}))
 
 
-def test_duplicate_registration_raises() -> None:
-    first = _module_with(_named("Switch"))
-    second = _module_with(_named("Switch"))
-    with pytest.raises(ValueError, match="registered twice"):
-        build_registry([first, second])
+def test_generic_control_declares_the_registry_hook() -> None:
+    """SR-3.9: the hook is the class-level type declaration, empty on the generic shape."""
+    assert Control.loxone_type == ""
+    assert all(hasattr(Control, field) for field in _GENERIC_TYPE_FIELDS)
 
 
-def test_empty_loxone_type_raises() -> None:
-    with pytest.raises(ValueError, match="empty loxone_type"):
-        build_registry([_module_with(type("NoName", (Control,), {}))])
+def test_a_subclass_declares_a_type_without_changing_the_generic_shape() -> None:
+    """The registry hook is additive: the base keeps its empty declaration."""
+    assert _ProbeControl.loxone_type == "ProbeTypedType"
+    assert Control.loxone_type == ""
+    typed = _ProbeControl(uuid="a1000000-0000-0000-ffff000000000001")
+    assert typed.type == ""
+    assert typed.visualised is True  # the generic fields still work
+    assert typed.probe_marker == "typed"
 
 
-def test_registry_maps_names_to_classes() -> None:
-    switch = _named("Switch")
-    registry = build_registry([_module_with(switch), _module_with(_named("Dimmer"))])
-    assert registry["Switch"] is switch
+def test_a_registered_class_is_the_one_parsed_out(monkeypatch: MonkeyPatch) -> None:
+    """SR-3.9: a known type name yields the registered class, not the generic one.
+
+    The table is consulted **while parsing** — this test registers its row after
+    ``aioloxone.structure.parse`` was imported, and a lookup frozen at import
+    time would still hand out ``Control``.
+    """
+    register_type(monkeypatch, "ProbeTypedType", _ProbeControl)
+    control = parse_structure_document(one_control_document("ProbeTypedType"))
+    assert type(control) is _ProbeControl
+    assert control.probe_marker == "typed"
+    assert control.type == "ProbeTypedType"
+    assert control.visualised is True
 
 
-def test_parser_instantiates_registered_class(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A registered subclass is what the parser builds — proven with a
-    temporary registry entry (A.9 fills the real area modules)."""
-    import aioloxone.controls as controls_module
-    import aioloxone.structure.parse as parse_module
+def test_a_registered_sub_control_gets_its_class_too(monkeypatch: MonkeyPatch) -> None:
+    """The registry decides sub-controls by the same rule as parents (SR-4.5 with SR-3.9)."""
+    register_type(monkeypatch, "ProbeTypedType", _ProbeControl)
+    document = {
+        "controls": {
+            "a1000000-0000-0000-ffff000000000001": {
+                "name": "Parent",
+                "type": "Switch",
+                "subControls": {"child": {"name": "Child", "type": "ProbeTypedType"}},
+            }
+        }
+    }
+    parent = parse.parse_structure(document).controls["a1000000-0000-0000-ffff000000000001"]
+    assert type(parent) is Control  # nothing registered this row names "Switch"
+    (child,) = parent.sub_controls
+    assert type(child) is _ProbeControl
+    assert child.parent == parent.uuid
 
-    class Registered(Control):
-        loxone_type = "MysteryBlock"
 
-    # parse.py imports the registry lazily (controls-first import order,
-    # WP-A.9), so the patch goes on aioloxone.controls itself.
-    monkeypatch.setattr(controls_module, "CONTROL_TYPES", {**CONTROL_TYPES, "MysteryBlock": Registered})
-    from conftest import load
+def test_the_registered_class_is_read_at_parse_time_not_import_time(monkeypatch: MonkeyPatch) -> None:
+    """The same type string flips from generic to typed when the table gains a row."""
+    assert type(parse_structure_document(one_control_document("ProbeTypedType"))) is Control
+    register_type(monkeypatch, "ProbeTypedType", _ProbeControl)
+    assert type(parse_structure_document(one_control_document("ProbeTypedType"))) is _ProbeControl
 
-    structure = parse_module.parse_structure(load("edge-cases.json"))
-    assert type(structure.controls["a1000000-0000-0000-ffff000000000001"]) is Registered
+
+@pytest.mark.parametrize("loxone_type", [probe_type("UnknownA"), probe_type("UnknownB"), "NotYetTypedType"])
+def test_an_unknown_type_yields_the_generic_control(loxone_type: str) -> None:
+    """SR-3.9: an unknown type name yields the generic shape (``SP-14``)."""
+    control = parse_structure_document(one_control_document(loxone_type))
+    assert type(control) is Control
+    assert control.type == loxone_type
+    assert control.visualised is True
+
+
+def test_an_empty_type_yields_the_generic_control_and_is_not_visualised() -> None:
+    """SR-3.9: an empty type means *do not visualise* [D v17 p. 15], not "unknown" (``SP-15``)."""
+    control = parse_structure_document(one_control_document(""))
+    assert type(control) is Control
+    assert control.type == ""
+    assert control.visualised is False
+
+
+def test_house_types_are_all_generic_or_registered(house: Structure) -> None:
+    """The house is typed through the table, whatever rows the families registered."""
+    from aioloxone.controls import CONTROL_TYPES
+
+    types = {control.type for control in house.all_controls.values()}
+    assert len(types) > 10  # the fixture really carries many families
+    for control in house.all_controls.values():
+        assert type(control) is CONTROL_TYPES.get(control.type, Control)
+
+
+def test_unknown_type_is_logged_once_per_process(caplog: pytest.LogCaptureFixture) -> None:
+    """SR-3.9: two controls of one new type produce one debug line, not two."""
+    loxone_type = probe_type()
+    document = {
+        "controls": {
+            "a1000000-0000-0000-ffff000000000001": {"name": "First Probe", "type": loxone_type},
+            "a2000000-0000-0000-ffff000000000002": {"name": "Second Probe", "type": loxone_type},
+        }
+    }
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse.parse_structure(document)
+        parse.parse_structure(document)  # a second parse adds nothing: the set is per-process
+    records = [record for record in caplog.records if loxone_type in record.getMessage()]
+    assert len(records) == 1
+    assert records[0].levelno == logging.DEBUG
+
+
+def test_a_registered_type_is_never_logged(caplog: pytest.LogCaptureFixture, monkeypatch: MonkeyPatch) -> None:
+    """A known name is not "unknown": the noise-control line is for names nothing registers."""
+    register_type(monkeypatch, "ProbeTypedType", _ProbeControl)
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse.parse_structure(one_control_document("ProbeTypedType"))
+    assert not [record for record in caplog.records if "no registered class" in record.getMessage()]
+
+
+def test_the_type_note_carries_no_project_text(caplog: pytest.LogCaptureFixture) -> None:
+    """SR-7.5: the debug line names the type, never the control's project-chosen name."""
+    loxone_type = probe_type()
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse.parse_structure(one_control_document(loxone_type, name="Secret Kitchen Name"))
+    message = "\n".join(record.getMessage() for record in caplog.records)
+    assert loxone_type in message
+    assert "Secret Kitchen Name" not in message
+
+
+def test_an_empty_type_is_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """A type of ``""`` is "do not visualise", not an unknown type to report."""
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse.parse_structure(one_control_document("", name="Hidden Block"))
+    assert not [record for record in caplog.records if "no registered class" in record.getMessage()]

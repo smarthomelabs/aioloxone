@@ -68,7 +68,7 @@ PATCH_CHAIN = (PATCH_PATH, PATCH_DIR / "26-gitleaks-loxone-state-uuids.patch")
 #: Files holding synthetic NFC codes; the allowlist must keep covering them.
 NFC_FILES = (
     "tests/fixtures/structure/edge-cases.json",
-    "tests/fixtures/structure/fork-synthetic.json",
+    "tests/fixtures/structure/synthetic-house.json",
     "tests/controls/test_security.py",
 )
 #: Files holding synthetic key material under a ``FAKE_*`` name.

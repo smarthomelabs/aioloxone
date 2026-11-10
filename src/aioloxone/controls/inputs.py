@@ -1,33 +1,38 @@
-"""Pushbuttons, sliders, text/radio/value inputs and info-only blocks (WP-A.9).
+"""Inputs, switching and info controls.
 
-Typed :class:`~aioloxone.structure.model.Control` subclasses and pure helpers for the input/sensor block family:
-Switch, TimedSwitch, Pushbutton, UpDownDigital, UpDownAnalog, Slider, ValueSelector, Radio, TextInput,
-InfoOnlyAnalog, InfoOnlyDigital, InfoOnlyText and TextState.
-
-Ported behaviour comes from the PyLoxone fork at ``d266d8e`` (``switch.py``, ``button.py``, ``select.py``,
-``number.py``, ``text.py``, ``binary_sensor.py``, ``sensor.py``), working on the A.8 typed model in neutral types —
-no Home Assistant import, no HA device classes (the device class mapping is the integration's, B.13).
-
-Evidence tags follow skill ``loxone-protocol``: [D] *Structure File* v17, [O] observed (fork ``F#<n>``), [I]
-inferred behind a named helper with a ``LC-A.9-<n>`` entry in ``LIVE- CHECKS.md``. Command builders return the
-command part for ``jdev/sps/io/<uuidAction>/<command>`` — ``aioloxone.protocol.commands.io()`` (A.4) wraps it; it
-does not exist on this branch yet.
+Families: ``Switch``, ``TimedSwitch``, ``Pushbutton``, ``UpDownDigital``,
+``UpDownAnalog``, ``Slider``, ``ValueSelector``, ``Radio``, ``TextInput``,
+``InfoOnlyAnalog``, ``InfoOnlyDigital``, ``InfoOnlyText``, ``TextState``.
+Behaviour comes from ``docs/spec/controls/inputs.md`` and the shared rules of
+``docs/spec/controls/README.md``; source anchors (Structure File v17 section
+and line ranges) are quoted per rule.
+A command builder returns the **action segment only** — ``on``, ``reset``,
+``5``, the escaped text of a ``TextInput`` — never a route
+(README §Command construction); the transport prepends
+``jdev/sps/io/{uuidAction}/``.  An argument outside its documented domain
+refuses with ``LoxoneArgumentError(reason="argument_out_of_range")`` and
+never reaches the wire (README §Arguments out of range).
+``typed_states`` carries, per documented state, the **uuid** the block
+reports it under (``None`` when the block reports that state not at all) —
+the id a consumer subscribes with.  ``typed_details`` carries the parsed
+detail values.  ``decode(state_name, raw)`` turns a streamed raw value into
+the typed reading, and answers ``None`` — no information — for a value it
+cannot read and for a state this family does not model.
 """
 
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Final, cast
+from typing import ClassVar, Final
 
+from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
+from ._shared import format_wire_number, number_argument, raw_bool, raw_number, whole_number
 
 __all__ = [
     "LOXONE_ERROR_VALUE",
@@ -86,80 +91,95 @@ __all__ = [
     "updown_pulse_command",
 ]
 
-#: The Miniserver's "no reading" sentinel on analog streams: the fork's
-#: ``ERROR_VALUE`` == -1, which the fork mapped to *no value* (PS-09) [O].
-#: Whether a real -1 reading can occur on an InfoOnlyAnalog is not
-#: documented — same open question as the fork, kept in one place.
-LOXONE_ERROR_VALUE: Final = -1.0
+#: Deprecated and unused — kept only because the interface snapshot names it.
+#: The general analog decoder carries **no** "-1 means no reading" marker:
+#: ``docs/spec/controls/inputs.md`` §Analog values retires the rule (a genuine
+#: -1 °C on a frost, soil or rain sensor is a reading, and a marker would
+#: delete it silently), and each named state owns its own marker table
+#: (``deactivationDelay`` here, ``sequenceColorIdx`` in
+#: ``aioloxone.controls.lighting``, ``direction`` in shading, the price and
+#: empty-register readings in energy, ``currentZone`` in irrigation).  Nothing
+#: in this library reads this constant; its removal is the owner's snapshot
+#: step under the CG-G10 "keep, deprecate, do not remove" ruling.
+LOXONE_ERROR_VALUE: Final[float] = -1.0
 
-#: Cap of a text state value (the fork's ``MAX_TEXT_LENGTH``; HA rejects
-#: longer states — the constant is neutral so B can import it) [X fork].
-MAX_TEXT_STATE_LENGTH: Final = 255
+#: Presentation-side display length for a ``TextState`` text.  Kept only
+#: because the interface snapshot names it; **no document states a length**
+#: [D absence] and nothing in this library truncates — a ``TextInput`` or
+#: ``TextState`` text is delivered exactly as received
+#: (``docs/spec/controls/inputs.md`` §TextInput: "No truncation happens
+#: library-side").  A consumer that renders into a fixed-width field applies
+#: its own cap.
+MAX_TEXT_STATE_LENGTH: Final[int] = 255
 
-
-# ---------------------------------------------------------------------------
-# pure helpers
-# ---------------------------------------------------------------------------
-
-
-def _strict_number(value: object) -> float | None:
-    """Numeric value or numeric string (finite); ``bool`` is not a number."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, str):
-        try:
-            value = float(value.strip())
-        except ValueError:
-            return None
-    if not isinstance(value, int | float) or not math.isfinite(value):
-        return None
-    return float(value)
-
-
-def _opt_int(value: object) -> int | None:
-    number = _strict_number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
+#: Characters a ``TextInput`` payload escapes, in order — ``%`` first so an
+#: escape sequence already in the text cannot masquerade as one produced here.
+#: Everything else (spaces, non-ASCII, ``;`` and parentheses) goes raw.  This
+#: table is the single flip point for **LC-A.9-5** (minimal escaping versus the
+#: blanket percent-encoding the audio ``tts`` builder deliberately applies).
+_TEXT_INPUT_ESCAPES: Final[tuple[tuple[str, str], ...]] = (
+    ("%", "%25"),
+    ("/", "%2F"),
+    ("?", "%3F"),
+    ("#", "%23"),
+)
 
 
 def digital_value_is_on(value: object) -> bool | None:
-    """Decode a digital sensor value from the wire [O/I], fork ``binary_sensor.py:95`` (WP-7.3).
+    """Decode a digital on/off state: ``True``, ``False`` or ``None``.
 
-    ``None`` means *no information* — the caller keeps its previous state (and stays unknown
-    before the first value):
-
-    * ``bool``: as it is.
-    * number: above zero is on (a smoke level of 0.5 or 2 is an alarm) [O].
-    * string that parses as a number: the number rule — ``"0"`` and ``"0.0"`` are off (the
-      shared upstream bug read every non-``"off"`` string, ``"0"`` included, as on [X]).
-    * ``"on"`` / ``"off"`` in any case: as they say.
-    * empty string or anything else: no information.
+    This table **is** the decoder's contract
+    (``docs/spec/controls/inputs.md`` §Digital on/off — the shared primitive
+    lives in :func:`aioloxone.controls._shared.raw_bool`, so every family
+    reads a digital state the same way):
+    * ``True``/``False`` pass through;
+    * a number greater than 0 is on, a number ≤ 0 (0 and -1 included) is off —
+      the documented value tables are 0/1;
+    * a string that parses as a number follows the number rule, so ``"0"`` is
+      **off** (the historically shipped "any string that is not ``off`` is on"
+      reading is a defect, not a requirement);
+    * ``"on"``/``"off"`` mean what they say, any case, trimmed;
+    * the empty string, junk and every other shape are ``None``: no
+      information, so the consumer keeps its previous state.
     """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int | float):
-        return value > 0
-    if isinstance(value, str):
-        text = value.strip().lower()
-        try:
-            number = float(text)
-        except ValueError:
-            if text == "on":
-                return True
-            if text == "off":
-                return False
-        else:
-            return number > 0
-    return None
+    return raw_bool(value)
+
+
+def analog_value(value: object) -> float | None:
+    """Decode an analog state as a reading, or ``None`` for no reading.
+
+    Every number passes — negatives, zero and ``-1.0`` included, because
+    -1 on an analog value **is a reading, not "no reading"**
+    (``docs/spec/controls/inputs.md`` §Analog values; the document reserves no
+    number for "no value" and reports a bad analog reading in a *second*
+    state, ``error``, where it wants one flagged).  A string that parses as a
+    number becomes that number, trimmed (``" -1 "`` → ``-1.0``); the result is
+    always a float, so an integer input widens.  ``None``, a boolean, a
+    container, a blank or non-numeric string, and a non-finite number are
+    ``None`` — README §Value reading rules 1-4.
+    """
+    return raw_number(value)
+
+
+def timed_switch_is_on(deactivation_delay: float | None) -> bool | None:
+    """Decide a ``TimedSwitch`` from its countdown alone.
+
+    ``0`` → off, ``-1`` → permanently on, any other value → counting down
+    (active) [D §TimedSwitch 5787-5791]; ``None`` (no value reported) →
+    ``None``.  Each of the three numeric readings is a fact — none of them is
+    "missing".
+    """
+    if deactivation_delay is None:
+        return None
+    if deactivation_delay == 0:
+        return False
+    if deactivation_delay == -1:
+        return True
+    return True
 
 
 class DigitalKind(StrEnum):
-    """Neutral kind vocabulary an ``InfoOnlyDigital`` may represent [I].
-
-    This is the inference result before any Home Assistant device class mapping (which
-    stays in B.13).
-    """
+    """What an ``InfoOnlyDigital`` block appears to sense (best effort)."""
 
     OPENING = "opening"
     DOOR = "door"
@@ -173,259 +193,225 @@ class DigitalKind(StrEnum):
     POWER = "power"
 
 
-def _normalize_label(label: object) -> str | None:
-    """Normalise a text label to its canonical lowercase space-normalised form [O fork ``binary_sensor.py:129``].
-
-    ``None`` for non-strings.
-    """
-    if not isinstance(label, str):
-        return None
-    normalized = " ".join(label.split())
-    return normalized.casefold() or None
-
-
-#: on/off text phrase → kind. Both sources are user data in any language,
-#: so the table carries the common EN/DE spellings; unknown text degrades
-#: to ``None`` [I, fork ``binary_sensor.py:55``, unverified LC-A.9-6].
-_DIGITAL_TEXT_PHRASES: Mapping[str, DigitalKind] = MappingProxyType(
-    {
-        "open": DigitalKind.OPENING,
-        "closed": DigitalKind.OPENING,
-        "offen": DigitalKind.OPENING,
-        "zugefallen": DigitalKind.OPENING,
-        "door open": DigitalKind.DOOR,
-        "door closed": DigitalKind.DOOR,
-        "tür offen": DigitalKind.DOOR,
-        "tür zu": DigitalKind.DOOR,
-        "moving": DigitalKind.MOVING,
-        "motion": DigitalKind.MOTION,
-        "bewegung": DigitalKind.MOTION,
-        "bewegung erkannt": DigitalKind.MOTION,
-        "smoke": DigitalKind.SMOKE,
-        "rauch": DigitalKind.SMOKE,
-        "gas": DigitalKind.GAS,
-        "water leak": DigitalKind.MOISTURE,
-        "flood": DigitalKind.MOISTURE,
-        "water": DigitalKind.MOISTURE,
-        "wasserschaden": DigitalKind.MOISTURE,
-        "vibration": DigitalKind.VIBRATION,
-        "window open": DigitalKind.WINDOW,
-        "window closed": DigitalKind.WINDOW,
-        "fenster offen": DigitalKind.WINDOW,
-        "fenster zu": DigitalKind.WINDOW,
-    }
+#: Classification table for :func:`infer_digital_kind`: most specific first, so
+#: a "Door open / Door closed" pair reads as a door and not as a bare opening.
+#: English phrases only — the table is data, not control flow, and it is the
+#: single flip point for **LC-A.9-6** (the real on/off phrase inventory).
+_KIND_BY_PHRASE: Final[tuple[tuple[DigitalKind, tuple[str, ...]], ...]] = (
+    (DigitalKind.DOOR, ("door",)),
+    (DigitalKind.WINDOW, ("window",)),
+    (DigitalKind.SMOKE, ("smoke",)),
+    (DigitalKind.GAS, ("gas",)),
+    (DigitalKind.MOISTURE, ("moisture", "wet", "dry", "water leak")),
+    (DigitalKind.VIBRATION, ("vibration",)),
+    (DigitalKind.MOTION, ("motion", "movement detected")),
+    (DigitalKind.MOVING, ("moving", "standstill")),
+    (DigitalKind.POWER, ("power", "mains")),
+    (DigitalKind.OPENING, ("open", "closed", "opening", "contact")),
 )
 
-#: category name substring → kind (EN/DE, lowercase) [I, fork
-#: ``binary_sensor.py:83``, unverified LC-A.9-6].
-_DIGITAL_CATEGORY_KEYWORDS: tuple[tuple[tuple[str, ...], DigitalKind], ...] = (
-    (("door", "tür"), DigitalKind.DOOR),
-    (("window", "fenster"), DigitalKind.WINDOW),
-    (("motion", "bewegung"), DigitalKind.MOTION),
-    (("smoke", "rauch"), DigitalKind.SMOKE),
-    (("gas",), DigitalKind.GAS),
-    (("water", "leak", "flood", "wasserschaden"), DigitalKind.MOISTURE),
-    (("vibration",), DigitalKind.VIBRATION),
-    (("energy", "power"), DigitalKind.POWER),
+#: Category names that name a kind outright, same specificity order.
+_KIND_BY_CATEGORY: Final[tuple[tuple[DigitalKind, str], ...]] = (
+    (DigitalKind.DOOR, "door"),
+    (DigitalKind.WINDOW, "window"),
+    (DigitalKind.SMOKE, "smoke"),
+    (DigitalKind.GAS, "gas"),
+    (DigitalKind.MOISTURE, "moisture"),
+    (DigitalKind.VIBRATION, "vibration"),
+    (DigitalKind.MOTION, "motion"),
+    (DigitalKind.MOVING, "moving"),
+    (DigitalKind.POWER, "power"),
+    (DigitalKind.OPENING, "opening"),
 )
 
 
 def infer_digital_kind(details: Mapping[str, object] | None, category: str | None) -> DigitalKind | None:
-    """Infer what an ``InfoOnlyDigital`` represents [I, fork ``binary_sensor.py:152``; live check F#16].
+    """Guess what an ``InfoOnlyDigital`` senses from its display pair.
 
-    Unverified (LC-A.9-6). The control's own on/off text (``details.text.{on,off}`` [D
-    InfoOnlyDigital Details]) wins over the category name; both are user data in any
-    language, everything is ``.get``-guarded, and unknown inputs degrade to ``None``
-    instead of aborting the caller. The result is the neutral :class:`DigitalKind`; the
-    Home Assistant device class mapping stays in B.13.
+    The block itself only reports ``text.on`` / ``text.off`` and a category;
+    the reading is a best-effort English table
+    (``docs/spec/controls/inputs.md`` §InfoOnly…, **LC-A.9-6**): every unknown
+    phrase yields *no kind* and the caller decides.  On/off texts are checked
+    before the category, most specific phrase first.
     """
-    text = details.get("text") if isinstance(details, Mapping) else None
-    if isinstance(text, Mapping):
-        for label in (text.get("on"), text.get("off")):
-            phrase = _normalize_label(label)
-            if phrase is not None and (kind := _DIGITAL_TEXT_PHRASES.get(phrase)) is not None:
-                return kind
+    texts: list[str] = []
+    if isinstance(details, Mapping):
+        display = details.get("text")
+        if isinstance(display, Mapping):
+            texts.extend(text for key in ("on", "off") if isinstance((text := display.get(key)), str))
+    normalised = [text.strip().casefold() for text in texts]
+    for kind, phrases in _KIND_BY_PHRASE:
+        if any(phrase in text for text in normalised for phrase in phrases):
+            return kind
     if isinstance(category, str):
-        needle = category.casefold()
-        for keywords, kind in _DIGITAL_CATEGORY_KEYWORDS:
-            if any(keyword in needle for keyword in keywords):
+        name = category.strip().casefold()
+        for kind, phrase in _KIND_BY_CATEGORY:
+            if phrase in name:
                 return kind
     return None
 
 
-def analog_value(value: object) -> object:
-    """Normalise an ``InfoOnlyAnalog`` stream value [O, fork ``sensor.py:361`` ``_analog_value`` (PS-09)].
-
-    ``None`` and the sentinel :data:`LOXONE_ERROR_VALUE` mean "no reading" and map to
-    ``None``; everything else passes through unchanged (the format string decides the
-    display).
-    """
-    if value is None:
-        return None
-    if isinstance(value, int | float) and not isinstance(value, bool) and float(value) == LOXONE_ERROR_VALUE:
-        return None
-    return value
-
-
 def text_state_icon_and_color(raw: object) -> Mapping[str, str]:
-    """Parse a TextState ``iconAndColor`` payload [D TextState States, since 13.1].
+    """Read a ``TextState`` ``iconAndColor`` object, never raising.
 
-    The payload is JSON ``{"icon": "Icons/….svg", "color": "#45864A"}``; anything that is
-    not a JSON object with non-blank string values yields an empty mapping (fork
-    ``sensor.py:1449``; payload shape seen live, F#25 [O/I], unverified LC-A.9-7).
+    The state is a JSON object shaped ``{"icon": "...", "color": "#rrggbb"}``
+    [D §TextState 5748-5757; its exact contents are **LC-A.9-7**].  Accept the
+    streamed JSON text or an already-parsed mapping; keep the string-valued
+    entries.  Anything absent, malformed or of another shape is the **empty
+    mapping** — an unreadable icon descriptor is a display gap, never an error
+    and never a fabricated icon.
     """
+    parsed: object = raw
     if isinstance(raw, str):
         try:
-            raw = json.loads(raw)
+            parsed = json.loads(raw)
         except ValueError:
-            return {}
-    if not isinstance(raw, Mapping):
-        return {}
-    parsed: dict[str, str] = {}
-    for key in ("icon", "color"):
-        value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            parsed[key] = value.strip()
-    return parsed
+            return MappingProxyType({})
+    if not isinstance(parsed, Mapping):
+        return MappingProxyType({})
+    entries = {key: value for key, value in parsed.items() if isinstance(key, str) and isinstance(value, str)}
+    return MappingProxyType(entries)
 
 
 def text_input_command(value: str) -> str:
-    """Build the wire payload for a TextInput command [D TextInput Commands ``{text}``].
+    """Build the ``TextInput`` action segment: the new text, escaped.
 
-    The new text goes out as one path segment.
-
-    Only what breaks that path is percent-encoded — ``%`` (first, so an existing ``%2F``
-    cannot pass for an escape), ``/``, ``?``, ``#``; everything else goes out raw, including
-    non-ASCII text and ``SET(Ap;Fav;4)``, which the README recipe sends raw on real hardware
-    [I, fork ``text.py:25`` WP-7.3/WP-7.8; not ``quote()``, which always encodes non-ASCII].
-    Unverified: LC-A.9-5 (F#31).
-
-    Lives here, not in ``protocol/commands`` (A.4), because that module does not exist yet
-    on this branch (WP-A.9 §"Code from earlier WPs").
+    Escape exactly ``%``, ``/``, ``?`` and ``#`` — ``%`` first — and send
+    everything else raw, spaces, non-ASCII and punctuation like ``SET(Ap;Fav;4)``
+    included [I — **LC-A.9-5**; the vector ``ctl-in-008`` pins this family's
+    rule, and the blanket percent-encoding the audio ``tts`` builder applies is
+    the alternative reading].  The result is the final segment: the transport
+    inserts it verbatim and never re-escapes (README §Command construction).
+    Nothing is truncated library-side.
     """
-    escaped = value.replace("%", "%25")
-    for char, code in (("/", "%2F"), ("?", "%3F"), ("#", "%23")):
-        escaped = escaped.replace(char, code)
+    escaped = value
+    for character, replacement in _TEXT_INPUT_ESCAPES:
+        escaped = escaped.replace(character, replacement)
     return escaped
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RadioOption:
-    """One option of a Radio block [D Radio Details ``outputs``].
-
-    ``number`` is the Loxone output id sent as the bare ``{id}`` command; the all-off entry uses number ``0`` (only
-    selectable via ``reset``) [D].
-    """
+    """One selectable Radio entry: its output id and its project label."""
 
     number: int
     label: str
 
 
-#: Fallback label of the all-off option when ``details.allOff`` names it
-#: only vaguely (fork ``select.py:25``) [I].
-_ALL_OFF_DEFAULT_LABEL: Final = "All off"
-
-
-def _dedupe_label(label: str, used: set[str]) -> str:
-    """Disambiguate duplicate labels with `` (2)``, `` (3)`` … [O fork ``select.py:60``].
-
-    Loxone does not enforce unique output names.
-    """
-    candidate = label
-    index = 2
-    while candidate in used:
-        candidate = f"{label} ({index})"
-        index += 1
-    used.add(candidate)
-    return candidate
-
-
 def radio_options(details: Mapping[str, object]) -> tuple[RadioOption, ...]:
-    """Build the option list of a Radio block from its details (port of fork ``select.py:72`` ``build_option_maps``).
+    """Build the selectable list of a ``Radio`` block from its details.
 
-    [D Radio Details]: ``outputs`` maps output ids (1-16, possibly with gaps) to names; the
-    options come out sorted by id, duplicate labels get a numeric suffix [O fork]. The all-
-    off option (number 0) is included **only when ``allOff`` carries a non-empty label** [D:
-    "Empty string if selecting neither one of the outputs is not an option"] — the fork also
-    offered it for an empty ``allOff`` string with a fallback label; the document wins (see
-    the report).
+    The id → label map is :func:`_radio_outputs`, read once; the list it returns
+    is then spelled out with the one choice the details add on top of it.
+    The "all off" option (id 0) is offered **only when ``allOff`` is a
+    non-empty label** — an empty ``allOff`` means the choice does not exist,
+    and no fallback label is invented [D §Radio 4857-4859 + S] — and the
+    remaining ids follow in ascending order, gaps included, because the
+    document's own numbering is the id [D §Radio 4860-4862].
     """
-    mapping = details if isinstance(details, Mapping) else {}
     options: list[RadioOption] = []
-    used: set[str] = set()
-    all_off = mapping.get("allOff")
-    if isinstance(all_off, str) and all_off.strip():
-        options.append(RadioOption(number=0, label=_dedupe_label(all_off.strip(), used)))
-    outputs = mapping.get("outputs")
-    if isinstance(outputs, Mapping):
-        numbered: list[tuple[int, str]] = []
-        for key, label in outputs.items():
-            number = _opt_int(key)
-            if number is not None and isinstance(label, str) and label.strip():
-                numbered.append((number, label.strip()))
-        for number, label in sorted(numbered):
-            options.append(RadioOption(number=number, label=_dedupe_label(label, used)))
+    all_off = details.get("allOff")
+    if isinstance(all_off, str) and all_off:
+        options.append(RadioOption(number=0, label=all_off))
+    outputs = _radio_outputs(details)
+    options.extend(RadioOption(number=number, label=outputs[number]) for number in sorted(outputs))
     return tuple(options)
 
 
+#: The map handed back when the details hold no usable ``outputs`` object: one
+#: pinned read-only empty mapping instead of a fresh proxy per read.
+_NO_OUTPUTS: Final[Mapping[int, str]] = MappingProxyType({})
+
+
+def _radio_output(pair: tuple[object, object]) -> tuple[int, str] | None:
+    """Read one ``outputs`` row as ``id → label``, or ``None`` when it is not one.
+
+    The key must read as a whole number (:func:`whole_number`, the one
+    whole-number read of this layer — an output id is counted, never
+    fractional) and the value must be text.  A row that fails either half is
+    not an output and contributes nothing: guessing a label would offer a
+    choice the project never made [D §Radio 4860-4862, [S] for the skip].
+    """
+    key, label = pair
+    number = whole_number(key)
+    if number is None or not isinstance(label, str):
+        return None
+    return number, label
+
+
+def _radio_outputs(details: Mapping[str, object]) -> Mapping[int, str]:
+    """Read ``details.outputs`` once: whole-number output id → label text.
+
+    ``outputs`` is an id → name map with ids 1-16 and gaps allowed [D §Radio
+    4860-4862]; every row goes through :func:`_radio_output` and the survivors
+    keep the order of the document.  A missing or non-object ``outputs`` is
+    :data:`_NO_OUTPUTS`.  The result is read-only, and it is the same map
+    :func:`radio_options` builds its list from and
+    :meth:`Radio.typed_details` publishes.
+    """
+    raw = details.get("outputs")
+    if not isinstance(raw, Mapping):
+        return _NO_OUTPUTS
+    rows = (_radio_output(pair) for pair in raw.items())
+    return MappingProxyType(dict(row for row in rows if row is not None))
+
+
 class UpDownDirection(StrEnum):
-    """One side of an UpDown rocker input."""
+    """Which half of a rocker input a command addresses."""
 
     UP = "up"
     DOWN = "down"
 
 
-def updown_pulse_command(direction: UpDownDirection) -> str:
-    """Return the documented pulse command for one rocker side: ``PulseUp`` / ``PulseDown`` [D].
+#: The six documented rocker command words, keyed by the output they address
+#: and the action they ask for: ``UpOn``/``UpOff`` and ``DownOn``/``DownOff``
+#: activate and deactivate the two outputs, ``PulseUp``/``PulseDown`` are the
+#: one-shot impulses (Config 8.0+) [D §UpDown digital 5828-5848].  Both builders
+#: read this table, so the whole vocabulary of the type is one block of data
+#: with one citation.  It is also the single flip point for **LC-A.9-4**: which
+#: spelling a UI press should actually send is open, and the answer changes
+#: rows of this table (or the consumer's choice of action), never a builder.
+_UPDOWN_WORDS: Final[Mapping[tuple[UpDownDirection, str], str]] = MappingProxyType(
+    {
+        (UpDownDirection.UP, "activate"): "UpOn",
+        (UpDownDirection.UP, "deactivate"): "UpOff",
+        (UpDownDirection.UP, "pulse"): "PulseUp",
+        (UpDownDirection.DOWN, "activate"): "DownOn",
+        (UpDownDirection.DOWN, "deactivate"): "DownOff",
+        (UpDownDirection.DOWN, "pulse"): "PulseDown",
+    }
+)
 
-    Documented under UpDownLeftRight digital, "since Config 8.0".
-    The fork sent ``UpOn``/``DownOn`` instead (F#18) — verification debt 7 asks which one a
-    press should use; see LC-A.9-4 and :func:`updown_hold_command`.
+
+def _updown_word(direction: UpDownDirection, action: str) -> str:
+    """Look one rocker command word up in :data:`_UPDOWN_WORDS`."""
+    return _UPDOWN_WORDS[direction, action]
+
+
+def updown_pulse_command(direction: UpDownDirection) -> str:
+    """One-shot impulse on one rocker output (``PulseUp`` / ``PulseDown``).
+
+    [D §UpDown digital 5844-5848, Config 8.0+.]  Which spelling a UI press
+    should actually send is **LC-A.9-4**; the ``pulse`` rows of
+    :data:`_UPDOWN_WORDS` carry the documented one-shot pair, and that table is
+    the single flip point for the open half.
     """
-    return "PulseUp" if direction is UpDownDirection.UP else "PulseDown"
+    return _updown_word(direction, "pulse")
 
 
 def updown_hold_command(direction: UpDownDirection, *, active: bool = True) -> str:
-    """Return the hold commands ``UpOn``/``UpOff``/``DownOn``/``DownOff`` [D UpDownLeftRight digital].
+    """Activate (``UpOn``/``DownOn``) or deactivate (``UpOff``/``DownOff``).
 
-    The fork pressed with these [O F#18]; which spelling a press wants is LC-A.9-4.
+    [D §UpDown digital 5828-5843.]  ``active`` picks the action, ``direction``
+    the output, and the pair selects a row of :data:`_UPDOWN_WORDS` — the same
+    table :func:`updown_pulse_command` reads.
     """
-    side = "Up" if direction is UpDownDirection.UP else "Down"
-    return f"{side}{'On' if active else 'Off'}"
-
-
-def timed_switch_is_on(deactivation_delay: float | None) -> bool | None:
-    """On/off of a TimedSwitch derived from ``deactivationDelay``.
-
-    [D TimedSwitch States]: ``0`` = the output is turned off, ``-1`` = permanently on, anything else counts down
-    (output active). Unknown until the first value → ``None``.
-    """
-    if deactivation_delay is None:
-        return None
-    return deactivation_delay != 0.0
-
-
-# ---------------------------------------------------------------------------
-# typed states/details dataclasses
-# ---------------------------------------------------------------------------
-
-
-def _build[T](cls: type[T], mapping: Mapping[str, str]) -> T:
-    """Instantiate an all-optional states dataclass from a state-uuid mapping.
-
-    Absent wire names become ``None``, never ``KeyError`` (WP-7.1 lesson).
-    """
-    return cls(**{f.name: mapping.get(_camel(f.name)) for f in fields(cast("DataclassInstance", cls))})
-
-
-def _camel(name: str) -> str:
-    head, *rest = name.split("_")
-    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+    return _updown_word(direction, "activate" if active else "deactivate")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SwitchStates:
-    """State uuids of a Switch [D Switch: ``active``, ``lockedOn``]."""
+    """State uuids of a ``Switch`` block (``None`` = state not reported)."""
 
     active: str | None = None
     locked_on: str | None = None
@@ -433,12 +419,12 @@ class SwitchStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SwitchDetails:
-    """The v17 Switch section documents no details [D]."""
+    """No modelled details on ``Switch``."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TimedSwitchStates:
-    """State uuids of a TimedSwitch [D TimedSwitch]."""
+    """State uuids of a ``TimedSwitch`` block."""
 
     deactivation_delay: str | None = None
     deactivation_delay_total: str | None = None
@@ -446,24 +432,24 @@ class TimedSwitchStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TimedSwitchDetails:
-    """Typed ``details`` of a TimedSwitch [D ``isStairwayLs``]."""
+    """``isStairwayLs``: ``True`` stairwell light, ``False`` comfort switch.
+
+    ``None`` means the detail was not published — and then ``pulse`` must
+    never be presented as "start the countdown" [D §TimedSwitch 5778-5781].
+    """
 
     is_stairway_ls: bool | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PushbuttonStates:
-    """State uuids of a Pushbutton [D Pushbutton: ``active``]."""
+    """State uuids of a ``Pushbutton`` block."""
 
     active: str | None = None
 
 
 class PushbuttonKind(IntEnum):
-    """``details.type`` of a Pushbutton [D: ``511`` scene, ``71`` virtual input, missing = push button].
-
-    :attr:`PUSH_BUTTON` carries the sentinel ``-1`` because the wire has no value for it — absence *is* the signal
-    [D].
-    """
+    """``details.type`` of a ``Pushbutton`` block [D §Pushbutton 4763-4767]."""
 
     SCENE = 511
     VIRTUAL_INPUT = 71
@@ -472,27 +458,28 @@ class PushbuttonKind(IntEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PushbuttonDetails:
-    """Typed ``details`` of a Pushbutton [D type 511/71/missing]."""
+    """What kind of button the block is; unknown is a plain push button."""
 
     kind: PushbuttonKind = PushbuttonKind.PUSH_BUTTON
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UpDownDigitalStates:
-    """The UpDownLeftRight-digital block documents commands only [D].
+    """No state streams are documented for the digital rocker — none invented.
 
-    The empty type keeps the ``typed_states`` contract uniform.
+    A press echo was never observed [D absence + O], so this family publishes
+    commands only.  **LC-A.9-4** keeps the question open.
     """
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UpDownDigitalDetails:
-    """The v17 UpDownLeftRight-digital section documents no details [D]."""
+    """No modelled details on the digital rocker."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UpDownAnalogStates:
-    """State uuids of an UpDownLeftRight-analog block [D: ``value``, ``error``]."""
+    """State uuids of the analog rocker: ``value`` and the ``error`` flag."""
 
     value: str | None = None
     error: str | None = None
@@ -500,7 +487,7 @@ class UpDownAnalogStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UpDownAnalogDetails:
-    """Typed ``details`` of an analog rocker [D: format, min, max, step]."""
+    """Display format and the block's own number domain."""
 
     format: str | None = None
     min: float | None = None
@@ -510,7 +497,7 @@ class UpDownAnalogDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SliderStates:
-    """State uuids of a Slider [D Slider: ``value``, ``error``]."""
+    """State uuids of a ``Slider`` block."""
 
     value: str | None = None
     error: str | None = None
@@ -518,7 +505,7 @@ class SliderStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SliderDetails:
-    """Typed ``details`` of a Slider [D: format, min, max, step]."""
+    """Display format and bounds; missing bounds stay ``None`` [S]."""
 
     format: str | None = None
     min: float | None = None
@@ -528,10 +515,7 @@ class SliderDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ValueSelectorStates:
-    """State uuids of a ValueSelector [D: ``min``, ``max``, ``step``, ``value``].
-
-    The range arrives as *states*, not details [O fork #522].
-    """
+    """State uuids of a ``ValueSelector`` — its range arrives as *states*."""
 
     min: str | None = None
     max: str | None = None
@@ -541,7 +525,7 @@ class ValueSelectorStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ValueSelectorDetails:
-    """Typed ``details`` of a ValueSelector [D: ``increaseOnly``, ``format``]."""
+    """``increaseOnly`` and the display format [D §ValueSelector 5878-5893]."""
 
     increase_only: bool = False
     format: str | None = None
@@ -549,14 +533,14 @@ class ValueSelectorDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RadioStates:
-    """State uuids of a Radio block [D: ``activeOutput``]."""
+    """State uuids of a ``Radio`` block."""
 
     active_output: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RadioDetails:
-    """Typed ``details`` of a Radio block [D: ``allOff``, ``outputs``]."""
+    """The ``allOff`` label and the id → output-name map."""
 
     all_off: str | None = None
     outputs: Mapping[int, str] = MappingProxyType({})
@@ -564,18 +548,14 @@ class RadioDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextInputStates:
-    """State uuids of a TextInput [D: ``text``]."""
+    """State uuids of a ``TextInput`` block."""
 
     text: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextInputDetails:
-    """Typed ``details`` of a TextInput.
-
-    ``maxLength``/``retain`` appear on real blocks and in the fork fixture but are not
-    listed in the v17 section [O].
-    """
+    """``maxLength`` and ``retain`` — both optional [R control-types.json]."""
 
     max_length: int | None = None
     retain: bool | None = None
@@ -583,28 +563,28 @@ class TextInputDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyAnalogStates:
-    """State uuids of an InfoOnlyAnalog [D: ``value``]."""
+    """State uuids of an ``InfoOnlyAnalog`` block."""
 
     value: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyAnalogDetails:
-    """Typed ``details`` of an InfoOnlyAnalog [D: ``format``]."""
+    """The printf-style display format; units and precision are the view."""
 
     format: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyDigitalStates:
-    """State uuids of an InfoOnlyDigital [D: ``active``]."""
+    """State uuids of an ``InfoOnlyDigital`` block."""
 
     active: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyDigitalDetails:
-    """Typed ``details`` of an InfoOnlyDigital [D: ``text.on``/``text.off``]."""
+    """The on/off display pair [D §InfoOnlyDigital 2955-2960]."""
 
     on_text: str | None = None
     off_text: str | None = None
@@ -612,21 +592,21 @@ class InfoOnlyDigitalDetails:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyTextStates:
-    """State uuids of an InfoOnlyText [D: ``text``]."""
+    """State uuids of an ``InfoOnlyText`` block."""
 
     text: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InfoOnlyTextDetails:
-    """Typed ``details`` of an InfoOnlyText [D: ``format``]."""
+    """The display format."""
 
     format: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextStateStates:
-    """State uuids of a TextState ("Status" block) [D: ``textAndIcon``, ``iconAndColor`` (since 13.1)]."""
+    """State uuids of a ``TextState`` block (``iconAndColor`` is 13.1+)."""
 
     text_and_icon: str | None = None
     icon_and_color: str | None = None
@@ -634,565 +614,546 @@ class TextStateStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextStateDetails:
-    """The v17 TextState section documents no details [D]."""
+    """No modelled details on ``TextState``."""
 
 
-# ---------------------------------------------------------------------------
-# control classes
-# ---------------------------------------------------------------------------
+def _text(value: object) -> str | None:
+    """Read a detail that is text, or ``None`` when it is absent or not text."""
+    return value if isinstance(value, str) else None
+
+
+def _clamped_value(value: float, minimum: float | None, maximum: float | None) -> str:
+    """Format a number-valued setter argument (continuous scale).
+
+    Clamped into ``[min, max]`` **when both bounds are known**; with an
+    unknown bound the value goes out unclamped — the bounds are documented
+    fields, not preconditions, and a clamp against a half-known domain would
+    invent one (``docs/spec/controls/inputs.md`` §Slider / ValueSelector).
+    A ``nan`` or ``±inf`` argument is refused by the shared clamp before any
+    bound is consulted, so it can neither be laundered into a bound nor be
+    spelled onto the wire (README §Arguments out of range).
+    """
+    if minimum is None or maximum is None:
+        return format_wire_number(number_argument(value))
+    return format_wire_number(number_argument(value, minimum=minimum, maximum=maximum))
 
 
 class Switch(Control):
-    """Switch block (also the LightControllerV2 ``Switch`` circuit).
+    """A digital switch: ``active`` plus the ``lockedOn`` flag.
 
-    See :class:`~aioloxone.controls.lighting.LightControllerSwitch`.
-    [D Switch: states ``active``, ``lockedOn``; commands ``on``, ``off``.] ``active``
-    decodes through :func:`digital_value_is_on` — unknown until the first value [O fork
-    PS-02: the circuit must not read as the string "unknown" = truthy].
+    States ``active`` and ``lockedOn`` [D §Switch 5708-5712]; commands ``on``
+    and ``off`` [D §Switch 5713-5717].  The same class serves
+    ``LightControllerV2`` circuits — the wire type string there is ``Switch``
+    itself [D §LightControllerV2 Subcontrols].
     """
 
     loxone_type: ClassVar[str] = "Switch"
 
     @property
     def typed_states(self) -> SwitchStates:
-        """The state uuids of this switch (missing states ``None``)."""
-        return _build(SwitchStates, self.states)
+        """State uuids of this block (``lockedOn`` is optional)."""
+        return SwitchStates(
+            active=self.states.get("active"),
+            locked_on=self.states.get("lockedOn"),
+        )
 
     @property
     def typed_details(self) -> SwitchDetails:
-        """The v17 Switch section documents no details [D]."""
+        """No modelled details on this type."""
         return SwitchDetails()
 
     def decode(self, state_name: str, raw: object) -> bool | None:
-        """Decode ``active``/``lockedOn`` to ``bool | None`` [D state meanings].
-
-        Decoding rule :func:`digital_value_is_on` [O].
-        """
+        """Decode ``active`` or ``lockedOn`` as a digital value."""
         if state_name in ("active", "lockedOn"):
             return digital_value_is_on(raw)
         return None
 
     def command_on(self) -> str:
-        """Activate the switch [D ``on``]."""
+        """Turn the switch on [D §Switch 5713-5714]."""
         return "on"
 
     def command_off(self) -> str:
-        """Deactivate the switch [D ``off``]."""
+        """Turn the switch off [D §Switch 5715-5717]."""
         return "off"
 
 
 class TimedSwitch(Control):
-    """TimedSwitch: stairwell light / comfort switch.
+    """A stairwell-light or comfort switch with a countdown.
 
-    [D TimedSwitch: states ``deactivationDelay``/``deactivationDelayTotal``; commands ``on``
-    (permanent), ``off``, ``pulse`` (countdown — semantics of ``pulse`` depend on
-    ``isStairwayLs`` [D], consumers must not assume "start countdown" for a comfort switch).
+    v17 documents no ``active`` state for this type — the countdown *is* the
+    state [D §TimedSwitch 5782-5794].  Commands: ``on`` (permanently on, delay
+    → -1), ``off`` (delay → 0), ``pulse`` (stairwell: no effect while
+    permanently on, restarts a running countdown; comfort switch: turns off)
+    [D §TimedSwitch 5795-5810].
     """
 
     loxone_type: ClassVar[str] = "TimedSwitch"
 
     @property
     def typed_states(self) -> TimedSwitchStates:
-        """The state uuids of this timed switch (missing states ``None``)."""
-        return _build(TimedSwitchStates, self.states)
+        """State uuids of this block."""
+        return TimedSwitchStates(
+            deactivation_delay=self.states.get("deactivationDelay"),
+            deactivation_delay_total=self.states.get("deactivationDelayTotal"),
+        )
 
     @property
     def typed_details(self) -> TimedSwitchDetails:
-        """``isStairwayLs`` [D]; ``None`` when the block carries none."""
-        raw = self.details.get("isStairwayLs")
-        return TimedSwitchDetails(is_stairway_ls=raw if isinstance(raw, bool) else None)
+        """``isStairwayLs``, ``None`` when the block does not publish it."""
+        return TimedSwitchDetails(is_stairway_ls=raw_bool(self.details.get("isStairwayLs")))
 
     @property
     def is_stairway_light(self) -> bool | None:
-        """Return the configured switch kind [D ``isStairwayLs``].
-
-        True = stairwell light switch, False = comfort/multifunction, ``None`` = not
-        published.
-        """
+        """``True`` stairwell light, ``False`` comfort switch, ``None`` unknown."""
         return self.typed_details.is_stairway_ls
 
     def decode(self, state_name: str, raw: object) -> float | None:
-        """Decode ``deactivationDelay``/``deactivationDelayTotal`` to seconds [D]; unknown names → ``None``.
-
-        Derive on/off with :func:`timed_switch_is_on`.
-        """
+        """Decode a countdown state as seconds."""
         if state_name in ("deactivationDelay", "deactivationDelayTotal"):
-            return _strict_number(raw)
+            return analog_value(raw)
         return None
 
     def command_on(self) -> str:
-        """Activate permanently (``deactivationDelay`` → -1) [D ``on``]."""
+        """Permanently on; the countdown goes to -1 [D §TimedSwitch 5795-5798]."""
         return "on"
 
     def command_off(self) -> str:
-        """Turn off (``deactivationDelay`` → 0) [D ``off``]."""
+        """Off; the countdown goes to 0 [D §TimedSwitch 5799-5801]."""
         return "off"
 
     def command_pulse(self) -> str:
-        """Pulse: starts/restarts the countdown on a stairwell switch, turns off on a comfort switch [D ``pulse``]."""
+        """Return the impulse command [D §TimedSwitch 5802-5810].
+
+        What an impulse *does* depends on ``is_stairway_light`` — on a comfort
+        switch it turns off — so a caller must not present it as "start the
+        countdown" while that detail is unknown [D].
+        """
         return "pulse"
 
 
 class Pushbutton(Control):
-    """Pushbutton / virtual input / scene trigger.
-
-    [D Pushbutton: state ``active`` (press echo); commands ``pulse`` (use for a short tap), ``on``/``off`` (hold).]
-    ``details.type`` says what the block is — 511 scene, 71 visualised virtual input, missing = push button [D]; a
-    scene pushbutton becomes an HA scene in B.7.
-    """
+    """A push button input: the press echo plus its three commands."""
 
     loxone_type: ClassVar[str] = "Pushbutton"
 
     @property
     def typed_states(self) -> PushbuttonStates:
-        """The state uuids of this pushbutton (missing states ``None``)."""
-        return _build(PushbuttonStates, self.states)
+        """State uuids of this block."""
+        return PushbuttonStates(active=self.states.get("active"))
 
     @property
     def typed_details(self) -> PushbuttonDetails:
-        """``details.type`` normalised [D 511/71/missing]."""
-        raw = self.details.get("type")
-        value = _opt_int(raw)
-        if value is None:
-            return PushbuttonDetails()
-        try:
-            return PushbuttonDetails(kind=PushbuttonKind(value))
-        except ValueError:
-            return PushbuttonDetails()
+        """The button kind read from ``details.type``."""
+        return PushbuttonDetails(kind=self.kind)
 
     @property
     def kind(self) -> PushbuttonKind:
-        """What this block is [D].
+        """Scene button, virtual input shown as a button, or plain button.
 
-        :attr:`PushbuttonKind.SCENE` → B.7 scene, :attr:`PushbuttonKind.VIRTUAL_INPUT` /
-        :attr:`PushbuttonKind.PUSH_BUTTON` → B.15 button.
+        ``details.type`` 511 = scene, 71 = virtual input; a missing or other
+        type is a plain push button — never "scene" [D §Pushbutton 4763-4767].
         """
-        return self.typed_details.kind
+        raw_type = whole_number(self.details.get("type"))
+        if raw_type is None:
+            return PushbuttonKind.PUSH_BUTTON
+        try:
+            return PushbuttonKind(raw_type)
+        except ValueError:
+            return PushbuttonKind.PUSH_BUTTON
 
     @property
     def is_scene(self) -> bool:
-        """True when this pushbutton triggers a Loxone scene (``type`` 511) [D]."""
+        """Whether consumers should route this block's press to scene handling."""
         return self.kind is PushbuttonKind.SCENE
 
     def decode(self, state_name: str, raw: object) -> bool | None:
-        """Decode the ``active`` press echo [D; decoding rule :func:`digital_value_is_on` [O]]."""
+        """Decode the ``active`` press echo [D §Pushbutton 4770-4771]."""
         if state_name == "active":
             return digital_value_is_on(raw)
         return None
 
     def command_pulse(self) -> str:
-        """Short press [D ``pulse`` — the recommended form for a tap]."""
+        """Return a short tap [D §Pushbutton 4772-4773]."""
         return "pulse"
 
     def command_on(self) -> str:
-        """Press and hold [D ``on``]."""
+        """Held [D §Pushbutton 4774-4775]."""
         return "on"
 
     def command_off(self) -> str:
-        """Release after ``on`` [D ``off``]."""
+        """Release after :meth:`command_on` [D §Pushbutton 4776-4777]."""
         return "off"
 
 
 class UpDownDigital(Control):
-    """UpDownLeftRight *digital* rocker: commands only, no state streams [D UpDownLeftRight digital].
+    """A rocker input with commands only — no documented state streams.
 
-    The wire type name ``UpDownDigital`` is the fork's, seen nowhere in v17 — LC-A.9-4
-    tracks the spelling [O fork].
-    There is no press echo [O fork PS-26]: callers must not expect a state change.
+    The v17 section title is "UpDownLeftRight digital"; the registered name is
+    the shorter one seen on the wire, and the alias question rides on
+    **LC-A.9-4** together with which spelling a UI press should send.
     """
 
     loxone_type: ClassVar[str] = "UpDownDigital"
 
     @property
     def typed_states(self) -> UpDownDigitalStates:
-        """This type documents no states [D]."""
+        """No states are documented for this type, so none are published."""
         return UpDownDigitalStates()
 
     @property
     def typed_details(self) -> UpDownDigitalDetails:
-        """This type documents no details [D]."""
+        """No modelled details on this type."""
         return UpDownDigitalDetails()
 
-    def decode(
-        self,
-        state_name: str,  # noqa: ARG002 - documents no state streams [D]
-        raw: object,  # noqa: ARG002
-    ) -> object:
-        """No documented state streams — everything stays unknown [D]."""
+    def decode(self, state_name: str, raw: object) -> object:  # noqa: ARG002 - the shared decode signature; this family has no state to read
+        """Nothing: this family models no state, and invents none [D absence]."""
         return None
 
     def command_pulse(self, direction: UpDownDirection) -> str:
-        """Pulse one side: ``PulseUp``/``PulseDown`` [D; the fork used the hold commands — LC-A.9-4]."""
+        """One-shot impulse on one output [D §UpDown digital 5844-5848]."""
         return updown_pulse_command(direction)
 
     def command_hold(self, direction: UpDownDirection, *, active: bool = True) -> str:
-        """Hold one side [D ``UpOn``/``UpOff``/``DownOn``/``DownOff``]."""
+        """Activate or deactivate one output [D §UpDown digital 5828-5843]."""
         return updown_hold_command(direction, active=active)
 
 
-class UpDownAnalog(Control):
-    """UpDownLeftRight *analog* rocker: a virtual input whose ``value`` moves in ``step`` increments.
+_NUMBER_STATES: Final[frozenset[str]] = frozenset({"value", "min", "max", "step"})
+_ERROR_STATES: Final[frozenset[str]] = frozenset({"error"})
 
-    New in this package — the old fork missed it [R4 §3.7].
-    [D UpDownLeftRight analog: details format/min/max/step; states ``value``, ``error``; command ``{value}`` between
-    min and max.]
+
+def _decode_number_or_flag(state_name: str, raw: object) -> float | bool | None:
+    """Decode the number states of a setpoint block, or its ``error`` flag.
+
+    ``UpDownAnalog``, ``Slider`` and ``ValueSelector`` share the shape: a
+    ``value`` with a companion ``error`` that says the value is invalid
+    [D §UpDown analog 5864-5867, §Slider 5206-5210, §ValueSelector 5878-5893].
     """
+    if state_name in _NUMBER_STATES:
+        return analog_value(raw)
+    if state_name in _ERROR_STATES:
+        return digital_value_is_on(raw)
+    return None
+
+
+class UpDownAnalog(Control):
+    """The virtual rocker input with an analog value."""
 
     loxone_type: ClassVar[str] = "UpDownAnalog"
 
     @property
     def typed_states(self) -> UpDownAnalogStates:
-        """The state uuids of this rocker (missing states ``None``)."""
-        return _build(UpDownAnalogStates, self.states)
+        """State uuids of this block."""
+        return UpDownAnalogStates(
+            value=self.states.get("value"),
+            error=self.states.get("error"),
+        )
 
     @property
     def typed_details(self) -> UpDownAnalogDetails:
-        """format/min/max/step [D]."""
-        details = self.details
-        raw_format = details.get("format")
+        """``format``, ``min``, ``max``, ``step`` [D §UpDown analog 5855-5862]."""
         return UpDownAnalogDetails(
-            format=raw_format if isinstance(raw_format, str) else None,
-            min=_strict_number(details.get("min")),
-            max=_strict_number(details.get("max")),
-            step=_strict_number(details.get("step")),
+            format=_text(self.details.get("format")),
+            min=raw_number(self.details.get("min")),
+            max=raw_number(self.details.get("max")),
+            step=raw_number(self.details.get("step")),
         )
 
     def decode(self, state_name: str, raw: object) -> float | bool | None:
-        """Decode one rocker state.
-
-        ``value`` → finite float [D]; ``error`` → ``bool | None`` ("indicates an invalid
-        value" [D], decoded with :func:`digital_value_is_on` [I]); unknown names →
-        ``None``.
-        """
-        if state_name == "value":
-            return _strict_number(raw)
-        if state_name == "error":
-            return digital_value_is_on(raw)
-        return None
+        """Decode ``value`` (or ``error`` as a boolean flag)."""
+        return _decode_number_or_flag(state_name, raw)
 
     def command_set_value(self, value: float) -> str:
-        """Set the value [D ``{value}`` "between min and max"]."""
-        return f"{value:g}"
+        """Send ``{value}`` between ``min`` and ``max`` [D §UpDown analog 5868-5872]."""
+        details = self.typed_details
+        return _clamped_value(value, details.min, details.max)
 
 
 class Slider(Control):
-    """Slider (virtual input slider).
-
-    Same state and command shape as :class:`UpDownAnalog` [D Slider: ``value``/``error``, command ``{number}``
-    between min and max; range in ``details`` (unlike a ValueSelector, where the range is states) [D/O].
-    """
+    """A slider input: ``value`` and ``error``, bounds in the details."""
 
     loxone_type: ClassVar[str] = "Slider"
 
     @property
     def typed_states(self) -> SliderStates:
-        """The state uuids of this slider (missing states ``None``)."""
-        return _build(SliderStates, self.states)
+        """State uuids of this block."""
+        return SliderStates(
+            value=self.states.get("value"),
+            error=self.states.get("error"),
+        )
 
     @property
     def typed_details(self) -> SliderDetails:
-        """Return format/min/max/step [D].
-
-        The fork treated missing min/max as fatal — here they stay ``None`` and the
-        consumer decides [O fork ``number.py:93``].
-        """
-        details = self.details
-        raw_format = details.get("format")
+        """``format``, ``min``, ``max``, ``step``; absent bounds stay ``None``."""
         return SliderDetails(
-            format=raw_format if isinstance(raw_format, str) else None,
-            min=_strict_number(details.get("min")),
-            max=_strict_number(details.get("max")),
-            step=_strict_number(details.get("step")),
+            format=_text(self.details.get("format")),
+            min=raw_number(self.details.get("min")),
+            max=raw_number(self.details.get("max")),
+            step=raw_number(self.details.get("step")),
         )
 
     def decode(self, state_name: str, raw: object) -> float | bool | None:
-        """Decode one Slider state.
-
-        ``value`` → finite float [D]; ``error`` → ``bool | None`` ("indicates an invalid
-        value" [D], decoded with :func:`digital_value_is_on` [I]); unknown names →
-        ``None``.
-        """
-        if state_name == "value":
-            return _strict_number(raw)
-        if state_name == "error":
-            return digital_value_is_on(raw)
-        return None
+        """Decode ``value`` (or ``error`` as a boolean flag)."""
+        return _decode_number_or_flag(state_name, raw)
 
     def command_set_value(self, value: float) -> str:
-        """Set the value [D ``{number}`` "between min and max"]."""
-        return f"{value:g}"
+        """Send ``{value}`` between ``min`` and ``max`` [D §UpDown analog 5868-5872]."""
+        details = self.typed_details
+        return _clamped_value(value, details.min, details.max)
 
 
 class ValueSelector(Control):
-    """ValueSelector ("Push-button +/-"): like a Slider with the range as *states*.
+    """A push-button ``+/-`` selector: its range arrives as *states*.
 
-    Its range arrives as states ``min``/``max``/``step``, and ``details`` carries only
-    ``increaseOnly`` and ``format`` [D ValueSelector; [O fork #522]]. The command is the
-    bare ``{value}`` [D].
+    Details carry only ``increaseOnly`` and ``format`` [D §ValueSelector
+    5878-5893], so the clamp of :meth:`command_set_value` cannot use a
+    details pair — the domain is what the block streams, and a structure-only
+    block sends the value unclamped [S].
     """
 
     loxone_type: ClassVar[str] = "ValueSelector"
 
     @property
     def typed_states(self) -> ValueSelectorStates:
-        """The state uuids (``min``/``max``/``step``/``value``)."""
-        return _build(ValueSelectorStates, self.states)
+        """State uuids of this block, including its ``min``/``max``/``step``."""
+        return ValueSelectorStates(
+            min=self.states.get("min"),
+            max=self.states.get("max"),
+            step=self.states.get("step"),
+            value=self.states.get("value"),
+        )
 
     @property
     def typed_details(self) -> ValueSelectorDetails:
-        """``increaseOnly``/``format`` [D]."""
-        details = self.details
-        increase = details.get("increaseOnly")
-        raw_format = details.get("format")
+        """``increaseOnly`` (default ``False``) and ``format``."""
+        increase_only = raw_bool(self.details.get("increaseOnly"))
         return ValueSelectorDetails(
-            increase_only=bool(increase) if isinstance(increase, bool) else False,
-            format=raw_format if isinstance(raw_format, str) else None,
+            increase_only=bool(increase_only),
+            format=_text(self.details.get("format")),
         )
 
     def decode(self, state_name: str, raw: object) -> float | None:
-        """Decode ``min``/``max``/``step``/``value`` to a finite float [D]; unknown names → ``None``.
+        """Decode one of the four number states this block reports.
 
-        A non-numeric feed stays ``None`` (the fork kept its last value — the consumer decides) [O fork
-        ``number.py:150``].
+        A non-numeric feed is *no information* and the consumer decides what
+        an unknown number means [S]; this type has no ``error`` state — that
+        companion belongs to ``Slider`` and ``UpDownAnalog`` [D §ValueSelector
+        5878-5893].
         """
-        if state_name in ("min", "max", "step", "value"):
-            return _strict_number(raw)
+        if state_name in _NUMBER_STATES:
+            return analog_value(raw)
         return None
 
     def command_set_value(self, value: float) -> str:
-        """Set the value [D ``{value}`` "between min and max"]."""
-        return f"{value:g}"
+        """Send ``{value}`` [D §ValueSelector 5894].
+
+        The block's range lives in *states*, not details, so a structure-only
+        block has no domain to clamp against and the value goes out as given
+        — clamping against a half-known domain would invent one [S].
+        """
+        return _clamped_value(value, None, None)
 
 
 class Radio(Control):
-    """Radio block: mutually exclusive outputs.
-
-    [D Radio: state ``activeOutput`` (0 = none selected); commands the bare output ``{id}`` (0 is not directly
-    selectable), ``reset``, ``next``, ``prev`` (next/prev since 13.3.1.10).] Options come from
-    :func:`radio_options`.
-    """
+    """A ``Radio`` output block: one active id, ``reset``/``next``/``prev``."""
 
     loxone_type: ClassVar[str] = "Radio"
 
     @property
     def typed_states(self) -> RadioStates:
-        """The state uuids of this radio (missing states ``None``)."""
-        return _build(RadioStates, self.states)
+        """State uuids of this block."""
+        return RadioStates(active_output=self.states.get("activeOutput"))
 
     @property
     def typed_details(self) -> RadioDetails:
-        """``allOff``/``outputs`` [D]; keys of ``outputs`` stay raw."""
-        details = self.details
-        all_off = details.get("allOff")
-        return RadioDetails(
-            all_off=all_off if isinstance(all_off, str) and all_off.strip() else None,
-            outputs=_typed_outputs(details.get("outputs")),
-        )
+        """The ``allOff`` label and the id → name map with integer ids."""
+        return RadioDetails(all_off=_text(self.details.get("allOff")), outputs=_radio_outputs(self.details))
 
     @property
     def options(self) -> tuple[RadioOption, ...]:
-        """This block's options [D details; :func:`radio_options`]."""
+        """The selectable list, id 0 first and only when ``allOff`` labels it."""
         return radio_options(self.details)
 
     def decode(self, state_name: str, raw: object) -> int | None:
-        """Decode ``activeOutput`` to its output id [D]; 0 means "no output selected" [D].
-
-        Unknown names → ``None``.
-        """
+        """Decode ``activeOutput`` as the active id; ``0`` is nothing selected."""
         if state_name == "activeOutput":
-            return _opt_int(raw)
+            return whole_number(raw)
         return None
 
     def command_select(self, output_id: int) -> str:
-        """Activate one output by id [D "Send '1' for the first output"; 0 only via ``reset``]."""
-        return str(output_id)
+        """Activate one output [D §Radio 4868-4872].
+
+        ``0`` cannot be selected directly — it routes to ``reset`` [D §Radio
+        4873-4876].  An id this block does not offer is an enumeration miss:
+        it refuses with ``argument_out_of_range`` and never reaches the wire,
+        because a typo'd id is indistinguishable from success without a
+        read-back (README §Arguments out of range, ``ctl-in-007``).  A boolean
+        is refused on the same ground: ``True`` would compare equal to output
+        ``1`` and ``False`` to ``0``, so a flag accidentally passed here would
+        select, or reset, on a value that is not an id at all.
+        """
+        if isinstance(output_id, bool):
+            msg = f"radio {self.name!r} cannot select the boolean {output_id!r}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        if output_id == 0:
+            return "reset"
+        if output_id in self.typed_details.outputs:
+            return format_wire_number(output_id)
+        msg = f"radio {self.name!r} has no output {output_id}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
     def command_reset(self) -> str:
-        """Deselect the current output (``activeOutput`` → 0) [D ``reset``]."""
+        """Deselect everything: ``activeOutput`` goes to 0 [D §Radio 4873-4876]."""
         return "reset"
 
     def command_next(self) -> str:
-        """Select the next output [D ``next``, since 13.3.1.10]."""
+        """Next output, honouring the project's skip-0 parameter [D §Radio 4877-4881]."""
         return "next"
 
     def command_prev(self) -> str:
-        """Select the previous output [D ``prev``, since 13.3.1.10]."""
+        """Previous output, honouring the project's skip-0 parameter [D §Radio 4882-4886]."""
         return "prev"
 
 
-def _typed_outputs(raw: object) -> Mapping[int, str]:
-    """Return ``details.outputs`` with int keys [D "set of output names with their ID as key"].
-
-    Entries the document does not vouch for are skipped.
-    """
-    if not isinstance(raw, dict):
-        return MappingProxyType({})
-    typed: dict[int, str] = {}
-    for key, label in raw.items():
-        number = _opt_int(key)
-        if number is not None and isinstance(label, str):
-            typed[number] = label
-    return MappingProxyType(typed)
-
-
 class TextInput(Control):
-    """TextInput: virtual text input (HA ``text`` entity, B.19).
-
-    [D TextInput: state ``text``; command ``{text}`` — the new value as one path segment; encoding rule in
-    :func:`text_input_command` [I, LC-A.9-5].]
-    """
+    """A text input: the text is both its state and its command payload."""
 
     loxone_type: ClassVar[str] = "TextInput"
 
     @property
     def typed_states(self) -> TextInputStates:
-        """The state uuids of this text input (missing states ``None``)."""
-        return _build(TextInputStates, self.states)
+        """State uuids of this block."""
+        return TextInputStates(text=self.states.get("text"))
 
     @property
     def typed_details(self) -> TextInputDetails:
-        """``maxLength``/``retain`` as seen on real blocks [O]."""
-        details = self.details
-        retain = details.get("retain")
+        """``maxLength`` and ``retain``, both optional."""
         return TextInputDetails(
-            max_length=_opt_int(details.get("maxLength")),
-            retain=retain if isinstance(retain, bool) else None,
+            max_length=whole_number(self.details.get("maxLength")),
+            retain=raw_bool(self.details.get("retain")),
         )
 
     def decode(self, state_name: str, raw: object) -> str | None:
-        """Decode the ``text`` TextEvent to a string [D]; non-strings and unknown names → ``None``."""
+        """Decode the ``text`` state — text passes as text.
+
+        An empty string is a legitimate text value (a cleared input); a
+        payload that is not text is *no information*, not ``""``.
+        """
         if state_name == "text":
             return raw if isinstance(raw, str) else None
         return None
 
     def command_set_text(self, text: str) -> str:
-        """Set the text [D ``{text}``; :func:`text_input_command`]."""
+        """Send new text, escaped by this family's rule [D §TextInput 5765-5773]."""
         return text_input_command(text)
 
 
 class InfoOnlyAnalog(Control):
-    """InfoOnlyAnalog: a virtual analog state feeding an HA sensor (B.11).
-
-    [D InfoOnlyAnalog: state ``value``, details ``format``.] The numeric question (may this
-    be advertised as a numeric sensor?) is answered by
-    ``aioloxone.structure.units.parse_format(details["format"]).kind`` (A.8 already ports
-    the fork's ``_is_numeric_format`` rule as ``kind != "text"``) — no second implementation
-    here.
-    """
+    """A read-only analog value with a display format."""
 
     loxone_type: ClassVar[str] = "InfoOnlyAnalog"
 
     @property
     def typed_states(self) -> InfoOnlyAnalogStates:
-        """The state uuids of this sensor (missing states ``None``)."""
-        return _build(InfoOnlyAnalogStates, self.states)
+        """State uuids of this block."""
+        return InfoOnlyAnalogStates(value=self.states.get("value"))
 
     @property
     def typed_details(self) -> InfoOnlyAnalogDetails:
-        """``format`` [D]."""
-        raw = self.details.get("format")
-        return InfoOnlyAnalogDetails(format=raw if isinstance(raw, str) else None)
+        """The printf-style ``format``; unit and precision are the view."""
+        return InfoOnlyAnalogDetails(format=_text(self.details.get("format")))
 
     def decode(self, state_name: str, raw: object) -> object:
-        """Decode the ``value`` stream via :func:`analog_value` [O].
-
-        Sentinel -1 and ``None`` → ``None``; unknown names → ``None``.
-        """
+        """Decode ``value`` with the generic analog read — no -1 marker here."""
         if state_name == "value":
             return analog_value(raw)
         return None
 
 
 class InfoOnlyDigital(Control):
-    """InfoOnlyDigital: a virtual digital state feeding an HA binary_sensor (B.13).
-
-    [D InfoOnlyDigital: state ``active``, details ``text.on``/``text.off``.] What the block represents is inferred
-    with :func:`infer_digital_kind` [I, LC-A.9-6].
-    """
+    """A read-only digital value with an on/off display pair."""
 
     loxone_type: ClassVar[str] = "InfoOnlyDigital"
 
     @property
     def typed_states(self) -> InfoOnlyDigitalStates:
-        """The state uuids of this sensor (missing states ``None``)."""
-        return _build(InfoOnlyDigitalStates, self.states)
+        """State uuids of this block."""
+        return InfoOnlyDigitalStates(active=self.states.get("active"))
 
     @property
     def typed_details(self) -> InfoOnlyDigitalDetails:
-        """``text.on``/``text.off`` [D]."""
-        text = self.details.get("text")
-        if not isinstance(text, Mapping):
-            return InfoOnlyDigitalDetails()
-        on_text = text.get("on")
-        off_text = text.get("off")
-        return InfoOnlyDigitalDetails(
-            on_text=on_text if isinstance(on_text, str) else None,
-            off_text=off_text if isinstance(off_text, str) else None,
-        )
+        """``text.on`` and ``text.off`` [D §InfoOnlyDigital 2955-2960]."""
+        display = self.details.get("text")
+        on_text: str | None = None
+        off_text: str | None = None
+        if isinstance(display, Mapping):
+            on_text = _text(display.get("on"))
+            off_text = _text(display.get("off"))
+        return InfoOnlyDigitalDetails(on_text=on_text, off_text=off_text)
 
     def infer_kind(self, category: str | None = None) -> DigitalKind | None:
-        """Infer what this digital state represents [I, :func:`infer_digital_kind`; unverified LC-A.9-6]."""
-        return infer_digital_kind(self.details, category)
+        """Best-effort guess at what this block senses (**LC-A.9-6**).
+
+        ``category`` overrides the block's own category name; unknown phrases
+        and an absent category both give *no kind*.
+        """
+        resolved = category if category is not None else (self.category.name if self.category is not None else None)
+
+        return infer_digital_kind(self.details, resolved)
 
     def decode(self, state_name: str, raw: object) -> bool | None:
-        """Decode the ``active`` stream [D; decoding rule :func:`digital_value_is_on` [O]]."""
+        """Decode ``active`` as a digital value."""
         if state_name == "active":
             return digital_value_is_on(raw)
         return None
 
 
 class InfoOnlyText(Control):
-    """InfoOnlyText: a virtual text state feeding an HA sensor (B.11).
-
-    [D InfoOnlyText: state ``text`` (TextEvent), details ``format``.] States longer than
-    :data:`MAX_TEXT_STATE_LENGTH` need consumer-side truncation (HA constraint, B.11) [X fork].
-    """
+    """A read-only text value."""
 
     loxone_type: ClassVar[str] = "InfoOnlyText"
 
     @property
     def typed_states(self) -> InfoOnlyTextStates:
-        """The state uuids of this sensor (missing states ``None``)."""
-        return _build(InfoOnlyTextStates, self.states)
+        """State uuids of this block."""
+        return InfoOnlyTextStates(text=self.states.get("text"))
 
     @property
     def typed_details(self) -> InfoOnlyTextDetails:
-        """``format`` [D]."""
-        raw = self.details.get("format")
-        return InfoOnlyTextDetails(format=raw if isinstance(raw, str) else None)
+        """The display ``format``."""
+        return InfoOnlyTextDetails(format=_text(self.details.get("format")))
 
     def decode(self, state_name: str, raw: object) -> str | None:
-        """Decode the ``text`` TextEvent to a string [D]; non-strings and unknown names → ``None``."""
+        """Decode ``text`` — text passes as text, junk is no information."""
         if state_name == "text":
             return raw if isinstance(raw, str) else None
         return None
 
 
 class TextState(Control):
-    """TextState ("Status" block): read-only text with optional icon.
-
-    [D TextState: states ``textAndIcon`` (TextEvent) and ``iconAndColor`` (JSON, since
-    13.1).]
-    """
+    """A text state with an optional icon and colour descriptor."""
 
     loxone_type: ClassVar[str] = "TextState"
 
     @property
     def typed_states(self) -> TextStateStates:
-        """The state uuids of this status block (missing states ``None``)."""
-        return _build(TextStateStates, self.states)
+        """State uuids of this block (``iconAndColor`` is 13.1+)."""
+        return TextStateStates(
+            text_and_icon=self.states.get("textAndIcon"),
+            icon_and_color=self.states.get("iconAndColor"),
+        )
 
     @property
     def typed_details(self) -> TextStateDetails:
-        """The v17 TextState section documents no details [D]."""
+        """No modelled details on this type."""
         return TextStateDetails()
 
     def decode(self, state_name: str, raw: object) -> str | Mapping[str, str] | None:
-        """Decode one TextState stream.
+        """Decode ``textAndIcon`` as text or ``iconAndColor`` as a mapping.
 
-        ``textAndIcon`` → the text string [D]; ``iconAndColor`` →
-        ``{"icon": …, "color": …}`` via :func:`text_state_icon_and_color` (empty mapping
-        when absent/malformed) [D/I, LC-A.9-7]; unknown names → ``None``.
+        A malformed icon descriptor decodes to the empty mapping, never an
+        error (:func:`text_state_icon_and_color`); an unknown state name is
+        *no information*.
         """
         if state_name == "textAndIcon":
             return raw if isinstance(raw, str) else None
@@ -1201,6 +1162,17 @@ class TextState(Control):
         return None
 
 
+#: The classes this module registers [D §Switch … §TextState].  The registry is
+#: the shared module's :func:`aioloxone.controls.build_registry`, which raises
+#: when a Loxone type name arrives twice (README §Registration); registering an
+#: input type here is also what makes the light controller's Switch-typed
+#: circuits resolve (§LCV2 Subcontrols), and that needs no edit in the lighting
+#: module.
+#: The classes this module registers.  Registration is the package's
+#: :func:`aioloxone.controls.build_registry` over ``AREA_MODULES``: a name
+#: registered twice, by this module or any other, is a build error raised
+#: there (README §Registration), so exporting this tuple is the whole mechanism
+#: and no lane edits another lane's file to add a row.
 TYPES: tuple[type[Control], ...] = (
     Switch,
     TimedSwitch,
@@ -1216,8 +1188,3 @@ TYPES: tuple[type[Control], ...] = (
     InfoOnlyText,
     TextState,
 )
-"""The Loxone types this module registers.
-
-    ``Switch`` doubles as the LightControllerV2 circuit type — skill ``loxone-protocol``
-    catalogue and [D LightControllerV2 Subcontrols].
-    """

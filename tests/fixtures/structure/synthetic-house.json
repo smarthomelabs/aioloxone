@@ -1,0 +1,771 @@
+{
+  "cats": {
+    "0df8a684-0b7f-6a61-ece5cebbddbf50cb": {
+      "color": 3,
+      "defaultRating": 4,
+      "name": "Demo Climate",
+      "type": "indoortemperature",
+      "uuid": "0df8a684-0b7f-6a61-ece5cebbddbf50cb"
+    },
+    "8bfcf397-f385-2f3b-6c9ecd47b81ec3ce": {
+      "color": 9,
+      "name": "Demo Pool Pump",
+      "type": "poolpump",
+      "uuid": "8bfcf397-f385-2f3b-6c9ecd47b81ec3ce"
+    },
+    "9438ee52-ca58-4d1a-ebf9ff28259fcd6c": {
+      "color": 1,
+      "colorShade": 2,
+      "defaultRating": 5,
+      "name": "Demo Lights",
+      "type": "lights",
+      "uuid": "9438ee52-ca58-4d1a-ebf9ff28259fcd6c"
+    },
+    "c2eb6e65-2939-4fbc-51afe4b70e5d2c3c": {
+      "color": 7,
+      "defaultRating": 2,
+      "name": "Demo Audio",
+      "type": "media",
+      "uuid": "c2eb6e65-2939-4fbc-51afe4b70e5d2c3c"
+    },
+    "cf864493-1328-8616-6aa90c252f9b43e2": {
+      "color": 5,
+      "colorShade": 1,
+      "defaultRating": 3,
+      "name": "Demo Shading",
+      "type": "shading",
+      "uuid": "cf864493-1328-8616-6aa90c252f9b43e2"
+    }
+  },
+  "controls": {
+    "1ae9254f-4092-7f65-64040d34894f88ff": {
+      "defaultRating": 0,
+      "details": {
+        "isStairwayLs": true
+      },
+      "isSecured": false,
+      "name": "Demo Porch Stairwell",
+      "states": {
+        "deactivationDelay": "b18dc9ab-b277-6995-859a4a3b9df9c3c2",
+        "deactivationDelayTotal": "759da164-f8cf-ffcf-0e1fe39949cc675b"
+      },
+      "type": "TimedSwitch",
+      "uuidAction": "1ae9254f-4092-7f65-64040d34894f88ff"
+    },
+    "3c1e2959-f299-0dfd-14681f2502ed3999": {
+      "defaultRating": 0,
+      "hasControlNotes": true,
+      "isSecured": false,
+      "name": "Demo Coffee Switch",
+      "restrictions": 3,
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "states": {
+        "active": "89773572-e081-18cf-f6c441167ee7d3da",
+        "lockedOn": "75692f35-adf1-7dba-4540b45d7b24567b"
+      },
+      "type": "Switch",
+      "uuidAction": "3c1e2959-f299-0dfd-14681f2502ed3999"
+    },
+    "3ece8a68-bd1b-359b-291371fb35e8764f": {
+      "defaultRating": 0,
+      "details": {
+        "format": "%.0f%%",
+        "max": 100,
+        "min": 0,
+        "step": 1
+      },
+      "isSecured": false,
+      "name": "Demo Scene Slider",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "error": "28e9e68d-7b2a-4dd0-534929789c7f36de",
+        "value": "f3879c0d-d492-733a-b3f2115ef9dceb7a"
+      },
+      "type": "Slider",
+      "uuidAction": "3ece8a68-bd1b-359b-291371fb35e8764f"
+    },
+    "4f311aa2-a187-66b5-97b6355aeed8bc0d": {
+      "defaultRating": 0,
+      "isSecured": false,
+      "name": "Demo Guest Text",
+      "states": {
+        "text": "e92fd5ac-457b-27f4-e7478926c0091910"
+      },
+      "type": "TextInput",
+      "uuidAction": "4f311aa2-a187-66b5-97b6355aeed8bc0d"
+    },
+    "53864d3d-69fc-8d65-382812410827ed09": {
+      "defaultRating": 0,
+      "details": {
+        "actualFormat": "%5.2f€",
+        "storageFormat": "%.0f%%",
+        "totalFormat": "%.3fkW",
+        "type": "storage"
+      },
+      "isSecured": false,
+      "name": "Demo PV Meter",
+      "states": {
+        "actual": "60ea5664-238d-bb3a-184fe1a895684c60",
+        "storage": "a5f87c77-4ebe-64dd-f53dd5ab5ead6274",
+        "total": "8c89e899-abd2-b418-40ac71547f752fd3"
+      },
+      "type": "Meter",
+      "uuidAction": "53864d3d-69fc-8d65-382812410827ed09"
+    },
+    "5b16ec14-5ff5-ebd9-4c9e133282990e92": {
+      "cat": "cf864493-1328-8616-6aa90c252f9b43e2",
+      "defaultRating": 4,
+      "details": {
+        "jLockable": true
+      },
+      "isSecured": false,
+      "name": "Demo Living Blinds",
+      "restrictions": 3,
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "autoActive": "7eac26f5-eb0d-723d-51e184d755a7cbcc",
+        "autoAllowed": "b3d9fa50-89f1-7b66-6c320eeb7d6494ee",
+        "deviceState": "ac0b615a-6041-d8fe-dd3ca54a20f83dab",
+        "down": "98b11ca2-432f-e38d-ea7bfdb6c86a3f05",
+        "infoText": "7d74ce08-c098-f6a5-cb1edd416b64dee2",
+        "jLocked": "1a2599d9-a681-0acd-64480536ca4676b7",
+        "locked": "c63611e6-2bd4-0309-23ec56b9f93e9350",
+        "position": "8fb9085c-26b9-0978-c1221cdaa3768c34",
+        "safetyActive": "c380817e-56e4-3b94-3ebf8eeda309cafc",
+        "shadePosition": "6c981b27-0d64-2068-663225648bd25f42",
+        "targetPosition": "d2218639-652b-95d0-b7bf027db3e8a705",
+        "targetPositionLamelle": "99c3224b-111a-e863-34bfbcbdbb661021",
+        "up": "7c3ea9eb-334d-60ce-cd8a3b9b9728f615"
+      },
+      "type": "Jalousie",
+      "uuidAction": "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    },
+    "74ff2dd1-e1ea-37be-35521beefc6cd291": {
+      "cat": "0df8a684-0b7f-6a61-ece5cebbddbf50cb",
+      "defaultRating": 0,
+      "details": {
+        "format": "%.0fppm"
+      },
+      "isSecured": false,
+      "name": "Demo CO2",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "value": "a448addc-7c83-ce26-6948aa7f6c82ba7e"
+      },
+      "type": "InfoOnlyAnalog",
+      "uuidAction": "74ff2dd1-e1ea-37be-35521beefc6cd291"
+    },
+    "85f47c60-6ae0-734e-35539d8cf896394a": {
+      "defaultRating": 0,
+      "isSecured": false,
+      "name": "Demo Alarm",
+      "restrictions": 32,
+      "states": {
+        "armed": "5623af72-11a8-a5e7-4d849537b343d008",
+        "armedAt": "ccab86f5-cb3b-d7a9-d82d974497a914fc",
+        "disabledMove": "12d31cc1-57a3-ffd5-c425c7436c122a10",
+        "level": "0d914f4e-3dca-8dee-4074ab311d23c7c6",
+        "nextLevel": "87df3ee7-7a43-4552-4136e8255f48a945",
+        "nextLevelAt": "271e988f-b802-3b5b-5edd34d656dc19dc",
+        "startTime": "ee2eff04-ecae-f6f3-20ec7d9df3025baf"
+      },
+      "type": "Alarm",
+      "uuidAction": "85f47c60-6ae0-734e-35539d8cf896394a"
+    },
+    "8e5903c0-5709-1dc4-f168f0f0cb3e1152": {
+      "cat": "0df8a684-0b7f-6a61-ece5cebbddbf50cb",
+      "defaultRating": 0,
+      "details": {
+        "format": "%.1f°C Fußboden"
+      },
+      "isSecured": false,
+      "name": "Demo Floor Temperature",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "value": "625be3f9-6868-ea13-42f008ef4379d8ef"
+      },
+      "type": "InfoOnlyAnalog",
+      "uuidAction": "8e5903c0-5709-1dc4-f168f0f0cb3e1152"
+    },
+    "92d9c486-c989-dfba-a6d1f4bb8ddb6045": {
+      "defaultRating": 0,
+      "details": {
+        "actualFormat": "<v.2>m3/h",
+        "totalFormat": "<v.1>l/h",
+        "type": "unidirectional"
+      },
+      "isSecured": false,
+      "name": "Demo Water Meter",
+      "room": "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed",
+      "states": {
+        "actual": "34267e16-4eda-8a3c-f8571b7c89f8515d",
+        "total": "69aa66de-57c3-9fc0-e0a591283599f2e0"
+      },
+      "type": "Meter",
+      "uuidAction": "92d9c486-c989-dfba-a6d1f4bb8ddb6045"
+    },
+    "93d6e8ac-a109-a8a1-3a10e90ab43e5863": {
+      "cat": "9438ee52-ca58-4d1a-ebf9ff28259fcd6c",
+      "defaultRating": 3,
+      "isSecured": false,
+      "name": "Demo Hall Dimmer",
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "states": {
+        "position": "45ace324-dd73-6ed9-2614721ea052db9d"
+      },
+      "type": "Dimmer",
+      "uuidAction": "93d6e8ac-a109-a8a1-3a10e90ab43e5863"
+    },
+    "9c2aa5d3-067d-6729-7aaba4624e2e7072": {
+      "defaultRating": 0,
+      "details": {
+        "lastBellEventImages": true
+      },
+      "isSecured": true,
+      "name": "Demo Door Station",
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "securedDetails": true,
+      "states": {
+        "address": "96adb060-749a-d68c-e7f3a69445d96c7b",
+        "answers": "04e2d9de-1969-dcb6-2d3a6812c246f158",
+        "bell": "fe9d30a0-44fb-6f02-20ecc7decd84e6e3",
+        "deviceState": "cbfd315b-7a38-b386-9049b5c9ce968c29",
+        "muted": "fd5bfc88-134a-c994-badcbf3b98abc6f9"
+      },
+      "subControls": {
+        "9c2aa5d3-067d-6729-7aaba4624e2e7072/0": {
+          "defaultRating": 0,
+          "isSecured": false,
+          "name": "Demo Intercom Output 0",
+          "states": {
+            "active": "14e50c13-2fdf-5248-667a9a0c8190f11d"
+          },
+          "type": "Pushbutton",
+          "uuidAction": "9c2aa5d3-067d-6729-7aaba4624e2e7072/0"
+        }
+      },
+      "type": "IntercomV2",
+      "uuidAction": "9c2aa5d3-067d-6729-7aaba4624e2e7072"
+    },
+    "aa07525c-0d31-908a-2d2e8a7793a22f69": {
+      "defaultRating": 0,
+      "details": {
+        "type": 0
+      },
+      "isSecured": true,
+      "name": "Demo Door Reader",
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "securedDetails": true,
+      "states": {
+        "codeDate": "5d397e54-fcb8-30ea-23fe4b29e47d7a5a",
+        "codes": "cb335a4a-6bea-b6b6-a015889c520068aa",
+        "deviceState": "9a33d1ef-5466-982c-33b3ebbae6fbdbfa",
+        "events": "07331586-f260-a59a-ce6d21d5e6778d2d",
+        "history": "7f103d8f-e1aa-338c-bab9894992d765ea",
+        "historyDate": "3c98c0af-f73f-9997-f36695014c593124",
+        "keyPadAuthType": "de2f548a-0725-b73b-6e7c76746dc05eba",
+        "lastcode": "7e1fb0c6-d1c3-d7d9-aa581b0283bc72bd",
+        "lastid": "5ed8aa8e-99be-89c7-91c9a87f7dcd9eb2",
+        "lasttag": "e7b82ebf-47ca-7bac-e8b1f5503c38cd62",
+        "nfcLearnResult": "5d14dcbb-450f-40cf-efa570ff5e5a3121"
+      },
+      "type": "NfcCodeTouch",
+      "uuidAction": "aa07525c-0d31-908a-2d2e8a7793a22f69"
+    },
+    "aad60137-f16a-9841-7bdd0bec9d898319": {
+      "cat": "8bfcf397-f385-2f3b-6c9ecd47b81ec3ce",
+      "defaultRating": 2,
+      "details": {
+        "actualFormat": "%.3fkW",
+        "storageFormat": "%.0f%%",
+        "totalFormat": "%.1fkWh",
+        "totalFormatNeg": "%.1fkWh",
+        "type": "bidirectional"
+      },
+      "isSecured": false,
+      "name": "Demo Grid Meter",
+      "room": "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed",
+      "states": {
+        "actual": "4244f153-2b1b-9344-a74fbc650d6818e9",
+        "storage": "d309a78b-28ad-52ff-7d5ffea29faa770a",
+        "total": "732c34f5-4144-f891-cd5021f8404fef51",
+        "totalDay": "440bc4fd-afee-0977-08d686aef761cb38",
+        "totalNeg": "cdcae4f8-ebae-0a99-f61c4511f28c59f8",
+        "totalWeek": "6cd217e0-6221-369d-055ae8bc1e96c62e"
+      },
+      "statistic": {
+        "outputs": [
+          {
+            "format": "%.3fkW",
+            "id": 0,
+            "name": "Demo power",
+            "uuid": "1a136738-35ce-46d8-432292c1a6142f58",
+            "visuType": 0
+          },
+          {
+            "format": "%.1fkWh",
+            "id": 1,
+            "name": "Demo energy",
+            "uuid": "97fce06c-94fb-9254-b9bb128418697977",
+            "visuType": 2
+          }
+        ]
+      },
+      "type": "Meter",
+      "uuidAction": "aad60137-f16a-9841-7bdd0bec9d898319"
+    },
+    "aaf4bed0-9563-0ca6-725d41a580e73fad": {
+      "defaultRating": 0,
+      "details": {
+        "maxEntries": 10
+      },
+      "isSecured": false,
+      "name": "Demo Note Tracker",
+      "states": {
+        "entries": "7304f611-a714-163f-cce46bbdefd91e99"
+      },
+      "type": "Tracker",
+      "uuidAction": "aaf4bed0-9563-0ca6-725d41a580e73fad"
+    },
+    "b33e1ffe-4e88-ee11-470a15030d5e911c": {
+      "defaultRating": 0,
+      "details": {
+        "hasPresence": true,
+        "modes": [
+          {
+            "id": 0,
+            "name": "Demo auto"
+          },
+          {
+            "id": 1,
+            "name": "Demo boost"
+          }
+        ],
+        "timerProfiles": [
+          {
+            "defaultMode": 0,
+            "interval": 60,
+            "modes": [
+              0
+            ],
+            "name": "Demo week",
+            "speed": {
+              "enabled": true,
+              "value": 40
+            }
+          }
+        ],
+        "type": 1
+      },
+      "isSecured": false,
+      "name": "Demo Air Unit",
+      "room": "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed",
+      "states": {
+        "activeTimerProfile": "722223b7-26d5-33c3-b07d3aea8b12f3bb",
+        "controlInfo": "127c38fd-398a-8ba4-50d98cf8ae7d2145",
+        "humidityIndoor": "dcc393f2-01e4-a6d5-028cfb4317a91bb1",
+        "mode": "e5513682-1132-79be-90e752bdef9f7c01",
+        "overwriteUntil": "fb8fdb19-26ae-2d49-04105b8ed07f8320",
+        "speed": "8c292255-f3a5-189d-4c82645ff61e3e9d",
+        "stoppedBy": "fc4cad62-eaf0-0bb9-0e0acb8875700d48",
+        "temperatureIndoor": "9791447e-6055-f44f-3d5aaabfd0733bba",
+        "temperatureSupport": "049b970f-b387-24cc-4b25f36d0c1654c8",
+        "ventReason": "5e7e83c6-23ef-8b5b-b79dda4ec4f743ed"
+      },
+      "type": "Ventilation",
+      "uuidAction": "b33e1ffe-4e88-ee11-470a15030d5e911c"
+    },
+    "b53a2e34-3473-f32a-850281356182b624": {
+      "defaultRating": 0,
+      "isSecured": false,
+      "name": "Demo Rocker Input",
+      "type": "UpDownDigital",
+      "uuidAction": "b53a2e34-3473-f32a-850281356182b624"
+    },
+    "bbdfa564-868d-17a7-a03e8723b76a37f6": {
+      "cat": "0df8a684-0b7f-6a61-ece5cebbddbf50cb",
+      "defaultRating": 0,
+      "details": {
+        "format": "%.1f°"
+      },
+      "isSecured": false,
+      "name": "Demo Outside Temperature",
+      "states": {
+        "value": "50329c67-6b1c-5544-78aeb7b2668d1a09"
+      },
+      "type": "InfoOnlyAnalog",
+      "uuidAction": "bbdfa564-868d-17a7-a03e8723b76a37f6"
+    },
+    "d4e8bb6d-1139-5b73-ca1595cb6a5083c8": {
+      "defaultRating": 0,
+      "details": {
+        "allOff": "Demo none",
+        "outputs": {
+          "1": "Demo one",
+          "3": "Demo three"
+        }
+      },
+      "isSecured": false,
+      "name": "Demo Radio Selector",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "activeOutput": "ad7b62ee-7615-808f-d367bb45819eb75a"
+      },
+      "type": "Radio",
+      "uuidAction": "d4e8bb6d-1139-5b73-ca1595cb6a5083c8"
+    },
+    "d81b464b-d97f-5869-247c7e6917066618": {
+      "cat": "c2eb6e65-2939-4fbc-51afe4b70e5d2c3c",
+      "defaultRating": 0,
+      "details": {
+        "clientType": 0,
+        "playerid": 0,
+        "server": "ab11301c-a84c-1e9e-ca5ca2a4a84aa7f8",
+        "validOutputs": true
+      },
+      "isSecured": false,
+      "name": "Demo Kitchen Zone",
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "states": {
+        "alarmVolume": "c639c10f-d0f4-981e-2d950d984432b876",
+        "bluetooth": "00752075-bc6d-8dcd-b7cfadc216197446",
+        "clientState": "2de6d7fa-9e79-7e6d-025baa49913adff0",
+        "defaultVolume": "1a8c2c1c-1583-965f-45c3e456439da026",
+        "isLocked": "bb159d65-9045-809e-a07e97c533316c52",
+        "maxVolume": "a752a4c9-1807-2e90-127b95acb93c4fda",
+        "playState": "a33a6f3f-ee7d-b876-3b758fd980a0505b",
+        "power": "d54a4cdd-ce29-9fd6-41cc6c4922269643",
+        "serverState": "551732e7-50d1-f529-50e8896e8dc78129",
+        "volume": "c159afc6-0c26-f489-ee13f6344c7c9015",
+        "volumeStep": "56a79e1a-233f-e47b-d24f794860087983"
+      },
+      "type": "AudioZoneV2",
+      "uuidAction": "d81b464b-d97f-5869-247c7e6917066618"
+    },
+    "da1ef7db-0f74-a786-1b516938b99468e4": {
+      "cat": "9438ee52-ca58-4d1a-ebf9ff28259fcd6c",
+      "defaultRating": 5,
+      "details": {
+        "masterColor": "da1ef7db-0f74-a786-1b516938b99468e4/AI2",
+        "masterValue": "da1ef7db-0f74-a786-1b516938b99468e4/masterValue"
+      },
+      "isSecured": false,
+      "name": "Demo Scene Controller",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "activeMoods": "b2d57ed8-4526-c537-57341f9fc1d8a239",
+        "additionalMoods": "f639cbef-70b0-25a4-0481a9c548c2cb91",
+        "circuitNames": "ed159dc7-d072-544b-f1375f711984d414",
+        "daylightConfig": "15f2863c-5224-3cad-b1dbb40fad63b05c",
+        "favoriteMoods": "2a8742bb-e3f5-d9c0-faab27f34d597c3e",
+        "moodList": "a4979461-1839-3dfd-14a8a3d45822ff95",
+        "presence": "955d8897-6d6e-25e1-8257dfde5ef36c86"
+      },
+      "subControls": {
+        "AI2": {
+          "defaultRating": 2,
+          "details": {
+            "TWMax": 6500,
+            "TWMin": 2700,
+            "pickerType": "Rgb"
+          },
+          "isSecured": false,
+          "name": "Demo Circuit Two",
+          "states": {
+            "color": "6fbbb33b-4c9a-4d74-1cdcce8f4a77e962",
+            "sequence": "93eaeb21-9b2f-090e-027a4a10f0228848"
+          },
+          "type": "ColorPickerV2",
+          "uuidAction": "da1ef7db-0f74-a786-1b516938b99468e4/AI2"
+        },
+        "da1ef7db-0f74-a786-1b516938b99468e4/AI1": {
+          "defaultRating": 1,
+          "isSecured": false,
+          "name": "Demo Circuit One",
+          "states": {
+            "position": "f5569b29-7a88-f968-5699bba63c03c38d"
+          },
+          "type": "Dimmer",
+          "uuidAction": "da1ef7db-0f74-a786-1b516938b99468e4/AI1"
+        },
+        "da1ef7db-0f74-a786-1b516938b99468e4/masterValue": {
+          "defaultRating": 0,
+          "isSecured": false,
+          "name": "Demo Master Brightness",
+          "states": {
+            "position": "6efb5080-89b0-7858-bc94ca5f45d4b071"
+          },
+          "type": "Dimmer",
+          "uuidAction": "da1ef7db-0f74-a786-1b516938b99468e4/masterValue"
+        }
+      },
+      "type": "LightControllerV2",
+      "uuidAction": "da1ef7db-0f74-a786-1b516938b99468e4"
+    },
+    "da1ef7db-0f74-a786-1b516938b99468e4/AI2": {
+      "defaultRating": 0,
+      "isSecured": false,
+      "name": "Demo Circuit Two Flat Sibling",
+      "states": {
+        "color": "632481ab-5dff-5313-507c229c707ea58e"
+      },
+      "type": "ColorPickerV2",
+      "uuidAction": "805873ac-e5e2-0f97-bf07b3fed451151a"
+    },
+    "da1ef7db-0f74-a786-1b516938b99468e4/masterValue": {
+      "defaultRating": 0,
+      "isSecured": false,
+      "name": "Demo Master Brightness",
+      "states": {
+        "position": "6efb5080-89b0-7858-bc94ca5f45d4b071"
+      },
+      "type": "Dimmer",
+      "uuidAction": "da1ef7db-0f74-a786-1b516938b99468e4/masterValue"
+    },
+    "df8c3c80-f274-81b9-8da8a417299759f9": {
+      "cat": "9438ee52-ca58-4d1a-ebf9ff28259fcd6c",
+      "defaultRating": 0,
+      "details": {
+        "sceneList": [
+          "Demo warm",
+          "Demo cool"
+        ]
+      },
+      "isSecured": false,
+      "name": "Demo Scene Garden",
+      "states": {
+        "blue": "a5bae9c1-844a-fe55-a02998b5b6eb76ad",
+        "color": "c6cc473b-da09-b72c-ec26ab19e995e323",
+        "green": "ccfc188c-86c9-b839-b64e1d7e5fbfd996",
+        "red": "2b916240-0b28-d6b1-9a8c148dc7e738fb"
+      },
+      "type": "LightsceneRGB",
+      "uuidAction": "df8c3c80-f274-81b9-8da8a417299759f9"
+    },
+    "e9b6d354-1a9f-96de-2acd521b8092198e": {
+      "defaultRating": 0,
+      "details": {
+        "type": 511
+      },
+      "isSecured": false,
+      "name": "Demo Door Button",
+      "room": "09d51b08-5d92-cb4a-304c3bcf4274301b",
+      "states": {
+        "active": "0e3b1c21-ed6d-c800-112769920793bfae"
+      },
+      "type": "Pushbutton",
+      "uuidAction": "e9b6d354-1a9f-96de-2acd521b8092198e"
+    },
+    "ea4f5141-f83e-4d60-bab472f9d39702ab": {
+      "cat": "0df8a684-0b7f-6a61-ece5cebbddbf50cb",
+      "defaultRating": 1,
+      "details": {
+        "SingleComfortTemperature": false,
+        "timerModes": [
+          {
+            "id": 0,
+            "name": "Demo auto"
+          },
+          {
+            "id": 1,
+            "name": "Demo comfort"
+          }
+        ]
+      },
+      "isSecured": false,
+      "name": "Demo Bedroom Climate",
+      "room": "9541033e-70b1-d62d-8157ad11821a014e",
+      "states": {
+        "absentMaxOffset": "10f31bcd-81e7-756a-52899083194ad05c",
+        "absentMinOffset": "cbbc479f-b3ab-977e-c73648b1a80c17fc",
+        "activeMode": "cd32b222-7f8f-98ea-e06b936122f5253e",
+        "capabilities": "717ac1da-d7e9-b5bc-e001fbd714fc9d2b",
+        "comfortTemperature": "8b527039-ae99-cf6e-18379f5fbd84f5bc",
+        "comfortTemperatureCool": "1ded471f-d749-40d2-92f90d36b5e7c990",
+        "comfortTolerance": "7a41b866-a721-35b7-4f2d93570f49cb0c",
+        "currentMode": "0db2fcec-8b18-7ca4-d4e24aa4d58bbd40",
+        "fan": "ee607d90-bb3d-4e07-9a8e7da8faa09fd8",
+        "frostProtectTemperature": "dd59bb35-5ec3-e998-0d29c319cafe7749",
+        "heatProtectTemperature": "be824cee-9f8e-0dd4-6845d238bb9154c4",
+        "humidityActual": "2b907934-06f4-8db0-803c5569339b2fee",
+        "openWindow": "61260aca-2e55-4213-504444098c46d887",
+        "operatingMode": "ea9c1fc0-955b-ea4c-e8d0230a14dfbc1e",
+        "overrideEntries": "621c7ee9-03c1-550a-02036af092b0c978",
+        "overrideReason": "b6c13e20-561f-fa69-232987b7cbb9c1ae",
+        "prepareState": "3927bb2b-bcf4-f495-f1e7a746075847b6",
+        "tempActual": "b74504ec-7224-9459-f33189726b4f05ef",
+        "tempTarget": "6caad1be-9816-2f2e-5576e52328898837"
+      },
+      "type": "IRoomControllerV2",
+      "uuidAction": "ea4f5141-f83e-4d60-bab472f9d39702ab"
+    },
+    "fa18f65d-66ac-57c2-7e74c199fa6bcfd1": {
+      "cat": "cf864493-1328-8616-6aa90c252f9b43e2",
+      "defaultRating": 0,
+      "details": {
+        "jLockable": false
+      },
+      "isSecured": false,
+      "name": "Demo Cellar Blinds",
+      "restrictions": 48,
+      "room": "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed",
+      "states": {
+        "autoActive": "9f3a65d8-ab9f-ca7d-c9326b7343f848d9",
+        "autoAllowed": "9c8bd9a8-7745-12f3-26ec37dafcb4328c",
+        "jLocked": "dad1c4ea-6e64-4d3c-1cd7aae31bbc45d0",
+        "position": "8d6734d5-068f-9f1e-c7040d2099542b86",
+        "shadePosition": "379c7c93-6050-5149-a114ac65c5574151"
+      },
+      "type": "Jalousie",
+      "uuidAction": "fa18f65d-66ac-57c2-7e74c199fa6bcfd1"
+    }
+  },
+  "globalStates": {
+    "favColorSequences": "77afe332-7e2c-cd55-be277e50e4630a65",
+    "favColors": "aec359b9-da05-57e0-decbb28d3d92f32f",
+    "hasInternet": "de52ca7f-59e2-eed2-8622a69018ad06b0",
+    "liveSearch": "6a915038-86f1-578b-46c17646ffa5fe55",
+    "miniserverTime": "4d0cf217-ca2c-02c1-5b1d8dd9cc26b31e",
+    "modifications": "b9099bf6-0621-00de-46d022033a406f0b",
+    "notifications": "52b85b0a-45ff-2071-ce26eb6b4fa70830",
+    "operatingMode": "400a4643-93f0-0447-f782e6a055d6b6d7",
+    "plannedTasks": "d3672024-75e6-d0a7-32aa002747f817de",
+    "sunrise": "6bf34b2b-b420-5f68-b205671ccd0f5661",
+    "sunset": "c613f75d-797a-5144-e241878f0eef2d9c"
+  },
+  "lastModified": "2026-02-03T04:05:06",
+  "messageCenter": {
+    "2d17e611-257a-3108-a32bcec35d1ad29a": {
+      "name": "Demo messages",
+      "states": {
+        "changed": "f5bb9e4d-b95e-df4d-2cd99a6caf093d66"
+      },
+      "uuid": "2d17e611-257a-3108-a32bcec35d1ad29a",
+      "uuidAction": "2d17e611-257a-3108-a32bcec35d1ad29a"
+    }
+  },
+  "modes": {},
+  "msInfo": {
+    "altitude": 15.0,
+    "catTitle": "Demo categories",
+    "currency": "€",
+    "currentUser": {
+      "changePassword": false,
+      "isAdmin": true,
+      "name": "Demo Integrator",
+      "userRights": 2147483647,
+      "uuid": "92b9492b-3fcb-a6ca-ed16606039546202"
+    },
+    "languageCode": "en",
+    "latitude": 51.0,
+    "localUrl": "http://demo.invalid",
+    "location": "Demo Street 1, Demo Town",
+    "longitude": 4.0,
+    "miniserverType": 2,
+    "msName": "Demo Miniserver",
+    "projectName": "Demo Synthetic House",
+    "remoteUrl": "https://demo.invalid.demo",
+    "roomTitle": "Demo rooms",
+    "serialNr": "1055100000X",
+    "sortByRating": false,
+    "squareMeasure": "m²",
+    "tempUnit": 0
+  },
+  "operatingModes": {
+    "-1": "Demo by logic",
+    "-6": "Demo absence",
+    "0": "Demo auto",
+    "1": "Demo heat only",
+    "2": "Demo cool only",
+    "3": "Demo off"
+  },
+  "roomGroups": {},
+  "rooms": {
+    "09d51b08-5d92-cb4a-304c3bcf4274301b": {
+      "defaultRating": 1,
+      "image": "Icons/house_kitchen",
+      "name": "Demo Kitchen",
+      "uuid": "09d51b08-5d92-cb4a-304c3bcf4274301b"
+    },
+    "9541033e-70b1-d62d-8157ad11821a014e": {
+      "defaultRating": 2,
+      "image": "Icons/house_living",
+      "name": "Demo Living Room",
+      "uuid": "9541033e-70b1-d62d-8157ad11821a014e"
+    },
+    "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed": {
+      "defaultRating": 0,
+      "image": "Icons/house_cellar",
+      "name": "Demo Cellar",
+      "uuid": "9bd16f9e-4a9f-c683-8832b4bca2a5e6ed"
+    }
+  },
+  "times": {},
+  "weatherServer": {
+    "format": {
+      "barometricPressure": "%.0fhPa",
+      "precipitation": "%.1fl/m²/h",
+      "relativeHumidity": "%.0f%%",
+      "temperature": "%.1f°",
+      "windSpeed": "%.0fkm/h"
+    },
+    "states": {
+      "actual": "5bae65d3-2fc2-7e14-a1885eb27eb576a2",
+      "forecast": "9421dd77-3e7f-4187-e1bf6e44dec8ac12"
+    },
+    "weatherFieldTypes": [
+      {
+        "analog": 1,
+        "format": "%.1f°",
+        "id": 0,
+        "name": "temperature",
+        "unit": "°C"
+      },
+      {
+        "analog": 1,
+        "format": "%.0f%%",
+        "id": 1,
+        "name": "humidity",
+        "unit": "%"
+      },
+      {
+        "analog": 1,
+        "format": "%.0fkm/h",
+        "id": 2,
+        "name": "windSpeed",
+        "unit": "km/h"
+      },
+      {
+        "analog": 1,
+        "format": "%.1fl/m²/h",
+        "id": 3,
+        "name": "precipitation",
+        "unit": "l/m²/h"
+      },
+      {
+        "analog": 1,
+        "format": "%.0fhPa",
+        "id": 4,
+        "name": "barometricPressure",
+        "unit": "hPa"
+      },
+      {
+        "analog": 0,
+        "id": 5,
+        "name": "condition"
+      }
+    ],
+    "weatherTypeTexts": {
+      "0": "Demo sun",
+      "1": "Demo partly cloudy",
+      "2": "Demo clouds",
+      "3": "Demo overcast",
+      "4": "Demo fog",
+      "5": "Demo drizzle",
+      "6": "Demo rain",
+      "7": "Demo sleet",
+      "8": "Demo snow",
+      "9": "Demo thunderstorms"
+    }
+  }
+}

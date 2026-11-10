@@ -1,26 +1,40 @@
-"""Audio zone controls (``AudioZoneV2``): the Music Server Zone Gen. 2.
+"""The AudioZoneV2 control family: Music Server Zone Gen. 2.
 
-Filled by work package A.12 (prompts README §2 file ownership). The state and
-command sets below are the ones *Structure File* v17 documents for
-``AudioZoneV2`` [D]. The fork's ``on``/``off``/``mute``/``source`` commands and
-``active``/``mute``/``source``/``sourceList``/``favouriteList``/``metadata``
-states are fiction — real Miniservers send neither, and track metadata lives in
-the separate Audioserver API (A.14), not on the Miniserver [D; R4 §1 item 6;
-fork LIVE-CHECKS #5-#7, #14]. None of them is ported. Builders return the Loxone
-action *word* (``str``) for ``aioloxone.contract.Command(uuid, action)``; the
-:class:`AudioZoneV2` methods wrap them with the control's ``uuid_action``.
+Behaviour source: ``docs/spec/controls/audio.md`` with the shared conventions of
+``docs/spec/controls/README.md``.  Wire facts are the Loxone *Structure File* v17
+§Music Server Zone Gen. 2 (1528-1675).  The first-generation zone type is out of
+scope: only the documented Gen. 2 surface is modelled, and the Audioserver's own API
+is a separate listener, not a control family [D].
+
+**Fiction this family must not re-add** [D absence, §Music Server Zone Gen. 2 command
+list 1649-1675; the §5.3 negative pins]: commands ``on``, ``off``, ``mute``,
+``mute/1``, ``source``, ``source/{n}`` and states ``active``, ``mute``, ``source``,
+``sourceList``, ``favouriteList``, ``metadata``.  Power is *read* (``power`` state) and
+changes as a side effect — ``play`` turns the client on if needed [D 1662-1663] — so
+there is no power write; "stop" is ``pause``; the source cannot be listed or set from
+the Miniserver; track metadata never arrives on the Miniserver push stream [D + O].  A
+consumer that asks for one of those words is refused with ``no_such_command``
+(:func:`command_action`), never silently mapped [vector ``ctl-au-008``].
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import ClassVar, Final
+from typing import TYPE_CHECKING, ClassVar, Final
+from urllib.parse import quote
 
 from aioloxone.contract import Command
+from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 __all__ = [
+    # additions this rebuild adds on top of the snapshot, both named by the spec:
+    "COMMAND_WORDS",
     "PAUSE",
     "PLAY",
     "RESET_BLUETOOTH_PAIRINGS",
@@ -30,6 +44,7 @@ __all__ = [
     "ZoneAvailability",
     "accepts_absolute_volume",
     "bluetooth_command",
+    "command_action",
     "favourite_command",
     "next_command",
     "presence_command",
@@ -39,24 +54,112 @@ __all__ = [
     "volume_step_command",
 ]
 
-#: [D] SF AudioZoneV2 commands. The document spells pause ``Pause``;
-#: command words are case-insensitive [O], and the WP-A.12 contract uses
-#: the lower-case word.
-PLAY: Final = "play"  # turns the client on if needed [D]
-PAUSE: Final = "pause"
-PREVIOUS: Final = "prev"  # previous track [D]
-NEXT: Final = "next"  # next track [D]
-RESET_BLUETOOTH_PAIRINGS: Final = "resetbluetoothpairings"  # [D since V15.0]
+#: Transport word that starts playback — it also turns the client on if needed
+#: [D §Music Server Zone Gen. 2 1662-1663].
+PLAY: Final[str] = "play"
+
+#: Transport word that pauses playback.  The document spells it ``Pause``; command
+#: words are case-insensitive on the wire and the shipped word is lower-case
+#: [D 1664 + O, the ``loxone-protocol`` case rule].
+PAUSE: Final[str] = "pause"
+
+#: Transport word wiping the bluetooth pairings of a zone (V15.0+).  Destructive:
+#: UI confirmation is the consumer's job [S; D 1670-1672].
+RESET_BLUETOOTH_PAIRINGS: Final[str] = "resetbluetoothpairings"
+
+_VOL_UP: Final[str] = "volUp"
+_VOL_DOWN: Final[str] = "volDown"
+_PREV: Final[str] = "prev"
+_NEXT: Final[str] = "next"
+
+#: Volume mode bits of ``details.volumeModes`` ("bitmask of all used Volumemodes"),
+#: one bit per documented mode value [D §Music Server Zone Gen. 2 1561-1568].  The
+#: document lists the values 0/1/2 under a bitmask without spelling out the mapping,
+#: so the one-bit-per-mode reading is [I] and these three constants are its flip
+#: point: **LC-A.12-4**.
+MODE_AUDIOSERVER: Final[int] = 1 << 0
+MODE_EXTERNAL_ABSOLUTE: Final[int] = 1 << 1
+MODE_EXTERNAL_PULSES: Final[int] = 1 << 2
+
+#: Presence permission bits of ``details.presence`` (V15.3+): "Presence on the
+#: control is allowed when both bits are active" — bit 0 the DisP input, bit 1 the
+#: app setting [D 1595-1601].  The bit order is [I], **LC-A.12-4**.
+_PRESENCE_DISP_INPUT: Final[int] = 1 << 0
+_PRESENCE_APP_SETTING: Final[int] = 1 << 1
+_PRESENCE_REQUIRED: Final[int] = _PRESENCE_DISP_INPUT | _PRESENCE_APP_SETTING
+
+#: Documented connection values [D 1602-1621].
+_SERVER_ONLINE: Final[int] = 2
+_CLIENT_ONLINE: Final[int] = 2
+_SERVER_UNKNOWN: Final[int] = -1
+_CLIENT_UNREACHABLE: Final[int] = -2
+_REBOOTING: Final[int] = -5
+_CLIENT_UPDATING: Final[int] = -4
+
+#: Domain of the ``volume/{v}`` argument — a continuous scale, so it clamps
+#: [README §Arguments out of range; D §Music Server Zone Gen. 2 1652].
+_VOLUME_MIN: Final[float] = 0.0
+_VOLUME_MAX: Final[float] = 100.0
+
+#: Number of decimals kept when a decimal argument is written out: enough for the
+#: document's own examples, short enough to drop binary-float noise
+#: [README §Numbers, flip point **LC-R.2c-2**].
+_DECIMALS: Final[int] = 6
 
 
-_STATE_ONLINE: Final = 2
-_STATE_REBOOTING: Final = -5
-_STATE_UPDATING: Final = -4
-_PRESENCE_BITS_REQUIRED: Final = 0b011
+def _number(value: object) -> float | None:
+    """Read a pushed value as a number, or nothing when it is not one.
+
+    A boolean is not a number [README §Value reading rule 2], a numeric string is
+    [rule 4], and an unreadable value is *no information* rather than a guess
+    [rule 3].
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+    return None
+
+
+def _whole_number(value: object, default: int) -> int:
+    """Read a value as an integral number, falling back to ``default``.
+
+    An int is taken as it stands, so a large mask keeps its low bits.
+    """
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, int):
+        return value
+    number = _number(value)
+    if number is None:
+        return default
+    return int(number)
+
+
+def _decimal(value: float) -> str:
+    """Return the wire spelling of a decimal argument: no exponent, no trailing ``.0``.
+
+    ``22.0`` becomes ``22``, ``21.5`` stays ``21.5`` and ``21.500000000000004``
+    becomes ``21.5`` — the document's own command examples use plain decimals
+    [README §Numbers; D ``default/8``, ``moveToPosition/100``].  Whether every
+    firmware accepts the dot regardless of the project locale is **LC-R.2c-2**; this
+    function is this layer's single flip point.
+    """
+    number = round(float(value), _DECIMALS)
+    if number.is_integer():
+        return str(int(number))
+    return f"{number:.{_DECIMALS}f}".rstrip("0")
 
 
 class PlayState(IntEnum):
-    """``playState`` of an AudioZoneV2 [D: -1 unknown, 0 stopped, 1 paused, 2 playing]."""
+    """The ``playState`` table of a zone [D §Music Server Zone Gen. 2 1610-1614]."""
 
     UNKNOWN = -1
     STOPPED = 0
@@ -65,28 +168,30 @@ class PlayState(IntEnum):
 
     @classmethod
     def from_value(cls, value: object) -> PlayState:
-        """Decode a pushed state value; anything unrecognised is :attr:`UNKNOWN`.
+        """Return the play state a pushed value means.
 
-        Never a crash — the server may add values [D, ported fallback policy
-        from fork ``media_player.py:55``].
+        0 is *stopped*, a streamed fact — not "no state" — and anything
+        unrecognised, a boolean included (a boolean is not a number
+        [README §Value reading rule 2]), decodes as *unknown*, never as stopped and
+        never as a crash [D 1610-1614; vector ``ctl-au-003``].
         """
-        if isinstance(value, bool):
+        number = _number(value)
+        if number is None or number != int(number):
+            return cls.UNKNOWN  # a fractional or unreadable value names no state [S]
+        try:
+            return cls(int(number))
+        except ValueError:
             return cls.UNKNOWN
-        if isinstance(value, int):
-            try:
-                return cls(value)
-            except ValueError:
-                return cls.UNKNOWN
-        return cls.UNKNOWN
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ZoneAvailability:
-    """The two connection states of an AudioZoneV2 [D].
+    """The two connection states of a zone, read together.
 
-    ``server_state`` (``serverState``): -5 server rebooting, -2 not reachable, -1 unknown, 0 offline, 1 initializing,
-    2 online. ``client_state`` (``clientState``): -5 rebooting, -4 updating, -2 not reachable, 0 offline, 1
-    initializing, 2 online.
+    ``available`` means **both** ``serverState == 2`` and ``clientState == 2``
+    [D §Music Server Zone Gen. 2 1602-1621].  Whether the Loxone app accepts
+    playback with only one of them online is undocumented [I — **LC-A.12-4**], and
+    :attr:`available` is the single property that flips.
     """
 
     client_state: int
@@ -94,221 +199,263 @@ class ZoneAvailability:
 
     @property
     def server_online(self) -> bool:
-        """``serverState == 2`` [D]."""
-        return self.server_state == _STATE_ONLINE
+        """Return whether the Music Server itself reports online."""
+        return self.server_state == _SERVER_ONLINE
 
     @property
     def client_online(self) -> bool:
-        """``clientState == 2`` [D]."""
-        return self.client_state == _STATE_ONLINE
+        """Return whether the zone's client reports online."""
+        return self.client_state == _CLIENT_ONLINE
 
     @property
     def server_rebooting(self) -> bool:
-        """``serverState == -5`` [D]."""
-        return self.server_state == _STATE_REBOOTING
+        """Return whether the server reports the waiting state *rebooting*."""
+        return self.server_state == _REBOOTING
 
     @property
     def client_rebooting(self) -> bool:
-        """``clientState == -5`` [D]."""
-        return self.client_state == _STATE_REBOOTING
+        """Return whether the client reports the waiting state *rebooting*."""
+        return self.client_state == _REBOOTING
 
     @property
     def client_updating(self) -> bool:
-        """``clientState == -4`` [D]."""
-        return self.client_state == _STATE_UPDATING
+        """Return whether the client reports the waiting state *updating*."""
+        return self.client_state == _CLIENT_UPDATING
 
     @property
     def available(self) -> bool:
-        """Both states online.
-
-        Which single state the app needs before it accepts playback is not documented: [I], LC-A.12-4.
-        """
+        """Return whether both sides are online — the documented availability pair."""
         return self.server_online and self.client_online
 
 
-VOLUME_MODE_AUDIO: Final = 1 << 0
-""" [D] ``details.volumeModes`` mode 0 "Audioserver" — read as bit 0 [I, LC-A.12-4: the document lists the modes as
-values 0/1/2 under a bitmask].
-"""
+def _connection_state(value: object, *, unknown: int) -> int:
+    """Read one pushed connection state, keeping the negatives as facts.
 
-VOLUME_MODE_EXTERNAL_ABSOLUTE: Final = 1 << 1
-"""[D] mode 1 "External Absolute Value" — read as bit 1 [I, LC-A.12-4]."""
-
-VOLUME_MODE_EXTERNAL_PULSES: Final = 1 << 2
-"""[D] mode 2 "External up/down pulses" — read as bit 2 [I, LC-A.12-4]."""
-
-
-def volume_command(value: float) -> str:
-    """``volume/{value}`` — absolute volume [D]."""
-    return f"volume/{value}"
-
-
-def volume_step_command(*, up: bool, volume_modes: int) -> str:
-    """Return the ``volUp``/``volDown`` step command [D].
-
-    ``volume_modes`` is ``details.volumeModes`` [D]. The document attaches the sentence "volup/voldown commands are
-    to be sent instead of absolute values or volume step changes" to the External-up/down-pulses mode; both step words
-    themselves are documented unconditionally, so the action does not depend on the mask today — the parameter is the
-    one line to change when hardware disagrees [I, LC-A.12-4].
+    A missing or non-numeric value decodes to ``unknown`` — ``-1`` for the server and
+    the offline-most ``-2`` for the client — so a stream gap never crashes a consumer
+    [S; vector ``ctl-au-006``].
     """
-    del volume_modes  # carried for the LC-A.12-4 flip point, see above
-    return "volUp" if up else "volDown"
-
-
-def accepts_absolute_volume(volume_modes: int) -> bool:
-    """Whether ``volume/{v}`` is the right control for such a zone.
-
-    A zone whose only used mode is External up/down pulses must be driven with ``volUp``/``volDown`` instead of
-    absolute values [D, attached to mode 2; the bit reading is [I], LC-A.12-4]. A mask of 0 (or any other combination)
-    keeps absolute volume [I].
-    """
-    if volume_modes & VOLUME_MODE_EXTERNAL_PULSES:
-        return bool(volume_modes & VOLUME_MODE_EXTERNAL_ABSOLUTE)
-    return True
-
-
-def tts_command(text: str, volume: float | None = None) -> str:
-    """``tts/{text}/{volume}`` with the volume segment optional [D].
-
-    Encoding rule [I, LC-A.12-4]: the text becomes a URL path segment, so every character outside the RFC 3986
-    unreserved set is percent-encoded (UTF-8, spaces to ``%20``); the ``/`` inside the text must not split the path.
-    The Miniserver's accepted encoding is unverified on hardware — this one call is the flip point.
-    """
-    from urllib.parse import quote  # noqa: PLC0415 - encoding lives in exactly this helper
-
-    encoded = quote(text, safe="", encoding="utf-8", errors="replace")
-    if volume is None:
-        return f"tts/{encoded}"
-    return f"tts/{encoded}/{volume}"
-
-
-def favourite_command(favourite_id: int) -> str:
-    """``playZoneFav/{id}`` — play a zone favourite [D]."""
-    return f"playZoneFav/{favourite_id}"
-
-
-def bluetooth_command(*, enabled: bool) -> str:
-    """Return ``bluetooth/1`` or ``bluetooth/0`` [D since V15.0].
-
-    Errors when the parameter is driven by logic — check the ``bluetooth``
-    state first.
-    """
-    return "bluetooth/1" if enabled else "bluetooth/0"
-
-
-def presence_command(*, enabled: bool) -> str:
-    """``presence/on`` / ``presence/off`` [D]."""
-    return "presence/on" if enabled else "presence/off"
-
-
-def previous_command() -> str:
-    """``prev`` — previous track [D]."""
-    return PREVIOUS
-
-
-def next_command() -> str:
-    """``next`` — next track [D]."""
-    return NEXT
+    return _whole_number(value, unknown)
 
 
 class AudioZoneV2(Control):
-    """``AudioZoneV2`` (Music Server Zone Gen. 2) [D].
-
-    States (``states`` mapping): ``serverState``, ``playState``, ``clientState``, ``power``, ``volumeStep``,
-    ``defaultVolume``, ``volume``, ``alarmVolume``, ``bellVolume``, ``buzzerVolume``, ``ttsVolume``, ``maxVolume``
-    (V16.1), ``presenceFrom``, ``presenceTo``, ``isLocked``, ``bluetooth`` (V15.0).
-    """
+    """A Music Server Zone Gen. 2 control [D §Music Server Zone Gen. 2]."""
 
     loxone_type: ClassVar[str] = "AudioZoneV2"
 
     @property
     def server_uuid(self) -> str | None:
-        """``details.server``: the Music Server this zone belongs to [D]."""
-        raw = self.details.get("server")
-        return raw if isinstance(raw, str) else None
+        """Return the uuid of the Music Server this zone belongs to [D 1532]."""
+        server = self.details.get("server")
+        return server if isinstance(server, str) and server else None
 
     @property
     def player_id(self) -> int | None:
-        """``details.playerid``: the zone id within the Music Server [D]."""
-        raw = self.details.get("playerid")
-        return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+        """Return the zone id inside its server; **id 0 is legitimate** [D 1533-1534]."""
+        raw = _number(self.details.get("playerid"))
+        return None if raw is None else int(raw)
 
     @property
     def volume_modes(self) -> int:
-        """``details.volumeModes`` bitmask, 0 when absent [D since 12.2]."""
-        raw = self.details.get("volumeModes")
-        return raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+        """Return the ``details.volumeModes`` bitmask; a mask of 0 means no bit seen."""
+        return _whole_number(self.details.get("volumeModes"), 0)
 
     @property
     def presence_allowed(self) -> bool:
-        """``details.presence``: allowed when the DisP-input bit *and* the App-Setting bit are set [D since V15.3].
+        """Return whether this zone may run the presence feature.
 
-        The bit order (0 = DisP, 1 = App) is the documented order read as
-        bits — [I], LC-A.12-4.
+        "Presence on the control is allowed when both bits are active" — one bit
+        alone is *denied*, so a consumer must not offer ``presence/on`` then
+        [D §Music Server Zone Gen. 2 1595-1601; vector ``ctl-au-004``].
         """
-        raw = self.details.get("presence")
-        if not isinstance(raw, int) or isinstance(raw, bool):
-            return False
-        return (raw & _PRESENCE_BITS_REQUIRED) == _PRESENCE_BITS_REQUIRED
+        mask = _whole_number(self.details.get("presence"), 0)
+        return (mask & _PRESENCE_REQUIRED) == _PRESENCE_REQUIRED
 
-    def availability(
-        self,
-        client_state: object,
-        server_state: object,
-    ) -> ZoneAvailability:
-        """Combine the two pushed connection-state values [D].
-
-        A missing (``None``) or non-numeric value decodes as *unknown* (``-1`` for the server state, the offline-most
-        value for the client): never crash on a gap in the stream [policy].
-        """
-        client = client_state if isinstance(client_state, int) and not isinstance(client_state, bool) else -2
-        server = server_state if isinstance(server_state, int) and not isinstance(server_state, bool) else -1
-        return ZoneAvailability(client_state=client, server_state=server)
+    def availability(self, client_state: object, server_state: object) -> ZoneAvailability:
+        """Return the typed view of the two pushed connection states."""
+        return ZoneAvailability(
+            client_state=_connection_state(client_state, unknown=_CLIENT_UNREACHABLE),
+            server_state=_connection_state(server_state, unknown=_SERVER_UNKNOWN),
+        )
 
     def play(self) -> Command:
-        """``play`` — also turns the client on if needed [D]."""
-        return Command(uuid=self.uuid_action, action=PLAY)
+        """Return the command starting playback (turning the client on if needed)."""
+        return Command(uuid=self.uuid_action, action=command_action("play"))
 
     def pause(self) -> Command:
-        """``pause`` [D]."""
-        return Command(uuid=self.uuid_action, action=PAUSE)
+        """Return the command pausing playback — "stop" on this family is pause."""
+        return Command(uuid=self.uuid_action, action=command_action("pause"))
 
     def previous(self) -> Command:
-        """``prev`` [D]."""
-        return Command(uuid=self.uuid_action, action=PREVIOUS)
+        """Return the command skipping to the previous track."""
+        return Command(uuid=self.uuid_action, action=previous_command())
 
     def next_track(self) -> Command:
-        """``next`` [D]."""
-        return Command(uuid=self.uuid_action, action=NEXT)
+        """Return the command skipping to the next track."""
+        return Command(uuid=self.uuid_action, action=next_command())
 
     def set_volume(self, value: float) -> Command:
-        """``volume/{value}`` [D]; check :func:`accepts_absolute_volume`."""
+        """Return the absolute volume command, clamped into the documented domain.
+
+        A zone driven by external up/down pulses does not take this word — check
+        :func:`accepts_absolute_volume` first, the fault the document's mode-2
+        sentence exists to prevent [D 1563-1567].
+        """
         return Command(uuid=self.uuid_action, action=volume_command(value))
 
     def step_volume(self, *, up: bool = True) -> Command:
-        """``volUp`` / ``volDown`` [D]."""
+        """Return the volume step command this zone always accepts."""
         return Command(uuid=self.uuid_action, action=volume_step_command(up=up, volume_modes=self.volume_modes))
 
     def speak(self, text: str, volume: float | None = None) -> Command:
-        """``tts/{text}[/{volume}]`` [D, encoding [I] LC-A.12-4]."""
+        """Return the text-to-speech command for ``text`` at an optional volume."""
         return Command(uuid=self.uuid_action, action=tts_command(text, volume))
 
     def play_favourite(self, favourite_id: int) -> Command:
-        """``playZoneFav/{id}`` [D]."""
+        """Return the zone-favourite command; the list itself is project data [D 1657]."""
         return Command(uuid=self.uuid_action, action=favourite_command(favourite_id))
 
     def bluetooth(self, *, enabled: bool) -> Command:
-        """``bluetooth/1`` / ``bluetooth/0`` [D since V15.0]."""
+        """Return the bluetooth on/off command (V15.0+).
+
+        The ``bluetooth`` *parameter* is controlled by logic in some projects, and
+        the command errors then — read the ``bluetooth`` state before sending
+        [D 1646-1648, 1665-1669].
+        """
         return Command(uuid=self.uuid_action, action=bluetooth_command(enabled=enabled))
 
     def presence(self, *, enabled: bool) -> Command:
-        """``presence/on`` / ``presence/off`` [D]."""
+        """Return the presence enable/disable command; check :attr:`presence_allowed`."""
         return Command(uuid=self.uuid_action, action=presence_command(enabled=enabled))
 
     def reset_bluetooth_pairings(self) -> Command:
-        """``resetbluetoothpairings`` [D since V15.0]."""
-        return Command(uuid=self.uuid_action, action=RESET_BLUETOOTH_PAIRINGS)
+        """Return the command wiping this zone's bluetooth pairings (V15.0+)."""
+        return Command(uuid=self.uuid_action, action=command_action("reset_bluetooth_pairings"))
 
 
-#: Control classes this module registers in the area registry.
+#: The command words of this family that carry no argument, keyed by the name a
+#: consumer asks for.  Words this family does **not** model are absent by design —
+#: ``on``, ``off``, ``mute``, ``source`` [D absence, §Music Server Zone Gen. 2
+#: 1649-1675; audio.md §Fiction].
+COMMAND_WORDS: Final[Mapping[str, str]] = {
+    "play": PLAY,
+    "pause": PAUSE,
+    "previous": _PREV,
+    "next": _NEXT,
+    "reset_bluetooth_pairings": RESET_BLUETOOTH_PAIRINGS,
+}
+
+
+def command_action(name: str) -> str:
+    """Return the action segment for one of this family's no-argument words.
+
+    A word the family does not model refuses with ``no_such_command``: an unknown
+    command still answers ``Code 200`` with ``"0"``, so a consumer that "worked"
+    against ``mute`` was talking to nothing [O, contract; vector ``ctl-au-008``].
+    """
+    word = COMMAND_WORDS.get(name)
+    if word is None:
+        msg = f"AudioZoneV2 has no {name!r} command"
+        raise LoxoneArgumentError(msg, reason="no_such_command")
+    return word
+
+
+def accepts_absolute_volume(volume_modes: int) -> bool:
+    """Return whether ``volume/{v}`` may be sent to a zone with these volume modes.
+
+    For a zone whose used volume mode is *External up/down pulses* the document is
+    normative: "volup/voldown commands are to be sent instead of absolute values or
+    volume step changes" [D §Music Server Zone Gen. 2 1563-1567].  So a mask with
+    the pulses bit needs the External-Absolute bit as well; a mask without the
+    pulses bit — including 0, which means *no bit observed*, not "pulses" — accepts
+    absolute values [vector ``ctl-au-005``; I, **LC-A.12-4** for the bit reading].
+    """
+    mask = _whole_number(volume_modes, 0)
+    if mask & MODE_EXTERNAL_PULSES:
+        return bool(mask & MODE_EXTERNAL_ABSOLUTE)
+    return True
+
+
+def volume_command(value: float) -> str:
+    """Return the ``volume/{v}`` action segment, clamped to 0-100.
+
+    The volume argument is a continuous scale, so it clamps before formatting and an
+    explicit 0 survives as 0 [README §Arguments out of range; D 1652].  A value with
+    no finite value — ``nan`` or an infinity — is refused instead: clamping cannot
+    place it inside the domain, and a builder must not put ``volume/nan`` on the wire
+    for nobody [S; the same reasoning the enumeration rule gives].  Sending this
+    word to a pulse-only zone is the fault
+    :func:`accepts_absolute_volume` exists to prevent.
+    """
+    number = _number(value)
+    if number is None:
+        msg = "volume needs a finite number"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    clamped = min(max(number, _VOLUME_MIN), _VOLUME_MAX)
+    return f"volume/{_decimal(clamped)}"
+
+
+def volume_step_command(*, up: bool, volume_modes: int) -> str:
+    """Return ``volUp`` or ``volDown`` — the fallback every zone accepts.
+
+    The step words are documented unconditionally, so *which* word to send does not
+    depend on the volume-mode mask today [D §Music Server Zone Gen. 2 1650-1652]; the
+    mask decides only whether the absolute word may be sent at all, which is
+    :func:`accepts_absolute_volume`'s job.  The argument stays in the signature
+    because that is where a hardware answer to **LC-A.12-4** would make the word
+    choice mask-aware.
+    """
+    del volume_modes  # documented above: the mask cannot change this word today
+    return _VOL_UP if up else _VOL_DOWN
+
+
+def tts_command(text: str, volume: float | None = None) -> str:
+    """Return the ``tts/{text}[/{volume}]`` action segment, escaped for the wire.
+
+    The text is a URL path segment, so every character outside the RFC 3986
+    unreserved set is percent-encoded (UTF-8, space becomes ``%20``) — a ``/`` inside
+    the text must not split the path [D §Music Server Zone Gen. 2 1653-1656;
+    vectors ``ctl-au-001``/``ctl-au-002``].  This is the **final** escaped segment:
+    nothing downstream re-escapes it [README §Command construction].  It differs from
+    the TextInput escaper on purpose — each has its own rule and its own live check
+    (**LC-A.12-4** here, **LC-A.9-5** there).  Whether the firmware accepts exactly
+    this encoding is the open half of **LC-A.12-4**; :func:`quote` is the flip point.
+    """
+    escaped = quote(text, safe="", encoding="utf-8", errors="strict")
+    if volume is None:
+        return f"tts/{escaped}"
+    return f"tts/{escaped}/{_decimal(volume)}"
+
+
+def favourite_command(favourite_id: int) -> str:
+    """Return the ``playZoneFav/{id}`` action segment.
+
+    The favourite list is project data with no state to validate against, so the id
+    passes through textually and id 0 is a legitimate id [D §Music Server Zone
+    Gen. 2 1657; README §Value reading rule 1].
+    """
+    return f"playZoneFav/{favourite_id}"
+
+
+def bluetooth_command(*, enabled: bool) -> str:
+    """Return the ``bluetooth/1`` / ``bluetooth/0`` action segment (V15.0+)."""
+    return f"bluetooth/{1 if enabled else 0}"
+
+
+def presence_command(*, enabled: bool) -> str:
+    """Return the ``presence/on`` / ``presence/off`` action segment [D 1673-1674]."""
+    return "presence/on" if enabled else "presence/off"
+
+
+def previous_command() -> str:
+    """Return the previous-track action segment; the zone method is ``previous()``."""
+    return _PREV
+
+
+def next_command() -> str:
+    """Return the next-track action segment; the zone method is ``next_track()``."""
+    return _NEXT
+
+
+#: Control classes this module registers in the area registry [README §Registration].
 TYPES: tuple[type[Control], ...] = (AudioZoneV2,)

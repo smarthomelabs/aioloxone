@@ -1,179 +1,123 @@
-"""Secured commands: the visualisation hash of ``getvisusalt``/``ios``.
+"""Secured (visualisation-password) commands on the fake (testing §2, §3; auth §6).
 
-The hash is always the A.4 primitive [D v16.0 p. 34]:
-
-.. code-block:: text
-
-    HMAC-SHA256(key = challenge.key, msg = UPPER(hash(code + ":" + challenge.salt)))
-
-so a test proves the fake implements the *documented* algebra and not merely
-its own.  Success is still judged on the state, never on the ``Code 200``
-(AGENTS.md rule 7).
+One ``getvisusalt`` challenge releases one ``ios`` command; a wrong hash or no
+challenge answers ``Code 500`` (``checkuservisupwd``: ``401`` without a
+challenge); a plain ``io`` write to a control marked ``isSecured`` is accepted
+and changes nothing (LC-A.5-1 item 6).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable
 
 from aioloxone.protocol import commands
 from aioloxone.protocol.crypto import HashAlg, hmac_hex, user_password_hash
-from aioloxone.protocol.ll import LLResponse, parse_ll
-from aioloxone.testing import SECURED_ACTION_UUID, FakeMiniserverConfig
+from aioloxone.testing import SECURED_ACTION_UUID, SECURED_UUID, SWITCH_STATE_UUID
+from aioloxone.testing.server import FAKE_USER, FAKE_VISU_CODE
 
-from .harness import Driver, DriverFactory
+from .conftest import RawClient
 
-if TYPE_CHECKING:
-    from aioloxone.testing import FakeMiniserverFactory
-
-
-def _visu_hash(challenge: dict[str, Any], code: str) -> str:
-    """The hash a client presents for ``code`` given one ``getvisusalt`` reply."""
-    alg = HashAlg.parse(str(challenge["hashAlg"]))
-    return hmac_hex(alg, str(challenge["key"]), user_password_hash(alg, code, str(challenge["salt"])))
+Connect = Callable[..., Awaitable[RawClient]]
+_SECURED_STATE = "0f1e5a17-6003-4a01-a1b2c3d4e5f66003"
 
 
-async def _challenge(driver: Driver, *, user: str = "loxone") -> dict[str, Any]:
-    """Run ``getvisusalt`` and return its ``{key, salt, hashAlg}`` payload."""
-    reply = await driver.send(commands.getvisusalt(user))
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 200
-    assert isinstance(reply.value, dict)
-    return reply.value
+async def _authenticated(raw: Connect, **config: object) -> RawClient:
+    client = await raw(**config)
+    await client.authenticate()
+    return client
 
 
-async def test_getvisusalt_answers_a_challenge_on_an_unauthenticated_socket(
-    driver: Driver,
-) -> None:
-    """[D p. 34] the challenge needs no token, and the fake never rejects a user.
-
-    It is not one of the encrypted-only commands, so it travels in the clear
-    like firmware answers it [O R4 §2.5].
-    """
-    challenge = await _challenge(driver)
-    assert HashAlg.parse(str(challenge["hashAlg"])) is HashAlg.SHA256
-    bytes.fromhex(str(challenge["key"]))
-    bytes.fromhex(str(challenge["salt"]))
+async def test_one_challenge_releases_one_secured_command(raw: Connect) -> None:
+    client = await _authenticated(raw)
+    client.fake.echo(SECURED_ACTION_UUID, "pulse", SWITCH_STATE_UUID, 1.0)
+    reply = await client.secured(SECURED_ACTION_UUID, "pulse")
+    assert (reply.code, reply.value) == (200, "1")
+    assert client.fake.states[SWITCH_STATE_UUID] == 1.0
+    ios = client.fake.sent[-1]
+    assert (ios.route, ios.secured, ios.encrypted) == ("jdev/sps/ios", True, True)
 
 
-async def test_secured_write_with_the_right_code_moves_the_state(
-    connected_driver: Driver,
-) -> None:
-    """getvisusalt → hash → ``jdev/sps/ios``, verified by reading the state back."""
-    fake = connected_driver.fake
-    fake.echo(SECURED_ACTION_UUID, "on", SECURED_ACTION_UUID)
-    challenge = await _challenge(connected_driver)
-    hash_value = _visu_hash(challenge, fake.config.visu_code)
-    reply = await connected_driver.send(commands.ios(hash_value, SECURED_ACTION_UUID, "on"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert (reply.code, reply.value) == (200, "OK")
-    assert fake.states[SECURED_ACTION_UUID] == 1.0
-    record = fake.sent[-1]
-    assert (record.route, record.secured, record.encrypted) == ("jdev/sps/ios", True, True)
+async def test_a_wrong_visualisation_password_answers_500(raw: Connect) -> None:
+    client = await _authenticated(raw)
+    assert (await client.secured(SECURED_ACTION_UUID, "pulse", code="wrong")).code == 500
 
 
-async def test_wrong_visu_code_answers_500_and_changes_nothing(
-    connected_driver: Driver,
-) -> None:
-    """[D p. 34] ``Code 500`` is the wrong-visualisation-password answer.
+async def test_without_a_challenge_ios_answers_500(raw: Connect) -> None:
+    client = await _authenticated(raw)
+    assert (await client.secured(SECURED_ACTION_UUID, "pulse", challenge=False)).code == 500
+    assert (await client.encrypted(f"jdev/sps/ios/{'00' * 20}", fenc=False)).code == 500
 
-    The state is the proof: had the fake applied the command anyway, the
-    reply code alone would have looked fine.
-    """
-    fake = connected_driver.fake
-    fake.echo(SECURED_ACTION_UUID, "on", SECURED_ACTION_UUID)
-    challenge = await _challenge(connected_driver)
-    wrong = f"{fake.config.visu_code}-not-it"
-    reply = await connected_driver.send(
-        commands.ios(_visu_hash(challenge, wrong), SECURED_ACTION_UUID, "on"), encrypted=True
+
+async def test_a_challenge_is_spent_by_its_command(raw: Connect) -> None:
+    """The named historical defect (auth §6.4): one reply must never release two commands."""
+    client = await _authenticated(raw)
+    visu = await client.encrypted(commands.getvisusalt(FAKE_USER))
+    assert isinstance(visu.value, dict)
+    sec_hash = hmac_hex(
+        HashAlg(visu.value["hashAlg"]),
+        visu.value["key"],
+        user_password_hash(HashAlg(visu.value["hashAlg"]), FAKE_VISU_CODE, visu.value["salt"]),
     )
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 500
-    assert fake.states[SECURED_ACTION_UUID] == 0.0
+    line = commands.ios(sec_hash, SECURED_ACTION_UUID, "pulse")
+    assert (await client.encrypted(line, fenc=False)).code == 200
+    assert (await client.encrypted(line, fenc=False)).code == 500
 
 
-async def test_one_challenge_releases_exactly_one_command(
-    connected_driver: Driver,
-) -> None:
-    """[D p. 34] the challenge is single-use: the replay of its hash is refused."""
-    fake = connected_driver.fake
-    fake.echo(SECURED_ACTION_UUID, "on", SECURED_ACTION_UUID)
-    hash_value = _visu_hash(await _challenge(connected_driver), fake.config.visu_code)
-    first = await connected_driver.send(commands.ios(hash_value, SECURED_ACTION_UUID, "on"), encrypted=True)
-    second = await connected_driver.send(commands.ios(hash_value, SECURED_ACTION_UUID, "off"), encrypted=True)
-    assert isinstance(first, LLResponse)
-    assert first.code == 200
-    assert isinstance(second, LLResponse)
-    assert second.code == 500
-    assert fake.states[SECURED_ACTION_UUID] == 1.0  # the "off" never landed
+async def test_require_visu_challenge_off_lets_one_challenge_serve_many(raw: Connect) -> None:
+    client = await _authenticated(raw, require_visu_challenge=False)
+    assert (await client.secured(SECURED_ACTION_UUID, "pulse", challenge=False)).code == 500
+    visu = await client.encrypted(commands.getvisusalt(FAKE_USER))
+    assert isinstance(visu.value, dict)
+    alg = HashAlg(visu.value["hashAlg"])
+    sec_hash = hmac_hex(alg, visu.value["key"], user_password_hash(alg, FAKE_VISU_CODE, visu.value["salt"]))
+    line = commands.ios(sec_hash, SECURED_ACTION_UUID, "pulse")
+    assert (await client.encrypted(line, fenc=False)).code == 200
+    assert (await client.encrypted(line, fenc=False)).code == 200
 
 
-async def test_secured_write_without_a_challenge_is_refused(
-    connected_driver: Driver,
-) -> None:
-    """The fake's [I] LC-A.5-1 stand-in for firmware's replay protection."""
-    fake = connected_driver.fake
-    hash_value = _visu_hash(await _challenge(connected_driver), fake.config.visu_code)
-    await connected_driver.send(commands.ios(hash_value, SECURED_ACTION_UUID, "on"), encrypted=True)
-    reply = await connected_driver.send(commands.ios(hash_value, SECURED_ACTION_UUID, "on"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 500
+async def test_checkuservisupwd_answers_401_without_a_challenge_then_200_or_500(raw: Connect) -> None:
+    client = await _authenticated(raw)
+    assert (await client.encrypted(commands.checkuservisupwd("00"), fenc=False)).code == 401
+    assert (await client.encrypted("jdev/sps/checkuservisupwd", fenc=False)).code == 401
+    for code, expected in ((FAKE_VISU_CODE, 200), ("wrong", 500)):
+        visu = await client.encrypted(commands.getvisusalt(FAKE_USER))
+        assert isinstance(visu.value, dict)
+        alg = HashAlg(visu.value["hashAlg"])
+        sec_hash = hmac_hex(alg, visu.value["key"], user_password_hash(alg, code, visu.value["salt"]))
+        reply = await client.encrypted(commands.checkuservisupwd(sec_hash), fenc=False)
+        assert reply.code == expected
+    assert client.fake.sent[-1].secured is True
 
 
-async def test_challenge_requirement_is_a_knob(
-    driver_factory: DriverFactory,
-    fake_miniserver_factory: FakeMiniserverFactory,
-) -> None:
-    """``require_visu_challenge=False`` lets a test skip the dance entirely."""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(require_visu_challenge=False))
-    fake.echo(SECURED_ACTION_UUID, "on", SECURED_ACTION_UUID)
-    client = await driver_factory.create(fake)
-    await client.keyexchange(client.http)
-    reply = await client.send(commands.ios("0" * 64, SECURED_ACTION_UUID, "on"), encrypted=True)
-    assert isinstance(reply, LLResponse)
+async def test_a_plain_io_write_to_a_secured_control_is_accepted_and_changes_nothing(raw: Connect) -> None:
+    """LC-A.5-1 item 6: no test may rely on a device refusal; the refusal under test is the client's."""
+    client = await _authenticated(raw)
+    client.fake.echo(SECURED_ACTION_UUID, None, _SECURED_STATE, 1.0)
+    for uuid in (SECURED_ACTION_UUID, SECURED_UUID.upper()):
+        reply = await client.ll(commands.io(uuid, "pulse"))
+        assert (reply.code, reply.value) == (200, "0")
+    assert client.fake.states[_SECURED_STATE] == 0.0
+
+
+async def test_getvisusalt_is_refused_before_authentication(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    assert (await client.encrypted(commands.getvisusalt(FAKE_USER))).code == 400
+
+
+async def test_secured_details_answers_only_on_the_encrypted_path(raw: Connect) -> None:
+    """Auth §6.6: the route exists on the encrypted path; its content is the test's to supply."""
+    client = await _authenticated(raw)
+    assert (await client.ll(commands.secured_details(SECURED_UUID))).code == 400
+    bare = await client.encrypted(commands.secured_details(SECURED_UUID))
+    assert (bare.code, bare.value) == (200, "0")  # the kit invents no stream credentials
+
+    def details(_command: str, args: tuple[str, ...], _fake: object) -> str | None:
+        return '{"videoInfo": {"streamUrl": "x"}}' if args[1:] == ("securedDetails",) else None
+
+    client.fake.add_handler("jdev/sps/io", details)
+    reply = await client.encrypted(commands.secured_details(SECURED_UUID))
     assert reply.code == 200
-    assert fake.states[SECURED_ACTION_UUID] == 1.0
-
-
-async def test_checkuservisupwd_accepts_the_right_code(connected_driver: Driver) -> None:
-    """[D p. 34] the credential probe uses the same hash as a secured command."""
-    fake = connected_driver.fake
-    hash_value = _visu_hash(await _challenge(connected_driver), fake.config.visu_code)
-    reply = await connected_driver.send(commands.checkuservisupwd(hash_value))
-    assert isinstance(reply, LLResponse)
-    assert (reply.code, reply.value) == (200, "OK")
-
-
-async def test_checkuservisupwd_rejects_the_wrong_code(connected_driver: Driver) -> None:
-    """A wrong code is ``401`` here and ``500`` on ``ios``: two commands, two codes."""
-    fake = connected_driver.fake
-    hash_value = _visu_hash(await _challenge(connected_driver), f"{fake.config.visu_code}-nope")
-    reply = await connected_driver.send(commands.checkuservisupwd(hash_value))
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
-
-
-async def test_checkuservisupwd_without_a_challenge_is_refused(connected_driver: Driver) -> None:
-    """No outstanding challenge means nothing to verify against [I] LC-A.5-1."""
-    reply = await connected_driver.send(commands.checkuservisupwd("0" * 64))
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
-
-
-async def test_secured_command_over_http_is_declined_plain(
-    connected_driver: Driver,
-) -> None:
-    """``jdev/sps/ios`` is encrypted-only on both transports. [D p. 34]
-
-    The HTTP dialect sends the same command text over a URL; the fake answers
-    ``Code 400`` rather than acting on an unencrypted visualisation hash, and
-    the command still lands in ``sent`` marked unencrypted so a test can see
-    which gate stopped it.
-    """
-    fake = connected_driver.fake
-    url = f"{fake.url}/jdev/sps/ios/{'0' * 64}/{SECURED_ACTION_UUID}/on"
-    async with connected_driver.http.get(url) as response:
-        reply = parse_ll(await response.text())
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 400
-    assert fake.states[SECURED_ACTION_UUID] == 0.0
-    assert (fake.sent[-1].secured, fake.sent[-1].encrypted) == (True, False)
+    assert reply.value == {"videoInfo": {"streamUrl": "x"}}
+    # Other io commands pass the handler and keep the core answer.
+    assert (await client.ll(commands.io(SECURED_ACTION_UUID, "pulse"))).value == "0"

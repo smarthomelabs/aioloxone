@@ -8,13 +8,59 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
-Importing `aioloxone` gives you the session contract and the error
-hierarchy — types, guards and schemas only. Nothing can talk to a
-Miniserver yet: the implementations arrive with the transport work
-packages (A.3–A.7).
+Importing `aioloxone` gives you the session contract, the error hierarchy
+and a client (`aioloxone.transport.MiniserverClient`) that keeps itself
+connected.
 
 ### Added
 
+- A rebuilt fake Miniserver for tests (`aioloxone.testing`, R.3 lane
+  `testing`, `docs/spec/testing.md`). It speaks the real protocol on
+  127.0.0.1 only — key exchange, one-time keys, `enc`/`fenc`, tokens,
+  secured commands, binary tables and pushes — and is byte-for-byte
+  reproducible from its seed. Faults can target one route (`route=`,
+  `path=`), the 401 window can be re-armed, tokens revoked, and command
+  handlers may return any JSON value. `aioloxone.testing.harness`
+  (`MiniserverHarness`, `run_harness`, the `miniserver_harness` pytest
+  fixture) runs a real `MiniserverClient` against it, so integrations can
+  test against a Miniserver without one on the network.
+
+- The session now stays up on its own (WP-A.7, `docs/transport.md`). Once
+  `start_updates()` has reported `CONNECTED` — or with the single call
+  `run()` — every dropped connection is followed by a new one, with the
+  stored token, after a back-off that doubles from 1 s to 5 minutes with
+  random jitter, and the push stream is re-armed for you. You see one
+  `RECONNECTING` when the connection drops and one `CONNECTED` when it is
+  back, however many attempts it took. One table decides every Loxone close
+  and error code: a blocked (4003) or disabled (4006, or 423) user is never
+  retried and emits `AuthRequired`; a firmware update (4007) waits at least
+  a minute; a full house of connections (4008/901) keeps trying and tells
+  you once with `SlotsExhausted`; a restart tells you once with
+  `OutOfService`. A Miniserver that is still booting and refuses the
+  password is retried quietly — only five refusals spread over at least five
+  minutes ask you to re-enter credentials — both on a running session and on
+  the first connection made through `run()`, so a reboot no longer locks such
+  an installation out for hours. A bare `connect()` still reports its own
+  refusal at once. A new or refreshed token always reaches you as
+  `TokenChanged`; `close()` never deletes it on the Miniserver. When the
+  project changes, the new structure is loaded and `StructureChanged` arrives
+  before any state of a new control. `stats.reconnects` counts the passes.
+
+- `MiniserverClient` talks to a Miniserver for one connection pass (WP-A.6,
+  `docs/transport.md`). Every request and the websocket ride the
+  `aiohttp.ClientSession` you pass in, and TLS is the value you decide —
+  the library creates no session and no `SSLContext`, and never guesses TLS
+  from the port. `connect()` probes the device, exchanges keys,
+  authenticates and loads the structure (downloaded only when its
+  `lastModified` changed, through an optional `structure_store`);
+  `start_updates()` then arms the push stream and reports `CONNECTED` only
+  once the initial value and text states are in. Commands wait for the
+  Miniserver's reply and fail loudly on a refusal; with a `VerifySpec` the
+  result says whether the state stream really confirmed the write, because
+  a `Code 200` alone proves nothing. Secured commands, `securedDetails`,
+  the 30 s keepalive with a 90 s read watchdog, and Remote Connect /
+  CloudDNS resolution for installations reached through Loxone's cloud are
+  part of it. Reconnecting after a dropped pass is WP-A.7's.
 - A provenance gate (`scripts/provenance/run_gate.sh`, WP-R R.1), so
   "nothing here is derived from the reference implementation" is a
   measurement and not a promise. `similarity.py` fingerprints every
@@ -283,6 +329,12 @@ packages (A.3–A.7).
   clean after the first test run.
 
 ### Fixed
+
+- A connection no longer fails when the Miniserver acknowledges the status
+  stream after it has already sent the first state table. A table that
+  arrives after `enablebinstatusupdate` was sent now counts towards
+  `CONNECTED`, even when it comes before the acknowledgement (transport §3.5,
+  owner ruling GAP-12; whether real firmware does this is LC-A.5-2).
 
 - Auth replies are recognised as auth replies on an encrypted socket
   (`aioloxone.protocol.ll.is_auth_response`): the reply's `salt/<hex>/`

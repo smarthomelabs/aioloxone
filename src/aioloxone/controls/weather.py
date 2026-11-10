@@ -1,29 +1,48 @@
-"""Weather: the ``weatherServer`` section and the identifier-7 tables.
+"""The weather section of a structure file and the weather table streams.
 
- Filled by work package A.12 (prompts README §2 file ownership). Weather values arrive **only** through identifier-7
-weather tables [O, R4 §2.11 — never on the plain value stream]; the binary decode is A.3's
-:func:`aioloxone.protocol.tables.decode_weather_table`. This module maps the decoded entries onto the
-``weatherServer`` structure section [aioloxone.structure.WeatherServerInfo, whose docstring hands
-``weatherFieldTypes``/``weatherTypeTexts`` to A.12] into a typed snapshot. Conditions are keyed by the Loxone weather
-type **id**, never by the localised ``weatherTypeTexts`` [D, R4 §2.11]: the ids are stable while the texts follow the
-project language.
+Behaviour source: ``docs/spec/controls/weather.md`` with the shared conventions of
+``docs/spec/controls/README.md``.  Wire facts: Loxone *Structure File* v17
+§weatherServer (388-420) for the section, and the observed identifier-7 table shape
+owned by ``docs/spec/protocol.md`` §5 for the values.
+
+This family is **not** a control type — nothing here registers in the area registry
+[snapshot: no ``TYPES``].  Weather values do not arrive as ordinary per-uuid state
+pushes but as an identifier-7 *table* on two stream uuids, ``actual`` (the situation
+right now) and ``forecast`` (the next 96 hours) [D §weatherServer 397-404 + O].  The
+section exists **only** when a (cloud) weather service is configured [D 389], so
+"no weatherServer section" is a normal configuration: every accessor tolerates its
+absence and answers *no information* rather than an empty-but-broken view
+[vector ``ctl-we-004``].
+
+The `weatherStation` hardware blocks are not part of this family and deliver no
+values here; a project may feed the section from the cloud or from a station and the
+decoding above is identical either way [D].
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
+from .energy import _decode_records, _RecordField
+
+# The one record decoder of this layer lives in :mod:`aioloxone.controls.energy` — the
+# spec's home for a cross-family helper is ``controls/_shared.py``, which is not this
+# lane's file to edit [controls/README.md §Registration].
+
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from aioloxone.structure.model import Control, WeatherServerInfo
+    from aioloxone.structure.model import WeatherServerInfo
 
 __all__ = [
+    # addition this rebuild adds on top of the snapshot, named by the spec:
+    "STREAM_NAMES",
     "ForecastEntry",
     "WeatherCondition",
     "WeatherField",
@@ -32,17 +51,30 @@ __all__ = [
     "decode_weather_table",
 ]
 
+#: The two documented weather stream names [D §weatherServer 397-404].  A missing
+#: weather section is *no subscription*, which is a different fact from an empty
+#: table and from a decoded 0 [weather.md §Improvements].
+STREAM_NAMES: Final[tuple[str, ...]] = ("actual", "forecast")
+
+#: Ids the device list marks "not in use"; they decode as unknown like any id
+#: outside the table [O LC-A.12-8 gap].
+_NOT_IN_USE: Final[frozenset[int]] = frozenset({8, 9})
+
 
 class WeatherCondition(IntEnum):
-    """Weather condition keyed by the Loxone ``weatherType`` id.
+    """The condition ids a Miniserver weather entry can carry.
 
-    Ids and meanings follow the ``weatherTypeTexts`` a firmware-17
-    Miniserver publishes in English [O, maintainer's device] — Loxone's own
-    strings, not project text; Loxone's public *Weather Server* knowledge
-    base lists the same id range but words ids 4-7 differently [D-public,
-    LC-A.12-8] — the device texts win. Ids 8 and 9 are documented "not in
-    use" and decode to :attr:`UNKNOWN`; anything the Miniserver adds later
-    stays :attr:`UNKNOWN` (never guess a condition).
+    The entry's ``weatherType`` is a numeric **id**, never text [D], and the ids are
+    the wire fact: they come from the device's own ``weatherTypeTexts`` list
+    [O — firmware-17 device list, **LC-A.12-8**].  The member names spell the device
+    English wording; ids 8 and 9 are documented "not in use", and every id outside
+    this table decodes as :attr:`UNKNOWN` rather than a guess for a future firmware
+    [S; vectors ``ctl-we-001``/``ctl-we-002``].
+
+    The public Loxone knowledge base words ids 4-7 differently.  On that conflict the
+    **device text wins**, because it is what this Miniserver means; **LC-A.12-8** asks
+    for the read-only ``weatherTypeTexts`` dump that settles it — and a rename can
+    never move an id [weather.md §Condition decoding].
     """
 
     UNKNOWN = 0
@@ -76,159 +108,270 @@ class WeatherCondition(IntEnum):
 
     @classmethod
     def from_type_id(cls, type_id: object) -> WeatherCondition:
-        """Map a raw ``weatherType`` int to a condition.
+        """Return the condition a ``weatherType`` value names, or *unknown*.
 
-        Every id outside the enum (and the two documented "not in use" slots)
-        is :attr:`UNKNOWN`.
+        Ids 8 and 9 are the documented gap, and a boolean, a container or an
+        unparsable value decodes the same way: never guess a condition
+        [README §Value reading rules 1-4; S].
         """
-        if isinstance(type_id, bool) or not isinstance(type_id, int):
+        if isinstance(type_id, bool) or type_id is None:
+            return cls.UNKNOWN
+        candidate = _whole(type_id)
+        if candidate is None or candidate in _NOT_IN_USE:
             return cls.UNKNOWN
         try:
-            return cls(type_id)
+            return cls(int(candidate))
         except ValueError:
             return cls.UNKNOWN
 
 
+def _int_text(value: object) -> int | None:
+    """Return the integer a numeric string carries, or nothing when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return int(value.strip())
+    except ValueError:
+        return None
+
+
+def _whole(value: object) -> int | None:
+    """Return the integral number a value carries.
+
+    A numeric string counts — a state stream carries numbers as text
+    [README §Value reading rule 4] — and a non-integral number names no id.
+    Booleans are rejected by the only caller, which must keep them apart from 0
+    and 1 [README §Value reading rule 2].
+    """
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        return int(value)
+    return _int_text(value)
+
+
+def _text(value: object) -> str:
+    """Return a value as display text, or the empty string when it is not text."""
+    return value if isinstance(value, str) else ""
+
+
+def _optional_text(value: object) -> str | None:
+    """Return an optional text field, keeping "no value" apart from an empty one."""
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _flag(value: object) -> bool:
+    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return math.isfinite(float(value)) and float(value) != 0
+    if isinstance(value, str) and value.strip() in ("0", "1"):
+        return value.strip() == "1"
+    return False
+
+
+def _field_id(value: object) -> int | None:
+    """Return the **int** id of a field entry, or nothing when it is not one.
+
+    The device list carries ids as integers, and a boolean is never one [D §weatherServer
+    415-417 + S; README §Value reading rule 2].
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _entries_of(raw: object) -> Sequence[object]:
+    """Return the items of a section list that arrives as an array **or** as an object.
+
+    ``weatherFieldTypes`` is documented as a list of entries; a structure file also
+    carries it as an object keyed per entry, and then its values are the entries
+    [D §weatherServer 415-417].
+    """
+    if isinstance(raw, Mapping):
+        return tuple(raw.values())
+    if isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
+        return raw
+    return ()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherField:
-    """One entry of ``weatherServer.weatherFieldTypes`` [D section, O shape: ``{id, name, analog, unit?, format?}``]."""
+    """One entry of ``weatherFieldTypes`` — labelling material, never a decoding input.
+
+    A field without ``unit`` is *unknown-unit*, not unitless-by-declaration
+    [weather.md §Improvements; D §weatherServer 415-417].
+    """
 
     id: int
     name: str = ""
-    analog: bool = True
+    analog: bool = False
     unit: str | None = None
     format: str | None = None
 
 
-def _text(value: object, default: str = "") -> str:
-    """Return the value when it is a string, else the default."""
-    return value if isinstance(value, str) else default
+def _field_types(raw: object) -> tuple[WeatherField, ...]:
+    """Return ``weatherFieldTypes`` as typed fields, in **id order**.
+
+    JSON object order carries no meaning, so the consumer-visible order is sorted by id
+    and an entry without an int ``id`` carries no field at all [D §weatherServer 415-417
+    + S; vector ``ctl-we-003``].
+    """
+    return tuple(
+        sorted(_decode_records(WeatherField, _entries_of(raw), _WEATHER_FIELD_FIELDS), key=lambda entry: entry.id)
+    )
 
 
-def _parse_fields(value: object) -> tuple[WeatherField, ...]:
-    if not isinstance(value, Mapping):
-        return ()
-    fields: list[WeatherField] = []
-    for raw in value.values():
-        if not isinstance(raw, Mapping):
-            continue
-        field_id = raw.get("id")
-        if not isinstance(field_id, int) or isinstance(field_id, bool):
-            continue
-        unit = raw.get("unit")
-        fmt = raw.get("format")
-        fields.append(
-            WeatherField(
-                id=field_id,
-                name=_text(raw.get("name")),
-                analog=bool(raw.get("analog", True)),
-                unit=unit if isinstance(unit, str) else None,
-                format=fmt if isinstance(fmt, str) else None,
-            )
-        )
-    fields.sort(key=lambda field: field.id)
-    return tuple(fields)
+#: :class:`WeatherField`: model field → wire key → reader [D §weatherServer 415-417].
+#: ``unit`` and ``format`` stay ``None`` when absent — a field without a unit is
+#: unknown-unit, not unitless by declaration.
+_WEATHER_FIELD_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("id", "id", _field_id, required=True),
+    _RecordField("name", "name", _text),
+    _RecordField("analog", "analog", _flag),
+    _RecordField("unit", "unit", _optional_text),
+    _RecordField("format", "format", _optional_text),
+)
 
 
-def _parse_type_texts(value: object) -> Mapping[int, str]:
-    if not isinstance(value, Mapping):
+def _condition_texts(raw: object) -> Mapping[int, str]:
+    """Return ``weatherTypeTexts`` as condition id → project-language text [D 412-414].
+
+    Keys are decimal-integer strings; anything that is not an integer key or a text
+    value is skipped [D §weatherServer 412-414 + structure.md SR-3.6].
+    """
+    if not isinstance(raw, Mapping):
         return {}
-    texts: dict[int, str] = {}
-    for key, text in value.items():
-        try:
-            type_id = int(key)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(text, str):
-            texts[type_id] = text
-    return texts
+    return {
+        condition: text
+        for key, text in raw.items()
+        if (condition := _type_text_id(key)) is not None and isinstance(text, str)
+    }
+
+
+def _type_text_id(key: str) -> int | None:
+    """Return the condition id a ``weatherTypeTexts`` key spells, or nothing.
+
+    Keys are decimal-integer strings in a parsed document [D §weatherServer 412-414 +
+    structure.md SR-3.6], so a key like ``"later"`` or ``""`` simply names no id.
+    """
+    return _int_text(key)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherServer:
-    """Typed view of the ``weatherServer`` structure section [D: only present with a cloud weather subscription]."""
+    """The typed view of the ``weatherServer`` section of a structure file."""
 
-    states: Mapping[str, str]  # "actual"/"forecast" state name -> state uuid [D]
-    formats: Mapping[str, str]  # per-quantity printf formats [D]
+    states: Mapping[str, str]
+    formats: Mapping[str, str]
     fields: tuple[WeatherField, ...] = ()
     type_texts: Mapping[int, str] = field(default_factory=dict)
 
     @classmethod
     def from_info(cls, info: WeatherServerInfo | None) -> WeatherServer | None:
-        """Build from the A.8 model; ``None`` in → ``None`` out (no weather subscription) [D]."""
+        """Return the typed view of a parsed section, or nothing when there is none.
+
+        Absence is a normal configuration — no (cloud) weather service is configured
+        — so this answers ``None`` instead of an empty view [D §weatherServer 389;
+        vector ``ctl-we-004``].
+        """
         if info is None:
             return None
+        raw = info.raw
         return cls(
             states=info.states,
             formats=info.formats,
-            fields=_parse_fields(info.raw.get("weatherFieldTypes")),
-            type_texts=_parse_type_texts(info.raw.get("weatherTypeTexts")),
+            fields=_field_types(raw.get("weatherFieldTypes")),
+            type_texts=_condition_texts(raw.get("weatherTypeTexts")),
         )
 
     @property
     def actual_uuid(self) -> str | None:
-        """State uuid of the current-weather stream [D]."""
+        """Return the uuid of the ``actual`` stream, or nothing when it is absent."""
         return self.states.get("actual")
 
     @property
     def forecast_uuid(self) -> str | None:
-        """State uuid of the forecast stream (next 96 h [D])."""
+        """Return the uuid of the ``forecast`` stream, or nothing when it is absent."""
         return self.states.get("forecast")
 
     def state_name(self, uuid: str) -> str | None:
-        """``"actual"``/``"forecast"`` for a stream uuid, else ``None``."""
+        """Invert the section's stream map: the name a state uuid belongs to, or none."""
         for name, state_uuid in self.states.items():
             if state_uuid == uuid:
                 return name
         return None
 
-    def condition_text(self, condition: WeatherCondition) -> str | None:
-        """Return the project-language text for a condition id (display helper).
+    def stream_of(self, uuid: str) -> str | None:
+        """Return which documented stream (``actual``/``forecast``) a uuid names.
 
-        ``None`` when the section carries no text for it.
+        A weather table on its own does not say which stream it came from, so this is
+        how a decoded :class:`WeatherSnapshot` gets its ``kind`` [D §weatherServer
+        397-404].
         """
-        return self.type_texts.get(condition.value)
+        name = self.state_name(uuid)
+        return name if name in STREAM_NAMES else None
+
+    def condition_text(self, condition: WeatherCondition) -> str | None:
+        """Return the section's project-language text for a condition, or nothing.
+
+        Display fallback is the consumer's job [D §weatherServer 412-414].
+        """
+        return self.type_texts.get(int(condition))
 
     def field(self, field_id: int) -> WeatherField | None:
-        """Return one ``weatherFieldTypes`` entry by id."""
-        for candidate in self.fields:
-            if candidate.id == field_id:
-                return candidate
+        """Return the field type with this Loxone field id, or nothing."""
+        for entry in self.fields:
+            if entry.id == field_id:
+                return entry
         return None
+
+    def snapshot(self, table: WeatherTableEntry) -> WeatherSnapshot:
+        """Decode a weather table and label it with the stream it arrived on.
+
+        Field types ride along so a consumer can label and unit-check values by Loxone
+        field id; **no entry value depends on them** — an unknown field id still
+        yields its number [D + O].
+        """
+        decoded = decode_weather_table(table, self.fields)
+        return replace(decoded, kind=self.stream_of(decoded.uuid))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ForecastEntry:
-    """One decoded weather-table entry [D layout via A.3].
+    """One decoded entry of a weather table.
 
-    :attr:`time` converts the raw int32 timestamp through A.3's named epoch helper: the per-entry epoch is unverified
-    ([I], live check LC-A.3-3 / LC-A.12-5) — the raw value stays on :attr:`raw`.
+    The raw protocol entry stays next to the converted values so the open epoch
+    question is a flip, not a rewrite [I — **LC-A.3-3** / **LC-A.12-5**].
     """
 
     raw: WeatherEntry
 
     @property
     def time(self) -> datetime:
-        """Return the entry timestamp as aware UTC via ``weather_entry_time``.
+        """Return the entry's timestamp, converted by the protocol layer's helper.
 
-        The one line to flip when hardware disagrees [I, LC-A.12-5].
+        Whether the raw int32 is Unix or Loxone-2009 based is unverified
+        [I — **LC-A.3-3** / **LC-A.12-5**]; :func:`weather_entry_time` is the single
+        flip, and a consumer that must not be wrong compares entries to each other
+        (spacing, ordering) instead of trusting the absolute wall clock [S].
         """
         return weather_entry_time(self.raw.timestamp_raw)
 
     @property
     def condition(self) -> WeatherCondition:
-        """Condition by type id [D: weatherType is an id, never text]."""
+        """Return the condition this entry's numeric ``weatherType`` names."""
         return WeatherCondition.from_type_id(self.raw.weather_type)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherSnapshot:
-    """A decoded identifier-7 table: one stream uuid and its entries.
-
-    ``kind`` (``"actual"``/``"forecast"``) is filled by the caller from
-    :meth:`WeatherServer.state_name` (``None`` when the uuid is unknown to the
-    structure) [D]; :func:`decode_weather_table` leaves it unset.
-    """
+    """A decoded weather table: its stream uuid, its entries and their field types."""
 
     uuid: str
     last_update: datetime
@@ -238,36 +381,33 @@ class WeatherSnapshot:
 
     @property
     def first(self) -> ForecastEntry | None:
-        """Return the leading entry, ``None`` when the table is empty.
-
-        The actual table carries the current situation as its first entry
-        [O, R4 §2.11].
-        """
+        """Return the first entry — the current situation on the ``actual`` stream [O]."""
         return self.entries[0] if self.entries else None
 
 
-#: ``weatherServer.states`` names the two streams [D].
-STREAM_NAMES: Final = ("actual", "forecast")
+def _fields_by_id(fields: Sequence[WeatherField] | Mapping[int, WeatherField]) -> Mapping[int, WeatherField]:
+    """Index the field types a caller supplied by their Loxone field id."""
+    if isinstance(fields, Mapping):
+        return fields
+    return {entry.id: entry for entry in fields}
 
 
 def decode_weather_table(
     table: WeatherTableEntry,
     fields: Sequence[WeatherField] | Mapping[int, WeatherField] = (),
 ) -> WeatherSnapshot:
-    """Map A.3's decoded :class:`~aioloxone.protocol.tables.WeatherTableEntry` onto this module's typed snapshot.
+    """Map a protocol-layer weather table onto typed entries.
 
-    ``fields`` (the ``weatherServer`` field types) ride along so consumers can label and unit-check values by the
-    Loxone field id; the entry values themselves never depend on them [D/O].
+    The protocol layer decodes the identifier-7 table; this family names the streams,
+    decodes the condition id and attaches the field types a caller knows
+    [D §weatherServer + docs/spec/protocol.md §5].  ``kind`` stays ``None`` here: a
+    table carries no stream name of its own, so label it with
+    :meth:`WeatherServer.stream_of` when the caller knows which stream it read
+    [weather.md §The model, in one paragraph].
     """
-    field_map = dict(fields) if isinstance(fields, Mapping) else {candidate.id: candidate for candidate in fields}
     return WeatherSnapshot(
         uuid=table.uuid,
         last_update=table.last_update,
         entries=tuple(ForecastEntry(raw=entry) for entry in table.forecasts),
-        fields=field_map,
+        fields=_fields_by_id(fields),
     )
-
-
-#: The weather server is a structure section, not a control type: nothing
-#: to register in the area registry.
-TYPES: tuple[type[Control], ...] = ()

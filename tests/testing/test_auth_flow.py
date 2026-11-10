@@ -1,448 +1,461 @@
-"""End-to-end auth against the fake, driven by the real A.4 ``AuthMachine``.
+"""The fake's authentication surface (``docs/spec/testing.md`` §2, §3; ``auth.md`` §1-§7).
 
-These tests are the proof that the fake and the library agree on the wire: the
-client side is :class:`aioloxone.protocol.auth.AuthMachine` plus the A.4 crypto
-primitives, not a re-implementation.  Protocol claims cite ``docs/protocol/auth.md``.
+Every test drives the fake with :class:`tests.testing.conftest.RawClient` —
+raw aiohttp plus the protocol-layer primitives (§8.3) — and asserts what the
+device answered and recorded.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import json
-from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
 
+import aiohttp
 import pytest
 
-from aioloxone.contract import TokenChanged
-from aioloxone.errors import LoxoneInvalidCredentialsError
 from aioloxone.protocol import commands
-from aioloxone.protocol.auth import Authenticated, Token, parse_key_salt, unknown_user_suspected
-from aioloxone.protocol.crypto import (
-    HashAlg,
-    Salt,
-    SessionKey,
-    decrypt_control,
-    encrypt_command,
-    hmac_hex,
-    load_miniserver_public_key,
-    strip_salt_prefix,
-)
-from aioloxone.protocol.ll import BareJson, LLResponse, is_auth_response
-from aioloxone.testing import FakeMiniserverConfig, FakeMiniserverFactory, UserAccount
+from aioloxone.protocol.crypto import HashAlg, encrypt_command, hmac_hex, user_password_hash
+from aioloxone.protocol.ll import BareJson, LLResponse, parse_ll
+from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
+from aioloxone.testing import AuthMode, FakeMiniserver, LlCode401, UserAccount
+from aioloxone.testing.server import FAKE_PASSWORD, FAKE_USER
 
-if TYPE_CHECKING:
-    from aioloxone.testing import FakeMiniserver
+from .conftest import CLIENT_UUID, FIXED_NOW, RawClient
 
-from .harness import DEFAULT_PW, Driver, DriverFactory
-
-#: One of the fake's synthetic state uuids (``aioloxone.testing.structures``).
-_LAMP_UUID = "3e2a1c44-0001-4a5b-9a52-4f48bf5a0001"
-
-#: A credential the fake has never heard of, for the negative login test.
-WRONG_PW = "wrong-for-this-account"
-
-#: A synthetic token-shaped string, the fake's own credential shape (never real).
-STALE_VALUE = "synthetic-stale-value"
+Connect = Callable[..., Awaitable[RawClient]]
 
 
-async def test_full_login_authenticates_and_issues_a_token(driver: Driver) -> None:
-    """keyexchange -> getkey2 -> getjwt, and the machine reports authenticated."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    assert driver.machine.state.name == "AUTHENTICATED"
-    assert driver.token is not None
-    assert any(isinstance(event, Authenticated) for event in driver.events)
-    assert any(isinstance(event, TokenChanged) for event in driver.events)
-    routes = [record.route for record in driver.fake.sent]
-    assert routes == ["jdev/sys/keyexchange", "jdev/sys/getkey2", "jdev/sys/getjwt"]
-    login = next(record for record in driver.fake.sent if record.route == "jdev/sys/getjwt")
-    assert login.encrypted  # a plain getjwt is declined [D p. 30]
-    assert not login.secured
+async def test_key_exchange_holds_the_session_key_and_answers_200(raw: Connect) -> None:
+    client = await raw()
+    reply = await client.key_exchange()
+    assert reply.code == 200
+    assert reply.control.startswith("dev/sys/keyexchange/")
+    blob = client.fake.sent[-1]
+    assert (blob.route, len(blob.args)) == ("jdev/sys/keyexchange", 1)
+    # The session key works: an encrypted command decrypts on the fake.
+    assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == 200
+    assert client.fake.sent[-1].encrypted is True
 
 
-async def test_token_expiry_uses_the_2009_epoch(driver: Driver) -> None:
-    """``validUntil`` travels as seconds since 2009-01-01 UTC [D p. 30]."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    assert driver.machine.token is not None
-    assert driver.machine.token.valid_until > datetime.now(UTC)
-    assert driver.machine.token.rights == 4  # permission 4 = app, decision D7
+async def test_keyexchange_401_knob_refuses_the_exchange(raw: Connect) -> None:
+    client = await raw(keyexchange_401=True)
+    assert (await client.key_exchange()).code == 401
 
 
-async def test_plain_getjwt_is_declined(fake_miniserver: FakeMiniserver, driver: Driver) -> None:
-    """A plain ``getjwt`` answers ``400`` [D p. 30] - the fake is not soft here."""
-    await driver.keyexchange_with(load_miniserver_public_key(fake_miniserver.public_key_pem))
-    reply = await driver.send(commands.getjwt("deadbeef", "loxone", 4, "client-uuid", "aioloxone"))
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 400
+async def test_an_undecryptable_key_blob_answers_401(raw: Connect) -> None:
+    client = await raw()
+    assert (await client.ll(commands.keyexchange(base64.b64encode(b"not rsa").decode()))).code == 401
+    assert (await client.ll(commands.keyexchange("%%%"))).code == 401
 
 
-async def test_wrong_password_raises_invalid_credentials(
-    fake_miniserver: FakeMiniserver, driver_factory: DriverFactory
-) -> None:
-    """A wrong secret ends the attempt with ``LoxoneInvalidCredentialsError``."""
-    wrong = await driver_factory.create(fake_miniserver, secret=WRONG_PW)
-    with pytest.raises(LoxoneInvalidCredentialsError):
-        await wrong.authenticate(datetime.now(UTC), http=wrong.http)
-    assert [record.route for record in fake_miniserver.sent][-1] == "jdev/sys/getjwt"
+async def test_an_encrypted_command_before_the_key_exchange_answers_401(raw: Connect) -> None:
+    client = await raw()
+    reply = await client.ll("jdev/sys/enc/AAAA")
+    assert reply.code == 401
+    assert client.fake.sent == ()  # nothing it could not decrypt counts as accepted
 
 
-async def test_unknown_user_gets_a_fabricated_sha256_salt(driver: Driver) -> None:
-    """``getkey2`` never rejects a user; it invents SHA256 + a fresh salt [O]."""
-    first = parse_key_salt(await driver.send(commands.getkey2("ghost-user")))
-    second = parse_key_salt(await driver.send(commands.getkey2("ghost-user")))
-    assert first.hash_alg is HashAlg.SHA256
-    assert first.salt != second.salt
-    assert unknown_user_suspected(first, second)
+async def test_a_cipher_that_does_not_decrypt_answers_401(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    assert (await client.ll("jdev/sys/fenc/not-base64!")).code == 401
+    assert client.key is not None
+    no_envelope = base64.b64encode(client.key.aes_encrypt("jdev/sys/getkey")).decode()
+    assert (await client.ll(f"jdev/sys/enc/{no_envelope}")).code == 401
 
 
-async def test_known_user_gets_a_stable_salt(driver: Driver) -> None:
-    """A known user's salt does not churn between challenges [O R4 SS2.5]."""
-    first = parse_key_salt(await driver.send(commands.getkey2("loxone")))
-    second = parse_key_salt(await driver.send(commands.getkey2("loxone")))
-    assert first.salt == second.salt
-    assert not unknown_user_suspected(first, second)
+async def test_known_user_gets_a_stable_salt_and_unknown_a_fresh_one(raw: Connect) -> None:
+    """Auth §3.4: the challenge never rejects a user; the salt is the discriminator."""
+    client = await raw(users={"alice": UserAccount(password="x", hash_alg=HashAlg.SHA1)})
+    await client.key_exchange()
+    first, second = await client.getkey2("alice"), await client.getkey2("alice")
+    assert first["salt"] == second["salt"]
+    assert first["key"] != second["key"]  # the key is the one-time value
+    assert first["hashAlg"] == "SHA1"
+    stranger_one, stranger_two = await client.getkey2("Alice"), await client.getkey2("Alice")
+    assert stranger_one["salt"] != stranger_two["salt"]
+    assert stranger_one["hashAlg"] == "SHA256"
 
 
-async def test_getkey2_dialect_is_lowercase_code(driver: Driver) -> None:
-    """``getkey2`` answers lowercase ``code`` with an object ``value`` [O]."""
-    reply = await driver.send(commands.getkey2("loxone"))
-    assert isinstance(reply, LLResponse)
-    assert reply.control == "jdev/sys/getkey2/loxone"
+async def test_challenge_answers_the_lower_case_code_object_dialect(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    reply = await client.ll(commands.getkey2(FAKE_USER))  # plain: the fake still answers
+    assert reply.dialect.value == "lower_code_object"
+    assert isinstance(reply.value, dict)
     assert set(reply.value) == {"key", "salt", "hashAlg"}
 
 
-async def test_sha1_account_uses_the_configured_algorithm(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """A SHA1 account exercises the other hash branch of the same login flow."""
-    fake = await fake_miniserver_factory.create(
-        FakeMiniserverConfig(users={"loxone": UserAccount(password=DEFAULT_PW, hash_alg=HashAlg.SHA1)})
-    )
-    driver = await driver_factory.create(fake)
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    assert driver.machine.token is not None
-    assert driver.machine.token.hash_alg is HashAlg.SHA1
-
-
-async def test_token_reuse_checks_then_authenticates(
-    fake_miniserver: FakeMiniserver, driver_factory: DriverFactory
-) -> None:
-    """A stored token runs ``checktoken`` -> ``authwithtoken`` [D p. 31-32]."""
-    first = await driver_factory.create(fake_miniserver)
-    await first.authenticate(datetime.now(UTC), http=first.http)
-    token = first.token
-    assert token is not None
-    await driver_factory.close(first)
-    fake_miniserver.accept_token(token.token)
-    second = await driver_factory.create(fake_miniserver)
-    await second.authenticate(datetime.now(UTC), token=token, http=second.http)
-    routes = [record.route for record in fake_miniserver.sent]
-    assert routes.count("jdev/sys/checktoken") == 1
-    assert routes.count("authwithtoken") == 1
-    assert second.machine.state.name == "AUTHENTICATED"
-
-
-async def test_auth_with_token_can_answer_as_bare_json(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """``authwithtoken`` may answer a bare token string instead of ``LL`` [O]."""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_with_token_bare=True))
-    first = await driver_factory.create(fake)
-    await first.authenticate(datetime.now(UTC), http=first.http)
-    token = first.token
-    assert token is not None
-    await driver_factory.close(first)
-    fake.accept_token(token.token)
-    second = await driver_factory.create(fake)
-    await second.authenticate(datetime.now(UTC), token=token, http=second.http)
-    bare = next(reply for reply in second.texts if isinstance(reply, BareJson))
-    assert bare.is_auth_token
-    assert is_auth_response(bare)
-
-
-async def test_ll_reply_form_for_auth_with_token(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """The other accepted shape: an ``LL Code 200`` envelope [D p. 31]."""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_with_token_bare=False))
-    first = await driver_factory.create(fake)
-    await first.authenticate(datetime.now(UTC), http=first.http)
-    token = first.token
-    assert token is not None
-    await driver_factory.close(first)
-    fake.accept_token(token.token)
-    second = await driver_factory.create(fake)
-    await second.authenticate(datetime.now(UTC), token=token, http=second.http)
-    assert second.machine.state.name == "AUTHENTICATED"
-
-
-async def test_dead_token_falls_back_to_one_password_login(
-    fake_miniserver: FakeMiniserver, driver_factory: DriverFactory
-) -> None:
-    """An unknown token gets ``401``: drop it, one password login, never kill."""
-    stale = Token(token=STALE_VALUE, valid_until=datetime(2027, 1, 1, tzinfo=UTC))
-    driver = await driver_factory.create(fake_miniserver)
-    await driver.authenticate(datetime.now(UTC), token=stale, http=driver.http)
-    routes = [record.route for record in fake_miniserver.sent]
-    assert "authwithtoken" not in routes
-    assert "jdev/sys/killtoken" not in routes
-    assert routes[-1] == "jdev/sys/getjwt"
-
-
-async def test_refreshjwt_reissues_a_token(driver: Driver) -> None:
-    """A due refresh runs ``refreshjwt`` and emits ``TokenChanged`` [D p. 31]."""
-    now = datetime.now(UTC)
-    await driver.authenticate(now, http=driver.http)
-    before = driver.machine.token
-    assert before is not None
-    await driver.refresh(now + timedelta(days=3))
-    assert driver.machine.token is not None
-    assert driver.machine.token.token != before.token
-    assert [record.route for record in driver.fake.sent].count("jdev/sys/refreshjwt") == 1
-    assert sum(isinstance(event, TokenChanged) for event in driver.events) == 2
-
-
-async def test_legacy_refreshtoken_is_used_on_old_firmware(driver: Driver) -> None:
-    """Pre-10.2 firmware refreshes through ``jdev/sys/refreshtoken/`` [D p. 29]."""
-    driver.use_firmware((10, 1))
-    now = datetime.now(UTC)
-    await driver.authenticate(now, http=driver.http)
-    await driver.refresh(now + timedelta(days=3))
-    assert any(record.route == "jdev/sys/refreshtoken" for record in driver.fake.sent)
-
-
-async def test_killtoken_revokes_the_credential(
-    fake_miniserver: FakeMiniserver, driver: Driver, driver_factory: DriverFactory
-) -> None:
-    """``killtoken`` records the revocation, and the token stops authenticating."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    issued = fake_miniserver.tokens_issued[-1]
-    assert driver.machine.token is not None
-    reply = await driver.send(commands.killtoken("some-hash", "loxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert issued in fake_miniserver.revoked_tokens
-
-    stale = Token(token=issued, valid_until=datetime(2027, 1, 1, tzinfo=UTC))
-    reused = await driver_factory.create(fake_miniserver)
-    await reused.authenticate(datetime.now(UTC), token=stale, http=reused.http)
-    assert reused.machine.state.name == "AUTHENTICATED"  # it fell back to the password
-    assert not any(record.route == "authwithtoken" for record in fake_miniserver.sent[-4:])
-
-
-async def test_auth_deadline_answers_420_and_closes(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """An unauthenticated socket is answered ``420`` and closed [D R4 SS2.1]."""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_deadline=0.2))
-    driver = await driver_factory.create(fake)
-    assert await driver.wait_closed(3.0)
-    assert any(isinstance(reply, LLResponse) and reply.code == 420 for reply in driver.texts)
-
-
-async def test_fenc_encrypts_the_reply(fake_miniserver: FakeMiniserver, driver: Driver) -> None:
-    """With ``fenc`` the reply's control carries the ciphertext [O R]."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    reply = await driver.send(commands.getkey2("loxone"), fenc=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.control.startswith("jdev/sys/enc/")
-    assert driver.session is not None
-    plain = decrypt_control(driver.session, reply.control)
-    assert strip_salt_prefix(plain).startswith('{"LL"')
-
-
-async def test_unregistered_salt_can_be_refused(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """[I] LC-A.5-1 knob: an unannounced salt is declined when configured."""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(enforce_salt_registration=True))
-    driver = await driver_factory.create(fake)
-    await driver.keyexchange_with(load_miniserver_public_key(fake.public_key_pem))
-    reply = await driver.send(commands.getkey2("loxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
-
-
-async def test_nextsalt_rotation_is_accepted(driver: Driver) -> None:
-    """The rotation envelope ``nextSalt/{old}/{new}/{cmd}`` works [D p. 9]."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    driver.rotate_next(label="rotation-test")
-    reply = await driver.send(commands.getkey2("loxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
+async def test_password_login_issues_a_token_with_the_documented_fields(raw: Connect) -> None:
+    client = await raw(token_ttl=timedelta(hours=2))
+    await client.key_exchange()
+    reply = await client.login()
     assert reply.code == 200
-    rotated = [record for record in driver.fake.sent if record.route == "jdev/sys/getkey2"]
-    assert rotated[-1].encrypted
+    assert reply.dialect.value == "upper_code_object"
+    assert isinstance(reply.value, dict)
+    assert set(reply.value) == {"token", "validUntil", "tokenRights", "unsecurePass", "key"}
+    assert reply.value["validUntil"] == loxone_time_to_2009_epoch(FIXED_NOW + timedelta(hours=2))
+    assert client.fake.issued_tokens == (reply.value["token"],)
+    assert client.fake.tokens_issued == client.fake.issued_tokens
+    assert client.fake.sent[-1].route == "jdev/sys/getjwt"
+    # The socket is authenticated now: a protected command answers.
+    assert (await client.ll(commands.loxappversion3())).code == 200
+    assert client.fake.sent[-1].authenticated is True
+    assert client.fake.sent[-1].user == FAKE_USER
 
 
-async def test_unkeyed_enc_command_is_declined(driver: Driver) -> None:
-    """An ``enc`` command before any key exchange cannot be answered."""
-    session = SessionKey.generate()
-    salt = Salt(hex="01" * 16, created=datetime.now(UTC), uses=0)
-    reply = await driver.send(encrypt_command(commands.getkey2(_LAMP_UUID), salt, session))
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
+async def test_token_lifetime_is_clamped_at_max_token_ttl(raw: Connect) -> None:
+    client = await raw(token_ttl=timedelta(days=30))
+    await client.key_exchange()
+    reply = await client.login()
+    assert isinstance(reply.value, dict)
+    assert reply.value["validUntil"] == loxone_time_to_2009_epoch(FIXED_NOW + timedelta(days=7))
 
 
-async def test_keyexchange_without_or_with_a_foreign_payload_is_declined(driver: Driver) -> None:
-    """``keyexchange`` needs a blob *this* fake's key can open. [D p. 25-27]
-
-    Both halves matter: an empty payload is refused before the RSA call, and a
-    well-formed base64 blob that this key did not encrypt is refused after it.
-    Either way the socket survives — a refused exchange is not a disconnect.
-    """
-    empty = await driver.send("jdev/sys/keyexchange/")
-    assert isinstance(empty, LLResponse)
-    assert (empty.code, empty.value) == (400, "0")
-    foreign = "jdev/sys/keyexchange/" + base64.b64encode(b"not-encrypted-with-this-key").decode()
-    reply = await driver.send(foreign)
-    assert isinstance(reply, LLResponse)
+async def test_a_plain_getjwt_is_refused_400(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    reply = await client.ll(commands.getjwt("00", FAKE_USER, 4, CLIENT_UUID, "aioloxone"))
     assert reply.code == 400
-    assert driver.ws.closed is False
 
 
-async def test_getjwt_for_an_unknown_user_is_declined(driver: Driver) -> None:
-    """[O R4 §2.5] an unknown user is answered like a wrong password, never "no user"."""
-    await driver.keyexchange_with(load_miniserver_public_key(driver.fake.public_key_pem))
-    reply = await driver.send(commands.getjwt("00" * 32, "ghost-user", 4, "client-uuid", "aioloxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
-    assert driver.fake.tokens_issued == ()
+@pytest.mark.parametrize(
+    ("user", "password", "challenge_user"),
+    [
+        (FAKE_USER, "wrong", FAKE_USER),
+        ("nobody", FAKE_PASSWORD, "nobody"),
+        (FAKE_USER, FAKE_PASSWORD, "someone-else"),
+    ],
+)
+async def test_a_wrong_login_answers_401(raw: Connect, user: str, password: str, challenge_user: str) -> None:
+    client = await raw()
+    await client.key_exchange()
+    challenge = await client.getkey2(challenge_user)
+    pw_hash = user_password_hash(HashAlg(challenge["hashAlg"]), password, challenge["salt"])
+    login = hmac_hex(HashAlg(challenge["hashAlg"]), challenge["key"], f"{user}:{pw_hash}")
+    assert (await client.encrypted(commands.getjwt(login, user, 4, CLIENT_UUID, "x"))).code == 401
 
 
-async def test_token_replays_are_declined_when_no_token_matches(driver: Driver) -> None:
-    """``authwithtoken``, ``checktoken`` and ``refreshjwt`` share one gate [D p. 31-32].
-
-    The fake holds a challenge (so there is something to compare against) but
-    no token that hashes to what the client presents: all three answer ``401``,
-    and none of them authenticates the socket.
-    """
-    await driver.keyexchange_with(load_miniserver_public_key(driver.fake.public_key_pem))
-    await driver.send(commands.getkey2("loxone"))
-    nobody = "00" * 32
-    for command in (
-        commands.authwithtoken(nobody, "loxone"),
-        commands.checktoken(nobody, "loxone"),
-        commands.refreshjwt(nobody, "loxone"),
-    ):
-        reply = await driver.send(command, encrypted=True)
-        assert isinstance(reply, LLResponse)
-        assert reply.code == 401, command
-        assert reply.control.endswith(command), command  # the answer belongs to this command
+async def test_getjwt_without_a_challenge_or_with_missing_slots_answers_401(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    assert (await client.encrypted("jdev/sys/getjwt/00/loxone/4/x/y")).code == 401
+    await client.getkey2()
+    assert (await client.encrypted("jdev/sys/getjwt/00")).code == 401
 
 
-async def test_checktoken_without_a_challenge_is_declined(driver: Driver) -> None:
-    """Nothing to verify against means no answer but ``401``. [I] LC-A.5-1"""
-    await driver.keyexchange_with(load_miniserver_public_key(driver.fake.public_key_pem))
-    reply = await driver.send(commands.checktoken("00" * 32, "loxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
+async def test_a_getkey2_challenge_serves_one_login_only(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    challenge = await client.getkey2()
+    pw_hash = user_password_hash(HashAlg.SHA256, FAKE_PASSWORD, challenge["salt"])
+    login = hmac_hex(HashAlg.SHA256, challenge["key"], f"{FAKE_USER}:{pw_hash}")
+    line = commands.getjwt(login, FAKE_USER, 4, CLIENT_UUID, "aioloxone")
+    assert (await client.encrypted(line)).code == 200
+    assert (await client.encrypted(line)).code == 401
 
 
-async def test_a_revoked_token_is_skipped_even_when_others_are_accepted(
-    fake_miniserver: FakeMiniserver, driver_factory: DriverFactory
+async def test_a_non_numeric_permission_still_logs_in(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    challenge = await client.getkey2()
+    pw_hash = user_password_hash(HashAlg.SHA256, FAKE_PASSWORD, challenge["salt"])
+    login = hmac_hex(HashAlg.SHA256, challenge["key"], f"{FAKE_USER}:{pw_hash}")
+    assert (await client.encrypted(f"jdev/sys/getjwt/{login}/{FAKE_USER}/app/{CLIENT_UUID}/x")).code == 200
+
+
+async def test_token_auth_rides_a_plain_getkey_then_fenc_authwithtoken(raw: Connect) -> None:
+    """Auth §1's stored-token branch; the success shape is the LL envelope with an object (§4.5)."""
+    first = await raw()
+    await first.key_exchange()
+    await first.login()
+    token = first.token
+    second = await raw(fake=first.fake)
+    await second.key_exchange()
+    reply = await second.token_command(commands.authwithtoken, token=token, key_fenc=False)
+    assert reply.code == 200
+    assert reply.dialect.value == "upper_code_object"
+    assert isinstance(reply.value, dict)
+    assert set(reply.value) == {"validUntil", "tokenRights", "unsecurePass"}
+    assert (await second.ll(commands.loxappversion3())).code == 200
+    getkey, auth = first.fake.sent[-3], first.fake.sent[-2]
+    assert (getkey.route, getkey.encrypted) == ("jdev/sys/getkey", False)
+    assert (auth.route, auth.encrypted) == ("authwithtoken", True)
+
+
+async def test_auth_with_token_bare_answers_the_bare_json_string(raw: Connect) -> None:
+    client = await raw(auth_with_token_bare=True)
+    await client.key_exchange()
+    await client.login()
+    key = await client.fresh_key(fenc=True)
+    assert client.key is not None
+    assert client.salt is not None
+    line = commands.authwithtoken(client.token_hash(key), FAKE_USER)
+    reply = await client.command(encrypt_command(line, client.salt, client.key, fenc=True))
+    assert isinstance(reply, BareJson)
+    assert reply.dialect.value == "bare_json_string"
+    assert reply.data == client.token
+
+
+async def test_a_spent_key_is_refused_401(raw: Connect) -> None:
+    """Testing §2's one-time-key row: one key serves exactly one token-hash command."""
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    key = await client.fresh_key(fenc=True)
+    assert (await client.token_command(commands.checktoken, key=key)).code == 200
+    assert (await client.token_command(commands.checktoken, key=key)).code == 401
+
+
+async def test_stale_key_401_after_makes_a_key_reusable(raw: Connect) -> None:
+    client = await raw(stale_key_401_after=2)
+    await client.key_exchange()
+    await client.login()
+    key = await client.fresh_key(fenc=True)
+    assert (await client.token_command(commands.checktoken, key=key)).code == 200
+    assert (await client.token_command(commands.checktoken, key=key)).code == 200
+    assert (await client.token_command(commands.checktoken, key=key)).code == 401
+
+
+async def test_a_token_command_without_any_key_or_with_a_wrong_hash_answers_401(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    assert (await client.encrypted(commands.checktoken("00", FAKE_USER))).code == 401
+    assert (await client.token_command(commands.checktoken, token="not-the-token")).code == 401
+    assert (await client.token_command(commands.checktoken, user="stranger")).code == 401
+    await client.fresh_key(fenc=True)
+    assert (await client.encrypted("jdev/sys/checktoken")).code == 401
+
+
+async def test_checktoken_is_refused_400_before_authentication(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    assert (await client.encrypted(commands.checktoken("00", FAKE_USER))).code == 400
+
+
+async def test_refreshjwt_issues_a_new_token(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    old = client.token
+    reply = await client.token_command(commands.refreshjwt)
+    assert reply.code == 200
+    assert isinstance(reply.value, dict)
+    assert reply.value["token"] != old
+    assert client.fake.issued_tokens == (old, reply.value["token"])
+
+
+async def test_killtoken_revokes_the_token(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    token = client.token
+    assert (await client.token_command(commands.killtoken)).code == 200
+    assert client.fake.revoked_tokens == (token,)
+    other = await raw(fake=client.fake)
+    await other.key_exchange()
+    assert (await other.token_command(commands.authwithtoken, token=token, key_fenc=False)).code == 401
+
+
+async def test_an_expired_token_is_refused(raw: Connect) -> None:
+    moments = [FIXED_NOW]
+    client = await raw(clock=lambda: moments[-1], token_ttl=timedelta(minutes=1))
+    await client.key_exchange()
+    await client.login()
+    moments.append(FIXED_NOW + timedelta(minutes=2))
+    assert (await client.token_command(commands.checktoken)).code == 401
+
+
+async def test_accept_token_and_config_tokens_serve_the_persisted_token_path(
+    raw: Connect, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
-    """``killtoken`` removes a token from the candidate list for good. [D p. 32]
-
-    The interesting case is a fake that knows *two* tokens: the revoked one
-    must not be the one that authenticates a later socket.
-    """
-    first = await driver_factory.create(fake_miniserver)
-    await first.authenticate(datetime.now(UTC), http=first.http)
-    issued = fake_miniserver.tokens_issued[-1]
-    await first.send(commands.killtoken("some-hash", "loxone"), encrypted=True)
-    assert issued in fake_miniserver.revoked_tokens
-    fake_miniserver.accept_token(issued)
-    assert issued in fake_miniserver.revoked_tokens
-
-    second = await driver_factory.create(fake_miniserver)
-    await second.keyexchange_with(load_miniserver_public_key(fake_miniserver.public_key_pem))
-    challenge = parse_key_salt(await second.send(commands.getkey2("loxone")))
-    digest = hmac_hex(challenge.hash_alg, challenge.key, issued)
-    reply = await second.send(commands.authwithtoken(digest, "loxone"), encrypted=True)
-    assert isinstance(reply, LLResponse)
-    assert reply.code == 401
-
-
-async def test_a_bare_token_reply_can_travel_fenc_encrypted(
-    fake_miniserver: FakeMiniserver, driver_factory: DriverFactory
-) -> None:
-    """The bare JSON token is a *value*: ``fenc`` moves it into the control field.
-
-    ``parse_ll`` sees an ordinary ``LL Code 200``; only the session key turns
-    the control back into the token string the client needs [O ll.py, R].
-    """
-    first = await driver_factory.create(fake_miniserver)
-    await first.authenticate(datetime.now(UTC), http=first.http)
+    """Testing §5.5: a token captured earlier is accepted on a fresh fake."""
+    first = await raw()
+    await first.key_exchange()
+    await first.login()
     token = first.token
     assert token is not None
-    await driver_factory.close(first)
-    fake_miniserver.accept_token(token.token)
+    from_config = await make_fake(tokens=(token,))
+    accepted = await make_fake()
+    accepted.accept_token(token)
+    for fake in (from_config, accepted):
+        client = await raw(fake=fake)
+        await client.key_exchange()
+        assert (await client.token_command(commands.authwithtoken, token=token, key_fenc=False)).code == 200
 
-    second = await driver_factory.create(fake_miniserver)
-    await second.keyexchange_with(load_miniserver_public_key(fake_miniserver.public_key_pem))
-    challenge = parse_key_salt(await second.send(commands.getkey2("loxone")))
-    digest = hmac_hex(challenge.hash_alg, challenge.key, token.token)
-    reply = await second.send(commands.authwithtoken(digest, "loxone"), fenc=True)
+
+async def test_the_legacy_token_commands_are_refused(raw: Connect) -> None:
+    """Below the 10.2 floor (auth §4.9): refused, never served as working."""
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    assert (await client.encrypted(commands.refreshtoken_legacy("00", FAKE_USER))).code == 400
+    assert (await client.encrypted("jdev/sys/gettoken/00/loxone/4/x/y")).code == 400
+
+
+async def test_one_time_key_every_token_command_is_preceded_by_its_own_getkey(raw: Connect) -> None:
+    """Pin ``kit-one-time-key`` (testing §9.3), fake side: a full pass records one key per command."""
+    client = await raw()
+    await client.key_exchange()
+    await client.login()
+    await client.token_command(commands.checktoken)
+    await client.token_command(commands.refreshjwt)
+    client.token = client.fake.issued_tokens[-1]
+    await client.token_command(commands.killtoken)
+    routes = [command.route for command in client.fake.sent if command.transport == "ws"]
+    token_routes = {"jdev/sys/checktoken", "jdev/sys/refreshjwt", "jdev/sys/killtoken"}
+    checked = [index for index, route in enumerate(routes) if route in token_routes]
+    assert len(checked) == 3
+    assert all(routes[index - 1] == "jdev/sys/getkey" for index in checked)
+
+
+async def test_ll_code_401_count_refuses_the_first_token_commands(raw: Connect) -> None:
+    client = await raw(ll_code_401=LlCode401(count=2))
+    await client.key_exchange()
+    assert (await client.login()).code == 401
+    assert (await client.login()).code == 401
+    assert (await client.login()).code == 200
+
+
+async def test_ll_code_401_seconds_refuses_while_the_socket_is_young(raw: Connect) -> None:
+    client = await raw(ll_code_401=LlCode401(seconds=60))
+    await client.key_exchange()
+    assert (await client.login()).code == 401
+    client.fake.config.ll_code_401 = LlCode401(seconds=0.0)
+    assert (await client.login()).code == 200
+
+
+async def test_the_auth_deadline_answers_420_and_closes(raw: Connect) -> None:
+    client = await raw(auth_deadline=0.05)
+    reply = await client.reply()
     assert isinstance(reply, LLResponse)
-    assert reply.control.startswith("jdev/sys/enc/")
-    assert second.session is not None
-    plain = strip_salt_prefix(decrypt_control(second.session, reply.control))
-    assert json.loads(plain) == token.token
+    assert reply.code == 420
+    assert await client.frame() is None
 
 
-async def test_a_half_formed_salt_envelope_is_a_plain_command(driver: Driver) -> None:
-    """A text that *looks* like a salt envelope is not one — and is not a crash.
-
-    ``salt/`` and ``nextSalt/`` need their full shape [D p. 9]; anything
-    shorter is served as the command it is, which the fake answers the way it
-    answers any unknown command.
-    """
-    for text in ("salt/only-one-part", "nextSalt/a/b", "salt/"):
-        reply = await driver.send(text)
-        assert isinstance(reply, LLResponse)
-        assert (reply.code, reply.value) == (200, "0"), text
+async def test_an_authenticated_socket_outlives_the_deadline(raw: Connect) -> None:
+    client = await raw(auth_deadline=0.2)
+    await client.key_exchange()
+    await client.login()
+    await asyncio.sleep(0.3)
+    assert (await client.ll(commands.loxappversion3())).code == 200
 
 
-async def test_the_auth_deadline_spares_a_logged_in_socket(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """The ``420`` timer is about *authentication*; after login it is disarmed. [D R4 §2.1]"""
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(auth_deadline=0.15))
-    driver = await driver_factory.create(fake)
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    await asyncio.sleep(0.4)
-    assert driver.ws.closed is False
-    reply = await driver.send(commands.loxappversion3())
+async def test_salt_bookkeeping_tracks_rotation(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    await client.getkey2()
+    assert (await client.encrypted(commands.getkey2(FAKE_USER), rotate=True)).code == 200
+    assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == 200
+
+
+async def test_enforce_salt_registration_refuses_a_stale_salt(raw: Connect) -> None:
+    client = await raw(enforce_salt_registration=True)
+    await client.key_exchange()
+    first_salt = client.salt
+    await client.getkey2()
+    assert (await client.encrypted(commands.getkey2(FAKE_USER), rotate=True)).code == 200
+    client.salt = first_salt  # back to the retired salt
+    assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == 401
+
+
+async def test_enforce_salt_registration_refuses_rotating_to_a_used_salt(raw: Connect) -> None:
+    client = await raw(enforce_salt_registration=True)
+    await client.key_exchange()
+    assert client.key is not None
+    assert client.salt is not None
+    salt = client.salt
+    await client.getkey2()
+    line = encrypt_command(commands.getkey2(FAKE_USER), salt, client.key, rotate_to=salt)
+    assert (await client.ll(line)).code == 401
+
+
+async def test_a_second_exchange_may_not_reuse_a_retired_salt_under_strict_registration(raw: Connect) -> None:
+    client = await raw(enforce_salt_registration=True)
+    await client.key_exchange()
+    salt = client.salt
+    await client.getkey2()
+    await client.key_exchange()  # a second exchange on the same socket resets the current salt
+    client.salt = salt
+    assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == 401
+
+
+async def test_a_pre_auth_protected_command_is_refused_400(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    switch = "0f1e5a17-2002-4a01-a1b2c3d4e5f62002"
+    for line in (commands.loxappversion3(), commands.io(switch, "on"), "jdev/cfg/apiKey"):
+        assert (await client.ll(line)).code == 400
+
+
+async def test_auth_mode_none_switches_the_gate_off(raw: Connect, client_session: aiohttp.ClientSession) -> None:
+    client = await raw(auth_mode=AuthMode.NONE)
+    assert (await client.ll(commands.loxappversion3())).code == 200
+    async with client_session.get(f"{client.fake.url}/jdev/sps/LoxAPPversion3") as response:
+        assert response.status == 200
+        reply = parse_ll(await response.text())
     assert isinstance(reply, LLResponse)
-    assert reply.code == 200
+    assert reply.value == client.fake.last_modified
 
 
-async def test_a_rotated_salt_is_announced_and_therefore_accepted(
-    fake_miniserver_factory: FakeMiniserverFactory, driver_factory: DriverFactory
-) -> None:
-    """The knob refuses a salt the client never announced, and only that. [I] LC-A.5-1
-
-    ``nextSalt/{old}/{new}/{cmd}`` *is* the announcement [D p. 9], so the
-    rotation command and everything after it with that salt is served — the
-    refusal cannot lock a client out of its own connection.
-    """
-    fake = await fake_miniserver_factory.create(FakeMiniserverConfig(enforce_salt_registration=True))
-    driver = await driver_factory.create(fake)
-    await driver.keyexchange_with(load_miniserver_public_key(fake.public_key_pem))
-    driver.use_fresh_salt(label="unannounced-salt")
-    refused = await driver.send(commands.getkey2("loxone"), encrypted=True)
-    assert isinstance(refused, LLResponse)
-    assert refused.code == 401
-
-    driver.rotate_next(label="salt-announced-by-rotation")
-    for step in range(2):
-        accepted = await driver.send(commands.getkey2("loxone"), encrypted=True)
-        assert isinstance(accepted, LLResponse)
-        assert accepted.code == 200, step
+# -- the 2026-11-11 knobs (raw self-tests) ---------------------------------------------------
 
 
-async def test_issued_tokens_are_readable_for_a_test(driver: Driver, fake_miniserver: FakeMiniserver) -> None:
-    """``issued_tokens`` and ``tokens_issued`` are the same evidence, both named."""
-    await driver.authenticate(datetime.now(UTC), http=driver.http)
-    assert fake_miniserver.issued_tokens == fake_miniserver.tokens_issued
-    assert len(fake_miniserver.issued_tokens) == 1
+async def test_kit_401_rearm(raw: Connect) -> None:
+    """``kit-401-rearm`` (K2): a new value restarts the count; ``None`` disarms."""
+    client = await raw(ll_code_401=LlCode401(count=1))
+    await client.key_exchange()
+    assert (await client.login()).code == 401
+    assert (await client.login()).code == 200  # spent
+    client.fake.config.ll_code_401 = LlCode401(count=1)  # a reboot between passes: counted from now
+    assert (await client.login()).code == 401
+    assert (await client.login()).code == 200
+    client.fake.config.ll_code_401 = LlCode401(count=5)
+    client.fake.config.ll_code_401 = None  # disarmed before anything spent it
+    assert (await client.login()).code == 200
+
+
+async def test_ll_code_401_seconds_runs_from_when_the_knob_is_set(raw: Connect) -> None:
+    client = await raw()
+    await client.key_exchange()
+    client.fake.config.ll_code_401 = LlCode401(seconds=0.2)
+    assert (await client.login()).code == 401
+    await asyncio.sleep(0.25)
+    assert (await client.login()).code == 200
+
+
+@pytest.mark.parametrize("weak", [True, False])
+async def test_kit_unsecure_pass(raw: Connect, *, weak: bool) -> None:
+    """``kit-unsecure-pass`` (K3): every token reply carries the configured ``unsecurePass``."""
+    client = await raw(unsecure_pass=weak)
+    await client.key_exchange()
+    replies = [await client.login()]
+    replies.append(await client.token_command(commands.checktoken))
+    replies.append(await client.token_command(commands.refreshjwt))
+    client.token = client.fake.issued_tokens[-1]
+    other = await raw(fake=client.fake)
+    await other.key_exchange()
+    replies.append(await other.token_command(commands.authwithtoken, token=client.token, key_fenc=False))
+    for reply in replies:
+        assert isinstance(reply.value, dict)
+        assert reply.value["unsecurePass"] is weak
+
+
+async def test_kit_revoke_token(raw: Connect) -> None:
+    """``kit-revoke-token`` (K4): refused everywhere, listed, the authenticated socket stays open."""
+    client = await raw()
+    await client.authenticate()
+    token = client.token
+    assert token is not None
+    client.fake.revoke_token(token)
+    client.fake.revoke_token(token)  # twice: a no-op
+    client.fake.revoke_token("never-issued")  # unknown: recorded, nothing raised
+    assert client.fake.revoked_tokens == (token, "never-issued")
+    assert (await client.ll(commands.loxappversion3())).code == 200  # still open and authenticated
+    assert (await client.token_command(commands.checktoken)).code == 401
+    other = await raw(fake=client.fake)
+    await other.key_exchange()
+    assert (await other.token_command(commands.authwithtoken, token=token, key_fenc=False)).code == 401

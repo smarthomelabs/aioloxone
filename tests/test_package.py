@@ -169,13 +169,10 @@ def test_content_gate_terms_are_the_citation_lint_terms() -> None:
     assert contents.FORBIDDEN_TERMS == citations.TERMS
 
 
-def test_content_gate_exception_names_a_file_that_still_exists() -> None:
-    """The single allowed path is the fixture RUN-R.3 wave 0 deletes.
+def test_content_gate_has_no_exception_left() -> None:
+    """RUN-R.3 wave 0 deleted the only allowed path, so the exception list is empty.
 
-    When that lane removes the fixture this test fails, which is the point: the
-    exception has to be deleted with the file instead of outliving it.
+    A new entry is a new exception to the content gate: it needs its own reason
+    in ``scripts/check_package_contents.py`` and a change to this test.
     """
-    assert set(contents.ALLOWED_UNTIL_R3) == {"tests/fixtures/structure/fork-synthetic.json"}
-    for path in contents.ALLOWED_UNTIL_R3:
-        assert (REPO_ROOT / path).is_file(), f"{path} is gone: drop it from ALLOWED_UNTIL_R3"
-        assert contents.is_forbidden(path) is not None, f"{path} is not a term hit: why is it allowed?"
+    assert contents.ALLOWED_UNTIL_R3 == {}

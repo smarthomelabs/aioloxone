@@ -1,31 +1,48 @@
-"""WP-A.11 daytimers: A.3's decoded table entries become a queryable schedule.
+"""The daytimer family, pinned by the `ctl-dt-*` vectors and `daytimer.md`.
 
-The fork threw the identifier-4 table away (``message.py:262`` returned ``{}``
-[O]), so this model is built from *Structure File* v17 plus A.3's decoder.
-Times are minutes since local midnight [D]; the calendar half (which mode id
-is which weekday) is inferred and lives behind :func:`daytimer_mode_for_date`
-(LC-A.11-8), and a window whose ``to`` precedes its ``from`` is read as
-wrapping past midnight (LC-A.11-9).
+Spec: `docs/spec/controls/daytimer.md` with the shared conventions of
+`docs/spec/controls/README.md`; the minutes domain is delegated to
+`docs/spec/protocol.md` §9.4 (closed 0-1440, 1440 = end of day) and is not
+re-decided here. The `ctl-dt-*` vectors live in the package file
+`docs/spec/vectors/controls-energy-audio-weather-system.json` (the daytimer rules
+were written in the same pass as that group) and are loaded from there — no
+expected value is retyped.
+
+Two readings of the document are inferred and each sits behind the one constant
+or helper its section names, with the live check that can settle it: the weekday
+mode base 3-9 [I — **LC-A.11-8**] and the window bounds `from` inclusive / `to`
+exclusive plus the past-midnight wrap [I — **LC-F.10-5**, **LC-A.11-9**]. The
+module reads no clock: every query takes the caller's date or datetime [S].
 """
 
 from __future__ import annotations
 
+import ast
 import json
-import math
-from datetime import date, datetime
+from collections.abc import Callable
+from dataclasses import fields, is_dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from aioloxone.contract import DaytimerEntry, DaytimerEvent
-from aioloxone.controls.climate import packed_custom_temperature
+from aioloxone.controls import CONTROL_TYPES
+from aioloxone.controls import daytimer as daytimer_module
+from aioloxone.controls.climate import format_temperature, unpack_custom_temperature
 from aioloxone.controls.daytimer import (
     DAYTIMER_MINUTES_PER_DAY,
     DAYTIMER_WEEKDAY_MODE_BASE,
+    TYPES,
     DayMode,
     Daytimer,
+    DaytimerDetails,
+    DaytimerMode,
     DaytimerSchedule,
+    DaytimerStates,
     IRCDaytimer,
     IRCV2Daytimer,
     PoolDaytimer,
@@ -39,80 +56,37 @@ from aioloxone.controls.daytimer import (
     stop_override_command,
 )
 from aioloxone.protocol.tables import DaytimerTableEntry
-from aioloxone.structure import Structure, parse_structure
-from aioloxone.structure.model import Control
+from aioloxone.structure.model import Control, Structure
+from aioloxone.structure.parse import parse_structure
+from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
 
-FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+_ROOT = Path(__file__).resolve().parents[2]
+_VECTORS = json.loads(
+    (_ROOT / "docs/spec/vectors/controls-energy-audio-weather-system.json").read_text(encoding="utf-8")
+)
+_CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
+_FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))
 
+#: Every daytimer case of that vector file; the rest belong to other lanes.
+DAYTIMER_CLAIMED = frozenset({"ctl-dt-001", "ctl-dt-002", "ctl-dt-003", "ctl-dt-004", "ctl-dt-005"})
 
-def load(*parts: str) -> dict[str, Any]:
-    """A freshly loaded copy of one synthetic fixture (no project data, rule 2)."""
-    payload = json.loads((FIXTURES.joinpath(*parts)).read_text(encoding="utf-8"))
-    assert isinstance(payload, dict)
-    return payload
-
-
-def by_suffix(controls: dict[str, Control], suffix: str) -> Control:
-    """Pick a control of the A.11 fixture by its last uuid group (``"0001"``)."""
-    matches = [control for uuid, control in controls.items() if uuid.endswith(suffix)]
-    assert len(matches) == 1, f"{suffix} matched {len(matches)} controls"
-    return matches[0]
+#: Synthetic object id in Loxone's printable 8-4-4-16 device shape [SR-4.3].
+_UUID = new_object_id("daytimer/block")
 
 
-@pytest.fixture(scope="session")
-def a11_structure() -> Structure:
-    return parse_structure(load("controls", "A.11.json"))
+def _wrong(value: object) -> Any:
+    """Hand a value of the wrong shape to a reader that must report no information [S]."""
+    return cast("Any", value)
 
 
-@pytest.fixture(scope="session")
-def ircv2_daytimer(a11_structure: Structure) -> IRCV2Daytimer:
-    control = by_suffix(dict(a11_structure.all_controls), "0002")
-    assert isinstance(control, IRCV2Daytimer)
-    return control
-
-
-@pytest.fixture(scope="session")
-def legacy_irc_daytimer(a11_structure: Structure) -> IRCDaytimer:
-    control = by_suffix(dict(a11_structure.all_controls), "000c")
-    assert isinstance(control, IRCDaytimer)
-    return control
-
-
-@pytest.fixture(scope="session")
-def daytimer_digital(a11_structure: Structure) -> Daytimer:
-    control = by_suffix(dict(a11_structure.all_controls), "000d")
-    assert isinstance(control, Daytimer)
-    return control
-
-
-@pytest.fixture(scope="session")
-def daytimer_plain_text(a11_structure: Structure) -> Daytimer:
-    control = by_suffix(dict(a11_structure.all_controls), "000e")
-    assert isinstance(control, Daytimer)
-    return control
-
-
-@pytest.fixture(scope="session")
-def pool_daytimer(a11_structure: Structure) -> PoolDaytimer:
-    control = by_suffix(dict(a11_structure.all_controls), "000f")
-    assert isinstance(control, PoolDaytimer)
-    return control
-
-
-MONDAY = date(2026, 1, 5)
-TUESDAY = date(2026, 1, 6)
-SUNDAY = date(2026, 1, 4)
-SATURDAY = date(2026, 1, 3)
-
-
-def entry(
-    mode: int,
-    from_minutes: int,
-    to_minutes: int,
-    value: float = 1.0,
-    *,
+def _entry(
+    mode: int = 5,
+    from_minutes: int = 480,
+    to_minutes: int = 540,
+    value: Any = 1.0,
     need_activate: int = 0,
 ) -> DaytimerEntry:
+    """One decoded identifier-4 timer."""
     return DaytimerEntry(
         mode=mode,
         from_minutes=from_minutes,
@@ -122,297 +96,568 @@ def entry(
     )
 
 
-# ---------------------------------------------------------------------------
-# Which mode id belongs to which day
-# ---------------------------------------------------------------------------
+def _moment(day: date, hour: int, minute: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute)
 
 
-@pytest.mark.parametrize(
-    ("day", "mode"),
-    [
-        (MONDAY, DayMode.MONDAY),
-        (TUESDAY, DayMode.TUESDAY),
-        (date(2026, 1, 7), DayMode.WEDNESDAY),
-        (date(2026, 1, 8), DayMode.THURSDAY),
-        (date(2026, 1, 9), DayMode.FRIDAY),
-        (SATURDAY, DayMode.SATURDAY),
-        (SUNDAY, DayMode.SUNDAY),
-    ],
-)
-def test_weekday_mode_ids_run_from_three_to_nine(day: date, mode: DayMode) -> None:
-    """The documented priority list ends with "all weekdays from 3-9" [D hint]."""
-    assert daytimer_mode_for_date(day) is mode
-    assert DAYTIMER_WEEKDAY_MODE_BASE == 3
-    assert mode == 3 + day.weekday()
+def test_synthetic_ids_use_the_device_shape() -> None:
+    """The ids this file mints are Loxone's printable 8-4-4-16 device shape [SR-4.3]."""
+    assert OBJECT_ID_RE.fullmatch(_UUID), _UUID
+    assert OBJECT_ID_RE.fullmatch(_block(Daytimer).uuid), "the parsed block carries the same shape"
 
 
-# ---------------------------------------------------------------------------
-# The proprietary modeList text
-# ---------------------------------------------------------------------------
+def _parse_control(entry: dict[str, Any]) -> Any:
+    """Parse one control entry through the real parser and return the model object."""
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    return parse_structure(document).all_controls[entry["uuidAction"]]
 
 
-def test_mode_list_uses_the_documents_own_example() -> None:
-    modes = parse_daytimer_mode_list('0:mode=0;name="Feiertag",1:mode=1;name="Urlaub"')
-    assert [(mode.slot, mode.mode, mode.name) for mode in modes] == [
-        (0, 0, "Feiertag"),
-        (1, 1, "Urlaub"),
+def _block[T: Daytimer](
+    cls: type[T],
+    *,
+    states: dict[str, Any] | None = None,
+    details: dict[str, Any] | None = None,
+) -> T:
+    """Build one daytimer block through ``fixtures.make_control`` and the parser."""
+    entry = make_control(
+        cls.loxone_type,
+        name=f"{cls.loxone_type} block",
+        label=f"daytimer/{cls.loxone_type}",
+        uuid=_UUID,
+        uuid_action=_UUID,
+        states=states or {},
+        details=details or {},
+    )
+    control = _parse_control(entry)
+    assert isinstance(control, cls), f"{cls.loxone_type} parses as {type(control).__name__}"
+    return control
+
+
+def _fixture_structure() -> Structure:
+    """The overlay document parsed once through the real parser."""
+    return parse_structure(_FIXTURE)
+
+
+def _fixture_control(name: str) -> Control:
+    """Return one named block of the package's ``A.11.json`` overlay."""
+    for control in _fixture_structure().all_controls.values():
+        if control.name == name:
+            return control
+    raise AssertionError(_missing_overlay(name))
+
+
+def _missing_overlay(name: str) -> str:
+    """The message for an overlay block a test asks for but the file does not carry."""
+    return f"{name} is not in the A.11 overlay"
+
+
+def _fixture_block[T: Daytimer](cls: type[T], name: str) -> T:
+    control = _fixture_control(name)
+    assert isinstance(control, cls), f"{name} parses as {type(control).__name__}, not {cls.__name__}"
+    return control
+
+
+def _fixture_value(name: str, key: str) -> Any:
+    return _fixture_control(name).states.get(key)
+
+
+# --- the vector cases ------------------------------------------------------
+
+
+def _mode_case(case: dict[str, Any]) -> None:
+    year, month, day = (int(part) for part in case["given"]["date"].split("-"))
+    assert daytimer_mode_for_date(date(year, month, day)) == case["expect"]["mode"]
+
+
+def _covers_case(case: dict[str, Any]) -> None:
+    given = case["given"]
+    entry = _entry(from_minutes=given["from_minutes"], to_minutes=given["to_minutes"])
+    results = [entry_covers_minute(entry, minute) for minute in given["minutes"]]
+    assert results == case["expect"]["results"]
+
+
+def _entry_temperature_case(case: dict[str, Any]) -> None:
+    temperature = irc_v2_entry_temperature(_entry(value=case["given"]["value"]))
+    assert temperature is not None
+    expect = case["expect"]
+    assert temperature.temperature == expect["temperature"]
+    assert temperature.heating_allowed is expect["heating_allowed"]
+    assert temperature.cooling_allowed is expect["cooling_allowed"]
+
+
+def _mode_list_case(case: dict[str, Any]) -> None:
+    records = parse_daytimer_mode_list(case["given"]["text"])
+    assert [{"slot": record.slot, "mode": record.mode, "name": record.name} for record in records] == case["expect"][
+        "modes"
     ]
 
 
-def test_mode_list_keeps_a_name_that_contains_a_comma() -> None:
-    modes = parse_daytimer_mode_list('0:mode=0;name="Holiday, long",7:mode=7;name="Work"')
-    assert [mode.name for mode in modes] == ["Holiday, long", "Work"]
-    assert [mode.mode for mode in modes] == [0, 7]
+HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {
+    "ctl-dt-001": _mode_case,
+    "ctl-dt-002": _covers_case,
+    "ctl-dt-003": _covers_case,
+    "ctl-dt-004": _entry_temperature_case,
+    "ctl-dt-005": _mode_list_case,
+}
 
 
-def test_mode_list_without_a_mode_field_uses_the_slot() -> None:
-    (mode,) = parse_daytimer_mode_list("3:name='Weekend'")
-    assert (mode.slot, mode.mode) == (3, 3)
+@pytest.mark.parametrize("case_id", sorted(DAYTIMER_CLAIMED))
+def test_daytimer_vector(case_id: str) -> None:
+    case = _CASES[case_id]
+    assert case["source"].startswith("["), case_id
+    HANDLERS[case_id](case)
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [None, "", "not a list", "0:no-name", 'x:mode=0;name="Bad"', '0:mode=x;name="Bad"'],
-)
-def test_mode_list_is_tolerant(raw: object) -> None:
-    """A platform must never crash on a state it cannot read [O fork PC-16]."""
-    assert parse_daytimer_mode_list(raw) == ()
+def test_the_daytimer_cases_are_all_claimed() -> None:
+    """A new `ctl-dt-*` case has to arrive with a handler here."""
+    present = frozenset(case_id for case_id in _CASES if case_id.startswith("ctl-dt-"))
+    assert present == DAYTIMER_CLAIMED
+    assert present <= frozenset(HANDLERS)
 
 
-# ---------------------------------------------------------------------------
-# Entry windows
-# ---------------------------------------------------------------------------
+# --- the mode ids ----------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("from_minutes", "to_minutes", "minute", "expected"),
-    [
-        (480, 1020, 479, False),
-        (480, 1020, 480, True),
-        (480, 1020, 1019, True),
-        (480, 1020, 1020, False),
-        (1320, 360, 1320, True),
-        (1320, 360, 1439, True),
-        (1320, 360, 0, True),
-        (1320, 360, 359, True),
-        (1320, 360, 360, False),
-        (1320, 360, 700, False),
-        (600, 600, 600, False),
-        (0, DAYTIMER_MINUTES_PER_DAY, 0, True),
-        (0, DAYTIMER_MINUTES_PER_DAY, 1439, True),
-    ],
-)
-def test_entry_windows_including_the_midnight_wrap(
-    from_minutes: int,
-    to_minutes: int,
-    minute: int,
-    expected: bool,  # noqa: FBT001 - pytest parametrisation
-) -> None:
-    """``to`` before ``from`` is a night window — the only reading that fits [I]."""
-    window = entry(3, from_minutes, to_minutes)
-    assert entry_covers_minute(window, minute) is expected
+def test_weekday_mode_ids_are_one_constant_flip() -> None:
+    """Monday 3 ... Sunday 9 [I — **LC-A.11-8**]; the base is the single flip."""
+    assert DAYTIMER_WEEKDAY_MODE_BASE == 3
+    week = [date(2025, 1, 6) + timedelta(days=offset) for offset in range(7)]
+    assert [daytimer_mode_for_date(day) for day in week] == [
+        DayMode.MONDAY,
+        DayMode.TUESDAY,
+        DayMode.WEDNESDAY,
+        DayMode.THURSDAY,
+        DayMode.FRIDAY,
+        DayMode.SATURDAY,
+        DayMode.SUNDAY,
+    ]
+    assert [int(daytimer_mode_for_date(day)) for day in week] == [3, 4, 5, 6, 7, 8, 9]
+    assert [int(member) for member in DayMode] == [3, 4, 5, 6, 7, 8, 9]
 
 
-# ---------------------------------------------------------------------------
-# The schedule
-# ---------------------------------------------------------------------------
+def test_special_days_can_only_come_from_the_caller() -> None:
+    """No library code knows a project's holidays, so they arrive as extra modes [D + S]."""
+    wednesday = date(2025, 1, 1)
+    holiday = _entry(mode=0, from_minutes=0, to_minutes=1440, value=1.0)
+    weekday_entry = _entry(mode=5, from_minutes=600, to_minutes=660, value=2.0)
+    schedule = DaytimerSchedule(default_value=0.0, entries=(holiday, weekday_entry))
+    assert schedule.entries_for(wednesday) == (weekday_entry,)
+    assert schedule.entries_for(wednesday, extra_modes=frozenset({0})) == (holiday, weekday_entry)
+    assert schedule.active_entry(_moment(wednesday, 12)) is None
+    assert schedule.active_entry(_moment(wednesday, 12), extra_modes=frozenset({0})) is holiday
 
 
-def schedule(*, default_value: float, entries: tuple[DaytimerEntry, ...] = ()) -> DaytimerSchedule:
-    return DaytimerSchedule(default_value=default_value, entries=entries)
+def test_minutes_domain_is_the_protocols_closed_one() -> None:
+    """0-1440 inclusive, 1440 the end of the day [protocol.md §9.4, not re-decided here]."""
+    assert DAYTIMER_MINUTES_PER_DAY == 1440
+    window = _entry(from_minutes=1380, to_minutes=DAYTIMER_MINUTES_PER_DAY)
+    assert entry_covers_minute(window, 1380) is True
+    assert entry_covers_minute(window, 1439) is True, "1440 as a `to` covers the last minute"
+    assert entry_covers_minute(window, DAYTIMER_MINUTES_PER_DAY) is False, "1440 is not a minute of the day"
+    assert entry_covers_minute(window, -1) is False
+    assert entry_covers_minute(window, 1441) is False, "outside the domain covers nothing, never wraps"
+    assert entry_covers_minute(window, _wrong("warm")) is False
+    assert entry_covers_minute(window, minute_of_day=True) is False
 
 
-def test_schedule_from_a_decoded_table_record() -> None:
-    """A.3's decoder output is the input; the schedule adds no clock of its own [D]."""
-    record = DaytimerTableEntry(
-        uuid="a1100000-0000-4000-8000-0000000000000002",
-        default_value=0.0,
-        timers=(entry(3, 480, 1020, 1.0), entry(9, 1320, 360, 0.0, need_activate=1)),
+def test_window_bounds_and_the_midnight_wrap() -> None:
+    """`from` inclusive, `to` exclusive, equal bounds empty, an inverted pair wraps [I — LC-F.10-5, LC-A.11-9]."""
+    plain = _entry(from_minutes=60, to_minutes=120)
+    assert entry_covers_minute(plain, 59) is False
+    assert entry_covers_minute(plain, 60) is True
+    assert entry_covers_minute(plain, 119) is True
+    assert entry_covers_minute(plain, 120) is False
+    empty = _entry(from_minutes=60, to_minutes=60)
+    assert [entry_covers_minute(empty, minute) for minute in (0, 59, 60, 61, 1439)] == [False] * 5
+    night = _entry(from_minutes=1320, to_minutes=360)
+    assert entry_covers_minute(night, 1320) is True
+    assert entry_covers_minute(night, 1439) is True
+    assert entry_covers_minute(night, 0) is True
+    assert entry_covers_minute(night, 359) is True
+    assert entry_covers_minute(night, 360) is False
+    assert entry_covers_minute(night, 700) is False, "the gap between `to` and `from` is not covered"
+
+
+# --- the schedule view -----------------------------------------------------
+
+
+def test_schedule_builds_from_the_table_and_the_event() -> None:
+    entries = (_entry(mode=3, from_minutes=0, to_minutes=60, value=4.0),)
+    table = DaytimerTableEntry(uuid=_UUID, default_value=7.5, timers=entries)
+    from_table = DaytimerSchedule.from_table_entry(table)
+    assert from_table.default_value == 7.5
+    assert from_table.entries == entries
+    assert from_table.needs_activation is False
+    event = DaytimerEvent(uuid=_UUID, default_value=0.0, entries=entries)
+    from_event = DaytimerSchedule.from_event(event, needs_activation=True)
+    assert from_event.default_value == 0.0, "a default of 0 is a reading, not absence [S]"
+    assert from_event.entries == entries
+    assert from_event.needs_activation is True
+    block = _block(Daytimer)
+    assert block.schedule(table, needs_activation=True) == from_table.__class__(
+        default_value=7.5, entries=entries, needs_activation=True
     )
-    made = DaytimerSchedule.from_table_entry(record, needs_activation=True)
-    assert made.default_value == 0.0
-    assert made.needs_activation is True
-    assert made.entries == record.timers
-
-    event = DaytimerEvent(
-        uuid=record.uuid,
-        default_value=21.5,
-        entries=(entry(4, 0, 60, 2.0),),
-    )
-    from_event = DaytimerSchedule.from_event(event)
-    assert from_event.default_value == 21.5
-    assert from_event.entries == event.entries
-    assert from_event.needs_activation is False
 
 
-def test_entries_for_a_day_are_the_weekday_plus_what_the_caller_declares() -> None:
-    made = schedule(
-        default_value=0.0,
-        entries=(
-            entry(3, 480, 1020, 1.0),
-            entry(4, 480, 1020, 2.0),
-            entry(0, 0, 1440, 3.0),
-            entry(9, 1320, 360, 4.0),
-        ),
-    )
-    assert [timer.value for timer in made.entries_for(MONDAY)] == [1.0]
-    assert [timer.value for timer in made.entries_for(SUNDAY)] == [4.0]
-    assert [timer.value for timer in made.entries_for(SATURDAY)] == []
-    assert [timer.value for timer in made.entries_for(MONDAY, extra_modes=frozenset({0}))] == [1.0, 3.0]
+def test_value_and_onness_use_the_covering_entry_or_the_default() -> None:
+    monday = date(2025, 1, 6)
+    on_entry = _entry(mode=3, from_minutes=480, to_minutes=540, value=0.0)
+    schedule = DaytimerSchedule(default_value=0.0, entries=(on_entry,))
+    # A digital entry's value is always 0: on-ness comes from the entry existing
+    # [D §Daytimer 2369-2371], so 0 must not read as off.
+    assert schedule.is_on_at(_moment(monday, 8)) is True
+    assert schedule.is_on_at(_moment(monday, 9)) is False
+    assert schedule.value_at(_moment(monday, 8)) == 0.0
+    assert schedule.value_at(_moment(monday, 7)) == schedule.default_value
+    assert schedule.active_entry(_moment(monday, 8, 30)) is on_entry
+    assert schedule.active_entry(_moment(monday, 8, 30), extra_modes=frozenset({9})) is on_entry
 
 
-def test_active_entry_and_value_follow_the_clock_the_caller_passes() -> None:
-    made = schedule(
-        default_value=17.0,
-        entries=(entry(3, 480, 1020, 22.5), entry(3, 1320, 360, 18.0)),
-    )
-    assert made.active_entry(datetime(2026, 1, 5, 8, 0)) == made.entries[0]
-    assert made.value_at(datetime(2026, 1, 5, 8, 0)) == 22.5
-    assert made.value_at(datetime(2026, 1, 5, 7, 59)) == 17.0
-    assert made.value_at(datetime(2026, 1, 5, 23, 30)) == 18.0
-    assert made.value_at(datetime(2026, 1, 5, 1, 0)) == 18.0
-    assert made.active_entry(datetime(2026, 1, 4, 8, 0)) is None
+def test_the_first_covering_entry_wins_and_analog_values_pass_through() -> None:
+    tuesday = date(2025, 1, 7)
+    first = _entry(mode=4, from_minutes=0, to_minutes=720, value=21.5)
+    second = _entry(mode=4, from_minutes=0, to_minutes=1440, value=18.0)
+    schedule = DaytimerSchedule(default_value=16.0, entries=(first, second))
+    assert schedule.active_entry(_moment(tuesday, 3)) is first
+    assert schedule.value_at(_moment(tuesday, 3)) == 21.5
+    assert schedule.value_at(_moment(tuesday, 20)) == 18.0, "the second window still covers 20:00"
+    assert schedule.entries_for(date(2025, 1, 8)) == (), "another weekday has its own entries"
 
 
-def test_a_digital_daytimer_is_on_while_an_entry_covers_the_moment() -> None:
-    """[D] "digital daytimers outputs are On as long as an entry exists" [D]."""
-    made = schedule(default_value=0.0, entries=(entry(3, 480, 1020, 0.0),))
-    assert made.is_on_at(datetime(2026, 1, 5, 9, 0)) is True
-    assert made.is_on_at(datetime(2026, 1, 5, 17, 0)) is False
-    assert made.is_on_at(datetime(2026, 1, 5, 9, 0), extra_modes=frozenset({7})) is True
+def test_needs_activation_is_carried_not_invented() -> None:
+    """While set, an entry does not switch by itself and needs `pulse` [D §Daytimer 2351-2352, 2360-2361]."""
+    assert DaytimerSchedule(default_value=0.0).needs_activation is False
+    assert DaytimerSchedule(default_value=0.0, needs_activation=True).needs_activation is True
+    entry = _entry(need_activate=1)
+    assert entry.need_activate == 1, "the per-entry flag stays raw [D §Daytimer 2347-2350]"
 
 
-def test_an_empty_table_is_a_valid_schedule() -> None:
-    made = schedule(default_value=0.0)
-    assert made.entries == ()
-    assert made.entries_for(MONDAY) == ()
-    assert made.active_entry(datetime(2026, 1, 5, 9, 0)) is None
-    assert made.value_at(datetime(2026, 1, 5, 9, 0)) == 0.0
-    assert made.is_on_at(datetime(2026, 1, 5, 9, 0)) is False
+def test_no_clock_is_read() -> None:
+    """Every query takes the caller's moment; the module never asks for the time [S]."""
+    import inspect
+
+    import aioloxone.controls.daytimer as module
+
+    source = inspect.getsource(module)
+    assert "datetime.now" not in source
+    assert "utcnow" not in source
+    assert "time.time" not in source
+    schedule = DaytimerSchedule(default_value=3.0, entries=(_entry(mode=3, from_minutes=0, to_minutes=1440),))
+    assert schedule.value_at(_moment(date(2020, 2, 29), 0)) == 3.0
 
 
-# ---------------------------------------------------------------------------
-# IRCv2 entry values
-# ---------------------------------------------------------------------------
+# --- the commands ----------------------------------------------------------
 
 
-def test_ircv2_entry_value_is_a_temperature_id_or_a_packed_target() -> None:
-    plain = entry(3, 480, 1020, 1.0)
-    decoded = irc_v2_entry_temperature(plain)
-    assert decoded is not None
-    assert decoded.is_custom is False
-    assert decoded.mode == 1
-
-    packed = entry(3, 480, 1020, float(packed_custom_temperature(22.5, heating=True, cooling=False)))
-    decoded = irc_v2_entry_temperature(packed)
-    assert decoded is not None
-    assert decoded.temperature == 22.5
-    assert decoded.heating_allowed is True
-    assert decoded.cooling_allowed is False
-
-
-def test_ircv2_entry_value_that_is_not_a_number_is_unknown() -> None:
-    """A NaN on the wire decodes to "unknown", not to a 0 °C target [X fork PC-30]."""
-    assert irc_v2_entry_temperature(entry(3, 0, 60, math.nan)) is None
-
-
-# ---------------------------------------------------------------------------
-# Commands
-# ---------------------------------------------------------------------------
-
-
-def test_daytimer_commands(daytimer_digital: Daytimer) -> None:
-    """``pulse``, ``default/{value}``, ``startOverride/{value}/{secs}``, ``stopOverride`` [D]."""
-    assert start_override_command(22.5, 3600) == "startOverride/22.5/3600"
-    assert start_override_command(22.0, 0) == "startOverride/22/0"
-    assert stop_override_command() == "stopOverride"
+def test_daytimer_commands() -> None:
     assert pulse_command() == "pulse"
-    assert default_value_command(8) == "default/8"
-    assert default_value_command(21.5) == "default/21.5"
-    assert daytimer_digital.command_start_override(21.5, 60) == "startOverride/21.5/60"
-    assert daytimer_digital.command_stop_override() == "stopOverride"
-    assert daytimer_digital.command_pulse() == "pulse"
-    assert daytimer_digital.command_default_value(8.0) == "default/8"
+    assert stop_override_command() == "stopOverride"
+    assert default_value_command(8) == "default/8", "the document's own example [D §Daytimer 2353-2356]"
+    assert default_value_command(0) == "default/0", "0 is a legitimate default value [S]"
+    assert default_value_command(21.5) == f"default/{format_temperature(21.5)}"
+    assert start_override_command(3, 60) == "startOverride/3/60"
+    assert start_override_command(0, 0) == "startOverride/0/0"
+    assert start_override_command(2, -5) == "startOverride/2/0", "a time span clamps to 0 [README §Arguments]"
+    assert start_override_command(2, _wrong("soon")) == "startOverride/2/0"
+    assert start_override_command(2, seconds=True) == "startOverride/2/0"
 
 
-# ---------------------------------------------------------------------------
-# Typed controls
-# ---------------------------------------------------------------------------
+def test_control_commands_delegate_to_the_module_builders() -> None:
+    block = _block(Daytimer)
+    assert block.command_pulse() == pulse_command()
+    assert block.command_stop_override() == stop_override_command()
+    assert block.command_default_value(8) == default_value_command(8)
+    assert block.command_start_override(1, 30) == start_override_command(1, 30)
 
 
-def test_digital_daytimer_states_and_details(daytimer_digital: Daytimer) -> None:
-    states = daytimer_digital.typed_states
-    assert states.entries_and_default_value == "a110000d-0000-4000-8000-0000000000000005"
-    assert states.mode_list is not None
-    assert states.needs_activation is not None
-    assert states.reset_active is not None
-    details = daytimer_digital.typed_details
-    assert details.analog is False
-    assert details.text_on == "A11 On"
-    assert details.text_off == "A11 Off"
-    assert details.format is None
-    made = daytimer_digital.schedule(
-        DaytimerTableEntry(
-            uuid="a1100000-0000-4000-8000-000000000000000d",
-            default_value=0.0,
-            timers=(entry(3, 480, 1020, 0.0),),
-        ),
-        needs_activation=True,
+# --- the `modeList` state text --------------------------------------------
+
+
+def test_mode_list_parses_the_documents_example() -> None:
+    records = parse_daytimer_mode_list('0:mode=0;name="Feiertag",1:mode=1;name="Urlaub"')
+    assert records == (
+        DaytimerMode(slot=0, mode=0, name="Feiertag"),
+        DaytimerMode(slot=1, mode=1, name="Urlaub"),
     )
-    assert made.needs_activation is True
-    assert made.entries == (entry(3, 480, 1020, 0.0),)
 
 
-def test_a_plain_string_text_is_read_into_both_directions(daytimer_plain_text: Daytimer) -> None:
-    """Some structure variants carry one text instead of on/off [O]."""
-    details = daytimer_plain_text.typed_details
-    assert details.text_on == "A11 Schedule"
-    assert details.text_off == "A11 Schedule"
-    assert details.analog is False
-    assert daytimer_plain_text.typed_states.mode_list is None
-    assert daytimer_plain_text.typed_states.entries_and_default_value is None
+def test_mode_list_boundaries_and_garbage() -> None:
+    """A record boundary sits only in front of the next `<digits>:`, because a name may carry a comma."""
+    (one,) = parse_daytimer_mode_list('0:mode=7;name="Holiday, long weekend"')
+    assert one.mode == 7
+    assert one.name == "Holiday, long weekend"
+    assert parse_daytimer_mode_list("garbage") == ()
+    assert parse_daytimer_mode_list("") == ()
+    assert parse_daytimer_mode_list("   ") == ()
+    assert parse_daytimer_mode_list(None) == ()
+    assert parse_daytimer_mode_list(7) == ()
+    assert parse_daytimer_mode_list('0:mode=-1;name="Negative"') == (DaytimerMode(slot=0, mode=-1, name="Negative"),)
+    assert parse_daytimer_mode_list("0:mode=1;name=Bare") == (DaytimerMode(slot=0, mode=1, name="Bare"),)
+    assert parse_daytimer_mode_list('junk,1:mode=2;name="Second"') == (DaytimerMode(slot=1, mode=2, name="Second"),)
 
 
-def test_analog_daytimers_keep_their_format(pool_daytimer: PoolDaytimer) -> None:
-    assert pool_daytimer.typed_details.analog is True
-    assert pool_daytimer.typed_details.format == "%.0f"
-    assert pool_daytimer.typed_details.text_on is None
+# --- states and details ----------------------------------------------------
 
 
-def test_irc_daytimer_entry_value_is_a_temperature_id(legacy_irc_daytimer: IRCDaytimer) -> None:
-    """0 Economy … 7 Manual: an id, not a temperature [D Intelligent Room Controller]."""
-    assert IRCDaytimer.temperature_id_at(entry(3, 480, 1020, 4.0)) == 4
-    assert IRCDaytimer.temperature_id_at(entry(3, 480, 1020, 0.0)) == 0
-    assert IRCDaytimer.temperature_id_at(entry(3, 480, 1020, 21.5)) is None
-    assert legacy_irc_daytimer.typed_states.entries_and_default_value is not None
-    assert isinstance(legacy_irc_daytimer, Daytimer)
+def test_states_name_the_documented_roles() -> None:
+    name = "A11 Digital Schedule"
+    states = _fixture_block(Daytimer, name).typed_states
+    for role, key in (
+        (states.mode_list, "modeList"),
+        (states.mode, "mode"),
+        (states.override, "override"),
+        (states.value, "value"),
+        (states.entries_and_default_value, "entriesAndDefaultValue"),
+        (states.reset_active, "resetActive"),
+        (states.needs_activation, "needsActivation"),
+    ):
+        assert role == _fixture_value(name, key), key
+    assert _block(Daytimer).typed_states == DaytimerStates()
+    assert _block(Daytimer).typed_states.override is None, "no override role, so no reading - never a clock [S]"
 
 
-def test_ircv2_daytimer_decodes_its_own_entries(ircv2_daytimer: IRCV2Daytimer) -> None:
-    packed = entry(3, 480, 1020, float(packed_custom_temperature(21.5, heating=False, cooling=True)))
-    decoded = ircv2_daytimer.entry_temperature(packed)
-    assert decoded is not None
-    assert decoded.temperature == 21.5
-    assert decoded.cooling_allowed is True
-    assert ircv2_daytimer.typed_details.analog is True
-    assert ircv2_daytimer.typed_details.format == "%.1f °C"
+def test_details_read_the_display_configuration() -> None:
+    digital = _fixture_block(Daytimer, "A11 Digital Schedule").typed_details
+    assert digital.analog is False
+    assert digital.text_on == "A11 On"
+    assert digital.text_off == "A11 Off"
+    assert digital.format is None
+    pool = _fixture_block(PoolDaytimer, "A11 Pool Schedule").typed_details
+    assert pool.analog is True
+    assert pool.format == "%.0f"
+    assert pool.text_on is None
+    plain = _fixture_block(Daytimer, "A11 Plain Text Schedule").typed_details
+    assert plain.text_on is None, "`text` that is not an object carries no on/off text [S]"
+    assert plain.analog is False
+    assert _block(Daytimer, details={"analog": "true", "text": {"on": "On"}}).typed_details.analog is True
+    assert _block(Daytimer, details={"analog": 1}).typed_details.analog is True
+    assert _block(Daytimer, details={"analog": "off"}).typed_details.analog is False
+    assert _block(Daytimer, details={"text": "not-an-object"}).typed_details.text_off is None
+    assert _block(Daytimer, details={"text": {"on": 5}}).typed_details.text_on is None
+    assert _block(Daytimer).typed_details == DaytimerDetails()
 
 
-def test_pool_daytimer_entry_value_selects_the_cycle(pool_daytimer: PoolDaytimer) -> None:
-    """The analog value picks the cycle (Backwash, Filter, …) [D Pool Daytimer]."""
-    assert PoolDaytimer.cycle_id(entry(3, 480, 1020, 2.0)) == 2
-    assert PoolDaytimer.cycle_id(entry(3, 480, 1020, 1.5)) is None
-    assert pool_daytimer.command_default_value(2.0) == "default/2"
+# --- the entry values per family ------------------------------------------
 
 
-def test_daytimer_types_registered_and_used_by_the_parser(a11_structure: Structure) -> None:
-    """The four daytimer types map to the classes, sub-controls included."""
-    controls = a11_structure.all_controls.values()
-    assert {control.type for control in controls} >= {"Daytimer", "IRCDaytimer", "IRCV2Daytimer", "PoolDaytimer"}
-    assert {type(control) for control in controls} >= {Daytimer, IRCDaytimer, IRCV2Daytimer, PoolDaytimer}
+def test_plain_daytimer_entry_values() -> None:
+    schedule = DaytimerSchedule(default_value=0.0, entries=(_entry(value=0.0), _entry(value=37.5)))
+    assert [entry.value for entry in schedule.entries] == [0.0, 37.5], "0/1 digital, else analog [D 2324-2333]"
 
 
-def test_an_entry_value_that_is_not_a_number_has_no_id() -> None:
-    """A malformed entry value reads as "no id", never as temperature id 0."""
-    assert IRCDaytimer.temperature_id_at(entry(3, 0, 60, "comfort")) is None  # type: ignore[arg-type]
-    assert PoolDaytimer.cycle_id(entry(3, 0, 60, "filter")) is None  # type: ignore[arg-type]
+def test_irc_v1_daytimer_entry_values_are_temperature_ids() -> None:
+    """0 Economy ... 7 Manual; anything else names no id [D §IRC v1 3339-3348]."""
+    for code in range(8):
+        assert IRCDaytimer.temperature_id_at(_entry(value=code)) == code
+    assert IRCDaytimer.temperature_id_at(_entry(value="3")) is None
+    assert IRCDaytimer.temperature_id_at(_entry(value=8)) is None
+    assert IRCDaytimer.temperature_id_at(_entry(value=-1)) is None
+    assert IRCDaytimer.temperature_id_at(_entry(value=21.5)) is None
+    assert IRCDaytimer.temperature_id_at(_entry(value=True)) is None
+    block = _block(IRCDaytimer)
+    assert block.command_pulse() == "pulse"
+
+
+def test_irc_v2_daytimer_entry_values() -> None:
+    block = _block(IRCV2Daytimer)
+    packed = block.entry_temperature(_entry(value=57648))
+    assert packed == unpack_custom_temperature(57648)
+    assert packed is not None
+    assert packed.temperature == 22.5
+    assert block.entry_temperature(_entry(value=1)) is None, "a plain temperature id carries no custom target"
+    assert block.entry_temperature(_entry(value="warm")) is None
+    assert block.entry_temperature(_entry(value=True)) is None
+    assert irc_v2_entry_temperature(_entry(value=57648)) == packed
+
+
+def test_pool_daytimer_entry_values_name_a_cycle() -> None:
+    """The entry value is the cycle to run while the entry is active [D §Pool Daytimer 2435-2439]."""
+    assert PoolDaytimer.cycle_id(_entry(value=0)) == 0
+    assert PoolDaytimer.cycle_id(_entry(value=4)) == 4
+    assert PoolDaytimer.cycle_id(_entry(value=-1)) is None
+    assert PoolDaytimer.cycle_id(_entry(value=1.5)) is None
+    assert PoolDaytimer.cycle_id(_entry(value="2")) is None
+    assert PoolDaytimer.cycle_id(_entry(value=True)) is None
+
+
+# --- the registry and the frozen names ------------------------------------
+
+
+def test_the_four_types_are_registered() -> None:
+    assert list(TYPES) == [Daytimer, IRCDaytimer, IRCV2Daytimer, PoolDaytimer]
+    for cls in TYPES:
+        assert CONTROL_TYPES[cls.loxone_type] is cls
+    assert issubclass(IRCDaytimer, Daytimer)
+    assert issubclass(IRCV2Daytimer, Daytimer)
+    assert issubclass(PoolDaytimer, Daytimer)
+
+
+def test_schedule_writers_stay_out_of_scope() -> None:
+    """`set/...`, `modeslist` and the cooling variants are post-1.0 builders [S WP-R §5.6]."""
+    forbidden = ("command_set_schedule", "command_set", "command_modeslist", "command_setc")
+    assert all(not hasattr(Daytimer, name) for name in forbidden)
+
+
+# --- properties ------------------------------------------------------------
+
+
+@given(st.integers(min_value=0, max_value=1439), st.integers(min_value=0, max_value=1439))
+@settings(max_examples=80)
+def test_window_bounds_hold_for_every_pair_of_bounds(start: int, end: int) -> None:
+    """`from` inclusive, `to` exclusive, equal bounds empty, an inverted pair wraps [I — LC-F.10-5, LC-A.11-9]."""
+    entry = _entry(from_minutes=start, to_minutes=end)
+    probe = (start, (start + 1) % 1440, end, (end + 1) % 1440, 0, 720)
+    if start == end:
+        assert not any(entry_covers_minute(entry, minute) for minute in probe), "equal bounds cover nothing"
+        return
+    assert entry_covers_minute(entry, start) is True
+    assert entry_covers_minute(entry, end) is False
+    if start < end:
+        # A plain window and the night window that is its complement cover every
+        # minute exactly once between them - the tiling the reading has to give.
+        complement = _entry(from_minutes=end, to_minutes=start)
+        for minute in probe:
+            assert entry_covers_minute(entry, minute) is not entry_covers_minute(complement, minute)
+    else:
+        assert entry_covers_minute(entry, 0) is True or entry_covers_minute(entry, 1439) is True
+
+
+@given(st.binary(max_size=48) | st.text(max_size=48) | st.integers())
+@settings(max_examples=60)
+def test_mode_list_parsing_never_raises(raw: object) -> None:
+    """A state text can never crash a consumer [D §Daytimer 2334-2337 + S]."""
+    records = parse_daytimer_mode_list(raw)
+    assert all(isinstance(record, DaytimerMode) for record in records)
+
+
+@given(st.integers(min_value=0, max_value=6))
+def test_weekday_base_is_the_only_flip(weekday: int) -> None:
+    """One constant decides the weekday ids, and an entry carrying one is found [I — LC-A.11-8]."""
+    day = date(2025, 1, 6) + timedelta(days=weekday)
+    mode = daytimer_mode_for_date(day)
+    assert int(mode) == DAYTIMER_WEEKDAY_MODE_BASE + day.weekday()
+    assert mode in tuple(DayMode)
+    schedule = DaytimerSchedule(default_value=0.0, entries=(_entry(mode=int(mode), from_minutes=0, to_minutes=1),))
+    assert schedule.is_on_at(_moment(day, 0, 0)) is True
+    assert schedule.is_on_at(_moment(day + timedelta(days=1), 0, 0)) is False
+
+
+# --- the frozen interface ---------------------------------------------------
+
+_STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/daytimer.pyi"
+_SOURCE = _ROOT / "src/aioloxone/controls/daytimer.py"
+
+
+def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
+    """Read the frozen interface stub: fields per class, and every declared name."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    declared: dict[str, list[str]] = {}
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names.add(node.name)
+            declared[node.name] = [
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and "ClassVar" not in ast.dump(stmt.annotation)
+            ]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            names.add(node.name)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return declared, names
+
+
+def test_every_interface_name_exists() -> None:
+    """The pinned snapshot names nothing that this lane dropped."""
+    _, names = _stub_declarations(_STUB)
+    assert names, "the stub snapshot must exist"
+    missing = sorted(name for name in names if not hasattr(daytimer_module, name))
+    assert missing == []
+
+
+def test_view_field_names_match_the_frozen_interface() -> None:
+    """`interface_check.py` pins functions; the view field names are pinned here."""
+    declared, _ = _stub_declarations(_STUB)
+    inherited = {field.name for field in fields(Control)}
+    checked = 0
+    for class_name, stub_fields in declared.items():
+        declared_class = getattr(daytimer_module, class_name)
+        if not is_dataclass(declared_class):
+            continue
+        checked += 1
+        # A Control subclass inherits the base field names; a plain view keeps all of its own.
+        skip = inherited if isinstance(declared_class, type) and issubclass(declared_class, Control) else set()
+        own = [field.name for field in fields(declared_class) if field.name not in skip]
+        assert own == stub_fields, class_name
+    assert checked >= 4, "the schedule, the two views and the four control classes are checked"
+
+
+def test_no_public_name_beyond_the_snapshot() -> None:
+    """Every public name this module defines is one the frozen snapshot declares.
+
+    A public name the owner has not pinned would be a second surface for the same
+    behaviour, and the daytimer lane's classes reach their schedule view through
+    the names the snapshot already carries.
+    """
+    _, names = _stub_declarations(_STUB)
+    declared_names = names | _stub_all_names(_STUB)
+    own_public = _module_public_names(_SOURCE)
+    extra = sorted(own_public - declared_names)
+    assert extra == [], f"public names the snapshot does not declare: {extra}"
+    assert set(daytimer_module.__all__) <= declared_names
+
+
+def _stub_annotations(path: Path) -> dict[str, str]:
+    """The module-level annotations the snapshot carries, as source text."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.target.id: ast.unparse(node.annotation)
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
+
+
+def test_module_annotations_match_the_snapshot() -> None:
+    """A module-level constant keeps the snapshot's own annotation.
+
+    The snapshot pins `TYPES` as a plain `tuple[type[Control], ...]` while the
+    minute counts are `Final[...]`: `Final` here would be a different declaration
+    than the one the owner froze, and `interface_check.py` reads the annotation.
+    """
+    pinned = _stub_annotations(_STUB)
+    written = _stub_annotations(_SOURCE)
+    drift = {name: (pinned[name], written.get(name)) for name in pinned if written.get(name) != pinned[name]}
+    assert drift == {}
+
+
+def _stub_all_names(path: Path) -> set[str]:
+    """The snapshot's own ``__all__`` - the names it re-exports without declaring."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            values = (element for element in getattr(node.value, "elts", []) if isinstance(element, ast.Constant))
+            return {element.value for element in values if isinstance(element.value, str)}
+    return set()
+
+
+def _module_public_names(path: Path) -> set[str]:
+    """The names one module defines at top level and does not underscore."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if not node.name.startswith("_"):
+                found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            found.update(
+                target.id for target in node.targets if isinstance(target, ast.Name) and not target.id.startswith("_")
+            )
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+            if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                found.add(target.id)
+    return found

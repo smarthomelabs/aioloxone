@@ -21,10 +21,12 @@ from .firmware import (
     meets_minimum_firmware,
     parse_firmware_version,
     software_version_string,
+    unix_timestamp,
 )
 from .index import (
     CREDENTIAL_STATE_RULES,
     REDACTION,
+    CommandTarget,
     StructureIndex,
     build_index,
     leading_loxone_id,
@@ -49,7 +51,7 @@ from .model import (
     WeatherServerInfo,
 )
 from .parse import check_and_decode_if_needed, clean_up_control, parse_structure
-from .units import FormatInfo, TemperatureUnit, clean_unit, parse_format, temperature_unit
+from .units import FormatInfo, TemperatureUnit, clean_unit, parse_format, render_value, temperature_unit
 
 __all__ = [
     "CREDENTIAL_STATE_RULES",
@@ -58,6 +60,7 @@ __all__ = [
     "REDACTION",
     "UNLOCKED",
     "Category",
+    "CommandTarget",
     "Control",
     "CurrentUser",
     "FormatInfo",
@@ -92,7 +95,9 @@ __all__ = [
     "parse_format",
     "parse_lock",
     "parse_structure",
+    "render_value",
     "software_version_string",
     "structure_ids",
     "temperature_unit",
+    "unix_timestamp",
 ]

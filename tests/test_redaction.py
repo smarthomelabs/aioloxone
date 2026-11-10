@@ -1,0 +1,443 @@
+"""The one redaction rule set: CG-3, SR-7.5/SR-7.6, CG-G10-6.
+
+The tests here are the leak hunt CG-3's ruling asks for — "a test that fails
+when a personal field survives" — plus the two pins that keep the set single
+and honest: vector ``SI-31`` of
+`docs/spec/vectors/structure-index.json` (loaded, never retyped) and the
+dataclass fields of the structure model the names have to match.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from aioloxone import redaction
+from aioloxone.contract import Target, TokenChanged, TokenData, to_jsonable
+from aioloxone.redaction import (
+    PERSONAL_FIELDS,
+    REDACTION_MARKER,
+    is_marked,
+    is_personal_field,
+    is_personal_section,
+    owner_hint,
+    owner_of,
+    redacted_payload,
+    refuses_unredacted,
+)
+
+VECTORS = Path("docs/spec/vectors/structure-index.json")
+SCHEMA = Path("schema/contract-v1.json")
+SENTINEL = "PERSONAL-SENTINEL-VALUE"
+UUID = "c0ffee00-0001-0002-030405060708090a"
+
+
+def vector_si31() -> dict[str, list[str]]:
+    """The pinned structure-model view of SR-7.5's mark list.
+
+    Returns:
+        The ``expect`` of vector ``SI-31-personal-field-marks-pinned``, read
+        from the vector file so a rename cannot pass by being written into both
+        the module and this test.
+    """
+    doc = json.loads(VECTORS.read_text(encoding="utf-8"))
+    cases = [case for case in doc["cases"] if case["id"] == "SI-31-personal-field-marks-pinned"]
+    assert len(cases) == 1, "the vector that pins the mark list must exist exactly once"
+    return cast("dict[str, list[str]]", cases[0]["expect"])
+
+
+def redact(payload: object) -> dict[str, Any]:
+    """Redact a payload and return it as the dict the tests can index.
+
+    Args:
+        payload: The structure-shaped payload or contract object to redact.
+
+    Returns:
+        The redacted plain-data document.
+    """
+    return cast("dict[str, Any]", redacted_payload(payload))
+
+
+def flat_marks() -> set[str]:
+    """Every marked name in :data:`PERSONAL_FIELDS`, as ``holder.field``.
+
+    Returns:
+        The group's own names prefixed with the group key, and the
+        ``project_names`` entries as written.
+    """
+    out: set[str] = set()
+    for group, names in PERSONAL_FIELDS.items():
+        if group == "raw_personal_sections":
+            continue  # a whole raw section, pinned by name; is_personal_section covers it
+        for name in names:
+            out.add(name if "." in name else f"{group}.{name}")
+    return out
+
+
+# ---------------------------------------------------------------------------------------
+# The one set, pinned
+# ---------------------------------------------------------------------------------------
+
+
+def test_personal_fields_is_the_pinned_mark_list() -> None:
+    """SR-7.5's list, field for field, grouped exactly as vector ``SI-31`` pins it."""
+    expect = vector_si31()
+    assert {group: sorted(names) for group, names in PERSONAL_FIELDS.items()} == {
+        group: sorted(names) for group, names in expect.items()
+    }
+
+
+def test_the_pinned_view_carries_no_extra_group() -> None:
+    """T-45: exactly one personal-field set exists — no private fifth group."""
+    assert set(PERSONAL_FIELDS) == set(vector_si31())
+
+
+def test_marked_names_are_real_model_fields() -> None:
+    """The names are model attribute names, and they still exist on the model.
+
+    ``SI-31`` pins *model attribute names*, never document key spellings, so a
+    rename in ``structure/model.py`` has to break here rather than quietly stop
+    redacting a field.
+    """
+    from aioloxone import structure
+
+    model = _structure_model()
+    holders = {
+        "ms_info": model.MsInfo,
+        "current_user": model.CurrentUser,
+        "room": model.Room,
+        "category": model.Category,
+        "control": model.Control,
+    }
+    for path in sorted(flat_marks()):
+        holder_name, field_name = path.split(".", 1)
+        if holder_name == "operating_mode":
+            # Structure.operating_modes is a mapping of mode number to text: the
+            # mark is on the values, so there is no attribute to name.
+            assert field_name == "text"
+            assert "operating_modes" in model_fields(model.Structure)
+            continue
+        holder = holders[holder_name]
+        assert field_name in model_fields(holder), path
+    assert structure is not None
+
+
+def _structure_model() -> Any:
+    """Import the structure model the mark names have to match.
+
+    Returns:
+        The ``aioloxone.structure.model`` module.
+    """
+    from aioloxone.structure import model
+
+    return model
+
+
+def model_fields(holder: type) -> set[str]:
+    """Return the attribute names of a structure model dataclass.
+
+    Args:
+        holder: The dataclass to read.
+
+    Returns:
+        Its field names, in declaration order as a set.
+    """
+    return {field.name for field in fields(holder)}
+
+
+def test_no_second_personal_field_set_exists_in_the_package() -> None:
+    """CG-G10-6 rule 1: this module is the only place the set is written down."""
+    offenders: list[str] = []
+    for path in Path("src/aioloxone").rglob("*.py"):
+        if path.name == "redaction.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Assign):
+                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names = [node.target.id]
+            offenders.extend(f"{path}:{name}" for name in names if "PERSONAL" in name.upper())
+    assert not offenders
+
+
+def test_credential_states_are_not_personal_fields() -> None:
+    """CG-G10-6 rule 5: the five credential names are SR-7.1's rule, not this set.
+
+    They are replaced once at the structure index (`structure.md` SR-7.2), so a
+    second copy of that list in the redaction set would be the "second, narrower
+    list" the ruling forbids — and a drift between the two would leak.
+    """
+    credential_names = {"lastcode", "lasttag", "events", "nfcLearnResult", "lastid"}
+    assert not credential_names & {name.split(".")[-1] for name in flat_marks()}
+
+
+def test_the_pinned_raw_section_is_marked_by_name() -> None:
+    """SR-7.5 marks the media-server section as a section, not by enumerating keys."""
+    sections = vector_si31()["raw_personal_sections"]
+    assert sorted(PERSONAL_FIELDS["raw_personal_sections"]) == sections
+    assert all(is_personal_section(name) for name in sections)
+    assert not is_personal_section("rooms")
+
+
+def test_marker_text_is_the_documented_marker() -> None:
+    """SR-7.2 and contract §Ordering guarantees 5: the fixed text ``[redacted]``."""
+    assert REDACTION_MARKER == "[redacted]"
+
+
+@pytest.mark.parametrize(
+    ("key", "parent", "expected"),
+    [
+        ("rooms", "structure", "room"),
+        ("categories", "structure", "category"),
+        ("controls", "structure", "control"),
+        ("all_controls", "structure", "control"),
+        ("message_center", "structure", "structure"),
+        (UUID, "control", "control"),
+        ("0", "structure", "structure"),
+    ],
+)
+def test_owner_hint_resolves_a_payload_container_to_its_owner(key: str, parent: str, expected: str) -> None:
+    """A plain-dict payload names its owner by the key that led to it."""
+    assert owner_hint(key, parent) == expected
+
+
+def test_an_unknown_key_cannot_unmark_a_field() -> None:
+    """The fail-safe direction: an unrecognised key inherits, never clears."""
+    assert owner_hint("unexpected_container", "room") == "room"
+    assert is_personal_field("ms_info", "serial_nr")
+    assert not is_personal_field("", "serial_nr")
+
+
+# ---------------------------------------------------------------------------------------
+# The leak hunt: no personal value survives
+# ---------------------------------------------------------------------------------------
+
+
+def lean_structure_payload() -> dict[str, Any]:
+    """A structure payload shaped like the lean view of ``structure.md`` SR-1.8.
+
+    Returns:
+        A payload whose every personal field carries the same sentinel value, so
+        a leak is one string comparison away.
+    """
+    return {
+        "last_modified": "2026-11-07T00:00:00Z",
+        "ms_info": dict.fromkeys(PERSONAL_FIELDS["ms_info"], SENTINEL) | {"temp_unit": "C"},
+        "global_states": {"states": {"Auto": UUID}},
+        "rooms": {UUID: {"uuid": UUID, "name": SENTINEL, "image": None}},
+        "categories": {UUID: {"uuid": UUID, "name": SENTINEL}},
+        "operating_modes": {0: SENTINEL, 1: SENTINEL},
+        "controls": {UUID: {"uuid": UUID, "uuid_action": UUID, "name": SENTINEL, "type": "Light"}},
+        "current_user": {"uuid": UUID, "name": SENTINEL, "is_admin": True},
+        "mediaServer": {"1": {"macAddress": "00:aa:bb:cc:dd:ee", "hostName": "media"}},
+    }
+
+
+def test_no_personal_value_survives_redaction() -> None:
+    """CG-3's ruling: the test that fails when a personal field survives."""
+    payload = redact(lean_structure_payload())
+    assert SENTINEL not in json.dumps(payload)
+
+
+def test_redaction_keeps_the_shapes_and_field_names() -> None:
+    """A schema-validating consumer sees one document, redacted or not."""
+    plain = to_jsonable(lean_structure_payload())
+    payload = redact(lean_structure_payload())
+    assert payload.keys() == plain.keys()
+    assert payload["rooms"].keys() == plain["rooms"].keys()
+    assert payload["rooms"][UUID].keys() == plain["rooms"][UUID].keys()
+    assert payload["controls"][UUID].keys() == plain["controls"][UUID].keys()
+    assert payload["operating_modes"].keys() == plain["operating_modes"].keys()
+
+
+def test_identity_and_state_names_stay_readable() -> None:
+    """SR-7.2: only values are sensitive — uuids and state names may show.
+
+    A redaction that swallowed uuids would break every consumer's identity, and
+    the current user's uuid is the one exception SR-7.5 names explicitly.
+    """
+    payload = redact(lean_structure_payload())
+    assert payload["rooms"][UUID]["uuid"] == UUID
+    assert payload["controls"][UUID]["uuid_action"] == UUID
+    assert payload["global_states"]["states"]["Auto"] == UUID
+    assert payload["ms_info"]["temp_unit"] == "C"
+    assert payload["last_modified"] == "2026-11-07T00:00:00Z"
+    assert payload["current_user"]["uuid"] == REDACTION_MARKER
+
+
+def test_every_pinned_field_is_actually_marked() -> None:
+    """Each pinned name is marked where it sits — not just present in the set."""
+    for name in PERSONAL_FIELDS["ms_info"]:
+        assert redact({"ms_info": {name: SENTINEL}})["ms_info"][name] == REDACTION_MARKER, name
+    for name in PERSONAL_FIELDS["current_user"]:
+        assert redact({"current_user": {name: SENTINEL}})["current_user"][name] == REDACTION_MARKER, name
+    for path in PERSONAL_FIELDS["project_names"]:
+        holder, field = path.split(".", 1)
+        container = f"{holder}s" if holder != "control" else "controls"
+        if holder == "operating_mode":
+            assert redact({"operating_modes": {0: SENTINEL}})["operating_modes"]["0"] == REDACTION_MARKER
+            continue
+        assert redact({container: {UUID: {field: SENTINEL}}})[container][UUID][field] == (REDACTION_MARKER), path
+
+
+def test_a_raw_personal_section_marks_every_leaf_of_any_shape() -> None:
+    """A marked section marks every leaf, whatever nesting or type it carries."""
+    payload = redact({"mediaServer": {"1": {"hosts": ["a", "b"], "map": {"port": 80}}}})
+    assert payload == {
+        "mediaServer": {"1": {"hosts": [REDACTION_MARKER, REDACTION_MARKER], "map": {"port": REDACTION_MARKER}}}
+    }
+
+
+def test_the_owner_name_follows_the_one_splitting_rule_it_documents() -> None:
+    """An owner is derived by one rule: split before an uppercase after a lowercase.
+
+    Every owner this package derives comes out right under that rule, and the
+    group keys of SR-7.5 are written against it. A name with an embedded acronym
+    is the rule's limit — ``MyJWTData`` is ``my_jwtdata``, not ``my_jwt_data`` —
+    so the limit is pinned here: if the rule is ever changed, the derived owners
+    shift and stop matching the pinned group keys, and this test says so instead
+    of a field quietly losing its mark.
+    """
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class MyJWTData:
+        token: str
+
+    assert owner_of(MyJWTData(token="x")) == "my_jwtdata"
+    # The owners the sets actually key on, derived the same way.
+    assert owner_of(TokenData(token="t", valid_until=1, hash_alg="sha1")) == "token_data"
+    assert owner_of(Target(host="h.invalid", port=1900)) == "target"
+
+
+def test_an_object_that_is_not_a_dataclass_has_no_owner() -> None:
+    """A plain payload carries no class-derived owner; its keys do the work."""
+    assert owner_of({"ms_info": {}}) == ""
+    assert owner_of(7) == ""
+    assert not refuses_unredacted("")
+
+
+def test_the_whole_media_server_section_is_marked() -> None:
+    """SR-7.5 marks the raw media-server section by section, not by key."""
+    assert is_personal_section("mediaServer")
+    payload = redact({"mediaServer": {"1": {"macAddress": "aa", "hostName": "h", "port": 80}}})
+    assert payload["mediaServer"] == {
+        "1": {"macAddress": REDACTION_MARKER, "hostName": REDACTION_MARKER, "port": REDACTION_MARKER}
+    }
+
+
+def test_the_default_keeps_todays_output() -> None:
+    """CG-3: ``redact`` defaults to off, so a general caller sees today's payload."""
+    plain = {"ms_info": {"serial_nr": "MS-1", "project_name": "House"}}
+    assert to_jsonable(plain) == plain
+    assert to_jsonable(plain, redact=False) == plain
+    assert to_jsonable(plain, redact=None) == plain
+
+
+def test_the_token_value_is_marked_in_a_shareable_payload() -> None:
+    """The token value is a secret (contract §TokenData): persistence keeps it, a report must not."""
+    event = TokenChanged(token=TokenData(token=SENTINEL, valid_until=5, hash_alg="sha1"))
+    assert to_jsonable(event)["token"]["token"] == SENTINEL
+    assert redact(event)["token"]["token"] == REDACTION_MARKER
+    assert SENTINEL not in json.dumps(redact(event))
+    assert event.token.to_mapping()["token"] == SENTINEL  # persistence is not a report
+
+
+def test_the_resolved_target_is_never_published_unredacted() -> None:
+    """contract §Target: safe to hold, never safe to serialise unredacted."""
+    target = Target(host="home.example.invalid", port=1900, serial=1234, cloud_domain="d.loxcloud")
+    assert owner_of(target) == "target"
+    assert refuses_unredacted("target")
+    with pytest.raises(TypeError, match="never safe to serialise it unredacted"):
+        to_jsonable(target)
+    assert redact(target) == {
+        "host": REDACTION_MARKER,
+        "port": REDACTION_MARKER,
+        "serial": REDACTION_MARKER,
+        "cloud_domain": REDACTION_MARKER,
+    }
+
+
+def test_raw_document_blocks_are_never_copied() -> None:
+    """CG-G10-6 rule 3: ``to_jsonable`` refuses them, ``redacted_payload`` leaves them out."""
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class Leaky:
+        name: str
+        raw: dict[str, object]
+        details: dict[str, object]
+
+    with pytest.raises(TypeError, match="whole-document payload"):
+        to_jsonable(Leaky(name="x", raw={"whole": "document"}, details={"d": 1}))
+    payload = redact(Leaky(name="x", raw={"whole": "document"}, details={"d": SENTINEL}))
+    assert payload == {"name": "x"}
+
+
+@given(
+    value=st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(),
+        st.text(max_size=20),
+        st.lists(st.text(max_size=8), max_size=3),
+        st.dictionaries(st.text(max_size=8), st.text(max_size=8), max_size=3),
+    )
+)
+def test_redaction_is_idempotent_and_never_leaves_a_marked_value(value: object) -> None:
+    """Redacting twice changes nothing, and a marked field never keeps its value."""
+    payload = {"ms_info": {"serial_nr": value, "currency": value}, "rooms": {UUID: {"name": value}}}
+    once = redact(payload)
+    assert redact(once) == once
+    if value != REDACTION_MARKER:
+        assert once["ms_info"]["serial_nr"] == REDACTION_MARKER
+        assert once["rooms"][UUID]["name"] == REDACTION_MARKER
+
+
+def test_the_module_exports_one_rule_set_and_keeps_the_secrets_private() -> None:
+    """CG-G10-6 rule 1: ``PERSONAL_FIELDS`` is the only published set.
+
+    The credential and address marks are the module's private table, so a
+    consumer cannot pick the "other" list, and they stay out of
+    ``PERSONAL_FIELDS``, which is SR-7.5's list field for field. What the
+    public surface promises is one question — :func:`is_marked` — and one set.
+    """
+    published = [name for name in redaction.__all__ if name.upper().endswith("FIELDS")]
+    assert published == ["PERSONAL_FIELDS"]
+    assert not hasattr(redaction, "SECRET_FIELDS")
+    # The secret marks still hold, reached through the one public question.
+    assert is_marked("token_data", "token")
+    assert is_marked("target", "host")
+    assert is_marked("target", "serial")
+    assert not is_personal_field("token_data", "token")
+    assert not is_personal_field("target", "host")
+    # …and no other module in the package publishes a rule set of its own.
+    offenders: list[str] = []
+    for path in Path("src/aioloxone").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                name = node.target.id
+                if name.endswith("_FIELDS") and not name.startswith("_") and path.name != "redaction.py":
+                    offenders.append(f"{path}:{name}")
+    assert not offenders
+
+
+def test_the_contract_event_enum_is_the_schema_event_enum() -> None:
+    """The schema mirror is the source for the event tags the marker may replace."""
+    doc = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    tags = {
+        doc["$defs"][arm["$ref"].split("/")[-1]]["properties"]["type"]["const"]
+        for arm in doc["$defs"]["Events"]["oneOf"]
+    }
+    from aioloxone.contract import iter_expected_types
+
+    assert set(iter_expected_types()) == tags
