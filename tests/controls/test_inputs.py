@@ -46,6 +46,7 @@ VECTORS: Final[Path] = (
     Path(__file__).resolve().parents[2] / "docs" / "spec" / "vectors" / "controls-lighting-inputs.json"
 )
 
+
 def build(loxone_type: str, *, details: dict[str, Any] | None = None, states: tuple[str, ...] = ()) -> Any:
     """One typed control of ``loxone_type``, built through the structure parser."""
     entry = make_control(loxone_type, details=details, states=states)
@@ -400,13 +401,14 @@ def test_text_escape_set(text: str, expected: str) -> None:
 def test_escaped_text_carries_no_raw_path_character(text: str) -> None:
     """The builder's output is the final action segment: no bare ``/``, ``?`` or ``#``.
 
-    Every percent in the segment is the start of one of this family's four
-    escapes, so the segment can be unescaped back to the input byte for byte.
+    Escaping ``%`` first is what makes the segment invertible, so the inverse here
+    undoes the four escapes in the reverse order (``hypothesis`` found this by
+    feeding ``%2F`` through the wrong order and getting ``/`` back).
     """
     segment = text_input_command(text)
     for character in "/?#":
         assert character not in segment
-    unescaped = segment.replace("%25", "%").replace("%2F", "/").replace("%3F", "?").replace("%23", "#")
+    unescaped = segment.replace("%23", "#").replace("%3F", "?").replace("%2F", "/").replace("%25", "%")
     assert unescaped == text
 
 
