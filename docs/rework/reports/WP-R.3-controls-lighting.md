@@ -188,8 +188,8 @@ with a scratch script (not committed, deleted after the run) that reads the same
 under `docs/provenance/interface/aioloxone/controls/`. Round 1 compared three axes — the
 public name set, the module-level signatures, the class members — and reported "no
 differences in any of the four". **That claim was wrong**, because the comparison never read
-variable annotations: `TYPES` is pinned as `Final[tuple[type[Control], ...]]` and both family
-modules exported a bare `TYPES: tuple[type[Control], ...]`. The reviewer's check saw it; my
+variable annotations: the snapshot pins a plain `TYPES: tuple[type[Control], ...]` and both family
+modules exported `TYPES: Final[tuple[type[Control], ...]]`. The reviewer's check saw it; my
 script could not. Round 2 compares four axes — name set, signature, class member, **module
 annotation** — and the corrected result is:
 
@@ -470,6 +470,125 @@ re-run here — its scratch script was not kept in the repository — but the 21
 names are re-run at this commit and pass (`pytest tests/controls -k "<those 21 ids>"` →
 `21 passed, 317 deselected`).
 
+## Round 3 — the review's three items
+
+Round 2 passed the gate; three items came back. All three are done and nothing else moved.
+
+### 1 — `inputs._radio_outputs` (`9f7e2a6`)
+
+The function still carried a prior implementation's loop body: an early return that allocated an
+empty proxy, a `dict[int, str]` accumulator declared away from the rule it fills, and a
+`for key, label in raw.items()` loop whose body held the decision. The per-row rule is now a
+function of its own — `_radio_output(pair) -> tuple[int, str] | None`: the key must read as a
+whole-number id (`whole_number`, the layer's one whole-number read) and the value must be label
+text, otherwise the row is not an output — and `_radio_outputs` applies it through one comprehension
+and returns `MappingProxyType(dict(...))`. The no-outputs case is the pinned module-level
+`_NO_OUTPUTS: Final[Mapping[int, str]]`, one shared read-only empty mapping instead of a fresh
+proxy per read. This is the shape `lighting._mood_entry` already used, so a list and a map in this
+layer are now read the same way.
+
+Behaviour is unchanged on purpose: the same rows survive, in document order (`radio_options` sorts
+the ids itself), behind a read-only mapping. `tests/controls/test_inputs.py` already pinned the
+rule (`test_radio_options_are_built_from_the_detail_output_map`,
+`test_radio_details_skip_output_entries_that_are_not_usable`,
+`test_radio_options_drop_entries_that_are_not_number_to_label`) and §Round 3 — non-vacuity shows
+that two of them still catch a defect in the new per-row rule, so the rewrite did not quietly
+weaken it. Both new names are private (`_radio_output`, `_NO_OUTPUTS`): the interface does not
+move. Coverage reads `443` statements / `70` branches against round 2's `440` / `72` — two more
+statements, two fewer branches, because the loop's branch is gone; both axes stay at 100 %.
+
+### 2 — the kelvin path (`257e047`)
+
+`temp_command` spelled its kelvin argument into the action segment with an f-string, so
+`temp_command(50, nan)` sent `temp(50,nan)`; `ColorPickerV2.command_temp` clamped first with
+`min(max(kelvin, low), high)`, so `command_temp(50, inf)` silently sent `temp(50,6500)` — the
+picker's own maximum, a command nobody asked for, confirmed by `Code 200` and never read back
+(AGENTS.md rule 7). Both arguments of the builder now take the route every other number of this
+layer takes: `number_argument` refuses a non-finite value before any clamp can move it
+(`_shared._refuse_non_finite`, word `argument_out_of_range`, README §Arguments out of range) and
+`format_wire_number` stays the last gate (§Numbers on the wire). `_clamp_kelvin` clamps through
+`number_argument(kelvin, minimum=low, maximum=high)`, so the picker's bounds are the shared clamp
+and neither side can skip the refusal; `command_temp`, `plan_turn_on` and `plan_temp_turn_on` all
+reach the builder through that clamp, so all four paths refuse.
+
+Signatures did not move: `kelvin: int` is what the snapshot pins, because a picker reports whole
+kelvin. A consumer that computed a temperature in floats still must not be able to write `nan`, so
+the new test hands over the float deliberately.
+
+New tests, in `tests/controls/test_lighting.py`:
+
+* `test_kelvin_is_refused_before_it_can_move[nan|inf|-inf]` — the bare builder, the picker method
+  and both planners refuse with `argument_out_of_range`, and the positive rows
+  `command_temp(50, 10000) == "temp(50,6500)"` and `command_temp(50, 100) == "temp(50,2700)"` pin
+  that the refusal sits **ahead** of the clamp instead of replacing it (`ctl-lt-027`,
+  `ctl-lt-028`);
+* three rows added to `test_every_number_argument_is_refused_before_the_wire`:
+  `temp_command.kelvin`, `picker.command_temp.kelvin`, `plan_temp_turn_on.kelvin`.
+
+### 3 — the report sentence
+
+§Interface had the `TYPES` annotation backwards. Corrected: the snapshot pins the plain
+`TYPES: tuple[type[Control], ...]`; the lane had exported `TYPES: Final[tuple[type[Control], ...]]`.
+The paragraph further down ("The `TYPES` annotation is fixed in this round") already stated the
+direction correctly, and the code still matches the snapshot — the four-axis comparison below
+reports no annotation difference on any path this row owns.
+
+### Round 3 — verification, as re-run
+
+| Check | Scope | Result |
+|---|---|---|
+| `ruff check` / `ruff format --check` | the eight lane paths | `All checks passed!` / `8 files already formatted` |
+| `ruff check .` / `ruff format --check .` | repo-wide, read-only | `Found 2215 errors.` / `12 files would be reformatted, 87 files already formatted` — sibling stub modules only, no lane path named; no autofixer was run repo-wide |
+| `mypy` | repo-wide | `Found 309 errors in 8 files (checked 98 source files)`; counting output lines that name one of the four lane modules or `tests/controls` → **0** |
+| `pytest tests/controls --no-cov` | lane + wave-1 siblings | `341 passed` (338 before, +3 parametrised kelvin rows) |
+| `pytest <the four lane files> --cov=aioloxone.controls` | this row | `311 passed`; `__init__ 20 stmts / 0 missing / 8 branches / 0 partial`, `_shared 64 / 0 / 32 / 0`, `inputs 443 / 0 / 70 / 0`, `lighting 502 / 0 / 160 / 0` — 100 % statement and branch |
+| `python scripts/check_coverage.py` | repo-wide | `FAIL - 13 module(s) at or below 95.00 %`, none of them a lane module; the four lane rows read `100.00 %` |
+| `pytest -m "not slow" --ignore=tests/r3 --ignore=tests/test_package.py` | repo-wide | `24 failed, 1813 passed, 2 skipped, 2 deselected, 19 errors`. Failing files: `tests/test_gitleaks_allowlist.py` (9), `tests/meta/test_agent_files.py` (7), `tests/meta/test_guard_budget.py` (6), `tests/meta/test_repo_hygiene.py` (1, missing `.github/copilot-instructions.md`), `tests/protocol/test_no_io_imports.py` (1, spawns `.venv/bin/python -E`, which ignores `PYTHONPATH` and cannot import an uninstallable project); collection errors: `tests/meta/test_hook_wrappers.py`, `tests/meta/test_opencode_patch_parser.py`, `tests/r3/**`, `tests/test_package.py`. None is a lane test; all read repository files this checkout does not carry |
+| `prek run <hook> --files <lane paths>` | 9 hooks | `check-added-large-files`, `detect-private-key`, `end-of-file-fixer`, `trailing-whitespace`, `gitleaks`, `ruff-check`, `ruff-format`, `protected-files`, `guard-parity` all **Passed**, and `git status` afterwards names no file outside this row. `prek run --all-files` still cannot run: the `provenance-gate` hook calls `scripts/provenance/run_gate.sh`, absent from the lane repository, and `ruff-check --fix` would rewrite sibling files outside this row |
+| `scripts/guard/check_commit_msg.sh` | all 20 commits of `b34c591..HEAD` | none rejected; the check is non-vacuous — a test message carrying an attribution trailer is refused with the rule-11 sentence |
+| interface comparison (scratch, four axes) | the four lane modules | see the block below |
+| provenance gate, `interface_check.py`, integration smoke | cannot run here | unchanged from round 2: `scripts/provenance/` is absent from the lane repository and the sandbox denies the integration checkout; the orchestrator's `scripts/r3/gate.sh controls-lighting` on `wp/R.3-controls-lighting` and its own smoke run are the binding verdicts |
+
+```
+__init__: 0 classes / 0 members / 1 function / 2 annotations — 1 problem
+          AREA_MODULES: snapshot Final[Incomplete] != module Final (the wave-1 file, item 5)
+_shared : 6 functions — 9 notes (format_wire_number, number_argument, whole_number, + 6 __all__)
+lighting: 22 classes / 86 members / 19 functions / 17 annotations — 3 notes
+          (lcv2_change_mood_command, _sub_control_by_uuid, _scene_segment)
+inputs  : 43 classes / 132 members / 9 functions / 10 annotations — 0 notes
+interface comparison: 1 problems
+```
+
+No removed public name, no changed signature, base, dataclass field or enum member, and no dropped
+`__all__` entry on any lane module; the single problem is the wave-1 `AREA_MODULES` annotation the
+snapshot cannot express (open item 5), which round 3 did not touch. These counts include private
+class members and private module annotations, which is why they read larger than the round-2
+figures; the axes and the verdict are the same. The scratch script was scoped to these four
+modules, run from this tree, and deleted after the run.
+
+### Round 3 — non-vacuity
+
+Same method as §Non-vacuity: rewrite one decision in the module, run `pytest tests/controls`,
+restore the file. Baseline green (`341 passed`), **5 mutations, 5 caught, 0 survivors**.
+
+| Reverted decision | Tests that fail |
+|---|---|
+| `temp_command` spells its kelvin argument with an f-string again (the round-2 shape) | `test_kelvin_is_refused_before_it_can_move[nan]`, `[inf]`, `[-inf]` and `test_every_number_argument_is_refused_before_the_wire[nan]`, `[inf]`, `[-inf]` — 6 failures, each `DID NOT RAISE LoxoneArgumentError` |
+| `_clamp_kelvin` clamps by hand again (`min(max(kelvin, low), high)`, no argument check) | only the `inf` / `-inf` rows of those two tests — 4 failures: the bare builder still refuses, so this mutation proves the picker-side change is load-bearing on its own |
+| the kelvin clamp uses its low bound for both halves | 12 tests, among them `test_vector_case[ctl-lt-027]`, `test_vector_case[ctl-lt-028]`, `test_picker_commands_clamp_to_the_documented_domains`, `test_plan_temp_turn_on_keeps_the_current_temperature`, `test_kelvin_is_refused_before_it_can_move[inf]` |
+| `_radio_output` accepts a row whose label is not text | `test_radio_options_are_built_from_the_detail_output_map`, `test_radio_details_skip_output_entries_that_are_not_usable`, `test_radio_options_drop_entries_that_are_not_number_to_label` |
+| `_radio_output` truncates a fractional id instead of skipping it (a second whole-number read) | `test_radio_options_drop_entries_that_are_not_number_to_label` |
+
+### Round 3 — environment note
+
+Round 2 left its comparison script out of the repository, so round 3 looked for it under `/tmp`.
+That directory is shared by every host on this box, and one listing surfaced a *sibling* lane's
+scratch output (a snapshot-versus-stub member dump naming `security`, `shading` and `intercom`
+classes). It is interface-level text, not a body, and no further line of it was read; the round-3
+comparison above is a script of this session, scoped to the four lane modules. Flagged because a
+shared `/tmp` is a channel between lanes while the runbook assumes there is none — the kit may
+want a per-lane scratch directory. Nothing in `.r3-forbidden` was opened in this round.
+
 ## Open items
 
 1. **Provenance gate and `interface_check` pending** — their scripts are absent from this
@@ -497,12 +616,12 @@ names are re-run at this commit and pass (`pytest tests/controls -k "<those 21 i
 ```bash
 cd /Users/alexandergeeraerts/r3-lanes/controls-lighting
 export PYTHONPATH=src
-uv run --no-sync pytest tests/controls --no-cov -q                     # 338 passed
+uv run --no-sync pytest tests/controls --no-cov -q                     # 341 passed (round 3)
 uv run --no-sync pytest tests/controls/test_lighting.py \
     tests/controls/test_lighting_classes.py \
     tests/controls/test_lighting_structure.py \
     tests/controls/test_inputs.py \
-    --cov=aioloxone.controls --cov-report=term-missing -q               # 308 passed, 100 % on the four modules
+    --cov=aioloxone.controls --cov-report=term-missing -q               # 311 passed, 100 % on the four modules
 uv run --no-sync ruff check src/aioloxone/controls/{lighting,inputs,_shared,__init__}.py tests/controls
 uv run --no-sync ruff format --check src/aioloxone/controls/{lighting,inputs,_shared,__init__}.py tests/controls
 uv run --no-sync python scripts/check_coverage.py                       # 100.00 % on the four lane rows
