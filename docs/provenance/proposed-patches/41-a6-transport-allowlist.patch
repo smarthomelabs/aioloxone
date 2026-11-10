@@ -1,0 +1,88 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index e71b02f..52a02d4 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -1258,3 +1258,83 @@ pass = "shape"
+ fingerprint = 3377291530807446561
+ shape = "not None assert N . N is not None assert N . N is not None assert N . N is not None assert N . N is not None"
+ reason = "The second window of test-lcv2-state-fields-published-run-a (same run, same reason). One window. Shape pass. Added for tests/controls/test_lighting_classes.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_ventilation.py."
++
++# --- WP-A.6 `transport` (patch 41): windows the WP-A.6 review judged FORCED (docs/spec/
++# transport.md §2.6, §3.6, §9.2; aiohttp's routing API; Python's override rule against the
++# pre-R.3 kit the SpecFake bridge subclasses) or boilerplate, branch
++# wp/A.6-transport-and-bootstrap 2514cb8 plus its uncommitted deliverables. The pre-R.3
++# transport at 7de6aed was a docstring-only package, so no window echoes a transport body;
++# every hit is against an unrelated module's generic shape. Every entry is necessary:
++# dropping any one re-flags a WP-A.6 file; FORCED windows left as sub-threshold hits
++# (cloud.py's regex constants and is_ip_address, http.py's import run and ApiKeyInfo
++# head) are not excused. ---
++
++[[allow]]
++id = "string-list-assignment"
++pass = "shape"
++tokens = "N = [ S , S , S , S , S , S , S , S ,"
++shape = "N = [ S , S , S , S , S , S , S , S ,"
++reason = "The opening of a list of eight or more string literals bound to one name: in practice a module's __all__. Names only, no logic; the string twin of long-name-list, anchored on `N = [` so a call's string arguments are not excused. Added for src/aioloxone/transport/{__init__,cloud,rules,tuning}.py (WP-A.6), whose __all__ lists hit the pin contract.py, climate.py and auth.py."
++
++[[allow]]
++id = "clouddns-flag-bool-before-number"
++pass = "exact"
++tokens = "isinstance ( value , bool ) : return value if isinstance ( value , int | float ) : return"
++shape = "isinstance ( value , bool ) : return value if isinstance ( value , int | float ) : return"
++reason = "The opening of the CloudDNS PortOpen/PortOpenHTTPS flag reader (docs/spec/transport.md §2.6: a flag, never a port number, D v16 p. 12): a bool is itself, and the bool test must precede the number test because bool is an int in Python. The number rule (!= 0) and the string words differ from the pin. Exact pass. Added for src/aioloxone/transport/cloud.py _flag (WP-A.6), which hit the pin controls/inputs.py."
++
++[[allow]]
++id = "masked-field-repr-fstring"
++pass = "shape"
++tokens = "S { N . N ! N } S S S S { N . N ! N } S { N . N ! N } S S"
++shape = "S { N . N ! N } S S S S { N . N ! N } S { N . N ! N } S S"
++reason = "The tail of a dataclass __repr__ that prints one field masked and the rest as name=value!r: ApiKeyInfo hides its serial, personal data under docs/spec/transport.md §9.2 (the same convention as tokendata-masked-repr). Shape pass. Added for src/aioloxone/transport/http.py (WP-A.6), which hit the pin contract.py and controls/intercom.py."
++
++[[allow]]
++id = "kit-answer-command-override-signature"
++pass = "exact"
++tokens = "route : str , args : tuple [ str , ... ] , * , encrypted : bool , fenc : bool , salt : str , ) ->"
++shape = "route : str , args : tuple [ str , ... ] , * , encrypted : bool , fenc : bool , salt : str , ) ->"
++reason = "The parameter list of FakeMiniserver._answer_command repeated by the test-local SpecFake override (tests/transport/conftest.py): Python requires an override to restate the hook's signature, and the hook is the shipped pre-R.3 kit's own (src/aioloxone/testing/server.py, in the pre-rewrite corpus). Temporary: deleted with SpecFake when the R.3 testing lane lands. Exact pass. Added for tests/transport/conftest.py (WP-A.6)."
++
++[[allow]]
++id = "kit-answer-command-super-call"
++pass = "exact"
++tokens = "_answer_command ( connection , command , route , args , encrypted = encrypted , fenc = fenc , salt = salt )"
++shape = "_answer_command ( connection , command , route , args , encrypted = encrypted , fenc = fenc , salt = salt )"
++reason = "The SpecFake override's pass-through to super()._answer_command with every parameter forwarded by name — forced by the signature above. Exact pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-send-ll-override-signature"
++pass = "exact"
++tokens = "control : str , code : int , value : str , * , fenc : bool = False , salt_prefix : str = \"\" , ) -> None :"
++shape = "control : str , code : int , value : str , * , fenc : bool = False , salt_prefix : str = \"\" , ) -> None :"
++reason = "The parameter list of FakeMiniserver._send_ll repeated by the test-local SpecFake override (tests/transport/conftest.py), forced as kit-answer-command-override-signature is. Exact pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-override-signatures-shape"
++pass = "shape"
++tokens = ", N : N , N : N [ N , ... ] , * , N : N , N : N , N : N ,"
++shape = ", N : N , N : N [ N , ... ] , * , N : N , N : N , N : N ,"
++reason = "The shape-pass twin of kit-answer-command-override-signature. Shape pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
++
++[[allow]]
++id = "aiohttp-three-get-routes"
++pass = "shape"
++tokens = "N . N . N ( S , N . N ) N . N . N ( S , N . N ) N . N . N ( S , N . N )"
++shape = "N . N . N ( S , N . N ) N . N . N ( S , N . N ) N . N . N ( S , N . N )"
++reason = "Three `app.router.add_get(\"/path\", self._handler)` lines: aiohttp's routing API, the paths being the Remote Connect and CloudDNS URLs of docs/spec/transport.md §2.6 served by a loopback stand-in. Shape pass. Added for tests/transport/test_cloud.py (WP-A.6), which hit the pin testing/server.py."
++
++[[allow]]
++id = "parametrize-number-string-rows"
++pass = "shape"
++tokens = "( # , S ) , ( # , S ) , ( # , S ) , ( # , S ) ,"
++shape = "( # , S ) , ( # , S ) , ( # , S ) , ( # , S ) ,"
++reason = "Rows of a pytest.mark.parametrize table of (number, string) pairs: here the HTTP status -> error class rows of docs/spec/transport.md §3.6. Test data; the number twin of parametrize-string-pair-rows. Shape pass. Added for tests/transport/test_http.py (WP-A.6), which hit the pin tests/controls/test_climate.py."
++
++[[allow]]
++id = "weather-entry-minimal-fixture"
++pass = "exact"
++tokens = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
++shape = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
++reason = "The minimal WeatherTableEntry a test feeds the encoder: the pinned fields last_update and forecasts (protocol interface snapshot), the first day of the year and no forecast. Fixture data. Exact pass. Added for tests/transport/test_session_edges.py (WP-A.6), which hit the pin tests/controls/test_weather.py."
