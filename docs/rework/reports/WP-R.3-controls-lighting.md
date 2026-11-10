@@ -531,7 +531,8 @@ New tests, in `tests/controls/test_lighting.py`:
 `TYPES: tuple[type[Control], ...]`; the lane had exported `TYPES: Final[tuple[type[Control], ...]]`.
 The paragraph further down ("The `TYPES` annotation is fixed in this round") already stated the
 direction correctly, and the code still matches the snapshot — the four-axis comparison below
-reports no annotation difference on any path this row owns.
+reports no annotation difference in anything this row wrote (the one annotation it does flag, in
+`controls/__init__.py`, is a wave-1 line and open item 5).
 
 ### Round 3 — verification, as re-run
 
@@ -545,7 +546,7 @@ reports no annotation difference on any path this row owns.
 | `python scripts/check_coverage.py` | repo-wide | `FAIL - 13 module(s) at or below 95.00 %`, none of them a lane module; the four lane rows read `100.00 %` |
 | `pytest -m "not slow" --ignore=tests/r3 --ignore=tests/test_package.py` | repo-wide | `24 failed, 1813 passed, 2 skipped, 2 deselected, 19 errors`. Failing files: `tests/test_gitleaks_allowlist.py` (9), `tests/meta/test_agent_files.py` (7), `tests/meta/test_guard_budget.py` (6), `tests/meta/test_repo_hygiene.py` (1, missing `.github/copilot-instructions.md`), `tests/protocol/test_no_io_imports.py` (1, spawns `.venv/bin/python -E`, which ignores `PYTHONPATH` and cannot import an uninstallable project); collection errors: `tests/meta/test_hook_wrappers.py`, `tests/meta/test_opencode_patch_parser.py`, `tests/r3/**`, `tests/test_package.py`. None is a lane test; all read repository files this checkout does not carry |
 | `prek run <hook> --files <lane paths>` | 9 hooks | `check-added-large-files`, `detect-private-key`, `end-of-file-fixer`, `trailing-whitespace`, `gitleaks`, `ruff-check`, `ruff-format`, `protected-files`, `guard-parity` all **Passed**, and `git status` afterwards names no file outside this row. `prek run --all-files` still cannot run: the `provenance-gate` hook calls `scripts/provenance/run_gate.sh`, absent from the lane repository, and `ruff-check --fix` would rewrite sibling files outside this row |
-| `scripts/guard/check_commit_msg.sh` | all 20 commits of `b34c591..HEAD` | none rejected; the check is non-vacuous — a test message carrying an attribution trailer is refused with the rule-11 sentence |
+| `scripts/guard/check_commit_msg.sh` | every commit of `b34c591..HEAD`, run twice — before this report's own commit and again after it | none rejected either time; the check is non-vacuous — a test message carrying an attribution trailer is refused with the rule-11 sentence |
 | interface comparison (scratch, four axes) | the four lane modules | see the block below |
 | provenance gate, `interface_check.py`, integration smoke | cannot run here | unchanged from round 2: `scripts/provenance/` is absent from the lane repository and the sandbox denies the integration checkout; the orchestrator's `scripts/r3/gate.sh controls-lighting` on `wp/R.3-controls-lighting` and its own smoke run are the binding verdicts |
 
