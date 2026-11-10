@@ -1,0 +1,225 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index 0150f95..eb0b144 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -861,3 +861,220 @@ pass = "shape"
+ tokens = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
+ shape = "= { N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , N . N : N . N , }"
+ reason = "A closed dict literal of exactly five Enum.MEMBER: Enum.MEMBER pairs: a lookup table between two enums, data only. Here the EnergyFlowMonitor sign conventions energy.md §EnergyFlowMonitor states per node type (D §EFM 2643-2668; vector ctl-en-011), one table per sign, one row per documented node type (Grid, Storage, Production, Load, Wallbox). Shape pass. Added for src/aioloxone/controls/energy.py (R.3 lane controls-energy, wp/R.3-controls-energy f896d9e), which hit the pin climate.py."
++
++# --- R.3 lane `controls-climate` (patch 39): windows the R.3 controls-climate review
++# judged FORCED (docs/spec/controls/{README,climate,ventilation,daytimer}.md and
++# inputs.md §Digital, the controls-climate vectors and the ctl-dt-* cases,
++# docs/provenance/interface/aioloxone/{contract,controls/climate,controls/daytimer}.pyi,
++# the Clean fixture tests/fixtures/controls/A.11.json, Loxone state names) or
++# boilerplate, branch wp/R.3-controls-climate 5770084. The DERIVED span is
++# deliberately not excused: climate.py `_flag`, the digital reader whose number
++# branch and text-word branch depart from inputs.md §Digital (it reads -1 as on and
++# accepts "true"/"false" text). It goes back to the lane. One FORCED shape window
++# is left unexcused on purpose: parse_override_entries' skip of a record without
++# start/end has the same shape fingerprint as a controls-energy record loop the
++# patch-38 review judged DERIVED, so excusing it would erode that lane's evidence.
++# Every entry is necessary: dropping any one re-flags or adds hits to a lane file. ---
++
++[[allow]]
++id = "climate-integral-code-reader"
++snippet = '''
++def _integral(value: object) -> int | None:
++    number = _number(value)
++    if number is None or not number.is_integer():
++        return None
++    return int(number)
++'''
++reason = "The integral-code reader of controls-integral-code-reader with the other stock integrality test (`float.is_integer()` instead of `n != int(n)`): a code, id or count is a whole number, a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Both passes. Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin inputs.py."
++
++[[allow]]
++id = "irc-v2-operating-mode-climate-table"
++snippet = '''{OperatingMode.OFF: ClimateMode.OFF, OperatingMode.AUTO_HEAT_COOL: ClimateMode.AUTO, OperatingMode.AUTO_HEAT: ClimateMode.HEAT, OperatingMode.AUTO_COOL: ClimateMode.COOL, OperatingMode.MANUAL_HEAT_COOL: ClimateMode.HEAT_COOL, OperatingMode.MANUAL_HEAT: ClimateMode.HEAT, OperatingMode.MANUAL_COOL: ClimateMode.COOL,}'''
++reason = "The seven IRCv2 operating modes in the order of docs/spec/controls/climate.md §IRoomControllerV2 (-1 Off ... 5 Manual cool; D §IRCv2 3064-3078), each mapped onto the ClimateMode member its name states. Both enums' members are pinned by docs/provenance/interface/aioloxone/controls/climate.pyi (OperatingMode.climate_mode is the pinned reader). Data only, both passes (the shape pass sees any seven-row Enum.MEMBER: Enum.MEMBER table, the seven-row twin of enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "ac-mode-action-table"
++pass = "exact"
++tokens = "{ AcControlMode . AUTO : ClimateAction . IDLE , AcControlMode . HEAT : ClimateAction . HEATING , AcControlMode . COOL : ClimateAction . COOLING , AcControlMode . DRY : ClimateAction . DRYING , AcControlMode . FAN : ClimateAction . FAN , }"
++shape = "{ AcControlMode . AUTO : ClimateAction . IDLE , AcControlMode . HEAT : ClimateAction . HEATING , AcControlMode . COOL : ClimateAction . COOLING , AcControlMode . DRY : ClimateAction . DRYING , AcControlMode . FAN : ClimateAction . FAN , }"
++reason = "The action half of the AcControl mode reading climate.md §AcControl says lives in exactly two tables (1 auto, 2 heat, 3 cool, 4 dry, 5 fan [X] -> [I] LC-A.11-2), one row per AcControlMode member, values the ClimateAction members pinned by docs/provenance/interface/aioloxone/controls/climate.pyi. Data only. Exact pass (the shape pass is enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "ac-mode-climate-mode-table"
++pass = "exact"
++tokens = "{ AcControlMode . AUTO : ClimateMode . AUTO , AcControlMode . HEAT : ClimateMode . HEAT , AcControlMode . COOL : ClimateMode . COOL , AcControlMode . DRY : ClimateMode . DRY , AcControlMode . FAN : ClimateMode . FAN_ONLY , }"
++shape = "{ AcControlMode . AUTO : ClimateMode . AUTO , AcControlMode . HEAT : ClimateMode . HEAT , AcControlMode . COOL : ClimateMode . COOL , AcControlMode . DRY : ClimateMode . DRY , AcControlMode . FAN : ClimateMode . FAN_ONLY , }"
++reason = "The climate-mode half of the same two-table AcControl reading (climate.md §AcControl, LC-A.11-2): one row per AcControlMode member onto the pinned ClimateMode members. Data only. Exact pass. Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "ventilation-details-list-fields"
++pass = "exact"
++tokens = "modes = ventilation_modes ( details ) , timer_profiles = ventilation_presets ( details ) , )"
++shape = "modes = ventilation_modes ( details ) , timer_profiles = ventilation_presets ( details ) , )"
++reason = "The last two VentilationDetails fields filled by the two pinned readers of the same details mapping (field names, reader names and the `details` parameter all in docs/provenance/interface/aioloxone/controls/climate.pyi; ventilation.md §States, Details). Exact pass. Added for src/aioloxone/controls/climate.py (Ventilation.typed_details, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "packed-temperature-int16-field"
++pass = "shape"
++tokens = "N : N | None = None if N : N = ( N >> # ) & N if N >= N : N -= N"
++shape = "N : N | None = None if N : N = ( N >> # ) & N if N >= N : N -= N"
++reason = "climate.md §Number encodings rule 2 as code: only a value with the 0x10 flag carries a target (vector ctl-cl-007: no flag, no temperature), and the target is the 16 bits above the flag byte read as int16 - shift, mask, then the stock two's-complement correction (subtract 2**16 at or above 2**15; vectors ctl-cl-003/006). Shape pass. Added for src/aioloxone/controls/climate.py (unpack_custom_temperature, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "packed-temperature-record-fill"
++pass = "shape"
++tokens = "return N ( N = N , N = N , N = N , N = N , N = N ( N & N ) , N = N ( N & N ) , )"
++shape = "return N ( N = N , N = N , N = N , N = N , N = N ( N & N ) , N = N ( N & N ) , )"
++reason = "The pinned CustomTemperature record (raw, mode, is_custom, temperature, heating_allowed, cooling_allowed; docs/provenance/interface/aioloxone/controls/climate.pyi) filled in field order, the two permissions as the flag tests climate.md §Number encodings rule 2 defines (0x20 heating, 0x40 cooling; vector ctl-cl-006). Shape pass. Added for src/aioloxone/controls/climate.py (unpack_custom_temperature, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "optional-text-reader-shape"
++pass = "shape"
++tokens = "def N ( N : N ) -> N | None : return N if N ( N , N ) else None"
++shape = "def N ( N : N ) -> N | None : return N if N ( N , N ) else None"
++reason = "The shape of structure-optional-text-reader (a one-line reader: the value if it has the type, else no information; README §Value reading rule 3). Shape pass. Added for src/aioloxone/controls/climate.py (_text, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "inline-json-text-accepted-shape"
++pass = "shape"
++tokens = "if N ( N , N ) : try : N = N . N ( N ) except ( N , N ) :"
++shape = "if N ( N , N ) : try : N = N . N ( N ) except ( N , N ) :"
++reason = "The shape of structure-json-text-or-redact with a two-exception handler: a value that arrives as inline JSON text is parsed first, a parse failure is caught. climate.md §AcControl ('either uuids or inline JSON text - accept both shapes [O shape]') and the overrideEntries/controlInfo JSON states make accepting both shapes the rule. Shape pass. Added for src/aioloxone/controls/climate.py (_as_list, _as_mapping; R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin inputs.py."
++
++[[allow]]
++id = "guard-then-table-with-unknown-default"
++pass = "shape"
++tokens = ": return N . N N = N ( N ) if N is None : return N . N return N . N"
++shape = ": return N . N N = N ( N ) if N is None : return N . N return N . N"
++reason = "The rule order climate.md states twice: a guard that wins over any mode value (AcControl: off is idle/off whatever the mode number says; IRoomController: service mode 1 wins), then an unreadable code reads as the stated fallback, then the one table lookup with that fallback for unknown codes (README §Value reading rule 3, never a guess). Shape pass. Added for src/aioloxone/controls/climate.py (ac_action, ac_climate_mode, IRoomController.climate_mode; R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++
++[[allow]]
++id = "ventilation-preset-field-fill"
++pass = "shape"
++tokens = "N = N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
++shape = "N = N , N = N ( N . N ( S ) ) or S , N = N ( N . N ( S ) ) or # , N = N ( N . N ( S ) ) , N = N ( N . N ( S ) ) ,"
++reason = "VentilationPreset (index, name, interval_seconds, speed_percent, speed_changeable; pinned in that order by docs/provenance/interface/aioloxone/controls/climate.pyi) filled from the timerProfiles keys ventilation.md §States/Details lists (name, interval, speed.value, speed.enabled); the '' and 0 fallbacks are what the pinned non-optional str and int fields leave. Shape pass. Added for src/aioloxone/controls/climate.py (ventilation_presets, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin energy.py and structure/parse.py."
++
++[[allow]]
++id = "typed-states-role-fill"
++pass = "shape"
++tokens = "N = N ( N , S ) , N = N ( N , S ) , N = N ( N , S ) ,"
++shape = "N = N ( N , S ) , N = N ( N , S ) , N = N ( N , S ) ,"
++reason = "A typed-states record filled one field per documented state role, each the role reader applied to the state's wire name: field names pinned by docs/provenance/interface/aioloxone/controls/{climate,daytimer}.pyi (IRoomControllerV2States, DaytimerStates), wire names from the climate.md and daytimer.md state tables. Shape pass. Added for src/aioloxone/controls/climate.py and daytimer.py (typed_states, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin intercom.py."
++
++[[allow]]
++id = "string-keyed-name-table"
++pass = "shape"
++tokens = "S : N , S : N , S : N , S : N ,"
++shape = "S : N , S : N , S : N , S : N ,"
++reason = "Four rows of a dict literal from a string key to a bare name: a dispatch table, data only (the bare-name twin of string-keyed-attribute-dict). Here the IRCv2 per-state decoder table keyed by the climate.md §IRoomControllerV2 wire names, the test's vector-id-to-handler table and its Loxone-type-to-class table. Shape pass. Added for src/aioloxone/controls/climate.py (_IRC_V2_DECODERS) and tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_lighting_structure.py and test_structure_mapping.py."
++
++[[allow]]
++id = "daytimer-schedule-from-table-entry"
++pass = "exact"
++tokens = "cls ( default_value = table_entry . default_value , entries = tuple ( table_entry . timers ) , needs_activation = needs_activation , )"
++shape = "cls ( default_value = table_entry . default_value , entries = tuple ( table_entry . timers ) , needs_activation = needs_activation , )"
++reason = "DaytimerSchedule.from_table_entry: the pinned DaytimerSchedule fields (docs/provenance/interface/aioloxone/controls/daytimer.pyi) filled from the pinned protocol DaytimerTableEntry (protocol/tables.pyi), timers -> entries as daytimer.md §Where the entries live and the existing daytimer-event-field-map state. Exact pass. Added for src/aioloxone/controls/daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
++
++[[allow]]
++id = "daytimer-schedule-from-event"
++pass = "exact"
++tokens = "cls ( default_value = event . default_value , entries = tuple ( event . entries ) , needs_activation = needs_activation , )"
++shape = "cls ( default_value = event . default_value , entries = tuple ( event . entries ) , needs_activation = needs_activation , )"
++reason = "DaytimerSchedule.from_event: the same pinned fields filled from the pinned contract DaytimerEvent (contract.pyi), field for field. Exact pass. Added for src/aioloxone/controls/daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
++
++[[allow]]
++id = "daytimer-active-entry-first-cover"
++snippet = '''
++minute = moment.hour * 60 + moment.minute
++for entry in self.entries_for(moment.date(), extra_modes=extra_modes):
++    if entry_covers_minute(entry, minute):
++        return entry
++return None
++'''
++reason = "daytimer.md's active_entry row ('the first entry covering that moment') composed of nothing but pinned names (entries_for, entry_covers_minute, the extra_modes keyword; docs/provenance/interface/aioloxone/controls/daytimer.pyi), the moment taken to the minutes-since-local-midnight base daytimer.md §Window bounds and README §Timestamp bases fix. Both passes. Added for src/aioloxone/controls/daytimer.py (DaytimerSchedule.active_entry, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin daytimer.py."
++
++[[allow]]
++id = "blank-text-guard-then-accumulator"
++pass = "shape"
++tokens = "if not N ( N , N ) or not N . N ( ) : return ( ) N : N [ N ] = [ ]"
++shape = "if not N ( N , N ) or not N . N ( ) : return ( ) N : N [ N ] = [ ]"
++reason = "A state-text parser's opening: a value that is not text, or blank text, yields the empty result (daytimer.md §The modeList state text: never crash on a state text), then an empty list accumulates the records. Shape pass. Added for src/aioloxone/controls/daytimer.py (parse_daytimer_mode_list, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin intercom.py."
++
++[[allow]]
++id = "test-climate-public-names-import"
++pass = "exact"
++tokens = "ac_action , ac_climate_mode , active_state_from_raw , capability_modes , format_temperature , named_mode_id , named_mode_name , override_command , override_reason , packed_custom_temperature , parse_named_modes , parse_override_entries , schedule_preset_commands , set_temperature_plan , step_temperature_command , temperature_unit , unpack_custom_temperature , ventilation_modes , ventilation_presets , )"
++shape = "ac_action , ac_climate_mode , active_state_from_raw , capability_modes , format_temperature , named_mode_id , named_mode_name , override_command , override_reason , packed_custom_temperature , parse_named_modes , parse_override_entries , schedule_preset_commands , set_temperature_plan , step_temperature_command , temperature_unit , unpack_custom_temperature , ventilation_modes , ventilation_presets , )"
++reason = "Public function names of docs/provenance/interface/aioloxone/controls/climate.pyi in ruff's isort order: a test importing the module under test. Exact pass. Added for tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084)."
++
++[[allow]]
++id = "test-daytimer-public-names-import"
++pass = "exact"
++tokens = "DayMode , Daytimer , DaytimerDetails , DaytimerMode , DaytimerSchedule , DaytimerStates , IRCDaytimer , IRCV2Daytimer , PoolDaytimer , daytimer_mode_for_date , default_value_command , entry_covers_minute , irc_v2_entry_temperature , parse_daytimer_mode_list , pulse_command , start_override_command , stop_override_command , )"
++shape = "DayMode , Daytimer , DaytimerDetails , DaytimerMode , DaytimerSchedule , DaytimerStates , IRCDaytimer , IRCV2Daytimer , PoolDaytimer , daytimer_mode_for_date , default_value_command , entry_covers_minute , irc_v2_entry_temperature , parse_daytimer_mode_list , pulse_command , start_override_command , stop_override_command , )"
++reason = "Public names of docs/provenance/interface/aioloxone/controls/daytimer.pyi in ruff's isort order: a test importing the module under test. Exact pass. Added for tests/controls/test_daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084)."
++
++[[allow]]
++id = "test-daytimer-entry-passthrough"
++snippet = '''return DaytimerEntry(mode=mode, from_minutes=from_minutes, to_minutes=to_minutes, need_activate=need_activate, value=value,)'''
++reason = "A test helper building the pinned contract DaytimerEntry (docs/provenance/interface/aioloxone/contract.pyi), each keyword passed through from the parameter of the same name in field order. Both passes. Added for tests/controls/test_daytimer.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_daytimer.py and protocol/tables.py."
++
++[[allow]]
++id = "test-climate-us-details-fixture-asserts"
++pass = "exact"
++tokens = "assert details . capabilities == 3 assert details . type == 1 assert details . ctype == 2"
++shape = "assert details . capabilities == 3 assert details . type == 1 assert details . ctype == 2"
++reason = "The first three pinned ClimateControllerUSDetails fields (capabilities, type, ctype in docs/provenance/interface/aioloxone/controls/climate.pyi order) asserted against the values the Clean fixture tests/fixtures/controls/A.11.json gives its 'A11 HVAC Controller' block. Fixture data. Exact pass. Added for tests/controls/test_climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py."
++
++[[allow]]
++id = "test-field-equals-number-run"
++pass = "shape"
++tokens = "assert N . N == # assert N . N == # assert N . N == #"
++shape = "assert N . N == # assert N . N == # assert N . N == #"
++reason = "Three consecutive asserts that a record field equals a number: a fixture or vector value checked field by field. The field twin of test-command-word-assertion-run. Shape pass. Added for tests/controls/test_climate.py (typed_details of the A.11.json blocks, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py and test_tables.py."
++
++[[allow]]
++id = "test-command-one-argument-assertion-run"
++pass = "shape"
++tokens = "assert N . N ( # ) == S assert N . N ( # ) == S"
++shape = "assert N . N ( # ) == S assert N . N ( # ) == S"
++reason = "Consecutive asserts that a one-argument command builder returns its documented action segment (`assert block.command_mode(0) == 'setMode/0'`): one line per row of a family command table. The one-argument twin of test-command-word-assertion-run. Shape pass. Added for tests/controls/test_climate.py (the climate.md command tables, R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py and test_shading.py."
++
++[[allow]]
++id = "test-state-role-key-pairs"
++pass = "shape"
++tokens = "( N . N , S ) , ( N . N , S ) , ( N . N , S ) ,"
++shape = "( N . N , S ) , ( N . N , S ) , ( N . N , S ) ,"
++reason = "Rows pairing a typed-states field with its wire state name, iterated to check every documented role: the pinned field names against the family spec's state table. Data only. Shape pass. Added for tests/controls/test_climate.py, test_daytimer.py and test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_climate.py."
++
++[[allow]]
++id = "test-named-mode-rows"
++pass = "shape"
++tokens = "N ( N = # , N = S ) , N ( N = # , N = S ) , N ( N = # , N = S ) ,"
++shape = "N ( N = # , N = S ) , N ( N = # , N = S ) , N ( N = # , N = S ) ,"
++reason = "Three or more pinned NamedMode(id=..., name=...) records (docs/provenance/interface/aioloxone/controls/climate.pyi) written out as the expected value of a block's own {name, id} list read from the Clean fixture A.11.json. Fixture data. Shape pass. Added for tests/controls/test_climate.py and test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_inputs.py and test_lighting_structure.py."
++
++[[allow]]
++id = "test-ventilation-fixture-modes"
++snippet = '''
++NamedMode(id=0, name="Exhaust air"),
++NamedMode(id=1, name="Supply air"),
++NamedMode(id=2, name="Heat Exchanger Activated"),
++NamedMode(id=3, name="Heat exchanger deactivated"),
++'''
++reason = "The 'A11 Ventilation' block's details.modes of the Clean fixture tests/fixtures/controls/A.11.json, in fixture order, as pinned NamedMode records (docs/provenance/interface/aioloxone/controls/climate.pyi). Fixture data. Both passes. Added for tests/controls/test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_ventilation.py."
++
++[[allow]]
++id = "test-ventilation-fixture-eco-profile"
++snippet = '''
++assert [preset.name for preset in presets] == ["Eco", "Comfort", "Fall asleep", "Broken profile"]
++eco = presets[0]
++assert eco.interval_seconds == 3600
++assert eco.speed_percent == 30
++assert eco.speed_changeable is True
++assert eco.mode_ids == (0, 1)
++assert eco.default_mode == 1
++assert eco.use_case == "A11 eco use case"
++'''
++reason = "The Clean fixture A.11.json's timerProfiles names in fixture order, then its first profile asserted field by field in the pinned VentilationPreset order (docs/provenance/interface/aioloxone/controls/climate.pyi). Fixture data. Both passes. Added for tests/controls/test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_ventilation.py."
