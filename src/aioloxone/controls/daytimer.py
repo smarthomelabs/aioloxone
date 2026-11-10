@@ -519,4 +519,4 @@ class PoolDaytimer(Daytimer):
 #: The Loxone types this module owns; `aioloxone.controls.build_registry` turns
 #: this tuple into the parser's mapping (README §Registration). The last two names
 #: are the documented-uncertain ones above [I — LC-A.11-8].
-TYPES: Final[tuple[type[Control], ...]] = (Daytimer, IRCDaytimer, IRCV2Daytimer, PoolDaytimer)
+TYPES: tuple[type[Control], ...] = (Daytimer, IRCDaytimer, IRCV2Daytimer, PoolDaytimer)

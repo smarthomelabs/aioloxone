@@ -157,9 +157,9 @@ _MAX_US_MODE: Final[int] = 3
 #: refuse (README §Arguments out of range).
 _MIN_DURATION: Final[int] = 0
 
-#: `pauseUntil` sentinels: 0 none, -1 constant [D §ACControl 6675-6677].
+#: `pauseUntil` sentinel: 0 means no pause [D §ACControl 6675-6677]; -1 means a
+#: constant pause and stays an ordinary integer reading.
 _PAUSE_NONE: Final[int] = 0
-_PAUSE_CONSTANT: Final[int] = -1
 
 #: The most significant decimal the temperature formatter keeps — README
 #: §Numbers on the wire allows no float noise onto the wire.
@@ -202,24 +202,53 @@ def _integral(value: object) -> int | None:
 
 
 def _flag(value: object) -> bool | None:
-    """Decode a digital wire value, or *no information* [D digital value tables]."""
+    """Decode a digital wire value, row by row, or *no information*.
+
+    The table is `inputs.md` §Digital and nothing else: a bool is itself; a
+    number > 0 is on and a number ≤ 0 is off, so -1 (a real Loxone "not on"
+    reading) is **off** and not on; a string that parses as a number follows the
+    number rule, which makes `"0"` off; only the words `on` and `off` (trimmed,
+    any case) mean anything, because they are this decoder's own contract and no
+    document defines other words [D absence]; every other value — an empty string
+    included — carries no information, so the consumer keeps its previous state
+    [S inputs.md §Digital; the documented 0/1 rows are e.g. §SmokeAlarm
+    5255-5260].
+    """
     if isinstance(value, bool):
         return value
     number = _number(value)
     if number is not None:
-        return number != 0
+        return number > 0
     if isinstance(value, str):
         text = value.strip().lower()
-        if text in ("true", "on"):
+        if text == "on":
             return True
-        if text in ("false", "off"):
+        if text == "off":
             return False
     return None
 
 
+#: The text spellings a *details* flag carries in the structure files this lane
+#: reads. States never use them — §Digital admits only `on`/`off` there [O
+#: spelling, `tests/fixtures/controls/A.11.json`
+#: `singleComfortTemperature: "true"`, and `details.modes[].isTimer`].
+_TEXT_BOOLEAN: Final[Mapping[str, bool]] = {"true": True, "false": False}
+
+
 def _flag_or_false(value: object) -> bool:
-    """Decode a details flag whose absence means *not enabled* [D details tables]."""
-    return _flag(value) is True
+    """Decode a details flag whose absence means *not enabled* [D details tables].
+
+    A details flag is a digital value, and the structure files additionally carry
+    the words `"true"`/`"false"` for the same thing [O spelling]; unlike a live
+    digital state, an unreadable details flag means *not enabled* rather than
+    *no information*.
+    """
+    flag = _flag(value)
+    if flag is not None:
+        return flag
+    if isinstance(value, str):
+        return _TEXT_BOOLEAN.get(value.strip().lower(), False)
+    return False
 
 
 def _text(value: object) -> str | None:
@@ -891,10 +920,19 @@ def set_temperature_plan(
     if _is_manual(state):
         return () if single is None else (f"setManualTemperature/{format_temperature(single)}",)
     window_request = target_low is not None or target_high is not None
-    if window_request and state.range_possible and state.operating_mode in _AUTOMATIC_OPERATING_MODES:
-        # `active.mode` 0 is Economy - a falsy mode, so the window is chosen by
-        # identity and never by truthiness [S climate.md §Improvements].
-        window = ActiveMode.COMFORT if active.mode is None else active.mode
+    window = active.mode
+    if (
+        window_request
+        and window is not None
+        and state.range_possible
+        and state.operating_mode in _AUTOMATIC_OPERATING_MODES
+    ):
+        # `active.mode` 0 is Economy — a falsy mode, so the window is chosen by
+        # identity and never by truthiness [S climate.md §Improvements]. An active
+        # mode the table does not name (an unknown `activeMode`, for instance 99)
+        # is no window at all, so `window is None`: the plan falls through to the
+        # "anything else with one number" row instead of guessing Comfort
+        # [S climate.md §The set-temperature plan row order].
         planned = _window_plan(state, window, target_low, target_high)
         if planned is not None:
             return planned
@@ -912,11 +950,16 @@ def step_temperature_command(delta: float) -> str:
     send" result, and no caller puts an empty segment on the wire —
     `set_temperature_plan` and the control builders drop it [S README §Command
     construction, `ctl-cl-016`]. The frozen interface types this builder
-    ``-> str``, so *no command* is the empty string here instead of a distinct
-    value; the lane report carries that as an interface/spec tension.
+    ``-> str``, so *no command* is the empty string here instead of the ``null``
+    `ctl-cl-016` expects; the lane report carries that as an interface/spec
+    tension awaiting an owner ruling. An argument that is not a number is
+    **refused**: the amount is a quantity, and `"warm""` names none — the builder
+    does not quietly build nothing for it [S README §Arguments out of range].
     """
     amount = _number(delta)
-    if amount is None or amount == 0:
+    if amount is None:
+        _refuse("delta", delta)
+    if amount == 0:
         return ""
     magnitude = format_temperature(abs(amount))
     if amount > 0:
@@ -945,14 +988,10 @@ def _unit_token(lox_format: str | None) -> TemperatureUnit | None:
 
 
 def _project_unit(ms_info: MsInfo | None) -> TemperatureUnit:
-    """Fall back to `msInfo.tempUnit`: 0 = °C, 1 = °F [D §msInfo tempUnit]."""
-    reported = ms_info.temp_unit if ms_info is not None else None
-    if isinstance(reported, TemperatureUnit):
-        return reported
-    code = _integral(reported)
-    if code is not None:
-        return TemperatureUnit.FAHRENHEIT if code else TemperatureUnit.CELSIUS
-    return TemperatureUnit.CELSIUS
+    """Fall back to the project unit; an absent `msInfo` is Celsius [D §msInfo tempUnit]."""
+    if ms_info is None:
+        return TemperatureUnit.CELSIUS
+    return ms_info.temp_unit
 
 
 def temperature_unit(lox_format: str | None, ms_info: MsInfo | None) -> TemperatureUnit:
@@ -961,10 +1000,9 @@ def temperature_unit(lox_format: str | None, ms_info: MsInfo | None) -> Temperat
     A control's own `format` wins; without a unit token the project unit from
     `msInfo` decides [D §msInfo tempUnit + D format semantics].
     `aioloxone.structure.units.temperature_unit` is the library-wide owner of
-    this rule; it takes the same two inputs in the other order and the
+    the same rule; it takes the two inputs in the other order and the
     `structure` lane owns it, so this module keeps the reading of a *block's*
-    format here and returns the shared enum member (lane report: duplication
-    risk while that module is still a stub in this tree).
+    format here and returns the shared enum member.
     """
     return _unit_token(lox_format) or _project_unit(ms_info)
 
@@ -1547,10 +1585,7 @@ def _decode_speed(raw: object) -> int | None:
 
 def _decode_pause_until(raw: object) -> int | None:
     """Decode `pauseUntil`: 0 (none) and -1 (constant) are both facts [D §ACControl 6675-6677]."""
-    value = _integral(raw)
-    if value is None or value in (_PAUSE_NONE, _PAUSE_CONSTANT):
-        return value
-    return value
+    return _integral(raw)
 
 
 def _decode_vent_reason(raw: object) -> object:
@@ -2002,7 +2037,7 @@ class IRoomController(Control):
         Its ids sit in the raw state map, not in a single-value role
         [D §IRC v1 3360-3420 + climate.md §IRoomController].
         """
-        raw_states = self.raw.get("states")
+        raw_states: object = self.raw.get("states")
         if isinstance(raw_states, str):
             raw_states = _as_mapping(raw_states)
         if not isinstance(raw_states, Mapping):
@@ -2128,8 +2163,14 @@ class IRoomController(Control):
             _refuse("temperature_id", temperature_id)
         return value
 
-    def decode(self, state_name: str, raw: object) -> object | None:
-        """Decode a pushed v1 value; an unmodelled name yields no information."""
+    def _decode(self, state_name: str, raw: object) -> object | None:
+        """Decode a pushed v1 value; an unmodelled name yields no information.
+
+        Private on purpose: the frozen interface of this module declares the
+        decoder for the v2 and ventilation blocks only, so the v1 reader is
+        reached through the shared state-reading entry point, not as a name of
+        its own.
+        """
         decoder = _ROOM_CONTROLLER_DECODERS.get(state_name)
         return decoder(raw) if decoder is not None else None
 
@@ -2473,12 +2514,14 @@ class AcControl(Control):
         """Build `cancelpause` [D §ACControl 6686-6720]."""
         return "cancelpause"
 
-    def decode(self, state_name: str, raw: object) -> object | None:
+    def _decode(self, state_name: str, raw: object) -> object | None:
         """Decode a pushed AC value; an unmodelled name yields no information.
 
         `Override` 0 or false means "no override" by documentation, so it decodes
         to no information rather than to an empty record
         [D §ACControl 6675-6677]; both spellings of that state name resolve.
+        Private on purpose: the frozen interface of this module declares the
+        decoder for the v2 and ventilation blocks only.
         """
         if state_name in ("Override", "override"):
             if _integral(raw) == _PAUSE_NONE or _flag(raw) is False:
@@ -2585,7 +2628,10 @@ class Ventilation(Control):
         `speed.enabled` is false still receives its own speed, because `setTimer`
         has no "leave the speed alone" sentinel — whether the block ignores it is
         inside **LC-A.11-6**
-        [D §Ventilation 6098-6105 + I].
+        [D §Ventilation 6098-6105 + I]. A profile that records **no** speed has no
+        value to send, and `setTimer` offers no sentinel for "unchanged": the
+        builder refuses rather than invent 0 %, which would read back as an
+        explicit off [D §Ventilation 6098-6105 + S].
         """
         if preset.index not in {known.index for known in self.presets}:
             _refuse("preset", preset.index)
@@ -2598,7 +2644,9 @@ class Ventilation(Control):
             wanted = _integral(identifier)
             if wanted is None or wanted not in preset.mode_ids:
                 _refuse("mode_id", mode_id)
-        return ventilation_timer_command(preset.interval_seconds, preset.speed_percent or 0, identifier, preset.index)
+        if preset.speed_percent is None:
+            _refuse("speed_percent", preset.speed_percent)
+        return ventilation_timer_command(preset.interval_seconds, preset.speed_percent, identifier, preset.index)
 
     def command_automatic(self) -> str:
         """Stop the timer and return to automatic — `setTimer/0` [D §Ventilation 6106-6107]."""
@@ -2655,7 +2703,7 @@ class Ventilation(Control):
 
 #: The Loxone types this module owns; `aioloxone.controls.build_registry` turns
 #: this tuple into the parser's mapping (README §Registration).
-TYPES: Final[tuple[type[Control], ...]] = (
+TYPES: tuple[type[Control], ...] = (
     IRoomControllerV2,
     IRoomController,
     ClimateController,
