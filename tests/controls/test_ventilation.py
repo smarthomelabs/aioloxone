@@ -40,43 +40,57 @@ from aioloxone.controls.climate import (
     ventilation_timer_command,
 )
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure.parse import parse_structure
+from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
 
 _ROOT = Path(__file__).resolve().parents[2]
 _VECTORS = json.loads((_ROOT / "docs/spec/vectors/controls-climate.json").read_text(encoding="utf-8"))
 _CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
 _FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))
-_FIXTURE_BLOCKS: dict[str, dict[str, Any]] = {block["name"]: block for block in _FIXTURE["controls"].values()}
 
 #: The cases this file asserts; the rest belong to ``test_climate.py``.
 VENTILATION_CLAIMED = frozenset({"ctl-cl-025", "ctl-cl-026", "ctl-cl-027", "ctl-cl-028"})
 
+#: Synthetic object id in Loxone's printable 8-4-4-16 device shape [SR-4.3].
+_UUID = new_object_id("ventilation/block")
+
 
 def _fixture_block(name: str) -> Ventilation:
-    """Build one ventilation block straight from the package's ``A.11.json``."""
-    entry = _FIXTURE_BLOCKS[name]
-    return Ventilation(
-        uuid=entry.get("uuidAction", "11111111-1111-4111-8111-1111111111111111"),
-        uuid_action=entry.get("uuidAction", "11111111-1111-4111-8111-1111111111111111"),
-        type=entry["type"],
-        name=entry["name"],
-        states=entry.get("states", {}),
-        details=entry.get("details", {}),
-        raw=entry,
-        is_secured=bool(entry.get("isSecured", False)),
-    )
+    """Parse the package's ``A.11.json`` overlay and return one ventilation block."""
+    parsed = parse_structure(_FIXTURE)
+    for control in parsed.all_controls.values():
+        if control.name == name:
+            assert isinstance(control, Ventilation), f"{name} parses as {type(control).__name__}"
+            return control
+    raise AssertionError(_missing_overlay(name))
+
+
+def _missing_overlay(name: str) -> str:
+    """The message for an overlay block a test asks for but the file does not carry."""
+    return f"{name} is not in the A.11 overlay"
 
 
 def _block(**details: Any) -> Ventilation:
     """Build a ventilation block whose ``details`` are the keyword arguments."""
-    return Ventilation(
-        uuid="11111111-1111-4111-8111-1111111111111111",
-        uuid_action="11111111-1111-4111-8111-1111111111111111",
-        type="Ventilation",
-        name="Ventilation Block",
-        states={},
+    entry = make_control(
+        "Ventilation",
+        name="Ventilation block",
+        label="ventilation/block",
+        uuid=_UUID,
+        uuid_action=_UUID,
         details=details,
-        raw={"states": {}, "details": details},
     )
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    control = parse_structure(document).all_controls[entry["uuidAction"]]
+    assert isinstance(control, Ventilation)
+    return control
+
+
+def test_synthetic_ids_use_the_device_shape() -> None:
+    """The ids this file mints are Loxone's printable 8-4-4-16 device shape [SR-4.3]."""
+    assert OBJECT_ID_RE.fullmatch(_UUID), _UUID
+    assert OBJECT_ID_RE.fullmatch(_block().uuid), "the parsed block carries the same shape"
 
 
 def _wrong(value: object) -> Any:
@@ -244,7 +258,9 @@ def test_overwrite_until_and_the_other_documented_states() -> None:
     assert block.decode("controlInfo", '{"level": 1, "desc": "Filter"}') == {"level": 1, "desc": "Filter"}
     assert block.decode("controlInfo", 0) is None
     assert block.decode("presence", 1) is True
-    assert block.decode("presence", "false") is False
+    assert block.decode("presence", "false") is None, "only `on`/`off` are digital words [S inputs.md §Digital]"
+    assert block.decode("presence", "off") is False
+    assert block.decode("presence", -1) is False
     assert block.decode("mode", 2) == 2, "the airflow mode is an id of the block's own list [D 6071-6072]"
     assert block.decode("presenceMin", 0) == 0.0
     assert block.decode("presenceMax", "55") == 55.0
@@ -383,8 +399,19 @@ def test_command_preset_uses_the_profiles_own_values() -> None:
     _refusal(lambda: no_default.command_preset(profile))
     _refusal(lambda: no_default.command_preset(profile, 4))
     listed = _block(modes=[{"id": 4, "name": "Only"}], timerProfiles=[{"name": "One", "interval": 60, "modes": [4]}])
-    (only,) = listed.presets
-    assert listed.command_preset(only, 4) == "setTimer/60/0/4/0"
+    (no_speed,) = listed.presets
+    # A profile that records **no** speed has no value for `{speed}`, and
+    # `setTimer` has no "leave the speed alone" sentinel: the builder refuses
+    # rather than invent 0 %, which the block would read as an explicit off and
+    # the consumer would display as one [D §Ventilation 6098-6105 + S].
+    _refusal(lambda: listed.command_preset(no_speed))
+    _refusal(lambda: listed.command_preset(no_speed, 4))
+    zeroed = _block(
+        modes=[{"id": 4, "name": "Only"}],
+        timerProfiles=[{"name": "Zero", "interval": 60, "modes": [4], "speed": {"value": 0}}],
+    )
+    (zero,) = zeroed.presets
+    assert zeroed.command_preset(zero, 4) == "setTimer/60/0/4/0", "an explicit 0 % is sent as 0 %"
 
 
 def test_intensity_and_filter_commands() -> None:

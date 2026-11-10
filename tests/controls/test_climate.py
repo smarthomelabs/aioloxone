@@ -14,9 +14,10 @@ from __future__ import annotations
 import ast
 import json
 from collections.abc import Callable
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, Protocol, cast
 
 import pytest
 from hypothesis import given, settings
@@ -74,22 +75,33 @@ from aioloxone.controls.climate import (
     ventilation_presets,
 )
 from aioloxone.errors import LoxoneArgumentError
-from aioloxone.structure.model import Control, MsInfo
+from aioloxone.structure.model import Control, MsInfo, Structure
+from aioloxone.structure.parse import parse_structure
 from aioloxone.structure.units import TemperatureUnit
+from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
 
 _ROOT = Path(__file__).resolve().parents[2]
 _STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/climate.pyi"
+_SOURCE = _ROOT / "src/aioloxone/controls/climate.py"
 _VECTORS = json.loads((_ROOT / "docs/spec/vectors/controls-climate.json").read_text(encoding="utf-8"))
 _CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
 _FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))
-_FIXTURE_BLOCKS: dict[str, dict[str, Any]] = {block["name"]: block for block in _FIXTURE["controls"].values()}
 
-#: The Loxone printable uuid form: 8-4-4-16 [README §Vectors].
-_UUID = "11111111-1111-4111-8111-1111111111111111"
+#: Synthetic object ids in Loxone's printable 8-4-4-16 device shape — the only
+#: shape new synthetic material may use [SR-4.3, `fixtures.OBJECT_ID_RE`].
+_UUID = new_object_id("climate/block")
 
 
 #: A boolean is not a code and not a number anywhere in this family [README §Value reading].
 _BOOL_IS_NOT_A_CODE: object = True
+
+#: A digital payload that arrives as a real boolean [S inputs.md §Digital].
+_BOOL_ON: object = True
+_BOOL_OFF: object = False
+
+#: Values a digital state has no row for: none of them says on or off
+#: [S inputs.md §Digital, "empty string, everything else → None"].
+_SAYS_NOTHING: Final[tuple[object, ...]] = ("true", "false", "yes", "", "   ", "warm", None, [], {}, b"on")
 
 
 def _wrong(value: object) -> Any:
@@ -97,10 +109,9 @@ def _wrong(value: object) -> Any:
     return cast("Any", value)
 
 
-#: Synthetic uuids of the ``A.11.json`` blocks this file reads back.
-_SRC = "a1100000-0000-4000-8000-00000000000000aa"
-_AC = "a1100000-0000-4000-8000-0000000000000004"
-_FANCOIL = "a1100000-0000-4000-8000-00000000000000ab"
+#: The synthetic uuid this file places in role slots that need a state reference.
+_SRC = new_object_id("climate/linked-source")
+_AC = new_object_id("climate/linked-ac")
 
 #: The cases ``test_ventilation.py`` asserts, kept here only so the partition of
 #: the vector file is checked in both directions.
@@ -119,6 +130,19 @@ def _case(case_id: str) -> dict[str, Any]:
     return _CASES[case_id]
 
 
+def _parse_control(entry: dict[str, Any]) -> Any:
+    """Parse one control entry through the real parser and return the model object.
+
+    The house comes from ``tests/controls/fixtures.py`` so the rooms, categories
+    and ``msInfo`` a control can be resolved against are the shared synthetic
+    ones; only the ``controls`` section is replaced by the entry under test.
+    """
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    parsed = parse_structure(document)
+    return parsed.all_controls[entry["uuidAction"]]
+
+
 def _block[T: Control](
     cls: type[T],
     *,
@@ -126,46 +150,75 @@ def _block[T: Control](
     details: dict[str, Any] | None = None,
     raw: dict[str, Any] | None = None,
 ) -> T:
-    """Build one control of ``cls`` with the fields the layer reads."""
-    return cls(
+    """Build one control of ``cls`` through ``fixtures.make_control`` and the parser.
+
+    ``states`` is the file's **role map** (role name → state uuid), never live
+    values [D §IRCv2 3044-3224]; a test hands a wire value to the decoder
+    directly. ``raw`` merges extra members verbatim, which is how an inline-JSON
+    text state map or a missing member is built.
+    """
+    entry = make_control(
+        cls.loxone_type,
+        name=f"{cls.loxone_type} block",
+        label=f"climate/{cls.loxone_type}",
         uuid=_UUID,
         uuid_action=_UUID,
-        type=cls.loxone_type,
-        name="Climate Block",
         states=states or {},
         details=details or {},
-        raw=raw if raw is not None else {"states": (states or {}), "details": (details or {})},
+        raw=raw,
     )
+    return cast("T", _parse_control(entry))
+
+
+def _fixture_control(name: str) -> Control:
+    """Parse the package's ``A.11.json`` overlay and return one named block."""
+    for control in _fixture_structure().all_controls.values():
+        if control.name == name:
+            return control
+    missing = f"{name} is not in the A.11 overlay"
+    raise AssertionError(missing)
+
+
+@lru_cache(maxsize=1)
+def _fixture_structure() -> Structure:
+    """The overlay document parsed once through the real parser."""
+    return parse_structure(_FIXTURE)
 
 
 def _fixture_block[T: Control](cls: type[T], name: str) -> T:
-    """Build one control straight from the package's ``A.11.json`` block."""
-    entry = _FIXTURE_BLOCKS[name]
-    return cls(
-        uuid=entry.get("uuidAction", _UUID),
-        uuid_action=entry.get("uuidAction", _UUID),
-        type=entry["type"],
-        name=entry["name"],
-        states=entry.get("states", {}),
-        details=entry.get("details", {}),
-        raw=entry,
-        is_secured=bool(entry.get("isSecured", False)),
-    )
+    """Return one block of the package's ``A.11.json`` overlay, parsed for real."""
+    control = _fixture_control(name)
+    assert isinstance(control, cls), f"{name} parses as {type(control).__name__}, not {cls.__name__}"
+    return control
 
 
 def _role(name: str, key: str) -> Any:
-    """The value the fixture's state map carries for one documented role."""
-    return _FIXTURE_BLOCKS[name]["states"].get(key)
+    """The value the overlay's role map carries for one documented role."""
+    return _fixture_control(name).states.get(key)
 
 
 def _detail(name: str, key: str) -> Any:
-    """The value the fixture's details map carries for one documented key."""
-    return _FIXTURE_BLOCKS[name]["details"].get(key)
+    """The value the overlay's details map carries for one documented key."""
+    return _fixture_control(name).details.get(key)
 
 
-def _ms_info_with_unit(raw_unit: object) -> MsInfo:
-    """An `msInfo` whose tempUnit is still the raw 0/1 the Miniserver sends."""
-    return MsInfo(temp_unit=cast("TemperatureUnit", raw_unit))
+class _PrivateReader(Protocol):
+    """The shape of a block's private state reader [interface: not a public name]."""
+
+    def _decode(self, state_name: str, raw: object) -> object | None: ...
+
+
+def _read(block: Control, state_name: str, raw: object) -> object | None:
+    """Read one pushed value with a block's **private** state reader.
+
+    The frozen interface of `aioloxone.controls.climate` declares the public
+    `decode` for the v2 and ventilation blocks only, so the v1 and AcControl
+    readers are private helpers reached by the shared state-reading path. This is
+    the one place the private name appears, so the test still pins the reader
+    without widening the module's public surface.
+    """
+    reader = cast("_PrivateReader", block)._decode  # noqa: SLF001 - pinned private by the interface
+    return reader(state_name, raw)
 
 
 def _refusal(call: Callable[..., object], word: str = "argument_out_of_range") -> LoxoneArgumentError:
@@ -233,6 +286,115 @@ def test_view_field_names_match_the_frozen_interface() -> None:
         own = [field.name for field in fields(declared_class) if field.name not in skip]
         assert own == stub_fields, class_name
     assert checked >= 15
+
+
+def test_no_public_name_beyond_the_snapshot() -> None:
+    """Every public name this module defines is one the frozen snapshot declares.
+
+    The snapshot gives the public `decode` to the v2 and ventilation blocks only,
+    so `AcControl` and `IRoomController` hold theirs as a private `_decode`; an
+    extra public name here would be a signature no owner ruling has pinned.
+    """
+    _, names = _stub_declarations(_STUB)
+    declared_names = names | _stub_all_names(_STUB)
+    extra = sorted(_module_public_names(_SOURCE) - declared_names)
+    assert extra == [], f"public names the snapshot does not declare: {extra}"
+    assert set(climate_module.__all__) <= declared_names
+    members = _stub_class_members(_STUB)
+    for class_name, declared_members in members.items():
+        declared_class = getattr(climate_module, class_name)
+        inherited: set[str] = set()
+        for parent in getattr(declared_class, "__mro__", ()):
+            if parent.__module__ != climate_module.__name__:
+                inherited |= {name for name in vars(parent) if not name.startswith("_")}
+        own = {name for name in vars(declared_class) if not name.startswith("_")}
+        assert own - declared_members - inherited == set(), class_name
+
+
+def _stub_class_members(path: Path) -> dict[str, set[str]]:
+    """The public members each class of the frozen snapshot declares."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    members: dict[str, set[str]] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        found: set[str] = set()
+        for statement in node.body:
+            name: str | None = None
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                name = statement.name
+            elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                name = statement.target.id
+            elif isinstance(statement, ast.Assign):
+                found.update(target.id for target in statement.targets if isinstance(target, ast.Name))
+            if name is not None and not name.startswith("_"):
+                found.add(name)
+        members[node.name] = found
+    return members
+
+
+def _stub_all_names(path: Path) -> set[str]:
+    """The snapshot's own ``__all__`` - the names it re-exports without declaring."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            values = (element for element in getattr(node.value, "elts", []) if isinstance(element, ast.Constant))
+            return {element.value for element in values if isinstance(element.value, str)}
+    return set()
+
+
+def _module_public_names(path: Path) -> set[str]:
+    """The names one module defines at top level and does not underscore."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if not node.name.startswith("_"):
+                found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            found.update(
+                target.id for target in node.targets if isinstance(target, ast.Name) and not target.id.startswith("_")
+            )
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+            if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                found.add(target.id)
+    return found
+
+
+def _stub_annotations(path: Path) -> dict[str, str]:
+    """The module-level annotations the snapshot carries, as source text."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.target.id: ast.unparse(node.annotation)
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
+
+
+def test_module_annotations_match_the_snapshot() -> None:
+    """A module-level constant keeps the snapshot's own annotation.
+
+    The snapshot pins `TYPES` as a plain `tuple[type[Control], ...]` while the
+    counts and flags are `Final[...]`: adding `Final` here would be a different
+    declaration than the one the owner froze, and `interface_check.py` reads the
+    annotation, not the value.
+    """
+    pinned = _stub_annotations(_STUB)
+    written = _stub_annotations(_SOURCE)
+    drift = {name: (pinned[name], written.get(name)) for name in pinned if written.get(name) != pinned[name]}
+    assert drift == {}
+
+
+def test_synthetic_ids_use_the_device_shape() -> None:
+    """Every id this file mints is Loxone's printable 8-4-4-16 device shape [SR-4.3].
+
+    A five-group id (8-4-4-4-16) is not a Loxone object id, and a test that hands
+    one to a reader pins a shape no Miniserver sends.
+    """
+    minted = (_UUID, _SRC, _AC, _block(IRoomControllerV2).uuid, _block(AcControl).uuid_action)
+    for identifier in minted:
+        assert OBJECT_ID_RE.fullmatch(identifier), identifier
 
 
 def test_no_given_key_is_named_current() -> None:
@@ -633,11 +795,100 @@ def test_plan_falls_back_to_the_absolute_comfort_step() -> None:
     assert set_temperature_plan(_plan_state()) == ()
 
 
+def test_plan_refuses_to_guess_a_window_for_an_unknown_active_mode() -> None:
+    """An `activeMode` the mode table does not name is **no window** [S climate.md §The set-temperature plan].
+
+    The rule list has no "unknown activeMode" row, so such a request belongs to
+    the "anything else with one number" row. Choosing Comfort here would write two
+    absolute comfort temperatures the caller never asked for, and an
+    out-of-range `activeMode` is exactly what a newer firmware can report
+    [README §Value reading 3].
+    """
+    unknown = _plan_state(active_state=active_state_from_raw(99))
+    assert unknown.active_state.mode is None, "99 names no mode, so there is no window"
+    assert set_temperature_plan(unknown, target_low=20.0, target_high=24.0) == ("setComfortModeTemp/20",)
+    # Only the heating-side number is "one number" for the absolute row: a lone
+    # cool bound has no documented absolute command to become (the lane report
+    # carries the wording question for climate.md §The set-temperature plan).
+    assert set_temperature_plan(unknown, target_high=24.0) == ()
+    assert set_temperature_plan(unknown, target=24.0) == ("setComfortModeTemp/24",)
+    assert set_temperature_plan(unknown) == ()
+    # The named windows still take their own rows.
+    comfort = replace(unknown, active_state=active_state_from_raw(int(ActiveMode.COMFORT)))
+    assert set_temperature_plan(comfort, target_low=20.0, target_high=25.0) == (
+        "setComfortTemperature/20",
+        "setComfortTemperatureCool/25",
+    )
+
+
+# --- the shared digital decode ---------------------------------------------
+
+
+def test_digital_reader_follows_the_shared_table_row_by_row() -> None:
+    """`inputs.md` §Digital is the decoder's contract — and it is not "not off" [S].
+
+    The rows, on a real digital state (`openWindow`): a bool is itself; a number
+    > 0 is on and a number <= 0 is off, -1 included; a numeric string follows the
+    number rule, so `"0"` is **off**; only `on`/`off` are words (trimmed, any
+    case); everything else says nothing [D 0/1 tables, e.g. §SmokeAlarm
+    5255-5260 + S].
+    """
+    block = _block(IRoomControllerV2)
+    assert block.decode("openWindow", _BOOL_ON) is True
+    assert block.decode("openWindow", _BOOL_OFF) is False
+    for on in (1, 2, 0.5, "1", "2", "0.5", " 1 ", "on", "ON", " On "):
+        assert block.decode("openWindow", on) is True, on
+    for off in (0, -1, -0.5, "0", "0.0", "-1", "off", "OFF", " Off "):
+        assert block.decode("openWindow", off) is False, off
+    for says_nothing in _SAYS_NOTHING:
+        assert block.decode("openWindow", says_nothing) is None, says_nothing
+
+
+def test_the_text_boolean_is_a_details_spelling_never_a_state_spelling() -> None:
+    """`singleComfortTemperature: "true"` is the one text boolean the sources carry [O spelling].
+
+    ``tests/fixtures/controls/A.11.json`` carries that details flag as `"true"`
+    text and as a JSON boolean, so a *details* flag reads both; a live digital
+    state reads neither, because §Digital admits only `on`/`off` there and every
+    other text says "keep the previous state".
+    """
+    as_text = _block(IRoomControllerV2, details={"singleComfortTemperature": "true"})
+    assert as_text.typed_details.single_comfort_temperature is True
+    as_words = _block(IRoomControllerV2, details={"SingleComfortTemperature": "off"})
+    assert as_words.typed_details.single_comfort_temperature is False
+    unreadable = _block(IRoomControllerV2, details={"singleComfortTemperature": "warm"})
+    # A details flag that says nothing is not enabled - the state rule (keep the
+    # previous state) does not apply to a configuration read [S].
+    assert unreadable.typed_details.single_comfort_temperature is False
+    heat_only = _fixture_block(IRoomControllerV2, "A11 Heat Only Controller")
+    assert heat_only.typed_details.single_comfort_temperature is True
+    assert _block(IRoomControllerV2).decode("openWindow", "true") is None
+
+
+def test_ac_status_minus_one_reads_off() -> None:
+    """A negative `status` is off: §Digital puts every number <= 0 on the off row [S]."""
+    assert ac_action(-1, 2) is ClimateAction.OFF
+    assert ac_climate_mode(-1, 2) is ClimateMode.OFF
+    assert ac_action("0", 2) is ClimateAction.OFF
+    assert ac_action("true", 2) is ClimateAction.OFF, "a text boolean is not a power reading [S]"
+    assert ac_action("off", 2) is ClimateAction.OFF
+    assert ac_action(None, 2) is ClimateAction.OFF, "no information is not on [S README §Value reading 1]"
+    assert ac_action(1, 2) is ClimateAction.HEATING
+
+
 def test_step_command_spells_the_amount() -> None:
     assert step_temperature_command(0.5) == "increasetemperature/0.5"
     assert step_temperature_command(-1) == "decreasetemperature/1"
+    # `ctl-cl-016` expects *no command* for a zero delta; the frozen interface
+    # types this builder ``-> str``, so the library's no-command value here is
+    # "" and the case is reported as a BLOCKED interface/spec conflict rather
+    # than papered over. An argument that is not a number is a different thing:
+    # it is refused, not silently turned into no command [README §Arguments out
+    # of range].
     assert step_temperature_command(0) == ""
-    assert step_temperature_command(_wrong("still")) == ""
+    with pytest.raises(LoxoneArgumentError) as refused:
+        step_temperature_command(_wrong("still"))
+    assert refused.value.reason == "argument_out_of_range"
 
 
 # --- the temperature unit --------------------------------------------------
@@ -657,8 +908,8 @@ def test_temperature_unit_falls_back_to_the_project_unit() -> None:
         assert temperature_unit(fmt, fahrenheit) is TemperatureUnit.FAHRENHEIT
         assert temperature_unit(fmt, celsius) is TemperatureUnit.CELSIUS
     assert temperature_unit("%.1f°K", None) is TemperatureUnit.CELSIUS
-    assert temperature_unit(None, _ms_info_with_unit(1)) is TemperatureUnit.FAHRENHEIT
-    assert temperature_unit(None, _ms_info_with_unit(0)) is TemperatureUnit.CELSIUS
+    assert temperature_unit(None, MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)) is TemperatureUnit.FAHRENHEIT
+    assert temperature_unit(None, MsInfo(temp_unit=TemperatureUnit.CELSIUS)) is TemperatureUnit.CELSIUS
     assert temperature_unit(None, None) is TemperatureUnit.CELSIUS
     assert temperature_unit(None, MsInfo()) is TemperatureUnit.CELSIUS
 
@@ -714,9 +965,10 @@ def test_v2_details_read_the_configured_block() -> None:
     assert details.connected_inputs == 5
     assert details.possible_capabilities == CapabilityBits(3)
     assert details.single_comfort_temperature is False
-    assert details.linked_ac_controls == (_AC,)
-    assert details.linked_fancoils == ({"fanspeedSteps": 4, "useFancoil": True, "uuid": _FANCOIL},)
-    assert details.sources == (SourceRef(name="A11 Input Source", uuid=_SRC),)
+    overlay = "A11 Dual Controller"
+    assert details.linked_ac_controls == (_detail(overlay, "linkedAcControls")[0],)
+    assert details.linked_fancoils == ({**_detail(overlay, "linkedFancoils")[0]},)
+    assert details.sources == (SourceRef(name="A11 Input Source", uuid=_detail(overlay, "sources")[0]["uuid"]),)
 
 
 def test_v2_detail_defaults_and_inline_json_spellings() -> None:
@@ -770,14 +1022,15 @@ def test_v2_capabilities_fall_back_to_an_inline_runtime_mask() -> None:
     """`states.capabilities` is a role; only an inline number can serve as a mask [D 3193-3200]."""
     from_role = _block(IRoomControllerV2, states={"capabilities": _SRC})
     assert from_role.range_possible is False
-    inline = _block(IRoomControllerV2, states={"capabilities": 3})
+    inline = _block(IRoomControllerV2, states={"capabilities": "3"})
     assert inline.range_possible is True
 
 
 def test_v2_temperature_unit_method() -> None:
     block = _fixture_block(IRoomControllerV2, "A11 Dual Controller")
     assert block.temperature_unit() is TemperatureUnit.CELSIUS
-    assert _block(IRoomControllerV2).temperature_unit(_ms_info_with_unit(1)) is TemperatureUnit.FAHRENHEIT
+    fahrenheit_info = MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)
+    assert _block(IRoomControllerV2).temperature_unit(fahrenheit_info) is TemperatureUnit.FAHRENHEIT
 
 
 def test_v2_override_and_stop_override_spellings() -> None:
@@ -859,8 +1112,12 @@ def test_v2_decodes_the_documented_states() -> None:
     assert block.decode("overrideReason", 99) == "unknown"
     assert block.decode("capabilities", 3) == CapabilityBits(3)
     assert block.decode("capabilities", -1) is None
-    assert block.decode("openWindow", "true") is True
+    nothing_opens = block.decode("openWindow", "true")
+    assert nothing_opens is None, "`true` is no word a digital state knows [S inputs.md §Digital]"
+    assert block.decode("openWindow", "on") is True
+    assert block.decode("openWindow", " Off ") is False
     assert block.decode("openWindow", 0) is False
+    assert block.decode("openWindow", -1) is False, "a negative number is off, never on [S inputs.md §Digital]"
     assert block.decode("temperatureBoundaryInfo", "2") == 2
     assert block.decode("someFutureState", 1) is None, "a newer key decodes as no information"
 
@@ -967,9 +1224,9 @@ def test_irc_v1_views_read_roles_and_temperature_table() -> None:
 
 def test_irc_v1_temperature_uuids_come_from_the_raw_state_map() -> None:
     """`temperatures` is a list state: its uuids are read raw, not as a role [D §IRC v1 3360-3420]."""
-    entry = _FIXTURE_BLOCKS["A11 Legacy Controller"]
     block = _fixture_block(IRoomController, "A11 Legacy Controller")
-    assert block.temperature_uuids() == tuple(entry["states"]["temperatures"])
+    listed = cast("dict[str, Any]", block.raw["states"])["temperatures"]
+    assert block.temperature_uuids() == tuple(listed)
     assert _block(IRoomController).temperature_uuids() == ()
     single = _block(IRoomController, states={"temperatures": _SRC})
     assert single.temperature_uuids() == (_SRC,)
@@ -1065,20 +1322,21 @@ def test_irc_v1_temperature_index_follows_the_mode() -> None:
 
 def test_irc_v1_decode() -> None:
     block = _block(IRoomController)
-    assert block.decode("mode", "2") == 2
-    assert block.decode("mode", raw=True) is None
-    assert block.decode("serviceMode", 3) == 3
-    assert block.decode("currHeatTempIx", "1") == 1
-    assert block.decode("currCoolTempIx", None) is None
-    assert block.decode("manualMode", 4) == 4
-    assert block.decode("tempActual", 0) == 0.0
-    assert block.decode("tempTarget", "21.5") == 21.5
-    assert block.decode("override", 0) == 0, "0 means no override timer, and it is a fact [D §IRC v1]"
-    assert block.decode("overrideTotal", 30) == 30
-    assert block.decode("openWindow", 1) is True
-    assert block.decode("stop", "true") is True
-    assert block.decode("error", "2") == 2
-    assert block.decode("temperatures", 1) is None, "a list state has no single-value decoder"
+    assert _read(block, "mode", "2") == 2
+    assert _read(block, "mode", raw=True) is None
+    assert _read(block, "serviceMode", 3) == 3
+    assert _read(block, "currHeatTempIx", "1") == 1
+    assert _read(block, "currCoolTempIx", None) is None
+    assert _read(block, "manualMode", 4) == 4
+    assert _read(block, "tempActual", 0) == 0.0
+    assert _read(block, "tempTarget", "21.5") == 21.5
+    assert _read(block, "override", 0) == 0, "0 means no override timer, and it is a fact [D §IRC v1]"
+    assert _read(block, "overrideTotal", 30) == 30
+    assert _read(block, "openWindow", 1) is True
+    assert _read(block, "stop", "true") is None, "a text boolean is not a digital value [S inputs.md §Digital]"
+    assert _read(block, "stop", "on") is True
+    assert _read(block, "error", "2") == 2
+    assert _read(block, "temperatures", 1) is None, "a list state has no single-value decoder"
 
 
 # --- ClimateController -----------------------------------------------------
@@ -1290,30 +1548,32 @@ def test_ac_setoverride_slots() -> None:
 
 def test_ac_decode() -> None:
     block = _block(AcControl)
-    assert block.decode("status", 1) is True
-    assert block.decode("status", 0) is False
-    assert block.decode("mode", "3") == 3
-    assert block.decode("fan", 2) == 2
-    assert block.decode("defaultFan", 1) == 1
-    assert block.decode("ventMode", 4) == 4
-    assert block.decode("pauseUntil", 0) == 0, "0 = no pause, a fact [D §ACControl 6675-6677]"
-    assert block.decode("pauseUntil", -1) == -1, "-1 = constant pause"
-    assert block.decode("pauseUntil", 1_700_000_000) == 1_700_000_000
-    assert block.decode("pauseUntil", None) is None
-    assert block.decode("pauseReason", 3) == 3
-    assert block.decode("pauseTime", 60) == 60
-    assert block.decode("temperature", 0) == 0.0
-    assert block.decode("targetTemperature", "21.5") == 21.5
-    assert block.decode("silentMode", "true") is True
-    assert block.decode("minTemp", 16) == 16.0
-    assert block.decode("maxTemp", "warm") is None
-    assert block.decode("settings", '{"a":1}') == {"a": 1}
-    assert block.decode("settings", 0) is None
-    assert block.decode("Override", 0) is None, "Override 0 means no override by documentation [D 6675-6677]"
-    assert block.decode("override", "false") is None
-    assert block.decode("Override", '{"mode":2}') == {"mode": 2}
-    assert block.decode("override", '{"mode":2}') == {"mode": 2}, "both spellings of the state name resolve"
-    assert block.decode("someFutureState", 1) is None
+    assert _read(block, "status", 1) is True
+    assert _read(block, "status", 0) is False
+    assert _read(block, "mode", "3") == 3
+    assert _read(block, "fan", 2) == 2
+    assert _read(block, "defaultFan", 1) == 1
+    assert _read(block, "ventMode", 4) == 4
+    assert _read(block, "pauseUntil", 0) == 0, "0 = no pause, a fact [D §ACControl 6675-6677]"
+    assert _read(block, "pauseUntil", -1) == -1, "-1 = constant pause"
+    assert _read(block, "pauseUntil", 1_700_000_000) == 1_700_000_000
+    assert _read(block, "pauseUntil", None) is None
+    assert _read(block, "pauseReason", 3) == 3
+    assert _read(block, "pauseTime", 60) == 60
+    assert _read(block, "temperature", 0) == 0.0
+    assert _read(block, "targetTemperature", "21.5") == 21.5
+    assert _read(block, "silentMode", "true") is None, "only `on`/`off` are digital words [S inputs.md §Digital]"
+    assert _read(block, "silentMode", "on") is True
+    assert _read(block, "silentMode", -1) is False
+    assert _read(block, "minTemp", 16) == 16.0
+    assert _read(block, "maxTemp", "warm") is None
+    assert _read(block, "settings", '{"a":1}') == {"a": 1}
+    assert _read(block, "settings", 0) is None
+    assert _read(block, "Override", 0) is None, "Override 0 means no override by documentation [D 6675-6677]"
+    assert _read(block, "override", "false") is None
+    assert _read(block, "Override", '{"mode":2}') == {"mode": 2}
+    assert _read(block, "override", '{"mode":2}') == {"mode": 2}, "both spellings of the state name resolve"
+    assert _read(block, "someFutureState", 1) is None
 
 
 def test_v2_plan_method_delegates_to_the_module_plan() -> None:
@@ -1479,6 +1739,18 @@ def test_active_mode_decodes_only_on_the_flag(raw: int) -> None:
     else:
         assert state.is_known is False
     assert (state.mode is not None) or (state.custom is not None) is state.is_known
+
+
+@given(st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False) | st.text() | st.none())
+@settings(max_examples=80)
+def test_the_digital_decoder_is_total_and_never_invents_a_state(value: object) -> None:
+    """§Digital is a total contract: True, False, or *no information* — never a guess [S]."""
+    decoded = _block(IRoomControllerV2).decode("openWindow", value)
+    assert decoded is True or decoded is False or decoded is None
+    if isinstance(value, bool):
+        assert decoded is value
+    elif isinstance(value, (int, float)):
+        assert decoded is (value > 0)
 
 
 @given(st.binary(max_size=64) | st.text(max_size=64) | st.lists(st.none() | st.integers(), max_size=4))

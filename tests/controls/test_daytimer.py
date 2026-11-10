@@ -56,7 +56,9 @@ from aioloxone.controls.daytimer import (
     stop_override_command,
 )
 from aioloxone.protocol.tables import DaytimerTableEntry
-from aioloxone.structure.model import Control
+from aioloxone.structure.model import Control, Structure
+from aioloxone.structure.parse import parse_structure
+from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
 
 _ROOT = Path(__file__).resolve().parents[2]
 _VECTORS = json.loads(
@@ -64,12 +66,12 @@ _VECTORS = json.loads(
 )
 _CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
 _FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))
-_FIXTURE_BLOCKS: dict[str, dict[str, Any]] = {block["name"]: block for block in _FIXTURE["controls"].values()}
 
 #: Every daytimer case of that vector file; the rest belong to other lanes.
 DAYTIMER_CLAIMED = frozenset({"ctl-dt-001", "ctl-dt-002", "ctl-dt-003", "ctl-dt-004", "ctl-dt-005"})
 
-_UUID = "11111111-1111-4111-8111-1111111111111111"
+#: Synthetic object id in Loxone's printable 8-4-4-16 device shape [SR-4.3].
+_UUID = new_object_id("daytimer/block")
 
 
 def _wrong(value: object) -> Any:
@@ -98,38 +100,66 @@ def _moment(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute)
 
 
+def test_synthetic_ids_use_the_device_shape() -> None:
+    """The ids this file mints are Loxone's printable 8-4-4-16 device shape [SR-4.3]."""
+    assert OBJECT_ID_RE.fullmatch(_UUID), _UUID
+    assert OBJECT_ID_RE.fullmatch(_block(Daytimer).uuid), "the parsed block carries the same shape"
+
+
+def _parse_control(entry: dict[str, Any]) -> Any:
+    """Parse one control entry through the real parser and return the model object."""
+    document = load_synthetic_house()
+    document["controls"] = {entry["uuidAction"]: entry}
+    return parse_structure(document).all_controls[entry["uuidAction"]]
+
+
 def _block[T: Daytimer](
     cls: type[T],
     *,
     states: dict[str, Any] | None = None,
     details: dict[str, Any] | None = None,
 ) -> T:
-    return cls(
+    """Build one daytimer block through ``fixtures.make_control`` and the parser."""
+    entry = make_control(
+        cls.loxone_type,
+        name=f"{cls.loxone_type} block",
+        label=f"daytimer/{cls.loxone_type}",
         uuid=_UUID,
         uuid_action=_UUID,
-        type=cls.loxone_type,
-        name="Daytimer Block",
         states=states or {},
         details=details or {},
-        raw={"states": (states or {}), "details": (details or {})},
     )
+    control = _parse_control(entry)
+    assert isinstance(control, cls), f"{cls.loxone_type} parses as {type(control).__name__}"
+    return control
+
+
+def _fixture_structure() -> Structure:
+    """The overlay document parsed once through the real parser."""
+    return parse_structure(_FIXTURE)
+
+
+def _fixture_control(name: str) -> Control:
+    """Return one named block of the package's ``A.11.json`` overlay."""
+    for control in _fixture_structure().all_controls.values():
+        if control.name == name:
+            return control
+    raise AssertionError(_missing_overlay(name))
+
+
+def _missing_overlay(name: str) -> str:
+    """The message for an overlay block a test asks for but the file does not carry."""
+    return f"{name} is not in the A.11 overlay"
 
 
 def _fixture_block[T: Daytimer](cls: type[T], name: str) -> T:
-    entry = _FIXTURE_BLOCKS[name]
-    return cls(
-        uuid=entry.get("uuidAction", _UUID),
-        uuid_action=entry.get("uuidAction", _UUID),
-        type=entry["type"],
-        name=entry["name"],
-        states=entry.get("states", {}),
-        details=entry.get("details", {}),
-        raw=entry,
-    )
+    control = _fixture_control(name)
+    assert isinstance(control, cls), f"{name} parses as {type(control).__name__}, not {cls.__name__}"
+    return control
 
 
 def _fixture_value(name: str, key: str) -> Any:
-    return _FIXTURE_BLOCKS[name]["states"].get(key)
+    return _fixture_control(name).states.get(key)
 
 
 # --- the vector cases ------------------------------------------------------
@@ -516,6 +546,7 @@ def test_weekday_base_is_the_only_flip(weekday: int) -> None:
 # --- the frozen interface ---------------------------------------------------
 
 _STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/daytimer.pyi"
+_SOURCE = _ROOT / "src/aioloxone/controls/daytimer.py"
 
 
 def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
@@ -563,3 +594,70 @@ def test_view_field_names_match_the_frozen_interface() -> None:
         own = [field.name for field in fields(declared_class) if field.name not in skip]
         assert own == stub_fields, class_name
     assert checked >= 4, "the schedule, the two views and the four control classes are checked"
+
+
+def test_no_public_name_beyond_the_snapshot() -> None:
+    """Every public name this module defines is one the frozen snapshot declares.
+
+    A public name the owner has not pinned would be a second surface for the same
+    behaviour, and the daytimer lane's classes reach their schedule view through
+    the names the snapshot already carries.
+    """
+    _, names = _stub_declarations(_STUB)
+    declared_names = names | _stub_all_names(_STUB)
+    own_public = _module_public_names(_SOURCE)
+    extra = sorted(own_public - declared_names)
+    assert extra == [], f"public names the snapshot does not declare: {extra}"
+    assert set(daytimer_module.__all__) <= declared_names
+
+
+def _stub_annotations(path: Path) -> dict[str, str]:
+    """The module-level annotations the snapshot carries, as source text."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.target.id: ast.unparse(node.annotation)
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+    }
+
+
+def test_module_annotations_match_the_snapshot() -> None:
+    """A module-level constant keeps the snapshot's own annotation.
+
+    The snapshot pins `TYPES` as a plain `tuple[type[Control], ...]` while the
+    minute counts are `Final[...]`: `Final` here would be a different declaration
+    than the one the owner froze, and `interface_check.py` reads the annotation.
+    """
+    pinned = _stub_annotations(_STUB)
+    written = _stub_annotations(_SOURCE)
+    drift = {name: (pinned[name], written.get(name)) for name in pinned if written.get(name) != pinned[name]}
+    assert drift == {}
+
+
+def _stub_all_names(path: Path) -> set[str]:
+    """The snapshot's own ``__all__`` - the names it re-exports without declaring."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            values = (element for element in getattr(node.value, "elts", []) if isinstance(element, ast.Constant))
+            return {element.value for element in values if isinstance(element.value, str)}
+    return set()
+
+
+def _module_public_names(path: Path) -> set[str]:
+    """The names one module defines at top level and does not underscore."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if not node.name.startswith("_"):
+                found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            found.update(
+                target.id for target in node.targets if isinstance(target, ast.Name) and not target.id.startswith("_")
+            )
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+            if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                found.add(target.id)
+    return found
