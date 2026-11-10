@@ -1,0 +1,195 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index e2052f6..13e8cda 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -1071,3 +1071,190 @@ assert eco.default_mode == 1
+ assert eco.use_case == "A11 eco use case"
+ '''
+ reason = "The Clean fixture A.11.json's timerProfiles names in fixture order, then its first profile asserted field by field in the pinned VentilationPreset order (docs/provenance/interface/aioloxone/controls/climate.pyi). Fixture data. Both passes. Added for tests/controls/test_ventilation.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin test_ventilation.py."
++
++# --- R.3 lane `controls-lighting` (patch 40): windows the R.3 controls-lighting review
++# judged FORCED (docs/spec/controls/{README,lighting,inputs}.md, the
++# controls-lighting-inputs vectors, docs/provenance/interface/aioloxone/controls/
++# {_shared,inputs,lighting}.pyi, Loxone state and type names) or boilerplate, branch
++# wp/R.3-controls-lighting 2784344. The DERIVED spans are deliberately not excused:
++# the two Radio details.outputs loops of inputs.py (radio_options, Radio.typed_details),
++# inputs.py updown_hold_command's body, lighting.py parse_mood_list and
++# CentralLightController.typed_details. They go back to the lane. Every entry is
++# necessary: dropping any one re-flags or adds hits to a lane file. ---
++
++[[allow]]
++id = "controls-raw-number-bool-and-missing-first"
++pass = "exact"
++tokens = "if isinstance ( value , bool ) or value is None : return None if isinstance ( value , int | float ) :"
++shape = "if isinstance ( value , bool ) or value is None : return None if isinstance ( value , int | float ) :"
++reason = "The opening of the pinned raw_number(value: object) -> float | None (docs/provenance/interface/aioloxone/controls/_shared.pyi): a bool is not a number and a missing value is no information (docs/spec/controls/README.md §Value reading rules 1-3), and the bool test must come before the int test because bool is an int in Python. Exact pass. Added for src/aioloxone/controls/_shared.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin _shared.py."
++
++[[allow]]
++id = "controls-digital-reader-bool-then-shared-number"
++pass = "exact"
++tokens = "if isinstance ( value , bool ) : return value number = raw_number ( value ) if number is not None :"
++shape = "if isinstance ( value , bool ) : return value number = raw_number ( value ) if number is not None :"
++reason = "The first two rows of the digital decode table (docs/spec/controls/inputs.md §Digital on/off): a bool is itself, then a number or numeric string decodes by the number rule through the pinned shared reader raw_number (_shared.pyi). The rule applied to the number (> 0) and the word set differ from the pin. Exact pass. Added for src/aioloxone/controls/_shared.py raw_bool (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin _shared.py."
++
++[[allow]]
++id = "text-input-escape-table"
++pass = "exact"
++tokens = '( ( "%" , "%25" ) , ( "/" , "%2F" ) , ( "?" , "%3F" ) , ( "#" , "%23" ) , )'
++shape = '( ( "%" , "%25" ) , ( "/" , "%2F" ) , ( "?" , "%3F" ) , ( "#" , "%23" ) , )'
++reason = "The TextInput escape set of docs/spec/controls/inputs.md §TextInput, exactly %, /, ?, # with % first, each paired with its RFC 3986 percent-encoding (vector ctl-in-008). Data only. Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin protocol/commands.py."
++
++[[allow]]
++id = "controls-whole-number-reader-on-raw-number"
++pass = "exact"
++tokens = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
++shape = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
++reason = "The integral reader of climate-integral-code-reader written over the pinned shared reader raw_number (_shared.pyi): an id, index or kelvin value is a whole number, and a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Exact pass. Added for src/aioloxone/controls/inputs.py and lighting.py _whole_number (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
++
++[[allow]]
++id = "text-state-decode-two-states"
++pass = "exact"
++tokens = 'if state_name == "textAndIcon" : return raw if isinstance ( raw , str ) else None if state_name == "iconAndColor" : return text_state_icon_and_color ( raw )'
++shape = 'if state_name == "textAndIcon" : return raw if isinstance ( raw , str ) else None if state_name == "iconAndColor" : return text_state_icon_and_color ( raw )'
++reason = "TextState.decode as the docs/spec/controls/inputs.md §InfoOnly… table row states it: textAndIcon is text (the stock optional-text reader of structure-optional-text-reader), iconAndColor goes through the pinned helper text_state_icon_and_color (docs/provenance/interface/aioloxone/controls/inputs.pyi). It uses the same state-name dispatch as every other decode method in the module. Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
++
++[[allow]]
++id = "inputs-types-family-order"
++pass = "exact"
++tokens = "Switch , TimedSwitch , Pushbutton , UpDownDigital , UpDownAnalog , Slider , ValueSelector , Radio , TextInput , InfoOnlyAnalog , InfoOnlyDigital , InfoOnlyText , TextState ,"
++shape = "Switch , TimedSwitch , Pushbutton , UpDownDigital , UpDownAnalog , Slider , ValueSelector , Radio , TextInput , InfoOnlyAnalog , InfoOnlyDigital , InfoOnlyText , TextState ,"
++reason = "The thirteen inputs class names, pinned by docs/provenance/interface/aioloxone/controls/inputs.pyi, in the family order docs/spec/controls/inputs.md lists them: the module's TYPES tuple (README §Registration). Exact pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
++
++[[allow]]
++id = "info-only-digital-text-pair"
++pass = "shape"
++fingerprint = 584032664977947672
++shape = "if N ( N , N ) : N = N ( N . N ( S ) ) N = N ( N . N ( S ) )"
++reason = "InfoOnlyDigital details text.on and text.off (docs/spec/controls/inputs.md §InfoOnly…, D §InfoOnlyDigital 2955-2960) read into the pinned on_text/off_text (inputs.pyi) when text is a mapping. One window. Shape pass. Added for src/aioloxone/controls/inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin climate.py."
++
++[[allow]]
++id = "temp-color-pinned-fill"
++snippet = '''
++brightness = raw_number(temp_parts[0])
++kelvin = _whole_number(temp_parts[1])
++if brightness is not None and kelvin is not None:
++    return TempColor(brightness=brightness, kelvin=kelvin)
++'''
++reason = "The temp(brightness,kelvin) state of docs/spec/controls/lighting.md §ColorPickerV2: both components read, an unreadable one is no information, and the result fills the pinned TempColor(brightness, kelvin) (docs/provenance/interface/aioloxone/controls/lighting.pyi) with locals named after its fields. Both passes. Added for src/aioloxone/controls/lighting.py parse_color (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "plan-turn-on-current-keeps-coordinates"
++pass = "exact"
++tokens = "if isinstance ( current , HsvColor ) : return hsv_command ( current . hue , current . saturation , level ) if isinstance ( current , TempColor ) :"
++shape = "if isinstance ( current , HsvColor ) : return hsv_command ( current . hue , current . saturation , level ) if isinstance ( current , TempColor ) :"
++reason = "docs/spec/controls/lighting.md §Turn-on planning, third step: the current colour keeps its coordinate system, so an hsv(...) state is re-sent through the pinned hsv_command(hue, saturation, value) with the planned brightness as value, and a temp(...) state goes to temp_command. Names pinned by lighting.pyi (plan_turn_on's current, HsvColor fields). Exact pass. Added for src/aioloxone/controls/lighting.py plan_turn_on (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "plan-turn-on-current-keeps-coordinates-shape"
++pass = "shape"
++fingerprint = 2385194338712111393
++shape = "( N , N ) : return N ( N . N , N . N , N ) if N ( N , N ) : return N ("
++reason = "The shape window of plan-turn-on-current-keeps-coordinates (same lines, same reason). One window. Shape pass. Added for src/aioloxone/controls/lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "color-brightness-component"
++pass = "exact"
++tokens = "color = parse_color ( raw ) if isinstance ( color , HsvColor ) : return color . value if isinstance ( color , TempColor ) : return color . brightness"
++shape = "color = parse_color ( raw ) if isinstance ( color , HsvColor ) : return color . value if isinstance ( color , TempColor ) : return color . brightness"
++reason = "The brightness component of a ColorPickerV2 circuit level (docs/spec/controls/lighting.md §LightControllerV2 sub-controls: ColorPickerV2 circuits pass their value through): v of an hsv(...) reading, brightness of a temp(...) reading, through the pinned parse_color and the pinned HsvColor/TempColor fields (lighting.pyi). Exact pass. Added for src/aioloxone/controls/lighting.py _color_level (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "color-brightness-component-shape"
++pass = "shape"
++fingerprint = 681700131117693099
++shape = "N = N ( N ) if N ( N , N ) : return N . N if N ( N , N ) : return N . N"
++reason = "The shape window of color-brightness-component (same lines, same reason). One window. Shape pass. Added for src/aioloxone/controls/lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "lcv2-on-state-levels-then-master"
++pass = "shape"
++fingerprint = 729169155331340622
++shape = "in N if N is not None ] if N : return N ( N > # for N in N ) if N is not None : return N"
++reason = "Steps 2-4 of the on-state decision order in docs/spec/controls/lighting.md §On-state: any known circuit level above 0 is on, all known levels 0 is off, then the master level by the same rule, then no information; over the pinned lcv2_is_on parameters circuit_levels and master_position (lighting.pyi). One window. Shape pass. Added for src/aioloxone/controls/lighting.py lcv2_is_on (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++
++[[allow]]
++id = "test-digital-decode-table"
++snippet = '''
++[
++    (True, True),
++    (False, False),
++    (1, True),
++    (0, False),
++    (-1, False),
++    (0.5, True),
++    ("1", True),
++    ("0", False),
++    ("0.0", False),
++    ("ON", True),
++    (" off ", False),
++    ("", None),
++    ("junk", None),
++    (None, None),
++    ([], None),
++    ({}, None),
++]
++'''
++reason = "The docs/spec/controls/inputs.md §Digital on/off table as parametrize rows, in the table's order: bools as-is, number > 0 on and <= 0 off (-1 included), numeric strings by the number rule (\"0\" off), the words on/off any case trimmed, and blank, junk, None and containers as no information. Spec data. Both passes, the whole table so the shape pass masks only this table. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
++
++[[allow]]
++id = "test-rocker-command-words"
++snippet = '''
++assert updown_pulse_command(UpDownDirection.UP) == "PulseUp"
++assert updown_pulse_command(UpDownDirection.DOWN) == "PulseDown"
++assert updown_hold_command(UpDownDirection.UP) == "UpOn"
++assert updown_hold_command(UpDownDirection.UP, active=False) == "UpOff"
++assert updown_hold_command(UpDownDirection.DOWN) == "DownOn"
++assert updown_hold_command(UpDownDirection.DOWN, active=False) == "DownOff"
++'''
++reason = "The six documented UpDownDigital words (docs/spec/controls/inputs.md §UpDownDigital, D §UpDown digital 5828-5848) asserted through the two pinned builders updown_pulse_command / updown_hold_command(direction, *, active) (inputs.pyi), one assert per word. Both passes. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
++
++[[allow]]
++id = "test-digital-kind-table"
++snippet = '''
++[
++    ({"text": {"on": "Open", "off": "Closed"}}, None, DigitalKind.OPENING),
++    ({"text": {"on": "Door open", "off": "Door closed"}}, None, DigitalKind.DOOR),
++    ({"text": {"on": "Window open", "off": "Window closed"}}, None, DigitalKind.WINDOW),
++    ({"text": {"on": "Motion", "off": "No motion"}}, None, DigitalKind.MOTION),
++    ({"text": {"on": "Smoke", "off": "No smoke"}}, None, DigitalKind.SMOKE),
++    ({}, "Windows", DigitalKind.WINDOW),
++    ({}, "Motion detection", DigitalKind.MOTION),
++    ({"text": {"on": "Open", "off": "Closed"}}, "Garage door", DigitalKind.OPENING),
++    ({"text": {"on": "Door open", "off": "Door closed"}}, "Windows", DigitalKind.DOOR),
++    ({}, "something else", None),
++    ({}, None, None),
++]
++'''
++reason = "The InfoOnlyDigital kind table of docs/spec/controls/inputs.md §InfoOnly… ('Open/Closed' -> opening, 'Door', 'Window', ...; unknown -> no kind, LC-A.9-6) as a parametrize over the pinned infer_digital_kind(details, category) and DigitalKind members (inputs.pyi): details.text on/off pairs and category names. Spec data. Both passes, the whole table so the shape pass masks only this table. Added for tests/controls/test_inputs.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_inputs.py."
++
++[[allow]]
++id = "test-lighting-public-names-import"
++pass = "exact"
++tokens = "from aioloxone . controls . lighting import ( ALL_ON_MOOD_ID , CIRCUIT_LEVEL_STATES , DEFAULT_MAX_KELVIN , DEFAULT_MIN_KELVIN , DEFAULT_TURN_ON_KELVIN , OFF_MOOD_IDS , HsvColor , Mood , TempColor , color_temp_range , hsv_command , lcv2_circuit_level , lcv2_is_on , lcv2_mood_id , lcv2_mood_is_off , lcv2_plain_turn_on_command , parse_color , parse_mood_list , percent_to_position , plan_temp_turn_on , plan_turn_on , position_to_percent , temp_command , )"
++shape = "from aioloxone . controls . lighting import ( ALL_ON_MOOD_ID , CIRCUIT_LEVEL_STATES , DEFAULT_MAX_KELVIN , DEFAULT_MIN_KELVIN , DEFAULT_TURN_ON_KELVIN , OFF_MOOD_IDS , HsvColor , Mood , TempColor , color_temp_range , hsv_command , lcv2_circuit_level , lcv2_is_on , lcv2_mood_id , lcv2_mood_is_off , lcv2_plain_turn_on_command , parse_color , parse_mood_list , percent_to_position , plan_temp_turn_on , plan_turn_on , position_to_percent , temp_command , )"
++reason = "An import of public names pinned by docs/provenance/interface/aioloxone/controls/lighting.pyi, in isort order. Exact pass. Added for tests/controls/test_lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_lighting.py."
++
++[[allow]]
++id = "test-lighting-registered-type-map"
++pass = "exact"
++tokens = '{ "LightControllerV2" : LightControllerV2 , "Dimmer" : Dimmer , "EIBDimmer" : EIBDimmer , "ColorPickerV2" : ColorPickerV2 , "LightsceneRGB" : LightsceneRGB , "CentralLightController" : CentralLightController ,'
++shape = '{ "LightControllerV2" : LightControllerV2 , "Dimmer" : Dimmer , "EIBDimmer" : EIBDimmer , "ColorPickerV2" : ColorPickerV2 , "LightsceneRGB" : LightsceneRGB , "CentralLightController" : CentralLightController ,'
++reason = "The six lighting wire type names of docs/spec/controls/lighting.md (Families, in that order), each mapped to the pinned class of the same name (lighting.pyi): the registration table the test checks against the shared registry. Data only. Exact pass. Added for tests/controls/test_lighting_structure.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_lighting_structure.py."
++
++[[allow]]
++id = "test-lcv2-state-fields-published-run-a"
++pass = "shape"
++fingerprint = 7860455417234748770
++shape = "is not None assert N . N is not None assert N . N is not None assert N . N is not None assert N . N is not"
++reason = "Consecutive asserts that each typed-states field of LightControllerV2 is published (active_moods, mood_list, favorite_moods, additional_moods, circuit_names, daylight_config, presence: the pinned LightControllerV2States fields of lighting.pyi, one per row of docs/spec/controls/lighting.md §States and details). One window. Shape pass. Added for tests/controls/test_lighting_classes.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_ventilation.py."
++
++[[allow]]
++id = "test-lcv2-state-fields-published-run-b"
++pass = "shape"
++fingerprint = 3377291530807446561
++shape = "not None assert N . N is not None assert N . N is not None assert N . N is not None assert N . N is not None"
++reason = "The second window of test-lcv2-state-fields-published-run-a (same run, same reason). One window. Shape pass. Added for tests/controls/test_lighting_classes.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin test_ventilation.py."
