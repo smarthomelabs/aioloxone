@@ -330,9 +330,15 @@ def test_the_all_on_mood_is_found_under_both_spellings() -> None:
     mood instead — a different room atmosphere, not a near miss (**LC-A.9-1**).
     When a list carries both spellings, the documented numeric one is played.
     """
-    assert lcv2_plain_turn_on_command(["ID777"]) == "changeTo/ID777"
-    assert lcv2_plain_turn_on_command(["ID1", "ID777"]) == "changeTo/ID777"
-    assert lcv2_plain_turn_on_command(["ID777", "777"]) == "changeTo/777"
+    all_on = Mood(id="ID777", name="All on")
+    relaxed = Mood(id="ID1", name="Relaxed")
+    assert lcv2_plain_turn_on_command([all_on]) == "changeTo/ID777"
+    assert lcv2_plain_turn_on_command([relaxed, all_on]) == "changeTo/ID777"
+    assert (
+        lcv2_plain_turn_on_command([{"id": "ID1", "name": "Relaxed"}, {"id": "ID777", "name": "All on"}])
+        == "changeTo/ID777"
+    )
+    assert lcv2_plain_turn_on_command([all_on, Mood(id="777", name="All on, numeric")]) == "changeTo/777"
 
 
 # ---------------------------------------------------------------------------

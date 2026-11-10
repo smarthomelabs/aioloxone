@@ -347,6 +347,10 @@ def test_raw_number_separates_zero_from_missing() -> None:
     assert _shared.raw_number("0") == 0.0
     assert _shared.raw_number(" -1 ") == -1.0
     assert _shared.raw_number("1e3") == 1000.0
+    # A non-finite number is not a reading (README §Value reading rule 3) — spelled
+    # here so the rule holds without relying on a generated example.
+    for not_a_reading in ("inf", "-inf", "nan", "Infinity", float("inf"), float("nan")):
+        assert _shared.raw_number(not_a_reading) is None
     not_a_number: object = True  # a bool is an int, so this is the rule that matters
     assert _shared.raw_number(not_a_number) is None
     assert _shared.raw_number("") is None
