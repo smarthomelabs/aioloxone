@@ -54,6 +54,8 @@ their `TYPES`. It is therefore not judged, and it is still at 100 %.
 Commits on the lane branch, newest first (subject only; bodies carry the reasoning):
 
 ```
+42be005 controls: a blank master reference is no reference
+f1d012e docs: report the WP-R.3 controls-lighting rebuild
 8e741c1 tests: undo the TextInput escapes in the order that inverts them
 b7a6e30 tests: pin what the shared module ships
 f4bbc5c tests: read vector completeness from the file, not from run history
@@ -67,8 +69,8 @@ d45b650 controls: say why the master references are not circuits
 b34c591 lane base (controls-lighting, from 6109845a6338240f5194d0b50d1f537741b1f61a)
 ```
 
-All ten commit messages pass the repository's own guard,
-`scripts/guard/check_commit_msg.sh`, run once per commit: `10 OK, 0 REJECTED`. No message
+Every commit message on the branch passes the repository's own guard,
+`scripts/guard/check_commit_msg.sh`, run once per commit: `11 OK, 0 REJECTED`. No message
 carries an AI attribution trailer or a `Signed-off-by:`.
 
 ## Clean-room statement
@@ -178,6 +180,9 @@ Two more non-vacuity results came out of writing the tests rather than out of th
   `%2F` back and got `/`, because the test's inverse replaced `%25` first. The builder's
   order — `%` escaped before the others — is what makes the segment invertible; the fix is in
   the test (`8e741c1`).
+* reverting the blank-reference rule (`_reference` returning the text as sent) fails
+  `test_lighting_classes.py::test_lcv2_master_references`, which walks `""`, a blank string,
+  `None`, a number, a list and a boolean rather than asserting one of them (`42be005`);
 * the first version of `raw_number`'s non-finite rule was only reached when a generated
   example happened to supply `inf`, so the branch moved between coverage runs. It now has its
   own row (`7c39194`), and coverage is stable across repeated runs.
