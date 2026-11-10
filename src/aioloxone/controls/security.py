@@ -1,71 +1,34 @@
-r"""Security and access: Alarm, SmokeAlarm, PresenceDetector, NFC, Tracker.
+"""Access and security controls: alarm, smoke alarm, presence, NFC, tracker.
 
-Typed :class:`~aioloxone.structure.model.Control` subclasses plus the pure
-semantics helpers for alarms, smoke alarms, presence detectors, NFC Code
-Touch readers, trackers and the central alarm object. Evidence tags per
-skill ``loxone-protocol``: [D] *Structure File* v17 (line numbers of the
-local text export), [O] observed on the maintainer's Miniserver fw
-17.2.8.28, [X] the PyLoxone fork at ``d266d8e``, [I] inferred — behind a
-named helper with a ``LIVE-CHECKS.md`` entry.
+Behaviour source: ``docs/spec/controls/access-security.md`` with the shared
+rules of ``docs/spec/controls/README.md``. Line anchors are the *Structure
+File* v17 text export: §Alarm 1044-1128, §SmokeAlarm 5216-5291,
+§PresenceDetector 4887-4925, §NFC Code Touch 3833-4036, §Tracker 5811-5822,
+§Central Objects 1736-1766.
 
-Facts this module rests on (SF v17 line numbers):
-
-* Alarm (SF 1044-1128): states ``armed``, ``armedAt`` (Unix s, 0 until
-  armed) [D SF ~1100], ``nextLevelAt`` (Unix s) [D SF ~1063], ``level``
-  and ``nextLevel`` 1-6, ``disabledMove``, ``armedDelay``/
-  ``armedDelayTotal`` [D SF ~1095-1110]; commands ``on[/0|1]``,
-  ``delayedon[/0|1]``, ``off``, ``quit``, ``dismv/{0|1}`` [D SF
-  1102-1128]. The ``/0|1`` argument is the *movement* flag, verified on
-  hardware 2026-09-13 [O]: ``/0`` suppresses movement (armed home),
-  ``/1`` leaves it on (armed away) — the inverse of the belief that made
-  a 707-test suite ship an inverted alarm. Read path: ``armed`` and
-  ``disabledMove`` both set → armed home [O].
-* SmokeAlarm (SF 5216-5290): ``level`` 1 pre-alarm, 2 main alarm;
-  ``alarmCause`` bitmask 1 smoke, 2 water, 4 temperature, 8 arc fault
-  [D SF ~5262-5267]; commands ``mute``, ``confirm``,
-  ``servicemode/{seconds}``, ``startDrill`` [D SF ~5278-5289].
-* PresenceDetector (SF 4887-4924): states ``active``, ``activeSince``,
-  ``locked``, ``infoText``, ``time`` [D]; commands ``{value}``,
-  ``time/{s}``, ``presence/{s}``, ``deactivate/{s}`` [D]. **Fiction
-  removed** [X fork ``sensor.py:207-212``, F#23]: the fork's
-  ``illuminance``/``noise`` sub-sensor states exist only in its synthetic
-  fixture — v17 documents neither, so this model has no such property.
-* NFC Code Touch (SF 3833-3985): ``historyDate`` and ``codeDate`` are
-  **Unix milliseconds** [D SF 3855-3861]; ``history`` replies with JSON
-  entries ``{ts (Unix s), output, type 0-13, user, description}`` [D SF
-  3897-3945]; commands ``output/{1-6}`` (423 = not permitted),
-  ``history``, ``codes`` [D SF 3885-3896]. ``lastuser``/``lastcode``/
-  ``lasttag``/``lastid``/``events`` are runtime states observed on real
-  readers [O, F#21]; ``lastcode``/``lasttag``/``events`` carry
-  credentials and never leave the library (PS-27).
-* Tracker (SF 5811-5820): ``entries`` is a pipe-separated string,
-  ``\\x14`` marks a new line [D SF 5818-5820] — the fork parsed a JSON
-  array instead (F#17, LC-A.10-5).
-
-The tolerant raw-value helpers (:func:`~aioloxone.controls._shared.raw_number`,
-:func:`~aioloxone.controls._shared.raw_bool`) live in the private
-``controls/_shared.py`` because the file ownership of prompts README §2
-gives A.10 exactly three area modules; one decoding rule serves all of
-them (see that module for the import-cycle reason).
+Every write here moves something security-relevant and a ``Code 200`` proves
+nothing, so each builder names the state to read back (AGENTS rule 7). No
+builder takes a visualisation password: the action segment is identical on the
+plain and the secured route, only the route differs (README §Secured controls).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Mapping
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
 
-# Submodule import, not the structure package: controls/_shared.py
-# explains the parse <-> controls cycle this avoids.
-from ._shared import raw_bool, raw_number
+from .shading import CentralMember, central_members
 
 if TYPE_CHECKING:
-    from .shading import CentralMember
+    from collections.abc import Mapping
 
 __all__ = [
     "CREDENTIAL_STATES",
@@ -96,20 +59,40 @@ __all__ = [
     "unix_timestamp",
 ]
 
-# ---------------------------------------------------------------------------
-# Alarms
-# ---------------------------------------------------------------------------
+_TRACKER_ENTRIES_STATE: Final[str] = "entries"
+_TRACKER_LINE_BREAK: Final[str] = "\x14"
+_ALARM_ARMED_STATE: Final[str] = "armed"
+_ALARM_DISABLED_MOVE_STATE: Final[str] = "disabledMove"
+_ALARM_ARMED_AT_STATE: Final[str] = "armedAt"
+_ALARM_NEXT_LEVEL_AT_STATE: Final[str] = "nextLevelAt"
+_SMOKE_ACOUSTIC_DETAIL: Final[str] = "hasAcousticAlarm"
+_SMOKE_INFINITE_SERVICE_MODE: Final[int] = 99999
+_PRESENCE_ACTIVE_STATE: Final[str] = "active"
+_PRESENCE_TIME_STATE: Final[str] = "time"
+_NFC_OUTPUT_FIRST: Final[int] = 1
+_NFC_OUTPUT_LAST: Final[int] = 6
+_SECONDS_PER_MILLISECOND: Final[float] = 1000.0
+
+#: The NFC state whose uuid reports which trigger authenticated. Neither the
+#: v17 nor the v16 export names it; the spelling follows the camel-case rule of
+#: README §Command construction and the key is the single flip point for
+#: **LC-R.3-1**.
+NFC_AUTH_TRIGGER_STATE: Final[str] = "authTrigger"
+
+#: Observed runtime state carrying the name of the last authenticating user
+#: [O, ``loxone-protocol`` skill live-verified states].
+NFC_LAST_USER_STATE: Final[str] = "lastuser"
 
 
 class AlarmArmMode(StrEnum):
-    """Arm direction the user asks for (neutral; HA maps its own modes)."""
+    """How the alarm is armed: inside with movement disabled, or away."""
 
     HOME = "home"
     AWAY = "away"
 
 
 class AlarmMode(StrEnum):
-    """Alarm mode as *read* from the streamed states."""
+    """The alarm mode as *read* from its two streamed states."""
 
     DISARMED = "disarmed"
     ARMED_HOME = "armed_home"
@@ -117,7 +100,7 @@ class AlarmMode(StrEnum):
 
 
 class AlarmAction(StrEnum):
-    """Alarm commands: the arm direction, the no-argument words and the motion switch."""
+    """The five actions the modelled Alarm surface offers."""
 
     ARM = "arm"
     DISARM = "disarm"
@@ -126,121 +109,8 @@ class AlarmAction(StrEnum):
     MOTION_OFF = "motion_off"
 
 
-def alarm_arm_command(mode: AlarmArmMode | str) -> str:
-    """Return the arm command for a direction: ``delayedon/0`` home, ``delayedon/1`` away.
-
-    [O verified 2026-09-13 on the maintainer's Alarm] the ``delayedon/<x>``
-    argument is the *movement* flag: ``/0`` suppresses movement (you are
-    inside → armed home), ``/1`` leaves it on (house empty → armed away).
-    An earlier belief had it inverted and a live check resolved it (fork
-    ``alarm_control_panel.py:27-52``, "RESOLVED"); the ``delayedon`` prefix
-    itself adds the configured exit delay, ``on`` would arm immediately
-    [D SF 1102-1117]. Night/vacation are HOME/AWAY respectively [X fork
-    ``alarm_control_panel.py:55-71``] — B.20 maps them here.
-    """
-    try:
-        resolved = mode if isinstance(mode, AlarmArmMode) else AlarmArmMode(mode)
-    except ValueError as exc:
-        msg = f"{mode!r} is not an arm mode"
-        raise ValueError(msg) from exc
-    return "delayedon/0" if resolved is AlarmArmMode.HOME else "delayedon/1"
-
-
-def alarm_disarm_command() -> str:
-    """``off`` — disarm from any armed state [D SF ~1120, O 2026-09-13]."""
-    return "off"
-
-
-def alarm_ack_command() -> str:
-    """``quit`` — acknowledge (quit) a running alarm [D SF ~1122]."""
-    return "quit"
-
-
-def alarm_command(action: AlarmAction | str, mode: AlarmArmMode | str | None = None) -> str:
-    """Build any Alarm command from a neutral action [D SF 1102-1128].
-
-    ``arm`` requires ``mode``; ``motion_on``/``motion_off`` map to
-    ``dismv/1``/``dismv/0`` — note the inversion: ``dismv`` *disables*
-    movement, so ``dismv/0`` enables it again [D SF 1124-1128].
-    """
-    try:
-        resolved = action if isinstance(action, AlarmAction) else AlarmAction(action)
-    except ValueError as exc:
-        msg = f"{action!r} is not an alarm action"
-        raise ValueError(msg) from exc
-    match resolved:
-        case AlarmAction.DISARM:
-            return alarm_disarm_command()
-        case AlarmAction.ACKNOWLEDGE:
-            return alarm_ack_command()
-        case AlarmAction.MOTION_ON:
-            return "dismv/0"
-        case AlarmAction.MOTION_OFF:
-            return "dismv/1"
-    # only AlarmAction.ARM. falls through to here
-    if mode is None:
-        msg = "arming needs a mode (home or away)"
-        raise ValueError(msg)
-    return alarm_arm_command(mode)
-
-
-def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
-    """Read the alarm mode from the ``armed`` and ``disabledMove`` values.
-
-    [O verified 2026-09-13, raw states read back] armed with movement
-    disabled is armed *home*; armed with movement enabled is armed *away*;
-    not armed is disarmed. An unreadable value gives ``None`` (unknown) —
-    a consumer keeps its last known mode (fork ``alarm_control_panel.py``
-    read path; the old test suite had encoded the opposite guess).
-    """
-    armed_flag = raw_bool(armed)
-    if armed_flag is None:
-        return None
-    if not armed_flag:
-        return AlarmMode.DISARMED
-    movement_disabled = raw_bool(disabled_move)
-    if movement_disabled is None:
-        return None
-    return AlarmMode.ARMED_HOME if movement_disabled else AlarmMode.ARMED_AWAY
-
-
-def alarm_delay(armed_at: object, next_level_at: object) -> dt.timedelta | None:
-    """Exit delay still to run, from ``armedAt`` and ``nextLevelAt`` [D SF ~1063, ~1100].
-
-    Both are Unix timestamps in seconds (0 while unset [D]). The alarm
-    flips ``armed`` when ``armedAt`` is reached, so the countdown is
-    ``nextLevelAt - armedAt``; ``None`` when either value is unreadable or
-    still 0, a negative result when the point has passed. The block also
-    streams ``armedDelay``/``armedDelayTotal`` [D SF ~1095-1110] — those
-    are the cheaper source when present; this helper exists for structures
-    without them. (Live cross-check rides along with LC-A.10-4.)
-    """
-    armed_seconds = _unix_seconds(armed_at)
-    next_seconds = _unix_seconds(next_level_at)
-    if armed_seconds is None or next_seconds is None or armed_seconds == 0 or next_seconds == 0:
-        return None
-    return dt.timedelta(seconds=next_seconds - armed_seconds)
-
-
-def _unix_seconds(value: object) -> int | None:
-    number = raw_number(value)
-    return None if number is None else int(number)
-
-
-def requires_code(*, is_secured: bool) -> bool:
-    """Whether an alarm operation needs the visualisation password.
-
-    [D] ``isSecured`` marks a control that demands the user's visualisation
-    password (secured command path); an unsecured alarm asks for nothing
-    [X fork ``alarm_control_panel.py:101-107``, PC-06]. Which input form
-    (text vs numeric keypad) HA shows is the integration's choice — D14
-    says ``text`` default, and that stays in B.20.
-    """
-    return bool(is_secured)
-
-
 class SmokeCause(StrEnum):
-    """Cause of a smoke alarm, decoded from ``alarmCause`` [D SF ~5262-5267]."""
+    """A smoke-detector cause bit [D §SmokeAlarm 5261-5266, 5228-5233]."""
 
     SMOKE = "smoke"
     WATER = "water"
@@ -248,146 +118,8 @@ class SmokeCause(StrEnum):
     ARC_FAULT = "arc_fault"
 
 
-_SMOKE_CAUSE_BITS: Final[tuple[tuple[int, SmokeCause], ...]] = (
-    (0x01, SmokeCause.SMOKE),
-    (0x02, SmokeCause.WATER),
-    (0x04, SmokeCause.TEMPERATURE),
-    (0x08, SmokeCause.ARC_FAULT),
-)
-
-
-def smoke_causes(bits: object) -> frozenset[SmokeCause]:
-    """Decode the ``alarmCause`` bitmask (may combine causes) [D SF ~5262-5267].
-
-    An unreadable value gives the empty set — no cause claimed. Unknown
-    high bits are ignored (the document enumerates 1/2/4/8 only; arc fault
-    needs Miniserver 9.3 [D]).
-    """
-    number = raw_number(bits)
-    if number is None or number < 0:
-        return frozenset()
-    value = int(number)
-    return frozenset(cause for mask, cause in _SMOKE_CAUSE_BITS if value & mask)
-
-
-class Alarm(Control):
-    """Burglar alarm block (SF v17 1044-1128)."""
-
-    loxone_type: ClassVar[str] = "Alarm"
-
-    @property
-    def armed_state_uuid(self) -> str | None:
-        """The ``armed`` state uuid [D SF ~1050]."""
-        return self.states.get("armed") or None
-
-    @property
-    def disabled_move_state_uuid(self) -> str | None:
-        """The ``disabledMove`` state uuid [D SF ~1111]."""
-        return self.states.get("disabledMove") or None
-
-    def arm(self, mode: AlarmArmMode | str) -> str:
-        """Arm command — see :func:`alarm_arm_command` [O 2026-09-13]."""
-        return alarm_arm_command(mode)
-
-    def disarm(self) -> str:
-        """``off`` — disarm [D SF ~1120]."""
-        return alarm_disarm_command()
-
-    def acknowledge(self) -> str:
-        """``quit`` — acknowledge the alarm [D SF ~1122]."""
-        return alarm_ack_command()
-
-    def motion_command(self, *, enabled: bool) -> str:
-        """``dismv/`` — the movement flag: ``dismv/0`` enables motion [D SF 1124-1128]."""
-        return "dismv/0" if enabled else "dismv/1"
-
-    @staticmethod
-    def mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
-        """Read the mode — see :func:`alarm_mode_from_states` [O 2026-09-13]."""
-        return alarm_mode_from_states(armed, disabled_move)
-
-    @staticmethod
-    def delay(armed_at: object, next_level_at: object) -> dt.timedelta | None:
-        """Exit delay — see :func:`alarm_delay`."""
-        return alarm_delay(armed_at, next_level_at)
-
-    def requires_code(self) -> bool:
-        """Whether arming this alarm needs the visualisation password [D ``isSecured``]."""
-        return requires_code(is_secured=self.is_secured)
-
-
-class SmokeAlarm(Control):
-    """Fire/water smoke alarm block (SF v17 5216-5290)."""
-
-    loxone_type: ClassVar[str] = "SmokeAlarm"
-
-    @property
-    def has_acoustic_alarm(self) -> bool:
-        """``details.hasAcousticAlarm`` — a siren is connected [D SF ~5222]."""
-        return bool(self.details.get("hasAcousticAlarm"))
-
-    @staticmethod
-    def causes(alarm_cause: object) -> frozenset[SmokeCause]:
-        """Decode a pushed ``alarmCause`` value — see :func:`smoke_causes`."""
-        return smoke_causes(alarm_cause)
-
-    def mute_command(self) -> str:
-        """``mute`` — silence the siren [D SF ~5278]."""
-        return "mute"
-
-    def confirm_command(self) -> str:
-        """``confirm`` — acknowledge the alarm [D SF ~5280]."""
-        return "confirm"
-
-    def service_mode_command(self, seconds: int) -> str:
-        """``servicemode/{seconds}`` — 1 means infinite (99999) [D SF ~5282-5286]."""
-        return f"servicemode/{max(0, seconds)}"
-
-    def drill_command(self) -> str:
-        """``startDrill`` — run the test alarm [D SF ~5288]."""
-        return "startDrill"
-
-
-class PresenceDetector(Control):
-    """Presence detector (SF v17 4887-4924).
-
-    Fiction removed [X fork ``sensor.py:207-212``, F#23, D-absent v17]:
-    the fork offered ``illuminance`` and ``noise`` sub-sensors whose
-    states no real Miniserver sends — this class has no such property.
-    """
-
-    loxone_type: ClassVar[str] = "PresenceDetector"
-
-    @property
-    def active_state_uuid(self) -> str | None:
-        """The ``active`` presence state uuid [D SF 4900-4901]."""
-        return self.states.get("active") or None
-
-    @property
-    def overrun_time_state_uuid(self) -> str | None:
-        """The ``time`` (overrun time TH) state uuid [D SF 4906-4907]."""
-        return self.states.get("time") or None
-
-    def overrun_time_command(self, seconds: int) -> str:
-        """Set the overrun time: ``time/{s}`` [D SF 4914-4915]."""
-        return f"time/{max(0, seconds)}"
-
-    def presence_command(self, seconds: int) -> str:
-        """``presence/{s}`` — force presence on for a duration [D SF 4916-4918]."""
-        return f"presence/{max(0, seconds)}"
-
-    def deactivate_command(self, seconds: int) -> str:
-        """``deactivate/{s}`` — keep presence off for a duration [D SF 4919-4920]."""
-        return f"deactivate/{max(0, seconds)}"
-
-
-# ---------------------------------------------------------------------------
-# NFC Code Touch
-# ---------------------------------------------------------------------------
-
-
 class NfcHistoryType(StrEnum):
-    """``history`` entry ``type`` values [D SF 3909-3929]."""
+    """An NFC history entry type [D §NFC 3916-3931]."""
 
     CODE = "code"
     CODE_NAMED = "code_named"
@@ -405,7 +137,8 @@ class NfcHistoryType(StrEnum):
     NFC_DISABLED = "nfc_disabled"
 
 
-_NFC_TYPE_BY_ID: Final[Mapping[int, NfcHistoryType]] = {
+#: Wire ``type`` code -> history type [D §NFC 3916-3931].
+NFC_HISTORY_TYPES: Final[dict[int, NfcHistoryType]] = {
     0: NfcHistoryType.CODE,
     1: NfcHistoryType.CODE_NAMED,
     2: NfcHistoryType.CODE_AMBIGUOUS,
@@ -422,296 +155,643 @@ _NFC_TYPE_BY_ID: Final[Mapping[int, NfcHistoryType]] = {
     13: NfcHistoryType.NFC_DISABLED,
 }
 
-#: Types that record a *denial* rather than a granted access [D SF 3922-3929].
-DENIED_NFC_TYPES: Final[frozenset[NfcHistoryType]] = frozenset(
+#: The allowed half of the table; anything else — including a code this table
+#: does not name — is a denial, because permission is never assumed
+#: [D §NFC 3916-3931 + S].
+NFC_ALLOWED_HISTORY_TYPES: Final[frozenset[NfcHistoryType]] = frozenset(
     {
-        NfcHistoryType.DENIED_CODE,
-        NfcHistoryType.DENIED_NFC,
-        NfcHistoryType.DENIED_APP,
-        NfcHistoryType.DENIED_EXTERNAL,
-        NfcHistoryType.CODE_DISABLED,
-        NfcHistoryType.NFC_DISABLED,
+        NfcHistoryType.CODE,
+        NfcHistoryType.CODE_NAMED,
+        NfcHistoryType.CODE_AMBIGUOUS,
+        NfcHistoryType.NFC,
+        NfcHistoryType.NFC_NAMED,
+        NfcHistoryType.NFC_AMBIGUOUS,
+        NfcHistoryType.APP,
+        NfcHistoryType.ALLOWED_EXTERNAL,
     }
 )
 
+#: Smoke-alarm cause bitmask [D §SmokeAlarm 5261-5266].
+SMOKE_CAUSE_BITS: Final[dict[SmokeCause, int]] = {
+    SmokeCause.SMOKE: 0x01,
+    SmokeCause.WATER: 0x02,
+    SmokeCause.TEMPERATURE: 0x04,
+    SmokeCause.ARC_FAULT: 0x08,
+}
 
-def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
-    """Convert a numeric Unix timestamp in ``unit`` (``s``, ``ms``, ``us``) to aware UTC.
+#: ``dismv`` argument that *enables* movement [D §Alarm 1124-1128]. The
+#: document and the pre-rewrite library disagree here; this one constant is the
+#: flip point for **LC-R.2c-1** (access-security §Alarm, movement enable row).
+ALARM_MOVEMENT_ENABLE_ARGUMENT: Final[int] = 1
 
-    [D SF time bases, R4 §2.13] Loxone mixes Unix seconds and Unix
-    milliseconds across controls — this is the single conversion point.
-    ``None`` when unreadable, non-finite or out of the platform's range.
+
+def _whole(value: object) -> int | None:
+    """Read an integral code: a numeric string is the number, a fraction is not."""
+    number = _number(value)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _number(value: object) -> float | None:
+    """Read a streamed number; junk is *no information* (README §Value reading).
+
+    Booleans are not numbers, numeric text is a number, and a non-finite result
+    is no information — a nan on the wire says nothing about the state.
     """
-    number = raw_number(value)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _digital(value: object) -> bool | None:
+    """Decode a digital payload: a boolean stays a boolean, 0 is off [S — README rule 2]."""
+    if isinstance(value, bool):
+        return value
+    number = _number(value)
     if number is None:
         return None
-    scale = {"s": 1.0, "ms": 1e-3, "us": 1e-6}.get(unit)
-    if scale is None:
-        msg = f"unknown timestamp unit {unit!r}"
-        raise ValueError(msg)
+    return number != 0
+
+
+def _refuse(detail: str) -> LoxoneArgumentError:
+    """Build the one refusal this module raises for an out-of-domain argument."""
+    return LoxoneArgumentError(detail, reason="argument_out_of_range")
+
+
+def _whole_seconds(value: object) -> int:
+    """Return a whole number of seconds, refusing anything else.
+
+    Durations here have no documented fraction, so a fractional value is
+    refused rather than rounded (README §Arguments out of range, the named
+    time-span exception).
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = "duration must be a whole number of seconds"
+        raise _refuse(msg)
+    if isinstance(value, float) and not value.is_integer():
+        msg = "duration must be a whole number of seconds"
+        raise _refuse(msg)
+    return int(value)
+
+
+def alarm_arm_command(mode: AlarmArmMode | str) -> str:
+    """Build the delayed arm command for a mode: ``delayedon/0`` or ``delayedon/1``.
+
+    The argument of ``delayedon`` is the *movement* flag, 0 = without movement
+    and 1 = with movement [D §Alarm 1109-1113], and the owner's 2026-09-13
+    read-back run settled which mode each spelling reaches (LC-F.10-1):
+    ``delayedon/0`` arms home, ``delayedon/1`` arms away.
+    """
+    wanted = _arm_mode(mode)
+    movement = 1 if wanted is AlarmArmMode.AWAY else 0
+    return f"delayedon/{movement}"
+
+
+def alarm_disarm_command() -> str:
+    """Return the disarm word [D §Alarm 1120-1121]."""
+    return "off"
+
+
+def alarm_ack_command() -> str:
+    """Return the acknowledge word [D §Alarm 1122-1123]."""
+    return "quit"
+
+
+def _arm_mode(mode: AlarmArmMode | str) -> AlarmArmMode:
+    """Validate an arm mode; an unknown word is an enumeration refusal."""
+    text = mode.value if isinstance(mode, AlarmArmMode) else str(mode).strip()
     try:
-        return dt.datetime.fromtimestamp(number * scale, dt.UTC)
-    except (OverflowError, OSError, ValueError):
+        return AlarmArmMode(text)
+    except ValueError:
+        msg = f"unknown alarm arm mode {text!r}"
+        raise _refuse(msg) from None
+
+
+def _alarm_action(action: AlarmAction | str) -> AlarmAction:
+    """Validate an alarm action word; an unknown word is an enumeration refusal."""
+    text = action.value if isinstance(action, AlarmAction) else str(action).strip()
+    try:
+        return AlarmAction(text)
+    except ValueError:
+        msg = f"unknown alarm action {text!r}"
+        raise _refuse(msg) from None
+
+
+def alarm_command(action: AlarmAction | str, mode: AlarmArmMode | str | None = None) -> str:
+    """Build any of the five modelled alarm actions in one call.
+
+    ``ARM`` needs a mode; without one it is refused before anything is sent,
+    because the two arm spellings differ by exactly that argument
+    [D §Alarm 1102-1113].
+    """
+    wanted = _alarm_action(action)
+    if wanted is AlarmAction.ARM:
+        return alarm_arm_command(_arm_mode(_require_mode(mode)))
+    if wanted is AlarmAction.DISARM:
+        return alarm_disarm_command()
+    if wanted is AlarmAction.ACKNOWLEDGE:
+        return alarm_ack_command()
+    movement = ALARM_MOVEMENT_ENABLE_ARGUMENT if wanted is AlarmAction.MOTION_ON else 0
+    return f"dismv/{movement}"
+
+
+def _require_mode(mode: AlarmArmMode | str | None) -> AlarmArmMode | str:
+    """Require the arm mode that ``ARM`` cannot do without."""
+    if mode is None:
+        msg = "arming needs an arm mode: home or away"
+        raise _refuse(msg)
+    return mode
+
+
+#: The decision table of §Alarm: the pair of decoded states decides the mode.
+#: Every key that carries a ``None`` is absent on purpose — a missing ``armed``
+#: state is *no mode*, not "disarmed", and an armed alarm with no movement state
+#: cannot tell home from away, so it has no mode rather than an assumed one
+#: [D §Alarm 1053-1054, 1095-1096 + O, the owner's 2026-09-13 read-back run
+#: (LC-F.10-1); vector ctl-se-016].
+ALARM_MODE_BY_STATES: Final[dict[tuple[bool | None, bool | None], AlarmMode]] = {
+    (False, True): AlarmMode.DISARMED,
+    (False, False): AlarmMode.DISARMED,
+    (False, None): AlarmMode.DISARMED,
+    (True, True): AlarmMode.ARMED_HOME,
+    (True, False): AlarmMode.ARMED_AWAY,
+}
+
+
+def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
+    """Read the alarm mode from the pair of states; never assume it.
+
+    Both states are decoded first and the pair is looked up in
+    :data:`ALARM_MODE_BY_STATES`, which is the decision table of §Alarm written
+    out: disarmed when ``armed`` is off, armed-home when armed with movement
+    disabled, armed-away when armed with movement enabled
+    [D §Alarm 1053-1054, 1095-1096 + O, the owner's 2026-09-13 read-back run
+    (LC-F.10-1)]. A pair the table does not carry — because a state is missing —
+    has no mode; the lookup answers ``None`` and no mode is invented.
+    """
+    return ALARM_MODE_BY_STATES.get((_digital(armed), _digital(disabled_move)))
+
+
+def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
+    """Convert a Unix stamp to an aware UTC datetime, or *no information*.
+
+    Both documented bases are reachable: seconds (the default) and
+    ``unit="ms"`` [D §NFC Code Touch 3855-3861 for milliseconds, §Alarm
+    1088-1090 for seconds]. ``0`` is the documented "nothing yet" marker, not
+    a moment, and an ISO-8601 text is accepted as a fallback because the raw
+    stamp format has never been captured unredacted [I — LC-A.10-4 / F#21];
+    this function's ``unit`` argument is the flip point for LC-A.10-4.
+    """
+    number = _number(value)
+    if number is not None:
+        if not number:
+            return None
+        seconds = number / _SECONDS_PER_MILLISECOND if unit == "ms" else number
+        try:
+            return dt.datetime.fromtimestamp(seconds, dt.UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str):
+        return _iso_timestamp(value)
+    return None
+
+
+def _iso_timestamp(text: str) -> dt.datetime | None:
+    """Parse an ISO-8601 stamp, assuming UTC when the text carries no offset."""
+    try:
+        parsed = dt.datetime.fromisoformat(text.strip())
+    except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt.UTC)
+    return parsed.astimezone(dt.UTC)
 
 
 def nfc_timestamp(ms: object) -> dt.datetime | None:
-    """Normalise an NfcCodeTouch ``historyDate``/``codeDate`` value to aware UTC.
+    """Convert an NFC ``codeDate``/``historyDate`` millisecond stamp to UTC.
 
-    [D SF 3855-3861] both states are Unix timestamps in **milliseconds**
-    (0 = none → the epoch instant). [X fork ``sensor.py:652-683``] a
-    numeric string is accepted, and a ``YYYY-MM-DD HH:MM:SS``/ISO text is
-    still parsed (UTC when it carries no offset) as a defensive fallback
-    for the format the fork originally assumed — the raw-format question
-    rides on LC-A.10-4 (F#21). Unparseable input gives ``None``.
+    [D §NFC Code Touch 3855-3861; the seconds reading of the history *entry*
+    ``ts`` is the other half of LC-A.10-4.]
     """
-    if isinstance(ms, bool) or ms is None:
-        return None
-    if isinstance(ms, str):
-        text = ms.strip()
-        if not text:
-            return None
-        if text.lstrip("-").isdigit():
-            return unix_timestamp(int(text), unit="ms")
-        try:
-            parsed = dt.datetime.fromisoformat(text.replace(" ", "T"))
-        except ValueError:
-            return None
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.UTC)
-        return parsed.astimezone(dt.UTC)
     return unix_timestamp(ms, unit="ms")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NfcAccessEvent:
-    """One access event of an NfcCodeTouch ``history`` entry [D SF 3897-3945].
+    """One decoded access-history entry.
 
-    Carries *who* (``user``, a display name, not a credential), *which*
-    output, *how* (``type``) and *when* (``ts``, aware UTC — history ``ts``
-    is Unix *seconds* [D SF 3900-3901]). It deliberately carries **no**
-    code, tag id or ``description``: Loxone lets an installer name a code
-    or action after the code itself, so the description can echo a
-    credential (PS-27, F#21) — dropping it is the safe rule.
+    It carries **no** text besides the user name: a history ``description``
+    may echo a typed code, so the record keeps none [S — access-security
+    §Credentials]. The generated ``repr`` is therefore safe to log.
     """
 
     user: str | None
-    output: int
+    output: int | None
     type: NfcHistoryType | None
     ts: dt.datetime | None
 
     @property
     def allowed(self) -> bool:
-        """Whether the entry records a granted access (denied types → ``False``)."""
-        return self.type is not None and self.type not in DENIED_NFC_TYPES
+        """Report whether the entry's type is one of the allowed forms.
+
+        An unknown or missing type is a denial: permission is never assumed
+        [D §NFC 3905-3931 + S].
+        """
+        return self.type in NFC_ALLOWED_HISTORY_TYPES
 
 
-def nfc_access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
-    """Parse a ``history`` reply (JSON text or loaded list) into access events.
+def _history_type(value: object) -> NfcHistoryType | None:
+    """Map an entry ``type`` code; a code the table does not name is nothing."""
+    code = _whole(value)
+    if code is None:
+        return None
+    return NFC_HISTORY_TYPES.get(code)
 
-    Tolerant like the parser policy: non-object entries and unreadable
-    fields are skipped or defaulted (``output`` 0, ``ts``/``type``
-    ``None``), a wholly unusable payload gives the empty tuple. Unknown
-    type ids (newer firmware) keep ``type=None`` rather than guessing.
+
+def _entry_user(entry: Mapping[str, object]) -> str | None:
+    """Return the user name of a history row; an empty name is no name.
+
+    The record carries no other text: a history ``description`` may echo a
+    typed code, so none is kept [S — access-security §Credentials].
+    """
+    name = entry.get("user")
+    return name if isinstance(name, str) and name else None
+
+
+def _history_rows(history_json: object) -> tuple[object, ...]:
+    """Return the rows of a ``history`` payload.
+
+    The payload is a JSON array of entry objects [D §NFC 3901-3931]; it is
+    accepted as text or already parsed. Text that is not a JSON array, and any
+    payload that is no array, yields no rows rather than a guess [S].
     """
     payload = history_json
     if isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return ()
         try:
-            payload = json.loads(payload)
+            payload = json.loads(text)
         except ValueError:
             return ()
-    if not isinstance(payload, list):
-        return ()
-    events: list[NfcAccessEvent] = []
-    for entry in payload:
-        if not isinstance(entry, Mapping):
-            continue
-        type_id = raw_number(entry.get("type"))
-        known = None if type_id is None else _NFC_TYPE_BY_ID.get(int(type_id))
-        output = raw_number(entry.get("output"))
-        user = entry.get("user")
-        events.append(
-            NfcAccessEvent(
-                user=user if isinstance(user, str) and user else None,
-                output=0 if output is None else int(output),
-                type=known,
-                ts=unix_timestamp(entry.get("ts"), unit="s"),
-            )
-        )
-    return tuple(events)
+    return tuple(payload) if isinstance(payload, list) else ()
 
 
-#: Access outputs of an NFC Code Touch are q1-q6 [D SF 3886].
-_MAX_NFC_OUTPUT: Final = 6
+def _access_event(entry: object) -> NfcAccessEvent | None:
+    """Read one history row as an access record; a row that is no object is not one.
+
+    ``output`` is read without defaulting it: ``-1`` is the denied-access
+    marker and ``0`` the first factor of two-factor authentication, so an
+    absent output decodes to ``None`` and never to 0
+    [D §NFC 3905-3908 + README §Value reading rule 1].
+    """
+    if not isinstance(entry, dict):
+        return None
+    return NfcAccessEvent(
+        user=_entry_user(entry),
+        output=_whole(entry.get("output")),
+        type=_history_type(entry.get("type")),
+        ts=unix_timestamp(entry.get("ts")),
+    )
+
+
+def nfc_access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
+    """Decode the ``history`` payload into access records, one reader per row."""
+    return tuple(event for event in (_access_event(row) for row in _history_rows(history_json)) if event is not None)
+
+
+def smoke_causes(bits: object) -> frozenset[SmokeCause]:
+    """Decode the ``alarmCause`` bitmask.
+
+    An unreadable value claims **no** cause, never a guess [D §SmokeAlarm
+    5261-5266, 5228-5233].
+    """
+    code = _whole(bits)
+    if code is None:
+        return frozenset()
+    return frozenset(cause for cause, bit in SMOKE_CAUSE_BITS.items() if code & bit)
+
+
+def requires_code(*, is_secured: bool) -> bool:
+    """Report whether a control needs the visualisation password [D §Controls 497-498].
+
+    The refusal itself belongs to the session's command path, which raises
+    ``LoxoneUnsupportedError(reason="secured-control")`` before sending
+    (README §Secured controls, CG-G10-4 interim rule); builders never see a
+    code and produce the identical segment on both routes.
+    """
+    return bool(is_secured)
+
+
+def tracker_entries(raw: object) -> tuple[str, ...] | None:
+    """Split a Tracker ``entries`` payload into its entries.
+
+    Entries are separated by ``|`` and the control character 0x14 marks a
+    newline inside one entry [D §Tracker 5817-5822]. A JSON-array payload is accepted too [X;
+    I — LC-A.10-5: which shapes firmware 17 streams]; an empty payload is the
+    empty list and an unusable payload is *no information*, so the consumer
+    keeps its last known list [S].
+    """
+    payload = raw
+    if isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return ()
+        if text.startswith("["):
+            try:
+                payload = json.loads(text)
+            except ValueError:
+                return _split_entries(text)
+        else:
+            return _split_entries(text)
+    if isinstance(payload, list):
+        return tuple(entry.replace(_TRACKER_LINE_BREAK, "\n") for entry in payload if isinstance(entry, str))
+    return None
+
+
+def _split_entries(text: str) -> tuple[str, ...]:
+    """Split the documented pipe form and turn 0x14 back into a newline."""
+    return tuple(entry.replace(_TRACKER_LINE_BREAK, "\n") for entry in text.split("|") if entry)
+
+
+class Alarm(Control):
+    """The alarm block [D §Alarm 1044-1128]."""
+
+    loxone_type: ClassVar[str] = "Alarm"
+
+    @property
+    def armed_state_uuid(self) -> str | None:
+        """Return the uuid of the ``armed`` digital state [D §Alarm 1053-1054]."""
+        return self.states.get(_ALARM_ARMED_STATE) or None
+
+    @property
+    def disabled_move_state_uuid(self) -> str | None:
+        """Return the uuid of the ``disabledMove`` state [D §Alarm 1095-1096]."""
+        return self.states.get(_ALARM_DISABLED_MOVE_STATE) or None
+
+    def arm(self, mode: AlarmArmMode | str) -> str:
+        """Build the delayed arm command for a mode (see :func:`alarm_arm_command`)."""
+        return alarm_arm_command(mode)
+
+    def disarm(self) -> str:
+        """Return the disarm word."""
+        return alarm_disarm_command()
+
+    def acknowledge(self) -> str:
+        """Return the acknowledge word."""
+        return alarm_ack_command()
+
+    def motion_command(self, *, enabled: bool) -> str:
+        """Build ``dismv/{n}`` for the motion detector.
+
+        The document pairs ``1`` with "enable movement" [D §Alarm 1124-1128];
+        the polarity is **LC-R.2c-1** and :data:`ALARM_MOVEMENT_ENABLE_ARGUMENT`
+        is the flip. Read ``disabledMove`` back before trusting the write.
+        """
+        return alarm_command(AlarmAction.MOTION_ON if enabled else AlarmAction.MOTION_OFF)
+
+    @staticmethod
+    def mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
+        """Read the mode from the two streamed states (see :func:`alarm_mode_from_states`)."""
+        return alarm_mode_from_states(armed, disabled_move)
+
+    @staticmethod
+    def delay(armed_at: object, next_level_at: object) -> dt.timedelta | None:
+        """Return the delay between arming and the next level (see :func:`alarm_delay`)."""
+        return alarm_delay(armed_at, next_level_at)
+
+    def requires_code(self) -> bool:
+        """Report whether this alarm needs the visualisation password [D §Controls 497-498]."""
+        return requires_code(is_secured=self.is_secured)
+
+
+def alarm_delay(armed_at: object, next_level_at: object) -> dt.timedelta | None:
+    """Return ``nextLevelAt - armedAt`` as a duration.
+
+    Both stamps are Unix seconds and ``0`` is the documented initial value, so
+    either one missing, unreadable or zero gives *no delay* [D §Alarm
+    1088-1090, 1072-1074 + README §Value reading rule 1].
+    """
+    armed = unix_timestamp(armed_at)
+    next_level = unix_timestamp(next_level_at)
+    if armed is None or next_level is None:
+        return None
+    return next_level - armed
+
+
+class SmokeAlarm(Control):
+    """The smoke detector block [D §SmokeAlarm 5216-5291]."""
+
+    loxone_type: ClassVar[str] = "SmokeAlarm"
+
+    @property
+    def has_acoustic_alarm(self) -> bool:
+        """Report whether a Qh device is wired, from ``details.hasAcousticAlarm`` [D §SmokeAlarm 5220-5227]."""
+        return _digital(self.details.get(_SMOKE_ACOUSTIC_DETAIL)) is True
+
+    @staticmethod
+    def causes(alarm_cause: object) -> frozenset[SmokeCause]:
+        """Decode the cause bitmask (see :func:`smoke_causes`)."""
+        return smoke_causes(alarm_cause)
+
+    def mute_command(self) -> str:
+        """Return the siren-mute word [D §SmokeAlarm 5282-5283]."""
+        return "mute"
+
+    def confirm_command(self) -> str:
+        """Return the acknowledge word [D §SmokeAlarm 5284-5285]."""
+        return "confirm"
+
+    def service_mode_command(self, seconds: int) -> str:
+        """Build ``servicemode/{n}``: 0 off, 1 infinite, above 1 a duration.
+
+        A negative or fractional duration is **refused** rather than clamped:
+        a silent clamp would arm or silence a siren for a time nobody asked
+        for [P — README §Arguments out of range, the named time-span
+        exception; D §SmokeAlarm 5286-5289]. ``1`` is the documented infinite
+        service mode, which streams back as ``timeServiceMode`` 99999.
+        """
+        value = _whole_seconds(seconds)
+        if value < 0:
+            msg = "service mode seconds cannot be negative"
+            raise _refuse(msg)
+        return f"servicemode/{value}"
+
+    def drill_command(self) -> str:
+        """Return the test-alarm word ``startDrill``, 10.3+ [D §SmokeAlarm 5290-5291]."""
+        return "startDrill"
+
+
+class PresenceDetector(Control):
+    """The presence detector block [D §PresenceDetector 4887-4925]."""
+
+    loxone_type: ClassVar[str] = "PresenceDetector"
+
+    @property
+    def active_state_uuid(self) -> str | None:
+        """Return the uuid of the ``active`` presence state [D §PresenceDetector 4896]."""
+        return self.states.get(_PRESENCE_ACTIVE_STATE) or None
+
+    @property
+    def overrun_time_state_uuid(self) -> str | None:
+        """Return the uuid of the ``time`` overrun state [D §PresenceDetector 4905-4907]."""
+        return self.states.get(_PRESENCE_TIME_STATE) or None
+
+    def overrun_time_command(self, seconds: int) -> str:
+        """Build ``time/{s}`` for the overrun time [D §PresenceDetector 4908-4910]."""
+        return f"time/{_clamped_span(seconds)}"
+
+    def presence_command(self, seconds: int) -> str:
+        """Build ``presence/{s}``: force presence for a duration [D §PresenceDetector 4911-4913]."""
+        return f"presence/{_clamped_span(seconds)}"
+
+    def deactivate_command(self, seconds: int) -> str:
+        """Build ``deactivate/{s}``: suppress presence for a duration [D §PresenceDetector 4920-4921]."""
+        return f"deactivate/{_clamped_span(seconds)}"
+
+
+def _clamped_span(seconds: int) -> int:
+    """Clamp a presence time span to its documented floor of zero seconds.
+
+    These three durations are ordinary continuous time spans — unlike the
+    smoke-alarm service mode they clamp rather than refuse
+    [README §Arguments out of range; access-security §PresenceDetector].
+    """
+    return max(seconds, 0)
+
+
+def _output_number(value: object) -> int | None:
+    """Return the ``output/{1-6}`` member an argument names, or nothing.
+
+    Membership is on the number itself: numeric text is a *reading* rule
+    (README §Value reading), not a rule about who belongs to an enumeration, and
+    a boolean or a fraction would reach the wire wearing Python's own spelling —
+    ``output/3.0`` is not a documented command [D §NFC 3895-3896 +
+    README §Arguments out of range].
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if _NFC_OUTPUT_FIRST <= value <= _NFC_OUTPUT_LAST else None
 
 
 class NfcCodeTouch(Control):
-    """NFC Code Touch reader (SF v17 3833-3985; runtime states [O F#21]).
+    """The NFC code touch reader [D §NFC Code Touch 3833-4036].
 
-    The credential states (``lastcode``, ``lasttag``, ``events`` — see
-    :data:`CREDENTIAL_STATES`) are resolved into
-    ``Structure.index.credential_state_uuids`` by A.8's rule; nothing here
-    ever exposes their values.
+    The credential states (``lastcode``, ``lasttag``, ``events``, ``lastid``,
+    ``nfcLearnResult``) are exposed by the structure layer only through the
+    redaction rule set (:data:`CREDENTIAL_STATES`); nothing here reads them.
     """
 
     loxone_type: ClassVar[str] = "NfcCodeTouch"
 
     @property
     def auth_trigger_state_uuid(self) -> str | None:
-        """The state that marks a new authentication: ``historyDate``, fork fallback ``codeDate``.
+        """Return the uuid of the authentication-trigger state.
 
-        [D SF 3855-3861] ``historyDate`` updates on the latest history
-        entry (an access) while ``codeDate`` updates when a *code is
-        edited* — the fork fired on ``codeDate`` until 1.0 and missed the
-        distinction (``sensor.py:713-726``). Which one reliably marks one
-        authentication per access is unverified: LC-A.10-4 (F#21).
+        [I — **LC-R.3-1**: no structure-file export names this state, so the
+        key is the single flip point; a control that does not wire it yields
+        ``None``.]
         """
-        return self.states.get("historyDate") or self.states.get("codeDate") or None
+        return self.states.get(NFC_AUTH_TRIGGER_STATE) or None
 
     @property
     def last_user_state_uuid(self) -> str | None:
-        """The ``lastuser`` state uuid (a display name, not a credential) [O F#21]."""
-        return self.states.get("lastuser") or None
+        """Return the uuid of the observed ``lastuser`` state [O]."""
+        return self.states.get(NFC_LAST_USER_STATE) or None
 
     @staticmethod
     def timestamp(value: object) -> dt.datetime | None:
-        """``historyDate``/``codeDate`` value to aware UTC — see :func:`nfc_timestamp`."""
+        """Convert a millisecond stamp (see :func:`nfc_timestamp`)."""
         return nfc_timestamp(value)
 
     @staticmethod
     def access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
-        """``history`` reply to events — see :func:`nfc_access_events`."""
+        """Decode the ``history`` payload (see :func:`nfc_access_events`)."""
         return nfc_access_events(history_json)
 
     def output_command(self, output: int) -> str:
-        """``output/{1-6}`` — pulse one access output [D SF 3885-3889].
+        """Build ``output/{n}`` for one of the six outputs [D §NFC 3893-3898].
 
-        A reply of LL ``Code 423`` means the user is not permitted right
-        now [D SF 3889-3891]; the *command* is correct either way
-        (``Code 200`` proves nothing — AGENTS.md rule 7).
+        The output number is an **enumeration**: ``1`` … ``6`` and nothing else,
+        so anything else refuses with ``argument_out_of_range`` and never
+        reaches the wire (README §Arguments out of range). Text, a boolean and a
+        fraction are not members of it and refuse the same way — the refusal is
+        this library's, not a ``TypeError`` from a comparison, and the rendered
+        command is the member itself, never the argument's own text.
+        A ``Code 423`` reply means the user is not permitted at the moment
+        [D §NFC 3897-3898].
         """
-        if not 1 <= output <= _MAX_NFC_OUTPUT:
-            msg = f"output must be 1-6, got {output}"
-            raise ValueError(msg)
-        return f"output/{output}"
+        member = _output_number(output)
+        if member is None:
+            msg = "nfc output must be one of 1 to 6"
+            raise _refuse(msg)
+        return f"output/{member}"
 
     def history_command(self) -> str:
-        """``history`` — fetch the JSON access history [D SF 3893]."""
+        """Return the history list command [D §NFC 3899-3901]."""
         return "history"
 
     def codes_command(self) -> str:
-        """``codes`` — fetch the configured codes [D SF 3895] (values stay on the wire)."""
+        """Return the code list command [D §NFC 3945]."""
         return "codes"
 
     def start_learn_command(self) -> str:
-        """``nfc/startlearn`` — open the NFC learn window [D SF ~3984]."""
+        """Return the NFC learn start word, 10.2+ [D §NFC 4029-4033]."""
         return "nfc/startlearn"
 
     def stop_learn_command(self) -> str:
-        """``nfc/stoplearn`` — close the NFC learn window [D SF ~3985]."""
+        """Return the NFC learn stop word, 10.2+ [D §NFC 4034-4036]."""
         return "nfc/stoplearn"
 
 
-# ---------------------------------------------------------------------------
-# Tracker
-# ---------------------------------------------------------------------------
-
-
-def tracker_entries(raw: object) -> tuple[str, ...] | None:
-    r"""Split a Tracker ``entries`` value into its entries, or ``None`` when unusable.
-
-    [D SF 5818-5820] entries are separated by ``|`` and the hex character
-    ``\\x14`` marks a new line (multi-line names). ``None`` — missing or
-    unusable payload — lets the caller keep its last known list [X fork
-    ``sensor.py:1537-1559`` policy]. The fork instead parsed a JSON array
-    (F#17): the JSON shape is accepted too (a real Tracker's list-valued
-    ``states.entries`` arrives as a JSON string [X fork fixtures]), any
-    other payload stays ``None``. Which shape firmware 17 really streams
-    is LC-A.10-5 (fork F#17).
-    """
-    value: object = raw
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return ()
-        if text.startswith("["):
-            return _tracker_json_entries(text)
-        return tuple(entry for part in text.split("|") if (entry := part.replace("\x14", "\n")))
-    if isinstance(value, list | tuple):
-        return tuple(str(item) for item in value if isinstance(item, str | int | float) and not isinstance(item, bool))
-    return None
-
-
-def _tracker_json_entries(text: str) -> tuple[str, ...] | None:
-    try:
-        loaded = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(loaded, list):
-        return None
-    return tuple(str(item) for item in loaded if isinstance(item, str | int | float) and not isinstance(item, bool))
-
-
 class Tracker(Control):
-    """Tracker block (SF v17 5811-5820), e.g. an Alarm's sensor list.
-
-    ``entries`` may be a *list-valued* state: those stay in ``raw`` (the
-    frozen model types string states only [O A.8]) while their uuid is
-    still in ``Structure.index.all_uuids``.
-    """
+    """The tracker block whose ``entries`` state carries the note list [D §Tracker 5811-5822]."""
 
     loxone_type: ClassVar[str] = "Tracker"
 
     @property
     def entries_state_uuid(self) -> str | None:
-        """The ``entries`` state uuid when the state carries a uuid string [D SF 5816]."""
-        return self.states.get("entries") or None
+        """Return the uuid of the ``entries`` text state [D §Tracker 5818]."""
+        return self.states.get(_TRACKER_ENTRIES_STATE) or None
 
     @staticmethod
     def entries(raw: object) -> tuple[str, ...] | None:
-        """Split a pushed ``entries`` value — see :func:`tracker_entries`."""
+        """Split an ``entries`` payload (see :func:`tracker_entries`)."""
         return tracker_entries(raw)
 
 
-# ---------------------------------------------------------------------------
-# Central alarm + credentials
-# ---------------------------------------------------------------------------
-
-
 class CentralAlarm(Control):
-    """Central Alarm (model only).
+    """The alarm central object: members only [D §Central Objects 1736-1766].
 
-    ``on``/``off``/``quit``/``delayedon`` via ``selectedcontrols``
-    [D SF 1758-1759]. :attr:`members` reuses the central-object member
-    parsing of ``shading.central_members`` (imported lazily: a module-level
-    import between area modules would re-open the parse <-> controls cycle
-    described in ``_shared.py``).
+    It is an ordinary :class:`Control` — the structure lists its members in
+    ``details.controls`` and nothing else; there is no central command and no
+    aggregate state to decode.
     """
 
     loxone_type: ClassVar[str] = "CentralAlarm"
 
     @property
     def members(self) -> tuple[CentralMember, ...]:
-        """The member controls with their ``selectedcontrols`` ids [D SF 1748-1751]."""
-        from .shading import central_members  # noqa: PLC0415 - cycle rule, see _shared.py
-
+        """Return the members listed in ``details.controls`` [D §Central Objects 1746-1749]."""
         return central_members(self.details)
 
 
-#: State names per control type whose *values* are credentials and must be
-#: redacted (PS-27). A.8's ``structure.index.CREDENTIAL_STATE_RULES`` is a
-#: pinned *subset* of this data (a test pins the two together), not a copy:
-#: every name the index rule carries is enforced through the structure
-#: path, but a name listed only here — ``lastid`` (the raw tag id),
-#: defensive extra [O fork: it identifies a held tag; the fork only ever
-#: redacted ``lastcode``/``lasttag``/``events``] — is enforced solely for
-#: consumers that read this mapping. Follow-up: fold ``lastid`` into the
-#: index rule (A.8's file).
-CREDENTIAL_STATES: Mapping[str, frozenset[str]] = {
-    "NfcCodeTouch": frozenset({"lastcode", "lasttag", "events", "lastid"}),
-}
+#: Control type -> state names whose values are credentials. One list, owned by
+#: the structure layer, shared with :mod:`aioloxone.structure.index` so the two
+#: cannot drift (access-security §Credentials, structure SR-7.1).
+CREDENTIAL_STATES: Mapping[str, frozenset[str]] = CREDENTIAL_STATE_RULES
 
-
+#: The security types this module registers with the area registry.
 TYPES: tuple[type[Control], ...] = (
     Alarm,
     SmokeAlarm,

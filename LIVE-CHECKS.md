@@ -2671,6 +2671,51 @@ after a password change, duplicate-entry abort) and will live in
   like a dead token, and after T-28 hides behind one retry).
 - **Result:** open
 
+### LC-R.3-1. Which NFC Code Touch state carries the authentication trigger, and what does it hold? — owner, read-only (an NFC Code Touch wanted)
+
+- **Helper:** `NFC_AUTH_TRIGGER_STATE` in the access/security family — the
+  single state key behind `NfcCodeTouch.auth_trigger_state_uuid`
+  (`docs/spec/controls/access-security.md` §NfcCodeTouch, state table).
+- **Tests that depend on it:** `tests/controls/test_security.py::test_nfc_state_uuids`
+  (the accessor and the "not wired yields `None`" half) and the module's
+  credential-state sharing test; the state name is asserted as a constant in
+  one place, so the check has exactly one line to flip.
+- **The doubt:** [I] — the interface the rebuild must satisfy names an
+  authentication-trigger state on an `NfcCodeTouch`, and
+  `docs/spec/controls/access-security.md` §NfcCodeTouch lists `historyDate`,
+  `codeDate`, `deviceState`, `nfcLearnResult` and `keyPadAuthType` but **no**
+  per-trigger authentication state [D absence, v17 §NFC Code Touch
+  3833-3891 and v16 §NFC Code Touch]. The spelling `authTrigger` follows the
+  camel-case rule the family applies to every other state key
+  (`docs/spec/controls/README.md` §Command construction); neither its name,
+  nor whether the value is a boolean, a trigger index or a text label, has
+  been observed here. The sibling `lastuser` state is *not* in doubt — it is
+  a live-verified runtime state of the `loxone-protocol` skill [O] — so this
+  entry covers the trigger key alone.
+- **Observe first (read-only):** `uv run aioloxone watch --uuid <nfc-uuid>`
+  (A.15) against one NFC Code Touch, then authenticate once with a valid
+  code and once with a wrong one. Record only the **state key names** and
+  their value shapes (redact every code, tag, user name and uuid). The
+  question is which key changes on a successful authentication and what it
+  then holds; `keyPadAuthType` and `historyDate` are expected to move as
+  well and are not the answer.
+- **Test:** none can settle it — the state exists only on a control that
+  wires it, and a structure file without the key says nothing about its
+  spelling.
+- **Pass:** a state whose name the owner can read off the wire names the
+  authentication trigger → rename `NFC_AUTH_TRIGGER_STATE` to that spelling,
+  add the `[D]`/`[O]` citation and the value-shape decoding the run shows,
+  and settle this entry.
+- **Fail:** no such state appears on any watched NFC Code Touch → keep the
+  accessor returning `None` for every real project, state the negative here,
+  and the owner removes the member from the interface (it stays absent from
+  the spec until then).
+- **Why it matters:** consumers read the trigger to show *how* a door was
+  opened; a wrong key name is invisible (it reads `None`, which is also what
+  an unwired control reads), so no test can catch it and only the hardware
+  can. One constant, one question, one id.
+- **Result:** open
+
 ## Settled
 
 The 2026-09-10 live run settled no `F#` entry from the list above
