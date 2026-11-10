@@ -17,6 +17,7 @@ import dataclasses
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from datetime import time as time_of_day
 from pathlib import Path
 from typing import Any
 
@@ -51,11 +52,11 @@ from aioloxone.controls.system import (
     sun_times,
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
-from aioloxone.structure.model import MessageCenterEntry, Structure
+from aioloxone.structure.model import JsonValue, MessageCenterEntry, Structure
+from fixtures import load_synthetic_house
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
-HOUSE_FILE = REPOSITORY_ROOT / "tests" / "fixtures" / "structure" / "synthetic-house.json"
 
 #: The route the transport puts in front of a command's action segment (contract):
 #: ``jdev/sps/io/{uuidAction}/{action}``.
@@ -88,9 +89,12 @@ def json_values() -> st.SearchStrategy[Any]:
 
 
 def house_message_center() -> dict[str, Any]:
-    """Return the raw ``messageCenter`` section of the structure test house."""
-    house: dict[str, Any] = json.loads(HOUSE_FILE.read_text(encoding="utf-8"))
-    section: dict[str, Any] = house["messageCenter"]
+    """Return the ``messageCenter`` section of the structure test house.
+
+    The house is loaded through ``tests/controls/fixtures.py`` — the section stays as the
+    house carries it.
+    """
+    section: dict[str, Any] = load_synthetic_house()["messageCenter"]
     return section
 
 
@@ -115,6 +119,11 @@ def structure_with_message_center(section: Any) -> Structure:
 def xml_reply(body: str = '<NTPErrors n="3"/><BrandX v="9"/>', root: str = "") -> str:
     """Return a sys/info reply with the BOM a firmware-17 device prefixes [R §13]."""
     return f'\ufeff<?xml version="1.0"?><System Version="17.0.7.14" IP="192.0.2.1"{root}>{body}</System>'
+
+
+def clock_time(spelling: str | None) -> time_of_day | None:
+    """Return the clock time a vector spells, or nothing where the vector says null."""
+    return None if spelling is None else time_of_day.fromisoformat(spelling)
 
 
 def test_lane_owns_the_system_vectors_of_the_shared_file() -> None:
@@ -145,9 +154,10 @@ def test_sun_value_zero_is_midnight_vector() -> None:
 def test_sun_values_out_of_range_are_no_information_vector() -> None:
     """``ctl-sy-003``: after conversion, a value at or beyond the next midnight is nothing."""
     case = vector("ctl-sy-003")
+    expect = case["expect"]
     sunrise, sunset = sun_times(case["given"]["sunrise"], case["given"]["sunset"])
-    assert sunrise is None
-    assert sunset is None
+    assert sunrise == clock_time(expect["sunrise"])  # the vector spells null, so: no time
+    assert sunset == clock_time(expect["sunset"])
 
 
 def test_sun_units_are_the_two_named_constants_of_the_flip() -> None:
@@ -218,7 +228,8 @@ def test_notification_keeps_its_type_and_survives_a_bad_stamp() -> None:
     assert default.type == 10
     assert default.level is NotificationLevel.SYSTEM_ERROR
     assert default.uuid == "ctrl-9"
-    for payload in (None, 5, True, [1, 2], {"uid": ""}, {"uid": 7}, "text"):
+    unshaped: list[JsonValue] = [None, 5, True, [1, 2], {"uid": ""}, {"uid": 7}, "text"]
+    for payload in unshaped:
         assert parse_notification(payload) is None
 
 
@@ -272,7 +283,10 @@ def test_entry_fields_carry_their_documented_reading() -> None:
     assert entry.severity_class is Severity.WARNING
     assert (entry.title, entry.description, entry.affected_name) == ("Sensor", "no data", "Roof sensor")
     assert entry.affected_uuids == ("u-1", "u-2")
-    assert entry.timestamps == (1735689600, 1735690000)
+    # the stamp list stops at the first element that is not a number: the head is the
+    # entry's moment, so the elements after an unreadable one are not re-numbered into
+    # earlier positions [system.md §Message Center]
+    assert entry.timestamps == (1735689600,)
     assert entry.is_historic is False
     assert entry.help_link == "https://example.invalid/help"
     assert entry.occurred_at == datetime(2025, 1, 1, tzinfo=UTC)
@@ -290,6 +304,24 @@ def test_entry_timestamp_is_the_first_head_or_nothing() -> None:
     assert message_center_entry_timestamp(["junk"]) is None
     assert message_center_entry_timestamp([10**18]) is None
     assert MessageEntry(entry_uuid="x").occurred_at is None
+
+
+def test_a_non_numeric_head_leaves_no_moment_and_the_next_stamp_is_never_taken() -> None:
+    """The **first** ``timestamps`` element is the moment — nothing else is substituted.
+
+    A head that is not a number, and one that is a number the clock cannot represent,
+    both decode ``None``; reaching for the second element would report a moment the
+    device never stated [system.md §Message Center, **LC-A.12-9**; vector ``ctl-sy-008``
+    keeps the entry itself].
+    """
+    (junk_head,) = parse_message_entries({"entries": [{"entryUuid": "e-junk", "timestamps": ["junk", 1735689600]}]})
+    assert junk_head.timestamps == ()
+    assert junk_head.occurred_at is None
+    (unreachable_head,) = parse_message_entries(
+        {"entries": [{"entryUuid": "e-far", "timestamps": [10**12, 1735689600]}]}
+    )
+    assert unreachable_head.timestamps == (10**12, 1735689600)  # both are numbers, both stay
+    assert unreachable_head.occurred_at is None  # the head is out of range: no moment
 
 
 def test_issue_id_is_stable_and_namespaced() -> None:
@@ -408,6 +440,26 @@ def test_an_oversized_reply_is_refused_before_the_parser() -> None:
         assert caught.value.reason == "too-large"
 
 
+def test_the_boundary_itself_is_parsed_and_one_byte_more_is_refused() -> None:
+    """The rule refuses anything **above** 1 MiB, so the exact boundary still parses.
+
+    The filler is sized from the limit itself, so the reply is exactly
+    :data:`MAX_SYS_INFO_BYTES` bytes in text and in bytes — the two shapes the endpoint
+    answers in — and one more byte is the refusal [S system.md §/jdev/sys/info].
+    """
+    template = '<Suspicious n="1" note=""/>'
+    filler = "x" * (MAX_SYS_INFO_BYTES - len(xml_reply(body=template).encode("utf-8")))
+    reply = xml_reply(body=f'<Suspicious n="1" note="{filler}"/>')
+    encoded = reply.encode("utf-8")
+    assert len(encoded) == MAX_SYS_INFO_BYTES == len(reply.encode("utf-8"))
+    assert parse_sys_info(encoded).counters("Suspicious")["note"] == filler
+    assert parse_sys_info(reply).counters("Suspicious")["n"] == "1"
+    for payload in (encoded + b" ", reply + " "):
+        with pytest.raises(LoxoneProtocolError) as caught:
+            parse_sys_info(payload)
+        assert caught.value.reason == "too-large"
+
+
 def test_cfg_api_reads_both_reply_spellings_vector() -> None:
     """``ctl-sy-011``: plain JSON first, then the token-swapped Python literal."""
     case = vector("ctl-sy-011")
@@ -471,7 +523,7 @@ def test_sun_times_only_answer_inside_one_day(sunrise: float | None, sunset: flo
 
 
 @given(payload=st.one_of(st.none(), st.booleans(), st.integers(), st.text(max_size=40), json_values()))
-def test_reply_readers_answer_a_value_or_nothing_never_a_crash(payload: object) -> None:
+def test_reply_readers_answer_a_value_or_nothing_never_a_crash(payload: JsonValue) -> None:
     """A corrupt or unexpected reply decodes to no information [README rules 1 and 3]."""
     assert isinstance(parse_message_entries(payload), tuple)
     assert parse_notification(payload) is None or isinstance(parse_notification(payload), Notification)

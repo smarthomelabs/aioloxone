@@ -21,6 +21,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.media import (
     COMMAND_WORDS,
     PAUSE,
@@ -43,14 +44,11 @@ from aioloxone.controls.media import (
 )
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
+from aioloxone.structure.parse import parse_structure
+from fixtures import load_synthetic_house, make_control, new_object_id
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
-HOUSE_FILE = REPOSITORY_ROOT / "tests" / "fixtures" / "structure" / "synthetic-house.json"
-
-#: Commands and states that appear in no structure-file section for this family; the
-#: §5.3 negative pins keep them out of the library [audio.md §Fiction].
-FICTION_WORDS = ("on", "off", "mute", "mute/1", "source", "source/1", "metadata", "sourceList")
 
 #: The volume-mode bits, in the documented order of the mode values [D 1561-1568].
 MODE_PULSES = 0b100
@@ -72,26 +70,27 @@ def vector(case_id: str) -> dict[str, Any]:
 
 
 def house_zone() -> AudioZoneV2:
-    """Build the zone the structure test house carries, from its own fixture entry."""
-    house = json.loads(HOUSE_FILE.read_text(encoding="utf-8"))
-    for uuid, entry in house["controls"].items():
-        if entry.get("type") == "AudioZoneV2":
-            return AudioZoneV2(
-                uuid=uuid,
-                uuid_action=entry.get("uuidAction") or uuid,
-                name=entry["name"],
-                type=entry["type"],
-                states=dict(entry.get("states") or {}),
-                details=dict(entry.get("details") or {}),
-                is_secured=bool(entry.get("isSecured")),
-            )
-    msg = "the structure test house carries no AudioZoneV2"
-    raise KeyError(msg)
+    """Return the zone the structure test house carries, as the parser builds it.
+
+    The house is loaded through ``tests/controls/fixtures.py`` and parsed by the real
+    structure layer, so this is the object a consumer gets — the house's own details and
+    states, nothing invented here.
+    """
+    zone_control = next(
+        entry for entry in parse_structure(load_synthetic_house()).controls.values() if entry.type == "AudioZoneV2"
+    )
+    assert isinstance(zone_control, AudioZoneV2)
+    return zone_control
 
 
 def zone(details: dict[str, Any] | None = None) -> AudioZoneV2:
-    """Build a zone with only the details a rule is about."""
-    return AudioZoneV2(uuid="a" * 32, uuid_action="a" * 32, name="lane", type="AudioZoneV2", details=details or {})
+    """Build a zone through the fixture builder and the parser, with the details a rule
+    is about and nothing else."""
+    file_uuid = new_object_id("lane/AudioZoneV2")
+    entry = make_control("AudioZoneV2", name="lane", label="AudioZoneV2-lane", uuid=file_uuid, details=details)
+    built = parse_structure({"controls": {file_uuid: entry}}).controls[file_uuid]
+    assert isinstance(built, AudioZoneV2)
+    return built
 
 
 def test_lane_owns_the_audio_vectors_of_the_shared_file() -> None:
@@ -203,13 +202,23 @@ def test_play_and_pause_words_vector() -> None:
     assert zone().reset_bluetooth_pairings().action == RESET_BLUETOOTH_PAIRINGS
 
 
-def test_no_power_mute_or_source_word_exists_vector() -> None:
-    """``ctl-au-008``: a word this family does not model is refused, not mapped [negative pin]."""
+def test_the_word_the_vector_names_is_refused_and_never_mapped() -> None:
+    """``ctl-au-008``: the family answers no builder for the word the vector names.
+
+    Both the refused word and the family come out of the vector case — the case says
+    ``AudioZoneV2`` / ``mute`` / ``no_such_command``, and the family is looked up in the
+    registry the structure parser uses.  A consumer that "worked" against ``mute`` was
+    talking to nothing: an unknown command still answers ``Code 200`` with ``"0"``
+    [O, contract; audio.md §Fiction; the §5.3 negative pin].
+    """
     case = vector("ctl-au-008")
-    for word in FICTION_WORDS:
-        with pytest.raises(LoxoneArgumentError) as caught:
-            command_action(word)
-        assert caught.value.reason == case["expect"]["error"]
+    word = case["given"]["op"]
+    family = CONTROL_TYPES[case["given"]["type"]]
+    with pytest.raises(LoxoneArgumentError) as caught:
+        command_action(word)
+    assert caught.value.reason == case["expect"]["error"]
+    assert word not in COMMAND_WORDS.values()  # the word is not served under another name
+    assert not hasattr(family, word)  # and the registered class carries no such builder
 
 
 def test_command_action_serves_every_no_argument_word() -> None:
@@ -272,8 +281,7 @@ def test_bluetooth_favourite_and_skip_words() -> None:
 
 def test_house_zone_reads_its_own_details_and_states() -> None:
     """The house zone's server, player id 0 and outputs come from the fixture entry."""
-    fixture_entry = json.loads(HOUSE_FILE.read_text(encoding="utf-8"))["controls"]
-    raw = next(entry for entry in fixture_entry.values() if entry.get("type") == "AudioZoneV2")
+    raw = next(entry for entry in load_synthetic_house()["controls"].values() if entry.get("type") == "AudioZoneV2")
     kitchen = house_zone()
     assert kitchen.loxone_type == "AudioZoneV2"
     assert kitchen.server_uuid == raw["details"]["server"]

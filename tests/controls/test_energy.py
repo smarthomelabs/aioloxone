@@ -65,11 +65,12 @@ from aioloxone.controls.energy import (
     totals_command,
 )
 from aioloxone.errors import LoxoneArgumentError
-from aioloxone.structure.model import Control
+from aioloxone.structure.model import Control, JsonValue
+from aioloxone.structure.parse import parse_structure
+from fixtures import load_synthetic_house, make_control, new_object_id
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
-HOUSE_FILE = REPOSITORY_ROOT / "tests" / "fixtures" / "structure" / "synthetic-house.json"
 
 MY_VECTOR_PREFIX = "ctl-en-"
 
@@ -89,41 +90,39 @@ def vector(case_id: str) -> dict[str, Any]:
     return next(case for case in LANE_VECTORS if case["id"] == case_id)
 
 
-def house_sections() -> dict[str, Any]:
-    """Return the raw structure test house."""
-    document: dict[str, Any] = json.loads(HOUSE_FILE.read_text(encoding="utf-8"))
-    return document
-
-
 def control_of_type[ControlT: Control](cls: type[ControlT], name: str) -> ControlT:
-    """Build the typed control the house carries under this class and name."""
-    for uuid, entry in house_sections()["controls"].items():
-        if entry.get("type") == cls.loxone_type and entry.get("name") == name:
-            return cls(
-                uuid=uuid,
-                uuid_action=entry.get("uuidAction") or uuid,
-                name=entry["name"],
-                type=entry["type"],
-                states=dict(entry.get("states") or {}),
-                details=dict(entry.get("details") or {}),
-                is_secured=bool(entry.get("isSecured")),
-            )
-    msg = f"the structure test house carries no {cls.loxone_type} named {name!r}"
-    raise KeyError(msg)
+    """Return the control the structure test house carries under this class and name.
+
+    The house comes from ``tests/controls/fixtures.py`` and is parsed by the real
+    structure layer, so the control is what the registry hands a consumer: the house's
+    own states and details, nothing invented here.
+    """
+    control = next(
+        entry
+        for entry in parse_structure(load_synthetic_house()).controls.values()
+        if entry.type == cls.loxone_type and entry.name == name
+    )
+    assert isinstance(control, cls)
+    return control
 
 
 def bare_control[ControlT: Control](
-    cls: type[ControlT], *, details: dict[str, Any] | None = None, states: dict[str, str] | None = None
+    cls: type[ControlT], *, details: dict[str, Any] | None = None, states: tuple[str, ...] | dict[str, str] = ()
 ) -> ControlT:
-    """Build a control of a family class with only the parts a rule is about."""
-    return cls(
-        uuid="f" * 32,
-        uuid_action="f" * 32,
-        name="lane",
-        type=cls.loxone_type,
-        states=states or {},
-        details=details or {},
+    """Build one control of a family class, through the fixture builder and the parser.
+
+    ``make_control`` writes the five mandatory members and derives the state uuids from
+    the label; :func:`~aioloxone.structure.parse.parse_structure` then instantiates the
+    class this module registers.  Only the details and state names a rule is about are
+    named here — everything else is the builder's default shape.
+    """
+    file_uuid = new_object_id(f"lane/{cls.loxone_type}")
+    entry = make_control(
+        cls.loxone_type, name="lane", label=f"{cls.loxone_type}-lane", uuid=file_uuid, details=details, states=states
     )
+    control = parse_structure({"controls": {file_uuid: entry}}).controls[file_uuid]
+    assert isinstance(control, cls)
+    return control
 
 
 def json_values() -> st.SearchStrategy[Any]:
@@ -185,7 +184,7 @@ def test_wallbox_session_price_sentinel_vector() -> None:
 
 def test_wallbox_session_reads_every_documented_field_and_the_sentinel() -> None:
     """The session stamps are Unix seconds and extAuthority is the 15.2 addition."""
-    payload = {
+    payload: JsonValue = {
         "connect": 1700000000,
         "disconnect": 1700003600,
         "start": 1700001000,
@@ -207,7 +206,7 @@ def test_wallbox_session_reads_every_documented_field_and_the_sentinel() -> None
 
 
 @pytest.mark.parametrize("payload", ["", "not json", "[1, 2]", "null", 42, [1, 2], None, True])
-def test_wallbox_session_of_anything_else_is_no_session(payload: object) -> None:
+def test_wallbox_session_of_anything_else_is_no_session(payload: JsonValue) -> None:
     """A payload that is not the documented object decodes as *no session*."""
     assert parse_wallbox_session(payload) is None
 
@@ -283,15 +282,17 @@ def test_pv_forecast_reply_shape_vector() -> None:
 
 
 def test_pv_forecast_degrades_to_no_forecast_never_a_guess() -> None:
-    """A bare array, a bad day value and unknown day keys: the documented degradations."""
-    bare = parse_pv_forecasts("[1, 2, 3]")
-    assert {day: list(hours) for day, hours in bare.items()} == {"today": [], "tomorrow": [], "after": []}
+    """A bare array is *no forecast*; a bad day value and unknown keys degrade per day."""
+    assert dict(parse_pv_forecasts("[1, 2, 3]")) == {}  # the document's prose "array" half
+    assert dict(parse_pv_forecasts("not json")) == {}
+    assert dict(parse_pv_forecasts(None)) == {}
     mixed = parse_pv_forecasts(
         {"today": [{"t": 1756072800, "v": 1.5}, {"v": 3}, "junk"], "tomorrow": "nope", "junk": []}
     )
-    assert len(mixed["today"]) == 1
-    assert list(mixed["tomorrow"]) == []
-    assert "junk" not in mixed
+    assert len(mixed["today"]) == 1  # the hour without a value is dropped, its day survives
+    assert list(mixed["tomorrow"]) == []  # a known day holding no list is that day's empty list
+    assert list(mixed) == ["today", "tomorrow", "after"]  # the three documented days stay keyed
+    assert "junk" not in mixed  # an unknown day key is ignored
 
 
 def test_power_unit_bitmask_vector() -> None:
@@ -342,8 +343,30 @@ def test_supply_time_remaining_zero_is_unknown() -> None:
     """``supplyTimeRemaining`` 0 is the documented *unknown*, not the epoch [D 6282-6284]."""
     assert supply_time_remaining(0) is None
     assert supply_time_remaining(None) is None
-    assert supply_time_remaining(1700000000) == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
     assert supply_time_remaining(10**12) is None  # past the calendar: no time, not a guess
+
+
+def pv_clock_pairs() -> list[tuple[int, datetime]]:
+    """Return the ``(Unix seconds, moment)`` pairs this lane's own vector spells out.
+
+    ``ctl-en-009`` carries hourly predictions as ``t`` (Unix seconds) and pins the ISO
+    moment each one spells; those pairs are the lane's pinned Unix-clock facts, so a test
+    that needs a real instant reads it here instead of converting one by hand.
+    """
+    case = vector("ctl-en-009")
+    return [
+        (given["t"], datetime.fromisoformat(want["time"]))
+        for given, want in zip(case["given"]["json"]["today"], case["expect"]["days"]["today"], strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [pytest.param(raw, expected, id=f"hour-{index}") for index, (raw, expected) in enumerate(pv_clock_pairs())],
+)
+def test_supply_time_remaining_is_a_unix_instant(raw: int, expected: datetime) -> None:
+    """A non-zero ``supplyTimeRemaining`` is Unix seconds [D §PowerUnit 6282-6284]."""
+    assert supply_time_remaining(raw) == expected
 
 
 def test_flow_kind_vector() -> None:
@@ -378,7 +401,8 @@ def test_energy_manager_loads_vector() -> None:
 
 def test_energy_manager_loads_survive_a_corrupt_stream() -> None:
     """Malformed payloads decode to the empty result, never a crash [S]."""
-    for payload in ("", "not json", None, 7, True, [None, 3, "text"], {"id": 0}):
+    corrupt: list[JsonValue] = ["", "not json", None, 7, True, [None, 3, "text"], {"id": 0}]
+    for payload in corrupt:
         assert parse_energy_manager_loads(payload) == ()
     mixed = parse_energy_manager_loads([{"id": 1, "isActive": True}, {"isActive": True}, 5])
     assert [load.id for load in mixed] == [1]
@@ -415,7 +439,7 @@ def test_energy_manager2_lock_flags_and_loads() -> None:
 
 def test_energy_manager2_load_fields() -> None:
     """The 15.1 additions ``ppwr``/``hasActual`` stay apart from the actual power [D §EM2 2545-2572]."""
-    payload = [
+    payload: JsonValue = [
         {
             "uuid": "n-1",
             "id": 2,
@@ -442,7 +466,8 @@ def test_energy_manager2_load_fields() -> None:
     assert not load.deactivated_manually
     assert load.active_due_to_daily_runtime is True
     assert load.minimum_active_until is not None  # 2009 epoch base, README §Timestamp bases
-    assert parse_energy_manager2_loads([{}, {"uuid": ""}]) == ()
+    without_address: JsonValue = [{}, {"uuid": ""}]
+    assert parse_energy_manager2_loads(without_address) == ()  # the uuid is the load's address
 
 
 # ---------------------------------------------------------------------------
@@ -624,6 +649,25 @@ def test_node_lookup_searches_depth_first() -> None:
     assert root is not None
     assert root.uuid == "root-2"
     assert monitor.node("nope") is None
+    # the documented *order*, not only the hit: with one uuid carried twice, the walk
+    # takes the child of the first root before the next root [energy.md §EFM, "node(uuid)
+    # searches depth-first"]
+    doubled = bare_control(
+        EnergyFlowMonitor,
+        details={
+            "nodes": [
+                {
+                    "uuid": "root-a",
+                    "nodeType": "Group",
+                    "nodes": [{"uuid": "twice", "title": "child of the first root"}],
+                },
+                {"uuid": "twice", "title": "second root"},
+            ]
+        },
+    )
+    hit = doubled.node("twice")
+    assert hit is not None
+    assert hit.title == "child of the first root"
 
 
 def test_wallbox_manager_node_tree() -> None:
@@ -662,7 +706,7 @@ def test_wallbox_manager_node_tree() -> None:
 
 def test_spot_price_forecasts_are_unix_seconds() -> None:
     """``getForecasts`` answers ``{u, v, s, e, planned?}`` with Unix stamps [D §Spot 5379-5391]."""
-    payload = [
+    payload: JsonValue = [
         {"u": "2025-08-24T22:00:00Z", "v": 0.123, "s": 1756072800, "e": 1756076400, "planned": False},
         {"u": "x", "v": 1},
         "junk",
@@ -691,12 +735,13 @@ def test_spot_price_optimizer_reads_its_price_format() -> None:
 
 
 def test_pv_production_forecast_block_delegates() -> None:
-    """The block's ``forecasts`` is the reply parser, with the same three documented days."""
+    """The block's ``forecasts`` is the reply parser, with the three documented days."""
     block = bare_control(PVProductionForecast)
     days = block.forecasts({"today": [{"t": 1756072800, "v": 0.0}]})
     assert list(days) == ["today", "tomorrow", "after"]
     assert days["today"][0].energy_kwh == 0.0  # a grey-windless-day 0 kWh is a prediction
-    assert PVProductionForecast.forecasts(None)["after"] == ()
+    assert days["after"] == ()  # no information for one day, while the reply itself stands
+    assert dict(PVProductionForecast.forecasts(None)) == {}  # no reply at all
 
 
 # ---------------------------------------------------------------------------
@@ -793,7 +838,7 @@ def test_flow_kind_is_always_a_documented_word_or_none(node_type: EnergyFlowNode
 
 
 @given(payload=st.one_of(st.none(), st.booleans(), st.integers(), st.text(max_size=40), json_values()))
-def test_payload_readers_decode_to_no_information_instead_of_raising(payload: object) -> None:
+def test_payload_readers_decode_to_no_information_instead_of_raising(payload: JsonValue) -> None:
     """A corrupt stream never crashes a consumer: the parsers answer empty results [S]."""
     assert isinstance(parse_energy_manager_loads(payload), tuple)
     assert isinstance(parse_energy_manager2_loads(payload), tuple)

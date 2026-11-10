@@ -34,10 +34,10 @@ from aioloxone.controls.weather import (
 )
 from aioloxone.protocol.tables import WeatherTableEntry
 from aioloxone.structure.model import WeatherServerInfo
+from fixtures import load_synthetic_house
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
-HOUSE_FILE = REPOSITORY_ROOT / "tests" / "fixtures" / "structure" / "synthetic-house.json"
 WEATHER_CORPUS = REPOSITORY_ROOT / "tests" / "corpus" / "tables-weather" / "expected.jsonl"
 
 
@@ -57,9 +57,12 @@ def vector(case_id: str) -> dict[str, Any]:
 
 
 def house_section() -> dict[str, Any]:
-    """Return the raw ``weatherServer`` section of the structure test house."""
-    house: dict[str, Any] = json.loads(HOUSE_FILE.read_text(encoding="utf-8"))
-    section: dict[str, Any] = house["weatherServer"]
+    """Return the ``weatherServer`` section of the structure test house.
+
+    The house is loaded through ``tests/controls/fixtures.py`` — its own shape, copied
+    by nobody here.
+    """
+    section: dict[str, Any] = load_synthetic_house()["weatherServer"]
     return section
 
 
@@ -238,7 +241,7 @@ def test_section_parsers_skip_unusable_entries() -> None:
                 5,
                 {"id": 2, "name": "two"},
             ],
-            "weatherTypeTexts": {"3": "three", "later": "text", "4": 5, 6: "int key"},
+            "weatherTypeTexts": {"3": "three", "later": "text", "4": 5, "": "empty key"},
         },
     )
     server = WeatherServer.from_info(info)
@@ -254,7 +257,7 @@ def test_section_parsers_skip_unusable_entries() -> None:
     assert spelled.fields[1].analog is True  # and a real true is on too
     assert server.fields[0].unit is None  # no unit is unknown-unit, not unitless-by-declaration
     assert server.fields[0].analog is False
-    assert dict(server.type_texts) == {3: "three", 6: "int key"}
+    assert dict(server.type_texts) == {3: "three"}  # a non-integer key and a non-text value are skipped
 
 
 def test_decode_maps_the_protocol_table_onto_typed_entries() -> None:
