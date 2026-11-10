@@ -1,5 +1,5 @@
 diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
-index e2052f6..13e8cda 100644
+index e2052f6..e71b02f 100644
 --- a/scripts/provenance/allowlist.toml
 +++ b/scripts/provenance/allowlist.toml
 @@ -1071,3 +1071,190 @@ assert eco.default_mode == 1
@@ -11,11 +11,11 @@ index e2052f6..13e8cda 100644
 +# judged FORCED (docs/spec/controls/{README,lighting,inputs}.md, the
 +# controls-lighting-inputs vectors, docs/provenance/interface/aioloxone/controls/
 +# {_shared,inputs,lighting}.pyi, Loxone state and type names) or boilerplate, branch
-+# wp/R.3-controls-lighting 2784344. The DERIVED spans are deliberately not excused:
-+# the two Radio details.outputs loops of inputs.py (radio_options, Radio.typed_details),
-+# inputs.py updown_hold_command's body, lighting.py parse_mood_list and
-+# CentralLightController.typed_details. They go back to the lane. Every entry is
-+# necessary: dropping any one re-flags or adds hits to a lane file. ---
++# wp/R.3-controls-lighting 2784344, regenerated for round 2 at 9ee87fb. The DERIVED spans
++# of round 1 (the two Radio details.outputs loops and updown_hold_command in inputs.py,
++# parse_mood_list and CentralLightController.typed_details in lighting.py) were rebuilt
++# by the lane and are not excused here. Every entry is necessary: dropping any one
++# re-flags or adds hits to a lane file. ---
 +
 +[[allow]]
 +id = "controls-raw-number-bool-and-missing-first"
@@ -43,7 +43,7 @@ index e2052f6..13e8cda 100644
 +pass = "exact"
 +tokens = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
 +shape = "number = raw_number ( value ) if number is None or not number . is_integer ( ) : return None return int ( number )"
-+reason = "The integral reader of climate-integral-code-reader written over the pinned shared reader raw_number (_shared.pyi): an id, index or kelvin value is a whole number, and a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Exact pass. Added for src/aioloxone/controls/inputs.py and lighting.py _whole_number (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin inputs.py."
++reason = "The integral reader of climate-integral-code-reader written over the pinned shared reader raw_number (_shared.pyi): an id, index or kelvin value is a whole number, and a fraction or an unreadable value is no information (docs/spec/controls/README.md §Value reading rules 3-4). Exact pass. Added for src/aioloxone/controls/_shared.py whole_number (R.3 lane controls-lighting; round 2 at 9ee87fb folded the inputs.py and lighting.py copies into it), which hit the pin inputs.py."
 +
 +[[allow]]
 +id = "text-state-decode-two-states"
@@ -70,11 +70,11 @@ index e2052f6..13e8cda 100644
 +id = "temp-color-pinned-fill"
 +snippet = '''
 +brightness = raw_number(temp_parts[0])
-+kelvin = _whole_number(temp_parts[1])
++kelvin = whole_number(temp_parts[1])
 +if brightness is not None and kelvin is not None:
 +    return TempColor(brightness=brightness, kelvin=kelvin)
 +'''
-+reason = "The temp(brightness,kelvin) state of docs/spec/controls/lighting.md §ColorPickerV2: both components read, an unreadable one is no information, and the result fills the pinned TempColor(brightness, kelvin) (docs/provenance/interface/aioloxone/controls/lighting.pyi) with locals named after its fields. Both passes. Added for src/aioloxone/controls/lighting.py parse_color (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
++reason = "The temp(brightness,kelvin) state of docs/spec/controls/lighting.md §ColorPickerV2: both components read, an unreadable one is no information, and the result fills the pinned TempColor(brightness, kelvin) (docs/provenance/interface/aioloxone/controls/lighting.pyi) with locals named after its fields. Both passes. Added for src/aioloxone/controls/lighting.py parse_color (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344; the kelvin reader is the shared whole_number since round 2 at 9ee87fb), which hit the pin lighting.py."
 +
 +[[allow]]
 +id = "plan-turn-on-current-keeps-coordinates"
