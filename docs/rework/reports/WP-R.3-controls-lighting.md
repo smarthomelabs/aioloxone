@@ -57,6 +57,12 @@ Commits on the lane branch: `git log --oneline b34c591..HEAD` — one subject pe
 (`controls:` / `tests:` / `docs:`) with the reasoning in the body. The branch is lane-local;
 nothing was pushed, so this range is the whole lane.
 
+The branch was re-created on top of the lane base after round 1 was reported, so the hashes the
+round-1 text quoted no longer resolve; every commit it named is cited here by the hash that
+exists on this branch (`4b6e7d8` register through TYPES, `d4f8e30` blank master reference,
+`ac65e39` non-finite number rule, `6c60df9` TextInput escape order, `c5c1bf0` vector completeness
+from the file). Round 2 adds `b484df4` (the code) and the `docs:` commits that carry this text.
+
 Every commit message on the branch passes the repository's own guard,
 `scripts/guard/check_commit_msg.sh` over `git rev-list b34c591..HEAD`: every message accepted,
 none rejected. No message carries an AI attribution trailer or a `Signed-off-by:`.
@@ -102,7 +108,7 @@ vector file and assert two things: the ids on disk are exactly the ids parametri
 
 The guard is written against the file rather than a run-history set, so it still holds under
 `-k` and `-x` selection (the first version compared a set filled during the run and so failed
-when selected alone — commit `f4bbc5c`).
+when selected alone — commit `c5c1bf0`).
 
 ## Coverage
 
@@ -167,13 +173,13 @@ Two more non-vacuity results came out of writing the tests rather than out of th
 * hypothesis found a wrong test, not a wrong library: the TextInput round-trip property fed
   `%2F` back and got `/`, because the test's inverse replaced `%25` first. The builder's
   order — `%` escaped before the others — is what makes the segment invertible; the fix is in
-  the test (`8e741c1`).
+  the test (`6c60df9`).
 * reverting the blank-reference rule (`_reference` returning the text as sent) fails
   `test_lighting_classes.py::test_lcv2_master_references`, which walks `""`, a blank string,
-  `None`, a number, a list and a boolean rather than asserting one of them (`42be005`);
+  `None`, a number, a list and a boolean rather than asserting one of them (`d4f8e30`);
 * the first version of `raw_number`'s non-finite rule was only reached when a generated
   example happened to supply `inf`, so the branch moved between coverage runs. It now has its
-  own row (`7c39194`), and coverage is stable across repeated runs.
+  own row (`ac65e39`), and coverage is stable across repeated runs.
 
 ## Interface
 
@@ -207,7 +213,7 @@ The `TYPES` annotation is fixed in this round (item 5): both modules now write e
 snapshot pins, `TYPES: tuple[type[Control], ...]`, and the `Final` import stays in use through
 the private tables. That fix removed the last difference on a path this row owns.
 
-Two round-1 differences were found by the round-1 comparison and removed in `04ffa92`:
+Two round-1 differences were found by the round-1 comparison and removed in `4b6e7d8`:
 
 * `_shared.declare_types` — a second way to register a type. The interface's shared hook is
   `aioloxone.controls.build_registry`, which already raises on an empty `loxone_type` and on a
