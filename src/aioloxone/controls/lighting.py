@@ -974,8 +974,19 @@ class LightControllerV2(Control):
 
 
 def _reference(value: object) -> str | None:
-    """Read a detail that names a sub-control by uuid."""
-    return value if isinstance(value, str) and value else None
+    """Read a detail that names a sub-control by uuid.
+
+    Text is returned trimmed, so the consumer can follow it.  An empty or blank
+    string, a non-text value and a missing detail are all *no reference*: a
+    whitespace uuid resolves to no control, and README §Value reading rule 3
+    makes an unreadable value *no information* rather than a reference the
+    consumer cannot chase [O LC-A.9-1 — the field hands over ``""`` and missing
+    keys for the same absent master].
+    """
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    return trimmed or None
 
 
 def lcv2_circuit_level(circuit_type: str, raw: object) -> float | None:

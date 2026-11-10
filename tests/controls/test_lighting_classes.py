@@ -80,9 +80,11 @@ def test_lcv2_master_references() -> None:
     details = {"masterValue": f"{LCV2_UUID}/0", "masterColor": f"{LCV2_UUID}/AI2"}
     typed = control("LightControllerV2", details=details).typed_details
     assert (typed.master_value, typed.master_color) == (f"{LCV2_UUID}/0", f"{LCV2_UUID}/AI2")
-    blank = control("LightControllerV2", details={"masterValue": "", "masterColor": 7}).typed_details
-    assert blank.master_value is None
-    assert blank.master_color is None
+    blanks: tuple[object, ...] = ("", "   ", None, 7, [], True)
+    for blank in blanks:
+        empty = control("LightControllerV2", details={"masterValue": blank, "masterColor": blank})
+        assert empty.typed_details.master_value is None
+        assert empty.typed_details.master_color is None
     assert control("LightControllerV2").typed_details.master_value is None
 
 
