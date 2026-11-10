@@ -82,12 +82,12 @@ owns it, and why the fake's conformance matters.
 | Key exchange: RSA-decrypt the session `"{key}:{iv}"`, hold it per socket, no per-message IV; reply per auth §2.5; `keyexchange_401` (§3) makes it answer `401`, which is the auth §4.10 row `keyexchange.401` — fail the pass, no in-pass retry, connection class | auth §2, §7, §4.10 | [D v16 p. 9 for the exchange + P for the knob] |
 | **A session key is one-time**: every token-hash command (`authwithtoken`, `refreshjwt`, `getjwt`, `checktoken`, and the `?autht=` HTTP form below) is preceded by its own `jdev/sys/getkey`, and a key already spent — or a hash that does not match the key the fake minted for it — is refused `401` **on that command**, never silently accepted. The strict one-key-one-command device is the default; `stale_key_401_after` (§3) is the single flip | auth §4.4a, §3.3; transport §5.7 | [P — mirrors auth §4.4a's rule; whether firmware really refuses a reused key, and how old a key may be, is **LC-F.7-3** and **LC-F.7-1** [I]] |
 | HTTP carries the token form `?autht={tokenHash}&user={user}` (the HMAC of auth §3.2 under the one-time key) for the **file family only** — transport §5.7's `fetch_file`; a wrong HMAC or a spent key is refused and the request URL is never logged, because the credential sits in the query string. It is **not** a structure-download path: the fake serves `data/LoxAPP3.json` on the authenticated websocket and nowhere else (transport §3.4's chosen path), so a client that asks over HTTP gets a refusal, not a file | transport §5.7, §3.4; auth §3.2, §4.4a, §7.6 | [D v16 p. 26, 31 for the form and the file exclusion + I → **LC-F.12-5** for whether every generation serves these file routes with that form] |
-| Encrypted commands: `jdev/sys/enc/` and `jdev/sys/fenc/` decryption (the routes of auth §7.2's wire line) with per-message salt bookkeeping, `nextSalt` rotation tracked, `fenc` encrypts the reply value too — the per-command `enc`/`fenc`/plain choice is auth §7.6's table and the reply decryption is auth §7.7 | auth §5, §7.2, §7.6, §7.7 | [D v16 p. 26–27] |
-| Token machine: `authwithtoken`, `getjwt`, `refreshjwt`, `killtoken` (and `checktoken` only on an already-authenticated socket — auth §4.4) recorded, dead-token answers (`401`/armed `477`) drop-without-kill semantics; `ll_code_401` (§3) answers `401` for the first `count` token commands or for `seconds` — the booting-Miniserver stretch of transport §7.5 and the fresh-key retry of auth §4.4a, so both rows of transport §7.4's LL-401 pair have a trigger | auth §1, §4, §4.4a, §4.7 | [D + X per auth + P for the knob] |
-| `getvisusalt` → `ios/{hash}/…`: one challenge per command, wrong hash → `Code 500`; with **no** challenge outstanding the fake answers `Code 500` over `ios` and `Code 401` for `checkuservisupwd` (`require_visu_challenge` off relaxes the *kit's* gate only) — LC-A.5-1 item 5 is the hardware question behind that pair of codes | auth §6.1–6.3 | [D v16 p. 14 for the challenge and the `500` + I → **LC-A.5-1** item 5 for the challenge-less answer] |
+| Encrypted commands: `jdev/sys/enc/` and `jdev/sys/fenc/` decryption (the routes of auth §7.2's wire line) with per-message salt bookkeeping, `nextSalt` rotation tracked, `fenc` encrypts the reply value too — the per-command `enc`/`fenc`/plain choice is auth §7.6's table and the reply decryption is auth §7.7. A reply value that is not a string (an object, an array, a number) is serialised as **compact JSON first and then encrypted**, because auth §7.7 decrypts and then parses [P — owner ruling 2026-11-11, GAP-2] | auth §5, §7.2, §7.6, §7.7 | [D v16 p. 26–27 + P for the non-string serialisation] |
+| Token machine: `authwithtoken`, `getjwt`, `refreshjwt`, `killtoken` (and `checktoken` only on an already-authenticated socket — auth §4.4) recorded, dead-token answers (`401`/armed `477`) drop-without-kill semantics; `ll_code_401` (§3) answers `401` for the next `count` token or password commands or for `seconds`, counted from the moment the knob is set — the booting-Miniserver stretch of transport §7.5 and the fresh-key retry of auth §4.4a, so both rows of transport §7.4's LL-401 pair have a trigger | auth §1, §4, §4.4a, §4.7 | [D + X per auth + P for the knob] |
+| `getvisusalt` → `ios/{hash}/…`: one challenge per command, wrong hash → `Code 500` (over `ios` and for `checkuservisupwd` alike); with **no** challenge ever issued the fake answers `Code 500` over `ios` and `Code 401` for `checkuservisupwd`, whatever `require_visu_challenge` says (off only stops a challenge being *consumed*, §3) — LC-A.5-1 item 5 is the hardware question behind that pair of codes | auth §6.1–6.3 | [D v16 p. 14 for the challenge and the `500` + I → **LC-A.5-1** item 5 for the challenge-less answer] |
 | A plain (unencrypted) `jdev/sps/io` write to a control the structure marks `isSecured` is **accepted** by the fake and changes nothing (no echo rule ⇒ the `Code 200`-with-`"0"` trap), because whether firmware refuses it is unobserved — LC-A.5-1 item 6. No test may rely on that refusal; the refusal under test is always the **client's** (transport §5.1: `command()` on a secured control raises before sending; transport §5.3's `secured_command` is the only secured write) | transport §5.1, §5.3; auth §6 | [P + I → **LC-A.5-1** item 6] |
 | Every message it sends is preceded by its own exact 8-byte header as a **separate** websocket message: identifier **0** before every text reply (`nLen` = the reply's UTF-8 byte length), identifier **1** before a **binary** file; a **text-content** file answer (`data/LoxAPP3.json`, an SVG) carries identifier **0 or 1** — which one firmware uses has never been observed here, so the fake's `file_identifier` (0\|1) knob (§3) is the single flip and the client-side rule stays protocol §3.5's widen-the-outstanding-request rule (mirrored in transport §3.4); when `announce_empty_tables` (§3) makes it announce a table it has nothing for, the announcement is the exact zero-length header alone with no body frame (the decoder completes it as an empty message, protocol §3.1) | protocol §1.1, §1.2, §2.2, §3.1, §3.5; transport §3.4 | [D v16 p. 19, 21, 24–25 for the header discipline + I → **LC-F.8-1** for the text-file identifier, **LC-A.5-2** for the empty announcement] |
-| `enablebinstatusupdate`: by default the acknowledgement, then the initial tables as header+body frame pairs (two websocket messages each, re-split from the corpus's logical form); deltas afterwards as one-table pushes; the default set is the value table then the text table (transport §3.5 needs those two; daytimer/weather only via `initial_tables`), `ack_after_tables` (§3) puts the `Code 200` after the first table frame — LC-A.5-2's fourth doubt — and `announce_empty_tables` announces a table with nothing in it | protocol §5, §8; transport §3.5 | [D v16 p. 22 for the table set + I → **LC-A.5-2** (which tables, order, empty announcement, ack position)] |
+| `enablebinstatusupdate`: by default the acknowledgement, then the initial tables as header+body frame pairs (two websocket messages each, re-split from the corpus's logical form); deltas afterwards as one-table pushes; the default set is the value table then the text table (transport §3.5 needs those two; daytimer/weather only via `initial_tables`), `ack_after_tables` (§3) sends the `Code 200` **after the first table** (after that table's header+body pair, before the next table's header) — LC-A.5-2's fourth doubt, which transport §3.5 survives because a table only has to follow the *send* — and `announce_empty_tables` announces a table with nothing in it | protocol §5, §8; transport §3.5 | [D v16 p. 22 for the table set + I → **LC-A.5-2** (which tables, order, empty announcement, ack position)] |
 | A `str` state rides the text table (icon uuid, ceil-4 padding), a number the value table | protocol §5.1–5.2 | [D v16 p. 21] |
 | `keepalive` answers a header identifier 6 with no body frame | protocol §8.1 | [D v16 p. 32] |
 | Out-of-service: header identifier 5, no body, then close | protocol §2.2 | [D v16 p. 20] |
@@ -97,6 +97,7 @@ owns it, and why the fake's conformance matters.
 | An **unauthenticated** structure request — either of the two requests, on a socket that has not authenticated — is refused `400`, and past the auth deadline `420` + close; the fake enforces the authentication the real device needs, on by default (§3's `http_auth` gate) | transport §3.4; auth §1.2 | [D v16 p. 9; observed refusal [I] → LC-F.8-1] |
 | `jdev/cfg/apiKey` answers exactly transport §2.7's shape: an LL string value holding **single-quoted** pseudo-JSON with `snr`, `version`, `key`, `local`, `isInTrust`, and `httpsStatus` only when the §3 `https_status` knob says TLS is available (off = the Gen 1 shape, field absent) | transport §2.7 | [R + X per transport §2.7] |
 | Secured-details route exists and answers only on the encrypted path | auth §6.6, transport §5.4 | [D + R4 §2.6] |
+| **Kit choices where the documents name no code** — each is the kit's answer, not a firmware fact, and a test that needs another answer arms a fault (§4) or a handler (§5.4): a `checkuservisupwd` with a wrong hash → `Code 500`; a plain (unencrypted) `securedDetails` request → `400`; the pre-10.2 legacy token words `gettoken` and `refreshtoken` → `400` (below the auth §4.9 floor, §11 gap 1); a structure request over HTTP → `401` (§2's websocket-only row); an unauthenticated request for a protected HTTP route → `401`; a successful key exchange answers the value `""`; a token reply carries `tokenRights` `4` | auth §4.9, §6; transport §3.4, §5.4 | [P — owner ruling 2026-11-11, GAP-7] |
 
 ## 3. Knobs that deviate from firmware **on purpose**
 
@@ -110,19 +111,21 @@ case the firmware question (right column) has not yet answered. Every
 | `auth_deadline` | the `auth.md` §1.2 default (5 s) — one number, stated once there | The documented rule is "within the first few seconds" [D]; the number is invented so tests are deterministic. The knob and its number are named in `auth.md` §1.2 — this row points at it and must not restate a different one (an earlier 10 s here contradicted the auth spec and the LC-A.5-1 pass criterion) | **LC-A.5-1** [I] |
 | `token_ttl` / `max_token_ttl` | clamp at 7 days | Firmware clamps long lifetimes; the clamp shape is invented | **LC-A.5-1** [I] |
 | `enforce_salt_registration` | off | Whether firmware counts salts at all is unobserved; the knob lets R.3 test the strict variant | **LC-A.5-1** [I] |
-| `require_visu_challenge` | on | Two halves, and the knob only touches the kit's own bookkeeping: **on** the fake insists a `getvisusalt` challenge is outstanding before it accepts an `ios/…` or `checkuservisupwd` command, the real flow [D v16 p. 14]; **off** skips that check so a test reaches a secured control cheaply. What it does **not** do is make the device friendly: with no challenge outstanding the fake still answers §2's pair — `Code 500` over `ios`, `Code 401` for `checkuservisupwd` — which is LC-A.5-1 **item 5**, and a plain `jdev/sps/io` write to a control marked `isSecured` is **accepted and does nothing** (item 6), so no test may rely on a refusal; the refusal that is ever under test is the client's own (transport §5.1/§5.3) | **LC-A.5-1** items 5 and 6 [I] |
+| `require_visu_challenge` | on | Two halves, and the knob only touches the kit's own bookkeeping: **on** the fake consumes a `getvisusalt` challenge with the one `ios/…` or `checkuservisupwd` command it releases, the real flow [D v16 p. 14]; **off** the fake stops *consuming* challenges: once a challenge has been issued on the socket, every later `ios/…` or `checkuservisupwd` command whose hash matches it is accepted, so a test pays for one challenge and then reaches a secured control cheaply [P — owner ruling 2026-11-11, GAP-3]. Off never removes the need for a challenge, and it does **not** make the device friendly: with no challenge ever issued the fake still answers §2's pair — `Code 500` over `ios`, `Code 401` for `checkuservisupwd` — which is LC-A.5-1 **item 5**, and a plain `jdev/sps/io` write to a control marked `isSecured` is **accepted and does nothing** (item 6), so no test may rely on a refusal; the refusal that is ever under test is the client's own (transport §5.1/§5.3) | **LC-A.5-1** items 5 and 6 [I] |
 | `auth_with_token_bare` | off — success answers the `LL`-envelope-with-object shape | The envelope shape is what the auth spec expects (auth §4.5, protocol §6.4); on flips the reply to the bare JSON string so a test can drive the accepted [I] variant. Both shapes are consumed by the auth machine | **LC-F.6-1** [I] |
-| `initial_tables` (which tables, in what order) | value table, then text table — the default LC-A.5-2 states | The order is not documented and a table the device has nothing for may never be announced; the knob is the single flip when the capture lands, and accepts any subset/order of value/text/daytimer/weather. Transport §3.5's predicate needs value + text, so the default satisfies it. The other two doubts of the same live-check are two further knobs below, one per doubt — never a hidden guess inside `initial_tables` | **LC-A.5-2** [I] — pin: `vectors/transport.json` (`initial-*`, the ack and arrival set are the predicate's own inputs) |
+| `initial_tables` (which tables, in what order) | value table, then text table — the default LC-A.5-2 states | The order is not documented and a table the device has nothing for may never be announced; the knob is the single flip when the capture lands, and accepts any subset/order of value/text/daytimer/weather. Transport §3.5's predicate needs value + text, so the default satisfies it. The other two doubts of the same live-check are two further knobs below, one per doubt — never a hidden guess inside `initial_tables`. A daytimer or weather table the fake sends carries **no entries** today: the kit has no source for their data, so no test can drive a non-empty identifier-4 or identifier-7 event end to end yet. That is accepted for now [P — owner ruling 2026-11-11, GAP-9]; the tracked additive knob is `push_table(table_type, entries)`, added when a consumer needs one (§11) | **LC-A.5-2** [I] — pin: `vectors/transport.json` (`initial-*`, the ack and arrival set are the predicate's own inputs) |
 | `announce_empty_tables` | off — a table the device has nothing for is not announced | LC-A.5-2's third doubt: firmware may announce an empty table or stay silent. On, the fake sends the exact zero-length header alone with no body frame (§2), which is how transport §3.5's "announced-empty counts as arrived" branch gets exercised at all | **LC-A.5-2** [I] — pin: `vectors/framing.json` (`stream-exact-header-2-empty-value-table`, `stream-exact-header-3-empty-text-table`) + scenario `kit-empty-table-window` (§9.3) |
-| `ack_after_tables` | off — the `Code 200` for `enablebinstatusupdate` precedes the first table header | LC-A.5-2's fourth doubt: the acknowledgement may sit after the first table frame. On, the fake answers last, and a client that counts frames instead of calling `initial_tables_complete` (§3.5 of the transport spec) fails here rather than passing on the fake and failing on hardware | **LC-A.5-2** [I] — pin: `vectors/transport.json` (`initial-*`: the ack is an explicit input, and `initial-005` is the no-ack case of the same branch) + scenario `kit-ack-after-tables` (§9.3) |
+| `ack_after_tables` | off — the `Code 200` for `enablebinstatusupdate` precedes the first table header | LC-A.5-2's fourth doubt: the acknowledgement may sit after the first table. On, the fake sends the `Code 200` **after the first table** (after that table's header+body pair, before the next table's header — the one statement of §2's row). A conforming client **completes the pass**: transport §3.5 counts a table that completed after `enablebinstatusupdate` was sent, even before the ack [P — owner ruling 2026-11-11, GAP-12]. A client that only counts tables after the ack, or counts frames instead of calling `initial_tables_complete`, fails here rather than passing on the fake and failing on hardware | **LC-A.5-2** [I] — pin: `vectors/transport.json` (`initial-*`: the ack is an explicit input, `initial-008` is the ack-after-the-value-table case, and `initial-005` is the no-ack case of the same branch) + scenario `kit-ack-after-tables` (§9.3) |
 | `file_identifier` | `1` | Which identifier a **text-content** file answer carries is unobserved (protocol §2.2 reads as the *frame type* separating the two, protocol §3.5 widens the outstanding request to 0 **or** 1). The knob is `0` or `1` and the rule under test is the client's widen-don't-guess rule, in both settings | **LC-F.8-1** [I] — pin: `vectors/framing.json` (`stream-header-1-text-file`, `stream-header-0-text-reply`) + `vectors/messages.json` (`msg-text-file-produces-none`) |
-| `stale_key_401_after` | off — strict: one key serves exactly one token-hash command | The number of commands one key may serve, and how old a key may be, are both hardware questions (LC-F.7-3, LC-F.7-1). Set it to `2` and the fake becomes the "a key is reusable" device, which is how auth §4.4a's **one** fresh-key retry and transport §7.4's first LL-401 row get driven; `0` (strict) is the default because it is the harsher of the two answers | **LC-F.7-3**, **LC-F.7-1** [I] — pin: scenario `kit-stale-key-retry` (§9.3) |
+| `stale_key_401_after` | off — strict: one key serves exactly one token-hash command | The number of commands one key may serve, and how old a key may be, are both hardware questions (LC-F.7-3, LC-F.7-1). Set it to `2` and the fake becomes the "a key is reusable" device, which is how auth §4.4a's **one** fresh-key retry and transport §7.4's first LL-401 row get driven; `0` (strict) is the default because it is the harsher of the two answers. Exactly: with the knob at `n`, one key serves `max(1, n)` token-hash commands and the next one on that key is refused `401`, so `0` and `1` are both the strict device [P — owner ruling 2026-11-11, GAP-4] | **LC-F.7-3**, **LC-F.7-1** [I] — pin: scenario `kit-stale-key-retry` (§9.3) |
 | `keyexchange_401` | off | The key exchange itself answers `401` — the corner auth §4.10's row `keyexchange.401` names: fail the pass, **no** in-pass retry, no re-fetch inside the pass, count the pass against `PUBLIC_KEY_FAILURE_LIMIT`. A policy pin, not a hardware doubt: nothing here claims firmware does this | – [P] — pin: scenario `kit-keyexchange-401` (§9.3); vectors `vectors/auth-machine.json` carry the state-machine half |
-| `ll_code_401` (`count=` or `seconds=`) | off | The booting-Miniserver stretch: refuse token and password commands with `401` for the first `count` attempts or for `seconds` after the socket opens. This is the trigger for transport §7.5's quiet-retry rule and for the escalation predicate — below 5 consecutive failures spanning 300 s nothing may escalate | **LC-R.2d-2** [I] for the two thresholds — pin: `vectors/transport.json` (`escalate-*`, the pure helper's arguments) + scenario `kit-401-quiet-retry` (§9.3) |
+| `ll_code_401` (`count=` or `seconds=`) | off | The booting-Miniserver stretch: refuse token and password commands (§4.2's set: `getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`, `checktoken`) with `401` for the next `count` of them or for `seconds`, **counted from the moment the knob is set**. This is the trigger for transport §7.5's quiet-retry rule and for the escalation predicate — below 5 consecutive failures spanning 300 s nothing may escalate. **Re-armable** [P — owner ruling 2026-11-11, K2]: the knob is set at construction (a config passed in) or when a test assigns a new value to `fake.config.ll_code_401` on a running fake; each assignment of a new value restarts the count and the clock from that moment, so a test models a reboot between passes; `None` disarms it. Precedence: an armed `LL_CODE_*` fault (§4.2) answers a command before this knob is consulted, and a command the fault answered does not count against `count` | **LC-R.2d-2** [I] for the two thresholds — pin: `vectors/transport.json` (`escalate-*`, the pure helper's arguments) + scenario `kit-401-quiet-retry` (§9.3) |
 | `hashAlg` per user | SHA256 synthetic | Reproduces the observed unknown-user discriminator on purpose (auth §3.4) | – [O] |
-| **authentication gate** (`http_auth`) | **on** — the fake enforces the authentication the real device needs: no protected route (structure download, `sps/io` writes, secured commands, encrypted-path-only commands) answers an unauthenticated request (§2) | A kit gate mirroring auth §1.2 [D v16 p. 9]; off exists for hand-written kit tests only — off must never be the default a conformance scenario runs with, because an unauthenticated structure download that passes the kit fails on hardware. The gate's *behaviour* is the spec; the config field carrying it is the lane's naming choice, and the gate may ride the existing `AuthMode` enum [P] | – [P] |
+| **authentication gate** (`http_auth`) | **on** — the fake enforces the authentication the real device needs: no protected route (structure download, `sps/io` writes, secured commands, encrypted-path-only commands) answers an unauthenticated request (§2) | A kit gate mirroring auth §1.2 [D v16 p. 9]; off exists for hand-written kit tests only — off must never be the default a conformance scenario runs with, because an unauthenticated structure download that passes the kit fails on hardware. The gate's *behaviour* is the spec; the config field carrying it is the lane's naming choice, and the gate may ride the existing `AuthMode` enum [P; the lane's `AuthMode` gate is accepted — owner ruling 2026-11-11, GAP-10] | – [P] |
 | `https_status` in the probe answer (`https_status`) | off — `jdev/cfg/apiKey` omits `httpsStatus` entirely, the Gen 1 shape (§2) | On, the fake answers `httpsStatus: 1` (or `2`, expired certificate) so a test can drive the TLS-decision rows of transport §2.3 without a TLS-capable device; the field is a *claim the fake makes about itself*, never a firmware fact [D v16 p. 10 — the field and its values; which devices carry it is the §2.7 observation] | – [P] |
-| `users`, `visu_code`, `serial`, `device_name`, `mac_address`, `api_key`, `seed` | synthetic constants | Test fixtures; never real values (`AGENTS.md` rule 2) | – [P] |
+| `unsecure_pass` | off (`false`) | The `unsecurePass` flag the fake puts in its token replies (`getjwt`, `refreshjwt`, and the object values of `authwithtoken` and `checktoken`) [D v16 p. 30–32; auth §4.1]. On, every one of those replies says `true`, so a test can drive the client's weak-password warning (auth §4.1). The flag is a claim the fake makes about its user, never a firmware fact [P — owner ruling 2026-11-11, K3] | – [P] — pin: scenario `kit-unsecure-pass` (§9.3) |
+| `structure_text` | `None` — the fake serves its structure | A raw file answer: when it is a `str`, the authenticated `data/LoxAPP3.json` request is answered with exactly that text (UTF-8 bytes, verbatim, no parsing, no re-serialisation) under the `file_identifier` header, **instead of** the serialised structure. Nothing else moves: the version token (`LoxAPPversion3`) still answers the configured `lastModified`, the unauthenticated refusals of §2 still apply, and the fake's structure and `fake.states` are unchanged. It exists so a test can serve a file answer that is *not the structure* (unparsable text, JSON that is not a structure) [P — owner ruling 2026-11-11, K5] | – [P] — pin: scenario `kit-structure-text` (§9.3) |
+| `users`, `visu_code`, `serial`, `device_name`, `mac_address`, `api_version`, `api_key`, `seed` | synthetic constants | Test fixtures; never real values (`AGENTS.md` rule 2). `api_version` and `mac_address` are interface fields with no route that reads them today; they stay, and a route that later needs them reads them from here [P — owner ruling 2026-11-11, GAP-11] | – [P] |
 | corpus `{hash}` wildcard matching | on | §6: the matching rule is a corpus-author agreement, not firmware behaviour | – [P] |
 
 ## 4. Faults — what the supervisor must be able to survive
@@ -132,7 +135,57 @@ case the firmware question (right column) has not yet answered. Every
 keyword parameters — `inject(Fault.CLOSE_CODE, code=4999)`, never
 `Fault.CLOSE_CODE(code=4999)`: the member is a value, the parameters
 belong to the call. `Fault` stays an enumeration a test can walk
-(§4.4).
+(§4.4). Arming a fault that is already armed **replaces** it: the new
+parameters and the new `count` win, and counts never add up — three
+drops are `inject(Fault.DROP_TCP, count=3)`, never three calls [P —
+owner ruling 2026-11-11, GAP-5].
+
+4.1a **When a fault fires** [P — owner ruling 2026-11-11, GAP-5, GAP-6,
+K1]. The moment belongs to the fault (§2's close-code row), and it is
+exactly this:
+
+* **Socket faults** — every `CLOSE_*`, `CLOSE_CODE`, `DROP_TCP`,
+  `OVERSIZED_FRAME`, `OUT_OF_SERVICE`, `ESTIMATED_HEADER`,
+  `GARBAGE_HEADER`, `TRUNCATED_BODY` — without `route=` act **now** on
+  every open socket; with no socket open they act on the next `count`
+  sockets (default 1) right after each one's handshake, the documented
+  moment of 4003.
+* **`LL_CODE_*` faults** without `route=` answer the next **token or
+  password command** — `getjwt`, `gettoken`, `authwithtoken`,
+  `refreshjwt` or `checktoken`, whichever arrives first, on any socket —
+  with `Code <n>` in place of the normal answer, never any other
+  command: an `LL_CODE_*` fault armed between passes therefore waits
+  through the next pass's key exchange and key requests and answers its
+  token command. Each answer spends one of `count` (default 1). An armed
+  `LL_CODE_*` fault answers before the `ll_code_401` knob (§3) is
+  consulted.
+* **`route=`** (K1) on an `LL_CODE_*` fault or a socket fault: the fault
+  waits for a command whose **decrypted** command text starts with
+  `route` — a prefix, compared case-insensitively, a leading `/` ignored
+  on both sides — and fires **on that command**: an `LL_CODE_*` fault
+  answers it with `Code <n>` instead of its normal answer (an HTTP
+  `jdev/…`/`data/…` request matches too and gets the LL envelope with
+  that code); a socket fault fires on the socket the command arrived on,
+  instead of answering it (`CLOSE_*`/`CLOSE_CODE` close it with the
+  fault's code, `DROP_TCP` drops it, and so on), and matches websocket
+  commands only. `route=` replaces the default target: with
+  `route="data/LoxAPP3.json"` a close fires while the structure file is
+  outstanding, and with `route="authwithtoken"` an `LL_CODE_477` answers
+  exactly that command. Each firing spends one of `count` (default 1).
+* **`HTTP_STATUS`** takes `path=` instead of `route=`: it answers the next
+  HTTP request whose path starts with `path` (a prefix, compared
+  case-insensitively, a leading `/` ignored, the query string not part
+  of the path), the websocket upgrade `/ws/rfc6455` included, with status
+  `code=` (an HTML 404 page for 404). Without `path=` it answers the next
+  HTTP request of any path. Each answer spends one of `count` (default
+  1).
+* A command a fault answers or fires on is still recorded in `sent`
+  (§5.1). A fault is consulted before any `add_handler` handler (§5.4):
+  the device failing comes before any route answering.
+* `STALL`, `NO_REPLIES`, `REPLY_DELAY` and `AUTH_TIMEOUT` hold until
+  `clear_faults()`; `REFUSE_CONNECTIONS` counts down `count` (default 1)
+  connection attempts; `CHANGE_LAST_MODIFIED` moves the version token at
+  once.
 
 4.2 **The list, and the row each one must end in.** The earlier claim
 that the list "mirrors transport §7.4 one-for-one" was loose in both
@@ -159,11 +212,11 @@ it, where the signal is not a code the device sent) [P].
 | `REFUSE_CONNECTIONS` | `count=` refusals at connect | §3.3's bounded retry budget, then §3.6 row 9 (`LoxoneConnectionError`) — not a §7.4 row, because no socket was ever open |
 | `AUTH_TIMEOUT` | `420` then close, at `auth_deadline` | `code-420` |
 | The **401 family — deliberately not a `Fault`** | `ll_code_401`, `stale_key_401_after`, `keyexchange_401` live in **§3 as knobs** (T-39's one-for-one gap closed by naming the reason, not by adding a fault): a credential-side answer is a property of the device the auth machine must decide *inside* the pass (auth §4.4a/§4.7), and arming it mid-pass lets a scenario reach a state the firmware cannot be in | the two **LL 401** rows of §7.4 and `keyexchange.401` (auth §4.10, connection class) |
-| `LL_CODE_423` | answer `Code 423` to a token command (requesting **user** disabled) | the `code-423` row — fatal, same class and event as close 4006 |
-| `LL_CODE_477` | answer `Code 477` (armed invalid token) | the `code-477` row: drop-without-kill and §4.7's one password login **in this pass** |
-| `LL_CODE_503` | answer `Code 503` | the `code-503` / out-of-service row |
-| `LL_CODE_901` | answer `Code 901` | the `close-4008`/`code-901` row (slots exhausted) |
-| `HTTP_STATUS` | `code=` — an HTTP reply on the bootstrap/file path: 401, 403, 423, 429, 477, 500, 503, 901, or an HTML 404 page | one row of transport §3.6's map per value — the HTTP carriers of the same meanings (423 → user disabled, 477 → `LoxoneTokenError`) |
+| `LL_CODE_423` | answer `Code 423` to the next token or password command, or to the `route=` command (§4.1a) (requesting **user** disabled) | the `code-423` row — fatal, same class and event as close 4006 |
+| `LL_CODE_477` | answer `Code 477` (armed invalid token) to the next token or password command, or to the `route=` command (§4.1a) | the `code-477` row: drop-without-kill and §4.7's one password login **in this pass** |
+| `LL_CODE_503` | answer `Code 503` to the next token or password command, or to the `route=` command (§4.1a) | the `code-503` / out-of-service row |
+| `LL_CODE_901` | answer `Code 901` to the next token or password command, or to the `route=` command (§4.1a) | the `close-4008`/`code-901` row (slots exhausted) |
+| `HTTP_STATUS` | `code=` — an HTTP reply on the bootstrap/file path: 401, 403, 423, 429, 477, 500, 503, 901, or an HTML 404 page; `path=` picks the request it answers, the websocket upgrade `/ws/rfc6455` included (§4.1a) | one row of transport §3.6's map per value — the HTTP carriers of the same meanings (423 → user disabled, 477 → `LoxoneTokenError`) |
 | `OUT_OF_SERVICE` | header identifier 5, no body, then close | the `code-503` / out-of-service row (auth §8.3: do not reauthenticate differently) |
 | `ESTIMATED_HEADER`, `GARBAGE_HEADER`, `TRUNCATED_BODY` | framing-level corruption: an estimated header that is never replaced, bytes no header decodes, a body shorter than its `nLen` | **not a §7.4 row** — §7.2's retryable framing class, owned by protocol §2.3/§2.5/§3.2 and pinned by `vectors/framing.json`; the conformance duty is that the pass ends retryable and the diagnostic is surfaced, never a silent partial message |
 | `CHANGE_LAST_MODIFIED` | `last_modified=` — the version token answers a different marker | transport §7.7's re-check order (download → apply → `StructureChanged` → states), not a failure row |
@@ -203,7 +256,11 @@ are what §8.4 fixes [P]; `feed(uuid, value)` sets without broadcasting
 state_uuid, value)` teaches the fake that a write moves a state —
 **without an echo rule an `io` write is accepted and changes nothing,
 exactly like the real trap** (the `Code 200` algebra applied to the
-fake) [P]; `set_states`, `set_last_modified` adjust the store [P].
+fake) [P]; an echo rule given **no value** (`value=None`) sets the state
+to the action's own number (`…/50` → `50`), with `on` read as `1` and
+`off` as `0`, and never fires for any other action that is not a number
+[P — owner ruling 2026-11-11, GAP-8]; `set_states`, `set_last_modified`
+adjust the store [P].
 
 5.3 A test asserts on `fake.states` or a pushed table, never on the ack
 alone — the kit exists to make the read-back discipline natural [P —
@@ -211,12 +268,60 @@ contract].
 
 5.4 Extension point: `add_handler(prefix, fn)` answers routes the core
 kit does not model (statistics in a later package, the Audioserver
-emulator, anything new); longest-prefix wins; the core module is not
-edited to add one [P].
+emulator, the slot-list probe of GAP-1, anything new); longest-prefix
+wins; the core module is not edited to add one [P]. **What a handler
+returns, exactly** [P — owner ruling 2026-11-11, GAP-14, K7]:
+
+* **Matching.** A handler is consulted for a websocket command and for
+  an HTTP request alike, on the **decrypted** command text (for HTTP: the
+  request path, its leading `/` dropped); `prefix` matches
+  case-insensitively and ignores a leading `/`; the longest matching
+  prefix wins. The command is recorded in `sent` (§5.1) before the
+  handler runs, and an armed fault that matches the command answers it
+  first (§4.1a).
+* **The reply value.** A handler that returns a value other than `None`
+  answers the command with `Code 200` and **that value as the LL
+  value**. The value may be any JSON value — a string, a number, a
+  boolean, an array or an object — and the fake writes it into the LL
+  envelope as that JSON type (a string stays a string, `["a", 1]` becomes
+  an array value). The handler's return type, `CommandReply`, therefore widens
+  from `str | None` to any JSON value or `None` — an owner snapshot item
+  recorded in `docs/spec/contract-pending.md` §"Owner rulings of
+  2026-11-11 (testing kit)"; a lane builds to the wide type and never
+  regenerates the snapshot itself. Under `fenc` the value is encrypted as §2's encrypted
+  row says: a string as it is, any other value as compact JSON, then
+  encrypted. The handler chooses the value, never the code or the
+  envelope: a test that needs another code arms an `LL_CODE_*` fault with
+  `route=` (§4.1a).
+* **`None` passes through.** A handler that returns `None` has not
+  answered: the command falls through to the core kit's normal answer
+  (the documented route, the `Code 200`-with-`"0"` algebra, or the HTML
+  404), exactly as if no handler matched. JSON `null` therefore cannot be
+  a handler's reply value. This is how a handler observes, delays or
+  gates a route without re-implementing it.
+* **A handler may block.** A handler may be a coroutine function, and its
+  awaitable may wait as long as it likes (an `asyncio.Event`, a sleep,
+  forever). While it waits, **only its own socket** waits: the fake
+  serves one frame at a time per socket, so no later frame of that
+  socket is read or answered (its `keepalive` included, which is how a
+  never-answering handler drives the client's own timeout or watchdog),
+  and replies leave in request order. Other sockets, HTTP requests, and
+  the test's own `push`, `inject` and `clear_faults` calls go on. An HTTP
+  request whose handler blocks holds only that request. `stop()` cancels
+  every pending handler (§1.4), so a handler that never returns leaks
+  nothing.
 
 5.5 A token a test captured earlier can be accepted on a fresh socket
 (`accept_token`) — the persisted-token restart path needs a fake that
-remembers across instances [P].
+remembers across instances [P]. Its counterpart `revoke_token(token)`
+[P — owner ruling 2026-11-11, K4] makes the device forget a token
+without a `killtoken` command: from the call on, every token-hash
+command that presents that token (`authwithtoken`, `refreshjwt`,
+`checktoken`, `killtoken`) is answered `401`, the dead-token answer of
+§2, on every socket; a socket already authenticated with it stays open;
+the token is listed in the fake's revoked-token record exactly as a
+`killtoken` would list it. Revoking a token the fake never issued is
+allowed and records it too, and revoking twice is a no-op [P].
 
 ## 6. Corpus replay and the `{hash}` wildcard (CG-4, accepted)
 
@@ -322,9 +427,11 @@ in the last column — this table renames nothing and states no rule.
 | assert what the device received | `harness.sent` → tuple of `SentCommand` (decrypted) | §5.1 — a read-only view, never a list the test appends to |
 | break the connection on purpose | `harness.inject(fault, **params)`, `harness.clear_faults()` | §4's `Fault` enum is the enumeration: `Fault.DROP_TCP`, `Fault.STALL`, `Fault.CLOSE_4003` … `Fault.CLOSE_4008`, `Fault.CLOSE_CODE(code=…)` |
 | answer a route the kit does not model | `harness.fake.add_handler(prefix, fn)` | §5.4 |
-| as a fixture | `miniserver_harness` (function scope, yielded by the `aioloxone` `pytest11` plugin beside §7.1's three kit fixtures), already set up and torn down | §7.1's mechanism, §8.2's teardown ownership |
+| as a fixture | `miniserver_harness` (function scope, yielded by the `aioloxone` `pytest11` plugin beside §7.1's three kit fixtures), already set up and torn down; it requests the plugin's `client_session` fixture for its client session | §7.1's mechanism, §8.2's teardown ownership, §8.6 |
+| bring its own `aiohttp.ClientSession` to the fixture | override `client_session` (function scope) in the consumer's `conftest.py` | §8.6 — the one kit fixture name a consumer **may** redefine |
 
-**Extending the fixture without shadowing it** [P]: a consumer extends
+**Extending the fixture without shadowing it** [P]: apart from
+`client_session` (§8.6), a consumer extends
 `miniserver_harness` by *requesting* it and returning something derived
 — `def loxone_harness(miniserver_harness, hass): …` — under the
 consumer's own prefix. Redefining `miniserver_harness` (or
@@ -344,6 +451,46 @@ consumer-side copy of that job is a second, unreviewed set that decides
 what counts as a secret — the failure AGENTS rule 2 exists to prevent,
 not a style preference. A consumer that needs a shareable copy calls the
 hook; it never writes a redactor [P].
+
+8.5 **Where the harness lives** [P — owner ruling 2026-11-11, GAP-13].
+`MiniserverHarness` and `run_harness` live in their own module,
+`src/aioloxone/testing/harness.py`, and `aioloxone.testing` re-exports
+both, so §8.4's import path (`from aioloxone.testing import
+MiniserverHarness, run_harness`) is unchanged. The `miniserver_harness`
+fixture stays in `pytest_plugin.py` with the other kit fixtures (§7.1).
+The import direction is one-way: `harness.py` imports the fake
+(`server.py`) and the client (`aioloxone.transport`); **`server.py` never
+imports the client**, directly or through another module, so the device
+is never coupled to the client it validates (§8.3) and a transport test
+can import the kit without an import cycle. A kit test pins it: importing
+`aioloxone.testing.server` in a fresh interpreter leaves
+`aioloxone.transport` out of `sys.modules`.
+
+8.6 **The fixture's own `ClientSession` — the one carve-out** [P — owner
+ruling 2026-11-11]. `AGENTS.md` rule 5 says library code never creates
+an `aiohttp.ClientSession`; the library shares its caller's session
+(Home Assistant's, in the integration), and the harness obeys it
+(§8.4: `client_session=` is required and never closed by the harness).
+A pytest fixture has no caller to borrow a session from, so exactly one
+place in `src/` may create one:
+
+* the pytest plugin (`src/aioloxone/testing/pytest_plugin.py`) ships a
+  function-scope fixture `client_session` that opens **one**
+  `aiohttp.ClientSession` per test, yields it, and closes it in its own
+  teardown, after the harness has torn down;
+* `miniserver_harness` requests `client_session` and hands it to
+  `run_harness(client_session=…)`; it never opens a session itself;
+* `client_session` is **overridable**: a consumer that defines its own
+  `client_session` fixture in a `conftest.py` hands the harness its own
+  session (Home Assistant's test session, say). The consumer's fixture
+  then owns that session, and the kit never closes it;
+* nothing else in `src/` creates a `ClientSession`: not the harness, not
+  the fake, not a helper. A guard test (the `testing` lane's, beside the
+  plugin tests) pins it: across `src/`, the text `ClientSession(` occurs
+  **exactly once**, in `pytest_plugin.py`'s `client_session` fixture.
+
+`AGENTS.md` is owner-only and its rule 5 is not edited here; this section
+is the record of the carve-out until the owner words it into rule 5.
 
 ## 9. Conformance corpus, per-layer vectors, and their split
 
@@ -365,7 +512,7 @@ with no row here is a defect, not an oversight.
 | Pin | What it proves |
 |---|---|
 | `kit-empty-table-window` | with `announce_empty_tables` on, an announced-empty value and text table satisfy `initial_tables_complete` inside the window (§3.5 of the transport spec) and CONNECTED is emitted with an empty house — the predicate must not require a non-empty body |
-| `kit-ack-after-tables` | with `ack_after_tables` on, the pass still completes, and a client that counts frames instead of calling the predicate fails: the ack, not the frame count, is the input |
+| `kit-ack-after-tables` | with `ack_after_tables` on, the fake sends the ack after the first table and the pass **completes**: the table that completed before the ack counts because it followed the send (transport §3.5, vector `initial-008`), and `CONNECTED` is emitted. A client that only counts tables after the ack, or counts frames instead of calling the predicate, fails [P — owner ruling 2026-11-11, GAP-12] |
 | `kit-file-identifier-0` | with `file_identifier=0`, the structure download still completes (the outstanding file request accepts identifier 0 **or** 1, protocol §3.5) and the bytes reach the store intact; with `1`, the same |
 | `kit-stale-key-retry` | with `stale_key_401_after=0` (strict), the first `401` on a token command triggers exactly **one** fresh-key retry (auth §4.4a) and no second, and the stored token survives; with `2`, no retry is needed and none happens |
 | `kit-keyexchange-401` | `keyexchange_401` fails the pass with the connection-class error, no in-pass retry and no re-fetch inside the pass, and repeated passes count against `PUBLIC_KEY_FAILURE_LIMIT` (auth §4.10, §2.6) |
@@ -373,6 +520,13 @@ with no row here is a defect, not an oversight.
 | `kit-bootstrap-routes` | an ordinary `setup()` records `jdev/cfg/apiKey`, `jdev/sys/getPublicKey`, the key exchange, the version token, `data/LoxAPP3.json` and `enablebinstatusupdate` **in that order**, and records no `jdev/sys/getcertificate`, no POST and no unauthenticated structure request (§2, transport §3.1) |
 | `kit-one-time-key` | every token-hash command in a full pass is preceded by its own `jdev/sys/getkey`, and the recorded request list shows no command reusing a key (§2's one-time row, auth §4.4a) |
 | `kit-file-fetch-autht` | `fetch_file` sends the plain `jdev/sys/getkey` then `?autht=…&user=…`, is refused on a wrong HMAC, succeeds on the right one, and the request URL never appears in a log line (§2, transport §5.7 and its §9.2 redaction rule) |
+| `kit-fault-route` | `route=` (§4.1a, K1): `inject(Fault.CLOSE_4004, route="data/LoxAPP3.json")` closes the socket while the structure file is outstanding and the file is never answered; `inject(Fault.LL_CODE_503, route="data/LoxAPP3.json")` answers the file request with `Code 503`; `inject(Fault.HTTP_STATUS, code=503, path="/ws/rfc6455")` refuses the websocket upgrade with `503` while the probe still answers; an unmatched command is answered normally; re-arming replaces, `count=3` fires three times |
+| `kit-ll-code-target` | an `LL_CODE_*` fault armed between passes answers the next pass's first token or password command (`getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`, `checktoken`) and **not** the key exchange or a `getkey` before it; with `ll_code_401` also armed, the fault answers first and that command does not spend the knob's count |
+| `kit-401-rearm` | assigning a new `LlCode401(count=1)` to `fake.config.ll_code_401` between passes refuses exactly the next token or password command with `401`, whatever earlier passes spent; assigning `None` disarms |
+| `kit-unsecure-pass` | with `unsecure_pass` on, the `getjwt`, `refreshjwt`, `authwithtoken` and `checktoken` replies carry `unsecurePass: true` and the client raises its weak-password warning once; off, `false` and no warning |
+| `kit-revoke-token` | after `revoke_token(token)`, `authwithtoken` with that token answers `401`, it is listed as revoked, and an already-authenticated socket stays open; revoking an unknown token or revoking twice raises nothing |
+| `kit-structure-text` | with `structure_text` set, the authenticated `data/LoxAPP3.json` answer is exactly that text under the `file_identifier` header while `LoxAPPversion3` still answers the configured marker; unset, the structure is served |
+| `kit-handler-pass-through` | a handler's non-`None` return is the `Code 200` value in its JSON type (a string, a number, an array, an object; encrypted under `fenc`); `None` falls through to the core answer; an awaiting handler holds only its own socket while another socket and `push` go on, and `stop()` cancels it |
 
 ## 10. Single sources (normative for R.3)
 
@@ -396,8 +550,8 @@ with no row here is a defect, not an oversight.
 * The synthetic uuid constants exist once (`structures.py`) and every
   fixture, test and doc cites them.
 * The plugin pairing (§7.2) is guarded by one meta-test.
-* The harness interface (§8.4) exists once: the kit exports those names
-  and the consumer imports them. One kit test imports every name in the
+* The harness interface (§8.4) exists once, in `harness.py` (§8.5): the
+  kit exports those names and the consumer imports them. One kit test imports every name in the
   §8.4 table — a rename fails an import, it does not quietly stale the
   table — and the consumer's suite keeps no harness, fake or fault
   helper of its own (§8.1) [P — WP-R §5.3].
@@ -453,6 +607,11 @@ Three gaps A.13 must design around, stated as of this branch:
    table above describes the kit **before** them. §4.4's enumeration
    walk and §9.3's register are what turn each one into a visible gap
    rather than a silent one [P].
+4. **Daytimer and weather tables carry no entries** — the fake has no
+   source for their data, so a non-empty identifier-4 or identifier-7
+   event cannot be driven end to end. Accepted for now (owner ruling
+   2026-11-11, GAP-9); the tracked additive knob is
+   `push_table(table_type, entries)`, specified when a consumer needs it.
 
 ## Improvements (this layer, WP-R §5)
 
