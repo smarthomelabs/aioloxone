@@ -472,7 +472,7 @@ ids come from `new_object_id(label)`. `OBJECT_ID_RE.fullmatch` is asserted for e
 mints (`test_synthetic_ids_use_the_device_shape`, one per file): the old `_UUID` constants were
 8-4-4-4-16, and no Loxone object id has five groups. The consequence is pinned rather than worked
 around: `states` is the file's **role map**, so a role value that is not a string never survives the
-parser — `test_v2_capabilities_from_a_role_never_from_a_uuid` uses the string form `"3"`, and wire
+parser — `test_v2_capabilities_fall_back_to_an_inline_runtime_mask` uses the string form `"3"`, and wire
 values reach the layer through `decode(...)`, the way the transport delivers them.
 `fork_structure`, `a10_structure`, `_control_of` and the deleted fork fixture are not referenced.
 
