@@ -17,8 +17,10 @@ module reads no clock: every query takes the caller's date or datetime [S].
 
 from __future__ import annotations
 
+import ast
 import json
 from collections.abc import Callable
+from dataclasses import fields, is_dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -29,6 +31,7 @@ from hypothesis import strategies as st
 
 from aioloxone.contract import DaytimerEntry, DaytimerEvent
 from aioloxone.controls import CONTROL_TYPES
+from aioloxone.controls import daytimer as daytimer_module
 from aioloxone.controls.climate import format_temperature, unpack_custom_temperature
 from aioloxone.controls.daytimer import (
     DAYTIMER_MINUTES_PER_DAY,
@@ -53,6 +56,7 @@ from aioloxone.controls.daytimer import (
     stop_override_command,
 )
 from aioloxone.protocol.tables import DaytimerTableEntry
+from aioloxone.structure.model import Control
 
 _ROOT = Path(__file__).resolve().parents[2]
 _VECTORS = json.loads(
@@ -507,3 +511,55 @@ def test_weekday_base_is_the_only_flip(weekday: int) -> None:
     schedule = DaytimerSchedule(default_value=0.0, entries=(_entry(mode=int(mode), from_minutes=0, to_minutes=1),))
     assert schedule.is_on_at(_moment(day, 0, 0)) is True
     assert schedule.is_on_at(_moment(day + timedelta(days=1), 0, 0)) is False
+
+
+# --- the frozen interface ---------------------------------------------------
+
+_STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/daytimer.pyi"
+
+
+def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
+    """Read the frozen interface stub: fields per class, and every declared name."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    declared: dict[str, list[str]] = {}
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names.add(node.name)
+            declared[node.name] = [
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and "ClassVar" not in ast.dump(stmt.annotation)
+            ]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            names.add(node.name)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return declared, names
+
+
+def test_every_interface_name_exists() -> None:
+    """The pinned snapshot names nothing that this lane dropped."""
+    _, names = _stub_declarations(_STUB)
+    assert names, "the stub snapshot must exist"
+    missing = sorted(name for name in names if not hasattr(daytimer_module, name))
+    assert missing == []
+
+
+def test_view_field_names_match_the_frozen_interface() -> None:
+    """`interface_check.py` pins functions; the view field names are pinned here."""
+    declared, _ = _stub_declarations(_STUB)
+    inherited = {field.name for field in fields(Control)}
+    checked = 0
+    for class_name, stub_fields in declared.items():
+        declared_class = getattr(daytimer_module, class_name)
+        if not is_dataclass(declared_class):
+            continue
+        checked += 1
+        # A Control subclass inherits the base field names; a plain view keeps all of its own.
+        skip = inherited if isinstance(declared_class, type) and issubclass(declared_class, Control) else set()
+        own = [field.name for field in fields(declared_class) if field.name not in skip]
+        assert own == stub_fields, class_name
+    assert checked >= 4, "the schedule, the two views and the four control classes are checked"
