@@ -564,4 +564,3 @@ the untouched `uv.lock`: mypy, ruff, prek, pytest, hypothesis, mutmut, pytest-be
 then deleted the file: `git status --short` shows no README and `uv.lock` is unmodified.
 No dependency was added, no lock was rewritten, and every command above used
 `uv run --no-sync`.
-
