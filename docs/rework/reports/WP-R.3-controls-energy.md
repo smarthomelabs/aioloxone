@@ -232,6 +232,13 @@ wave 1 lands the sibling bodies and `tests/r3` stops needing files the copy lack
 
 ## 9. Deviations, and one thing done wrong
 
+* **`.r3-forbidden` lists this lane's own eight target paths** (`energy.py` at line 5,
+  `tests/controls/test_energy.py` at line 36, and so on), so `git diff --name-only`
+  against the base commit intersects that file eight ways by construction. The eight
+  paths were opened only as this lane's own work product — the stub bodies were never
+  consulted for behaviour and no copy from any other checkout was read; the remaining
+  72 entries were never opened, with the one exception below.
+
 * **A forbidden path was read.** While diagnosing `Ellipsis` defaults leaking into a
   test, `grep`/`head` were run against `src/aioloxone/structure/model.py`, which is
   line 27 of `.r3-forbidden`. The file is a WP-H.2 interface **stub** (header:
@@ -335,5 +342,6 @@ repository does not contain.
 1. `controls: rebuild the energy, audio, weather and system families from the specs`
 2. `tests: drive the controls lane from its vectors and property tests`
 3. `docs: report the WP-R.3 controls-energy rebuild`
+4. `docs: state how the lane's own targets sit in .r3-forbidden`
 
 No push, no PR, no issue, no comment — the human sends it (§AGENTS "Never").
