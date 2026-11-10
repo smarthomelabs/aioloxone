@@ -92,6 +92,16 @@ def test_the_family_modules_export_a_plain_types_tuple() -> None:
     assert not hasattr(_shared, "declare_types")  # registration lives in one place
 
 
+def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
+    """The private shared module is the three readers, the number format, and no more.
+
+    A family module that grew its own number formatter or its own truthiness
+    rule is how ``"0"`` ends up meaning different things in two files, so the
+    surface of this module is pinned rather than left to grow.
+    """
+    assert _shared.__all__ == ["bits_of", "format_wire_number", "raw_bool", "raw_number"]
+
+
 def test_build_registry_refuses_an_empty_type_name() -> None:
     """An empty type name means *do not visualise* — it must not become a row."""
 
