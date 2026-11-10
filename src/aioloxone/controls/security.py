@@ -25,7 +25,7 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
 
-from .shading import Central, CentralMember, central_members
+from .shading import CentralMember, central_members
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -186,25 +186,19 @@ ALARM_MOVEMENT_ENABLE_ARGUMENT: Final[int] = 1
 
 
 def _whole(value: object) -> int | None:
-    """Read an integral code without inventing one; booleans are not numbers."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(number) or number != int(number):
+    """Read an integral code: a numeric string is the number, a fraction is not."""
+    number = _number(value)
+    if number is None or number != int(number):
         return None
     return int(number)
 
 
 def _number(value: object) -> float | None:
-    """Read a streamed number; junk is *no information* (README §Value reading)."""
+    """Read a streamed number; junk is *no information* (README §Value reading).
+
+    Booleans are not numbers, numeric text is a number, and a non-finite result
+    is no information — a nan on the wire says nothing about the state.
+    """
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -319,23 +313,33 @@ def _require_mode(mode: AlarmArmMode | str | None) -> AlarmArmMode | str:
     return mode
 
 
-def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
-    """Read the alarm mode from ``armed`` and ``disabledMove``; never assume it.
+#: The decision table of §Alarm: the pair of decoded states decides the mode.
+#: Every key that carries a ``None`` is absent on purpose — a missing ``armed``
+#: state is *no mode*, not "disarmed", and an armed alarm with no movement state
+#: cannot tell home from away, so it has no mode rather than an assumed one
+#: [D §Alarm 1053-1054, 1095-1096 + O, the owner's 2026-09-13 read-back run
+#: (LC-F.10-1); vector ctl-se-016].
+ALARM_MODE_BY_STATES: Final[dict[tuple[bool | None, bool | None], AlarmMode]] = {
+    (False, True): AlarmMode.DISARMED,
+    (False, False): AlarmMode.DISARMED,
+    (False, None): AlarmMode.DISARMED,
+    (True, True): AlarmMode.ARMED_HOME,
+    (True, False): AlarmMode.ARMED_AWAY,
+}
 
-    Disarmed when ``armed`` is off, armed-home when armed with movement
-    disabled, armed-away when armed with movement enabled [O, the owner's
-    2026-09-13 read-back run (LC-F.10-1) + D §Alarm 1053-1054, 1095-1096].
-    A missing ``armed`` state is *no mode*, not "disarmed".
+
+def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | None:
+    """Read the alarm mode from the pair of states; never assume it.
+
+    Both states are decoded first and the pair is looked up in
+    :data:`ALARM_MODE_BY_STATES`, which is the decision table of §Alarm written
+    out: disarmed when ``armed`` is off, armed-home when armed with movement
+    disabled, armed-away when armed with movement enabled
+    [D §Alarm 1053-1054, 1095-1096 + O, the owner's 2026-09-13 read-back run
+    (LC-F.10-1)]. A pair the table does not carry — because a state is missing —
+    has no mode; the lookup answers ``None`` and no mode is invented.
     """
-    armed_flag = _digital(armed)
-    if armed_flag is None:
-        return None
-    if not armed_flag:
-        return AlarmMode.DISARMED
-    movement_disabled = _digital(disabled_move)
-    if movement_disabled is None:
-        return None
-    return AlarmMode.ARMED_HOME if movement_disabled else AlarmMode.ARMED_AWAY
+    return ALARM_MODE_BY_STATES.get((_digital(armed), _digital(disabled_move)))
 
 
 def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
@@ -414,22 +418,22 @@ def _history_type(value: object) -> NfcHistoryType | None:
     return NFC_HISTORY_TYPES.get(code)
 
 
-def _entry_output(value: object) -> int | None:
-    """Read an entry ``output`` without defaulting it.
+def _entry_user(entry: Mapping[str, object]) -> str | None:
+    """Return the user name of a history row; an empty name is no name.
 
-    ``-1`` is the denied-access marker and ``0`` the first factor of two-factor
-    authentication, so an absent output decodes to ``None`` and never to 0
-    [D §NFC 3905-3908 + README §Value reading rule 1].
+    The record carries no other text: a history ``description`` may echo a
+    typed code, so none is kept [S — access-security §Credentials].
     """
-    return _whole(value)
+    name = entry.get("user")
+    return name if isinstance(name, str) and name else None
 
 
-def nfc_access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
-    """Decode the ``history`` payload into access records.
+def _history_rows(history_json: object) -> tuple[object, ...]:
+    """Return the rows of a ``history`` payload.
 
     The payload is a JSON array of entry objects [D §NFC 3901-3931]; it is
     accepted as text or already parsed. Text that is not a JSON array, and any
-    entry that is not an object, yields nothing rather than a guess [S].
+    payload that is no array, yields no rows rather than a guess [S].
     """
     payload = history_json
     if isinstance(payload, str):
@@ -440,22 +444,30 @@ def nfc_access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
             payload = json.loads(text)
         except ValueError:
             return ()
-    if not isinstance(payload, list):
-        return ()
-    events: list[NfcAccessEvent] = []
-    for entry in payload:
-        if not isinstance(entry, dict):
-            continue
-        user = entry.get("user")
-        events.append(
-            NfcAccessEvent(
-                user=user if isinstance(user, str) and user else None,
-                output=_entry_output(entry.get("output")),
-                type=_history_type(entry.get("type")),
-                ts=unix_timestamp(entry.get("ts")),
-            )
-        )
-    return tuple(events)
+    return tuple(payload) if isinstance(payload, list) else ()
+
+
+def _access_event(entry: object) -> NfcAccessEvent | None:
+    """Read one history row as an access record; a row that is no object is not one.
+
+    ``output`` is read without defaulting it: ``-1`` is the denied-access
+    marker and ``0`` the first factor of two-factor authentication, so an
+    absent output decodes to ``None`` and never to 0
+    [D §NFC 3905-3908 + README §Value reading rule 1].
+    """
+    if not isinstance(entry, dict):
+        return None
+    return NfcAccessEvent(
+        user=_entry_user(entry),
+        output=_whole(entry.get("output")),
+        type=_history_type(entry.get("type")),
+        ts=unix_timestamp(entry.get("ts")),
+    )
+
+
+def nfc_access_events(history_json: object) -> tuple[NfcAccessEvent, ...]:
+    """Decode the ``history`` payload into access records, one reader per row."""
+    return tuple(event for event in (_access_event(row) for row in _history_rows(history_json)) if event is not None)
 
 
 def smoke_causes(bits: object) -> frozenset[SmokeCause]:
@@ -658,6 +670,20 @@ def _clamped_span(seconds: int) -> int:
     return max(seconds, 0)
 
 
+def _output_number(value: object) -> int | None:
+    """Return the ``output/{1-6}`` member an argument names, or nothing.
+
+    Membership is on the number itself: numeric text is a *reading* rule
+    (README §Value reading), not a rule about who belongs to an enumeration, and
+    a boolean or a fraction would reach the wire wearing Python's own spelling —
+    ``output/3.0`` is not a documented command [D §NFC 3895-3896 +
+    README §Arguments out of range].
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if _NFC_OUTPUT_FIRST <= value <= _NFC_OUTPUT_LAST else None
+
+
 class NfcCodeTouch(Control):
     """The NFC code touch reader [D §NFC Code Touch 3833-4036].
 
@@ -696,14 +722,20 @@ class NfcCodeTouch(Control):
     def output_command(self, output: int) -> str:
         """Build ``output/{n}`` for one of the six outputs [D §NFC 3893-3898].
 
-        The output number is an **enumeration**: anything outside ``1`` … ``6``
-        refuses and never reaches the wire. A ``Code 423`` reply means the user
-        is not permitted at the moment [D §NFC 3897-3898].
+        The output number is an **enumeration**: ``1`` … ``6`` and nothing else,
+        so anything else refuses with ``argument_out_of_range`` and never
+        reaches the wire (README §Arguments out of range). Text, a boolean and a
+        fraction are not members of it and refuse the same way — the refusal is
+        this library's, not a ``TypeError`` from a comparison, and the rendered
+        command is the member itself, never the argument's own text.
+        A ``Code 423`` reply means the user is not permitted at the moment
+        [D §NFC 3897-3898].
         """
-        if _whole(output) is None or not _NFC_OUTPUT_FIRST <= output <= _NFC_OUTPUT_LAST:
+        member = _output_number(output)
+        if member is None:
             msg = "nfc output must be one of 1 to 6"
             raise _refuse(msg)
-        return f"output/{output}"
+        return f"output/{member}"
 
     def history_command(self) -> str:
         """Return the history list command [D §NFC 3899-3901]."""
@@ -738,8 +770,13 @@ class Tracker(Control):
         return tracker_entries(raw)
 
 
-class CentralAlarm(Central):
-    """The alarm central object: members only [D §Central Objects 1736-1766]."""
+class CentralAlarm(Control):
+    """The alarm central object: members only [D §Central Objects 1736-1766].
+
+    It is an ordinary :class:`Control` — the structure lists its members in
+    ``details.controls`` and nothing else; there is no central command and no
+    aggregate state to decode.
+    """
 
     loxone_type: ClassVar[str] = "CentralAlarm"
 

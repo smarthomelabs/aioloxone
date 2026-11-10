@@ -13,7 +13,7 @@ import inspect
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
@@ -52,12 +52,17 @@ from aioloxone.controls.security import (
     tracker_entries,
     unix_timestamp,
 )
+from aioloxone.controls.shading import Central
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import parse_structure
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
+from fixtures import load_synthetic_house, make_control, new_object_id
 
-VECTORS = Path("docs/spec/vectors/controls-shading-security-intercom.json")
-GROUP = json.loads(VECTORS.read_text())
+#: The committed vectors, resolved next to this file so the test runs from any
+#: working directory.
+VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
 CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-se-")}
 
 FAKE_USER_NAME = "synthetic-user"
@@ -69,21 +74,24 @@ NEXT_LEVEL_AT = 1_700_000_030
 def control(
     loxone_type: str,
     *,
-    states: dict[str, Any] | None = None,
+    states: dict[str, str] | None = None,
     details: dict[str, Any] | None = None,
     secured: bool = False,
 ) -> Any:
-    """Build one control of a registered type through the area registry."""
-    cls = CONTROL_TYPES[loxone_type]
-    return cls(
-        uuid=f"uuid-{loxone_type.lower()}",
-        uuid_action=f"action-{loxone_type.lower()}",
-        name=f"Demo {loxone_type}",
-        type=loxone_type,
-        states=states or {},
-        details=details or {},
-        is_secured=secured,
-    )
+    """Return one control of a registered type, built and parsed the documented way.
+
+    The entry comes from :func:`make_control` and is parsed inside the synthetic
+    house, so a test holds exactly the :class:`Control` the structure layer
+    hands a consumer — never a hand-assembled model object.
+
+    The return is untyped on purpose: the area registry picks the concrete
+    class from the type string at runtime, so each caller works with the
+    attribute set of the type it asked for.
+    """
+    house = load_synthetic_house()
+    key = new_object_id(f"controls-security/{loxone_type}")
+    house["controls"][key] = make_control(loxone_type, states=states or {}, details=details, secured=secured)
+    return parse_structure(house).controls[key]
 
 
 # -------------------------------------------------------------------------------------------
@@ -464,6 +472,19 @@ def test_nfc_control_reader_is_the_module_function() -> None:
     assert NfcCodeTouch.access_events([]) == ()
 
 
+def test_a_fraction_is_not_a_state_code() -> None:
+    """A fractional payload decodes as *no information*, never as its neighbour.
+
+    These codes are enumerations and bitmaps and none has a documented fraction,
+    so rounding one would invent a history type or a smoke cause the reader was
+    never told about (README §Value reading, rule 1).
+    """
+    (event,) = nfc_access_events([{"output": 1.5, "type": 2.5}])
+    assert event == NfcAccessEvent(user=None, output=None, type=None, ts=None)
+    assert event.allowed is False
+    assert smoke_causes(1.5) == frozenset()
+
+
 def test_nfc_output_command_refuses_outside_the_table() -> None:
     """``output/{1-6}`` is an enumeration [D §NFC 3893-3898]."""
     subject = control("NfcCodeTouch")
@@ -473,6 +494,24 @@ def test_nfc_output_command_refuses_outside_the_table() -> None:
         with pytest.raises(LoxoneArgumentError) as excinfo:
             subject.output_command(bad)
         assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_nfc_output_command_refuses_everything_that_is_not_a_member() -> None:
+    """Only ``1`` … ``6`` are members: no Python text reaches the wire.
+
+    ``output/3.0`` is not a documented command, and numeric text is a reading
+    rule, not a membership rule — both refuse with the spec's word instead of
+    reaching the wire or raising a bare ``TypeError``
+    [D §NFC 3895-3896, README §Arguments out of range].
+    """
+    subject = control("NfcCodeTouch")
+    not_a_member: list[object] = [3.0, "3", " 3 ", True, False, [3], float("3.0")]
+    for value in not_a_member:
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            subject.output_command(cast("int", value))
+        assert excinfo.value.reason == "argument_out_of_range", value
+    for member in (1, 2, 3, 4, 5, 6):
+        assert subject.output_command(member) == f"output/{member}"
 
 
 def test_nfc_list_and_learn_words() -> None:
@@ -609,6 +648,16 @@ def test_central_alarm_exposes_members_only() -> None:
     assert isinstance(subject, CentralAlarm)
     assert [member.uuid for member in subject.members] == ["m1"]
     assert control("CentralAlarm").members == ()
+
+
+def test_central_alarm_is_an_ordinary_control() -> None:
+    """Its base is the snapshot's: :class:`Control`, not a shading central.
+
+    The alarm central shares the member-reading rule with the shading centrals,
+    not their family — the committed interface gives it ``Control`` (CG-5).
+    """
+    assert CentralAlarm.__mro__[1] is Control
+    assert Central.__bases__ == (Control,)
 
 
 def test_module_registers_the_security_types() -> None:
