@@ -386,7 +386,7 @@ async def test_a_second_exchange_may_not_reuse_a_retired_salt_under_strict_regis
 async def test_a_pre_auth_protected_command_is_refused_400(raw: Connect) -> None:
     client = await raw()
     await client.key_exchange()
-    switch = "0f1e0000-0000-0010-ffff000000000002"
+    switch = "0f1e5a17-2002-4a01-a1b2c3d4e5f62002"
     for line in (commands.loxappversion3(), commands.io(switch, "on"), "jdev/cfg/apiKey"):
         assert (await client.ll(line)).code == 400
 

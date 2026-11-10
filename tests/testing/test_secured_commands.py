@@ -18,7 +18,7 @@ from aioloxone.testing.server import FAKE_USER, FAKE_VISU_CODE
 from .conftest import RawClient
 
 Connect = Callable[..., Awaitable[RawClient]]
-_SECURED_STATE = "0f1e0000-0000-0050-ffff000000000003"
+_SECURED_STATE = "0f1e5a17-6003-4a01-a1b2c3d4e5f66003"
 
 
 async def _authenticated(raw: Connect, **config: object) -> RawClient:
@@ -106,11 +106,18 @@ async def test_getvisusalt_is_refused_before_authentication(raw: Connect) -> Non
 
 
 async def test_secured_details_answers_only_on_the_encrypted_path(raw: Connect) -> None:
+    """Auth §6.6: the route exists on the encrypted path; its content is the test's to supply."""
     client = await _authenticated(raw)
     assert (await client.ll(commands.secured_details(SECURED_UUID))).code == 400
+    bare = await client.encrypted(commands.secured_details(SECURED_UUID))
+    assert (bare.code, bare.value) == (200, "0")  # the kit invents no stream credentials
+
+    def details(_command: str, args: tuple[str, ...], _fake: object) -> str | None:
+        return '{"videoInfo": {"streamUrl": "x"}}' if args[1:] == ("securedDetails",) else None
+
+    client.fake.add_handler("jdev/sps/io", details)
     reply = await client.encrypted(commands.secured_details(SECURED_UUID))
     assert reply.code == 200
-    assert isinstance(reply.value, dict)
-    assert set(reply.value) == {"videoInfo", "audioInfo"}
-    clear = await client.encrypted(commands.secured_details(SECURED_UUID), fenc=False)
-    assert clear.code == 200
+    assert reply.value == {"videoInfo": {"streamUrl": "x"}}
+    # Other io commands pass the handler and keep the core answer.
+    assert (await client.ll(commands.io(SECURED_ACTION_UUID, "pulse"))).value == "0"

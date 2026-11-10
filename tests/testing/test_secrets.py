@@ -17,7 +17,7 @@ import pytest
 from aioloxone.protocol import commands
 from aioloxone.testing import UserAccount, default_structure
 from aioloxone.testing import structures as synthetic
-from aioloxone.testing.server import FAKE_PASSWORD, FAKE_VISU_CODE, SentCommand
+from aioloxone.testing.server import FAKE_PASSWORD, SentCommand
 
 from .conftest import RawClient
 
@@ -30,7 +30,7 @@ def test_every_id_of_the_default_house_is_a_synthetic_constant() -> None:
     ids = set(_UUID.findall(str(default_structure())))
     assert ids
     assert ids <= constants
-    assert all(value.startswith("0f1e0000-") for value in ids)
+    assert all(value.startswith("0f1e5a17-") for value in ids)
 
 
 def test_reprs_hide_command_text_and_passwords() -> None:
@@ -43,14 +43,15 @@ async def test_a_full_pass_logs_no_credential_and_sends_no_token_in_clear(
     raw: Connect, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    client = await raw()
+    visu_code = "fake-distinct-visu"
+    client = await raw(visu_code=visu_code)
     await client.authenticate()
     await client.token_command(commands.refreshjwt)
-    await client.secured("0f1e0000-0000-0050-ffff000000000002", "pulse")
+    assert (await client.secured("0f1e5a17-6002-4a01-a1b2c3d4e5f66002", "pulse", code=visu_code)).code == 200
     await client.enable_status()
     tokens = client.fake.issued_tokens
     assert len(tokens) == 2
     clear = [frame for frame in client.frames if isinstance(frame, str)]
-    for secret in (*tokens, FAKE_PASSWORD, FAKE_VISU_CODE):
+    for secret in (*tokens, FAKE_PASSWORD, visu_code):
         assert all(secret not in frame for frame in clear)
         assert secret not in caplog.text

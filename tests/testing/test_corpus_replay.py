@@ -82,11 +82,11 @@ async def test_assert_sent_matches_corpus_needs_a_corpus(raw: Connect) -> None:
 
 
 def test_the_hash_placeholder_matches_any_hash_and_nothing_else() -> None:
-    expected = f"jdev/sps/ios/{HASH_PLACEHOLDER}/0f1e0000-0000-0050-ffff000000000002/pulse"
-    assert _matches(expected, "jdev/sps/ios/abcdef0123/0f1e0000-0000-0050-ffff000000000002/pulse")
-    assert not _matches(expected, "jdev/sps/ios/abcdef0123/0f1e0000-0000-0050-ffff000000000002/on")
+    expected = f"jdev/sps/ios/{HASH_PLACEHOLDER}/0f1e5a17-6002-4a01-a1b2c3d4e5f66002/pulse"
+    assert _matches(expected, "jdev/sps/ios/abcdef0123/0f1e5a17-6002-4a01-a1b2c3d4e5f66002/pulse")
+    assert not _matches(expected, "jdev/sps/ios/abcdef0123/0f1e5a17-6002-4a01-a1b2c3d4e5f66002/on")
     assert not _matches(expected, "jdev/sps/ios/abcdef0123/0f1e0000-0000-0050-ffff000000000099/pulse")
-    assert not _matches(expected, "jdev/sps/io/0f1e0000-0000-0050-ffff000000000002/pulse")
+    assert not _matches(expected, "jdev/sps/io/0f1e5a17-6002-4a01-a1b2c3d4e5f66002/pulse")
 
 
 def test_the_login_lines_client_uuid_and_info_are_not_compared() -> None:

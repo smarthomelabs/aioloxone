@@ -96,7 +96,9 @@ async def test_the_connection_counter_counts_websockets(client_session: aiohttp.
         for _ in range(2):
             client = await RawClient(client_session, fake).open()
             await client.close()
-        assert fake.connections == 2
+        assert fake.connections_opened == 2
+        await asyncio.sleep(0.05)
+        assert fake.connections == 0  # the counter of open sockets
 
 
 async def test_the_http_reply_sink_closes_quietly() -> None:

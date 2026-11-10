@@ -195,7 +195,7 @@ async def test_bootstrap_routes_are_recorded_in_order(raw: Connect) -> None:
         "jdev/sys/getkey2",
         "jdev/sys/getjwt",
         "jdev/sps/LoxAPPversion3",
-        "data/LoxAPP3.json",
+        "data",
         "jdev/sps/enablebinstatusupdate",
     ]
     assert all(not command.route.endswith("getcertificate") for command in client.fake.sent)

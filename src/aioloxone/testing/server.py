@@ -162,7 +162,7 @@ CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[
 # Synthetic credentials (AGENTS.md rule 2): invented, never a real value.
 FAKE_USER: Final[str] = "fake-user"
 FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
-FAKE_VISU_CODE: Final[str] = "fake-visu"
+FAKE_VISU_CODE: Final[str] = "0000"
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
 FAKE_SERIAL: Final[str] = "001122334455"
 FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
@@ -306,11 +306,11 @@ class SentCommand:
 
     ``command`` is the **decrypted** command text (no query string: an
     ``?autht=`` credential is never kept); ``route`` its route — the first
-    three segments of a ``jdev/…`` path, the first segment of an un-prefixed
-    one, the whole path of a ``data/…`` file — and ``args`` the segments after
-    it. ``encrypted`` says it arrived through ``enc``/``fenc``, ``secured``
-    that it was an ``ios``/``checkuservisupwd`` command, ``authenticated``
-    that the socket (or HTTP request) was authenticated when it arrived.
+    three segments of a ``jdev/…`` path, the first segment of any other path
+    (``data`` for ``data/LoxAPP3.json``) — and ``args`` the segments after it.
+    ``encrypted`` says it arrived through ``enc``/``fenc``, ``secured`` that it
+    was an ``ios``/``checkuservisupwd`` command, ``authenticated`` that the
+    socket (or HTTP request) was authenticated when it arrived.
     """
 
     command: str = field(repr=False)
@@ -638,6 +638,22 @@ def _ll(control: str, value: Any, code: int, *, lower: bool = False) -> str:
     return json.dumps({"LL": envelope}, separators=(",", ":"))
 
 
+#: The switch words an echo rule without a value reads as numbers (testing §5.2).
+_SWITCH_ACTIONS: Final[dict[str, float]] = {"on": 1.0, "off": 0.0}
+
+
+def _action_number(action: str) -> float | None:
+    """Return the number an action carries (``…/50`` → 50.0, ``on``/``off`` → 1/0), else ``None``."""
+    known = _SWITCH_ACTIONS.get(action.lower())
+    if known is not None:
+        return known
+    try:
+        value = float(action)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
 def _format_value(value: float | str) -> str:
     """Return a state value as reply text: a whole number without a fraction."""
     if isinstance(value, str):
@@ -654,8 +670,6 @@ def _split(command: str) -> tuple[str, tuple[str, ...]]:
             # The base64 argument may itself hold "/" (auth §2.4a): one argument.
             return "/".join(segments[:3]), ("/".join(segments[3:]),)
         return "/".join(segments[:3]), tuple(segments[3:])
-    if first == "data":
-        return command, ()
     return segments[0], tuple(segments[1:])
 
 
@@ -737,7 +751,12 @@ class FakeMiniserver:
 
     @property
     def connections(self) -> int:
-        """How many websockets were opened so far (§5.1's device-side counter)."""
+        """How many websockets are open right now (§5.1's device-side counter)."""
+        return len(self._open)
+
+    @property
+    def connections_opened(self) -> int:
+        """How many websockets were opened since the fake started."""
         return self._connection_count
 
     @property
@@ -938,13 +957,19 @@ class FakeMiniserver:
         return state
 
     async def _write(self, conn: _Connection, *frames: bytes | str, reply: bool = True) -> None:
-        """Send ``frames`` in order as separate websocket messages, honouring the reply faults."""
-        if self._fault(Fault.STALL) is not None:
+        """Send ``frames`` in order as separate websocket messages, honouring the reply faults.
+
+        ``STALL``, ``NO_REPLIES`` and ``REPLY_DELAY`` are socket faults (testing
+        §4.2: a half-open socket, answers that never come): an HTTP exchange is
+        answered regardless.
+        """
+        socket = not isinstance(conn.ws, _NullWebSocket)
+        if socket and self._fault(Fault.STALL) is not None:
             return
-        if reply and self._fault(Fault.NO_REPLIES) is not None:
+        if socket and reply and self._fault(Fault.NO_REPLIES) is not None:
             return
         delay = self._fault(Fault.REPLY_DELAY)
-        if reply and delay is not None:
+        if socket and reply and delay is not None:
             await asyncio.sleep(float(delay.params["seconds"]))
         async with conn.send_lock:
             for frame in frames:
@@ -1179,9 +1204,13 @@ class FakeMiniserver:
             # answered 400 — the structure file and handler routes included.
             await self._reply(conn, _ll(_echo(command), "", 400))
             return
+        if transport == "ws":
+            refusal = self._next_command_refusal()
+            if refusal is not None:
+                await self._reply(conn, _ll(_echo(command), "", refusal))
+                return
         handler = self._handler_for(command)
-        if handler is not None:
-            await self._run_handler(conn, command, handler)
+        if handler is not None and await self._run_handler(conn, command, handler, fenc=fenc):
             return
         if lowered[0] == "data" and lowered[1:] == ["loxapp3.json"]:
             await self._structure_file(conn)
@@ -1204,13 +1233,16 @@ class FakeMiniserver:
                 best = prefix
         return None if best is None else self._handlers[best]
 
-    async def _run_handler(self, conn: _Connection, command: str, handler: CommandHandler) -> None:
+    async def _run_handler(self, conn: _Connection, command: str, handler: CommandHandler, *, fenc: bool) -> bool:
+        """Ask ``handler``; its text is the ``Code 200`` value (encrypted under ``fenc``), ``None`` passes on."""
         prefix = next(p for p in sorted(self._handlers, key=len, reverse=True) if command.lower().startswith(p))
         args = tuple(segment for segment in command[len(prefix) :].split("/") if segment)
         result = handler(command, args, self)
         reply = await result if inspect.isawaitable(result) else result
-        if reply is not None:
-            await self._reply(conn, reply)
+        if reply is None:
+            return False
+        await self._value_reply(conn, _echo(command), reply, fenc=fenc)
+        return True
 
     async def _answer(  # noqa: C901, PLR0912, PLR0913 - one branch per documented command word
         self,
@@ -1235,7 +1267,7 @@ class FakeMiniserver:
             conn.key, conn.key_uses = self._stream.hex(_KEY_HEX_CHARS), 0
             await self._value_reply(conn, control, conn.key, fenc=fenc)
         elif word in ("getkey2", "getvisusalt"):
-            await self._challenge(conn, control, word, args[0] if args else "", fenc=fenc)
+            await self._challenge(conn, control, word, unquote(args[0]) if args else "", fenc=fenc)
         elif word == "getjwt":
             await self._getjwt(conn, control, args, encrypted=encrypted, fenc=fenc)
         elif word in ("authwithtoken", "checktoken", "refreshjwt", "killtoken"):
@@ -1287,6 +1319,10 @@ class FakeMiniserver:
                 return 401
             if time.monotonic() - conn.opened < knob.seconds:
                 return 401
+        return None
+
+    def _next_command_refusal(self) -> int | None:
+        """Return the code an armed ``LL_CODE_*`` fault answers the next command with (testing §4.2)."""
         for fault, code in _LL_CODE_FAULTS.items():
             if self._take(fault) is not None:
                 return code
@@ -1442,7 +1478,9 @@ class FakeMiniserver:
             if not encrypted:
                 await self._reply(conn, _ll(control, "", 400))
                 return
-            await self._value_reply(conn, control, self._secured_details(), fenc=fenc)
+            # The route exists on the encrypted path (auth §6.6); its content is
+            # a test's to supply through ``add_handler`` — the kit invents none.
+            await self._value_reply(conn, control, "0", fenc=fenc)
             return
         if self._is_secured(uuid):
             await self._reply(conn, _ll(control, "0", 200))
@@ -1464,24 +1502,12 @@ class FakeMiniserver:
         for rule in self._echo_rules:
             if rule.action_uuid.lower() != uuid.lower() or rule.action not in (None, action):
                 continue
-            value = rule.value
+            value = rule.value if rule.value is not None else _action_number(action)
             if value is None:
-                try:
-                    value = float(action)
-                except ValueError:
-                    continue
-                if not math.isfinite(value):
-                    continue
+                continue
             self.push(rule.state_uuid, value)
             return value
         return None
-
-    def _secured_details(self) -> dict[str, Any]:
-        """Return a synthetic secured-details object: video and audio stream info (controls/intercom.md)."""
-        return {
-            "videoInfo": {"streamUrl": "http://127.0.0.1/fake-stream", "user": FAKE_USER, "pass": FAKE_PASSWORD},
-            "audioInfo": {"host": "127.0.0.1", "user": FAKE_USER, "pass": FAKE_PASSWORD},
-        }
 
     async def _structure_file(self, conn: _Connection) -> None:
         """Serve ``LoxAPP3.json`` on the authenticated socket under ``file_identifier`` (transport §3.4).
@@ -1581,7 +1607,7 @@ class FakeMiniserver:
 
     # -- HTTP ----------------------------------------------------------------------------------
 
-    async def _http(self, request: web.Request) -> web.StreamResponse:  # noqa: PLR0911 - one exit per §2 HTTP row
+    async def _http(self, request: web.Request) -> web.StreamResponse:
         """Answer one HTTP request (testing §2's HTTP rows)."""
         refused = self._refuse(request)
         if refused is not None:
@@ -1598,9 +1624,7 @@ class FakeMiniserver:
         early = await self._http_route(request, conn, path)
         if early is not None:
             return early
-        if not sink.texts:
-            return web.Response(status=200, text="")
-        body = sink.texts[-1]
+        body = sink.texts[-1]  # every executed route answers exactly once
         if body.lstrip().startswith("<html"):
             return _status_response(404)
         return web.Response(status=200, text=body)

@@ -21,6 +21,7 @@ from aioloxone.protocol.framing import MessageType, parse_header
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll
 from aioloxone.protocol.messages import KeepaliveReply, OutOfService, ValueTable
 from aioloxone.testing import INFO_STATE_UUID, FakeMiniserver, Fault
+from aioloxone.testing.server import FAKE_USER
 
 from .conftest import RawClient, basic
 
@@ -158,9 +159,11 @@ def _ll_code_check(fault: Fault, code: int) -> Check:
     async def check(raw: Connect, _session: aiohttp.ClientSession) -> None:
         client = await raw()
         await client.key_exchange()
-        client.fake.inject(fault)
-        assert (await client.login()).code == code
+        client.fake.inject(fault)  # the next command, whatever it is, gets the code
+        assert (await client.encrypted(commands.getkey2(FAKE_USER))).code == code
         assert (await client.login()).code == 200  # count defaults to one
+        client.fake.inject(fault)
+        assert (await client.ll(commands.loxappversion3())).code == code
 
     return check
 

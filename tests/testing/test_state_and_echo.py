@@ -106,9 +106,12 @@ async def test_an_echo_without_a_value_takes_the_actions_number(raw: Connect) ->
     client.fake.echo(DIMMER_UUID, None, DIMMER_VALUE_UUID)
     assert (await client.ll(commands.io(DIMMER_UUID, "42.5"))).value == "42.5"
     assert client.fake.states[DIMMER_VALUE_UUID] == 42.5
-    for action in ("on", "inf"):
+    for action in ("up", "inf"):
         assert (await client.ll(commands.io(DIMMER_UUID, action))).value == "0"
     assert client.fake.states[DIMMER_VALUE_UUID] == 42.5
+    assert (await client.ll(commands.io(DIMMER_UUID, "on"))).value == "1"
+    assert (await client.ll(commands.io(DIMMER_UUID, "Off"))).value == "0"
+    assert client.fake.states[DIMMER_VALUE_UUID] == 0.0
 
 
 async def test_an_echo_with_a_text_value_moves_a_text_state(raw: Connect) -> None:

@@ -7,7 +7,9 @@ sources"), so a test never has to invent an id and never reaches for a real
 device's.
 
 The ids use the device's own printable shape — 8-4-4-16, lower-case hex, the
-last group without a dash (``docs/spec/protocol.md`` §4.2) — because the fake
+last group without a dash — and none holds a run of four zeros, so a short
+synthetic code such as the default visualisation code ``0000`` can never be
+found inside an id in a log line (``docs/spec/protocol.md`` §4.2) — because the fake
 puts them on the wire through :func:`aioloxone.testing.encoding.uuid_to_bytes_le`
 and a consumer reads them back through the protocol layer's decoder.
 
@@ -54,23 +56,23 @@ __all__ = [
     "default_structure",
 ]
 
-ROOM_UUID: Final[str] = "0f1e0000-0000-0001-ffff000000000001"
-CATEGORY_UUID: Final[str] = "0f1e0000-0000-0002-ffff000000000001"
-SWITCH_UUID: Final[str] = "0f1e0000-0000-0010-ffff000000000001"
-SWITCH_ACTION_UUID: Final[str] = "0f1e0000-0000-0010-ffff000000000002"
-SWITCH_STATE_UUID: Final[str] = "0f1e0000-0000-0010-ffff000000000003"
-DIMMER_UUID: Final[str] = "0f1e0000-0000-0020-ffff000000000001"
-DIMMER_VALUE_UUID: Final[str] = "0f1e0000-0000-0020-ffff000000000002"
-INFO_UUID: Final[str] = "0f1e0000-0000-0030-ffff000000000001"
-INFO_STATE_UUID: Final[str] = "0f1e0000-0000-0030-ffff000000000002"
-TEXT_UUID: Final[str] = "0f1e0000-0000-0040-ffff000000000001"
-TEXT_STATE_UUID: Final[str] = "0f1e0000-0000-0040-ffff000000000002"
-SECURED_UUID: Final[str] = "0f1e0000-0000-0050-ffff000000000001"
-SECURED_ACTION_UUID: Final[str] = "0f1e0000-0000-0050-ffff000000000002"
+ROOM_UUID: Final[str] = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+CATEGORY_UUID: Final[str] = "0f1e5a17-1002-4a01-a1b2c3d4e5f61002"
+SWITCH_UUID: Final[str] = "0f1e5a17-2001-4a01-a1b2c3d4e5f62001"
+SWITCH_ACTION_UUID: Final[str] = "0f1e5a17-2002-4a01-a1b2c3d4e5f62002"
+SWITCH_STATE_UUID: Final[str] = "0f1e5a17-2003-4a01-a1b2c3d4e5f62003"
+DIMMER_UUID: Final[str] = "0f1e5a17-3001-4a01-a1b2c3d4e5f63001"
+DIMMER_VALUE_UUID: Final[str] = "0f1e5a17-3002-4a01-a1b2c3d4e5f63002"
+INFO_UUID: Final[str] = "0f1e5a17-4001-4a01-a1b2c3d4e5f64001"
+INFO_STATE_UUID: Final[str] = "0f1e5a17-4002-4a01-a1b2c3d4e5f64002"
+TEXT_UUID: Final[str] = "0f1e5a17-5001-4a01-a1b2c3d4e5f65001"
+TEXT_STATE_UUID: Final[str] = "0f1e5a17-5002-4a01-a1b2c3d4e5f65002"
+SECURED_UUID: Final[str] = "0f1e5a17-6001-4a01-a1b2c3d4e5f66001"
+SECURED_ACTION_UUID: Final[str] = "0f1e5a17-6002-4a01-a1b2c3d4e5f66002"
 
 #: The icon a text-table entry carries when a test names none (§1.3, §5.2):
 #: protocol §5.1 makes a text entry "icon uuid + text", so the kit needs one.
-DEFAULT_ICON_UUID: Final[str] = "0f1e0000-0000-00ff-ffff000000000001"
+DEFAULT_ICON_UUID: Final[str] = "0f1e5a17-7001-4a01-a1b2c3d4e5f67001"
 
 #: The ``lastModified`` marker of the default structure, and the version token
 #: ``jdev/sps/LoxAPPversion3`` answers until a test moves it (§2, transport §3.4).
@@ -79,13 +81,13 @@ DEFAULT_LAST_MODIFIED: Final[str] = "2026-01-01 00:00:00"
 #: The secured control's own state. Private because no test needs to name it:
 #: a plain ``io`` write to a secured control changes nothing (§2), and a secured
 #: write moves a state only through an echo rule the test writes itself.
-_SECURED_STATE_UUID: Final[str] = "0f1e0000-0000-0050-ffff000000000003"
+_SECURED_STATE_UUID: Final[str] = "0f1e5a17-6003-4a01-a1b2c3d4e5f66003"
 
 #: The ``globalStates`` ids of the minimal house: ids only, nothing pushes them.
-_SUNRISE_UUID: Final[str] = "0f1e0000-0000-0060-ffff000000000001"
-_SUNSET_UUID: Final[str] = "0f1e0000-0000-0060-ffff000000000002"
+_SUNRISE_UUID: Final[str] = "0f1e5a17-8001-4a01-a1b2c3d4e5f68001"
+_SUNSET_UUID: Final[str] = "0f1e5a17-8002-4a01-a1b2c3d4e5f68002"
 
-_DEFAULT_TEXT: Final[str] = "synthetic text"
+_DEFAULT_TEXT: Final[str] = "test text"
 
 
 def _control(

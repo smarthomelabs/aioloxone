@@ -128,7 +128,7 @@ async def test_the_structure_file_is_refused_over_http(client_session: aiohttp.C
     status, text = await _get(client_session, f"{fake.url}/data/LoxAPP3.json", headers=basic())
     assert status == 401
     assert "lastModified" not in text
-    assert fake.sent[-1].route == "data/LoxAPP3.json"
+    assert (fake.sent[-1].route, fake.sent[-1].args) == ("data", ("LoxAPP3.json",))
 
 
 async def test_a_protected_http_route_needs_basic_credentials(
@@ -158,12 +158,15 @@ async def test_sys_info_is_xml_that_no_ll_parse_accepts(client_session: aiohttp.
     assert refused.value.reason == "ll-unparsable"
 
 
-async def test_a_handler_without_a_reply_answers_an_empty_body(
+async def test_a_handler_without_a_reply_leaves_the_core_answer(
     client_session: aiohttp.ClientSession, make_fake: Make
 ) -> None:
     fake = await make_fake(auth_mode=AuthMode.NONE)
     fake.add_handler("jdev/sps/silent", lambda _command, _args, _fake: None)
-    assert await _get(client_session, f"{fake.url}/jdev/sps/silent") == (200, "")
+    status, text = await _get(client_session, f"{fake.url}/jdev/sps/silent")
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert (status, reply.code, reply.value) == (200, 200, "0")
 
 
 async def _login_token(raw: Connect) -> RawClient:
@@ -190,7 +193,10 @@ async def test_file_fetch_autht_succeeds_once_per_key_and_is_never_logged(
     key = await _http_key(client_session, fake)
     token_hash = hmac_hex(HashAlg.SHA256, key, client.token or "")
     url = f"{fake.url}/camimage/0f1e/123?autht={token_hash}&user=fake-user"
-    assert await _get(client_session, url) == (200, "image:0f1e/123")
+    status, text = await _get(client_session, url)
+    reply = parse_ll(text)
+    assert isinstance(reply, LLResponse)
+    assert (status, reply.value) == (200, "image:0f1e/123")
     assert (fake.sent[-1].command, fake.sent[-1].transport) == ("camimage/0f1e/123", "http")
     assert (await _get(client_session, url))[0] == 401  # the key is spent
     assert token_hash not in caplog.text
@@ -226,19 +232,20 @@ async def test_a_file_route_nobody_handles_is_the_html_404(raw: Connect, client_
 
 
 async def test_add_handler_longest_prefix_wins_and_awaitables_are_awaited(raw: Connect) -> None:
+    """Testing §5.4: the longest prefix answers; its text is the ``Code 200`` value."""
     client = await raw()
     await client.authenticate()
 
     async def specific(command: str, args: tuple[str, ...], fake: Any) -> str:
-        return json.dumps({"LL": {"control": command, "value": list(args), "Code": "200"}})
+        return "+".join(args)
 
-    generic = json.dumps({"LL": {"control": "generic", "value": "generic", "Code": "200"}})
-    client.fake.add_handler("/jdev/sps/stat", lambda command, args, fake: generic)
+    client.fake.add_handler("/jdev/sps/stat", lambda command, args, fake: "generic")
     client.fake.add_handler("jdev/sps/stats/day", specific)
-    reply = await client.ll("jdev/sps/stats/day/a/b")
-    assert reply.value == ["a", "b"]  # an array value (protocol §6.5b)
+    assert (await client.ll("jdev/sps/stats/day/a/b")).value == "a+b"
     assert (await client.ll("jdev/sps/statistics")).value == "generic"
     assert client.fake.sent[-1].route == "jdev/sps/statistics"
+    encrypted = await client.encrypted("jdev/sps/stats/day/c")  # fenc: the value is encrypted too
+    assert encrypted.value == "c"
 
 
 async def test_a_handler_route_is_gated_like_every_other_command(raw: Connect) -> None:
