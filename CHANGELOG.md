@@ -8,13 +8,27 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
-Importing `aioloxone` gives you the session contract and the error
-hierarchy — types, guards and schemas only. Nothing can talk to a
-Miniserver yet: the implementations arrive with the transport work
-packages (A.3–A.7).
+Importing `aioloxone` gives you the session contract, the error hierarchy
+and a one-pass client (`aioloxone.transport.MiniserverClient`); the
+supervisor that reconnects it arrives with WP-A.7.
 
 ### Added
 
+- `MiniserverClient` talks to a Miniserver for one connection pass (WP-A.6,
+  `docs/transport.md`). Every request and the websocket ride the
+  `aiohttp.ClientSession` you pass in, and TLS is the value you decide —
+  the library creates no session and no `SSLContext`, and never guesses TLS
+  from the port. `connect()` probes the device, exchanges keys,
+  authenticates and loads the structure (downloaded only when its
+  `lastModified` changed, through an optional `structure_store`);
+  `start_updates()` then arms the push stream and reports `CONNECTED` only
+  once the initial value and text states are in. Commands wait for the
+  Miniserver's reply and fail loudly on a refusal; with a `VerifySpec` the
+  result says whether the state stream really confirmed the write, because
+  a `Code 200` alone proves nothing. Secured commands, `securedDetails`,
+  the 30 s keepalive with a 90 s read watchdog, and Remote Connect /
+  CloudDNS resolution for installations reached through Loxone's cloud are
+  part of it. Reconnecting after a dropped pass is WP-A.7's.
 - A provenance gate (`scripts/provenance/run_gate.sh`, WP-R R.1), so
   "nothing here is derived from the reference implementation" is a
   measurement and not a promise. `similarity.py` fingerprints every

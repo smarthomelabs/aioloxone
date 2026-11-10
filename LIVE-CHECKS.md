@@ -118,6 +118,14 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   one helper.
 - **Why it matters:** remote-connect users cannot set up at all.
 - **Result:** open
+- **Dated note (2026-11-09, WP-A.6 — ported):** the helper now exists:
+  `aioloxone.transport.cloud.apply_redirect_target` adopts the probe's final
+  URL verbatim and `aioloxone.transport.rules.plan_dial` lets the adopted
+  scheme decide the websocket's scheme, with the TLS hostname rebuild a
+  separate later step (`tls_dial_target`). Pinned by `redirect-001`/`-002`
+  of `docs/spec/vectors/transport.json` and end to end by
+  `tests/transport/test_session_edges.py::test_a_probe_redirect_is_adopted`
+  (a plain-HTTP redirect, fake only). The check itself is unchanged and open.
 
 ### F#12. `killtoken` form for JWT tokens — owned by A.4
 
@@ -378,6 +386,64 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   (`docs/spec/testing.md` §9.3) drive the two new knobs end to end. If the
   capture shows value-then-text with the ack first and no empty
   announcement, this entry settles and all three knobs keep their defaults.
+
+### LC-A.6-1. Remote Connect on firmware 17: does `getip` answer the documented shape, and does the session connect? — volunteer wanted (a Gen 2 reachable through Remote Connect), owned by A.6
+
+- **Helper:** `resolve_remote` and its pure readers `remote_connect_getip_target`,
+  `remote_connect_redirect_target` and `clouddns_target`, then
+  `tls_dial_target` (`docs/spec/transport.md` §2.6).
+- **The doubt:** [D R4 §2.3] Remote Connect answers
+  `connect.loxonecloud.com/{snr}/getip?snr={snr}` with a JSON object whose `url`
+  is the device and `connect.loxonecloud.com/{snr}` with a 307 to the same
+  place; neither answer has been recorded here, nor whether the target is a
+  bare IP (rebuilt as the dyndns hostname) or already a hostname. The owner's
+  Gen 1 cannot be reached this way.
+- **Observe first (read-only):** with a volunteer's serial, fetch both URLs
+  once and record the status, the JSON keys and the shape of the target (IP or
+  hostname, port) — redacted: no serial, no address.
+- **Test (volunteer runs it, after the owner's go):** build a
+  `MiniserverClient(session, "", user=…, password=…, remote_serial=<serial>)`,
+  `await connect()` and `await start_updates()`, then `close()`.
+- **Pass:** the session reaches `CONNECTED` through the `getip` step.
+- **Fail:** record which step answered and what it carried; the change is in
+  the one reader of that step.
+- **Why it matters:** a remote-only installation cannot be set up at all.
+- **Result:** open
+
+### LC-A.6-2. Re-observe F#10 on aiohttp: does the keepalive alone keep a quiet socket alive for 24 h? — owner, read-only (the house), owned by A.6
+
+- **Helper:** `WebsocketChannel` — `heartbeat=None` (no library ping), the
+  30 s keepalive loop and the 90 s watchdog (`docs/spec/transport.md` §6.2,
+  §6.3; `aioloxone.transport.tuning`).
+- **The doubt:** [I] F#10 was observed on the earlier websocket stack; the
+  aiohttp channel is new code. Whether an intermediary or the Miniserver drops
+  a socket whose only traffic is Loxone's keepalive is unverified on it.
+- **Test (owner runs it, read-only):** run A.15's `aioloxone watch` (or any
+  `connect()` + `start_updates()` script that sends no command) against the
+  house for 24 h with DEBUG logging; count pass endings by close code
+  (`wait_ended()`), especially 1011, and watchdog endings.
+- **Pass:** no unexplained ending; every keepalive answered.
+- **Fail:** record the close codes and the time between them; the flip is one
+  websocket option (an explicit heartbeat above 30 s), never a shorter
+  keepalive.
+- **Why it matters:** a quiet house is the normal case; silent drops mean
+  stale entities until the watchdog fires.
+- **Result:** open
+
+### LC-A.6-3. Which port does a no-choice TLS upgrade dial? — owner or volunteer, read-only (a Gen 2 with `httpsStatus` 1), owned by A.6
+
+- **Helper:** `tls_port_for_upgrade` (`aioloxone.transport.rules`), called by
+  `plan_dial` (`docs/spec/transport.md` §2.3).
+- **The doubt:** [I] when the address carries no scheme, `ssl=None`, and the
+  plain-HTTP probe reports `httpsStatus` 1, the device's HTTPS port is not in
+  the probe. The helper dials 443 whatever port answered the probe; a
+  port-forwarded installation may serve TLS elsewhere.
+- **Observe first (read-only):** on a Gen 2 reached on a non-default plain
+  port, note the probe's `httpsStatus` and the port its HTTPS answers on.
+- **Pass:** HTTPS answers on 443 (or the installation is only reached on 80).
+- **Fail:** record the observed pair; the helper is the one place to change.
+- **Why it matters:** a wrong port turns "TLS available" into a failed setup.
+- **Result:** open
 
 ### F#21. NfcCodeTouch `codeDate` format and auth-event trigger — owned by A.10/B.11
 
