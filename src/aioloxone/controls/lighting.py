@@ -517,9 +517,16 @@ def _clamp_percent(value: float) -> float:
 
 
 def _clamp_kelvin(kelvin: int, kelvin_range: tuple[int, int]) -> int:
-    """Clamp a colour temperature into the picker's own reported range."""
+    """Clamp a colour temperature into the picker's own reported range.
+
+    Both bounds come from the document (:func:`color_temp_range`) and the
+    shared clamp is the one that also refuses a non-finite argument: a clamp
+    alone would rewrite ``+inf`` into the picker's maximum and hand ``nan``
+    through untouched, so the picker would answer a value that is not a point
+    on its scale (README §Arguments out of range).
+    """
     low, high = kelvin_range
-    return min(max(kelvin, low), high)
+    return int(number_argument(float(kelvin), minimum=float(low), maximum=float(high)))
 
 
 def hsv_command(hue: float, saturation: float, value: float) -> str:
@@ -546,9 +553,13 @@ def temp_command(brightness: float, kelvin: int) -> str:
     into the picker's range by the caller that knows it
     (:func:`color_temp_range` / :meth:`ColorPickerV2.command_temp`) — the
     document's own state example ``temp(100,4483)`` [D §ColorPickerV2 2203]
-    carries no range of its own.  Same separator note as :func:`hsv_command`.
+    carries no range of its own.  Both arguments are numbers on the way to the
+    wire, so both pass the shared rules: a non-finite one is refused and the
+    text is the shared shortest decimal.  Same separator note as
+    :func:`hsv_command`.
     """
-    return f"temp({format_wire_number(_clamp_percent(brightness))},{kelvin})"
+    argument = number_argument(float(kelvin))
+    return f"temp({format_wire_number(_clamp_percent(brightness))},{format_wire_number(argument)})"
 
 
 def _brightness_level(requested: float | None, last_known: float | None) -> float:

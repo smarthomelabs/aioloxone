@@ -20,7 +20,7 @@ import json
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from hypothesis import example, given
@@ -695,6 +695,7 @@ def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -
         "hsv_command.saturation": lambda: hsv_command(10, not_a_number, 50),
         "hsv_command.value": lambda: hsv_command(10, 50, not_a_number),
         "temp_command.brightness": lambda: temp_command(not_a_number, 4000),
+        "temp_command.kelvin": lambda: temp_command(50, cast("int", not_a_number)),
         "plan_turn_on.requested": lambda: plan_turn_on(request_brightness_pct=not_a_number),
         "plan_turn_on.last_known": lambda: plan_turn_on(brightness_pct=not_a_number),
         "plan_turn_on.request_hsv": lambda: plan_turn_on(request_hsv=HsvColor(hue=not_a_number, saturation=1, value=1)),
@@ -702,6 +703,8 @@ def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -
         "Dimmer.command_set_position": lambda: dimmer.command_set_position(not_a_number),
         "picker.command_hsv": lambda: picker.command_hsv(10, 50, not_a_number),
         "picker.command_temp": lambda: picker.command_temp(not_a_number, 4000),
+        "picker.command_temp.kelvin": lambda: picker.command_temp(50, cast("int", not_a_number)),
+        "plan_temp_turn_on.kelvin": lambda: plan_temp_turn_on(request_kelvin=cast("int", not_a_number)),
         "picker.command_set_brightness": lambda: picker.command_set_brightness(not_a_number),
         "format_wire_number": lambda: _shared.format_wire_number(not_a_number),
     }
@@ -710,3 +713,39 @@ def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -
             call()
         assert excinfo.value.reason == "argument_out_of_range", name
         assert excinfo.value.args[0] == f"{not_a_number!r} is not a finite number", name
+
+
+@pytest.mark.parametrize("not_kelvin", [float("nan"), float("inf"), float("-inf")])
+def test_kelvin_is_refused_before_it_can_move(not_kelvin: float) -> None:
+    """A colour temperature that is not a finite number never reaches the wire.
+
+    The kelvin argument passes two steps that can each move it, and both used to
+    be able to: the builder spelled it straight into the segment, so ``nan``
+    left as ``temp(50,nan)``, and the picker clamped it before anything asked
+    whether it was a number, so ``+inf`` became the picker's own maximum — a
+    plausible-looking ``temp(50,6500)`` that a ``Code 200`` would have confirmed
+    and nothing read back (AGENTS.md rule 7).  Kelvin now takes the same route
+    as every other number of this layer: the shared argument check refuses first
+    (README §Arguments out of range), the clamp only ever sees a real point on
+    the scale, and the shared formatter is the last gate (§Numbers on the wire).
+    The annotation is :class:`int` because a picker reports whole kelvin; a
+    consumer that computed its temperature in floats must still not be able to
+    write ``nan`` into a command, so the test hands over the float deliberately.
+    """
+    picker = build("ColorPickerV2", details={"TWMin": 2700, "TWMax": 6500})
+    impossible = cast("int", not_kelvin)
+    for name, command in (
+        ("temp_command", lambda: temp_command(50, impossible)),
+        ("ColorPickerV2.command_temp", lambda: picker.command_temp(50, impossible)),
+        ("plan_turn_on", lambda: plan_turn_on(request_kelvin=impossible)),
+        ("plan_temp_turn_on", lambda: plan_temp_turn_on(request_kelvin=impossible)),
+    ):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            command()
+        assert excinfo.value.reason == "argument_out_of_range", name
+        assert excinfo.value.args[0] == f"{not_kelvin!r} is not a finite number", name
+    # The refusal sits ahead of the clamp, it does not replace it: a finite
+    # temperature outside the picker's reported range is still clamped, not
+    # refused (`ctl-lt-027`, `ctl-lt-028`).
+    assert picker.command_temp(50, 10000) == "temp(50,6500)"
+    assert picker.command_temp(50, 100) == "temp(50,2700)"
