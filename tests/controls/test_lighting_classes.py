@@ -38,8 +38,13 @@ def parse_one(entry: dict[str, Any]) -> Control:
     return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
-def control(loxone_type: str, **kwargs: Any) -> Control:
-    """One typed control of ``loxone_type`` built through the parser."""
+def control(loxone_type: str, **kwargs: Any) -> Any:
+    """One typed control of ``loxone_type`` built through the parser.
+
+    Typed ``Any`` on purpose: the tests here walk thirteen different classes,
+    each with its own commands and holders, and the base class types none of
+    those.  Per-class tests below name the class they exercise.
+    """
     return parse_one(make_control(loxone_type, **kwargs))
 
 
@@ -169,7 +174,7 @@ def test_lcv2_has_no_plain_on_command() -> None:
 def test_lcv2_learn_refuses_a_segment_changing_argument(mood_id: object, name: object) -> None:
     """An id or name carrying ``/`` would move the route, so it refuses [S, README §Command construction]."""
     with pytest.raises(LoxoneArgumentError) as excinfo:
-        light_controller().command_learn(mood_id, name)  # type: ignore[arg-type]
+        light_controller().command_learn(mood_id, name)
     assert excinfo.value.reason == "argument_out_of_range"
 
 
@@ -423,3 +428,69 @@ def test_lighting_decoders_never_raise(state: str, raw: object) -> None:
 def test_registering_module_names_are_the_wire_spellings() -> None:
     """``TYPES`` is what the registry reads; these are the names the structure carries."""
     assert [klass.loxone_type for klass in lighting.TYPES] == list(LIGHTING_TYPES)
+
+
+# ---------------------------------------------------------------------------
+# Typed state and detail holders (§States and details, per family)
+# ---------------------------------------------------------------------------
+
+
+def test_dimmer_holds_its_scale_as_states() -> None:
+    """The block's ``min``/``max``/``step`` are streamed states, and details are empty."""
+    dimmer = control("Dimmer", states=("position", "min", "max", "step"))
+    states = dimmer.typed_states
+    assert states.position is not None
+    assert (states.min, states.max, states.step) == (None, None, None) or all(
+        value is not None for value in (states.min, states.max, states.step)
+    )
+    assert dimmer.typed_details.__dataclass_fields__ == {}
+
+
+def test_lightscene_details_keep_both_scene_list_shapes() -> None:
+    """A mapping stays a mapping and an array stays an array; junk is empty."""
+    mapped = control("LightsceneRGB", details={"sceneList": {"1": "Warm"}}).typed_details.scene_list
+    assert dict(mapped) == {"1": "Warm"}
+    listed = control("LightsceneRGB", details={"sceneList": ["Warm", "Cool"]}).typed_details.scene_list
+    assert list(listed) == ["Warm", "Cool"]
+    assert dict(control("LightsceneRGB", details={"sceneList": 7}).typed_details.scene_list) == {}
+
+
+def test_colour_parsing_needs_every_component_to_be_a_number() -> None:
+    """A well-shaped ``hsv``/``temp`` with an unreadable component is no colour at all.
+
+    The shape alone is not enough: ``temp(50,x)`` matches the documented form,
+    but its kelvin is not a whole number, so there is no colour to report — a
+    half-parsed colour would put a made-up component on the wire (§Colours).
+    """
+    assert lighting.parse_color("temp(50,x)") is None
+    assert lighting.parse_color("temp(x,3000)") is None
+    assert lighting.parse_color("temp(50)") is None
+    assert lighting.parse_color("hsv(10,20)") is None
+    assert lighting.parse_color("hsv(10,x,40)") is None
+    assert lighting.parse_color("hsv(10,20,40)") == lighting.HsvColor(hue=10, saturation=20, value=40)
+    assert lighting.parse_color("temp(50,3000)") == lighting.TempColor(brightness=50, kelvin=3000)
+
+
+def test_lcv2_circuit_level_per_circuit_type() -> None:
+    """Each circuit type reports its level on its own state (`ctl-lt-008`)."""
+    assert lighting.lcv2_circuit_level("Dimmer", "37.5") == 37.5
+    assert lighting.lcv2_circuit_level("ColorPickerV2", "hsv(10,20,40)") == 40.0
+    assert lighting.lcv2_circuit_level("ColorPickerV2", "temp(55,4000)") == 55.0
+    assert lighting.lcv2_circuit_level("ColorPickerV2", "nonsense") is None
+    assert lighting.lcv2_circuit_level("Switch", "1") == 100.0
+    assert lighting.lcv2_circuit_level("Switch", "0") == 0.0
+    assert lighting.lcv2_circuit_level("Switch", "junk") is None
+    assert lighting.lcv2_circuit_level("Jalousie", "50") is None
+
+
+def test_parse_mood_list_skips_entries_that_are_not_objects() -> None:
+    """A bare number in ``moodList`` is not an entry; the rest survive."""
+    moods = lighting.parse_mood_list('["ID1", 7, {"id": "ID2", "name": "Party"}]')
+    assert [mood.id for mood in moods] == ["ID2"]
+
+
+def test_plan_temp_turn_on_keeps_the_current_temperature() -> None:
+    """With no kelvin requested, the current temperature carries on (§Turn-on planning)."""
+    current = lighting.TempColor(brightness=50, kelvin=3100)
+    assert lighting.plan_temp_turn_on(current=current) == "temp(100,3100)"
+    assert lighting.plan_temp_turn_on(current=current, request_kelvin=2000) == "temp(100,2700)"

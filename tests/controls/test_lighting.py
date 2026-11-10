@@ -387,6 +387,19 @@ def test_circuit_axis_beats_master() -> None:
     assert lcv2_is_on(None, 0.0, [None, 5.0]) is True
 
 
+def test_master_axis_decides_only_when_no_circuit_level_is_known() -> None:
+    """§On-state step 3 runs when no circuit said anything (README §Value reading 5).
+
+    An empty circuit set and a set of "no information" levels are the same
+    silence: in both cases the master level is the last fact left, and a zero
+    master reads *off* rather than unknown.
+    """
+    assert lcv2_is_on(None, 100.0, []) is True
+    assert lcv2_is_on(None, 0.0, []) is False
+    assert lcv2_is_on(None, 42.0, [None, None]) is True
+    assert lcv2_is_on(None, 0.0, [None]) is False
+
+
 def test_missing_moods_is_not_the_empty_list() -> None:
     """``None`` and ``[]`` are both *no mood information*: the order falls through."""
     assert lcv2_is_on(None, None, []) is None

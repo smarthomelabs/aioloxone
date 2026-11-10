@@ -98,6 +98,16 @@ def test_declare_types_refuses_an_unnamed_class() -> None:
         _shared.declare_types(LightControllerSwitch)
 
 
+def test_build_registry_refuses_an_empty_type_name() -> None:
+    """A module that hands out a nameless class is a build error, not a silent row."""
+
+    class _Nameless:
+        TYPES = (LightControllerSwitch,)
+
+    with pytest.raises(ValueError, match="empty loxone_type"):
+        build_registry([_Nameless])
+
+
 def test_declare_types_refuses_a_duplicate_inside_one_module() -> None:
     """One module declaring a name twice would silently shadow itself."""
     with pytest.raises(ValueError, match="declared twice"):
@@ -183,7 +193,7 @@ def test_master_references_resolve_to_typed_sub_controls() -> None:
     assert isinstance(master, Dimmer)
     colour = control.master_color_control
     assert isinstance(colour, ColorPickerV2)
-    assert master is not colour
+    assert master.uuid != colour.uuid
 
 
 def test_circuits_keep_structure_order_and_exclude_the_masters() -> None:
@@ -324,3 +334,59 @@ def test_the_registry_is_a_read_only_mapping() -> None:
     """Consumers cannot add a type behind the family modules' backs."""
     with pytest.raises(TypeError):
         CONTROL_TYPES["Sneaky"] = Dimmer  # type: ignore[index]
+
+
+# ---------------------------------------------------------------------------
+# The shared primitives every family reads through (controls/_shared.py)
+# ---------------------------------------------------------------------------
+
+
+def test_raw_number_separates_zero_from_missing() -> None:
+    """README §Value reading rules 1-4: 0 is a value, a boolean is not a number."""
+    assert _shared.raw_number(0) == 0.0
+    assert _shared.raw_number("0") == 0.0
+    assert _shared.raw_number(" -1 ") == -1.0
+    assert _shared.raw_number("1e3") == 1000.0
+    not_a_number: object = True  # a bool is an int, so this is the rule that matters
+    assert _shared.raw_number(not_a_number) is None
+    assert _shared.raw_number("") is None
+    assert _shared.raw_number(None) is None
+
+
+def test_raw_bool_is_the_digital_read_of_the_shared_layer() -> None:
+    """Booleans pass, numbers go by positivity, the words mean what they say."""
+    on_flag: object = True
+    off_flag: object = False
+    assert _shared.raw_bool(on_flag) is True
+    assert _shared.raw_bool(off_flag) is False
+    assert _shared.raw_bool(1) is True
+    assert _shared.raw_bool(0) is False
+    assert _shared.raw_bool("0") is False
+    assert _shared.raw_bool("ON") is True
+    assert _shared.raw_bool(" off ") is False
+    assert _shared.raw_bool("true") is None  # only on/off are this decoder's words
+    assert _shared.raw_bool(None) is None
+
+
+def test_bits_of_reads_a_mask_and_nothing_else() -> None:
+    """A mask is an integer; a fraction, a word and a missing state are no mask."""
+    assert _shared.bits_of(3) == 3
+    assert _shared.bits_of("5") == 5
+    assert _shared.bits_of(2.0) == 2
+    assert _shared.bits_of(1.5) is None
+    assert _shared.bits_of("junk") is None
+    assert _shared.bits_of(None) is None
+    bool_mask: object = True
+    assert _shared.bits_of(bool_mask) is None
+
+
+def test_wire_numbers_are_the_shortest_plain_decimal() -> None:
+    """README §Numbers on the wire: dot, no trailing ``.0``, no exponent, no ``-0``."""
+    assert _shared.format_wire_number(75.0) == "75"
+    assert _shared.format_wire_number(75.5) == "75.5"
+    assert _shared.format_wire_number(0) == "0"
+    assert _shared.format_wire_number(-0.0) == "0"
+    assert _shared.format_wire_number(1e-11) == "0.00000000001"  # plain decimal, no exponent
+    assert _shared.format_wire_number(1e22) == "1" + "0" * 22
+    assert _shared.format_wire_number(21.500000000000004) == "21.5"  # float noise gone
+    assert _shared.format_wire_number(0.1 + 0.2) == "0.3"

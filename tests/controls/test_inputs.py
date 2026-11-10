@@ -465,13 +465,25 @@ def test_digital_kind_table_is_data(
 
 
 def test_infer_kind_uses_the_block_category_unless_overridden() -> None:
-    """``category`` overrides the block's own name; with nothing to match, *no kind*."""
+    """`category` overrides the block's own name; with nothing to match, *no kind*."""
     paired = build("InfoOnlyDigital", details={"text": {"on": "Open", "off": "Closed"}})
     assert paired.infer_kind() is DigitalKind.OPENING  # the pair alone already decides
     assert paired.infer_kind("Windows") is DigitalKind.OPENING  # and it beats the category
     bare = build("InfoOnlyDigital")
     assert bare.infer_kind() is None  # no texts, no category: unknown, never a guess
     assert bare.infer_kind("Windows") is DigitalKind.WINDOW
+
+
+@pytest.mark.parametrize("details", [None, "junk", 7, ["on", "off"]])
+def test_infer_kind_survives_details_that_are_not_an_object(details: Any) -> None:
+    """The on/off texts live in a dict; anything else is simply no text to match.
+
+    The same holds for the TextState icon: a ``displayText`` that is a list (a
+    field-shape deviation) reads as no icon, not as a crash.
+    """
+    assert infer_digital_kind(details, None) is None
+    assert infer_digital_kind(details, "Windows") is DigitalKind.WINDOW  # the category still stands
+    assert dict(text_state_icon_and_color(details)) == {}  # a non-object icon text is empty
 
 
 @pytest.mark.parametrize(
@@ -536,21 +548,66 @@ def test_every_family_decodes_without_raising(state: str, raw: object) -> None:
 def test_the_inputs_family_is_registered_under_its_wire_names() -> None:
     """``TYPES`` is what the registry reads; the names are the wire spellings."""
     registered = {klass.loxone_type for klass in inputs.TYPES}
-    assert registered == {
-        "Switch",
-        "TimedSwitch",
-        "Pushbutton",
-        "UpDownDigital",
-        "UpDownAnalog",
-        "Slider",
-        "ValueSelector",
-        "Radio",
-        "TextInput",
-        "InfoOnlyAnalog",
-        "InfoOnlyDigital",
-        "InfoOnlyText",
-        "TextState",
-    }
+    assert registered == set(ALL_INPUT_TYPES)
+
+
+ALL_INPUT_TYPES: Final[tuple[str, ...]] = (
+    "Switch",
+    "TimedSwitch",
+    "Pushbutton",
+    "UpDownDigital",
+    "UpDownAnalog",
+    "Slider",
+    "ValueSelector",
+    "Radio",
+    "TextInput",
+    "InfoOnlyAnalog",
+    "InfoOnlyDigital",
+    "InfoOnlyText",
+    "TextState",
+)
+
+
+@pytest.mark.parametrize("loxone_type", ALL_INPUT_TYPES)
+def test_every_family_publishes_its_typed_state_and_detail_holders(loxone_type: str) -> None:
+    """Each family names its own states and details; a field the block lacks is ``None``.
+
+    An empty holder is not a missing feature: ``UpDownDigital`` and ``TextState``
+    have no documented details, so their details holder carries no fields at all.
+    """
+    control = build(loxone_type, states=("value", "active", "text"))
+    states = control.typed_states
+    details = control.typed_details
+    assert states is not None
+    assert details is not None
+    for field in fields(states):
+        if field.name in {"value", "active", "text"}:
+            assert getattr(states, field.name) is not None
+        else:
+            assert getattr(states, field.name) is None
+    if loxone_type in {"UpDownDigital", "TextState"}:
+        assert fields(details) == ()
+
+
+def test_rocker_class_commands_take_the_direction_argument() -> None:
+    """The class builders forward to the named helpers, direction included."""
+    control = build("UpDownDigital")
+    assert control.command_pulse(UpDownDirection.UP) == "PulseUp"
+    assert control.command_hold(UpDownDirection.DOWN, active=False) == "DownOff"
+
+
+def test_radio_options_property_matches_the_module_helper() -> None:
+    """The block's ``options`` property is the shared builder over its own details."""
+    details = {"allOff": "None", "outputs": {"2": "b", "1": "a"}}
+    control = build("Radio", details=details)
+    assert control.options == radio_options(details)
+    assert [option.number for option in control.options] == [0, 1, 2]
+
+
+def test_radio_options_drop_entries_that_are_not_number_to_label() -> None:
+    """A key that is not a whole number, or a label that is not text, is not an option."""
+    details = {"outputs": {"1.5": "fraction", "2": 7, "3": "ok", "junk": "text"}}
+    assert [option.number for option in radio_options(details)] == [3]
 
 
 def test_number_and_text_decoders_agree_on_a_shared_reading() -> None:
