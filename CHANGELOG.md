@@ -14,6 +14,17 @@ connected.
 
 ### Added
 
+- A rebuilt fake Miniserver for tests (`aioloxone.testing`, R.3 lane
+  `testing`, `docs/spec/testing.md`). It speaks the real protocol on
+  127.0.0.1 only — key exchange, one-time keys, `enc`/`fenc`, tokens,
+  secured commands, binary tables and pushes — and is byte-for-byte
+  reproducible from its seed. Faults can target one route (`route=`,
+  `path=`), the 401 window can be re-armed, tokens revoked, and command
+  handlers may return any JSON value. `aioloxone.testing.harness`
+  (`MiniserverHarness`, `run_harness`, the `miniserver_harness` pytest
+  fixture) runs a real `MiniserverClient` against it, so integrations can
+  test against a Miniserver without one on the network.
+
 - The session now stays up on its own (WP-A.7, `docs/transport.md`). Once
   `start_updates()` has reported `CONNECTED` — or with the single call
   `run()` — every dropped connection is followed by a new one, with the
