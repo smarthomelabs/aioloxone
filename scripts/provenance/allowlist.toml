@@ -1291,34 +1291,6 @@ shape = "S { N . N ! N } S S S S { N . N ! N } S { N . N ! N } S S"
 reason = "The tail of a dataclass __repr__ that prints one field masked and the rest as name=value!r: ApiKeyInfo hides its serial, personal data under docs/spec/transport.md §9.2 (the same convention as tokendata-masked-repr). Shape pass. Added for src/aioloxone/transport/http.py (WP-A.6), which hit the pin contract.py and controls/intercom.py."
 
 [[allow]]
-id = "kit-answer-command-override-signature"
-pass = "exact"
-tokens = "route : str , args : tuple [ str , ... ] , * , encrypted : bool , fenc : bool , salt : str , ) ->"
-shape = "route : str , args : tuple [ str , ... ] , * , encrypted : bool , fenc : bool , salt : str , ) ->"
-reason = "The parameter list of FakeMiniserver._answer_command repeated by the test-local SpecFake override (tests/transport/conftest.py): Python requires an override to restate the hook's signature, and the hook is the shipped pre-R.3 kit's own (src/aioloxone/testing/server.py, in the pre-rewrite corpus). Temporary: deleted with SpecFake when the R.3 testing lane lands. Exact pass. Added for tests/transport/conftest.py (WP-A.6)."
-
-[[allow]]
-id = "kit-answer-command-super-call"
-pass = "exact"
-tokens = "_answer_command ( connection , command , route , args , encrypted = encrypted , fenc = fenc , salt = salt )"
-shape = "_answer_command ( connection , command , route , args , encrypted = encrypted , fenc = fenc , salt = salt )"
-reason = "The SpecFake override's pass-through to super()._answer_command with every parameter forwarded by name — forced by the signature above. Exact pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-send-ll-override-signature"
-pass = "exact"
-tokens = "control : str , code : int , value : str , * , fenc : bool = False , salt_prefix : str = \"\" , ) -> None :"
-shape = "control : str , code : int , value : str , * , fenc : bool = False , salt_prefix : str = \"\" , ) -> None :"
-reason = "The parameter list of FakeMiniserver._send_ll repeated by the test-local SpecFake override (tests/transport/conftest.py), forced as kit-answer-command-override-signature is. Exact pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
-
-[[allow]]
-id = "kit-override-signatures-shape"
-pass = "shape"
-tokens = ", N : N , N : N [ N , ... ] , * , N : N , N : N , N : N ,"
-shape = ", N : N , N : N [ N , ... ] , * , N : N , N : N , N : N ,"
-reason = "The shape-pass twin of kit-answer-command-override-signature. Shape pass. Added for tests/transport/conftest.py (WP-A.6), which hit the pin testing/server.py."
-
-[[allow]]
 id = "aiohttp-three-get-routes"
 pass = "shape"
 tokens = "N . N . N ( S , N . N ) N . N . N ( S , N . N ) N . N . N ( S , N . N )"
@@ -1475,3 +1447,10 @@ pass = "shape"
 tokens = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
 shape = "async def N ( ) -> N [ N . N ] : async with N . N ( ) as N : yield N"
 reason = "The stock pytest async fixture that opens a resource with `async with` and yields it — here the one `aiohttp.ClientSession` docs/spec/testing.md §8.6 (owner ruling 2026-11-11) requires the plugin's `client_session` fixture to open. A body of one statement has no other spelling. Added for src/aioloxone/testing/pytest_plugin.py (R.3 lane testing, round 3); the matching window was an unrelated session fixture in the pre-rewrite tests' conftest."
+
+[[allow]]
+id = "init-stores-its-parameters-shape"
+pass = "shape"
+tokens = "-> None : N . N = N N . N = N N . N = N"
+shape = "-> None : N . N = N N . N = N N . N = N"
+reason = "An __init__ that only stores its parameters as same-named attributes (self.client = client, self.clock = clock, ...): Python's constructor idiom, no logic. Shape pass. Added for tests/transport/conftest.py (the test helper Live), which hit unrelated reference entity constructors once deleting the test-local SpecFake shrank the file; the same four fingerprints were under the limit before."
