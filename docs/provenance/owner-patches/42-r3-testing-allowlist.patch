@@ -1,0 +1,138 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index 52a02d4..8fe6ca9 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -1338,3 +1338,133 @@ pass = "exact"
+ tokens = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
+ shape = "last_update = datetime ( 2026 , 1 , 1 , tzinfo = UTC ) , forecasts = ( ) )"
+ reason = "The minimal WeatherTableEntry a test feeds the encoder: the pinned fields last_update and forecasts (protocol interface snapshot), the first day of the year and no forecast. Fixture data. Exact pass. Added for tests/transport/test_session_edges.py (WP-A.6), which hit the pin tests/controls/test_weather.py."
++
++# --- R.3 lane `testing` (patch 42): windows the R.3 testing review judged FORCED, branch
++# wp/R.3-testing c570da1. The lane rebuilt the kit whose pre-R.3 bodies are the pin
++# (src/aioloxone/testing/*, tests/testing/*), so its hits are against its own module's
++# earlier build: each entry below is a pinned dataclass filled in its pinned field order,
++# a wire layout the spec fixes, a pinned signature restated, or an aiohttp/asyncio/pytest
++# idiom with no second spelling. Every entry is necessary: dropping any one re-flags a
++# lane file. Sub-threshold FORCED hits (server.py's typed empty-container run, the
++# _SOCKET_FAULTS member list, _require_port, test_secured_commands.py 36-40) are not
++# excused. ---
++
++[[allow]]
++id = "weather-entry-wire-order-pack"
++snippet = """
++_WEATHER_ENTRY.pack(
++    forecast.timestamp_raw,
++    forecast.weather_type,
++    forecast.wind_direction,
++    forecast.solar_radiation,
++    forecast.relative_humidity,
++    forecast.temperature,
++    forecast.perceived_temperature,
++    forecast.dew_point,
++    forecast.precipitation,
++    forecast.wind_speed,
++    forecast.barometric_pressure,
++)
++"""
++reason = "The 68-byte weather-table entry of docs/spec/protocol.md §5.4 packed field by field: the eleven wire fields in the document's order (five int32s, six float64s), each read from the pinned contract WeatherEntry whose fields carry the same names in the same order. Data; the encoder around it (generator over entries, separate head pack) is the lane's own. Both passes; the shape form is the 49-token call with exactly eleven dotted arguments. Added for src/aioloxone/testing/encoding.py encode_weather_table (R.3 testing), which hit the pin testing/encoding.py."
++
++[[allow]]
++id = "kit-close-fault-code-map"
++pass = "exact"
++tokens = "Fault . CLOSE_4003 : 4003 , Fault . CLOSE_4004 : 4004 , Fault . CLOSE_4005 : 4005 , Fault . CLOSE_4006 : 4006 , Fault . CLOSE_4007 : 4007 , Fault . CLOSE_4008 : 4008 ,"
++shape = "Fault . CLOSE_4003 : 4003 , Fault . CLOSE_4004 : 4004 , Fault . CLOSE_4005 : 4005 , Fault . CLOSE_4006 : 4006 , Fault . CLOSE_4007 : 4007 , Fault . CLOSE_4008 : 4008 ,"
++reason = "The close faults of docs/spec/testing.md §4.2 mapped to the close code each one's pinned member name spells (CLOSE_4003 -> 4003 ... CLOSE_4008 -> 4008; auth.md §8.1, transport.md §7.4). Data. Exact pass. Added for src/aioloxone/testing/server.py _CLOSE_CODES (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-resolved-users-rule"
++pass = "exact"
++tokens = "if self . users is not None : return dict ( self . users ) return { self . username : UserAccount ( password = self . credential ) }"
++shape = "if self . users is not None : return dict ( self . users ) return { self . username : UserAccount ( password = self . credential ) }"
++reason = "The body of the pinned FakeMiniserverConfig.resolved_users: the configured users when given, else the one account built from the pinned username/credential fields into the pinned UserAccount(password=...) (docs/spec/testing.md §3 `users` row). Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-states-and-users-from-config"
++pass = "exact"
++tokens = "self . states : dict [ str , float | str ] = self . config . resolved_states ( ) self . _users = self . config . resolved_users ( )"
++shape = "self . states : dict [ str , float | str ] = self . config . resolved_states ( ) self . _users = self . config . resolved_users ( )"
++reason = "FakeMiniserver.__init__ binding the pinned public attribute `states` (with its pinned annotation) and the users from the two pinned FakeMiniserverConfig resolvers, each called once. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-sent-command-record"
++pass = "exact"
++tokens = "SentCommand ( command = command , route = route , args = args , encrypted = encrypted , secured = secured , authenticated = conn . authenticated , user = conn . user , transport = transport , monotonic = time . monotonic ( ) ,"
++shape = "SentCommand ( command = command , route = route , args = args , encrypted = encrypted , secured = secured , authenticated = conn . authenticated , user = conn . user , transport = transport , monotonic = time . monotonic ( ) ,"
++reason = "One SentCommand record of docs/spec/testing.md §5.1, built by keyword in the pinned kw_only dataclass's field order (command, route, args, encrypted, secured, authenticated, user, transport, monotonic), each local named as its field. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-key-exchange-session-key"
++pass = "exact"
++tokens = "SessionKey ( key = bytes . fromhex ( key_hex ) , iv = bytes . fromhex ( iv_hex ) )"
++shape = "SessionKey ( key = bytes . fromhex ( key_hex ) , iv = bytes . fromhex ( iv_hex ) )"
++reason = "The session key the fake holds after the key exchange: the hex halves of the RSA-decrypted \"{key}:{iv}\" (docs/spec/auth.md §2.1) into the pinned SessionKey(key=, iv=). Exact pass. Added for src/aioloxone/testing/server.py _key_exchange (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-factory-create-body"
++snippet = """
++fake = FakeMiniserver.from_corpus(corpus) if corpus is not None else FakeMiniserver(config)
++await fake.start()
++self._fakes.append(fake)
++return fake
++"""
++reason = "The body of the pinned FakeMiniserverFactory.create after the both-given refusal: build from the corpus entry through the pinned from_corpus or from the config through the pinned constructor (docs/spec/testing.md §6.1), start it, keep it for teardown (§7.1: every fake stopped), return it. Both passes; the shape form is 34 tokens and needs the start/append/return tail. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-factory-call-alias-signature"
++pass = "exact"
++tokens = "async def __call__ ( self , config : FakeMiniserverConfig | None = None , * , corpus : str | Path | None = None , ) -> FakeMiniserver :"
++shape = "async def __call__ ( self , config : FakeMiniserverConfig | None = None , * , corpus : str | Path | None = None , ) -> FakeMiniserver :"
++reason = "FakeMiniserverFactory.__call__, the call style of the pinned create(): it restates create's pinned parameter list, which the interface mask hides on create itself but not on an alias. Anchored on `__call__`. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "kit-run-fake-miniserver-body"
++pass = "exact"
++tokens = "fake = FakeMiniserver ( config ) await fake . start ( host = host , port = port ) try : yield fake finally : await fake . stop ( )"
++shape = "fake = FakeMiniserver ( config ) await fake . start ( host = host , port = port ) try : yield fake finally : await fake . stop ( )"
++reason = "The body of the pinned asynccontextmanager run_fake_miniserver(config, *, host, port): build, start on the given host/port, yield, stop in finally (docs/spec/testing.md §1.4). The stock contextlib form over pinned names. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit the pin testing/server.py."
++
++[[allow]]
++id = "aiohttp-build-app-head"
++pass = "exact"
++tokens = "def build_app ( self ) -> web . Application : app = web . Application ( ) app . router"
++shape = "def build_app ( self ) -> web . Application : app = web . Application ( ) app . router"
++reason = "The pinned FakeMiniserver.build_app signature followed by aiohttp's only way to make an application and reach its router. The reference scan applies no interface mask, so the pinned head counts there. Exact pass. Added for src/aioloxone/testing/server.py (R.3 testing), which hit reference pyloxone_api/__main__.py."
++
++[[allow]]
++id = "aiohttp-client-session-fixture"
++pass = "exact"
++tokens = "async def client_session ( ) -> AsyncIterator [ aiohttp . ClientSession ] : async with aiohttp . ClientSession ( ) as session : yield session"
++shape = "async def client_session ( ) -> AsyncIterator [ aiohttp . ClientSession ] : async with aiohttp . ClientSession ( ) as session : yield session"
++reason = "A test fixture that opens one aiohttp.ClientSession and yields it, named after run_harness's pinned client_session parameter (docs/spec/testing.md §8.4; AGENTS.md rule 5's injected session). Exact pass. Added for tests/testing/conftest.py (R.3 testing), which hit the pin tests/testing/conftest.py."
++
++[[allow]]
++id = "task-count-baseline"
++pass = "exact"
++tokens = "baseline = len ( asyncio . all_tasks ( ) )"
++shape = "baseline = len ( asyncio . all_tasks ( ) )"
++reason = "The cleanup test's task baseline of docs/spec/testing.md §1.4 (\"the task count returns to baseline\"): the stdlib count of live tasks, bound to the spec's word. Exact pass. Added for tests/testing/test_cleanup.py (R.3 testing), which hit the pin tests/testing/test_cleanup.py."
++
++[[allow]]
++id = "test-kit-encoding-import"
++pass = "exact"
++tokens = "from aioloxone . testing . encoding import ( encode_daytimer_table , encode_header , encode_text_table , encode_value_table , encode_weather_table , uuid_to_bytes_le , )"
++shape = "from aioloxone . testing . encoding import ( encode_daytimer_table , encode_header , encode_text_table , encode_value_table , encode_weather_table , uuid_to_bytes_le , )"
++reason = "The import of the six public names of aioloxone.testing.encoding (interface snapshot) in isort order. Names only. Exact pass. Added for tests/testing/test_encoding.py (R.3 testing), which hit the pin tests/testing/test_encoding.py."
++
++[[allow]]
++id = "ack-then-state-readback-asserts"
++pass = "shape"
++tokens = "assert ( N . N , N . N ) == ( # , S ) assert N . N . N [ N ] == #"
++shape = "assert ( N . N , N . N ) == ( # , S ) assert N . N . N [ N ] == #"
++reason = "The read-back pair docs/spec/testing.md §5.2/§5.3 prescribe: assert the reply's (code, value) and then the state in fake.states, never the ack alone. Shape pass. Added for tests/testing/test_secured_commands.py (R.3 testing; the LC-A.5-1 item 6 test: Code 200 \"0\" and the state unchanged), which hit the pin tests/testing/test_state_and_echo.py."
++
++[[allow]]
++id = "last-sent-secured-record-asserts"
++pass = "shape"
++tokens = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
++shape = "N = N . N . N [ - # ] assert ( N . N , N . N , N . N ) == ( S , True , True )"
++reason = "The last SentCommand read back and three of its docs/spec/testing.md §5.1 fields asserted at once: a secured write is recorded on the jdev/sps/ios route (auth.md §6.2) with secured and encrypted both true. Shape pass. Added for tests/testing/test_secured_commands.py (R.3 testing), which hit the pin tests/testing/test_secured_commands.py."
