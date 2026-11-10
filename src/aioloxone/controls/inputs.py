@@ -318,26 +318,42 @@ def radio_options(details: Mapping[str, object]) -> tuple[RadioOption, ...]:
     return tuple(options)
 
 
+#: The map handed back when the details hold no usable ``outputs`` object: one
+#: pinned read-only empty mapping instead of a fresh proxy per read.
+_NO_OUTPUTS: Final[Mapping[int, str]] = MappingProxyType({})
+
+
+def _radio_output(pair: tuple[object, object]) -> tuple[int, str] | None:
+    """Read one ``outputs`` row as ``id → label``, or ``None`` when it is not one.
+
+    The key must read as a whole number (:func:`whole_number`, the one
+    whole-number read of this layer — an output id is counted, never
+    fractional) and the value must be text.  A row that fails either half is
+    not an output and contributes nothing: guessing a label would offer a
+    choice the project never made [D §Radio 4860-4862, [S] for the skip].
+    """
+    key, label = pair
+    number = whole_number(key)
+    if number is None or not isinstance(label, str):
+        return None
+    return number, label
+
+
 def _radio_outputs(details: Mapping[str, object]) -> Mapping[int, str]:
     """Read ``details.outputs`` once: whole-number output id → label text.
 
     ``outputs`` is an id → name map with ids 1-16 and gaps allowed [D §Radio
-    4860-4862].  A key that is not a whole number (the read is
-    :func:`whole_number`, the one whole-number read of this layer) and a value
-    that is not text contribute nothing: an unusable row is not an output, and
-    guessing a label would offer a choice the project never made.  The result
-    is read-only, and it is the same map :func:`radio_options` builds its list
-    from and :meth:`Radio.typed_details` publishes.
+    4860-4862]; every row goes through :func:`_radio_output` and the survivors
+    keep the order of the document.  A missing or non-object ``outputs`` is
+    :data:`_NO_OUTPUTS`.  The result is read-only, and it is the same map
+    :func:`radio_options` builds its list from and
+    :meth:`Radio.typed_details` publishes.
     """
     raw = details.get("outputs")
     if not isinstance(raw, Mapping):
-        return MappingProxyType({})
-    labels: dict[int, str] = {}
-    for key, label in raw.items():
-        number = whole_number(key)
-        if number is not None and isinstance(label, str):
-            labels[number] = label
-    return MappingProxyType(labels)
+        return _NO_OUTPUTS
+    rows = (_radio_output(pair) for pair in raw.items())
+    return MappingProxyType(dict(row for row in rows if row is not None))
 
 
 class UpDownDirection(StrEnum):
