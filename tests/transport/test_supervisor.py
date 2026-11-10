@@ -737,20 +737,55 @@ async def test_a_first_pass_401_then_success_connects_without_auth_required(
     await finish(live)
 
 
-async def test_a_fatal_first_pass_4003_is_immediate(
-    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], request_log: RequestLog
+@pytest.mark.parametrize(
+    ("trigger", "error"),
+    [
+        ("close-4003", LoxoneUserBlockedError),
+        ("close-4006", LoxoneUserDisabledError),
+        ("ll-423", LoxoneUserDisabledError),
+    ],
+)
+async def test_a_fatal_first_pass_is_immediate(  # noqa: PLR0913 - two parameters and four fixtures
+    trigger: str,
+    error: type[LoxoneError],
+    fake: FakeMiniserver,
+    http: aiohttp.ClientSession,
+    clients: list[Any],
+    request_log: RequestLog,
 ) -> None:
-    fake.inject(Fault.CLOSE_4003)
-    live = await start_first_pass(fake, http, clients)
+    """The §7.5 grace window is for 401s only: a fatal first pass is raised at once, never retried.
+
+    The LL 423 case answers ``authwithtoken``, so the session is built with a
+    stored token: a 423 on ``getjwt`` is ``token-acquisition-refused``, another
+    row (auth §4.10), not the user-disabled fatal.
+    """
+    token = None
+    if trigger == "ll-423":
+        seed = make_client(fake, http)
+        clients.append(seed)
+        await seed.connect()
+        token = seed.token
+        assert token is not None
+        await seed.close()
+        fake.inject(Fault.LL_CODE_423, route="authwithtoken")
+    else:
+        fake.inject(Fault.CLOSE_4003 if trigger == "close-4003" else Fault.CLOSE_4006)
+    opened = request_log.paths.count("/ws/rfc6455")
+    mark = len(fake.sent)
+    live = await start_first_pass(fake, http, clients, token=token)
     assert live.task is not None
-    with pytest.raises(LoxoneUserBlockedError):
+    with pytest.raises(error):
         await asyncio.wait_for(live.task, 5)
     await live.clock.advance(3600.0)
     await settle()
-    assert request_log.paths.count("/ws/rfc6455") == 1  # never retried
+    assert request_log.paths.count("/ws/rfc6455") == opened + 1  # one socket, never retried
+    if trigger == "ll-423":
+        routes = live.routes_since(mark)
+        assert routes[-1] == "authwithtoken"  # the fault answered the stored token's command ...
+        assert "jdev/sys/getjwt" not in routes  # ... and no password login followed
     # Interim rule 4 unchanged for fatal endings: the error carries out of the call,
     # nothing is emitted and nothing is handed to the supervisor.
-    assert live.seen == []
+    assert live.events == []
     assert live.client.state is ConnectionState.CONNECTING
 
 
