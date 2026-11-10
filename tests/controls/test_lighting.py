@@ -1,0 +1,583 @@
+"""Lighting helpers, capability tables and the ``ctl-lt-*`` vectors.
+
+Every case of ``docs/spec/vectors/controls-lighting-inputs.json`` whose id
+starts with ``ctl-lt-`` runs here: the file is loaded, never retyped, and the
+last test asserts the ids this module executed are exactly the ids the file
+carries for lighting, so a case cannot be dropped silently.  A case's
+``current`` key is prose about the pre-rewrite library and is never compared
+(``docs/spec/controls/README.md`` §Vectors).
+
+Spec: ``docs/spec/controls/lighting.md`` (§Mood ids are text tokens,
+§On-state, §Commands, §Percent ↔ position rescale, §ColorPickerV2,
+§Turn-on planning, §LightsceneRGB) and the shared conventions in
+``docs/spec/controls/README.md``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+from aioloxone.controls import lighting
+from aioloxone.controls.lighting import (
+    ALL_ON_MOOD_ID,
+    CIRCUIT_LEVEL_STATES,
+    DEFAULT_MAX_KELVIN,
+    DEFAULT_MIN_KELVIN,
+    DEFAULT_TURN_ON_KELVIN,
+    OFF_MOOD_IDS,
+    HsvColor,
+    Mood,
+    TempColor,
+    color_temp_range,
+    hsv_command,
+    lcv2_circuit_level,
+    lcv2_is_on,
+    lcv2_mood_id,
+    lcv2_mood_is_off,
+    lcv2_plain_turn_on_command,
+    parse_color,
+    parse_mood_list,
+    percent_to_position,
+    plan_temp_turn_on,
+    plan_turn_on,
+    position_to_percent,
+    temp_command,
+)
+from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import parse_structure
+from fixtures import make_control
+
+VECTORS: Final[Path] = (
+    Path(__file__).resolve().parents[2] / "docs" / "spec" / "vectors" / "controls-lighting-inputs.json"
+)
+
+
+def vector_document() -> dict[str, Any]:
+    """The vector file, loaded (the values are never retyped into this module)."""
+    document: dict[str, Any] = json.loads(VECTORS.read_text(encoding="utf-8"))
+    return document
+
+
+def lighting_cases() -> list[dict[str, Any]]:
+    """The ``ctl-lt-*`` cases, in file order."""
+    return [case for case in vector_document()["cases"] if str(case["id"]).startswith("ctl-lt-")]
+
+
+def build(loxone_type: str, *, details: dict[str, Any] | None = None, states: tuple[str, ...] = ()) -> Any:
+    """One typed control of ``loxone_type``, built through the structure parser."""
+    entry = make_control(loxone_type, details=details, states=states)
+    return parse_structure({"controls": {"c1": entry}}).controls["c1"]
+
+
+def _color_payload(color: HsvColor | TempColor | None) -> dict[str, Any] | None:
+    """The vector spelling of a decoded colour (``kind`` plus its components)."""
+    if color is None:
+        return None
+    if isinstance(color, HsvColor):
+        return {"kind": "hsv", "hue": color.hue, "saturation": color.saturation, "value": color.value}
+    return {"kind": "temp", "brightness": color.brightness, "kelvin": color.kelvin}
+
+
+def _color_from_payload(payload: dict[str, Any] | None) -> HsvColor | TempColor | None:
+    """The library spelling of the vector's ``last_color`` object."""
+    if payload is None:
+        return None
+    if payload["kind"] == "hsv":
+        return HsvColor(hue=payload["hue"], saturation=payload["saturation"], value=payload["value"])
+    return TempColor(brightness=payload["brightness"], kelvin=payload["kelvin"])
+
+
+def _refuse_word(call: Any) -> dict[str, Any]:
+    """Run ``call`` and report the refusal word, or the action it produced."""
+    try:
+        return {"action": call()}
+    except LoxoneArgumentError as exc:
+        return {"error": exc.reason}
+
+
+#: The vector ids this module actually executed, filled in by :func:`run_case`.
+EXECUTED: set[str] = set()
+
+
+def _dimmer_position(given: dict[str, Any]) -> dict[str, Any]:
+    """``command_set_position`` on a Dimmer built for the case.
+
+    ``min``/``max`` in the case are the block's own *states*, so no builder can
+    read their values; what the case pins is the 0 % spelling (``ctl-lt-009``).
+    """
+    control = build("Dimmer")
+    return _refuse_word(lambda: control.command_set_position(given["value"]))
+
+
+def _picker_brightness(given: dict[str, Any]) -> dict[str, Any]:
+    control = build(str(given["type"]))
+    return {"action": control.command_set_brightness(given["value"])}
+
+
+def _scene_activate(given: dict[str, Any]) -> dict[str, Any]:
+    return {"action": build(str(given["type"])).command_scene(given["scene_number"])}
+
+
+def _scene_learn(given: dict[str, Any]) -> dict[str, Any]:
+    return {"action": build(str(given["type"])).command_learn(given["scene_number"])}
+
+
+def _scene_off(given: dict[str, Any]) -> dict[str, Any]:
+    return {"action": build(str(given["type"])).command_off()}
+
+
+def _change_mood(given: dict[str, Any]) -> dict[str, Any]:
+    return _refuse_word(lambda: lighting.lcv2_change_mood_command(given["mood_ids"], given["mood_id"]))
+
+
+def _hsv_build(given: dict[str, Any]) -> dict[str, Any]:
+    return {"action": hsv_command(given["h"], given["s"], given["v"])}
+
+
+def _on_state(given: dict[str, Any]) -> dict[str, Any]:
+    return {"is_on": lcv2_is_on(given["active_moods"], given.get("master"), given.get("circuit_levels", []))}
+
+
+def _plain_turn_on(given: dict[str, Any]) -> dict[str, Any]:
+    return {"action": lcv2_plain_turn_on_command(given["mood_ids"])}
+
+
+def _percent_position(given: dict[str, Any]) -> dict[str, Any]:
+    return {"position": percent_to_position(given["percent"], given["min"], given["max"])}
+
+
+def _position_percent(given: dict[str, Any]) -> dict[str, Any]:
+    return {"percent": position_to_percent(given["position"], given["min"], given["max"])}
+
+
+def _plan_turn_on(given: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "action": plan_turn_on(
+            current=_color_from_payload(given.get("last_color")),
+            brightness_pct=given.get("brightness_pct"),
+            request_hsv=_hsv(given.get("request_hsv")),
+            request_kelvin=given.get("request_kelvin"),
+            request_brightness_pct=given.get("request_brightness_pct"),
+        ),
+    }
+
+
+def _plan_temp_turn_on(given: dict[str, Any]) -> dict[str, Any]:
+    bounds = (given["tw_min"], given["tw_max"]) if "tw_min" in given else None
+    return {
+        "action": plan_temp_turn_on(
+            current=_temp(given.get("last_color")),
+            brightness_pct=given.get("brightness_pct"),
+            request_kelvin=given.get("request_kelvin"),
+            request_brightness_pct=given.get("request_brightness_pct"),
+            **({"kelvin_range": bounds} if bounds is not None else {}),
+        ),
+    }
+
+
+def _kelvin_range(given: dict[str, Any]) -> dict[str, Any]:
+    return {"ranges": [list(color_temp_range(details)) for details in given["details"]]}
+
+
+def _presence(given: dict[str, Any]) -> dict[str, Any]:
+    control = build("LightControllerV2")
+    return {"results": [control.decode("presence", mask) for mask in given["presence"]]}
+
+
+def _mood_id(given: dict[str, Any]) -> dict[str, Any]:
+    if "value" in given:
+        return {"text": lcv2_mood_id(given["value"])}
+    return {"texts": [lcv2_mood_id(value) for value in given["values"]]}
+
+
+def _mood_list(given: dict[str, Any]) -> dict[str, Any]:
+    return {"ids": [mood.id for mood in parse_mood_list(given["raw"])]}
+
+
+def _hsv(payload: dict[str, Any] | None) -> HsvColor | None:
+    """The library spelling of the vector's ``request_hsv`` object."""
+    return None if payload is None else HsvColor(**payload)
+
+
+def _temp(payload: dict[str, Any] | None) -> TempColor | None:
+    """The library spelling of the vector's ``temp``-shaped ``last_color``."""
+    return None if payload is None else TempColor(**payload)
+
+
+#: ``given.op`` → the runner that answers in the shape of ``expect``.
+RUNNERS: Final[dict[str, Any]] = {
+    "command_set_position": _dimmer_position,
+    "command_set_brightness": _picker_brightness,
+    "command_scene": _scene_activate,
+    "command_scene_learn": _scene_learn,
+    "command_off": _scene_off,
+    "command_change_mood": _change_mood,
+    "command_hsv": _hsv_build,
+    "is_on": _on_state,
+    "plan_turn_on_mood": _plain_turn_on,
+    "percent_to_position": _percent_position,
+    "position_to_percent": _position_percent,
+    "plan_turn_on": _plan_turn_on,
+    "plan_temp_turn_on": _plan_temp_turn_on,
+    "color_temp_range": _kelvin_range,
+    "presence_allowed": _presence,
+    "lcv2_mood_id": _mood_id,
+    "parse_mood_list": _mood_list,
+}
+
+
+def _run_state_shape(given: dict[str, Any]) -> Any:
+    """A case with no ``op``: one of the state-read shapes of §States and details."""
+    if "text" in given and "state" in given:
+        control = build(str(given["type"]))
+        return _color_payload(control.decode(str(given["state"]), given["text"]))
+    if "values" in given and "state" in given:
+        control = build(str(given["type"]))
+        return {"results": [control.decode(str(given["state"]), raw) for raw in given["values"]]}
+    if "circuit_type" in given:
+        return {"level": lcv2_circuit_level(str(given["circuit_type"]), given["level_text"])}
+    return {"is_on": lcv2_is_on(given["active_moods"], given["master"], given["circuit_levels"])}
+
+
+def run_case(case: dict[str, Any]) -> Any:
+    """Evaluate one lighting vector and answer in the shape of its ``expect``."""
+    EXECUTED.add(str(case["id"]))
+    given: dict[str, Any] = case["given"]
+    op = given.get("op")
+    if op is None:
+        return _run_state_shape(given)
+    runner = RUNNERS.get(str(op))
+    if runner is None:
+        msg = f"no runner for vector {case['id']} (op={op!r})"
+        raise AssertionError(msg)
+    return runner(given)
+
+
+CASES: Final[list[dict[str, Any]]] = lighting_cases()
+
+
+@pytest.mark.parametrize("case", CASES, ids=[str(case["id"]) for case in CASES])
+def test_vector_case(case: dict[str, Any]) -> None:
+    """The vector's ``expect`` holds, byte-exact for wire strings."""
+    assert run_case(case) == case["expect"]
+
+
+def test_every_lighting_vector_is_executed() -> None:
+    """No ``ctl-lt-*`` case can be dropped: the ids that ran are the ids on disk.
+
+    The set is filled by :func:`run_case` itself, so a case whose runner was
+    never reached shows up here as a missing id rather than as a silent pass.
+    """
+    on_disk = {str(case["id"]) for case in vector_document()["cases"] if str(case["id"]).startswith("ctl-lt-")}
+    assert on_disk
+    assert on_disk == EXECUTED
+
+
+# ---------------------------------------------------------------------------
+# Capability tables (§Improvements §5.3: pin the tables so file and code cannot drift)
+# ---------------------------------------------------------------------------
+
+
+def test_mood_id_tables_are_texts() -> None:
+    """The off table and the all-on id are **texts**, both spellings [D §LCV2]."""
+    assert frozenset({"0", "ID0", "778", "ID778"}) == OFF_MOOD_IDS
+    assert ALL_ON_MOOD_ID == "777"
+    assert all(isinstance(token, str) for token in OFF_MOOD_IDS)
+
+
+def test_circuit_level_state_table() -> None:
+    """The circuit types that carry a level, and the state that carries it [D §LCV2 Subcontrols]."""
+    assert dict(CIRCUIT_LEVEL_STATES) == {
+        "Dimmer": "position",
+        "ColorPickerV2": "color",
+        "Switch": "active",
+    }
+
+
+def test_kelvin_and_brightness_defaults() -> None:
+    """Documented defaults: 2700/6500 K, and full scale when nothing was reported."""
+    assert (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN) == (2700, 6500)
+    assert DEFAULT_TURN_ON_KELVIN == 4000
+
+
+def test_lcv2_plain_turn_on_accepts_the_three_element_shapes() -> None:
+    """A mood element may be a ``Mood`` or a raw ``moodList`` entry; a bare id too.
+
+    The bare-id shapes arrive from the vectors (``ctl-lt-022…024``), whose JSON
+    is untyped; the declared parameter is ``Mood | Mapping`` because that is
+    what the shipped interface promises, so the typed call below uses those two
+    shapes and the vector runner covers the third.
+    """
+    moods: list[Mood | Mapping[str, object]] = [Mood(id="2", name="Cozy"), {"id": "ID3", "name": "Party"}]
+    assert lcv2_plain_turn_on_command(moods) == "changeTo/2"
+    assert lcv2_plain_turn_on_command(None) == "plus"
+    assert lcv2_plain_turn_on_command(()) == "plus"
+
+
+# ---------------------------------------------------------------------------
+# Mood ids: the single normaliser (§Mood ids are text tokens)
+# ---------------------------------------------------------------------------
+
+
+@given(st.one_of(st.integers(min_value=-10_000, max_value=10_000), st.integers().map(float), st.text()))
+def test_mood_id_normaliser_is_idempotent(value: object) -> None:
+    """Normalising twice is normalising once: the text is a fixed point."""
+    once = lcv2_mood_id(value)
+    assert lcv2_mood_id(once) == once
+
+
+@given(
+    st.booleans()
+    | st.none()
+    | st.lists(st.integers())
+    | st.floats(allow_infinity=False).filter(lambda value: not value.is_integer())
+    | st.just("")
+    | st.just("   "),
+)
+def test_mood_id_reads_no_information(value: object) -> None:
+    """A boolean, a container, a blank string, a fraction and ``None`` are no id [S rule 4]."""
+    assert lcv2_mood_id(value) is None
+    assert lcv2_mood_is_off(value) is False
+
+
+def test_mood_id_keeps_token_case_and_leading_zeroes() -> None:
+    """Nothing coerces through ``int``: ``007`` stays ``007``, ``id1`` keeps its case."""
+    assert lcv2_mood_id("007") == "007"
+    assert lcv2_mood_id(" id1 ") == "id1"
+    assert lcv2_mood_is_off("ID0") is True
+    assert lcv2_mood_is_off("id0") is False  # the table holds the documented spellings only
+
+
+def test_parse_mood_list_keeps_named_entries_and_drops_the_unreadable() -> None:
+    """An entry without a usable id is dropped; the rest keep order and raw payload [D §LCV2 4090]."""
+    raw = '[{"id":"ID1","name":"Cozy","shortName":"C"},{"id":true,"name":"Junk"}]'
+    moods = parse_mood_list(raw)
+    assert [mood.id for mood in moods] == ["ID1"]
+    assert moods[0].name == "Cozy"
+    assert moods[0].raw["shortName"] == "C"
+
+
+@pytest.mark.parametrize("raw", [None, "", "not json", "[]", "{}", 5, b"[1,2]"])
+def test_parse_mood_list_never_raises(raw: object) -> None:
+    """Malformed or absent mood text is an empty tuple, never an exception."""
+    assert parse_mood_list(raw) == ()
+
+
+# ---------------------------------------------------------------------------
+# On-state decision order (§On-state)
+# ---------------------------------------------------------------------------
+
+
+def test_mood_axis_beats_the_circuit_axis() -> None:
+    """A non-off mood decides on even when every circuit reads 0."""
+    assert lcv2_is_on(["2"], 0.0, [0.0, 0.0]) is True
+
+
+def test_circuit_axis_beats_master() -> None:
+    """The circuits decide before the master brightness is consulted."""
+    assert lcv2_is_on(None, 100.0, [0.0]) is False
+    assert lcv2_is_on(None, 0.0, [None, 5.0]) is True
+
+
+def test_missing_moods_is_not_the_empty_list() -> None:
+    """``None`` and ``[]`` are both *no mood information*: the order falls through."""
+    assert lcv2_is_on(None, None, []) is None
+    assert lcv2_is_on([], None, []) is None
+
+
+def test_unreadable_mood_never_asserts_on() -> None:
+    """One element that will not normalise drops the whole mood read (§Mood ids)."""
+    assert lcv2_is_on(["ID1", True], 100.0, [0.0]) is False
+
+
+# ---------------------------------------------------------------------------
+# Colour grammar: the encode/decode pair (§ColorPickerV2)
+# ---------------------------------------------------------------------------
+
+
+@given(
+    hue=st.floats(min_value=-1000, max_value=1000, allow_nan=False, allow_infinity=False),
+    saturation=st.floats(min_value=-1000, max_value=1000, allow_nan=False, allow_infinity=False),
+    value=st.floats(min_value=-1000, max_value=1000, allow_nan=False, allow_infinity=False),
+)
+@example(hue=370.0, saturation=120.0, value=50.0)
+@example(hue=0.0, saturation=0.0, value=0.0)
+def test_hsv_round_trip_through_the_builder_and_reader(hue: float, saturation: float, value: float) -> None:
+    """``hsv_command`` clamps to the documented domain and its output reads back [D §ColorPickerV2 2261]."""
+    command = hsv_command(hue, saturation, value)
+    assert command.startswith("hsv(")
+    assert ", " not in command  # the documented unspaced separator (LC-R.2c-2 flip point)
+    decoded = parse_color(command)
+    assert isinstance(decoded, HsvColor)
+    assert 0 <= decoded.hue <= 360
+    assert 0 <= decoded.saturation <= 100
+    assert 0 <= decoded.value <= 100
+    expected_hue = min(max(hue, 0.0), 360.0)
+    assert math.isclose(decoded.hue, expected_hue, rel_tol=1e-9, abs_tol=1e-9)
+
+
+@given(
+    brightness=st.floats(min_value=-50, max_value=150, allow_nan=False, allow_infinity=False),
+    kelvin=st.integers(min_value=1000, max_value=10000),
+)
+def test_temp_round_trip_through_the_builder_and_reader(brightness: float, kelvin: int) -> None:
+    """``temp_command`` clamps brightness to 0-100 and its output reads back."""
+    decoded = parse_color(temp_command(brightness, kelvin))
+    assert isinstance(decoded, TempColor)
+    assert decoded.kelvin == kelvin
+    # The shared shortest-form number rule keeps twelve decimals, so a
+    # sub-normal brightness is the number the wire can carry, not the float.
+    assert math.isclose(decoded.brightness, min(max(brightness, 0.0), 100.0), abs_tol=1e-9)
+
+
+@given(st.text(max_size=40))
+def test_parse_color_never_raises(text: str) -> None:
+    """Arbitrary text is either a colour or no information — never an error [S rule 3]."""
+    assert parse_color(text) is None or isinstance(parse_color(text), (HsvColor, TempColor))
+
+
+@pytest.mark.parametrize("text", ["hsv(210, 50, 80)", "HSV(210,50,80)", " hsv(210,50,80) "])
+def test_colour_read_tolerates_spaces_and_case(text: str) -> None:
+    """Reads tolerate the spaced spelling the documents use [D §LightsceneRGB 4262]."""
+    colour = parse_color(text)
+    assert isinstance(colour, HsvColor)
+    assert (colour.hue, colour.saturation, colour.value) == (210.0, 50.0, 80.0)
+
+
+def test_colour_rejects_a_partial_or_unparsable_grammar() -> None:
+    """Wrong arity or a non-number is no information; a reading is never clamped.
+
+    The component domain (hue 0-360, saturation and value 0-100) is the
+    **builder's** clamp domain (README §Arguments out of range); a state that
+    reports something outside it is still a reading, so the reader passes it
+    and the consumer decides — clamping on read would invent a value.
+    """
+    for text in ["hsv(1,2)", "hsv(1,2,3,4)", "hsv(a,2,3)", "temp(50)", "temp(1,2,3)", "nonsense", ""]:
+        assert parse_color(text) is None, text
+    assert parse_color("hsv(400,50,50)") == HsvColor(hue=400.0, saturation=50.0, value=50.0)
+
+
+def test_colour_state_grammar_is_the_only_shape_read() -> None:
+    """Anything that is not the documented text grammar is no information."""
+    assert parse_color(HsvColor(hue=1.0, saturation=2.0, value=3.0)) is None
+    assert parse_color(["hsv(1,2,3)"]) is None
+    assert parse_color(None) is None
+
+
+# ---------------------------------------------------------------------------
+# Percent ↔ position rescale (§Percent ↔ position rescale, owner decision N7)
+# ---------------------------------------------------------------------------
+
+
+def test_zero_percent_never_enters_the_min_dead_band() -> None:
+    """0 % rescales to 0.0 whatever the circuit's minimum is (N7)."""
+    assert percent_to_position(0, 10, 90) == 0.0
+    assert percent_to_position(0, 50, 100) == 0.0
+
+
+def test_rescale_passes_through_without_bounds() -> None:
+    """A circuit that reports no bounds keeps the consumer's number."""
+    assert percent_to_position(37.5, 0, 0) == 37.5
+    assert position_to_percent(37.5, 0, 0) == 37.5
+
+
+@given(
+    percent=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
+    low=st.floats(min_value=0.0, max_value=40.0, allow_nan=False, allow_infinity=False),
+    span=st.floats(min_value=1.0, max_value=60.0, allow_nan=False, allow_infinity=False),
+)
+def test_rescale_round_trip(percent: float, low: float, span: float) -> None:
+    """Percent → position → percent is the identity above 0, with no rounding loss."""
+    high = low + span
+    position = percent_to_position(percent, low, high)
+    if percent == 0:
+        assert position == 0.0
+    else:
+        assert math.isclose(position_to_percent(position, low, high), percent, rel_tol=1e-9, abs_tol=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Turn-on planning (§Turn-on planning, owner decision N7)
+# ---------------------------------------------------------------------------
+
+
+def test_explicit_zero_brightness_survives_the_fallback_chain() -> None:
+    """N7: an explicit 0 % is honoured by "was it provided", never by truthiness."""
+    last = HsvColor(hue=10, saturation=20, value=30)
+    request = HsvColor(hue=10, saturation=20, value=30)
+    assert plan_turn_on(current=last, request_hsv=request, request_brightness_pct=0) == "hsv(10,20,0)"
+    # The current colour keeps its coordinate system before the brightness-only
+    # branch is reached (§Turn-on planning), so this is still an hsv command.
+    assert plan_turn_on(current=last, request_brightness_pct=0) == "hsv(10,20,0)"
+    assert plan_turn_on(current=None, request_brightness_pct=0) == "setBrightness/0"
+    assert plan_temp_turn_on(request_kelvin=4000, request_brightness_pct=0) == "temp(0,4000)"
+
+
+def test_brightness_axis_owns_the_v_component() -> None:
+    """The requested colour's own ``v`` is replaced, never consulted as a fallback."""
+    assert plan_turn_on(request_hsv=HsvColor(hue=10, saturation=20, value=30)) == "hsv(10,20,100)"
+    assert plan_turn_on(current=TempColor(brightness=55, kelvin=3000)) == "temp(100,3000)"
+    assert plan_turn_on(current=TempColor(brightness=55, kelvin=3000), brightness_pct=55) == "temp(55,3000)"
+
+
+def test_hsv_current_keeps_its_coordinate_system() -> None:
+    """A turn-on from an ``hsv`` state stays ``hsv``; from ``temp`` it stays ``temp``."""
+    assert plan_turn_on(current=HsvColor(hue=10, saturation=20, value=30)) == "hsv(10,20,100)"
+    assert plan_turn_on(current=TempColor(brightness=60, kelvin=3000)) == "temp(100,3000)"
+    # Nothing known about a colour at all → the brightness-only route, never nothing.
+    assert plan_turn_on(current=None, brightness_pct=45) == "setBrightness/45"
+
+
+def test_temperature_precedence_and_clamp() -> None:
+    """Requested colour wins, then temperature; kelvin clamps into the picker range."""
+    assert plan_turn_on(current=None, request_kelvin=4000, request_brightness_pct=65) == "temp(65,4000)"
+    assert plan_temp_turn_on(request_kelvin=4000, kelvin_range=(2200, 3000)) == "temp(100,3000)"
+    assert plan_temp_turn_on(request_kelvin=None) == f"temp(100,{DEFAULT_TURN_ON_KELVIN})"
+
+
+def test_color_temp_range_key_order() -> None:
+    """``TWMin``/``TWMax`` first, then the v16 pair, then the defaults (LC-A.9-2)."""
+    assert color_temp_range({"TWMin": 2200}) == (2200, DEFAULT_MAX_KELVIN)
+    assert color_temp_range({"minKelvin": 2500, "maxKelvin": 6000}) == (2500, 6000)
+    assert color_temp_range({"TWMax": "not a number", "maxKelvin": 5000}) == (DEFAULT_MIN_KELVIN, 5000)
+    assert color_temp_range({}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+
+
+# ---------------------------------------------------------------------------
+# The refusal rule for enumerations (README §Arguments out of range)
+# ---------------------------------------------------------------------------
+
+
+def test_change_mood_refuses_an_id_outside_the_block_list() -> None:
+    """An id the block does not hold never reaches the wire (`ctl-lt-025`)."""
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        lighting.lcv2_change_mood_command(["0", "2"], 99)
+    assert excinfo.value.reason == "argument_out_of_range"
+    assert isinstance(excinfo.value, ValueError)
+
+
+def test_change_mood_refuses_a_token_with_a_separator() -> None:
+    """A mood token containing ``/`` would change the route shape, so it refuses."""
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        lighting.lcv2_change_mood_command(None, "ID1/x")
+    assert excinfo.value.reason == "argument_out_of_range"
+    assert lighting.lcv2_change_mood_command(None, "ID1") == "changeTo/ID1"
+
+
+def test_scene_number_refuses_a_number_the_block_does_not_offer() -> None:
+    """A scene outside the block's own list refuses; a block that reports none accepts."""
+    listed = build("LightsceneRGB", details={"sceneList": {"1": "Warm", "3": "Cool"}})
+    assert listed.command_scene(3) == "3"
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        listed.command_scene(9)
+    assert excinfo.value.reason == "argument_out_of_range"
+    assert build("LightsceneRGB").command_scene(9) == "9"  # no list reported → nothing to check
+    assert lighting.lightscene_scene_lookup({}) == ((), ())
