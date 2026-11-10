@@ -9,10 +9,31 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 ## Unreleased
 
 Importing `aioloxone` gives you the session contract, the error hierarchy
-and a one-pass client (`aioloxone.transport.MiniserverClient`); the
-supervisor that reconnects it arrives with WP-A.7.
+and a client (`aioloxone.transport.MiniserverClient`) that keeps itself
+connected.
 
 ### Added
+
+- The session now stays up on its own (WP-A.7, `docs/transport.md`). Once
+  `start_updates()` has reported `CONNECTED` — or with the single call
+  `run()` — every dropped connection is followed by a new one, with the
+  stored token, after a back-off that doubles from 1 s to 5 minutes with
+  random jitter, and the push stream is re-armed for you. You see one
+  `RECONNECTING` when the connection drops and one `CONNECTED` when it is
+  back, however many attempts it took. One table decides every Loxone close
+  and error code: a blocked (4003) or disabled (4006, or 423) user is never
+  retried and emits `AuthRequired`; a firmware update (4007) waits at least
+  a minute; a full house of connections (4008/901) keeps trying and tells
+  you once with `SlotsExhausted`; a restart tells you once with
+  `OutOfService`. A Miniserver that is still booting and refuses the
+  password is retried quietly — only five refusals spread over at least five
+  minutes ask you to re-enter credentials — both on a running session and on
+  the first connection made through `run()`, so a reboot no longer locks such
+  an installation out for hours. A bare `connect()` still reports its own
+  refusal at once. A new or refreshed token always reaches you as
+  `TokenChanged`; `close()` never deletes it on the Miniserver. When the
+  project changes, the new structure is loaded and `StructureChanged` arrives
+  before any state of a new control. `stats.reconnects` counts the passes.
 
 - `MiniserverClient` talks to a Miniserver for one connection pass (WP-A.6,
   `docs/transport.md`). Every request and the websocket ride the

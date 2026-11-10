@@ -18,6 +18,19 @@ test-local subclass, nothing shipped — answers them the way ``docs/spec/testin
   authenticated websocket, the file as a header plus a text body under
   identifier 1 or 0 (transport §3.4; testing §2, §3 ``file_identifier``).
 
+WP-A.7 adds one behaviour and one knob. A token the fake issues is accepted on
+every later socket (``accept_token`` of testing §5.5, applied to the fake's own
+tokens), as a device keeps the tokens it issued until they expire; the kit
+forgets them with the socket, so a reconnect could never reuse its token. The
+knobs are ``scripted_codes``: a route → queue of LL codes the fake
+answers before it falls back to its normal answer (a booting Miniserver's 401s
+on ``getjwt``, a 423 or 477 on ``authwithtoken``). The kit can inject 477, 503
+and 901 on "the next command" only, which on a reconnect is the key exchange;
+the policy rows need the code on one named command — and ``file_gate``, an
+event the file answer waits for, and ``held_replies``, a route → event whose
+command is answered only once the event is set (off the frame loop), so a test
+can put a command's reply inside the file window deterministically.
+
 The overrides reach into the kit's private hooks on purpose: that is the
 "smallest test-local stub" the dispatch allows until the testing lane lands,
 and it is deleted then.
@@ -27,7 +40,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
+import random
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -38,8 +53,19 @@ import aiohttp
 import pytest
 from aiohttp import web
 
+from aioloxone.contract import (
+    AuthRequired,
+    Command,
+    ConnectionChanged,
+    ConnectionState,
+    OutOfService,
+    SessionEvent,
+    SlotsExhausted,
+    StructureChanged,
+)
+from aioloxone.errors import LoxoneError
 from aioloxone.protocol.framing import MessageType
-from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig
+from aioloxone.testing import SWITCH_ACTION_UUID, FakeMiniserver, FakeMiniserverConfig, Fault
 from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient
 from aioloxone.transport.cloud import DialTarget
@@ -63,9 +89,13 @@ class SpecFake(FakeMiniserver):
         self.file_answer: str | None = None
         self.file_answered_at: float | None = None
         self.weak_password = False
+        self.scripted_codes: dict[str, list[int]] = {}
+        self.file_gate: asyncio.Event | None = None
+        self.held_replies: dict[str, asyncio.Event] = {}
 
     def _issue_token(self, connection: Any, args: tuple[str, ...]) -> str:
         value = json.loads(super()._issue_token(connection, args))
+        self.accept_token(value["token"])  # a device keeps what it issued across sockets
         value["unsecurePass"] = self.weak_password
         return json.dumps(value, separators=(",", ":"))
 
@@ -84,6 +114,9 @@ class SpecFake(FakeMiniserver):
         return self._ll_http("jdev/cfg/apiKey", value)
 
     async def _auth_command(self, connection: Any, command: str, route: str, args: tuple[str, ...]) -> Any:
+        scripted = self.scripted_codes.get(route)
+        if scripted:
+            return "0", scripted.pop(0)
         if route == "jdev/sys/getkey":
             return self._getkey2(connection, (connection.user or self.config.username,)), 200
         return await super()._auth_command(connection, command, route, args)
@@ -106,6 +139,18 @@ class SpecFake(FakeMiniserver):
         fenc: bool,
         salt: str,
     ) -> None:
+        held = self.held_replies.pop(route, None)
+        if held is not None:
+            # Answer this command later, off the frame loop, so the fake goes on
+            # serving the next frames (the kit serves frames one at a time).
+            answer = super()._answer_command
+
+            async def later() -> None:
+                await held.wait()
+                await answer(connection, command, route, args, encrypted=encrypted, fenc=fenc, salt=salt)
+
+            self._spawn(later())
+            return
         if command != STRUCTURE_FILE:
             await super()._answer_command(connection, command, route, args, encrypted=encrypted, fenc=fenc, salt=salt)
             return
@@ -118,6 +163,8 @@ class SpecFake(FakeMiniserver):
             return
         if self.file_delay:
             await asyncio.sleep(self.file_delay)
+        if self.file_gate is not None:
+            await self.file_gate.wait()  # the test decides when the file answer goes out
         if self.file_answer is not None:
             await self._send_raw(connection, self.file_answer)  # a text answer that is not the file
             return
@@ -324,3 +371,106 @@ class InstantClock(ManualClock):
         self.sleeps.append(seconds)
         self._t += seconds
         await asyncio.sleep(0)
+
+
+# ---------------------------------------------------------------- a supervised client (WP-A.7)
+
+#: The fixed jitter factor: every scheduled delay is ``0.75 · 2ⁿ`` (or a row's floor).
+FACTOR = 0.75
+
+
+class FixedRng(random.Random):
+    """A jitter source that always draws ``FACTOR`` (transport §7.3's injected RNG)."""
+
+    def uniform(self, a: float, b: float) -> float:
+        assert (a, b) == (0.5, 1.0)
+        return FACTOR
+
+
+def describe(event: SessionEvent) -> tuple[Any, ...] | None:
+    """Reduce an event to what a row test asserts; states, tables and tokens are left out."""
+    if isinstance(event, ConnectionChanged):
+        return ("flip", event.state.value, event.reason, event.close_code)
+    if isinstance(event, AuthRequired):
+        return ("auth_required", event.reason)
+    if isinstance(event, SlotsExhausted):
+        return ("slots_exhausted", event.code)
+    if isinstance(event, OutOfService):
+        return ("out_of_service",)
+    if isinstance(event, StructureChanged):
+        return ("structure_changed",)
+    return None
+
+
+class Live:
+    """A client started with ``run()`` on a manual clock, and what it emitted since it went live."""
+
+    def __init__(self, client: MiniserverClient, clock: ManualClock, fake: SpecFake) -> None:
+        self.client = client
+        self.clock = clock
+        self.fake = fake
+        self.events: list[SessionEvent] = []
+        self.task: asyncio.Task[None] | None = None
+        client.subscribe_events(self.events.append)
+
+    @property
+    def seen(self) -> list[tuple[Any, ...]]:
+        return [described for event in self.events if (described := describe(event)) is not None]
+
+    def mark(self) -> int:
+        """Return the position in the fake's record; :meth:`routes_since` reads from there."""
+        return len(self.fake.sent)
+
+    def routes_since(self, mark: int) -> list[str]:
+        return [sent.route for sent in self.fake.sent[mark:] if sent.route != "keepalive"]
+
+    async def end_pass_with(self, fault: Fault, **params: Any) -> None:
+        """Arm ``fault`` for the next command and send one, so the live pass ends on it."""
+        self.fake.inject(fault, **params)
+        with contextlib.suppress(LoxoneError):
+            await self.client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
+
+    def sleeping(self, delay: float) -> bool:
+        """Whether the supervisor sleeps exactly ``delay`` on the manual clock right now."""
+        due = self.clock._t + delay  # noqa: SLF001 - the manual clock's own reading
+        pending = [deadline for deadline, future in self.clock._sleepers if not future.done()]  # noqa: SLF001
+        return self.client._supervisor.next_delay == pytest.approx(delay) and any(  # noqa: SLF001
+            abs(deadline - due) < 1e-9 for deadline in pending
+        )
+
+    async def back_off(self, delay: float) -> None:
+        """Wait until the supervisor sleeps ``delay``, then move the clock past it."""
+        await eventually(lambda: self.sleeping(delay))
+        await self.clock.advance(delay)
+
+    async def connected(self) -> None:
+        await eventually(
+            lambda: self.client.state is ConnectionState.CONNECTED and self.client._channel is not None  # noqa: SLF001
+        )
+
+
+async def start_live(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
+    clock = ManualClock()
+    client = make_client(fake, http, clock=clock, rng=FixedRng(), **kw)
+    clients.append(client)
+    live = Live(client, clock, fake)
+    live.task = asyncio.create_task(client.run())
+    await live.connected()
+    live.events.clear()
+    return live
+
+
+async def finish(live: Live) -> None:
+    await live.client.close()
+    assert live.task is not None
+    await asyncio.wait_for(live.task, 5)
+
+
+async def start_first_pass(fake: SpecFake, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:
+    """Start ``run()`` and return at once: the first pass is the test's to observe (ruling 2026-11-11)."""
+    clock = ManualClock()
+    client = make_client(fake, http, clock=clock, rng=FixedRng(), **kw)
+    clients.append(client)
+    live = Live(client, clock, fake)
+    live.task = asyncio.create_task(client.run())
+    return live

@@ -106,7 +106,9 @@ async def test_a_4003_close_during_the_table_window_is_the_fatal_error(
 ) -> None:
     fake = await fake_factory(spec_config(initial_tables=(MessageType.VALUE_TABLE,)))
     clock = ManualClock()
-    client = make_client(fake, http, clock=clock, initial_tables_window=3.0)
+    # The window runs on the injected clock (WP-A.7: one clock for the window and
+    # the arrivals), so it must outlast the 31 s this test advances.
+    client = make_client(fake, http, clock=clock, initial_tables_window=60.0)
     clients.append(client)
     await client.connect()
     task = asyncio.create_task(client.start_updates())

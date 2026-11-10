@@ -16,6 +16,8 @@ from typing import Final
 from aioloxone.protocol import const
 
 __all__ = [
+    "AUTH_ESCALATION_MIN_FAILURES",
+    "AUTH_ESCALATION_MIN_SECONDS",
     "BACKOFF_BASE_SECONDS",
     "BACKOFF_CAP_SECONDS",
     "COMMAND_TIMEOUT",
@@ -80,11 +82,19 @@ MAX_MESSAGE_SIZE: Final[int] = 5 * 1024 * 1024
 MAX_FETCH_BYTES: Final[int] = 8 * 1024 * 1024
 
 #: The reconnect schedule's base and cap and the jitter bounds (transport §7.3);
-#: the supervisor (WP-A.7) reads them from here [P].
+#: :mod:`aioloxone.transport.policy` reads them from here [P].
 BACKOFF_BASE_SECONDS: Final[float] = 1.0
 BACKOFF_CAP_SECONDS: Final[float] = 300.0
 JITTER_MIN: Final[float] = 0.5
 JITTER_MAX: Final[float] = 1.0
+
+#: The transient-401 escalation window (transport §7.5): a credentials rejection
+#: during password login escalates to ``AUTH_REQUIRED`` only after at least this
+#: many consecutive failures **and** at least this many seconds since the first
+#: of them. Both bounds are [I] — shaped by the 2026-09-02 incident, not
+#: measured; the open check is **LC-R.2d-2**, and a change is one value here.
+AUTH_ESCALATION_MIN_FAILURES: Final[int] = 5
+AUTH_ESCALATION_MIN_SECONDS: Final[float] = 300.0
 
 #: The secured-command queue's no-late-commands bound (transport §5.3, auth §6.4).
 #: Its one written value is the auth constant; this is the same object, re-exported
