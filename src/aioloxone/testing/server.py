@@ -165,7 +165,7 @@ CommandReply = str | None
 CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[CommandReply]]
 
 # Synthetic credentials (AGENTS.md rule 2): invented, never a real value.
-FAKE_USER: Final[str] = "fake-user"
+FAKE_USER: Final[str] = "loxone"  # the generic default name; no real account
 FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
 FAKE_VISU_CODE: Final[str] = "0000"
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"

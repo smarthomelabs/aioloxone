@@ -29,7 +29,7 @@ async def _session_frames(session: aiohttp.ClientSession, seed: int) -> tuple[li
         await client.ll(commands.loxappversion3())
         await client.file("data/LoxAPP3.json")
         await client.enable_status()
-        await client.encrypted(commands.getvisusalt("fake-user"))
+        await client.encrypted(commands.getvisusalt("loxone"))
         await client.close()
         # The key-exchange reply echoes the client's RSA blob, which PKCS#1 v1.5
         # randomises on the client side; everything the fake minted follows it.

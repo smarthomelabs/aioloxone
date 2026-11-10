@@ -145,7 +145,7 @@ async def test_a_protected_http_route_needs_basic_credentials(
     reply = parse_ll(text)
     assert isinstance(reply, LLResponse)
     assert reply.value == fake.last_modified
-    assert (fake.sent[-1].authenticated, fake.sent[-1].user) == (True, "fake-user")
+    assert (fake.sent[-1].authenticated, fake.sent[-1].user) == (True, "loxone")
 
 
 async def test_sys_info_is_xml_that_no_ll_parse_accepts(client_session: aiohttp.ClientSession, make_fake: Make) -> None:
@@ -192,7 +192,7 @@ async def test_file_fetch_autht_succeeds_once_per_key_and_is_never_logged(
     fake.add_handler("camimage", lambda command, args, _fake: f"image:{'/'.join(args)}")
     key = await _http_key(client_session, fake)
     token_hash = hmac_hex(HashAlg.SHA256, key, client.token or "")
-    url = f"{fake.url}/camimage/0f1e/123?autht={token_hash}&user=fake-user"
+    url = f"{fake.url}/camimage/0f1e/123?autht={token_hash}&user=loxone"
     status, text = await _get(client_session, url)
     reply = parse_ll(text)
     assert isinstance(reply, LLResponse)
@@ -208,7 +208,7 @@ async def test_file_fetch_with_a_wrong_hmac_is_refused(raw: Connect, client_sess
     fake = client.fake
     key = await _http_key(client_session, fake)
     wrong = hmac_hex(HashAlg.SHA256, key, "not-the-token")
-    assert (await _get(client_session, f"{fake.url}/camimage/x?autht={wrong}&user=fake-user"))[0] == 401
+    assert (await _get(client_session, f"{fake.url}/camimage/x?autht={wrong}&user=loxone"))[0] == 401
 
 
 async def test_stale_key_401_after_lets_one_http_key_serve_two_fetches(
@@ -219,7 +219,7 @@ async def test_stale_key_401_after_lets_one_http_key_serve_two_fetches(
     fake = client.fake
     fake.add_handler("camimage", lambda _command, _args, _fake: "image")
     key = await _http_key(client_session, fake)
-    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=fake-user"
+    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=loxone"
     assert [(await _get(client_session, url))[0] for _ in range(3)] == [200, 200, 401]
 
 
@@ -227,7 +227,7 @@ async def test_a_file_route_nobody_handles_is_the_html_404(raw: Connect, client_
     client = await _login_token(raw)
     fake = client.fake
     key = await _http_key(client_session, fake)
-    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=fake-user"
+    url = f"{fake.url}/camimage/x?autht={hmac_hex(HashAlg.SHA256, key, client.token or '')}&user=loxone"
     assert (await _get(client_session, url))[0] == 404
 
 

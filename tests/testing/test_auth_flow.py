@@ -142,7 +142,7 @@ async def test_a_wrong_login_answers_401(raw: Connect, user: str, password: str,
 async def test_getjwt_without_a_challenge_or_with_missing_slots_answers_401(raw: Connect) -> None:
     client = await raw()
     await client.key_exchange()
-    assert (await client.encrypted("jdev/sys/getjwt/00/fake-user/4/x/y")).code == 401
+    assert (await client.encrypted("jdev/sys/getjwt/00/loxone/4/x/y")).code == 401
     await client.getkey2()
     assert (await client.encrypted("jdev/sys/getjwt/00")).code == 401
 
@@ -294,7 +294,7 @@ async def test_the_legacy_token_commands_are_refused(raw: Connect) -> None:
     await client.key_exchange()
     await client.login()
     assert (await client.encrypted(commands.refreshtoken_legacy("00", FAKE_USER))).code == 400
-    assert (await client.encrypted("jdev/sys/gettoken/00/fake-user/4/x/y")).code == 400
+    assert (await client.encrypted("jdev/sys/gettoken/00/loxone/4/x/y")).code == 400
 
 
 async def test_one_time_key_every_token_command_is_preceded_by_its_own_getkey(raw: Connect) -> None:
