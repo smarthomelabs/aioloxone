@@ -1,49 +1,41 @@
-"""Lights, dimmers, switches, scenes and colour controls.
+"""Lighting controls.
 
-Typed :class:`~aioloxone.structure.model.Control` subclasses and pure,
-neutral-typed semantics helpers for the lighting block family filled by
-work package A.9: LightControllerV2, Dimmer, EIBDimmer, ColorPickerV2
-(Rgb / TunableWhite / Lumitech via ``details.pickerType``), the
-LightControllerV2 ``Switch`` circuit, LightsceneRGB and
-CentralLightController.
-
-Behaviour is ported from the PyLoxone fork at ``d266d8e``
-(``lights/lightcontroller.py``, ``lights/dimmer.py``,
-``lights/colorpickers.py``, ``scene.py``, ``helpers.py:279-340``) but
-works on the A.8 typed model. The helpers speak Loxone semantics in
-neutral types (percent 0-100, Kelvin, :class:`bool` | ``None``) — no
-Home Assistant scale, no HA import (WP-A.9 goal 2).
-
-Evidence tags follow skill ``loxone-protocol``: [D] *Structure File* v17
-(cited by section), [O] observed on the maintainer's Miniserver (fork
-live checks ``F#<n>``), [I] inferred — every [I] rule sits behind a
-named helper and a ``LC-A.9-<n>`` entry in ``LIVE-CHECKS.md``.
-
-Command builders return the **command part** (the ``J``/``Data`` action
-word) for ``jdev/sps/io/<uuidAction>/<command>`` — e.g.
-``"changeTo/3"``. ``aioloxone.protocol.commands.io()`` (A.4) wraps it
-into the wire command; it does not exist on this branch yet, so builders
-are tested as plain strings (WP-A.9 §"Code from earlier WPs").
+Families: ``LightControllerV2``, ``Dimmer``, ``EIBDimmer``, ``ColorPickerV2``,
+``LightsceneRGB``, ``CentralLightController`` (plus
+:class:`LightControllerSwitch`, the circuit-side view of the ``Switch``
+sub-controls a light controller drives).  Behaviour comes from
+``docs/spec/controls/lighting.md`` with the shared rules of
+``docs/spec/controls/README.md``; anchors quote *Structure File* v17 (and v16
+where a key changed spelling).
+Three things hold across the whole file:
+* A builder returns the **action segment only** (README §Command construction)
+  — ``changeTo/ID12``, ``hsv(10,20,0)``, ``setBrightness/0`` — and clamps a
+  continuous scale or refuses an enumeration miss, never both (README §Arguments
+  out of range).
+* A mood id is an opaque **text token** (§Mood ids are text tokens): every
+  comparison runs on the normalised text, with no case folding and no ``int``
+  coercion, and a command takes the token back verbatim.
+* An explicit 0 % is a *value* — the brightness chain asks "was it supplied",
+  never truthiness (owner decision N7, README §Value reading rule 1) — and it
+  reaches the wire as 0, or as the documented ``off`` route where a bare 0
+  would land inside the block's minimum dead-band.
 """
 
 from __future__ import annotations
 
-import ast
 import json
-import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Final, cast
+from typing import ClassVar, Final
 
+from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from .inputs import Switch
-
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
+from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number
+from .inputs import Switch, digital_value_is_on
 
 __all__ = [
     "ALL_ON_MOOD_ID",
@@ -95,124 +87,108 @@ __all__ = [
     "temp_command",
 ]
 
-#: Mood ids that mean "off" (fork ``lights/lightcontroller.py:34``,
-#: WP-7.1).
-#:
-#: * ``0`` — documented: *Structure File* v16/v17, LightControllerV2
-#:   Commands: "The moodID 0 is always 'off'" [D].
-#: * ``778`` — the static off mood observed on two real installations
-#:   (upstream ``466ea0e``, fork WP-7.1b) but named by no Structure File
-#:   version [I].  Unverified: LC-A.9-1.
-OFF_MOOD_IDS: Final[frozenset[int]] = frozenset({0, 778})
+#: The documented off id ``"0"`` [D §LCV2 4161] and the field-known ``"778"``,
+#: each **in both documented spellings** — the numeric text and the ``ID…``
+#: token form the document uses for mood ids [D §LCV2 4104-4106].  A table
+#: holding only the numeric spelling reads a project's ``ID0`` mood as *on*;
+#: the ``ID`` forms and ``"778"`` are [I — **LC-A.9-1**, and **LC-F.12-3**
+#: must record the real off/all-on tokens].
+OFF_MOOD_IDS: Final[frozenset[str]] = frozenset({"0", "ID0", "778", "ID778"})
 
-#: The static "all on" mood id a plain turn-on prefers, observed on the
-#: maintainer's installation ("alles aan" / "bright" / "on", fork
-#: ``lightcontroller.py:44``); named by no Structure File version [I].
-#: Unverified: LC-A.9-1.
-ALL_ON_MOOD_ID: Final[int] = 777
+#: The "all on" mood: ``"777"``, compared together with its ``ID`` form the
+#: same way the off table is (§Mood ids are text tokens) [I — LC-A.9-1; it
+#: appears in real project mood lists and in no document].
+ALL_ON_MOOD_ID: Final[str] = "777"
 
-#: The one state per circuit sub-control type that says how bright the
-#: circuit is [D LightControllerV2 Subcontrols: Dimmer / ColorPickerV2 /
-#: Switch; the ``EIBDimmer`` entry is [R], not in v17].
+#: Which state carries a circuit's brightness, per circuit type [D §LCV2
+#: Subcontrols 4218-4235].  A ``Switch`` circuit
+#: reads as 0 % or 100 %, ``Dimmer`` and ``ColorPickerV2`` pass their value
+#: through [S].  This table is a capability table — pinned by test.
 CIRCUIT_LEVEL_STATES: Final[Mapping[str, str]] = MappingProxyType(
     {
         "Dimmer": "position",
-        "EIBDimmer": "position",
-        "Switch": "active",
         "ColorPickerV2": "color",
+        "Switch": "active",
     }
 )
 
-#: Default colour-temperature bounds of a ColorPickerV2 [D ColorPickerV2
-#: Details: ``TWMin`` default 2700, ``TWMax`` default 6500].
+#: Colour-temperature fallbacks: the documented v17 defaults [D §ColorPickerV2
+#: 2185-2193].
 DEFAULT_MIN_KELVIN: Final[int] = 2700
 DEFAULT_MAX_KELVIN: Final[int] = 6500
 
-#: Kelvin sent when a picker turn-on needs a temperature but none has
-#: ever been reported; always clamped into the picker's own range first
-#: (fork ``colorpickers.py:23``, upstream ``7cc7c77``) [I].
-#: Unverified: LC-A.9-2.
+#: The colour temperature to plan a turn-on with when neither the request nor
+#: the block says [I default — **LC-A.9-2**].
 DEFAULT_TURN_ON_KELVIN: Final[int] = 4000
 
-# Tuple arities of the documented colour grammar (PLR2004 constants).
-_HSV_PARTS: Final = 3
-_TEMP_PARTS: Final = 2
+#: The full-scale brightness used when no brightness was ever reported
+#: [D §Turn-on planning; ``0 %`` is a value, so this fallback is reached only by
+#: "nothing was reported", never by an explicit 0 (owner decision N7).
+_DEFAULT_TURN_ON_BRIGHTNESS: Final[float] = 100.0
 
-#: ``hsv(...)`` / ``temp(...)`` state grammar [D ColorPickerV2 States];
-#: the square-bracket variant is what the fork's decoders also accepted
-#: (``helpers.py:116-127`` docstring example ``temp[0.85, 2700]``) [O].
-_COLOR_RE: Final = re.compile(r"^(hsv|temp)\s*[(\[]\s*([^)\]]*?)\s*[)\]]$", re.IGNORECASE)
+#: Prefix the export puts in front of a numeric mood id in its ``ID…`` tokens.
+_ID_PREFIX: Final[str] = "ID"
+
+_HSV_COMPONENTS: Final[int] = 3
+_TEMP_COMPONENTS: Final[int] = 2
+
+_HSV_RE: Final = re.compile(r"hsv\(([^)]*)\)", re.IGNORECASE)
+_TEMP_RE: Final = re.compile(r"temp\(([^)]*)\)", re.IGNORECASE)
 
 
-# ---------------------------------------------------------------------------
-# pure helpers
-# ---------------------------------------------------------------------------
+def _id_forms(token: str) -> frozenset[str]:
+    """Return the two documented spellings of one mood id: ``7`` and ``ID7``.
 
-
-def _number(value: object) -> float | None:
-    """Return a plain numeric level (number or numeric string), or ``None``.
-
-    Port of fork ``lightcontroller.py:164`` ``_numeric_level``; a ``bool`` counts as 0/1 there [O] and that quirk is
-    kept for the circuit feed.
+    [D §LCV2 4104-4106 spells ids as ``ID…`` tokens while §LCV2 4161 and
+    4198-4201 write the special ids as numbers; matching both is what keeps a
+    token project from reading as *on* — **LC-A.9-1** / **LC-F.12-3**.]
     """
-    if isinstance(value, bool):
-        return 1.0 if value else 0.0
-    if isinstance(value, str):
-        try:
-            value = float(value.strip())
-        except ValueError:
-            return None
-    if not isinstance(value, int | float) or not math.isfinite(value):
-        return None
-    return float(value)
+    return frozenset({token, f"{_ID_PREFIX}{token}"})
 
 
-def _strict_number(value: object) -> float | None:
-    """Return a numeric value or numeric string; ``bool`` is not a number."""
-    if isinstance(value, bool):
-        return None
-    return _number(value)
+#: The off mood id the document names [D §LCV2 4161] — the light controller's
+#: turn-off command is "changeTo/{this}".
+_OFF_MOOD_ID: Final[str] = "0"
 
 
-def _opt_int(value: object) -> int | None:
-    """Return an integer from an int or digit string, else ``None``."""
-    number = _strict_number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
+def lcv2_mood_id(value: object) -> str | None:
+    """Normalise a mood id to its opaque **text token**, or ``None``.
 
-
-def _mood_id(mood: Mood | Mapping[str, object]) -> int | None:
-    """Return the mood id of a :class:`Mood` or a raw mood mapping [D moodList]."""
-    if isinstance(mood, Mood):
-        return mood.id
-    return lcv2_mood_id(mood.get("id"))
-
-
-def lcv2_mood_id(value: object) -> int | None:
-    """Normalise a mood id from a streamed state to an ``int`` [D moodList id].
-
-    ``activeMoods`` and ``moodList`` carry ids as numbers; numeric strings are accepted too because Loxone streams
-    both shapes [O]. Port of fork ``lightcontroller.py:57``.
+    Mood ids are text, not numbers (§Mood ids are text tokens): the document
+    spells them ``ID1, ID2..`` [D §LCV2 4104-4106] and reserves ``setmoodid``
+    to renumber them [D §LCV2 4208-4210], while the special ids it writes as
+    numbers (``0``, ``778``) mix into the same space.
+    * a string passes through, trimmed, **case kept** (``" ID8 "`` → ``"ID8"``,
+      ``"007"`` stays ``"007"`` — nothing coerces through ``int``, so a token
+      cannot lose its identity inside the library);
+    * an integer or an integral float becomes its shortest decimal text
+      (``7``, ``7.0`` → ``"7"``), because the document's own off id is written
+      as a number;
+    * a boolean, a container, the empty or blank string, a non-integral float,
+      ``None`` and anything else are **no information** [S — README §Value
+      reading rules 1, 2 and 4].
+    This is a type change from the merged ``int | None`` normaliser — the CG-G10
+    ruling recorded in ``docs/spec/contract-pending.md``; the command side only
+    widens (``int | str``).
     """
-    if isinstance(value, bool):
+    if isinstance(value, bool) or value is None:
         return None
-    if isinstance(value, int):
-        return value
     if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            return None
-    return None
+        text = value.strip()
+        return text or None
+    number = whole_number(value)
+    return None if number is None else str(number)
 
 
 def lcv2_mood_is_off(mood_id: object) -> bool:
-    """Report whether this mood id (int or numeric string) is an off mood.
+    """Whether a mood id is one of the off ids (:data:`OFF_MOOD_IDS`).
 
-    The ``778`` half of the rule is inferred: :data:`OFF_MOOD_IDS`, unverified (LC-A.9-1).
+    The table is consulted on the normalised text, never arithmetic
+    (§Mood ids are text tokens).  A token the table does not hold reads *not
+    off* — unknown is unknown, never off and never a validation error.
     """
-    return lcv2_mood_id(mood_id) in OFF_MOOD_IDS
+    token = lcv2_mood_id(mood_id)
+    return token is not None and token in OFF_MOOD_IDS
 
 
 def lcv2_is_on(
@@ -220,157 +196,228 @@ def lcv2_is_on(
     master_position: float | None,
     circuit_levels: Iterable[float | None],
 ) -> bool | None:
-    """Derive the LightControllerV2 on/off state [I], unverified (LC-A.9-1).
+    """Decide a light controller's on-state, in this exact order (§On-state).
 
-    Port of fork ``lightcontroller.py:82`` (WP-7.1 redesign of the
-    upstream "do not copy" items):
-
-    * ``active_moods is None`` — the state has not been received yet:
-      ``None``. Nothing else may guess here.
-    * any mood id outside :data:`OFF_MOOD_IDS` — on.
-    * only off ids — off.
-    * ``activeMoods == []`` — manual mode: moving the master clears the
-      mood list while the circuits stay lit (upstream observation [O]), so
-      the real outputs decide — any known circuit level above 0 is on;
-      only while no circuit level is known does the master position
-      decide (``master_position > 0``); with nothing known at all:
-      ``None``. A missing master is ``None``, never ``0`` — the fork's
-      ``master or 0`` read 13 of the maintainer's 20 masterless
-      controllers as off while their circuits were lit [O, fork WP-7.1b].
+    1. **Mood axis** — a mood id outside the off set → on; a non-empty array
+       holding only off ids → off.  The empty array ``[]`` and an array
+       holding an id that will not normalise are both *no mood information*
+       and fall through: ``[]`` is what the controller reports after the last
+       mood ended, and an unreadable token must never assert "on".
+    2. **Circuit levels** — any known level above 0 → on; at least one known
+       level and all of them 0 → off (an explicit ``0.0`` decides, README
+       §Value reading rules 1 and 3).
+    3. **Master level** — the same rule on the master brightness.
+    4. Nothing reported → ``None`` (no information).
     """
-    if active_moods is None:
-        return None
-    moods = list(active_moods)
-    if any(not lcv2_mood_is_off(mood_id) for mood_id in moods):
-        return True
-    if moods:
-        return False  # only off ids
-    # Manual mode: the circuits are the real outputs and decide first; the
-    # master position is the fallback when no circuit level is known [O].
-    known = [level for level in circuit_levels if level is not None]
-    if known:
-        return any(level > 0 for level in known)
+    if active_moods is not None:
+        tokens = [lcv2_mood_id(mood_id) for mood_id in active_moods]
+        if tokens and all(token is not None for token in tokens):
+            return any(token not in OFF_MOOD_IDS for token in tokens)
+    known_levels = [level for level in circuit_levels if level is not None]
+    if known_levels:
+        return any(level > 0 for level in known_levels)
     if master_position is not None:
         return master_position > 0
     return None
 
 
-def lcv2_plain_turn_on_command(mood_list: Iterable[Mood | Mapping[str, object]] | None) -> str:
-    """Build the command for a plain turn-on — no brightness, no effect [I].
-
-    Unverified (LC-A.9-1). The Structure File (v16 and v17) lists no "on"
-    command for LightControllerV2 — moods are the only on/off vocabulary
-    [D]. So (fork ``lightcontroller.py:126``, WP-7.1/WP-7.1b):
-
-    1. play :data:`ALL_ON_MOOD_ID` when the mood list holds it,
-    2. otherwise the first non-off mood of the list,
-    3. when the list is missing, empty or only off moods, ``plus``
-       [D LightControllerV2 Commands: "Changes to the next mood"].
-
-    The old fork's ``changeTo/99`` is documented nowhere and a `Code 200`
-    reply would not prove it worked (AGENTS.md rule 7) — removed.
-    """
-    first_non_off: int | None = None
-    for mood in mood_list or ():
-        mood_id = _mood_id(mood)
-        if mood_id is None or lcv2_mood_is_off(mood_id):
-            continue
-        if mood_id == ALL_ON_MOOD_ID:
-            return f"changeTo/{mood_id}"
-        if first_non_off is None:
-            first_non_off = mood_id
-    if first_non_off is not None:
-        return f"changeTo/{first_non_off}"
-    return "plus"
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Mood:
-    """One entry of a LightControllerV2 ``moodList`` [D moodList].
+    """One ``moodList`` entry: its id token, its name and the raw entry.
 
-    ``id`` uniquely identifies the mood (used by ``activeMoods`` and ``changeTo/{id}``); ``name`` is the
-    user-visible mood name. The other documented fields (``shortName``, ``t5``, ``static``, ``used``) stay in
-    :attr:`raw` — consumers that need them read the mapping.
+    ``raw`` keeps the remaining documented fields (``shortName``, ``t5``,
+    ``static``, ``used``) [D §LCV2 4090-4124] without widening the public
+    shape, and takes no part in equality or ``repr``.
     """
 
-    id: int
+    id: str
     name: str
     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
 
 
-def parse_mood_list(raw: object) -> tuple[Mood, ...]:
-    """Return the moods of a ``moodList`` state value, or ``()``.
+def _json_value(raw: object) -> object:
+    """Parse a JSON-text state, or pass an already-parsed value through.
 
-    Port of fork ``scene.py:22``: accepts the streamed JSON string
-    (``'[{"id": "107", "name": "Cozy"}, ...]'``) or an already-parsed
-    list; anything else (e.g. a state uuid that is not a mood list) and
-    every entry without a numeric ``id`` or a ``name`` is ignored [D].
+    Malformed text is *no information* (``None``), never a partial guess.
     """
     if isinstance(raw, str):
         try:
-            raw = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            return ()
-    if not isinstance(raw, list):
-        return ()
-    moods: list[Mood] = []
-    for entry in raw:
-        if not isinstance(entry, dict):
-            continue
-        mood_id = lcv2_mood_id(entry.get("id"))
-        name = entry.get("name")
-        if mood_id is None or not isinstance(name, str):
-            continue
-        moods.append(Mood(id=mood_id, name=name, raw=MappingProxyType(dict(entry))))
-    return tuple(moods)
+            return json.loads(raw)
+        except ValueError:
+            return None
+    return raw
 
 
-def _map_range(value: float, in_min: float, in_max: float, out_min: float, out_max: float) -> float:
-    """Map ``value`` linearly from one range onto another [fork helpers.py:279].
+def _mood_token_of(entry: object) -> str | None:
+    """Return the id token of a mood list entry, a raw ``moodList`` mapping or a bare id."""
+    if isinstance(entry, Mood):
+        return entry.id
+    if isinstance(entry, Mapping):
+        return lcv2_mood_id(entry.get("id"))
+    return lcv2_mood_id(entry)
 
-    A degenerate input range maps to ``out_min`` instead of dividing by zero (CORE-32) [O].
+
+def lcv2_plain_turn_on_command(mood_list: Iterable[Mood | Mapping[str, object]] | None) -> str:
+    """Build the plain turn-on (no brightness, no colour requested).
+
+    The document lists **no** ``on`` command for this type — moods are its only
+    on/off vocabulary [D absence, §LCV2 Commands] — so the order is: play
+    :data:`ALL_ON_MOOD_ID` (or that id's ``ID`` form, whichever the list
+    actually holds) when the list has it; else the first mood outside the off
+    table, in list order; else ``plus``, "Changes to the next mood"
+    [I order — **LC-A.9-1**; the ``plus`` fallback itself is [D §LCV2
+    4204-4207]].  A mood id the document never names (``99``) is not sent:
+    only ids the list holds, or the documented fallback, leave this function.
+    An element may be a :class:`Mood`, a raw ``moodList`` entry or a bare mood
+    id — callers and the vectors hand over all three.
     """
-    if in_max == in_min:
-        return out_min
-    return out_min + ((value - in_min) / (in_max - in_min)) * (out_max - out_min)
+    tokens = [token for entry in mood_list or () if (token := _mood_token_of(entry)) is not None]
+
+    for spelling in sorted(_id_forms(ALL_ON_MOOD_ID)):
+        # sorted() puts the documented numeric spelling ("777") before its
+        # "ID777" token form, so a list holding both plays the numeric one.
+        if spelling in tokens:
+            return f"changeTo/{spelling}"
+    for token in tokens:
+        if token not in OFF_MOOD_IDS:
+            return f"changeTo/{token}"
+    return "plus"
+
+
+def lcv2_change_mood_command(mood_ids: Iterable[object] | None, mood_id: int | str) -> str:
+    """Build ``changeTo/{moodId}``, with the enumeration rule applied.
+
+    ``changeTo/{moodId}`` is an **enumeration** (README §Arguments out of
+    range): an id outside the block's mood list refuses with
+    ``argument_out_of_range`` and never reaches the wire (`ctl-lt-025`),
+    because an unknown id is indistinguishable from success without a
+    read-back [O].  ``mood_ids`` is the block's mood list as the caller knows
+    it (:meth:`parse_mood_list` of the ``moodList`` state, or the order lists);
+    ``None`` means the caller has no list to check against, and then an
+    otherwise valid token is allowed — unknown is unknown, never a validation
+    error (§Mood ids are text tokens).
+    A token is sent back **verbatim** (`ctl-lt-038`).  A token containing ``/``
+    cannot come from the device's own list; rather than invent an escaping rule
+    for a value no document shows, this refuses it [S].
+    """
+    token = lcv2_mood_id(mood_id)
+
+    if token is None or "/" in token:
+        msg = f"{mood_id!r} is not a mood id"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    if mood_ids is not None and token not in {mood for entry in mood_ids if (mood := lcv2_mood_id(entry)) is not None}:
+        msg = f"mood {token!r} is not in this controller's mood list"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return f"changeTo/{token}"
+
+
+def _mood_entry(entry: object) -> Mood | None:
+    """Read one ``moodList`` array element, or ``None`` when it is not a mood.
+
+    An element survives when it is an object, its ``id`` normalises through
+    :func:`lcv2_mood_id` **and** its ``name`` is text; a number, a list, a
+    missing id, an id that is a boolean, and a nameless or number-named entry
+    are all skipped rather than half-read [D §LCV2 4090-4124; the id and name
+    requirement is [S] because the document describes the fields and never
+    says what a partial entry means].
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    token = lcv2_mood_id(entry.get("id"))
+    name = entry.get("name")
+    if token is None or not isinstance(name, str):
+        return None
+    return Mood(id=token, name=name, raw=MappingProxyType(dict(entry)))
+
+
+def parse_mood_list(raw: object) -> tuple[Mood, ...]:
+    """Parse the ``moodList`` JSON state into mood records, in list order.
+
+    Accepts the streamed JSON text or an already-parsed list [D §LCV2
+    4090-4124].  Every array element goes through :func:`_mood_entry`, and the
+    tuple keeps the survivors **in array order** — the order is the list order,
+    and the plain turn-on rule plays the first mood outside the off table
+    (§Commands).  Unparseable JSON and a non-list are the empty tuple: no moods
+    known, which the plain turn-on rule then answers with the documented
+    ``plus`` fallback rather than a guess.
+    """
+    entries = _json_value(raw)
+
+    if not isinstance(entries, list):
+        return ()
+    return tuple(mood for entry in entries if (mood := _mood_entry(entry)) is not None)
+
+
+def _mood_ids_of(raw: object) -> tuple[str, ...] | None:
+    """Parse a mood-id array state into tokens, or ``None`` for no information.
+
+    One element that will not normalise drops the **whole** read: never one
+    silently-dropped id, never an id that is not a token (§States and details).
+    """
+    entries = _json_value(raw)
+
+    if not isinstance(entries, list):
+        return None
+    tokens: list[str] = []
+    for entry in entries:
+        token = lcv2_mood_id(entry)
+        if token is None:
+            return None
+        tokens.append(token)
+    return tuple(tokens)
 
 
 def percent_to_position(percent: float, min_value: float, max_value: float) -> float:
-    """Map a brightness percent (0-100) onto a dimmer's min/max span.
+    """Map a 0-100 percent request onto the block's own position scale.
 
-    Neutral port of fork ``hass_to_lox_range`` (``helpers.py:328``); the 0-255 step stays in the integration. [O
-    live-verified 2026-09-10, skill ``loxone-protocol``]: the rescale both ways, and a non-zero request never rounds
-    to 0 = off (PC-18) — 1 % on a 0-100 span maps to 1, and HA 128 (about 50 %) on a 50-100 span maps to 75. ``0``
-    means off and maps to ``0``; a degenerate span (max <= min) sits at one fixed value and maps to that value; a
-    non-zero result is floored at 1.
+    * ``percent == 0`` → ``0.0``: **zero is never rescaled**, so no 0 % request
+      can land inside the block's minimum dead-band (owner decision N7); the
+      builder then spells that 0 as ``off`` (§Dimmer) [I — **LC-G.14-1**];
+    * otherwise ``min + percent x (max - min) / 100``, percent clamped to 0-100
+      first, in exact arithmetic with **no rounding** in either direction — the
+      shared shortest-form number rule is the only formatting step and rounding
+      is the consumer's display concern [S];
+    * an unusable ``min``/``max`` pair (the block reports one or neither, which
+      the call site hands over as a degenerate range) passes the percent
+      through unrescaled [S].
+
+    A percent that is not a finite number is refused rather than mapped —
+    :func:`number_argument` is that rule, shared with every other scale
+    argument of this layer.
     """
-    if percent <= 0:
+    if percent == 0:
         return 0.0
     if max_value <= min_value:
-        return max_value
-    return max(1.0, float(round(_map_range(percent, 0.0, 100.0, min_value, max_value))))
+        return number_argument(percent)
+    clamped = number_argument(percent, minimum=0.0, maximum=100.0)
+    return min_value + clamped * (max_value - min_value) / 100.0
 
 
 def position_to_percent(position: float, min_value: float, max_value: float) -> float:
-    """Map a dimmer position back to a brightness percent (0-100).
+    """Map the block's position back onto 0-100 percent.
 
-    Neutral port of fork ``lox_to_hass_range`` (``helpers.py:307``). The full span maps to 0-100 [O]; any non-zero
-    result is floored at 1 so a position above the minimum never reads off (PC-18); a degenerate span reads 100
-    at/above it and 0 below.
+    * ``position <= min_value`` → ``0.0``: at or below the block's minimum the
+      circuit reads *off* — ``min`` is the smallest position the hardware
+      reports while on (`ctl-lt-026`) [S + I — **LC-G.14-1**];
+    * otherwise ``(position - min) x 100 / (max - min)``, clamped to 0-100, with
+      no rounding;
+    * an unusable ``min``/``max`` pair passes the position through [S].
+
+    The read direction needs no argument check of its own: a ``position`` reaches
+    here decoded, and :func:`~aioloxone.controls._shared.raw_number` already
+    calls a non-finite number *no information* (README §Value reading rule 3),
+    so there is no ``nan`` to refuse on this side of the rescale.
     """
-    if max_value <= min_value:
-        return 100.0 if position >= min_value else 0.0
     if position <= min_value:
         return 0.0
-    return min(100.0, max(1.0, float(round(_map_range(position, min_value, max_value, 0.0, 100.0)))))
+    if max_value <= min_value:
+        return float(position)
+    return min(max((position - min_value) * 100.0 / (max_value - min_value), 0.0), 100.0)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HsvColor:
-    """An ``hsv(hue, saturation, value)`` colour [D ColorPickerV2 States].
-
-    Hue 0-360; saturation and value are percentages 0-100.
-    """
+    """A colour in the ``color`` state's own coordinates (hue 0-360, s/v 0-100)."""
 
     hue: float
     saturation: float
@@ -379,124 +426,155 @@ class HsvColor:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TempColor:
-    """A ``temp(brightness, kelvin)`` colour [D ColorPickerV2 States].
-
-    ``brightness`` is a percentage 0-100, ``kelvin`` the colour temperature.
-    """
+    """A colour-temperature reading: brightness percent and kelvin."""
 
     brightness: float
     kelvin: int
 
 
-def parse_color(raw: object) -> HsvColor | TempColor | None:  # noqa: PLR0911 - one branch per documented colour form
-    """Parse a ColorPickerV2 ``color`` state string, or ``None`` when malformed.
+def _color_parts(text: str, pattern: re.Pattern[str]) -> tuple[str, ...] | None:
+    """Split a ``hsv(...)``/``temp(...)`` state into its comma-separated parts."""
+    match = pattern.fullmatch(text.strip())
+    if match is None:
+        return None
+    parts = tuple(part.strip() for part in match.group(1).split(","))
+    return parts or None
 
-    [D grammar ``hsv(0,100,100)`` / ``temp(100,4483)``.] Port of the ``TunableWhiteLight``/``RGBColorPicker`` event
-    decoding (fork ``colorpickers.py:128``/``:240``): the word is stripped and the tuple literal evaluated with
-    :func:`ast.literal_eval` (the fork's ``literal_decoder``, ``helpers.py:116``) — no code execution. The
-    square-bracket variant seen in the wild is accepted as well [O]. Ranges are *not* validated (the Miniserver is
-    the authority, the fork never validated).
+
+def parse_color(raw: object) -> HsvColor | TempColor | None:
+    """Parse a ``color`` state: ``hsv(h,s,v)`` or ``temp(brightness,kelvin)``.
+
+    Spaces around the commas are tolerated on read — the document's own
+    ``LightsceneRGB`` sample is spaced, ``hsv(0, 100, 100)``, while its command
+    grammar is unspaced [D §ColorPickerV2 2203-2206, §LightsceneRGB 4260-4262].
+    The read reports the numbers as sent; clamping belongs to the builders
+    (README §Ranges and clamping: reads hide nothing).  Any other text, and any
+    non-text payload, is no information.
     """
     if not isinstance(raw, str):
         return None
-    match = _COLOR_RE.match(raw.strip())
-    if match is None:
-        return None
-    word, body = match.group(1).lower(), match.group(2)
-    try:
-        parsed = ast.literal_eval(f"[{body}]") if body else None
-    except (ValueError, SyntaxError):  # malformed tuple literal [O fork]
-        return None
-    if not isinstance(parsed, list | tuple):
-        return None
-    if word == "hsv" and len(parsed) == _HSV_PARTS:
-        parts = [_strict_number(item) for item in parsed]
-        if all(part is not None for part in parts):
-            hue, saturation, value = (cast("float", p) for p in parts)
-            return HsvColor(hue=hue, saturation=saturation, value=value)
-        return None
-    if word == "temp" and len(parsed) == _TEMP_PARTS:
-        brightness = _strict_number(parsed[0])
-        kelvin = _opt_int(parsed[1])
+    hsv_parts = _color_parts(raw, _HSV_RE)
+    if hsv_parts is not None:
+        components = _numbers(hsv_parts, 3)
+        if components is None:
+            return None
+        return HsvColor(hue=components[0], saturation=components[1], value=components[2])
+    temp_parts = _color_parts(raw, _TEMP_RE)
+    if temp_parts is not None and len(temp_parts) == _TEMP_COMPONENTS:
+        brightness = raw_number(temp_parts[0])
+        kelvin = whole_number(temp_parts[1])
         if brightness is not None and kelvin is not None:
             return TempColor(brightness=brightness, kelvin=kelvin)
     return None
 
 
+def _numbers(parts: tuple[str, ...], count: int) -> tuple[float, ...] | None:
+    """Every part as a number, or ``None`` unless there are exactly ``count``."""
+    if len(parts) != count:
+        return None
+    found: list[float] = []
+    for part in parts:
+        number = raw_number(part)
+        if number is None:
+            return None
+        found.append(number)
+    return tuple(found)
+
+
+def _detail_number(details: Mapping[str, object], keys: tuple[str, ...], default: int) -> int:
+    """First whole number found under ``keys`` in order, else ``default``."""
+    for key in keys:
+        number = whole_number(details.get(key))
+        if number is not None:
+            return number
+    return default
+
+
 def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
-    """Return the colour-temperature range a picker supports, from details.
+    """Return the picker's colour-temperature range, key fallbacks in this order.
 
-    Fork ``colorpickers.py:33`` (upstream ``7cc7c77``). ``TWMin``/``TWMax``
-    [D ColorPickerV2 Details, "available since 15.0"]; Structure File v16
-    documents the same pair as ``minKelvin``/``maxKelvin``, so each end
-    falls back to that name [D v16]. A missing, null, non-numeric or
-    non-positive end falls back to the documented default (2700/6500
-    [D]); a nonsensical pair (min >= max) falls back to the default pair
-    [I]. Unverified: LC-A.9-2.
+    ``TWMin``/``TWMax`` (documented since 15.0) first, then the v16 spelling
+    ``minKelvin``/``maxKelvin``, then the documented defaults 2700/6500 [D v17
+    §ColorPickerV2 2185-2193; D v16 2175-2183; `ctl-lt-029`].  Which key a
+    given firmware writes is unverified — **LC-A.9-2**, and reading both
+    spellings is the reason that stays a field question rather than a bug.
     """
-    mapping = details if isinstance(details, Mapping) else {}
+    low = _detail_number(details, ("TWMin", "minKelvin"), DEFAULT_MIN_KELVIN)
 
-    def _kelvin(value: object, default: int) -> int:
-        parsed = _opt_int(value)
-        return parsed if parsed is not None and parsed > 0 else default
+    high = _detail_number(details, ("TWMax", "maxKelvin"), DEFAULT_MAX_KELVIN)
 
-    lo = _kelvin(mapping.get("TWMin", mapping.get("minKelvin")), DEFAULT_MIN_KELVIN)
-    hi = _kelvin(mapping.get("TWMax", mapping.get("maxKelvin")), DEFAULT_MAX_KELVIN)
-    if lo >= hi:
-        return DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN
-    return lo, hi
+    return low, high
+
+
+def _clamp_percent(value: float) -> float:
+    """Clamp a 0-100 continuous scale, keeping an explicit 0 as 0.
+
+    The clamp, the refusal of a non-finite argument and the "both bounds come
+    from the document" rule are the shared layer's (:func:`number_argument`);
+    this only names the domain README §Arguments out of range gives a percent.
+    """
+    return number_argument(value, minimum=0.0, maximum=100.0)
+
+
+def _clamp_kelvin(kelvin: int, kelvin_range: tuple[int, int]) -> int:
+    """Clamp a colour temperature into the picker's own reported range.
+
+    Both bounds come from the document (:func:`color_temp_range`) and the
+    shared clamp is the one that also refuses a non-finite argument: a clamp
+    alone would rewrite ``+inf`` into the picker's maximum and hand ``nan``
+    through untouched, so the picker would answer a value that is not a point
+    on its scale (README §Arguments out of range).
+    """
+    low, high = kelvin_range
+    return int(number_argument(float(kelvin), minimum=float(low), maximum=float(high)))
 
 
 def hsv_command(hue: float, saturation: float, value: float) -> str:
-    """Build the ``hsv({hue},{saturation},{value})`` command [D ColorPickerV2].
+    """Build ``hsv({hue},{saturation},{value})`` on the colour's own domain.
 
-    The spaced spelling is what the fork sent live (``colorpickers.py:79``) [O].
+    Hue clamps to 0-360 and saturation and value each to 0-100 — the ``color``
+    state's own domain, whose documented sample list carries
+    ``hsv(200,100,100)`` [D §ColorPickerV2 2208, 2261-2262; `ctl-lt-039`].  The
+    separator is the document's unspaced form; older field traffic with ``", "``
+    is unverified as *required*, and the separator constant is the one-line flip
+    under **LC-R.2c-2**.
     """
-    return f"hsv({hue}, {saturation}, {value})"
+    return (
+        f"hsv({format_wire_number(number_argument(hue, minimum=0.0, maximum=360.0))},"
+        f"{format_wire_number(_clamp_percent(saturation))},"
+        f"{format_wire_number(_clamp_percent(value))})"
+    )
 
 
 def temp_command(brightness: float, kelvin: int) -> str:
-    """Build the ``temp({brightness},{temperature})`` command [D ColorPickerV2].
+    """Build ``temp({brightness},{kelvin})`` [D §ColorPickerV2 2263-2264].
 
-    Spaced spelling as sent live by the fork [O].
+    Brightness clamps to 0-100; the kelvin argument is expected already clamped
+    into the picker's range by the caller that knows it
+    (:func:`color_temp_range` / :meth:`ColorPickerV2.command_temp`) — the
+    document's own state example ``temp(100,4483)`` [D §ColorPickerV2 2203]
+    carries no range of its own.  Both arguments are numbers on the way to the
+    wire, so both pass the shared rules: a non-finite one is refused and the
+    text is the shared shortest decimal.  Same separator note as
+    :func:`hsv_command`.
     """
-    return f"temp({brightness}, {kelvin})"
+    argument = number_argument(float(kelvin))
+    return f"temp({format_wire_number(_clamp_percent(brightness))},{format_wire_number(argument)})"
 
 
-def lcv2_circuit_level(circuit_type: str, raw: object) -> float | None:
-    """Normalise one circuit's level state to a float (0 is dark), or ``None``.
+def _brightness_level(requested: float | None, last_known: float | None) -> float:
+    """Return the brightness a turn-on carries: request → last known → full scale.
 
-    [I], unverified (LC-A.9-1). Port of fork ``lightcontroller.py:178``: Dimmer ``position`` and switch ``active``
-    (anything >= 1 counts as on) are numbers; the ColorPickerV2 ``color`` contributes its brightness component via
-    :func:`parse_color` — no second parser.
+    The chain asks "was it supplied" — an explicitly requested **0 %** is kept
+    and sent as 0, never dropped in favour of the last known brightness or the
+    fallback (owner decision N7, README §Value reading rule 1; `ctl-lt-014`
+    pins this) [I default — LC-A.9-2].
     """
-    if circuit_type == "ColorPickerV2":
-        color = parse_color(raw)
-        if isinstance(color, HsvColor):
-            return color.value
-        if isinstance(color, TempColor):
-            return color.brightness
-        return None
-    level = _number(raw)
-    if level is None:
-        return None
-    if circuit_type == "Switch":
-        return 1.0 if level >= 1 else 0.0
-    return level
-
-
-def _dedupe_label(label: str, used: set[str]) -> str:
-    """Disambiguate duplicate labels with a numeric suffix [O fork select.py:60].
-
-    ``Stand 1`` twice becomes ``Stand 1 (2)`` — Loxone does not enforce unique user labels.
-    """
-    candidate = label
-    index = 2
-    while candidate in used:
-        candidate = f"{label} ({index})"
-        index += 1
-    used.add(candidate)
-    return candidate
+    if requested is not None:
+        return _clamp_percent(requested)
+    if last_known is not None:
+        return _clamp_percent(last_known)
+    return _DEFAULT_TURN_ON_BRIGHTNESS
 
 
 def plan_turn_on(
@@ -507,27 +585,29 @@ def plan_turn_on(
     request_kelvin: int | None = None,
     request_brightness_pct: float | None = None,
 ) -> str:
-    """Build exactly one outgoing command for an RGB picker turn-on.
+    """Build **exactly one** turn-on command for a colour circuit (§Turn-on).
 
-    Neutral port of fork ``colorpickers.py:65`` ``plan_turn_on`` (PC-03: a brightness-only request must never emit
-    nothing). Precedence [O fork]: explicit request wins (colour, then temperature), otherwise the current colour
-    keeps its coordinate system, otherwise ``setBrightness`` so a brightness-only call always emits something. The
-    brightness on the wire is the requested one, or the last known one, or 100 % when nothing was ever reported
-    (percent port of the fork's 255) [I], unverified (LC-A.9-2).
+    Precedence: an explicitly requested colour, then an explicitly requested
+    temperature, then the current colour keeping its own coordinate system,
+    then ``setBrightness/{level}`` — so a brightness-only call never emits
+    nothing [I order — **LC-A.9-2**].  The brightness the command carries comes
+    from :func:`_brightness_level` and **replaces the requested colour's own
+    ``v``**; the brightness axis owns ``v`` in exactly one place (`ctl-lt-013`,
+    `ctl-lt-014`).  Without a picker-specific range argument this clamps a
+    temperature into the documented defaults.
     """
-    level = request_brightness_pct or brightness_pct
-    if level is None and current is not None:
-        level = current.value if isinstance(current, HsvColor) else current.brightness
-    level = level or 100.0
+    level = _brightness_level(request_brightness_pct, brightness_pct)
+
     if request_hsv is not None:
         return hsv_command(request_hsv.hue, request_hsv.saturation, level)
+    default_range = (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
     if request_kelvin is not None:
-        return temp_command(level, request_kelvin)
+        return temp_command(level, _clamp_kelvin(request_kelvin, default_range))
     if isinstance(current, HsvColor):
         return hsv_command(current.hue, current.saturation, level)
     if isinstance(current, TempColor):
-        return temp_command(level, current.kelvin)
-    return f"setBrightness/{level:g}"
+        return temp_command(level, _clamp_kelvin(current.kelvin, default_range))
+    return f"setBrightness/{format_wire_number(level)}"
 
 
 def plan_temp_turn_on(
@@ -538,127 +618,110 @@ def plan_temp_turn_on(
     request_brightness_pct: float | None = None,
     kelvin_range: tuple[int, int] = (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN),
 ) -> str:
-    """Build the outgoing command for a TunableWhite picker turn-on.
+    """Build a ``temp(...)`` turn-on, clamped into the picker's own range.
 
-    Neutral port of fork ``colorpickers.py:95`` ``plan_temp_turn_on``. A plain turn-on (no request at all) sends
-    ``setBrightness/<last known percent>`` — never ``On``: the ColorPickerV2 command list documents
-    ``setBrightness``/``hsv()``/``temp()`` but no ``on`` [D, absence], and an unknown command is still answered with
-    200 [O, AGENTS.md rule 7]. A missing temperature falls back to :data:`DEFAULT_TURN_ON_KELVIN` clamped into the
-    picker's own range [I] (a 2200-3000 K block must never be sent 4000, upstream ``7cc7c77``), unverified
-    (LC-A.9-2).
+    The temperature is the requested kelvin, else the current temperature, else
+    :data:`DEFAULT_TURN_ON_KELVIN`, and each is clamped into ``kelvin_range`` —
+    a 2200-3000 K block must never receive 4000 (`ctl-lt-027`, `ctl-lt-028`)
+    [I constant and clamp — **LC-A.9-2**; the clamp itself is [D]].  Brightness
+    follows the same "was it supplied" chain as :func:`plan_turn_on`.
     """
-    level = request_brightness_pct or brightness_pct
-    if level is None and current is not None:
-        level = current.brightness
-    level = level or 100.0
-    if request_kelvin is None and request_brightness_pct is None:
-        return f"setBrightness/{level:g}"
-    kelvin = request_kelvin if request_kelvin is not None else (current.kelvin if current else None)
-    if kelvin is None:
-        min_kelvin, max_kelvin = kelvin_range
-        kelvin = min(max(DEFAULT_TURN_ON_KELVIN, min_kelvin), max_kelvin)
-    return temp_command(level, kelvin)
+    level = _brightness_level(request_brightness_pct, brightness_pct)
+
+    if request_kelvin is not None:
+        kelvin = request_kelvin
+    elif current is not None:
+        kelvin = current.kelvin
+    else:
+        kelvin = DEFAULT_TURN_ON_KELVIN
+    return temp_command(level, _clamp_kelvin(kelvin, kelvin_range))
+
+
+def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Split a ``sceneList`` into (ids, labels), order preserved.
+
+    The document describes "an array of scene names" [D §LightsceneRGB
+    4255-4256]; field deliveries have also carried an id → name mapping, so
+    both shapes are accepted and the array is numbered from 1 in list order.
+    Entries without a text label contribute nothing to either list.
+    """
+    if isinstance(scene_list, Mapping):
+        pairs = [
+            (str(key), value)
+            for key, value in scene_list.items()
+            if whole_number(key) is not None and isinstance(value, str)
+        ]
+        return tuple(str(key) for key, _ in pairs), tuple(label for _, label in pairs)
+    if isinstance(scene_list, list | tuple):
+        pairs = [(str(number), label) for number, label in enumerate(scene_list, start=1) if isinstance(label, str)]
+        return tuple(str(number) for number, _ in pairs), tuple(label for _, label in pairs)
+    return (), ()
 
 
 def lightscene_scene_lookup(details: Mapping[str, object]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return the scene labels of a LightsceneRGB as ``(options, raw_labels)``.
+    """Return the scene ids and labels a ``LightsceneRGB`` block offers, in order.
 
-    [D LightsceneRGB Details: ``sceneList`` is "An array of scene names".
-    The fork (``select.py:175``, live check F#22 inconclusive) also saw a
-    ``{number: name}`` dict shape, so a dict is accepted too — sorted by
-    key, names as labels, non-blank strings only; a list entry that is
-    not a non-blank string is skipped, a dict entry falls back to its key
-    [I]. A missing or empty ``sceneList`` yields ``([], [])``: the PS-27
-    degrade rule — a zero-option select is never created. Unverified:
-    LC-A.9-3.
+    Reads ``details.sceneList`` in either documented shape (see
+    :func:`_scene_lists`); a missing or other-shaped list is two empty tuples,
+    which is *no scenes known* rather than an error.
     """
-    if not isinstance(details, Mapping):
-        return (), ()
-    scene_list = details.get("sceneList")
-    raw: list[str] = []
-    if isinstance(scene_list, Mapping):
-        raw = [
-            value.strip() if isinstance(value, str) and value.strip() else str(key)
-            for key, value in sorted(scene_list.items(), key=lambda item: str(item[0]))
-        ]
-    elif isinstance(scene_list, list | tuple):
-        raw = [item.strip() for item in scene_list if isinstance(item, str) and item.strip()]
-    used: set[str] = set()
-    return tuple(_dedupe_label(label, used) for label in raw), tuple(raw)
+    return _scene_lists(details.get("sceneList"))
 
 
-def lightscene_active_scene_option(
-    value: object,
-    options: tuple[str, ...],
-    raw_labels: tuple[str, ...],
-) -> str | None:
-    """Map an ``activeScene`` stream value to one of ``options`` [I], unverified.
+def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_labels: tuple[str, ...]) -> str | None:
+    """Return the label of the active scene, or ``None`` when it is not among them.
 
-    (LC-A.9-3.) [D LightsceneRGB States: ``activeScene`` is "the current
-    active scene number", so a number indexes the option list; the fork
-    also matched the scene *name* (``select.py:207``, F#22 inconclusive)
-    and that is kept: unknown values — renamed scenes, out-of-range
-    indexes, non-scalars — return ``None`` so the consumer keeps its last
-    option.
+    ``value`` is the decoded ``activeScene`` number, ``options`` and
+    ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.  An
+    active scene the list does not name is *no information* — no label is
+    invented for it.
     """
-    if isinstance(value, bool):
+    number = whole_number(value)
+
+    if number is None:
         return None
-    if isinstance(value, int | float):
-        index = int(value)
-        return options[index] if 0 <= index < len(options) else None
-    if isinstance(value, str):
-        text = value.strip()
-        if text in raw_labels:
-            return options[list(raw_labels).index(text)]
-        if text.lstrip("-").isdigit() and 0 <= int(text) < len(options):
-            return options[int(text)]
-    return None
+
+    text = str(number)
+    if text not in options:
+        return None
+    index = options.index(text)
+    return raw_labels[index] if index < len(raw_labels) else None
 
 
 def lightscene_scene_command(scene_number: int) -> str:
-    """Build the command that activates one scene by number: ``{sceneNumber}``.
+    """Activate a scene by **number** — the documented argument [D §LightsceneRGB 4268-4269].
 
-    [D LightsceneRGB Commands.]
+    A negative scene number belongs to no numbering this document knows, so it
+    refuses with ``argument_out_of_range`` instead of sending it (README
+    §Arguments out of range); the library does not know the block's scene list
+    from ``details`` alone, so membership is the caller's view
+    (:meth:`LightsceneRGB.scene_options`).
     """
-    return f"{scene_number}"
+    if scene_number < 0:
+        msg = f"scene number {scene_number} is negative"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return format_wire_number(scene_number)
 
 
 def lightscene_scene_command_by_name(name: str) -> str:
-    """Build the fork's name-addressed scene command ``scene/{name}`` [I].
+    """Return the by-name spelling of the same command — the flip side of LC-A.9-3.
 
-    Kept behind its own helper because the documented command addresses scenes by number [D]. Which form a
-    Miniserver executes is unverified: LC-A.9-3.
+    ``scene/{name}`` circulates in other clients [X] and which spellings a 14.x
+    server accepts stayed inconclusive on hardware (**LC-A.9-3**), so the
+    documented number builder stays primary and this second name exists only
+    so a confirmed negative is a one-line switch in the consumer, not a
+    rewrite.  A blank name or one carrying ``/`` (which would change the route)
+    refuses with ``argument_out_of_range``.
     """
-    return f"scene/{name}"
-
-
-# ---------------------------------------------------------------------------
-# typed states/details dataclasses
-# ---------------------------------------------------------------------------
-
-
-def _camel(name: str) -> str:
-    head, *rest = name.split("_")
-    return head + "".join(part[:1].upper() + part[1:] for part in rest)
-
-
-def _build[T](cls: type[T], mapping: Mapping[str, str]) -> T:
-    """Instantiate an all-optional states dataclass from a state-uuid mapping.
-
-    Every field defaults to ``None`` when its camelCase wire name is absent — never ``KeyError`` (the WP-7.1 lesson,
-    fork ``lightcontroller.py:287``).
-    """
-    wire = cast("DataclassInstance", cls)
-    return cls(**{f.name: mapping.get(_camel(f.name)) for f in fields(wire)})
+    if not name.strip() or "/" in name:
+        msg = f"{name!r} is not a scene name this block can address"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return f"scene/{name.strip()}"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LightControllerV2States:
-    """State uuids of a LightControllerV2 [D].
-
-    Every state is optional per structure variant — missing is ``None``, never
-    ``KeyError`` [O].
-    """
+    """State uuids of a ``LightControllerV2`` block, per documented state."""
 
     active_moods: str | None = None
     mood_list: str | None = None
@@ -671,13 +734,13 @@ class LightControllerV2States:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LightControllerV2Details:
-    """Typed ``details`` of a LightControllerV2.
+    """The optional master sub-control references [D §LCV2 4080-4086].
 
-    [D] documents ``masterValue`` ("will always be present") and
-    ``masterColor`` (only with colour sub-controls); in the wild
-    ``masterValue`` is **missing on 13 of 20 controllers** [O, fork
-    WP-7.1b] — the contradiction is part of LC-A.9-1, so both ends are
-    optional here.
+    The document says ``masterValue`` "will always be present"; field reality
+    disagrees (the key was missing on 13 of 20 surveyed controllers, [O]
+    **LC-A.9-1**), so both are optional here and a missing key is ``None``,
+    never a key error.  ``masterColor`` legitimately appears only when a
+    ``ColorPickerV2`` sub-control exists.
     """
 
     master_value: str | None = None
@@ -686,7 +749,7 @@ class LightControllerV2Details:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DimmerStates:
-    """State uuids of a Dimmer / EIBDimmer [D Dimmer: position, min, max, step]; all optional [O]."""
+    """State uuids of a ``Dimmer`` block: position plus its own scale."""
 
     position: str | None = None
     min: str | None = None
@@ -696,14 +759,11 @@ class DimmerStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DimmerDetails:
-    """Typed ``details`` of a Dimmer — the v17 section documents none [D, nothing else].
-
-    ``layout`` strings appear in the wild and stay in :attr:`Control.raw`.
-    """
+    """No modelled details on ``Dimmer`` — its scale arrives as states."""
 
 
 class PickerType(StrEnum):
-    """``details.pickerType`` of a ColorPickerV2 [D]."""
+    """``details.pickerType`` [D §ColorPickerV2 2194-2199, 2282-2287]."""
 
     RGB = "Rgb"
     LUMITECH = "Lumitech"
@@ -711,21 +771,23 @@ class PickerType(StrEnum):
 
     @classmethod
     def from_value(cls, value: object) -> PickerType | None:
-        """Map the documented spellings; anything else is ``None``.
-
-        The fork fixture's numeric 0/1/2 is fixture fiction, not the wire [D/O].
-        """
-        if isinstance(value, str):
-            try:
-                return cls(value)
-            except ValueError:
-                return None
+        """Return the picker a detail names, or ``None`` for an unknown or absent one."""
+        if not isinstance(value, str):
+            return None
+        for member in cls:
+            if member.value == value:
+                return member
         return None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ColorPickerV2States:
-    """State uuids of a ColorPickerV2 [D color/sequence/sequenceColorIdx]."""
+    """State uuids of a ``ColorPickerV2`` block.
+
+    There is **no** ``activeScene`` state on this type in v16 or v17 — the
+    ``activeScene`` listings there belong to Lightscene/LightsceneRGB [D
+    absence], so no such field exists here and must not return.
+    """
 
     color: str | None = None
     sequence: str | None = None
@@ -734,7 +796,7 @@ class ColorPickerV2States:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ColorPickerV2Details:
-    """Typed ``details`` of a ColorPickerV2 [D pickerType/TWMin/TWMax]."""
+    """Picker type and the two reported colour-temperature bounds."""
 
     picker_type: PickerType | None = None
     tw_min: int | None = None
@@ -743,11 +805,7 @@ class ColorPickerV2Details:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LightsceneRGBStates:
-    """State uuids of a LightsceneRGB.
-
-    ``active_scene`` and ``color`` are documented [D]; ``red``/``green``/ ``blue`` are observed on real blocks [O]
-    but in no document.
-    """
+    """State uuids of a ``LightsceneRGB`` block."""
 
     active_scene: str | None = None
     color: str | None = None
@@ -758,20 +816,14 @@ class LightsceneRGBStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LightsceneRGBDetails:
-    """Typed ``details`` of a LightsceneRGB [D sceneList].
+    """The scene list, in either shape the field carries."""
 
-    ``scene_list`` keeps the raw value — use :func:`lightscene_scene_lookup` to read it.
-    """
-
-    scene_list: Mapping[str, object] | tuple[object, ...] = ()
+    scene_list: Mapping[str, object] | tuple[object, ...] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CentralControlRef:
-    """One entry of a central object's ``details.controls`` [D Central Objects].
-
-    ``uuid`` is the control's uuid, ``id`` the id for the selectedcontrols command.
-    """
+    """One member of a ``CentralLightController`` [D §Central Objects 1748-1782]."""
 
     uuid: str
     id: int
@@ -779,392 +831,524 @@ class CentralControlRef:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CentralLightControllerDetails:
-    """Typed ``details`` of a CentralLightController [D Central Objects]."""
+    """The members of the central object; entries missing either field are skipped."""
 
     controls: tuple[CentralControlRef, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CentralLightControllerStates:
-    """Central objects carry no own states in the v17 section [D].
+    """No states are modelled for the central object in this scope."""
 
-    The empty type keeps the ``typed_states`` contract uniform.
+
+#: Presence permission bits of the ``presence`` state mask: bit0 is the DisP
+#: input's permission, bit1 the App setting; both must be set [D §LCV2 4146-4152].
+_PRESENCE_DIS_INPUT_BIT: Final[int] = 0b01
+_PRESENCE_APP_SETTING_BIT: Final[int] = 0b10
+_PRESENCE_REQUIRED_BITS: Final[int] = _PRESENCE_DIS_INPUT_BIT | _PRESENCE_APP_SETTING_BIT
+
+
+def _presence_allowed(raw: object) -> bool:
+    """Whether presence may drive the block [D §LCV2 4146-4152].
+
+    Presence is allowed **iff both** bit0 (allowed by the DisP input) and bit1
+    (allowed by the App setting) are set; bit2 (presence used on the control)
+    does not grant permission, and a missing mask is *not allowed*
+    (`ctl-lt-030`).
     """
-
-
-# ---------------------------------------------------------------------------
-# control classes
-# ---------------------------------------------------------------------------
+    mask = bits_of(raw)
+    if mask is None:
+        return False
+    return (mask & _PRESENCE_REQUIRED_BITS) == _PRESENCE_REQUIRED_BITS
 
 
 class LightControllerV2(Control):
-    """LightControllerV2: light scenes ("moods") over circuit sub-controls.
-
-    [D LightControllerV2.] On/off is derived, not streamed: use
-    :func:`lcv2_is_on` with the decoded ``activeMoods``, the master
-    position and the decoded circuit levels. Moods double as HA effects
-    and scenes (B.6/B.7).
-    """
+    """A ``LightControllerV2`` block: moods, circuits, master, presence."""
 
     loxone_type: ClassVar[str] = "LightControllerV2"
 
     @property
     def typed_states(self) -> LightControllerV2States:
-        """The state uuids of this controller (missing states ``None``)."""
-        return _build(LightControllerV2States, self.states)
+        """State uuids of this block."""
+        return LightControllerV2States(
+            active_moods=self.states.get("activeMoods"),
+            mood_list=self.states.get("moodList"),
+            favorite_moods=self.states.get("favoriteMoods"),
+            additional_moods=self.states.get("additionalMoods"),
+            circuit_names=self.states.get("circuitNames"),
+            daylight_config=self.states.get("daylightConfig"),
+            presence=self.states.get("presence"),
+        )
 
     @property
     def typed_details(self) -> LightControllerV2Details:
-        """``masterValue``/``masterColor``; ``None`` ends are normal [O]."""
+        """The master brightness / master colour references."""
         details = self.details
-        master_value = details.get("masterValue")
-        master_color = details.get("masterColor")
         return LightControllerV2Details(
-            master_value=master_value if isinstance(master_value, str) else None,
-            master_color=master_color if isinstance(master_color, str) else None,
+            master_value=_reference(details.get("masterValue")),
+            master_color=_reference(details.get("masterColor")),
         )
+
+    def _sub_control_by_uuid(self, uuid: str | None) -> Control | None:
+        """Find a sub-control by uuid; an absent or unmatched reference is ``None``."""
+        if uuid is None:
+            return None
+        return next((sub for sub in self.sub_controls if sub.uuid == uuid), None)
 
     @property
     def master_control(self) -> Control | None:
-        """The master-brightness sub-control, or ``None`` when there is none.
-
-        13 of the maintainer's 20 controllers have none [O]. Found by the fork rule [O ``lightcontroller.py:239``]:
-        a sub-control whose file key contains ``masterValue`` and whose type is Dimmer or EIBDimmer.
-        """
-        for sub in self.sub_controls:
-            if "masterValue" in sub.uuid and sub.type in ("Dimmer", "EIBDimmer"):
-                return sub
-        return None
+        """The master brightness sub-control, when the block names one."""
+        return self._sub_control_by_uuid(self.typed_details.master_value)
 
     @property
     def master_color_control(self) -> Control | None:
-        """The master-colour (ColorPickerV2) sub-control, or ``None``.
-
-        [D masterColor only with colour circuits.]
-        """
-        for sub in self.sub_controls:
-            if "masterColor" in sub.uuid:
-                return sub
-        return None
+        """The master colour sub-control, present only with a colour circuit."""
+        return self._sub_control_by_uuid(self.typed_details.master_color)
 
     @property
     def circuit_controls(self) -> tuple[Control, ...]:
-        """The circuit sub-controls (Dimmer / Switch / ColorPickerV2).
+        """The light circuits of this block, in structure order.
 
-        Masters excluded — the masters are not circuits [O fork ``lightcontroller.py:245``]. Sub-controls of unknown
-        types stay plain :class:`~aioloxone.structure.model.Control` instances [D policy R4 §3.8].
+        Circuit types are ``Dimmer``, ``ColorPickerV2`` and ``Switch`` [D §LCV2
+        Subcontrols 4218-4235], and the sub-controls are "one per light circuit
+        plus optional master brightness and master colour" [D §LCV2 4218-4235] —
+        the two master references are separate roles, so they are excluded here.
+        That also keeps the two axes of §On-state apart: the circuit axis and the
+        master axis are asked in that order, and counting the master's own
+        sub-control as a circuit would collapse them.  A sub-control of any other
+        type is not a circuit either — a fictional or unknown type contributes no
+        level.  A project that points a master reference *at* one of its
+        circuits therefore loses that circuit here and gains it on
+        :attr:`master_control` / :attr:`master_color_control` [O — the synthetic
+        house names its ``AI2`` picker as the master colour].
         """
-        return tuple(
-            sub for sub in self.sub_controls if "masterValue" not in sub.uuid and "masterColor" not in sub.uuid
-        )
+        details = self.typed_details
+        masters = {uuid for uuid in (details.master_value, details.master_color) if uuid is not None}
+
+        return tuple(sub for sub in self.sub_controls if sub.type in CIRCUIT_LEVEL_STATES and sub.uuid not in masters)
 
     def decode(self, state_name: str, raw: object) -> object | None:
-        """Decode one streamed state value [D LightControllerV2 States].
+        """Decode one documented state of this block (§States and details).
 
-        ``activeMoods``/``favoriteMoods``/``additionalMoods`` → ``tuple[int, ...] | None``; ``moodList`` →
-        ``tuple[Mood, ...]``; ``presence`` → ``int | None`` (bitmask); ``circuitNames``/``daylightConfig`` → the
-        parsed JSON value or ``None``. Unknown names → ``None``.
+        Mood states decode to tuples of mood-id **texts**; ``circuitNames`` and
+        ``daylightConfig`` to their parsed JSON shape; ``presence`` to the
+        boolean "may presence drive this block".  An unknown state name and an
+        unreadable value are both ``None``.
         """
-        decoded: object | None
-        match state_name:
-            case "activeMoods" | "favoriteMoods" | "additionalMoods":
-                decoded = self._decode_mood_ids(raw)
-            case "moodList":
-                decoded = parse_mood_list(raw)
-            case "presence":
-                value = _strict_number(raw)
-                decoded = int(value) if value is not None and value.is_integer() else None
-            case "circuitNames" | "daylightConfig":
-                decoded = _decode_json_state(raw)
-            case _:
-                decoded = None
-        return decoded
+        if state_name in ("activeMoods", "favoriteMoods", "additionalMoods"):
+            return _mood_ids_of(raw)
 
-    @staticmethod
-    def _decode_mood_ids(raw: object) -> tuple[int, ...] | None:
-        """Return the mood ids of a JSON array (string or parsed), or ``None``.
-
-        [D activeMoods "a list of mood ids".]
-        """
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except (json.JSONDecodeError, TypeError):
-                return None
-        if not isinstance(raw, list):
-            return None
-        ids = [lcv2_mood_id(entry) for entry in raw]
-        return tuple(entry for entry in ids if entry is not None)
+        if state_name == "moodList":
+            return parse_mood_list(raw)
+        if state_name in ("circuitNames", "daylightConfig"):
+            parsed = _json_value(raw)
+            return parsed if isinstance(parsed, Mapping) else None
+        if state_name == "presence":
+            return _presence_allowed(raw)
+        return None
 
     def command_turn_on(self, mood_list: Iterable[Mood | Mapping[str, object]] | None = None) -> str:
-        """Build the plain turn-on command [I].
-
-        Prefers the all-on mood, then the first non-off mood, then ``plus`` — :func:`lcv2_plain_turn_on_command`,
-        unverified (LC-A.9-1).
-        """
+        """Turn the block on with its mood vocabulary (§Commands) [D absence of ``on``]."""
         return lcv2_plain_turn_on_command(mood_list)
 
     def command_turn_off(self) -> str:
-        """Build the turn-off command: ``changeTo/0`` [D "moodID 0 is always off"]."""
-        return "changeTo/0"
+        """Deactivate every mood: the off mood id ``"0"`` [D §LCV2 4161]."""
+        return f"changeTo/{_OFF_MOOD_ID}"
 
-    def command_change_mood(self, mood_id: int) -> str:
-        """Build the command that activates one mood, deactivating the rest [D]."""
-        return f"changeTo/{mood_id}"
+    def command_change_mood(self, mood_id: int | str) -> str:
+        """Change to one mood [D §LCV2 4159-4160].
+
+        The token goes out verbatim; a value that is not a mood id, or one
+        carrying ``/``, refuses with ``argument_out_of_range``.  Membership of
+        the block's mood list is the enumeration rule (`ctl-lt-025`) and lives
+        in :func:`lcv2_change_mood_command`; a structure-only control has no
+        streamed ``moodList`` to check against, so it passes ``None`` there —
+        unknown is unknown, never a validation error.
+        """
+        return lcv2_change_mood_command(None, mood_id)
 
     def command_plus(self) -> str:
-        """Build the next-mood command [D ``plus``]."""
+        """Next mood [D §LCV2 4204-4205]."""
         return "plus"
 
     def command_minus(self) -> str:
-        """Build the previous-mood command [D ``minus``]."""
+        """Previous mood [D §LCV2 4206-4207]."""
         return "minus"
 
-    def command_learn(self, mood_id: int, name: str) -> str:
-        """Build the command that learns current outputs into a mood [D]."""
-        return f"learn/{mood_id}/{name}"
+    def command_learn(self, mood_id: int | str, name: str) -> str:
+        """Learn the current outputs into a mood, or rename it [D §LCV2 4198-4201].
+
+        Both arguments go out verbatim, and either carrying ``/`` would move
+        the route rather than the mood, so it refuses with
+        ``argument_out_of_range`` (the same reasoning as the mood token).  That
+        "moodIds < 8 are linked to the appropriate T5 Input" is a fact about
+        the device, not a client-side refusal, and no builder consults it [S].
+        """
+        token = lcv2_mood_id(mood_id)
+        if token is None or "/" in token or not name.strip() or "/" in name:
+            msg = f"cannot learn mood {mood_id!r} as {name!r}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        return f"learn/{token}/{name}"
 
     def command_presence(self, *, enabled: bool) -> str:
-        """Build the presence enable/disable command [D ``presence/{on,off}``]."""
+        """Enable or disable presence on the block [D §LCV2 4227-4228]."""
         return "presence/on" if enabled else "presence/off"
 
 
-def _decode_json_state(raw: object) -> object | None:
-    """Return the parsed JSON of a streamed object/array state, or ``None``."""
-    if isinstance(raw, str):
-        try:
-            parsed: object = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            return None
-        return parsed
-    return raw if isinstance(raw, dict | list) else None
+def _reference(value: object) -> str | None:
+    """Read a detail that names a sub-control by uuid.
+
+    Text is returned trimmed, so the consumer can follow it.  An empty or blank
+    string, a non-text value and a missing detail are all *no reference*: a
+    whitespace uuid resolves to no control, and README §Value reading rule 3
+    makes an unreadable value *no information* rather than a reference the
+    consumer cannot chase [O LC-A.9-1 — the field hands over ``""`` and missing
+    keys for the same absent master].
+    """
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    return trimmed or None
+
+
+def lcv2_circuit_level(circuit_type: str, raw: object) -> float | None:
+    """Read one circuit's brightness as 0-100 percent (§States and details).
+
+    ``Dimmer`` passes its ``position`` through, ``ColorPickerV2`` the brightness
+    component of its ``color`` (``v`` of an ``hsv(...)``, brightness of a
+    ``temp(...)``), and ``Switch`` reads as 0 % or 100 %.  A circuit type this
+    map does not hold, and an unreadable value, are ``None`` — no level
+    information, which is not the same fact as 0 % (`ctl-lt-008`).
+    """
+    state = CIRCUIT_LEVEL_STATES.get(circuit_type)
+    if state is None:
+        return None
+    if state == "position":
+        return raw_number(raw)
+    if state == "color":
+        return _color_level(raw)
+    level = digital_value_is_on(raw)
+    return None if level is None else (100.0 if level else 0.0)
+
+
+def _color_level(raw: object) -> float | None:
+    """Return the brightness component of a ``ColorPickerV2`` colour reading."""
+    color = parse_color(raw)
+    if isinstance(color, HsvColor):
+        return color.value
+    if isinstance(color, TempColor):
+        return color.brightness
+    return None
 
 
 class Dimmer(Control):
-    """Dimmer circuit or standalone dimmer block.
-
-    [D Dimmer: states ``position``/``min``/``max``/``step``; commands ``on`` (last known position), ``off``,
-    ``{pos}``. Brightness rescales to the streamed min/max span — see :func:`percent_to_position` [O live-verified].
-    """
+    """A ``Dimmer`` circuit on its own ``min``/``max``/``step`` scale."""
 
     loxone_type: ClassVar[str] = "Dimmer"
 
     @property
     def typed_states(self) -> DimmerStates:
-        """The state uuids of this dimmer (missing states ``None``)."""
-        return _build(DimmerStates, self.states)
+        """State uuids of this block."""
+        return DimmerStates(
+            position=self.states.get("position"),
+            min=self.states.get("min"),
+            max=self.states.get("max"),
+            step=self.states.get("step"),
+        )
 
     @property
     def typed_details(self) -> DimmerDetails:
-        """The v17 Dimmer section documents no details."""
+        """No modelled details; the block's scale is streamed as states."""
         return DimmerDetails()
 
     def decode(self, state_name: str, raw: object) -> float | None:
-        """Decode a position/min/max/step stream to a finite float [D].
+        """Decode ``position``, ``min``, ``max`` or ``step`` as numbers.
 
-        ``None`` for a non-numeric feed or an unknown state name.
+        A boolean is not a number and any other unreadable payload is
+        ``None`` — no information, never 0.0 (§Dimmer, README rule 2).
         """
-        if state_name in self.typed_states.__dataclass_fields__:
-            return _strict_number(raw)
+        if state_name in ("position", "min", "max", "step"):
+            return raw_number(raw)
+
         return None
 
     def command_on(self) -> str:
-        """Build the switch-on command (last known position) [D ``on``]."""
+        """Last known position [D §Dimmer 2459-2460]."""
         return "on"
 
     def command_off(self) -> str:
-        """Build the switch-off command (position goes to 0) [D ``off``]."""
+        """Disable and set position to 0 [D §Dimmer 2461-2462]."""
         return "off"
 
     def command_set_position(self, position: float) -> str:
-        """Build the absolute-position command [D ``{pos}``, clamped server-side]."""
-        return f"{position:g}"
+        """Set a position — and reach 0 through ``off``, never through a bare 0.
+
+        The documented clamp raises a position under the block's minimum to the
+        minimum [D §Dimmer 2465-2466, the document's own "over min" misprint],
+        so a wire ``0`` on a min-above-zero circuit can come back lit; the
+        documented route to 0 is ``off`` [D §Dimmer 2461-2462].  **An explicit
+        0 % is therefore honoured by the "was it provided" check and then sent
+        as ``off``** (`ctl-lt-009`) [I — **LC-G.14-1** for the write direction;
+        the ``off`` → position 0 effect itself is [D]].  Owner decision N7 keeps
+        its meaning: 0 % never falls through to the last level or a default.
+        """
+        clamped = number_argument(position, maximum=100.0)
+        if clamped <= 0:
+            return "off"
+        return format_wire_number(clamped)
 
 
 class EIBDimmer(Dimmer):
-    """An ``EIBDimmer`` — handled by the fork like a Dimmer.
+    """An ``EIBDimmer``: exactly a ``Dimmer`` under another name.
 
-    Named by no Structure File version [R, R4 §3.8 / skill controls.md]; it behaves like a Dimmer [O via the fork].
+    Same states, same commands [R control-classes.md + S].  The name is absent
+    from both structure-file documents and present in the Config binary's type
+    inventory [R wire-type census].
     """
 
     loxone_type: ClassVar[str] = "EIBDimmer"
 
 
 class ColorPickerV2(Control):
-    """ColorPickerV2 circuit or standalone picker: RGB, TunableWhite or Lumitech.
-
-    The variant comes from ``details.pickerType`` [D ColorPickerV2]. The ``color`` state carries either an
-    ``hsv(...)`` or a ``temp(...)`` string [D]; the picker's documented commands are ``hsv()``, ``temp()``,
-    ``setBrightness/{value}``, ``daylight()`` and the sequence commands — there is **no** ``on`` command [D], and an
-    unknown command still answers ``Code 200`` (AGENTS.md rule 7), so off is ``setBrightness/0`` [O fork].
-    """
+    """A ``ColorPickerV2`` colour circuit (a ``LightControllerV2`` sub-control)."""
 
     loxone_type: ClassVar[str] = "ColorPickerV2"
 
     @property
     def typed_states(self) -> ColorPickerV2States:
-        """The state uuids of this picker (missing states ``None``)."""
-        return _build(ColorPickerV2States, self.states)
+        """State uuids of this block — no ``activeScene`` (that state is fiction)."""
+        return ColorPickerV2States(
+            color=self.states.get("color"),
+            sequence=self.states.get("sequence"),
+            sequence_color_idx=self.states.get("sequenceColorIdx"),
+        )
 
     @property
     def typed_details(self) -> ColorPickerV2Details:
-        """``pickerType`` / ``TWMin`` / ``TWMax`` [D]."""
-        details = self.details
+        """Picker type and the reported kelvin bounds (``None`` when unreported)."""
+        low = _detail_number_opt(self.details, ("TWMin", "minKelvin"))
+        high = _detail_number_opt(self.details, ("TWMax", "maxKelvin"))
         return ColorPickerV2Details(
-            picker_type=PickerType.from_value(details.get("pickerType")),
-            tw_min=_opt_int(details.get("TWMin", details.get("minKelvin"))),
-            tw_max=_opt_int(details.get("TWMax", details.get("maxKelvin"))),
+            picker_type=PickerType.from_value(self.details.get("pickerType")),
+            tw_min=low,
+            tw_max=high,
         )
 
     @property
     def color_temp_range(self) -> tuple[int, int]:
-        """This picker's colour-temperature range.
-
-        [D/I, :func:`color_temp_range`, unverified LC-A.9-2].
-        """
+        """This picker's kelvin range, with the documented key fallback."""
         return color_temp_range(self.details)
 
     def decode(self, state_name: str, raw: object) -> HsvColor | TempColor | int | None:
-        """Decode ``color`` via :func:`parse_color`.
+        """Decode ``color`` or ``sequenceColorIdx``.
 
-        ``sequenceColorIdx`` → ``int`` (-1 = no sequence active [D]); ``sequence`` (a JSON object) and unknown names
-        → ``None`` (stays raw).
+        ``sequenceColorIdx`` ``-1`` means the sequence is inactive and decodes
+        to ``None`` — no index — while ``0`` is a valid first index [D
+        §ColorPickerV2 2225-2229; `ctl-lt-031`].  The ``sequence`` object is a
+        display descriptor this model does not decode.
         """
         if state_name == "color":
             return parse_color(raw)
+
         if state_name == "sequenceColorIdx":
-            value = _strict_number(raw)
-            return int(value) if value is not None and value.is_integer() else None
+            index = whole_number(raw)
+            return None if index is None or index == -1 else index
         return None
 
     def command_hsv(self, hue: float, saturation: float, value: float) -> str:
-        """Build the set-RGB-colour command [D ``hsv({hue},{saturation},{value})``]."""
+        """Set a colour on the documented domain, clamped before building."""
         return hsv_command(hue, saturation, value)
 
     def command_temp(self, brightness: float, kelvin: int) -> str:
-        """Build the set-temperature command [D ``temp({brightness},{temperature})``]."""
-        return temp_command(brightness, kelvin)
+        """Set a colour temperature, clamped into this picker's own range."""
+        return temp_command(brightness, _clamp_kelvin(kelvin, self.color_temp_range))
 
     def command_set_brightness(self, value: float) -> str:
-        """Build the set-brightness command [D ``setBrightness/{value}``, 0 = off]."""
-        return f"setBrightness/{value:g}"
+        """Set the brightness percent [D §ColorPickerV2 2259-2260].
+
+        An explicit 0 % sends 0 % and does not drop the write (`ctl-lt-017`);
+        whether the block then reads as *off* is field behaviour [I —
+        **LC-A.9-2**] and does not change the segment.
+        """
+        return f"setBrightness/{format_wire_number(_clamp_percent(value))}"
 
     def command_turn_off(self) -> str:
-        """Build the off command as ``setBrightness/0``.
+        """Return the field's off route: ``setBrightness/0``.
 
-        The documented vocabulary [D]; there is no ``on``/``off`` command list entry [D, absence].
+        This type has **no** ``on`` and no documented ``off`` command [D
+        absence]; an unknown command would still answer ``Code 200`` [O], so
+        turning off never invents one and sends the zero-brightness write
+        instead [I — **LC-A.9-2**].
         """
-        return "setBrightness/0"
+        return self.command_set_brightness(0.0)
+
+
+def _detail_number_opt(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
+    """First whole number under ``keys``, or ``None`` when the block reports neither."""
+    for key in keys:
+        number = whole_number(details.get(key))
+        if number is not None:
+            return number
+    return None
 
 
 class LightControllerSwitch(Switch):
-    """The Loxone ``Switch`` circuit of a LightControllerV2.
+    """The circuit-side view of a light controller's ``Switch`` circuit.
 
-    The circuit shares its Loxone type with the standalone ``Switch`` block, so the registry resolves both to
-    :class:`~aioloxone.controls.inputs.Switch` (one name per type, ``aioloxone.controls.build_registry``). This
-    documented alias exists for consumers (B.6) that want to name the light-entity view of an LCV2 switch circuit
-    distinctly; behaviour is identical [D Switch states and commands, D LightControllerV2 Subcontrols].
+    The wire type string of a ``LightControllerV2`` circuit **is** ``Switch``,
+    so the registry resolves that name to :class:`aioloxone.controls.inputs.Switch`
+    and this class is deliberately **not** in :data:`TYPES`: registering the
+    same wire name twice is a build error by ``controls/__init__.py``.  It
+    exists so a consumer can name the circuit role and so a light-controller
+    helper can accept ``Switch`` circuits without importing the inputs family.
     """
 
-    loxone_type: ClassVar[str] = "Switch"
+    loxone_type: ClassVar[str] = ""
 
 
 class LightsceneRGB(Control):
-    """LightsceneRGB: an RGB scene controller.
-
-    [D LightsceneRGB: states ``activeScene``/``color``, commands ``on`` (all on), ``off`` (scene 0),
-    ``{sceneNumber}``, ``{sceneNumber}/learn``; **no colour-set command is documented** [D, absence].
-    ``red``/``green``/``blue`` states are observed [O]. The fork's write path (``scene/{name}``) matched nothing
-    documented and the 2026-09-10 live check was inconclusive (F#22) — see :func:`lightscene_scene_command_by_name`
-    and LC-A.9-3.
-    """
+    """A ``LightsceneRGB`` scene block: scenes by number, colour read-only."""
 
     loxone_type: ClassVar[str] = "LightsceneRGB"
 
     @property
     def typed_states(self) -> LightsceneRGBStates:
-        """The state uuids of this block (missing states ``None``)."""
-        return _build(LightsceneRGBStates, self.states)
+        """State uuids of this block.
+
+        ``red``/``green``/``blue`` are absent from the v17 section and listed in
+        the RE type inventory [R control-types.json]; they are optional, so a
+        block that does not report them simply has ``None`` here.
+        """
+        return LightsceneRGBStates(
+            active_scene=self.states.get("activeScene"),
+            color=self.states.get("color"),
+            red=self.states.get("red"),
+            green=self.states.get("green"),
+            blue=self.states.get("blue"),
+        )
 
     @property
     def typed_details(self) -> LightsceneRGBDetails:
-        """``sceneList`` raw [D]; read it with :func:`lightscene_scene_lookup`."""
+        """The scene list in whichever shape the project carries it."""
         scene_list = self.details.get("sceneList")
-        if isinstance(scene_list, list | tuple):
-            return LightsceneRGBDetails(scene_list=tuple(scene_list))
+        kept: Mapping[str, object] | tuple[object, ...]
         if isinstance(scene_list, Mapping):
-            return LightsceneRGBDetails(scene_list=MappingProxyType(dict(scene_list)))
-        return LightsceneRGBDetails()
+            kept = MappingProxyType(dict(scene_list))
+        elif isinstance(scene_list, list | tuple):
+            kept = tuple(scene_list)
+        else:
+            kept = MappingProxyType({})
+        return LightsceneRGBDetails(scene_list=kept)
 
     def scene_options(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Return this block's ``(options, raw_labels)`` [I].
-
-        See :func:`lightscene_scene_lookup`, unverified (LC-A.9-3).
-        """
+        """Return this block's ``(scene ids, labels)`` pair (§LightsceneRGB)."""
         return lightscene_scene_lookup(self.details)
 
     def decode(self, state_name: str, raw: object) -> HsvColor | TempColor | int | None:
-        """Decode ``color`` via :func:`parse_color`.
+        """Decode ``activeScene``, ``color`` or a per-channel ``red``/``green``/``blue``.
 
-        ``activeScene`` and the observed ``red``/``green``/``blue`` → ``int`` [O]; unknown names → ``None``.
+        The colour grammar matches ColorPickerV2's, and reads tolerate the
+        spaced spelling the document's own sample uses [D §LightsceneRGB
+        4260-4262].  There is no colour-set command for this type [D absence].
         """
+        if state_name == "activeScene":
+            return whole_number(raw)
         if state_name == "color":
             return parse_color(raw)
-        if state_name in ("activeScene", "red", "green", "blue"):
-            value = _strict_number(raw)
-            return int(value) if value is not None and value.is_integer() else None
+
+        if state_name in ("red", "green", "blue"):
+            return whole_number(raw)
         return None
 
     def command_on(self) -> str:
-        """Build the all-on command [D ``on``: "All on"]."""
+        """All on [D §LightsceneRGB 4266-4267]."""
         return "on"
 
     def command_off(self) -> str:
-        """Build the command that enables lightscene 0 ("All off") [D ``off``]."""
+        """Scene 0, "all off" [D §LightsceneRGB 4264-4265]."""
         return "off"
 
+    def _scene_segment(self, scene_number: int) -> str:
+        """Return the scene argument, with the enumeration rule applied to this block.
+
+        Scene ids are an **enumeration** (README §Arguments out of range): when
+        the block reports a ``sceneList`` in its details, a number outside it
+        refuses with ``argument_out_of_range`` and never reaches the wire, for
+        the same reason a mood id does (`ctl-lt-025`) — an unknown command also
+        answers ``Code 200`` [O]. A block that reports no list has nothing to
+        check against, so the documented number passes through.
+        """
+        segment = lightscene_scene_command(scene_number)
+        options, _labels = self.scene_options()
+        if options and segment not in options:
+            allowed = ", ".join(options)
+            msg = f"scene {scene_number} is not in this block's scene list ({allowed})"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        return segment
+
     def command_scene(self, scene_number: int) -> str:
-        """Build the activate-scene command [D ``{sceneNumber}``]."""
-        return lightscene_scene_command(scene_number)
+        """Activate a scene by number — the documented spelling (`ctl-lt-018`)."""
+        return self._scene_segment(scene_number)
 
     def command_learn(self, scene_number: int) -> str:
-        """Build the override-scene-with-current-colour command [D].
+        """Overwrite a scene with the current colour [D §LightsceneRGB 4270-4273].
 
-        (``{sceneNumber}/learn``; no new scene is created.)
+        It never creates a missing scene, and a scene the block does not list
+        refuses with the same word as the activate command. The by-name spelling
+        of both commands waits behind :func:`lightscene_scene_command_by_name`
+        until **LC-A.9-3** answers what a 14.x server accepts.
         """
-        return f"{scene_number}/learn"
+        return f"{self._scene_segment(scene_number)}/learn"
+
+
+def _central_reference(entry: object) -> CentralControlRef | None:
+    """Read one ``details.controls`` element, or ``None`` when it names nothing.
+
+    A member needs **both** halves — a uuid the consumer can resolve and a
+    whole-number id — so an entry that is not an object, or that carries one
+    half and not the other, is skipped instead of becoming a reference that
+    resolves to no control [D §Central Objects 1748-1782 ("skip entries missing
+    either")].
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    uuid = _reference(entry.get("uuid"))
+    identifier = whole_number(entry.get("id"))
+    if uuid is None or identifier is None:
+        return None
+    return CentralControlRef(uuid=uuid, id=identifier)
 
 
 class CentralLightController(Control):
-    """CentralLightController: a cross-project group of light controls.
+    """The central light object: a member list, and no commands of its own.
 
-    Model only for 1.0 (WP-A.9): [D Central Objects] types it through ``details.controls``; the
-    ``selectedcontrols/{ids}/{command}`` and ``setMoods/...`` commands stay unmodelled until a consumer needs them.
+    Model-only, like every central object [D §Central Objects 1736-1784].  The
+    documented ``selectedcontrols/…`` dispatch and ``setMoods`` are out of
+    modelled scope (WP-R §5.6), so consumers drive the members directly.
     """
 
     loxone_type: ClassVar[str] = "CentralLightController"
 
     @property
     def typed_states(self) -> CentralLightControllerStates:
-        """Central objects carry no own documented states [D]."""
+        """No states are modelled for this object."""
         return CentralLightControllerStates()
 
     @property
     def typed_details(self) -> CentralLightControllerDetails:
-        """The referenced controls [D Central Objects ``controls``]."""
-        refs: list[CentralControlRef] = []
+        """``details.controls`` → member references, skipping incomplete entries."""
         entries = self.details.get("controls")
-        if isinstance(entries, list):
-            for entry in entries:
-                if not isinstance(entry, Mapping):
-                    continue
-                uuid = entry.get("uuid")
-                control_id = _opt_int(entry.get("id"))
-                if isinstance(uuid, str) and uuid and control_id is not None:
-                    refs.append(CentralControlRef(uuid=uuid, id=control_id))
-        return CentralLightControllerDetails(controls=tuple(refs))
+        candidates = entries if isinstance(entries, list) else ()
+        return CentralLightControllerDetails(
+            controls=tuple(ref for entry in candidates if (ref := _central_reference(entry)) is not None),
+        )
 
 
+#: The classes this module registers [D §LCV2 control types].  The registry
+#: itself is the package's :func:`aioloxone.controls.build_registry`: a
+#: name registered twice, by this module or any other, is a build error raised
+#: there (README §Registration), so this is a plain tuple and no lane edits
+#: another lane's file to add a line.
 TYPES: tuple[type[Control], ...] = (
     LightControllerV2,
     Dimmer,
@@ -1173,9 +1357,3 @@ TYPES: tuple[type[Control], ...] = (
     LightsceneRGB,
     CentralLightController,
 )
-"""The Loxone types this module registers.
-
-``Switch`` (the LCV2 circuit type) is registered by
-:mod:`aioloxone.controls.inputs` — one name may only be registered once
-(``build_registry`` raises otherwise) — see :class:`LightControllerSwitch`.
-"""

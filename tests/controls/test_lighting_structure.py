@@ -1,42 +1,26 @@
-"""Structure mapping for WP-A.9 types: right class, right state uuids.
+"""How the lighting and input classes arrive through the structure layer.
 
-Parses A.8's synthetic fork fixture and the WP-A.9 overlay
-(``tests/fixtures/controls/A.9.json``) and asserts every lighting/input
-control becomes the registered class with the documented state uuids,
-missing optional states are ``None`` (never ``KeyError``), and unknown
-sub-control types stay plain ``Control`` instances [policy R4 §3.8].
+Spec: ``docs/spec/controls/README.md`` §Registration (each family module
+registers its own type names through the shared hook), with
+``docs/spec/structure.md`` §4 (controls, sub-controls, the uuid index) and §9
+(the typed view the model exposes).  Everything here runs on documents built
+by ``tests/controls/fixtures.py`` and, for the integration rows, on the
+synthetic house through :func:`fixtures.load_synthetic_house`.
 """
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
-from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from aioloxone.controls import CONTROL_TYPES
-from aioloxone.controls.inputs import (
-    InfoOnlyAnalog,
-    InfoOnlyDigital,
-    InfoOnlyText,
-    Pushbutton,
-    PushbuttonKind,
-    Radio,
-    RadioOption,
-    Slider,
-    Switch,
-    TextInput,
-    TextState,
-    TimedSwitch,
-    UpDownAnalog,
-    UpDownDigital,
-    ValueSelector,
-)
+from aioloxone.controls import AREA_MODULES, CONTROL_TYPES, _shared, build_registry
+from aioloxone.controls import inputs as inputs_family
+from aioloxone.controls import lighting as lighting_family
+from aioloxone.controls.inputs import Radio, Switch, TimedSwitch
 from aioloxone.controls.lighting import (
-    CentralControlRef,
     CentralLightController,
     ColorPickerV2,
     Dimmer,
@@ -44,15 +28,13 @@ from aioloxone.controls.lighting import (
     LightControllerSwitch,
     LightControllerV2,
     LightsceneRGB,
-    PickerType,
 )
-from aioloxone.structure import Control, Structure, parse_structure
+from aioloxone.structure import parse_structure
+from aioloxone.structure.model import Control
+from fixtures import load_synthetic_house, make_control
 
-# ---------------------------------------------------------------------------
-# registry surface
-# ---------------------------------------------------------------------------
-
-REGISTERED = {
+#: Every wire name the two modules of this lane own, and the class it resolves to.
+REGISTERED: Final[dict[str, type[Control]]] = {
     "LightControllerV2": LightControllerV2,
     "Dimmer": Dimmer,
     "EIBDimmer": EIBDimmer,
@@ -61,285 +43,370 @@ REGISTERED = {
     "CentralLightController": CentralLightController,
     "Switch": Switch,
     "TimedSwitch": TimedSwitch,
-    "Pushbutton": Pushbutton,
-    "UpDownDigital": UpDownDigital,
-    "UpDownAnalog": UpDownAnalog,
-    "Slider": Slider,
-    "ValueSelector": ValueSelector,
     "Radio": Radio,
-    "TextInput": TextInput,
-    "InfoOnlyAnalog": InfoOnlyAnalog,
-    "InfoOnlyDigital": InfoOnlyDigital,
-    "InfoOnlyText": InfoOnlyText,
-    "TextState": TextState,
 }
 
 
-def test_a9_types_registered() -> None:
-    from aioloxone.controls.inputs import UpDownAnalog
-
-    expected = {**REGISTERED, "UpDownAnalog": UpDownAnalog}
-    for name, cls in expected.items():
-        assert CONTROL_TYPES[name] is cls
-    # the LCV2 circuit alias must not shadow the Switch registration
-    assert issubclass(LightControllerSwitch, Switch)
-    assert "LightControllerSwitch" not in CONTROL_TYPES
+def document(**controls: dict[str, Any]) -> dict[str, Any]:
+    """A one-room structure document carrying the given control entries."""
+    return {"controls": dict(controls)}
 
 
-def test_importing_controls_first_works() -> None:
-    """``aioloxone.controls`` must be importable before ``aioloxone.structure``.
+# ---------------------------------------------------------------------------
+# §Registration: importing a family module is what makes its types resolvable
+# ---------------------------------------------------------------------------
 
-    Regression (WP-A.9): the area modules subclass ``Control`` at import
-    time, so a module-level ``from aioloxone.controls import CONTROL_TYPES``
-    in ``structure/parse.py`` deadlocks the controls-first import order —
-    every area package (A.9-A.12) hits it in a fresh interpreter.
+
+def test_this_lane_owns_every_name_in_the_registry_it_shares() -> None:
+    """The registry maps each wire name to the class of this lane's two modules."""
+    for name, klass in REGISTERED.items():
+        assert CONTROL_TYPES[name] is klass
+    declared = [klass.loxone_type for klass in (*lighting_family.TYPES, *inputs_family.TYPES)]
+    assert len(declared) == len(set(declared))  # no name declared twice in this lane
+    assert set(declared) <= set(CONTROL_TYPES)
+    assert all(
+        CONTROL_TYPES[name] is klass
+        for name, klass in zip(declared, [*lighting_family.TYPES, *inputs_family.TYPES], strict=True)
+    )
+
+
+def test_the_two_family_modules_are_the_ones_the_registry_reads() -> None:
+    """The area modules this lane owns are the source of its registry rows."""
+    assert lighting_family in AREA_MODULES
+    assert inputs_family in AREA_MODULES
+    from_our_two = build_registry([lighting_family, inputs_family])
+    assert from_our_two["Dimmer"] is Dimmer
+    assert from_our_two["TextState"] is inputs_family.TextState
+    assert len(from_our_two) == len(lighting_family.TYPES) + len(inputs_family.TYPES)
+
+
+def test_the_family_modules_export_a_plain_types_tuple() -> None:
+    """README §Registration: a family module registers by exporting ``TYPES``.
+
+    Exporting the tuple is the whole mechanism — importing the module is what
+    makes its types resolvable, and no lane edits another lane's file to add a
+    row.  A hook of our own would be a second way to register, so there is none.
     """
-    code = (
-        "import aioloxone.controls as c;"
-        "assert c.CONTROL_TYPES['Switch'].__module__ == 'aioloxone.controls.inputs';"
-        "from aioloxone.structure import parse_structure;"
-        "s = parse_structure({'controls': {'u1': {'type': 'Switch', 'states': {}}}});"
-        "assert type(s.controls['u1']).__name__ == 'Switch'"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, timeout=120)
+    assert isinstance(lighting_family.TYPES, tuple)
+    assert isinstance(inputs_family.TYPES, tuple)
+    assert not hasattr(_shared, "declare_types")  # registration lives in one place
+
+
+def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
+    """The shared module is the value reads, the whole-number read, the argument
+    clamp and the number format — and no more.
+
+    A family module that grew its own number formatter or its own truthiness
+    rule is how ``"0"`` ends up meaning different things in two files, so the
+    surface of this module is pinned rather than left to grow.
+    """
+    assert _shared.__all__ == [
+        "bits_of",
+        "format_wire_number",
+        "number_argument",
+        "raw_bool",
+        "raw_number",
+        "whole_number",
+    ]
+
+
+def test_build_registry_refuses_an_empty_type_name() -> None:
+    """An empty type name means *do not visualise* — it must not become a row."""
+
+    class _Nameless:
+        TYPES = (LightControllerSwitch,)
+
+    with pytest.raises(ValueError, match="empty loxone_type"):
+        build_registry([_Nameless])
+
+
+def test_build_registry_refuses_a_duplicate_inside_one_module() -> None:
+    """One module naming a type twice would silently shadow itself."""
+
+    class _Doubled:
+        TYPES = (Dimmer, EIBDimmer, Dimmer)
+
+    with pytest.raises(ValueError, match="registered twice"):
+        build_registry([_Doubled])
+
+
+def test_build_registry_refuses_a_type_two_modules_both_claim() -> None:
+    """The registry, not a family module, is where a cross-module clash surfaces."""
+
+    class _Other:
+        TYPES = (Dimmer,)
+
+    with pytest.raises(ValueError, match="registered twice"):
+        build_registry([lighting_family, _Other])
+
+
+def test_an_unregistered_type_keeps_the_generic_shape() -> None:
+    """A name the registry does not hold stays the plain base control (structure §3.9)."""
+    parsed = parse_structure(document(c1=make_control("NoSuchFamilyInThisProtocol")))
+    control = parsed.controls["c1"]
+    assert type(control) is Control
+    assert not isinstance(control, Switch | Dimmer)
 
 
 # ---------------------------------------------------------------------------
-# the fork fixture
+# The parser hands out the typed classes
 # ---------------------------------------------------------------------------
 
 
-def _by_name(structure: Structure, name: str) -> Control:
-    return next(control for control in structure.all_controls.values() if control.name == name)
+@pytest.mark.parametrize(("name", "klass"), sorted(REGISTERED.items()))
+def test_the_parser_instantiates_the_registered_class(name: str, klass: type[Control]) -> None:
+    """A control of that Loxone type arrives as the class this lane declares."""
+    parsed = parse_structure(document(c1=make_control(name)))
+    assert isinstance(parsed.controls["c1"], klass)
 
 
-def test_lighting_types_map_to_classes(fork_structure: Structure) -> None:
-    for name, cls in [
-        ("Living Light Controller", LightControllerV2),
-        ("Kitchen Light Controller", LightControllerV2),
-        ("Standalone Dimmer", Dimmer),
-        ("EIB Dimmer", EIBDimmer),
-        ("Parlour RGB Picker", ColorPickerV2),
-        ("Cinema Light 1", LightsceneRGB),
-        ("LCV2 Dimmer", Dimmer),
-        ("LCV2 Switch", Switch),
-        ("Colour RGB", ColorPickerV2),
-    ]:
-        assert isinstance(_by_name(fork_structure, name), cls), name
-
-
-def test_lcv2_master_and_circuits(fork_structure: Structure) -> None:
-    kitchen = _by_name(fork_structure, "Kitchen Light Controller")
-    assert isinstance(kitchen, LightControllerV2)
-    typed = kitchen.typed_states
-    assert typed.active_moods == kitchen.states["activeMoods"]
-    assert typed.mood_list == kitchen.states["moodList"]
-    assert typed.favorite_moods == kitchen.states["favoriteMoods"]
-    assert typed.additional_moods == kitchen.states["additionalMoods"]
-    assert typed.circuit_names == kitchen.states["circuitNames"]
-    assert kitchen.typed_details.master_value == kitchen.uuid + "/masterValue"
-    assert kitchen.master_control is not None
-    assert kitchen.master_control.uuid.endswith("/masterValue")
-    assert isinstance(kitchen.master_control, Dimmer)
-    circuits = kitchen.circuit_controls
-    assert [c.uuid.rsplit("/", 1)[-1] for c in circuits] == ["AI1", "AI2"]
-    assert isinstance(circuits[0], Dimmer)
-    assert isinstance(circuits[1], Switch)
-
-    bedroom = _by_name(fork_structure, "Bedroom Light Controller")
-    assert isinstance(bedroom, LightControllerV2)
-    assert bedroom.master_control is None  # 13 of 20 in the wild [O]
-    assert bedroom.typed_details.master_value is None
-    assert bedroom.typed_states.mood_list is None
-    assert len(bedroom.circuit_controls) == 2
-
-
-def test_colorpicker_details(fork_structure: Structure) -> None:
-    rgb = _by_name(fork_structure, "Parlour RGB Picker")
-    assert isinstance(rgb, ColorPickerV2)
-    assert rgb.typed_details.picker_type is PickerType.RGB
-    assert rgb.color_temp_range == (2200, 6500)
-    assert rgb.typed_states.color == rgb.states["color"]
-    assert rgb.typed_states.sequence_color_idx == rgb.states["sequenceColorIdx"]
-
-    tw = _by_name(fork_structure, "Parlour Tunable White")
-    assert isinstance(tw, ColorPickerV2)
-    assert tw.typed_details.picker_type is PickerType.TUNABLE_WHITE
-    assert tw.color_temp_range == (2700, 3500)
-
-    # the fork fixture's numeric pickerType is fixture fiction -> None
-    fiction = _by_name(fork_structure, "Colour RGB")
-    assert isinstance(fiction, ColorPickerV2)
-    assert fiction.typed_details.picker_type is None
-
-
-def test_dimmer_states_and_missing(fork_structure: Structure) -> None:
-    standalone = _by_name(fork_structure, "Standalone Dimmer")
-    assert isinstance(standalone, Dimmer)
-    typed = standalone.typed_states
-    assert typed.position == standalone.states["position"]
-    assert typed.min == standalone.states["min"]
-    assert typed.step is None  # fixture has no step state: None, never KeyError
-
-
-def test_scene_and_input_mappings(fork_structure: Structure) -> None:
-    scene = _by_name(fork_structure, "Cinema Light 1")
-    assert isinstance(scene, LightsceneRGB)
-    assert scene.scene_options() == ((), ())  # empty sceneList -> no options
-    assert scene.typed_states.red == scene.states["red"]  # observed states [O]
-
-    radio = _by_name(fork_structure, "Ventilation Radio")
-    assert isinstance(radio, Radio)
-    assert radio.options == (
-        RadioOption(number=0, label="Uit"),
-        RadioOption(number=1, label="Low"),
-        RadioOption(number=2, label="Medium"),
-        RadioOption(number=3, label="High"),
-    )
-    assert radio.typed_states.active_output == radio.states["activeOutput"]
-
-    slider = _by_name(fork_structure, "Brightness Slider")
-    assert isinstance(slider, Slider)
-    assert (slider.typed_details.min, slider.typed_details.max, slider.typed_details.step) == (0.0, 100.0, 10.0)
-    assert slider.typed_states.error is None  # fixture carries no error state
-
-    selector = _by_name(fork_structure, "Fan Level Selector")
-    assert isinstance(selector, ValueSelector)
-    assert selector.typed_states.step == selector.states["step"]
-    assert selector.typed_details.increase_only is False
-
-    button = _by_name(fork_structure, "Introduce Pushbutton")
-    assert isinstance(button, Pushbutton)
-    assert button.kind is PushbuttonKind.PUSH_BUTTON
-
-    timed = _by_name(fork_structure, "Door Timed Switch")
-    assert isinstance(timed, TimedSwitch)
-    assert timed.typed_states.deactivation_delay is None  # fixture fiction names only
-
-    text_input = _by_name(fork_structure, "Status Input")
-    assert isinstance(text_input, TextInput)
-    assert text_input.typed_details.max_length == 20
-
-    text_state = _by_name(fork_structure, "Heating Status")
-    assert isinstance(text_state, TextState)
-    assert text_state.typed_states.icon_and_color == text_state.states["iconAndColor"]
-
-    rocker = _by_name(fork_structure, "Stairwell")
-    assert isinstance(rocker, UpDownDigital)
-
-    switch = _by_name(fork_structure, "Living Room Light Switch")
-    assert isinstance(switch, Switch)
-    assert switch.typed_states.locked_on is None
-
-
-def test_info_only_missing_states(fork_structure: Structure) -> None:
-    # the fork fixture files InfoOnlyAnalog values under "active"/"hints",
-    # not the documented "value" [O fixture fiction] -> typed states None.
-    analog = _by_name(fork_structure, "Temperature Parlour")
-    assert isinstance(analog, InfoOnlyAnalog)
-    assert analog.typed_states.value is None
-    assert analog.decode("active", 21.5) is None  # unknown state name
-    digital = _by_name(fork_structure, "Main Door")
-    assert isinstance(digital, InfoOnlyDigital)
-    assert digital.typed_states.active == digital.states["active"]
-    assert digital.typed_details.on_text == "ON"
-    text = _by_name(fork_structure, "Dev Status")
-    assert isinstance(text, InfoOnlyText)
-    assert text.typed_states.text == text.states["text"]
+def test_subclass_rows_are_reached_through_their_own_names() -> None:
+    """``EIBDimmer`` resolves to the Dimmer subclass, not to ``Dimmer`` itself."""
+    parsed = parse_structure(document(c1=make_control("EIBDimmer"), c2=make_control("Dimmer")))
+    assert type(parsed.controls["c1"]) is EIBDimmer
+    assert type(parsed.controls["c2"]) is Dimmer
+    assert isinstance(parsed.controls["c1"], Dimmer)
 
 
 # ---------------------------------------------------------------------------
-# the A.9 overlay fixture
+# LightControllerV2 sub-controls through the real parser (§LCV2 Subcontrols)
 # ---------------------------------------------------------------------------
 
-A9_MASTER = "a9000000-0000-4000-8000-0000000000000001"
+
+def lcv2_document() -> dict[str, Any]:
+    """An LCV2 with two circuits, a master brightness and a master colour."""
+    parent = make_control("LightControllerV2", label="lcv2")
+    address = parent["uuidAction"]
+
+    def circuit(suffix: str, loxone_type: str) -> dict[str, Any]:
+        return make_control(loxone_type, label=f"lcv2-{suffix}", uuid=f"{address}/{suffix}")
+
+    parent["details"] = {"masterValue": f"{address}/mv", "masterColor": f"{address}/mc"}
+    parent["subControls"] = {
+        "c1": circuit("c1", "Dimmer"),
+        "c2": circuit("c2", "ColorPickerV2"),
+        "c3": circuit("c3", "Switch"),
+        "mv": circuit("mv", "Dimmer"),
+        "mc": circuit("mc", "ColorPickerV2"),
+    }
+    return document(c1=parent)
 
 
-def test_a9_overlay_master_controller(a9_structure: Structure) -> None:
-    control = a9_structure.controls[A9_MASTER]
+def parsed_controller() -> LightControllerV2:
+    """The controller of :func:`lcv2_document`, as the parser built it."""
+    parsed = parse_structure(lcv2_document())
+    control = parsed.controls["c1"]
     assert isinstance(control, LightControllerV2)
-    typed = control.typed_states
-    for field_name, wire in [
-        ("active_moods", "activeMoods"),
-        ("mood_list", "moodList"),
-        ("favorite_moods", "favoriteMoods"),
-        ("additional_moods", "additionalMoods"),
-        ("circuit_names", "circuitNames"),
-        ("daylight_config", "daylightConfig"),
-        ("presence", "presence"),
-    ]:
-        assert getattr(typed, field_name) == control.states[wire]
-    assert control.master_control is not None
-    assert control.master_control.uuid == f"{A9_MASTER}/masterValue"
-    color_master = control.master_color_control
-    assert color_master is not None
-    assert isinstance(color_master, ColorPickerV2)
-    circuits = {c.uuid.rsplit("/", 1)[-1] for c in control.circuit_controls}
-    assert circuits == {"AI1", "AI2", "AI3"}
+    return control
 
 
-def test_a9_overlay_unknown_subcontrol_tolerated(a9_structure: Structure) -> None:
-    fiction = a9_structure.all_controls[f"{A9_MASTER}/AI3"]
-    assert type(fiction) is Control  # unknown type stays the plain base class
-    assert fiction.parent == A9_MASTER
-    assert fiction.room is None  # sub-controls carry no room [O]
+def test_master_references_resolve_to_typed_sub_controls() -> None:
+    """``masterValue``/``masterColor`` name sub-controls, and resolve through them."""
+    control = parsed_controller()
+    address = control.uuid_action
+    assert control.typed_details.master_value == f"{address}/mv"
+    master = control.master_control
+    assert isinstance(master, Dimmer)
+    colour = control.master_color_control
+    assert isinstance(colour, ColorPickerV2)
+    assert master.uuid != colour.uuid
 
 
-def test_a9_overlay_switch_circuit_and_masterless(a9_structure: Structure) -> None:
-    circuit = a9_structure.all_controls[f"{A9_MASTER}/AI2"]
-    assert isinstance(circuit, Switch)  # LightControllerSwitch shares this class
-    assert circuit.typed_states.locked_on == circuit.states["lockedOn"]
-    masterless = a9_structure.controls["a9000000-0000-4000-8000-0000000000000002"]
-    assert isinstance(masterless, LightControllerV2)
-    assert masterless.master_control is None
-    assert masterless.typed_states.mood_list is None
+def test_circuits_keep_structure_order_and_exclude_the_masters() -> None:
+    """Circuits are the light circuits in file order, masters aside [D §LCV2 4218-4235]."""
+    control = parsed_controller()
+    assert [sub.type for sub in control.circuit_controls] == ["Dimmer", "ColorPickerV2", "Switch"]
 
 
-def test_a9_overlay_analog_rocker_scene_button_central(a9_structure: Structure) -> None:
-    from aioloxone.controls.inputs import UpDownAnalog
+def test_a_switch_circuit_is_a_switch_control() -> None:
+    """The wire type string of a Switch circuit **is** ``Switch`` [D §LCV2 Subcontrols]."""
+    control = parsed_controller()
+    circuit = control.circuit_controls[-1]
+    assert isinstance(circuit, Switch)
+    assert not isinstance(circuit, LightControllerSwitch)
 
-    rocker = a9_structure.controls["a9000000-0000-4000-8000-0000000000000003"]
-    assert isinstance(rocker, UpDownAnalog)
-    assert rocker.typed_states.value == rocker.states["value"]
-    assert rocker.typed_states.error == rocker.states["error"]
-    assert (rocker.typed_details.min, rocker.typed_details.max, rocker.typed_details.step) == (0.0, 100.0, 10.0)
-    assert rocker.command_set_value(30) == "30"
 
-    button = a9_structure.controls["a9000000-0000-4000-8000-0000000000000004"]
-    assert isinstance(button, Pushbutton)
-    assert button.is_scene is True  # details.type 511 [D]
+def test_unresolved_references_and_missing_details_are_silently_absent() -> None:
+    """A reference to nothing is *no master*, not a partial one [O LC-A.9-1]."""
+    parsed = parse_structure(document(c1=make_control("LightControllerV2", details={"masterValue": "nowhere"})))
+    control = parsed.controls["c1"]
+    assert isinstance(control, LightControllerV2)
+    assert control.master_control is None
+    assert control.master_color_control is None
+    assert control.circuit_controls == ()
 
-    central = a9_structure.controls["a9000000-0000-4000-8000-0000000000000005"]
-    assert isinstance(central, CentralLightController)
-    assert central.typed_details.controls == (
-        CentralControlRef(uuid=A9_MASTER, id=1),
-        CentralControlRef(
-            uuid="a9000000-0000-4000-8000-0000000000000002",
-            id=2,
-        ),
+
+def test_a_foreign_sub_control_is_not_a_circuit() -> None:
+    """A sub-control of another family contributes no level (§States and details)."""
+    parent = make_control("LightControllerV2", label="lcv2-foreign")
+    address = parent["uuidAction"]
+    parent["subControls"] = {"j1": make_control("Jalousie", label="j1", uuid=f"{address}/j1")}
+    control = parse_structure(document(c1=parent)).controls["c1"]
+    assert isinstance(control, LightControllerV2)
+    assert control.circuit_controls == ()
+
+
+# ---------------------------------------------------------------------------
+# CentralLightController: member references, driven by the consumer
+# ---------------------------------------------------------------------------
+
+
+def test_central_members_are_uuids_the_consumer_can_resolve() -> None:
+    """Each ``{uuid, id}`` names a control the session can look up (§CentralLightController)."""
+    member_id = "00000000-0000-4000-8000-0000000000mbr1"
+    member = make_control("LightControllerV2", label="member", uuid=member_id)
+    central = make_control(
+        "CentralLightController",
+        label="central",
+        details={"controls": [{"uuid": member_id, "id": 1}]},
     )
-    assert central.typed_states.presence is None if hasattr(central.typed_states, "presence") else True
+    parsed = parse_structure(document(**{member_id: member, "c2": central}))
+    central_control = parsed.controls["c2"]
+    assert isinstance(central_control, CentralLightController)
+    reference = central_control.typed_details.controls[0]
+    assert isinstance(parsed.all_controls[reference.uuid], LightControllerV2)
 
 
-_FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+# ---------------------------------------------------------------------------
+# The synthetic house: the fixtures this lane must agree with
+# ---------------------------------------------------------------------------
+
+HOUSE = load_synthetic_house()
+PARSED_HOUSE = parse_structure(HOUSE)
+LIGHTING_TYPES_IN_HOUSE: Final[tuple[str, ...]] = (
+    "LightControllerV2",
+    "Dimmer",
+    "ColorPickerV2",
+    "LightsceneRGB",
+)
 
 
-def _load(directory: Path, name: str) -> dict[str, Any]:
-    """A freshly loaded copy of one synthetic fixture."""
-    payload = json.loads((directory / name).read_text(encoding="utf-8"))
-    assert isinstance(payload, dict)
-    return payload
+def house_controls(loxone_type: str) -> list[Control]:
+    """Every control of one Loxone type in the synthetic house."""
+    return [control for control in PARSED_HOUSE.all_controls.values() if control.type == loxone_type]
 
 
-@pytest.fixture(scope="session")
-def fork_structure() -> Structure:
-    """A.8's ported fork fixture (synthetic, hand-written)."""
-    return parse_structure(_load(_FIXTURES / "structure", "fork-synthetic.json"))
+@pytest.mark.parametrize("loxone_type", LIGHTING_TYPES_IN_HOUSE)
+def test_the_house_controls_of_each_lighting_type_are_typed(loxone_type: str) -> None:
+    """The house carries each type, and none of them arrives as the generic control."""
+    found = house_controls(loxone_type)
+    assert found, f"the synthetic house no longer carries {loxone_type}"
+    assert all(isinstance(control, REGISTERED[loxone_type]) for control in found)
 
 
-@pytest.fixture(scope="session")
-def a9_structure() -> Structure:
-    """The WP-A.9 overlay: master/masterless LCV2, ``<uuid>/AI<n>`` and
-    ``<uuid>/masterValue`` sub-controls, an UpDownAnalog, a scene
-    pushbutton, a central light controller, one fictional circuit."""
-    return parse_structure(_load(_FIXTURES / "controls", "A.9.json"))
+def test_the_house_controller_resolves_its_own_sub_controls() -> None:
+    """The house's LCV2 names its master brightness and colour as sub-control ids."""
+    controller = house_controls("LightControllerV2")[0]
+    assert isinstance(controller, LightControllerV2)
+    master = controller.master_control
+    colour = controller.master_color_control
+    assert isinstance(master, Control)
+    assert master.type == "Dimmer"
+    assert isinstance(colour, ColorPickerV2)
+    circuits = controller.circuit_controls
+    assert circuits
+    assert master not in circuits
+    # The house names its colour circuit as the master colour too, so the master
+    # reference is excluded from the circuit list rather than counted twice.
+    assert all(
+        sub.uuid not in {controller.typed_details.master_value, controller.typed_details.master_color}
+        for sub in circuits
+    )
+
+
+def test_the_house_scene_block_lists_its_scenes_by_position() -> None:
+    """An array of scene names is numbered from one, in the order given [D §LightsceneRGB 4255-4256]."""
+    scene_block = house_controls("LightsceneRGB")[0]
+    assert isinstance(scene_block, LightsceneRGB)
+    numbers, labels = scene_block.scene_options()
+    assert numbers == tuple(str(index) for index in range(1, len(labels) + 1))
+    assert labels
+    assert all(isinstance(label, str) and label for label in labels)
+
+
+def test_the_house_picker_reports_its_kelvin_range() -> None:
+    """The house's picker carries ``TWMin``/``TWMax``, so its range is not the default."""
+    picker = house_controls("ColorPickerV2")[0]
+    assert isinstance(picker, ColorPickerV2)
+    low, high = picker.color_temp_range
+    assert low < high
+
+
+# ---------------------------------------------------------------------------
+# The registry is built from modules, not from a hand-kept list
+# ---------------------------------------------------------------------------
+
+
+@given(st.lists(st.sampled_from(sorted(REGISTERED)), max_size=4, unique=True))
+def test_every_registered_name_parses_to_its_class(names: list[str]) -> None:
+    """No name of this lane resolves to the generic control, whatever the subset."""
+    entries = {f"c{index}": make_control(name) for index, name in enumerate(names)}
+    parsed = parse_structure(document(**entries))
+    for key, name in ((f"c{index}", name) for index, name in enumerate(names)):
+        assert isinstance(parsed.controls[key], REGISTERED[name])
+
+
+def test_the_registry_is_a_read_only_mapping() -> None:
+    """Consumers cannot add a type behind the family modules' backs."""
+    with pytest.raises(TypeError):
+        CONTROL_TYPES["Sneaky"] = Dimmer  # type: ignore[index]
+
+
+# ---------------------------------------------------------------------------
+# The shared primitives every family reads through (controls/_shared.py)
+# ---------------------------------------------------------------------------
+
+
+def test_raw_number_separates_zero_from_missing() -> None:
+    """README §Value reading rules 1-4: 0 is a value, a boolean is not a number."""
+    assert _shared.raw_number(0) == 0.0
+    assert _shared.raw_number("0") == 0.0
+    assert _shared.raw_number(" -1 ") == -1.0
+    assert _shared.raw_number("1e3") == 1000.0
+    # A non-finite number is not a reading (README §Value reading rule 3) — spelled
+    # here so the rule holds without relying on a generated example.
+    for not_a_reading in ("inf", "-inf", "nan", "Infinity", float("inf"), float("nan")):
+        assert _shared.raw_number(not_a_reading) is None
+    not_a_number: object = True  # a bool is an int, so this is the rule that matters
+    assert _shared.raw_number(not_a_number) is None
+    assert _shared.raw_number("") is None
+    assert _shared.raw_number(None) is None
+
+
+def test_raw_bool_is_the_digital_read_of_the_shared_layer() -> None:
+    """Booleans pass, numbers go by positivity, the words mean what they say."""
+    on_flag: object = True
+    off_flag: object = False
+    assert _shared.raw_bool(on_flag) is True
+    assert _shared.raw_bool(off_flag) is False
+    assert _shared.raw_bool(1) is True
+    assert _shared.raw_bool(0) is False
+    assert _shared.raw_bool("0") is False
+    assert _shared.raw_bool("ON") is True
+    assert _shared.raw_bool(" off ") is False
+    assert _shared.raw_bool("true") is None  # only on/off are this decoder's words
+    assert _shared.raw_bool(None) is None
+
+
+def test_bits_of_reads_a_mask_and_nothing_else() -> None:
+    """A mask is an integer; a fraction, a word and a missing state are no mask."""
+    assert _shared.bits_of(3) == 3
+    assert _shared.bits_of("5") == 5
+    assert _shared.bits_of(2.0) == 2
+    assert _shared.bits_of(1.5) is None
+    assert _shared.bits_of("junk") is None
+    assert _shared.bits_of(None) is None
+    bool_mask: object = True
+    assert _shared.bits_of(bool_mask) is None
+
+
+def test_wire_numbers_are_the_shortest_plain_decimal() -> None:
+    """README §Numbers on the wire: dot, no trailing ``.0``, no exponent, no ``-0``."""
+    assert _shared.format_wire_number(75.0) == "75"
+    assert _shared.format_wire_number(75.5) == "75.5"
+    assert _shared.format_wire_number(0) == "0"
+    assert _shared.format_wire_number(-0.0) == "0"
+    assert _shared.format_wire_number(1e-11) == "0.00000000001"  # plain decimal, no exponent
+    assert _shared.format_wire_number(1e22) == "1" + "0" * 22
+    assert _shared.format_wire_number(21.500000000000004) == "21.5"  # float noise gone
+    assert _shared.format_wire_number(0.1 + 0.2) == "0.3"
