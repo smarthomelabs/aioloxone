@@ -29,6 +29,12 @@ from typing import TYPE_CHECKING, Final
 
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
+from .energy import _decode_records, _RecordField
+
+# The one record decoder of this layer lives in :mod:`aioloxone.controls.energy` — the
+# spec's home for a cross-family helper is ``controls/_shared.py``, which is not this
+# lane's file to edit [controls/README.md §Registration].
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -169,6 +175,31 @@ def _flag(value: object) -> bool:
     return False
 
 
+def _field_id(value: object) -> int | None:
+    """Return the **int** id of a field entry, or nothing when it is not one.
+
+    The device list carries ids as integers, and a boolean is never one [D §weatherServer
+    415-417 + S; README §Value reading rule 2].
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _entries_of(raw: object) -> Sequence[object]:
+    """Return the items of a section list that arrives as an array **or** as an object.
+
+    ``weatherFieldTypes`` is documented as a list of entries; a structure file also
+    carries it as an object keyed per entry, and then its values are the entries
+    [D §weatherServer 415-417].
+    """
+    if isinstance(raw, Mapping):
+        return tuple(raw.values())
+    if isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
+        return raw
+    return ()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeatherField:
     """One entry of ``weatherFieldTypes`` — labelling material, never a decoding input.
@@ -184,55 +215,52 @@ class WeatherField:
     format: str | None = None
 
 
-def _parse_field_types(raw: object) -> tuple[WeatherField, ...]:
-    """Parse ``weatherFieldTypes`` (an array, or an object keyed per entry).
+def _field_types(raw: object) -> tuple[WeatherField, ...]:
+    """Return ``weatherFieldTypes`` as typed fields, in **id order**.
 
-    Entries without an integer ``id`` are skipped, and the consumer-visible order is
-    **sorted by id**, because JSON object order carries no meaning [D §weatherServer
-    415-417 + S; vector ``ctl-we-003``].
+    JSON object order carries no meaning, so the consumer-visible order is sorted by id
+    and an entry without an int ``id`` carries no field at all [D §weatherServer 415-417
+    + S; vector ``ctl-we-003``].
     """
-    candidates: Sequence[object]
-    if isinstance(raw, Mapping):
-        candidates = tuple(raw.values())
-    elif isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
-        candidates = raw
-    else:
-        return ()
-    parsed: list[WeatherField] = []
-    for item in candidates:
-        if not isinstance(item, Mapping):
-            continue
-        raw_id = item.get("id")
-        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
-            continue  # entries without an **int** id are skipped [D 415-417 + S]
-        field_id = raw_id
-        parsed.append(
-            WeatherField(
-                id=field_id,
-                name=_text(item.get("name")),
-                analog=_flag(item.get("analog")),
-                unit=_optional_text(item.get("unit")),
-                format=_optional_text(item.get("format")),
-            )
-        )
-    return tuple(sorted(parsed, key=lambda entry: entry.id))
+    return tuple(
+        sorted(_decode_records(WeatherField, _entries_of(raw), _WEATHER_FIELD_FIELDS), key=lambda entry: entry.id)
+    )
 
 
-def _parse_type_texts(raw: object) -> Mapping[int, str]:
-    """Parse ``weatherTypeTexts`` (condition id → project-language text) [D 412-414].
+#: :class:`WeatherField`: model field → wire key → reader [D §weatherServer 415-417].
+#: ``unit`` and ``format`` stay ``None`` when absent — a field without a unit is
+#: unknown-unit, not unitless by declaration.
+_WEATHER_FIELD_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("id", "id", _field_id, required=True),
+    _RecordField("name", "name", _text),
+    _RecordField("analog", "analog", _flag),
+    _RecordField("unit", "unit", _optional_text),
+    _RecordField("format", "format", _optional_text),
+)
+
+
+def _condition_texts(raw: object) -> Mapping[int, str]:
+    """Return ``weatherTypeTexts`` as condition id → project-language text [D 412-414].
 
     Keys are decimal-integer strings; anything that is not an integer key or a text
     value is skipped [D §weatherServer 412-414 + structure.md SR-3.6].
     """
     if not isinstance(raw, Mapping):
         return {}
-    texts: dict[int, str] = {}
-    for key, value in raw.items():
-        field_id = key if isinstance(key, int) and not isinstance(key, bool) else _int_text(key)
-        if field_id is None or not isinstance(value, str):
-            continue
-        texts[field_id] = value
-    return texts
+    return {
+        condition: text
+        for key, text in raw.items()
+        if (condition := _type_text_id(key)) is not None and isinstance(text, str)
+    }
+
+
+def _type_text_id(key: str) -> int | None:
+    """Return the condition id a ``weatherTypeTexts`` key spells, or nothing.
+
+    Keys are decimal-integer strings in a parsed document [D §weatherServer 412-414 +
+    structure.md SR-3.6], so a key like ``"later"`` or ``""`` simply names no id.
+    """
+    return _int_text(key)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -258,8 +286,8 @@ class WeatherServer:
         return cls(
             states=info.states,
             formats=info.formats,
-            fields=_parse_field_types(raw.get("weatherFieldTypes")),
-            type_texts=_parse_type_texts(raw.get("weatherTypeTexts")),
+            fields=_field_types(raw.get("weatherFieldTypes")),
+            type_texts=_condition_texts(raw.get("weatherTypeTexts")),
         )
 
     @property

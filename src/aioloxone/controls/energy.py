@@ -25,21 +25,17 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
-from typing import ClassVar, Final
+from typing import Any, ClassVar, Final
 
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.firmware import loxone_timestamp
 from aioloxone.structure.model import Control, JsonValue
 from aioloxone.structure.units import parse_format
-
-# The structure-model stub in this repository binds ``JsonValue`` as a placeholder
-# variable instead of the alias the interface snapshot carries (WP-H.2), so every
-# use of the name as a type needs the ignore below until wave 1 replaces the stub.
 
 __all__ = [
     "NO_PRICE_SENTINEL",
@@ -130,7 +126,7 @@ _WALLBOX_STATES: Final[tuple[str, ...]] = ("actual", "total")
 #: [S energy.md §Meter; ``Meter`` never yields registers for the other blocks].
 _METER_TYPES: Final[frozenset[str]] = frozenset({"Meter"})
 
-_EMPTY_MAPPING: Mapping[str, JsonValue] = {}  # type: ignore[valid-type]
+_EMPTY_MAPPING: Mapping[str, JsonValue] = {}
 
 
 def _number(value: object) -> float | None:
@@ -156,6 +152,18 @@ def _number(value: object) -> float | None:
     return None
 
 
+def _flag(value: object) -> bool | None:
+    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off.
+
+    A real boolean is the fact itself; anything else is a number that is off exactly
+    when it is zero, and a value that is no number at all is no information rather
+    than "off" [README §Value reading rules 2 and 3].
+    """
+    if isinstance(value, bool):
+        return value
+    return (number := _number(value)) is not None and number != 0
+
+
 def _whole_number(value: object) -> int | None:
     """Read a value as an integral number, or nothing when it is not one.
 
@@ -172,14 +180,20 @@ def _whole_number(value: object) -> int | None:
     return int(number)
 
 
-def _flag(value: object) -> bool | None:
-    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is None:
-        return None
-    return number != 0
+def _is_set(value: object) -> bool:
+    """Return :func:`_flag` for a field whose no-information reading is *off*.
+
+    The flag fields of these read models carry no unknown state — a key that never
+    arrived and a value that cannot be read both answer "not on", while ``false``
+    and ``0`` stay the streamed fact that the thing is off [README §Value reading
+    rule 1].
+    """
+    return _flag(value) or False
+
+
+def _whole_or_zero(value: object) -> int:
+    """Return an integral number, or ``0`` for a field that carries none."""
+    return _whole_number(value) or 0
 
 
 def _text(value: object) -> str:
@@ -193,21 +207,30 @@ def _text(value: object) -> str:
     return ""
 
 
-def _mapping(value: object) -> Mapping[str, JsonValue] | None:  # type: ignore[valid-type]
+def _non_empty_text(value: object) -> str | None:
+    """Read an optional text field, keeping "absent" apart from "empty".
+
+    The empty string is not a uuid, a state name or a user name, so it reads the same
+    way as the missing key [README §Value reading rule 1].
+    """
+    return value if isinstance(value, str) and value else None
+
+
+def _mapping(value: object) -> Mapping[str, JsonValue] | None:
     """Read a value as a JSON object, or nothing when it is not one."""
     if isinstance(value, Mapping):
         return value
     return None
 
 
-def _items(value: object) -> Sequence[JsonValue] | None:  # type: ignore[valid-type]
+def _items(value: object) -> Sequence[JsonValue] | None:
     """Read a value as a JSON list, or nothing when it is not one."""
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return value
     return None
 
 
-def _loaded(payload: JsonValue | str) -> JsonValue:  # type: ignore[valid-type]
+def _loaded(payload: JsonValue | str) -> JsonValue:
     """Return the parsed payload, reading JSON text only when text was pushed.
 
     A payload that is not readable JSON is *no information* (``None``), which every
@@ -217,7 +240,7 @@ def _loaded(payload: JsonValue | str) -> JsonValue:  # type: ignore[valid-type]
     if not isinstance(payload, str):
         return payload
     try:
-        parsed: JsonValue = json.loads(payload)  # type: ignore[valid-type]
+        parsed: JsonValue = json.loads(payload)
     except (TypeError, ValueError):
         return None
     return parsed
@@ -264,6 +287,85 @@ def _set_bit_positions(mask: object) -> frozenset[int]:
     return frozenset(position for position in range(1, bits.bit_length() + 1) if bits & (1 << (position - 1)))
 
 
+# ---------------------------------------------------------------------------
+# One table per wire record, one decoder for all of them.
+#
+# A record type carries exactly one table — model field, wire key, reader — and every
+# record of this module is decoded by :func:`_decode_records`.  The wire key therefore
+# appears once, the reading rules live in the shared readers above, and adding a field
+# means adding a row instead of writing another loop body
+# [energy.md §Improvements §5.3: capability tables, single source].
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordField:
+    """One column of a record table: the model field, the wire key, the reader.
+
+    ``wire`` is a key path when the value sits inside a nested object.  ``required``
+    marks a field the record cannot exist without: an item whose reader answers
+    ``None`` there is skipped, so one corrupt entry never drops its neighbours [S].
+
+    The readers are the module's shared value readers and, for a tree, the module's own
+    child parser; ``Any`` in the reader type is the variance allowance that lets a
+    parser typed for :data:`JsonValue` sit in the same table as a reader typed for
+    ``object``.
+    """
+
+    field: str
+    wire: str | tuple[str, ...]
+    read: Callable[[Any], Any]
+    required: bool = False
+
+
+def _wire_value(entry: Mapping[str, JsonValue], wire: str | tuple[str, ...]) -> object:
+    """Return the value ``wire`` names, following a key path through nested objects."""
+    value: object = entry
+    for key in (wire,) if isinstance(wire, str) else wire:
+        step = _mapping(value)
+        if step is None:
+            return None
+        value = step.get(key)
+    return value
+
+
+def _decode_records[RecordT](
+    target: Callable[..., RecordT],
+    items: Iterable[object],
+    table: Sequence[_RecordField],
+) -> tuple[RecordT, ...]:
+    """Return one ``target`` per usable item, in wire order, mapped through ``table``.
+
+    An item that is not a JSON object is skipped, and so is one whose value for a
+    ``required`` column reads as no information [S].  This is the only record loop in
+    the module: the field names, the wire keys and the reading rule of each record are
+    the table that is passed in.
+    """
+    records: list[RecordT] = []
+    for item in items:
+        entry = _mapping(item)
+        if entry is None:
+            continue
+        values: dict[str, Any] = {}
+        for column in table:
+            value = column.read(_wire_value(entry, column.wire))
+            if value is None and column.required:
+                break
+            values[column.field] = value
+        else:
+            records.append(target(**values))
+    return tuple(records)
+
+
+def _decode_record[RecordT](
+    target: Callable[..., RecordT],
+    payload: object,
+    table: Sequence[_RecordField],
+) -> RecordT | None:
+    """Return the single record ``payload`` carries, or nothing when it is no object."""
+    records = _decode_records(target, [payload], table)
+    return records[0] if records else None
+
+
 class EnergyRole(StrEnum):
     """What a Meter register means, independent of the project's state names."""
 
@@ -285,7 +387,7 @@ class MeterType(StrEnum):
     LEGACY = "legacy"
 
     @classmethod
-    def from_details(cls, details: Mapping[str, JsonValue]) -> MeterType:  # type: ignore[valid-type]
+    def from_details(cls, details: Mapping[str, JsonValue]) -> MeterType:
         """Classify a Meter block from its ``details.type``.
 
         ``unidirectional`` is the documented default when the key is missing or empty
@@ -311,7 +413,7 @@ class MeterRegister:
     unit: str
 
 
-def meter_format(details: Mapping[str, JsonValue], state: str) -> str:  # type: ignore[valid-type]
+def meter_format(details: Mapping[str, JsonValue], state: str) -> str:
     """Return the documented display format for one Meter state of ``details``.
 
     The fallback chain is the documented one: ``totalNeg*`` read ``totalFormatNeg``
@@ -346,25 +448,29 @@ def _unit_of(fmt: str) -> str:
     return parse_format(fmt).unit
 
 
+def _register(control: Control, state: str) -> MeterRegister | None:
+    """Return the register for one advertised state, or nothing when it is not there.
+
+    A state the block does not advertise carries no register at all — period totals
+    are absent on old meters, which is missing material and not a zero total
+    [D §Meter 4388-4430; energy.md §Improvements §5.1].
+    """
+    state_uuid = control.states.get(state)
+    if not state_uuid:
+        return None
+    fmt = meter_format(control.details, state)
+    return MeterRegister(
+        state=state,
+        state_uuid=state_uuid,
+        role=_role_of(state),
+        format=fmt,
+        unit=_unit_of(fmt),
+    )
+
+
 def _registers_for(control: Control, states: Sequence[str]) -> tuple[MeterRegister, ...]:
     """Build one register per advertised state, in the order ``states`` lists them."""
-    details = control.details
-    registers: list[MeterRegister] = []
-    for state in states:
-        state_uuid = control.states.get(state)
-        if not state_uuid:
-            continue
-        fmt = meter_format(details, state)
-        registers.append(
-            MeterRegister(
-                state=state,
-                state_uuid=state_uuid,
-                role=_role_of(state),
-                format=fmt,
-                unit=_unit_of(fmt),
-            )
-        )
-    return tuple(registers)
+    return tuple(register for state in states if (register := _register(control, state)) is not None)
 
 
 def meter_registers(meter: Control) -> tuple[MeterRegister, ...]:
@@ -443,7 +549,29 @@ class ManagedLoad:
         return self.is_active and self.active_until is None
 
 
-def parse_energy_manager_loads(payload: JsonValue | str) -> tuple[ManagedLoad, ...]:  # type: ignore[valid-type]
+def _open_ended_stamp(value: object) -> datetime | None:
+    """Return the end of an active load, or nothing when it runs **without end**.
+
+    ``activeUntil`` counts seconds since 2009 and ``0`` means active without end, so
+    the falsy stamp is the open-ended reading — read as a timestamp it would invert
+    the load view into "expired" [D §EnergyManager 2489-2490; vector ``ctl-en-012``].
+    """
+    seconds = _number(value)
+    return None if seconds is None or seconds == 0 else loxone_timestamp(seconds)
+
+
+#: :class:`ManagedLoad`: model field → wire key → reader [D §EnergyManager 2481-2496].
+_MANAGED_LOAD_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("id", "id", _whole_number, required=True),
+    _RecordField("is_active", "isActive", _is_set),
+    _RecordField("is_preparing", "isPreparing", _is_set),
+    _RecordField("active_until", "activeUntil", _open_ended_stamp),
+    _RecordField("is_waiting_for_activation", "isWaitingforActivation", _is_set),
+    _RecordField("is_permanent_on", "isPermanentOn", _is_set),
+)
+
+
+def parse_energy_manager_loads(payload: JsonValue | str) -> tuple[ManagedLoad, ...]:
     """Parse the EnergyManager ``loads`` text event into typed loads.
 
     The payload is a JSON array of ``{id, isActive, isPreparing, activeUntil,
@@ -452,29 +580,30 @@ def parse_energy_manager_loads(payload: JsonValue | str) -> tuple[ManagedLoad, .
     the empty tuple, and one unusable item is skipped without losing the others
     [S].
     """
-    items = _items(_loaded(payload))
-    if items is None:
-        return ()
-    loads: list[ManagedLoad] = []
-    for item in items:
-        entry = _mapping(item)
-        if entry is None:
-            continue
-        load_id = _whole_number(entry.get("id"))
-        if load_id is None:
-            continue
-        raw_until = _number(entry.get("activeUntil"))
-        loads.append(
-            ManagedLoad(
-                id=load_id,
-                is_active=_flag(entry.get("isActive")) or False,
-                is_preparing=_flag(entry.get("isPreparing")) or False,
-                active_until=None if raw_until in (None, 0) else loxone_timestamp(raw_until),
-                is_waiting_for_activation=_flag(entry.get("isWaitingforActivation")) or False,
-                is_permanent_on=_flag(entry.get("isPermanentOn")) or False,
-            )
-        )
-    return tuple(loads)
+    return _decode_records(ManagedLoad, _items(_loaded(payload)) or (), _MANAGED_LOAD_FIELDS)
+
+
+def _load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, int] | None:
+    """Return ``(id, name, minOnTime)`` for one configured load, or nothing.
+
+    A load without an id is not addressable, so it is not a load at all; ``minOnTime``
+    of 0 means *no trigger*, which is a value and not absence
+    [D §EnergyManager 2471-2475].
+    """
+    load_id = _whole_number(entry.get("id"))
+    return None if load_id is None else (load_id, _text(entry.get("name")), _whole_or_zero(entry.get("minOnTime")))
+
+
+def _configured_loads[DefinitionT](
+    details: Mapping[str, JsonValue],
+    read: Callable[[Mapping[str, JsonValue]], DefinitionT | None],
+) -> tuple[DefinitionT, ...]:
+    """Return one entry per usable ``details.loads`` item, in file order."""
+    return tuple(
+        definition
+        for item in _items(details.get("loads")) or ()
+        if (entry := _mapping(item)) is not None and (definition := read(entry)) is not None
+    )
 
 
 class EnergyManager(Control):
@@ -484,26 +613,10 @@ class EnergyManager(Control):
 
     @property
     def load_definitions(self) -> tuple[tuple[int, str, int], ...]:
-        """Return ``(id, name, minOnTime seconds)`` per configured load.
+        """Return ``(id, name, minOnTime seconds)`` per configured load."""
+        return _configured_loads(self.details, _load_definition)
 
-        ``minOnTime`` of 0 means *no trigger*, which is a value, not absence
-        [D §EnergyManager 2471-2475].
-        """
-        items = _items(self.details.get("loads"))
-        if items is None:
-            return ()
-        definitions: list[tuple[int, str, int]] = []
-        for item in items:
-            entry = _mapping(item)
-            if entry is None:
-                continue
-            load_id = _whole_number(entry.get("id"))
-            if load_id is None:
-                continue
-            definitions.append((load_id, _text(entry.get("name")), _whole_number(entry.get("minOnTime")) or 0))
-        return tuple(definitions)
-
-    def load_status(self, payload: JsonValue | str) -> tuple[ManagedLoad, ...]:  # type: ignore[valid-type]
+    def load_status(self, payload: JsonValue | str) -> tuple[ManagedLoad, ...]:
         """Parse this block's ``loads`` text event into typed loads."""
         return parse_energy_manager_loads(payload)
 
@@ -527,44 +640,37 @@ class ManagedLoad2:
     active_due_to_daily_runtime: bool = False
 
 
-def parse_energy_manager2_loads(payload: JsonValue | str) -> tuple[ManagedLoad2, ...]:  # type: ignore[valid-type]
+#: :class:`ManagedLoad2`: model field → wire key → reader [D §EnergyManager2 2545-2572].
+#: ``ppwr`` and ``hasActual`` exist only since 15.1, so both read as no information
+#: when an older device leaves them out.
+_MANAGED_LOAD2_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("uuid", "uuid", _non_empty_text, required=True),
+    _RecordField("id", "id", _whole_or_zero),
+    _RecordField("prio", "prio", _whole_or_zero),
+    _RecordField("name", "name", _text),
+    _RecordField("icon", "icon", _text),
+    _RecordField("power", "pwr", _number),
+    _RecordField("provided_power", "ppwr", _number),
+    _RecordField("has_actual", "hasActual", _flag),
+    _RecordField("active", "active", _is_set),
+    _RecordField("activated_manually", "activatedManually", _is_set),
+    _RecordField("deactivated_manually", "deactivatedManually", _is_set),
+    _RecordField("minimum_active_until", "minimumActiveUntil", loxone_timestamp),
+    _RecordField("active_due_to_daily_runtime", "activeDueToDailyRuntime", _is_set),
+)
+
+
+def parse_energy_manager2_loads(payload: JsonValue | str) -> tuple[ManagedLoad2, ...]:
     """Parse the EnergyManager2 ``loads`` text event into typed loads.
 
     ``power`` is the actually used power — it equals the provided power when the
     manager cannot know more — and ``provided_power``/``has_actual`` exist since
     15.1; ``minimumActiveUntil`` counts seconds since 2009 [D §EnergyManager2
     2545-2572].  A malformed payload decodes to the empty tuple: a corrupt stream
-    never crashes a consumer [S].
+    never crashes a consumer [S].  A load without a ``uuid`` is skipped: it is the
+    load's address, not a label [S].
     """
-    items = _items(_loaded(payload))
-    if items is None:
-        return ()
-    loads: list[ManagedLoad2] = []
-    for item in items:
-        entry = _mapping(item)
-        if entry is None:
-            continue
-        node_uuid = entry.get("uuid")
-        if not isinstance(node_uuid, str) or not node_uuid:
-            continue
-        loads.append(
-            ManagedLoad2(
-                uuid=node_uuid,
-                id=_whole_number(entry.get("id")) or 0,
-                prio=_whole_number(entry.get("prio")) or 0,
-                name=_text(entry.get("name")),
-                icon=_text(entry.get("icon")),
-                power=_number(entry.get("pwr")),
-                provided_power=_number(entry.get("ppwr")),
-                has_actual=_flag(entry.get("hasActual")),
-                active=_flag(entry.get("active")) or False,
-                activated_manually=_flag(entry.get("activatedManually")) or False,
-                deactivated_manually=_flag(entry.get("deactivatedManually")) or False,
-                minimum_active_until=loxone_timestamp(entry.get("minimumActiveUntil")),
-                active_due_to_daily_runtime=_flag(entry.get("activeDueToDailyRuntime")) or False,
-            )
-        )
-    return tuple(loads)
+    return _decode_records(ManagedLoad2, _items(_loaded(payload)) or (), _MANAGED_LOAD2_FIELDS)
 
 
 class EnergyManager2(Control):
@@ -592,7 +698,7 @@ class EnergyManager2(Control):
         """Return whether this manager has a storage power at all."""
         return _flag(self.details.get("HasSpwr")) or False
 
-    def load_status(self, payload: JsonValue | str) -> tuple[ManagedLoad2, ...]:  # type: ignore[valid-type]
+    def load_status(self, payload: JsonValue | str) -> tuple[ManagedLoad2, ...]:
         """Parse this block's ``loads`` text event into typed loads."""
         return parse_energy_manager2_loads(payload)
 
@@ -672,7 +778,7 @@ class PowerUnit(Control):
         return _whole_number(self.details.get("supplyMode"))
 
     @property
-    def meter_refs(self) -> Mapping[str, JsonValue]:  # type: ignore[valid-type]
+    def meter_refs(self) -> Mapping[str, JsonValue]:
         """Return the meter references (id 0 total meter, ids 1-7 CP1-CP7) [D 6266-6272]."""
         return _mapping(self.details.get("meterRefs")) or _EMPTY_MAPPING
 
@@ -699,7 +805,20 @@ class WallboxSession:
     ext_authority: str | None = None
 
 
-def parse_wallbox_session(payload: JsonValue | str) -> WallboxSession | None:  # type: ignore[valid-type]
+#: :class:`WallboxSession`: model field → wire key → reader [D §Wallbox2 6372-6390].
+_WALLBOX_SESSION_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("connect", "connect", _unix),
+    _RecordField("disconnect", "disconnect", _unix),
+    _RecordField("start", "start", _unix),
+    _RecordField("energy", "energy", _number),
+    _RecordField("power", "power", _number),
+    _RecordField("user", "user", _non_empty_text),
+    _RecordField("price", "price", _price),
+    _RecordField("ext_authority", "extAuthority", _non_empty_text),
+)
+
+
+def parse_wallbox_session(payload: JsonValue | str) -> WallboxSession | None:
     """Parse the ``session`` JSON object of a charging session, or nothing at all.
 
     Timestamps are Unix seconds [D §Wallbox2 6372-6390].  A ``price`` of -1337 is
@@ -709,21 +828,7 @@ def parse_wallbox_session(payload: JsonValue | str) -> WallboxSession | None:  #
     (:data:`NO_PRICE_SENTINEL`).  ``extAuthority`` is optional and since 15.2.  A
     payload that is not the documented object decodes to *no session*.
     """
-    entry = _mapping(_loaded(payload))
-    if entry is None:
-        return None
-    user = entry.get("user")
-    authority = entry.get("extAuthority")
-    return WallboxSession(
-        connect=_unix(entry.get("connect")),
-        disconnect=_unix(entry.get("disconnect")),
-        start=_unix(entry.get("start")),
-        energy=_number(entry.get("energy")),
-        power=_number(entry.get("power")),
-        user=user if isinstance(user, str) and user else None,
-        price=_price(entry.get("price")),
-        ext_authority=authority if isinstance(authority, str) and authority else None,
-    )
+    return _decode_record(WallboxSession, _loaded(payload), _WALLBOX_SESSION_FIELDS)
 
 
 class Wallbox2(Control):
@@ -742,7 +847,7 @@ class Wallbox2(Control):
         return _number(self.details.get("max"))
 
     @property
-    def charge_modes(self) -> tuple[Mapping[str, JsonValue], ...]:  # type: ignore[valid-type]
+    def charge_modes(self) -> tuple[Mapping[str, JsonValue], ...]:
         """Return the configured charging modes (id, name, value, setByLogic, price).
 
         ``id`` is the connector id since 14.5; the manual mode is id 99 — its limit
@@ -766,7 +871,7 @@ class Wallbox2(Control):
         """
         return _registers_for(self, _WALLBOX_STATES)
 
-    def session(self, payload: JsonValue | str) -> WallboxSession | None:  # type: ignore[valid-type]
+    def session(self, payload: JsonValue | str) -> WallboxSession | None:
         """Parse this block's ``session`` state payload."""
         return parse_wallbox_session(payload)
 
@@ -802,21 +907,6 @@ class FlowKind(StrEnum):
     DISCHARGING = "discharging"
     PRODUCING = "producing"
     PROVIDING = "providing"
-
-
-def _node_type(value: object) -> EnergyFlowNodeType | None:
-    """Return the node type a ``nodeType`` value names, or nothing when it is unknown.
-
-    The stored spelling is the document's camel-case one; the lookup folds case, so
-    a project file or a caller writing ``grid`` gets the same answer [S].
-    """
-    if not isinstance(value, str) or not value:
-        return None
-    wanted = value.strip().lower()
-    for candidate in EnergyFlowNodeType:
-        if candidate.value.lower() == wanted:
-            return candidate
-    return None
 
 
 _POSITIVE_MEANS: Final[Mapping[EnergyFlowNodeType, FlowKind]] = {
@@ -872,7 +962,19 @@ class EnergyFlowNode:
     children: tuple[EnergyFlowNode, ...] = ()
 
 
-def parse_energy_flow_nodes(nodes: JsonValue) -> tuple[EnergyFlowNode, ...]:  # type: ignore[valid-type]
+def _node_type(value: object) -> EnergyFlowNodeType | None:
+    """Return the node type a ``nodeType`` value names, or nothing when it is unknown.
+
+    The stored spelling is the document's camel-case one; the lookup folds case, so
+    a project file or a caller writing ``grid`` gets the same answer [S].
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    wanted = value.strip().lower()
+    return next((member for member in EnergyFlowNodeType if member.value.lower() == wanted), None)
+
+
+def parse_energy_flow_nodes(nodes: JsonValue) -> tuple[EnergyFlowNode, ...]:
     """Parse the ``details.nodes`` array of an EnergyFlowMonitor into a tree.
 
     Children keep the order the structure file lists them.  A node without a uuid
@@ -881,31 +983,21 @@ def parse_energy_flow_nodes(nodes: JsonValue) -> tuple[EnergyFlowNode, ...]:  # 
     a child must never be read through its parent's state [D §EnergyFlowMonitor
     2680-2686].
     """
-    items = _items(nodes)
-    if items is None:
-        return ()
-    parsed: list[EnergyFlowNode] = []
-    for item in items:
-        entry = _mapping(item)
-        if entry is None:
-            continue
-        node_uuid = entry.get("uuid")
-        if not isinstance(node_uuid, str) or not node_uuid:
-            continue
-        control_uuid = entry.get("ctrlUuid")
-        state_name = entry.get("actualEfmState")
-        parsed.append(
-            EnergyFlowNode(
-                uuid=node_uuid,
-                node_type=_node_type(entry.get("nodeType")),
-                title=_text(entry.get("title")),
-                icon=_text(entry.get("icon")),
-                ctrl_uuid=control_uuid if isinstance(control_uuid, str) and control_uuid else None,
-                actual_efm_state=state_name if isinstance(state_name, str) and state_name else None,
-                children=parse_energy_flow_nodes(entry.get("nodes")),
-            )
-        )
-    return tuple(parsed)
+    return _decode_records(EnergyFlowNode, _items(nodes) or (), _ENERGY_FLOW_NODE_FIELDS)
+
+
+#: :class:`EnergyFlowNode`: model field → wire key → reader [D §EnergyFlowMonitor
+#: 2669-2694].  The child list has the same shape as its parent, so that row is this
+#: module's own parser.
+_ENERGY_FLOW_NODE_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("uuid", "uuid", _non_empty_text, required=True),
+    _RecordField("node_type", "nodeType", _node_type),
+    _RecordField("title", "title", _text),
+    _RecordField("icon", "icon", _text),
+    _RecordField("ctrl_uuid", "ctrlUuid", _non_empty_text),
+    _RecordField("actual_efm_state", "actualEfmState", _non_empty_text),
+    _RecordField("children", "nodes", parse_energy_flow_nodes),
+)
 
 
 def _checked_view(view: str) -> str:
@@ -935,13 +1027,18 @@ def node_value_command(view: str, node_uuids: Sequence[str]) -> str:
 
 
 def _find_node(nodes: Sequence[EnergyFlowNode], uuid: str) -> EnergyFlowNode | None:
-    """Return the node with this node uuid, searching depth-first [S energy.md §EFM]."""
-    for node in nodes:
+    """Return the node with this node uuid, searching depth-first [S energy.md §EFM].
+
+    The walk is iterative on an explicit pending list: a structure file may nest nodes
+    several levels deep, and a recursive search would spend one Python frame per level
+    before it could answer "not here".
+    """
+    pending = list(nodes)
+    while pending:
+        node = pending.pop(0)
         if node.uuid == uuid:
             return node
-        found = _find_node(node.children, uuid)
-        if found is not None:
-            return found
+        pending[0:0] = node.children
     return None
 
 
@@ -980,29 +1077,25 @@ class SpotForecast:
     planned: bool | None = None
 
 
-def parse_spot_forecasts(payload: JsonValue | str) -> tuple[SpotForecast, ...]:  # type: ignore[valid-type]
+#: :class:`SpotForecast`: model field → wire key → reader [D §SpotPriceOptimizer
+#: 5379-5391].  ``s`` and ``e`` are Unix UTC seconds, not seconds since 2009.
+_SPOT_FORECAST_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("id", "u", _non_empty_text, required=True),
+    _RecordField("value", "v", _number, required=True),
+    _RecordField("start", "s", _unix, required=True),
+    _RecordField("end", "e", _unix, required=True),
+    _RecordField("planned", "planned", _flag),
+)
+
+
+def parse_spot_forecasts(payload: JsonValue | str) -> tuple[SpotForecast, ...]:
     """Parse a ``getForecasts`` reply: a JSON array of ``{u, v, s, e, planned?}``.
 
     ``s`` and ``e`` are Unix UTC seconds [D §SpotPriceOptimizer 5379-5391].  A reply
     that is not that shape, and any item without a usable id, value and span,
     decodes to no forecast rather than to a partial guess [S].
     """
-    items = _items(_loaded(payload))
-    if items is None:
-        return ()
-    forecasts: list[SpotForecast] = []
-    for item in items:
-        entry = _mapping(item)
-        if entry is None:
-            continue
-        ident = entry.get("u")
-        value = _number(entry.get("v"))
-        start = _unix(entry.get("s"))
-        end = _unix(entry.get("e"))
-        if not isinstance(ident, str) or value is None or start is None or end is None:
-            continue
-        forecasts.append(SpotForecast(id=ident, value=value, start=start, end=end, planned=_flag(entry.get("planned"))))
-    return tuple(forecasts)
+    return _decode_records(SpotForecast, _items(_loaded(payload)) or (), _SPOT_FORECAST_FIELDS)
 
 
 class SpotPriceOptimizer(Control):
@@ -1023,7 +1116,7 @@ class SpotPriceOptimizer(Control):
         return _unit_of(fmt) if fmt else None
 
     @staticmethod
-    def forecasts(payload: JsonValue | str) -> tuple[SpotForecast, ...]:  # type: ignore[valid-type]
+    def forecasts(payload: JsonValue | str) -> tuple[SpotForecast, ...]:
         """Parse a ``getForecasts`` reply for this block."""
         return parse_spot_forecasts(payload)
 
@@ -1040,7 +1133,15 @@ class PvForecastHour:
 _PV_DAYS: Final[tuple[str, ...]] = ("today", "tomorrow", "after")
 
 
-def parse_pv_forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecastHour, ...]]:  # type: ignore[valid-type]
+#: :class:`PvForecastHour`: model field → wire key → reader [D §PVProductionForecast
+#: 4823-4850].  ``t`` is Unix seconds and ``v`` the predicted kWh.
+_PV_HOUR_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("time", "t", _unix, required=True),
+    _RecordField("energy_kwh", "v", _number, required=True),
+)
+
+
+def parse_pv_forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecastHour, ...]]:
     """Parse a ``getForecasts`` reply into the hourly predictions per day.
 
     The reply is a JSON **object** keyed ``today``/``tomorrow``/``after``, each a
@@ -1048,31 +1149,16 @@ def parse_pv_forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecas
     [D §PVProductionForecast 4823-4850].  The document contradicts itself here — the
     prose one line above its own example says "JSON array" — and the example is the
     parseable statement, so the example rules [energy.md §PVProductionForecast].  A
-    reply that is not that shape decodes to no forecast, unknown day keys are
-    ignored, and a known day key holding anything but a list degrades to that day's
-    empty list [S; vector ``ctl-en-009``].  All three documented days are always
-    present in the result, so "no information for tomorrow" and "no forecast at all"
-    stay tellable apart [S].
+    reply that is not that object — a bare array included — answers the **empty
+    mapping**: no forecast at all, which stays tellable apart from the three
+    documented days with nothing in them, because that answer carries the three keys
+    [S; vector ``ctl-en-009``].  Unknown day keys are ignored and a known day key
+    holding anything but a list degrades to that day's empty list [S].
     """
     entry = _mapping(_loaded(payload))
-    days: dict[str, tuple[PvForecastHour, ...]] = {}
-    for day in _PV_DAYS:
-        items = _items(entry.get(day)) if entry is not None else None
-        if items is None:
-            days[day] = ()
-            continue
-        hours: list[PvForecastHour] = []
-        for item in items:
-            hour = _mapping(item)
-            if hour is None:
-                continue
-            moment = _unix(hour.get("t"))
-            value = _number(hour.get("v"))
-            if moment is None or value is None:
-                continue
-            hours.append(PvForecastHour(time=moment, energy_kwh=value))
-        days[day] = tuple(hours)
-    return days
+    if entry is None:
+        return {}
+    return {day: _decode_records(PvForecastHour, _items(entry.get(day)) or (), _PV_HOUR_FIELDS) for day in _PV_DAYS}
 
 
 class PVProductionForecast(Control):
@@ -1081,7 +1167,7 @@ class PVProductionForecast(Control):
     loxone_type: ClassVar[str] = "PVProductionForecast"
 
     @staticmethod
-    def forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecastHour, ...]]:  # type: ignore[valid-type]
+    def forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecastHour, ...]]:
         """Parse this block's ``getForecasts`` reply."""
         return parse_pv_forecasts(payload)
 
@@ -1101,12 +1187,7 @@ class WallboxManagerNode:
     children: tuple[WallboxManagerNode, ...] = ()
 
 
-def _state_name(value: object) -> str | None:
-    """Return the state-property name a node carries, or nothing when it does not."""
-    return value if isinstance(value, str) and value else None
-
-
-def parse_wallbox_manager_nodes(nodes: JsonValue) -> tuple[WallboxManagerNode, ...]:  # type: ignore[valid-type]
+def parse_wallbox_manager_nodes(nodes: JsonValue) -> tuple[WallboxManagerNode, ...]:
     """Parse the ``details.nodes`` array of a WallboxManager into a tree.
 
     Nodes are wallboxes or groups; a group carries the fuse budget in ``fuse``, and
@@ -1115,31 +1196,24 @@ def parse_wallbox_manager_nodes(nodes: JsonValue) -> tuple[WallboxManagerNode, .
     ``ctrlUuid`` means the node's statistics come from its children
     [D §WallboxManager 6458-6495].  A node without a uuid is skipped [S].
     """
-    items = _items(nodes)
-    if items is None:
-        return ()
-    parsed: list[WallboxManagerNode] = []
-    for item in items:
-        entry = _mapping(item)
-        if entry is None:
-            continue
-        node_uuid = entry.get("uuid")
-        if not isinstance(node_uuid, str) or not node_uuid:
-            continue
-        parsed.append(
-            WallboxManagerNode(
-                uuid=node_uuid,
-                node_type=_text(entry.get("nodeType")),
-                title=_text(entry.get("title")),
-                icon=_text(entry.get("icon")),
-                fuse_power=_number(entry.get("fuse")),
-                actual_state=_state_name(entry.get("actualState")),
-                limited_by_state=_state_name(entry.get("limitedByState")),
-                ctrl_uuid=_state_name(entry.get("ctrlUuid")),
-                children=parse_wallbox_manager_nodes(entry.get("nodes")),
-            )
-        )
-    return tuple(parsed)
+    return _decode_records(WallboxManagerNode, _items(nodes) or (), _WALLBOX_MANAGER_NODE_FIELDS)
+
+
+#: :class:`WallboxManagerNode`: model field → wire key → reader [D §WallboxManager
+#: 6458-6495].  ``fuse`` is the group's budget in kW and the two ``…State`` rows name
+#: live states; the child list has the same shape as its parent, so that row is this
+#: module's own parser.
+_WALLBOX_MANAGER_NODE_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("uuid", "uuid", _non_empty_text, required=True),
+    _RecordField("node_type", "nodeType", _text),
+    _RecordField("title", "title", _text),
+    _RecordField("icon", "icon", _text),
+    _RecordField("fuse_power", "fuse", _number),
+    _RecordField("actual_state", "actualState", _non_empty_text),
+    _RecordField("limited_by_state", "limitedByState", _non_empty_text),
+    _RecordField("ctrl_uuid", "ctrlUuid", _non_empty_text),
+    _RecordField("children", "nodes", parse_wallbox_manager_nodes),
+)
 
 
 class WallboxManager(Control):
@@ -1151,6 +1225,20 @@ class WallboxManager(Control):
     def nodes(self) -> tuple[WallboxManagerNode, ...]:
         """Return the root nodes of this manager's tree."""
         return parse_wallbox_manager_nodes(self.details.get("nodes"))
+
+
+def _managed_load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, float | None, bool] | None:
+    """Return ``(id, name, power, hasStatus)`` for one configured load, or nothing.
+
+    ``hasStatus`` gates the ``statusLoads`` mask: the status of a load means nothing
+    unless the load reports one [D §LoadManager 4292-4322].
+    """
+    load_id = _whole_number(entry.get("id"))
+    return (
+        None
+        if load_id is None
+        else (load_id, _text(entry.get("name")), _number(entry.get("power")), _is_set(entry.get("hasStatus")))
+    )
 
 
 class LoadManager(Control):
@@ -1169,21 +1257,7 @@ class LoadManager(Control):
 
         Index 0 is the first load that will be locked [D §LoadManager 4276-4291].
         """
-        items = _items(self.details.get("loads"))
-        if items is None:
-            return ()
-        definitions: list[tuple[int, str, float | None, bool]] = []
-        for item in items:
-            entry = _mapping(item)
-            if entry is None:
-                continue
-            load_id = _whole_number(entry.get("id"))
-            if load_id is None:
-                continue
-            definitions.append(
-                (load_id, _text(entry.get("name")), _number(entry.get("power")), _flag(entry.get("hasStatus")) or False)
-            )
-        return tuple(definitions)
+        return _configured_loads(self.details, _managed_load_definition)
 
     @staticmethod
     def locked_loads(locked_mask: int) -> frozenset[int]:

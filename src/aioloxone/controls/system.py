@@ -34,12 +34,17 @@ from xml.etree import ElementTree as ET
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 
+from .energy import _decode_record, _decode_records, _RecordField
+
+# The one record decoder of this layer lives in :mod:`aioloxone.controls.energy`.  The
+# spec puts a cross-family helper in ``controls/_shared.py``, but that file is not this
+# lane's to edit, and ``controls/README.md`` §Registration says a lane never edits
+# another lane's file — so the lane's four modules share one implementation through the
+# module that carries the most wire records.  A family importing another family is the
+# shape this package already uses (daytimer/climate, lighting/inputs, security/shading).
+
 if TYPE_CHECKING:
     from aioloxone.structure.model import Control, JsonValue, MessageCenterEntry, Structure
-
-# The structure-model stub in this repository binds ``JsonValue`` as a placeholder
-# variable instead of the alias the interface snapshot carries (WP-H.2), so every
-# use of the name as a type needs the ignore below until wave 1 replaces the stub.
 
 __all__ = [
     # additions this rebuild adds on top of the snapshot, all named by the spec:
@@ -207,9 +212,12 @@ def _text(value: object) -> str:
     return ""
 
 
-def _named_text(entry: Mapping[str, object], key: str) -> str | None:
-    """Return an optional text field, keeping "absent" apart from "empty"."""
-    value = entry.get(key)
+def _optional_text(value: object) -> str | None:
+    """Return an optional text field, keeping "absent" apart from "empty".
+
+    The empty string is not a uid, a serial or a control uuid, so it reads the same way
+    as the missing key [README §Value reading rule 1].
+    """
     return value if isinstance(value, str) and value else None
 
 
@@ -225,12 +233,12 @@ def _items(value: object) -> Sequence[object] | None:
     return None
 
 
-def _loaded(payload: JsonValue | str) -> JsonValue:  # type: ignore[valid-type]
+def _loaded(payload: JsonValue | str) -> JsonValue:
     """Return the parsed payload; unreadable JSON is *no information* [S]."""
     if not isinstance(payload, str):
         return payload
     try:
-        parsed: JsonValue = json.loads(payload)  # type: ignore[valid-type]
+        parsed: JsonValue = json.loads(payload)
     except (TypeError, ValueError):
         return None
     return parsed
@@ -341,7 +349,47 @@ class MessageEntry:
         return message_center_entry_timestamp(self.timestamps)
 
 
-def parse_message_entries(payload: JsonValue | str) -> tuple[MessageEntry, ...]:  # type: ignore[valid-type]
+def _stamps(value: object) -> tuple[int, ...]:
+    """Return the ``timestamps`` of an entry as integers, up to the first unreadable one.
+
+    The elements are Unix seconds and the **first** is the moment the entry appeared, so
+    the head keeps its position here: a head that is not a number leaves the tuple empty,
+    which is how "that moment is not decodable" reaches :attr:`MessageEntry.occurred_at`.
+    Dropping an unreadable head and keeping the second stamp would report a moment the
+    device never claimed [S system.md §Message Center; **LC-A.12-9**].  A head that *is*
+    a number but lands outside the convertible range still decodes ``None`` in
+    :func:`message_center_entry_timestamp`, and never falls through to the next element.
+    """
+    stamps: list[int] = []
+    for element in _items(value) or ():
+        if (stamp := _whole_number(element)) is None:
+            break
+        stamps.append(stamp)
+    return tuple(stamps)
+
+
+def _text_list(value: object) -> tuple[str, ...]:
+    """Return the text of a JSON list, dropping the elements that carry none."""
+    return tuple(text for element in _items(value) or () if (text := _text(element)))
+
+
+#: :class:`MessageEntry`: model field → wire key → reader [O shape, system.md §Message
+#: Center].  ``entryUuid`` is the entry's address, so an item without one is skipped and
+#: one corrupt entry never aborts the sync [S, policy; vector ``ctl-sy-008``].
+_MESSAGE_ENTRY_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("entry_uuid", "entryUuid", _optional_text, required=True),
+    _RecordField("severity", "severity", coerce_severity),
+    _RecordField("title", "title", _text),
+    _RecordField("description", "description", _text),
+    _RecordField("affected_name", "affectedName", _text),
+    _RecordField("affected_uuids", "affectedUuids", _text_list),
+    _RecordField("timestamps", "timestamps", _stamps),
+    _RecordField("is_historic", "isHistoric", _flag),
+    _RecordField("help_link", "helpLink", _optional_text),
+)
+
+
+def parse_message_entries(payload: JsonValue | str) -> tuple[MessageEntry, ...]:
     """Parse a Message Center entries reply into entries.
 
     The reply is ``{"entries": [...]}`` or a bare list, JSON text or already loaded
@@ -357,34 +405,7 @@ def parse_message_entries(payload: JsonValue | str) -> tuple[MessageEntry, ...]:
     loaded = _loaded(payload)
     entry = _mapping(loaded)
     items = _items(loaded) if entry is None else _items(entry.get("entries"))
-    if items is None:
-        return ()
-    parsed: list[MessageEntry] = []
-    for item in items:
-        record = _mapping(item)
-        if record is None:
-            continue
-        entry_uuid = record.get("entryUuid")
-        if not isinstance(entry_uuid, str) or not entry_uuid:
-            continue
-        stamps = tuple(
-            stamp for raw in (_items(record.get("timestamps")) or ()) if (stamp := _whole_number(raw)) is not None
-        )
-        affected = tuple(name for raw in (_items(record.get("affectedUuids")) or ()) if (name := _text(raw)))
-        parsed.append(
-            MessageEntry(
-                entry_uuid=entry_uuid,
-                severity=coerce_severity(record.get("severity")),
-                title=_text(record.get("title")),
-                description=_text(record.get("description")),
-                affected_name=_text(record.get("affectedName")),
-                affected_uuids=affected,
-                timestamps=stamps,
-                is_historic=_flag(record.get("isHistoric")),
-                help_link=_named_text(record, "helpLink"),
-            )
-        )
-    return tuple(parsed)
+    return _decode_records(MessageEntry, items or (), _MESSAGE_ENTRY_FIELDS)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -500,7 +521,46 @@ class Notification:
     type: int = NOTIFICATION_TYPE_MESSAGE
 
 
-def parse_notification(payload: JsonValue | str) -> Notification | None:  # type: ignore[valid-type]
+def _notification_level(value: object) -> NotificationLevel | None:
+    """Return the ``data.lvl`` of a push notification, or nothing outside 1/2/3.
+
+    A level outside the three documented values is **no level** — neither info nor an
+    error [S system.md §Push notifications; vector ``ctl-sy-007``].
+    """
+    raw = _whole_number(value)
+    if raw is None:
+        return None
+    try:
+        return NotificationLevel(raw)
+    except ValueError:
+        return None
+
+
+def _notification_type(value: object) -> int:
+    """Return the push type: a numeric one is kept as it arrived, else the documented 10.
+
+    ``type`` 10 is the only documented type; a missing or non-numeric one reads as 10
+    [D §globalStates 322-337 + S].
+    """
+    raw = _whole_number(value)
+    return NOTIFICATION_TYPE_MESSAGE if raw is None else raw
+
+
+#: :class:`Notification`: model field → wire key → reader [D §globalStates 322-337].
+#: ``lvl`` and the optional control uuid live inside ``data``, so those two rows are key
+#: paths.
+_NOTIFICATION_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("uid", "uid", _optional_text, required=True),
+    _RecordField("timestamp", "ts", _unix),
+    _RecordField("title", "title", _text),
+    _RecordField("message", "message", _text),
+    _RecordField("level", ("data", "lvl"), _notification_level),
+    _RecordField("uuid", ("data", "uuid"), _optional_text),
+    _RecordField("type", "type", _notification_type),
+)
+
+
+def parse_notification(payload: JsonValue | str) -> Notification | None:
     """Parse one push notification, or answer *no notification*.
 
     The documented shape is
@@ -517,28 +577,7 @@ def parse_notification(payload: JsonValue | str) -> Notification | None:  # type
     outside 1/2/3 is **no level** — neither info nor an error [S; vector
     ``ctl-sy-007``].
     """
-    entry = _mapping(_loaded(payload))
-    if entry is None:
-        return None
-    uid = entry.get("uid")
-    if not isinstance(uid, str) or not uid:
-        return None
-    raw_type = _whole_number(entry.get("type"))
-    data = _mapping(entry.get("data")) or {}
-    level_value = _whole_number(data.get("lvl"))
-    try:
-        level = NotificationLevel(level_value) if level_value is not None else None
-    except ValueError:
-        level = None
-    return Notification(
-        uid=uid,
-        timestamp=_unix(entry.get("ts")),
-        title=_text(entry.get("title")),
-        message=_text(entry.get("message")),
-        level=level,
-        uuid=_named_text(data, "uuid"),
-        type=NOTIFICATION_TYPE_MESSAGE if raw_type is None else raw_type,
-    )
+    return _decode_record(Notification, _loaded(payload), _NOTIFICATION_FIELDS)
 
 
 def _sun_time(raw: float | None, unit_seconds: float) -> time_of_day | None:
@@ -597,14 +636,14 @@ class SysInfo:
     a parsed tree on it [R].
     """
 
-    attributes: Mapping[str, str]
-    children: Mapping[str, tuple[SysInfoNode, ...]]
     version: str | None = None
     content_version: str | None = None
     boot: str | None = None
     load: str | None = None
     ip: str | None = None
     name: str | None = None
+    attributes: Mapping[str, str]
+    children: Mapping[str, tuple[SysInfoNode, ...]]
 
     @property
     def known_children(self) -> Mapping[str, tuple[SysInfoNode, ...]]:
@@ -666,21 +705,24 @@ def parse_sys_info(payload: bytes | str) -> SysInfo:
         msg = f"/jdev/sys/info reply is not XML: {error}"
         raise LoxoneProtocolError(msg, reason="not_xml") from error
     attributes = dict(root.attrib)
-    children: dict[str, list[SysInfoNode]] = {}
-    for child in root:
-        children.setdefault(child.tag, []).append(
-            SysInfoNode(tag=child.tag, attributes=dict(child.attrib), text=child.text or "")
-        )
-    lifted = {key: _named_text(attributes, key) for key in _SYS_INFO_ROOT_KEYS}
+    nodes = tuple(SysInfoNode(tag=child.tag, attributes=dict(child.attrib), text=child.text or "") for child in root)
+    # One entry per tag, in the order the tags first appear, each holding that tag's
+    # nodes in document order [R §13].  ``dict.fromkeys`` yields the first-seen tag order
+    # without a mutable accumulator, and the reply is already bounded by
+    # :data:`MAX_SYS_INFO_BYTES` before this parser sees it.
+    children = {
+        tag: tuple(node for node in nodes if node.tag == tag) for tag in dict.fromkeys(node.tag for node in nodes)
+    }
+    lifted = {key: _optional_text(attributes.get(key)) for key in _SYS_INFO_ROOT_KEYS}
     return SysInfo(
-        attributes=attributes,
-        children={tag: tuple(nodes) for tag, nodes in children.items()},
         version=lifted["Version"],
         content_version=lifted["ContentVersion"],
         boot=lifted["Boot"],
         load=lifted["Load"],
         ip=lifted["IP"],
         name=lifted["Name"],
+        attributes=attributes,
+        children=children,
     )
 
 
@@ -712,6 +754,17 @@ def _unwrap_ll(entry: Mapping[str, object]) -> Mapping[str, object]:
     return entry
 
 
+#: :class:`CfgApi`: model field → wire key → reader [R live run 2026-10-18 §11].  The
+#: three capability flags are capability bits, so an absent key reads false [S].
+_CFG_API_FIELDS: Final[tuple[_RecordField, ...]] = (
+    _RecordField("snr", "snr", _optional_text),
+    _RecordField("version", "version", _optional_text),
+    _RecordField("has_event_slots", "hasEventSlots", _flag),
+    _RecordField("is_in_trust", "isInTrust", _flag),
+    _RecordField("local", "local", _flag),
+)
+
+
 def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     """Parse the ``/jdev/cfg/api`` reply.
 
@@ -723,18 +776,10 @@ def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     depth, and the three capability flags coerce to booleans with an absent key
     reading false, because they are capability bits [S].
     """
-    if isinstance(payload, Mapping):
-        entry: Mapping[str, object] = payload
-    else:
-        entry = _object_from_text(_text(payload))
-    entry = _unwrap_ll(entry)
-    return CfgApi(
-        snr=_named_text(entry, "snr"),
-        version=_named_text(entry, "version"),
-        has_event_slots=_flag(entry.get("hasEventSlots")),
-        is_in_trust=_flag(entry.get("isInTrust")),
-        local=_flag(entry.get("local")),
-    )
+    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(_text(payload))
+    # ``_unwrap_ll`` answers an object on every path here — a text reply that is not one
+    # raised ``not_an_object`` above — so the one record of this reply exists.
+    return _decode_records(CfgApi, [_unwrap_ll(entry)], _CFG_API_FIELDS)[0]
 
 
 def _object_from_text(text: str) -> Mapping[str, object]:
