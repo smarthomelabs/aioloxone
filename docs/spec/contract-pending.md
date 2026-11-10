@@ -1101,3 +1101,51 @@ are emitted. Only when the line is crossed does the first-pass auth failure surf
 `AuthRequired(reason=...)` — the CG-G10-7 table still decides the reason. Fatal close codes
 (4003, 4006) and LL 423 stay immediate. A caller of the bare `connect()` (outside `run()`)
 still receives the error of that one pass; the grace window belongs to the supervisor.
+
+## Owner rulings of 2026-11-11 (testing kit)
+
+The owner accepted the recommendations of the R.3 review of the `testing` lane as one bundle.
+The behaviour lives in the specs named below; this section records what touches the contract,
+the interface snapshot or an owner-only file. The snapshot under `docs/provenance/interface/**`
+is owner-only, so every **owner snapshot item** below is applied in the owner's snapshot update,
+never by a lane. Until then `interface_check.py` reports these names as drift, and the drift is
+expected.
+
+- **GAP-12, the initial-tables predicate** (`transport.md` §3.5, vectors `initial-005` and
+  `initial-008`). A value or text table counts if it completed **after `enablebinstatusupdate`
+  was sent**. The window opens at the acknowledgement, and no acknowledgement still means no
+  completion. This amends the wording "completed since the acknowledgement" in item 2 of
+  CG-G10-2's interim rule above. The contract's ordering guarantee 1 does not mention the ack,
+  so its text does not change. **Class:** a clarification of the predicate (it completes a pass
+  that used to time out on firmware that acknowledges after the first table); no public name or
+  signature moves.
+- **GAP-14, `CommandReply` widens (owner snapshot item).** In
+  `docs/provenance/interface/aioloxone/testing/server.pyi`, `CommandReply = str | None` becomes
+  "any JSON value, or `None`": `CommandReply = JSONValue | None` with
+  `JSONValue = str | int | float | bool | list[JSONValue] | dict[str, JSONValue]`, and
+  `CommandHandler` keeps its shape over the wider alias. A non-`None` return is the `Code 200`
+  value in its JSON type; `None` passes through to the core answer (`testing.md` §5.4).
+  **Class:** additive widening. Every handler that returned `str | None` still type-checks.
+- **GAP-13, the harness module (owner snapshot item).** A new module
+  `aioloxone/testing/harness.pyi` holds `MiniserverHarness` and `run_harness`, which
+  `aioloxone/testing/__init__.pyi` re-exports. `server.py` never imports the client
+  (`testing.md` §8.5). **Class:** additive. The names are §8.4's, and the import path
+  `aioloxone.testing` is unchanged.
+- **New kit knobs (owner snapshot items, additive)** (`testing.md` §3, §4.1a, §5.5):
+  - `FakeMiniserverConfig.unsecure_pass: bool = False` (K3);
+  - `FakeMiniserverConfig.structure_text: str | None = None` (K5);
+  - `FakeMiniserver.revoke_token(token: str) -> None` (K4);
+  - the `route=` parameter on `LL_CODE_*` and socket faults, and `path=` on `HTTP_STATUS` (K1).
+    These are keyword parameters of `inject(fault, **params)`, so no signature moves;
+  - the re-armable `ll_code_401` (K2) is behaviour only, with no new name;
+  - `LL_CODE_*` faults target the next token or password command (GAP-6). This is behaviour
+    only, with no new name.
+- **The pytest fixture's own `ClientSession` (owner-only file: `AGENTS.md` rule 5).** The
+  carve-out is recorded in `testing.md` §8.6. Only the pytest plugin's `client_session` fixture,
+  which serves `miniserver_harness`, may create an `aiohttp.ClientSession`, and a guard test pins
+  it as the only `ClientSession(` in `src/`. The new fixture `client_session` in
+  `aioloxone/testing/pytest_plugin.pyi` is an **owner snapshot item** (additive). Proposed
+  wording for rule 5, for the owner to paste if wanted: "All HTTP and the websocket use the
+  caller's `aiohttp.ClientSession`. Library code never creates a `ClientSession` or builds an
+  `SSLContext`, except the `aioloxone.testing` pytest plugin's `client_session` fixture, which
+  opens one session per test because a fixture has no caller to borrow one from."
