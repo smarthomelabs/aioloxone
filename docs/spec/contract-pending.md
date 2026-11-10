@@ -1088,3 +1088,16 @@ is the cheapest item on the list and it removes a live ambiguity.
   (`structure.md` SR-7.6, the single hook) to every text state before the value is stored in the
   state cache and before it is delivered to any subscriber. No consumer receives the raw value of
   a credential state. This must land before any integration platform consumes text states.
+
+## Owner ruling of 2026-11-11 (WP-A.7): a first-pass 401 gets the grace window
+
+Amends interim rule 4. A `401` on the **first** pass is not by itself proof of bad
+credentials: a Miniserver that is still booting answers `401` to a valid token (the
+2026-09-02 incident, LC-R.2d-2). The first pass therefore follows the same auth-failure
+escalation as every later pass (transport.md §7.4: at least 5 failures **and** at least
+300 s): while below that line, `run()` keeps retrying with the back-off schedule, the
+session state is `CONNECTING`/`RECONNECTING`, and no `AUTH_REQUIRED` and no `AuthRequired`
+are emitted. Only when the line is crossed does the first-pass auth failure surface as
+`AuthRequired(reason=...)` — the CG-G10-7 table still decides the reason. Fatal close codes
+(4003, 4006) and LL 423 stay immediate. A caller of the bare `connect()` (outside `run()`)
+still receives the error of that one pass; the grace window belongs to the supervisor.
