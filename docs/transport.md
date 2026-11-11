@@ -38,6 +38,7 @@ client = MiniserverClient(
     token=stored_token,                      # TokenData from an earlier TokenChanged
     client_uuid=stored_client_uuid,          # persist client.client_uuid with the token
     structure_store=my_store,                # optional: load()/save() of (bytes, lastModified)
+    auth_failures=ledger,                    # optional: the 401 window across setup retries (below)
 )
 ```
 
@@ -80,8 +81,8 @@ await client.run()   # connect(), start_updates(), then supervise until close() 
 ```
 
 `run()` raises what `connect()`/`start_updates()` raise on the first pass —
-except a credentials rejection (401), which enters the 401 window below like on
-any later pass (owner ruling 2026-11-11) — and later only a fatal row's error (`LoxoneUserBlockedError`,
+except a credentials rejection (401), which enters the supervisor's 401 window
+below like on any later pass (owner ruling 2026-11-11) — and later only a fatal row's error (`LoxoneUserBlockedError`,
 `LoxoneUserDisabledError`, `LoxoneInvalidCredentialsError` past the 401 window)
 or a defect of the library. It returns after `close()`; cancelling it closes the
 session.
@@ -154,9 +155,41 @@ Notes:
   2026-11-11): its 401 is retried with back-off while the session stays
   `CONNECTING` (no `RECONNECTING`, no `AUTH_REQUIRED`), and `AuthRequired` is
   emitted only past the line. 4003, 4006 and LL 423 on the first pass stay
-  immediate: the error carries out of `run()` and nothing is emitted. A bare
-  `connect()` outside `run()` still raises its own pass's 401 at once — the
-  window belongs to the supervisor.
+  immediate: the error carries out of `run()` and nothing is emitted.
+* **The bare `connect()` gets the same line when the client holds a stored
+  token** (owner ruling 2026-11-11, WP-A.7b). Below the line its 401 raises a
+  retryable `LoxoneConnectionError` with `code=401` (the rejection is its
+  `__cause__`); the rejection that crosses the line raises
+  `LoxoneInvalidCredentialsError` once. Without a stored token the 401 is
+  raised at once; 4003, 4006 and LL 423 are always immediate. Because a
+  consumer such as Home Assistant builds a new client per setup attempt, the
+  count lives in an `AuthFailureLedger` the consumer owns and hands to every
+  client (see below).
+
+### Keeping the 401 window across setup retries
+
+```python
+from aioloxone.transport import AuthFailureLedger, MiniserverClient
+
+ledger = AuthFailureLedger()  # one per Miniserver, kept as long as the config entry lives
+
+async def setup_attempt() -> MiniserverClient:
+    client = MiniserverClient(session, host, user=user, password=password,
+                              token=stored_token, auth_failures=ledger)
+    try:
+        await client.connect()        # 401 below the line -> LoxoneConnectionError(code=401)
+    except LoxoneInvalidCredentialsError:
+        raise ConfigEntryAuthFailed    # the line was crossed (5 failures and 300 s)
+    except LoxoneConnectionError:
+        raise ConfigEntryNotReady      # booting, unreachable, ... : retry setup later
+    ...
+```
+
+`ledger.failures` and `ledger.first_failure` (a `monotonic()` reading of the
+client's clock) say how far the run has come. A `connect()` that returns, or
+fails for any other reason, empties it. Keep the ledger outside the per-setup
+runtime data (that is discarded on every retry), and let every client that
+shares it use the same clock. `run()` ignores it and keeps its own window.
 * A library error the table does not name (a 403 on `getjwt`, an unsupported
   answer seen on a reconnect) is a fact about the server and is retried like
   a lost connection; only an exception that is no `LoxoneError` propagates.

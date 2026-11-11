@@ -1099,8 +1099,53 @@ escalation as every later pass (transport.md §7.4: at least 5 failures **and** 
 session state is `CONNECTING`/`RECONNECTING`, and no `AUTH_REQUIRED` and no `AuthRequired`
 are emitted. Only when the line is crossed does the first-pass auth failure surface as
 `AuthRequired(reason=...)` — the CG-G10-7 table still decides the reason. Fatal close codes
-(4003, 4006) and LL 423 stay immediate. A caller of the bare `connect()` (outside `run()`)
-still receives the error of that one pass; the grace window belongs to the supervisor.
+(4003, 4006) and LL 423 stay immediate. ~~A caller of the bare `connect()` (outside `run()`)
+still receives the error of that one pass; the grace window belongs to the supervisor.~~
+*Superseded by the next section for a client that holds a stored token.*
+
+## Owner ruling of 2026-11-11 (WP-A.7b): the first-pass 401 grace window also applies to `connect()`
+
+Amends interim rule 4 again and supersedes the last sentence of the section above. Home
+Assistant sets up with `connect()` then `start_updates()`, not `run()`, and builds a new
+client on every setup retry; a power cut that restarts Home Assistant and the Miniserver
+together met a `401` on the stored token and asked the user for credentials (the
+2026-09-02 incident). Rule (`transport.md` §7.5):
+
+- When the client was built with a **stored token**, a credentials rejection that ends
+  `connect()` is judged by the **same** line as the supervisor's (≥ 5 failures **and**
+  ≥ 300 s, `should_escalate_auth_failure` — no second threshold).
+- Below the line, `connect()` raises a retryable `LoxoneConnectionError` with `code=401`
+  (its `__cause__` is the `LoxoneInvalidCredentialsError`); the caller retries setup later
+  (Home Assistant: `ConfigEntryNotReady`). No `AuthRequired`, no `ConnectionChanged`.
+- The rejection that crosses the line raises `LoxoneInvalidCredentialsError` once; the
+  history is then emptied.
+- Without a stored token (a password login) a `401` is raised at once, as before. 4003,
+  4006 and LL 423 stay immediate.
+- The history survives the client: the caller owns an `AuthFailureLedger`
+  (`aioloxone.transport`, fields `failures: int`, `first_failure: float | None`; methods
+  `record(now: float) -> bool`, `clear() -> None`) and passes the same object to every client
+  it builds for one Miniserver as `MiniserverClient(..., auth_failures=ledger)`. Times are the
+  client's injected clock's `monotonic()`; clients sharing a ledger share one clock. A
+  `connect()` that returns, or any other ending of its pass, empties the ledger. Without an
+  injected ledger the client keeps a private one. The integration keeps one ledger per config
+  entry for the life of the entry (not in per-setup runtime data, which a retry discards).
+- `run()` is unchanged: it does not consult the caller's ledger; its supervisor keeps its own.
+
+**Why a ledger, not a field of the token store or of `TokenData`:** the history is
+process-lifetime state on a monotonic clock, so it must not be persisted (a reading of
+`time.monotonic()` means nothing after a restart, and a restart after a power cut must start
+a fresh window); `TokenData` is persisted and serialised by the contract schema, so a field
+there would either be written to disk or need a non-persisted exception. A separate,
+caller-owned object is the smallest shape that crosses client instances, and the supervisor
+reuses the same class, so the counting exists once.
+
+**Compatibility.** Additive (MINOR): a new keyword argument `auth_failures=None` on the
+`MiniserverClient` constructor and a new class under `aioloxone.transport`; no new error type
+(the below-the-line error is the existing `LoxoneConnectionError`). The interface snapshot
+does not cover `aioloxone.transport`, so no owner snapshot item. **Meaning change** for a
+consumer that called the bare `connect()` with a stored token: a `401` below the line used to
+raise `LoxoneInvalidCredentialsError` and now raises `LoxoneConnectionError`; contract v1 is
+unreleased (ruling of 2026-11-04), so this lands as a v1 correction.
 
 ## Owner rulings of 2026-11-11 (testing kit)
 
