@@ -103,7 +103,8 @@ _UUID: Final = re.compile(
 #: The Loxone OUI inside a uuid's last block, after its four-digit prefix.
 _UUID_MAC_BLOCK: Final = re.compile(r"(?P<prefix>[0-9a-f]{4})(?P<mac>504f94[0-9a-f]{6})")
 _URL: Final = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{1,15}://[^\s\"'<>]+")
-_EMAIL: Final = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b")
+#: E-mail addresses, Unicode-aware (``jörg@müller.de``): ``\w`` is Unicode on ``str``.
+_EMAIL: Final = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+(?![\w-])")
 _CLOUD_HOST: Final = re.compile(r"\b(?:[A-Za-z0-9-]+\.)*loxonecloud\.com(?:/[A-Za-z0-9]+)?", re.IGNORECASE)
 _SEPARATED_MAC: Final = re.compile(
     r"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}(?P<sep>[:-])(?:[0-9A-Fa-f]{2}(?P=sep)){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"
@@ -115,6 +116,17 @@ _IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 #: unformatted phone numbers): a shape rule, not a field list.
 _PHONE: Final = re.compile(r"(?<![\w+])\+\d[\d ()/.-]{5,}\d(?!\w)")
 _LONG_DIGITS: Final = re.compile(r"(?<![\w-])\d{9,}(?![\w-])")
+#: National phone candidates: digits with space, ``/``, ``.``, ``-`` or
+#: parentheses between them (``0475 12 34 56``, ``(03) 123 45 67``,
+#: ``0475/12.34.56``, ``0032 475 12 34 56``); :func:`_is_national_phone` decides.
+#: A comma is deliberately not a separator: in Belgium it is the decimal mark,
+#: so ``0475,1234`` is a number (a measurement), not a phone number.
+_PHONE_CANDIDATE: Final = re.compile(r"(?<![\w.,/:+@-])\(?\d[\d ()/.-]*\d(?![\w@])")
+#: Dates are not phone numbers: ``2026-01-01 00``, ``11.11.2026``, ``11/11/26``.
+_DATE_PREFIX: Final = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?!\d)")
+_PHONE_MIN_DIGITS: Final[int] = 8
+_NUMBER_TEXT: Final = re.compile(r"\s*[-+]?\d+(?:[.,]\d+)?\s*")
+_PHONE_MIN_GROUPS: Final[int] = 3
 #: IPv6 candidates (validated with :mod:`ipaddress` before use).
 _IPV6_CANDIDATE: Final = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 _DOCUMENTATION_V4: Final = ipaddress.ip_network("192.0.2.0/24")
@@ -180,6 +192,9 @@ _SAFE_NUMBER: Final = re.compile(
     + r")?\s*"
 )
 _SAFE_TIME: Final = re.compile(r"\s*\d{1,2}:\d{2}(?::\d{2})?\s*")
+#: A kept ``msInfo`` field must look like what it is, or it is pseudonymised.
+_LANGUAGE_CODE: Final = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?")
+_VERSION: Final = re.compile(r"\d{1,4}(?:\.\d{1,6}){1,4}")
 
 
 def _camel(snake: str) -> str:
@@ -217,19 +232,62 @@ def _user_kind(field: str) -> str:
     return "User" if is_personal_field("current_user", field) else "Value"
 
 
+def _ms_info_kind(key: str) -> str:
+    """Return the pseudonym label of an ``msInfo`` field: its first word for a marked one (``Project``)."""
+    snake = _snake(key)
+    if not is_personal_field("ms_info", snake):
+        return "Value"
+    word = snake.split("_", 1)[0]
+    return "Miniserver" if word == "ms" else word.title()
+
+
+def _national_phones(text: str) -> list[tuple[int, int]]:
+    """Return the spans of national phone numbers in ``text`` (IPv4 addresses split a candidate)."""
+    spans: list[tuple[int, int]] = []
+    for match in _PHONE_CANDIDATE.finditer(text):
+        pieces = [(match.start(), match.end())]
+        if _IPV4.search(match[0]) is not None:
+            pieces, cursor = [], match.start()
+            for address in _IPV4.finditer(text, match.start(), match.end()):
+                pieces.append((cursor, address.start()))
+                cursor = address.end()
+            pieces.append((cursor, match.end()))
+        for start, end in pieces:
+            spans.extend(
+                inner.span() for inner in _PHONE_CANDIDATE.finditer(text, start, end) if _is_national_phone(inner[0])
+            )
+    return spans
+
+
+def _is_address_field(key: str) -> bool:
+    """Return whether a marked ``msInfo`` field holds a URL or host (by the rule set's own spelling)."""
+    snake = _snake(key)
+    return is_personal_field("ms_info", snake) and (
+        snake.endswith("_url") or (snake.endswith("name") and "host" in snake)
+    )
+
+
+def _is_national_phone(candidate: str) -> bool:
+    """Decide a :data:`_PHONE_CANDIDATE`: eight digits or more, and a leading 0 or three digit groups."""
+    text = candidate.strip()
+    if sum(char.isdigit() for char in text) < _PHONE_MIN_DIGITS:
+        return False
+    if _IPV4.fullmatch(text) is not None or _DATE_PREFIX.match(text) is not None:
+        return False
+    return text.lstrip("(").startswith("0") or len(re.findall(r"\d+", text)) >= _PHONE_MIN_GROUPS
+
+
 def _is_name_field(section: str, key: str) -> bool:
     """Ask the one rule set whether ``key`` holds a project-chosen name in ``section``."""
     return is_personal_field(_OWNER_BY_SECTION.get(section, "control"), key)
 
 
-#: How each personal ``msInfo`` field is replaced (structural: which shape it has).
+#: The one marked ``msInfo`` field with a serial's shape.
 _SERIAL_FIELD: Final[str] = _camel("serial_nr")
-_ADDRESS_FIELDS: Final[frozenset[str]] = frozenset(_camel(field) for field in ("local_url", "remote_url", "hostname"))
-_COORDINATE_FIELDS: Final[frozenset[str]] = frozenset(_camel(field) for field in ("latitude", "longitude", "altitude"))
-#: ``msInfo`` string fields that are not personal and are kept (structural);
-#: every *other* string of ``msInfo`` and ``currentUser`` is pseudonymised —
-#: an unknown field is never passed through.
-_MS_INFO_KEPT: Final[frozenset[str]] = frozenset({"languageCode", "swVersion"})
+#: ``msInfo`` string fields that are not personal and are kept — each only
+#: while it has its own shape; every *other* string of ``msInfo`` and
+#: ``currentUser`` is pseudonymised, so an unknown field is never passed through.
+_MS_INFO_KEPT: Final[Mapping[str, re.Pattern[str]]] = {"languageCode": _LANGUAGE_CODE, "swVersion": _VERSION}
 #: The document sections whose layout is known: names sit in their ``name``
 #: fields, other strings are scrubbed. Every string of any other top-level
 #: section is pseudonymised whole (unknown metadata is never passed through).
@@ -262,17 +320,13 @@ _KIND_BY_SECTION: Final[Mapping[str, str]] = {
     "currentUser": "User",
     "operatingModes": "Mode",
 }
-_KIND_BY_MS_INFO_FIELD: Final[Mapping[str, str]] = {
-    _camel("ms_name"): "Miniserver",
-    _camel("project_name"): "Project",
-    _camel("location"): "Location",
-}
 #: Text states whose every value is free text a person typed or a device
 #: reported (codes, a history, an address): pseudonymised whole, whatever it looks like.
 _FREE_TEXT_STATES: Final[Mapping[str, frozenset[str]]] = {
     "nfccodetouch": frozenset({"codes", "history"}),
     "intercomv2": frozenset({"address"}),
     "intercom": frozenset({"address"}),
+    "textinput": frozenset({"text"}),
 }
 #: Reply command words whose value is a credential or a secret detail. The
 #: auth words are the protocol's own set; the two others carry secured details
@@ -677,6 +731,8 @@ class Anonymiser:
             out = _IPV4.sub(lambda m: self._fake_ip(m.group(0)), out)
         out = _PHONE.sub(lambda m: self._fake_number(m.group(0)), out)
         out = _LONG_DIGITS.sub(lambda m: self._fake_number(m.group(0)), out)
+        for start, end in reversed(_national_phones(out)):
+            out = out[:start] + self._fake_number(out[start:end]) + out[end:]
         if self._name_pattern is not None:
             out = self._name_pattern.sub(self._replace_known_name, out)
         return out
@@ -732,8 +788,13 @@ class Anonymiser:
                 for field, text in value.items():
                     if isinstance(text, str) and _UUID.fullmatch(text) is None:
                         self._remember_name(_user_kind(field), text)
-            elif isinstance(value, str) and key in _KIND_BY_MS_INFO_FIELD:
-                self._remember_name(_KIND_BY_MS_INFO_FIELD[key], value)
+            elif (
+                isinstance(value, str)
+                and is_personal_field("ms_info", _snake(key))
+                and key != _SERIAL_FIELD
+                and not _is_address_field(key)
+            ):
+                self._remember_name(_ms_info_kind(key), value)
 
     def _collect_names(self, node: object, *, section: str) -> None:
         pending: list[tuple[object, str]] = [(node, section)]
@@ -765,29 +826,32 @@ class Anonymiser:
         return out
 
     def _rewrite_ms_info(self, info: Mapping[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for key, value in info.items():
-            if key == "currentUser" and isinstance(value, dict):
-                out[key] = {
-                    field: self._rewrite_name_value(_user_kind(field), text) if isinstance(text, str) else text
-                    for field, text in value.items()
-                }
-            elif key in _COORDINATE_FIELDS and value is not None and not isinstance(value, bool | dict | list):
-                self._counts["coordinates"] += 1
-                out[key] = "0" if isinstance(value, str) else 0
-            elif not isinstance(value, str):
-                out[key] = self._pseudonymise_all(value) if isinstance(value, dict | list) else value
-            elif key == _SERIAL_FIELD:
-                out[key] = self._fake_serial(value)
-            elif key in _ADDRESS_FIELDS:
-                out[key] = self._rewrite_address(value)
-            elif key in _MS_INFO_KEPT:
-                out[key] = self.scrub_text(value, version="version" in key.lower())
-            else:
-                # SR-7.5's other msInfo fields, and every field this code does not know.
-                kind = _KIND_BY_MS_INFO_FIELD.get(key, "Name" if is_personal_field("ms_info", _snake(key)) else "Value")
-                out[key] = self._rewrite_name_value(kind, value)
-        return out
+        return {key: self._rewrite_ms_info_value(key, value) for key, value in info.items()}
+
+    def _rewrite_ms_info_value(self, key: str, value: object) -> object:  # noqa: PLR0911 - one return per rule
+        marked = is_personal_field("ms_info", _snake(key))
+        if key == "currentUser" and isinstance(value, dict):
+            return {
+                field: self._rewrite_name_value(_user_kind(field), text) if isinstance(text, str) else text
+                for field, text in value.items()
+            }
+        if marked and isinstance(value, int | float) and not isinstance(value, bool):
+            self._counts["coordinates"] += 1  # a marked number: the coordinates
+            return 0
+        if not isinstance(value, str):
+            return self._pseudonymise_all(value) if isinstance(value, dict | list) else value
+        if key == _SERIAL_FIELD:
+            return self._fake_serial(value)
+        if marked and _NUMBER_TEXT.fullmatch(value) is not None:
+            self._counts["coordinates"] += 1  # a marked number delivered as text
+            return "0"
+        if _is_address_field(key):
+            return self._rewrite_address(value)
+        if key in _MS_INFO_KEPT and _MS_INFO_KEPT[key].fullmatch(value) is not None:
+            return value
+        # SR-7.5's other msInfo fields, a kept field without its shape, and every
+        # field this code does not know.
+        return self._rewrite_name_value(_ms_info_kind(key), value)
 
     def _pseudonymise_all(self, node: object) -> object:
         """Replace every string leaf (a uuid is remapped) and remap uuid keys: the unknown-section rule."""
@@ -1055,6 +1119,9 @@ class Anonymiser:
         )
         for kind, pattern in shapes:
             hits[kind] += sum(1 for match in pattern.finditer(text) if match[0] not in self._pseudonyms)
+        hits["phone_shape"] += sum(
+            1 for start, end in _national_phones(text) if text[start:end] not in self._pseudonyms
+        )
         hits["email_shape"] += sum(
             1 for match in _EMAIL.finditer(text) if not match[0].lower().endswith("@example.invalid")
         )

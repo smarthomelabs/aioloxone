@@ -758,3 +758,150 @@ def test_a_name_that_equals_a_state_name_leaves_the_keys_alone() -> None:
     before = sorted(name for control in document["controls"].values() for name in control.get("states", {}))
     after = sorted(name for control in out["controls"].values() for name in control.get("states", {}))
     assert after == before
+
+
+# --------------------------------------------------------------------------- WP-A.15b: hardening
+
+TEXT_INPUT_UUID = "4f311aa2-a187-66b5-97b6355aeed8bc0d"
+MESSAGE_CENTER = "2d17e611-257a-3108-a32bcec35d1ad29a"
+PLAIN_STATE = "0b0c0d0e-0f10-1112-1314151617181922"
+
+#: National phone formats and Unicode e-mail addresses: the reviewer's failing
+#: probes first, then this package's own.
+HIDDEN_SHAPES = [
+    "0475 12 34 56",  # review
+    "(03) 123 45 67",  # review
+    "jörg@müller.de",  # review
+    "0475/12.34.56",  # brief
+    "0032 475 12 34 56",  # brief
+    "0475/123456",  # review: "call Anna at 0475/123456"
+    "02-123.45.67",  # own: Brussels landline, mixed separators
+    "12 34 56 78",  # own: no leading 0, four digit groups
+    "élodie.dupont@exämple.be",  # own: accents on both sides
+    "+32 (0)475 12 34 56",  # own: international with a trunk zero
+]
+
+
+def sentence(shape: str) -> str:
+    return f"bel {shape} vandaag"
+
+
+@pytest.mark.parametrize("shape", HIDDEN_SHAPES)
+def test_scrub_text_replaces_national_phones_and_unicode_emails(shape: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.scrub_text(sentence(shape))
+
+    assert shape not in out
+    assert out.startswith("bel ")
+    assert out.endswith(" vandaag")
+    anonymiser.self_check({"note": out})
+
+
+@pytest.mark.parametrize("shape", HIDDEN_SHAPES)
+def test_the_shape_scan_refuses_national_phones_and_unicode_emails(shape: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": sentence(shape)})
+    assert {"phone_shape", "email_shape"} & set(caught.value.hits)
+
+
+@pytest.mark.parametrize("place", ["messageCenter", "weatherServer", "control"])
+@pytest.mark.parametrize("shape", HIDDEN_SHAPES)
+def test_strings_in_structural_sections_lose_every_shape(place: str, shape: str) -> None:
+    document = house()
+    if place == "messageCenter":
+        document["messageCenter"][MESSAGE_CENTER]["note"] = sentence(shape)
+    elif place == "weatherServer":
+        document["weatherServer"]["provider"] = sentence(shape)
+    else:
+        document["controls"][PARENT_UUID]["installerNote"] = sentence(shape)
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    assert shape not in json.dumps(out, ensure_ascii=False)
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("shape", HIDDEN_SHAPES)
+def test_text_states_with_a_national_phone_or_unicode_email_are_pseudonymised(shape: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(text_frame(PLAIN_STATE, shape))
+
+    assert isinstance(out, bytes)
+    assert shape.encode() not in out
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "4711 W",
+        "12:34",
+        "21.5 °C",
+        # Deliberate call: a comma is not a phone separator, because in Belgium it
+        # is the decimal mark; "0475,1234" is a measurement and is kept.
+        "0475,1234",
+        "1234567,8 €",
+    ],
+)
+def test_measurements_and_clock_times_are_still_kept(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(text_frame(PLAIN_STATE, text))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text == text
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("text", ["2026-01-01 00:00:00", "11.11.2026", "17.2.8.28", "10.0.1.80", "123,4567"])
+def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    assert "num-" not in anonymiser.scrub_text(text, version=True)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "kept"),
+    [
+        ("languageCode", "en", True),
+        ("languageCode", "nl-BE", True),
+        ("languageCode", "DEU", True),
+        ("languageCode", "0475 12 34 56", False),  # review
+        ("languageCode", "+32 475 12 34 56", False),  # review
+        ("languageCode", "alice@gmail.com", False),  # review
+        ("languageCode", "10.0.1.5", False),  # review
+        ("languageCode", "Anna", False),  # own: a short name
+        ("languageCode", "nl BE", False),  # own: not a code
+        ("swVersion", "17.2.8.28", True),
+        ("swVersion", "17.0", True),
+        ("swVersion", "17.2 Anna", False),  # own
+        ("swVersion", "0475 12 34 56", False),  # own
+    ],
+)
+def test_kept_ms_info_fields_must_have_their_own_shape(field: str, value: str, *, kept: bool) -> None:
+    document = house()
+    document["msInfo"][field] = value
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    assert (out["msInfo"][field] == value) is kept
+    if not kept:
+        assert out["msInfo"][field].startswith("Value ")
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("text", ["Hi Jo, door open", "21", "Pa", "12:34"])
+def test_a_text_input_is_free_text_and_always_pseudonymised(text: str) -> None:
+    anonymiser, document = anonymised_house()
+    state = document["controls"][TEXT_INPUT_UUID]["states"]["text"]
+
+    out = anonymiser.frame(text_frame(state, text))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
