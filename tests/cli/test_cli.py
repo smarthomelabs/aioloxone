@@ -1,0 +1,245 @@
+"""The command line: read-only by construction, no credential in argv, every subcommand against the fake."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from aioloxone import cli
+from aioloxone.cli import PASSWORD_ENV, SUBCOMMANDS, USERNAME_ENV, build_parser, main, run
+from aioloxone.discovery import DiscoveredMiniserver
+from aioloxone.redaction import REDACTION_MARKER
+from aioloxone.testing import FakeMiniserver
+from aioloxone.testing.server import FAKE_PASSWORD
+
+from .conftest import NFC_CODE, NFC_TAG, PERSONAL, cli_args
+
+#: Words a write subcommand would carry; none may appear as a subcommand.
+WRITE_WORDS = ("io", "ios", "send", "set", "command", "write", "pulse", "on", "off", "shell")
+
+
+@pytest.fixture
+def password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(PASSWORD_ENV, FAKE_PASSWORD)
+
+
+# --------------------------------------------------------------------------- the parser
+
+
+def test_help_lists_only_the_read_only_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        build_parser().parse_args(["--help"])
+    assert exited.value.code == 0
+    text = capsys.readouterr().out
+    listed = text.split("{", 1)[1].split("}", 1)[0].split(",")
+    assert tuple(listed) == SUBCOMMANDS
+    for word in WRITE_WORDS:
+        assert word not in listed
+
+
+@pytest.mark.parametrize("command", [c for c in SUBCOMMANDS if c != "discover"])
+def test_a_credential_is_never_accepted_as_a_positional_argument(command: str) -> None:
+    args = [command, "--host", "192.0.2.10", "--username", "u", "synthetic-password"]
+    if command == "record":
+        args += ["--out", "x"]
+    with pytest.raises(SystemExit) as exited:
+        build_parser().parse_args(args)
+    assert exited.value.code == 2
+
+
+@pytest.mark.parametrize("command", SUBCOMMANDS)
+def test_there_is_no_password_option(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([command, "--help"])
+    assert "--password" not in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([command, "--password", "synthetic-password"])
+
+
+def test_the_tls_flags_choose_the_scheme_and_the_ssl_argument() -> None:
+    parser = build_parser()
+
+    def host(*flags: str) -> tuple[str, bool | None]:
+        return cli._host(parser.parse_args(["info", "--host", "192.0.2.10", *flags]))  # noqa: SLF001
+
+    assert host() == ("192.0.2.10:80", None)
+    assert host("--tls", "--port", "443") == ("https://192.0.2.10:443", None)
+    assert host("--no-tls") == ("192.0.2.10:80", False)
+
+
+def test_the_username_falls_back_to_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(USERNAME_ENV, "env-user")
+
+    assert build_parser().parse_args(["info", "--host", "h"]).username == "env-user"
+
+
+# --------------------------------------------------------------------------- credentials
+
+
+async def test_a_missing_password_on_a_non_terminal_is_refused(
+    house_fake: FakeMiniserver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(PASSWORD_ENV, raising=False)
+
+    with pytest.raises(SystemExit, match=PASSWORD_ENV):
+        await run(cli_args(house_fake, "info"), out=io.StringIO(), stdin=io.StringIO())
+    assert not house_fake.sent
+
+
+async def test_the_password_is_prompted_for_on_a_terminal(
+    house_fake: FakeMiniserver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.delenv(PASSWORD_ENV, raising=False)
+    monkeypatch.setattr("aioloxone.cli.getpass.getpass", lambda _prompt: FAKE_PASSWORD)
+    out = io.StringIO()
+
+    assert await run(cli_args(house_fake, "info"), out=out, stdin=Terminal()) == 0
+
+
+async def test_a_missing_username_is_refused(house_fake: FakeMiniserver, password: None) -> None:
+    args = cli_args(house_fake, "info")
+    position = args.index("--username")
+    del args[position : position + 2]
+
+    with pytest.raises(SystemExit, match="username"):
+        await run(args, out=io.StringIO())
+
+
+# --------------------------------------------------------------------------- subcommands
+
+
+async def test_info_prints_no_personal_field(house_fake: FakeMiniserver, password: None) -> None:
+    for fmt in ("text", "json"):
+        out = io.StringIO()
+        assert await run(cli_args(house_fake, "info", "--format", fmt), out=out) == 0
+        printed = out.getvalue()
+        for value in PERSONAL.values():
+            assert value not in printed
+        assert house_fake.config.firmware_version in printed
+    assert json.loads(out.getvalue())["ms_info"]["serial_nr"] == REDACTION_MARKER
+
+
+async def test_pretty_prints_the_tree_without_nfc_codes(house_fake: FakeMiniserver, password: None) -> None:
+    for fmt in ("text", "json"):
+        out = io.StringIO()
+        assert await run(cli_args(house_fake, "pretty", "--format", fmt), out=out) == 0
+        printed = out.getvalue()
+        assert NFC_CODE not in printed
+        assert NFC_TAG not in printed
+        assert REDACTION_MARKER in printed
+        assert PERSONAL["room"] in printed  # your own terminal shows your own room names
+
+
+async def test_raw_prints_states_and_events_without_nfc_codes(house_fake: FakeMiniserver, password: None) -> None:
+    out = io.StringIO()
+
+    assert await run(cli_args(house_fake, "raw", "--duration", "0.2"), out=out) == 0
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert lines
+    assert {line["type"] for line in lines} >= {"state", "connection"}
+    assert NFC_CODE not in out.getvalue()
+    assert NFC_TAG not in out.getvalue()
+    commands = [sent.command for sent in house_fake.sent]
+    assert not [command for command in commands if "/io/" in command or "/ios/" in command]
+
+
+async def test_raw_honours_the_uuid_filter_and_the_text_format(house_fake: FakeMiniserver, password: None) -> None:
+    from .conftest import nfc_state
+
+    wanted = nfc_state("codeDate")
+    out = io.StringIO()
+
+    status = await run(cli_args(house_fake, "raw", "--duration", "0.2", "--format", "text", "--uuid", wanted), out=out)
+
+    assert status == 0
+    state_lines = [line for line in out.getvalue().splitlines() if " / " in line]
+    assert state_lines
+    assert all("codeDate" in line for line in state_lines)
+
+
+async def test_web_serves_until_its_duration_ends(house_fake: FakeMiniserver, password: None) -> None:
+    out = io.StringIO()
+
+    assert await run(cli_args(house_fake, "web", "--web-port", "0", "--duration", "0.2"), out=out) == 0
+    assert out.getvalue().startswith("serving http://127.0.0.1:")
+
+
+async def test_a_connection_error_is_reported_without_a_traceback(
+    password: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status = await run(["info", "--host", "127.0.0.1", "--port", "9", "--username", "u", "--no-tls", "--no-verify"])
+
+    assert status == 1
+    assert "aioloxone info:" in capsys.readouterr().err
+
+
+async def test_discover_prints_what_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = DiscoveredMiniserver("192.0.2.10", 80, "504F94000001")
+
+    async def fake_discover(timeout: float) -> DiscoveredMiniserver | None:  # noqa: ASYNC109 - discover's signature
+        return found if timeout > 1 else None
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+    text, as_json, nothing = io.StringIO(), io.StringIO(), io.StringIO()
+
+    assert await run(["discover"], out=text) == 0
+    assert await run(["discover", "--format", "json"], out=as_json) == 0
+    assert await run(["discover", "--timeout", "0.5"], out=nothing) == 2
+    assert text.getvalue() == "192.0.2.10:80  mac 504F94000001\n"
+    assert json.loads(as_json.getvalue()) == {"ip": "192.0.2.10", "port": 80, "mac": "504F94000001"}
+    assert "no Miniserver answered" in nothing.getvalue()
+
+
+def test_main_runs_a_subcommand_and_maps_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_discover(timeout: float) -> DiscoveredMiniserver | None:  # noqa: ASYNC109 - discover's signature
+        return DiscoveredMiniserver("192.0.2.10", 80)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+    assert main(["discover"]) == 0
+
+    def interrupted(coroutine: object) -> int:
+        coroutine.close()  # type: ignore[attr-defined]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("aioloxone.cli.asyncio.run", interrupted)
+    monkeypatch.setattr(sys, "argv", ["aioloxone", "discover"])
+    assert main() == 130
+
+
+@pytest.mark.parametrize("module", ["aioloxone", "aioloxone.cli"])
+def test_python_dash_m_runs_the_cli(module: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False, cwd=Path.cwd()
+    )
+
+    assert result.returncode == 0
+    assert "usage: aioloxone" in result.stdout
+
+
+async def test_wait_without_a_duration_waits_until_cancelled() -> None:
+    waiter = asyncio.create_task(cli._wait(0))  # noqa: SLF001
+    await asyncio.sleep(0.01)
+    assert not waiter.done()
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+
+@pytest.mark.parametrize("module", ["aioloxone.__main__", "aioloxone.cli.__main__"])
+def test_the_module_entry_points_exit_with_mains_status(module: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", [module, "--help"])
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    with pytest.raises(SystemExit) as exited:
+        importlib.import_module(module)
+    assert exited.value.code == 0

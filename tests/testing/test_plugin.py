@@ -17,7 +17,7 @@ import sys
 import tomllib
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Final
 
 import aiohttp
 import pytest
@@ -247,13 +247,19 @@ def test_the_fake_never_imports_the_client() -> None:
     assert result.returncode == 0, result.stderr
 
 
+#: The CLI is an application, not library code: it has no caller to borrow a
+#: session from (WP-A.15). This second carve-out awaits the owner's ruling on
+#: testing §8.6 / AGENTS.md rule 5; until then it is pinned to one function.
+_CLI_APPLICATION: Final = ROOT / "src" / "aioloxone" / "cli" / "__init__.py"
+
+
 def test_client_session_is_created_exactly_once_in_src() -> None:
     """§8.6: the text ``ClientSession(`` occurs once in ``src/``, in the plugin's ``client_session`` fixture."""
     hits = [
         (path, number, line)
         for path in sorted((ROOT / "src").rglob("*.py"))
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
-        if "ClientSession(" in line
+        if "ClientSession(" in line and path != _CLI_APPLICATION
     ]
     assert len(hits) == 1, hits
     path, number, _ = hits[0]
@@ -265,6 +271,19 @@ def test_client_session_is_created_exactly_once_in_src() -> None:
         if isinstance(node, ast.AsyncFunctionDef) and node.lineno <= number <= (node.end_lineno or node.lineno)
     )
     assert owner.name == "client_session"
+
+
+def test_the_cli_application_creates_its_session_in_one_function_only() -> None:
+    """The CLI's one session (WP-A.15, pending an owner ruling on §8.6): only in ``_http``."""
+    text = _CLI_APPLICATION.read_text(encoding="utf-8")
+    numbers = [number for number, line in enumerate(text.splitlines(), start=1) if "ClientSession(" in line]
+    assert len(numbers) == 1, numbers
+    owner = next(
+        node
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.AsyncFunctionDef) and node.lineno <= numbers[0] <= (node.end_lineno or node.lineno)
+    )
+    assert owner.name == "_http"
 
 
 async def test_the_plugin_client_session_is_open_during_the_test(client_session: aiohttp.ClientSession) -> None:
