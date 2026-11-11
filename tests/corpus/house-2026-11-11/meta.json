@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-11",
+  "evidence": "O",
+  "firmware": "17.3.11.10",
+  "generation": "gen1",
+  "notes": "Recorded read-only with `aioloxone record` for 600 s from enablebinstatusupdate; anonymised (coordinates=3, credential_records=5, frames=173, ips=1, names=197, numbers=1, serials=1, texts=358, uuids=432); dropped (text_replies=1).",
+  "redaction": {
+    "tool": "aioloxone.anonymise",
+    "version": "1"
+  },
+  "schema": 1,
+  "source": "recorded"
+}
