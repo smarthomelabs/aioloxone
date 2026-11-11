@@ -33,7 +33,7 @@ from `--username` or `LOXONE_USERNAME`. Use a read-only Miniserver user.
 | `pretty` | the room → control → state tree with current values, once | `--uuid`, `--format text\|json` |
 | `web` | the same tree, refreshed every 2 s, on `http://127.0.0.1:<port>/` | `--uuid`, `--web-port` (default 8099), `--duration` |
 | `info` | firmware, generation, counts; `msInfo` with personal fields `[redacted]` | `--format text\|json` |
-| `discover` | `ip:port` (and MAC) of the first Miniserver answering the LoxLIVE probe; exit 2 when none answers | `--timeout` (default 2 s), `--format text\|json` |
+| `discover` | `ip:port` (and MAC) of the first Miniserver answering the LoxLIVE probe; exit 3 when none answers (2 is a usage error) | `--timeout` (default 2 s), `--format text\|json` |
 | `record` | writes an anonymised, redacted corpus entry (below) | `--duration` (default 600 s), `--out` |
 
 `--uuid` takes a control uuid (all its states and sub-controls), a

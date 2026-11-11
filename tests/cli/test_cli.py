@@ -195,7 +195,7 @@ async def test_discover_prints_what_answered(monkeypatch: pytest.MonkeyPatch) ->
 
     assert await run(["discover"], out=text) == 0
     assert await run(["discover", "--format", "json"], out=as_json) == 0
-    assert await run(["discover", "--timeout", "0.5"], out=nothing) == 2
+    assert await run(["discover", "--timeout", "0.5"], out=nothing) == 3  # not 2: that is a usage error
     assert text.getvalue() == "192.0.2.10:80  mac 504F94000001\n"
     assert json.loads(as_json.getvalue()) == {"ip": "192.0.2.10", "port": 80, "mac": "504F94000001"}
     assert "no Miniserver answered" in nothing.getvalue()
@@ -243,3 +243,46 @@ def test_the_module_entry_points_exit_with_mains_status(module: str, monkeypatch
     with pytest.raises(SystemExit) as exited:
         importlib.import_module(module)
     assert exited.value.code == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("info",),
+        ("pretty",),
+        ("raw", "--duration", "0.1"),
+        ("web", "--web-port", "0", "--duration", "0.1"),
+    ],
+)
+async def test_every_session_command_kills_the_token_it_was_issued(
+    house_fake: FakeMiniserver, password: None, extra: tuple[str, ...]
+) -> None:
+    assert await run(cli_args(house_fake, *extra), out=io.StringIO()) == 0
+
+    assert house_fake.issued_tokens
+    assert set(house_fake.issued_tokens) <= set(house_fake.revoked_tokens)
+
+
+async def test_the_token_is_killed_when_the_command_fails_after_login(
+    house_fake: FakeMiniserver, password: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object, **_kwargs: object) -> str:
+        raise OSError
+
+    monkeypatch.setattr("aioloxone.cli.formatters.render_info", broken)
+
+    assert await run(cli_args(house_fake, "info"), out=io.StringIO()) == 1
+    assert house_fake.issued_tokens
+    assert set(house_fake.issued_tokens) <= set(house_fake.revoked_tokens)
+
+
+def test_nothing_discovered_and_a_usage_error_have_different_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def nothing(timeout: float) -> None:  # noqa: ASYNC109 - discover's signature
+        return None
+
+    monkeypatch.setattr(cli, "discover", nothing)
+    with pytest.raises(SystemExit) as usage:
+        build_parser().parse_args(["discover", "--bogus"])
+
+    assert main(["discover"]) == 3
+    assert usage.value.code == 2

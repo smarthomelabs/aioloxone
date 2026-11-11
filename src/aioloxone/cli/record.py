@@ -58,6 +58,7 @@ __all__ = [
     "Recording",
     "TappedFrame",
     "build_entry",
+    "end_session",
     "record_session",
     "redact_for_disk",
     "tapped_ws_response_class",
@@ -403,8 +404,22 @@ async def record_session(
         await sleep(duration)
         tap.disarm()
     finally:
-        await client.close()
+        await end_session(client)
     return document, firmware, generation
+
+
+async def end_session(client: MiniserverClient) -> None:
+    """End a one-shot session: kill its token on the Miniserver, then close.
+
+    A CLI run acquires a fresh token and never stores it, so a plain
+    ``close()`` (which by design sends no ``killtoken``) would leave one
+    orphaned token on the Miniserver per run. ``kill_token`` is best-effort
+    and does nothing when no pass authenticated.
+    """
+    try:
+        await client.kill_token()
+    finally:
+        await client.close()
 
 
 def capture_date() -> str:

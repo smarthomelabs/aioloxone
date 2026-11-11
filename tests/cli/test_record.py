@@ -330,3 +330,10 @@ async def test_review_p9_values_the_structure_never_names_do_not_reach_the_disk(
     for value in pushed.values():
         assert value.encode() not in written
         assert value.encode() not in frames
+
+
+async def test_a_recording_kills_the_token_it_was_issued(house_fake: FakeMiniserver, tmp_path: Path) -> None:
+    await record_house(house_fake, tmp_path / "entry", duration=0.1)
+
+    assert house_fake.issued_tokens
+    assert set(house_fake.issued_tokens) <= set(house_fake.revoked_tokens)

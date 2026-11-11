@@ -61,7 +61,8 @@ SUBCOMMANDS: Final[tuple[str, ...]] = ("raw", "pretty", "web", "info", "discover
 _DEFAULT_RECORD_SECONDS: Final[float] = 600.0
 _DEFAULT_WEB_PORT: Final[int] = 8099
 _EXIT_ERROR: Final[int] = 1
-_EXIT_NOT_FOUND: Final[int] = 2
+#: ``discover`` found nothing; distinct from argparse's usage error (2).
+_EXIT_NOT_FOUND: Final[int] = 3
 _EXIT_INTERRUPTED: Final[int] = 130
 
 
@@ -207,7 +208,7 @@ async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             await client.start_updates()
             await _wait(args.duration)
         finally:
-            await client.close()
+            await record.end_session(client)
     return 0
 
 
@@ -224,7 +225,7 @@ async def _pretty(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             tree = formatters.control_tree(structure, values, selected=formatters.selected_states(structure, args.uuid))
             print(formatters.render_tree(tree, args.format), file=out)
         finally:
-            await client.close()
+            await record.end_session(client)
     return 0
 
 
@@ -241,7 +242,7 @@ async def _info(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             )
             print(formatters.render_info(block, args.format), file=out)
         finally:
-            await client.close()
+            await record.end_session(client)
     return 0
 
 
@@ -262,7 +263,7 @@ async def _web(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             finally:
                 await runner.cleanup()
         finally:
-            await client.close()
+            await record.end_session(client)
     return 0
 
 
@@ -323,7 +324,7 @@ async def run(argv: Sequence[str], *, out: TextIO | None = None, stdin: TextIO |
         stdin: Where an interactive prompt would read (default ``sys.stdin``).
 
     Returns:
-        The exit status: ``0`` success, ``1`` an error, ``2`` nothing discovered.
+        The exit status: ``0`` success, ``1`` an error, ``2`` a usage error (argparse), ``3`` nothing discovered.
     """
     args = build_parser().parse_args(list(argv))
     target = out if out is not None else sys.stdout
