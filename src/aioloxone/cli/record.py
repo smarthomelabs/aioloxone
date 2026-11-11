@@ -204,25 +204,30 @@ def _rule_spelling(key: str) -> str:
 
 
 def _to_rule(node: object) -> object:
-    if isinstance(node, dict):
-        return {_rule_spelling(key): _to_rule(value) for key, value in node.items()}
-    if isinstance(node, list):
-        return [_to_rule(item) for item in node]
-    return node
+    """Copy ``node`` with every key in the rule set's spelling."""
+    match node:
+        case dict():
+            pairs = [(_rule_spelling(key), _to_rule(child)) for key, child in node.items()]
+            return dict(pairs)
+        case list():
+            return list(map(_to_rule, node))
+        case _:
+            return node
 
 
 def _to_raw(original: object, redacted: object) -> object:
-    """Put the raw key spelling back, walking the original beside its redacted copy."""
-    if isinstance(original, dict) and isinstance(redacted, dict):
-        out: dict[str, object] = {}
-        for key, value in original.items():
-            alias = _rule_spelling(key)
-            if alias in redacted:  # a whole-document block was left out by the hook
-                out[key] = _to_raw(value, redacted[alias])
-        return out
-    if isinstance(original, list) and isinstance(redacted, list):
-        return [_to_raw(item, copy) for item, copy in zip(original, redacted, strict=True)]
-    return redacted
+    """Put the raw key spelling back, walking the original beside its redacted copy.
+
+    A key the hook left out (a whole-document block) stays out.
+    """
+    match original, redacted:
+        case dict(), dict():
+            kept = [(key, _rule_spelling(key)) for key in original]
+            return {key: _to_raw(original[key], redacted[alias]) for key, alias in kept if alias in redacted}
+        case list(), list():
+            return list(map(_to_raw, original, redacted))
+        case _:
+            return redacted
 
 
 def redact_for_disk(payload: object) -> Any:
