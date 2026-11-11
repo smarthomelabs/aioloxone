@@ -393,3 +393,62 @@ async def test_hardening_every_new_shape_stays_off_the_disk(tmp_path: Path) -> N
         assert shape.encode() not in written, shape
         assert shape.encode() not in frames, shape
         assert json.dumps(shape).encode() not in written, shape  # the JSON-escaped spelling too
+
+
+#: WP-A.15c: every new shape, as it would sit in a sentence (the review's L1, L2, L3, L7, L8, L10).
+A15C_SHAPES = [
+    ("cam is 10.0.1.77.", "10.0.1.77"),
+    ("bel 0475\u00a012\u00a034\u00a056", "0475\u00a012\u00a034\u00a056"),
+    ("bel 0475\u201312\u201334\u201356", "0475\u201312\u201334\u201356"),
+    ("Tel.0475 12 34 56", "0475 12 34 56"),
+    ("GSM:0475/12.34.56", "0475/12.34.56"),
+    ("rekening BE71096123456769", "BE71096123456769"),
+    ("rr 85.07.30-033.28", "85.07.30-033.28"),
+    ("router A483E71B2C3D", "A483E71B2C3D"),
+    ("switch 504f.9412.3456", "504f.9412.3456"),
+]
+
+
+@pytest.mark.parametrize(("probe", "original"), A15C_SHAPES)
+async def test_a15c_each_new_shape_stays_off_the_disk_wherever_it_sits(
+    tmp_path: Path, probe: str, original: str
+) -> None:
+    """A room's, a category's and a sub-control's extra field, messageCenter, and a pushed text state."""
+    from aioloxone.testing import FakeMiniserverConfig
+
+    from .conftest import SERIAL, house_states
+
+    document = house()
+    room = next(iter(document["rooms"]))
+    document["rooms"][room]["note"] = probe
+    cat = next(iter(document["cats"]))
+    document["cats"][cat]["note"] = probe
+    controller = document["controls"]["da1ef7db-0f74-a786-1b516938b99468e4"]
+    next(iter(controller["subControls"].values()))["installerNote"] = probe
+    document["messageCenter"][next(iter(document["messageCenter"]))]["note"] = probe
+    document["msInfo"]["phoneNumber"] = 475123456
+    fake = FakeMiniserver(FakeMiniserverConfig(structure=document, states=house_states(), serial=SERIAL, seed=13))
+    await fake.start()
+    try:
+
+        async def push_later() -> None:
+            await asyncio.sleep(0.1)
+            fake.push(nfc_state("codeDate"), probe)
+
+        out = tmp_path / "entry"
+        pusher = asyncio.create_task(push_later())
+        status = await run(cli_args(fake, "record", "--duration", "0.3", "--out", str(out)), out=io.StringIO())
+        await pusher
+    finally:
+        await fake.stop()
+
+    assert status == 0
+    written = b"".join(path.read_bytes() for path in out.iterdir())
+    frames = b"".join(
+        base64.b64decode(json.loads(line).get("payload_b64", ""))
+        for line in (out / "frames.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    for spelling in (original, json.dumps(original)[1:-1]):
+        assert spelling.encode() not in written
+        assert spelling.encode() not in frames
+    assert b"475123456" not in written
