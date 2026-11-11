@@ -1,0 +1,601 @@
+"""The anonymiser: deterministic, shape-keeping, and loud when an original survives.
+
+Every input here is synthetic: the shipped synthetic house plus personal
+fields invented for this file. No real structure file, capture, serial,
+address or name is used (``AGENTS.md`` rule 2).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aioloxone.anonymise import ANONYMISER_TOOL, ANONYMISER_VERSION, Anonymiser, AnonymiserError, AnonymiserLeakError
+from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.tables import (
+    DaytimerTableEntry,
+    StateEntry,
+    TextEntry,
+    WeatherTableEntry,
+    decode_text_table,
+    decode_value_table,
+)
+from aioloxone.redaction import REDACTION_MARKER
+from aioloxone.testing.encoding import (
+    encode_daytimer_table,
+    encode_header,
+    encode_text_table,
+    encode_value_table,
+    encode_weather_table,
+    uuid_to_bytes_le,
+)
+
+HOUSE = Path(__file__).parent / "fixtures" / "structure" / "synthetic-house.json"
+DEVICE_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}$")
+
+# Synthetic personal data: invented for this file, never a real value.
+SERIAL = "504F94C0FFEE"
+MAC_UUID = "0a0b0c0d-0e0f-1011-ffff504f94c0ffee"
+PERSONAL = {
+    "project": "Villa Synthetica",
+    "location": "Synthstraat 7, 9999 Nergens",
+    "ms_name": "Synthserver Kelder",
+    "user": "alice-synthetica",
+    "room": "Keuken Synthetica",
+    "category": "Verlichting Synthetica",
+    "control": "Plafondlamp Synthetica",
+    "mode": "Vakantie Synthetica",
+    "local_ip": "10.77.0.42",
+    "email": "alice@synthetica.invalid",
+}
+NFC_UUID = "aa07525c-0d31-908a-2d2e8a7793a22f69"
+PARENT_UUID = "0b0c0d0e-0f10-1112-1314151617181920"
+
+
+def house() -> dict[str, Any]:
+    """The shipped synthetic house with this file's personal fields on top."""
+    document: dict[str, Any] = json.loads(HOUSE.read_text(encoding="utf-8"))
+    info = document["msInfo"]
+    info.update(
+        {
+            "serialNr": SERIAL,
+            "projectName": PERSONAL["project"],
+            "location": PERSONAL["location"],
+            "msName": PERSONAL["ms_name"],
+            "localUrl": f"http://{PERSONAL['local_ip']}:80",
+            "remoteUrl": f"https://dns.loxonecloud.com/{SERIAL}",
+            "hostname": "synthserver-kelder",
+            "swVersion": "17.2.8.28",
+        }
+    )
+    info["currentUser"].update({"name": PERSONAL["user"], "uuid": MAC_UUID})
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = PERSONAL["room"]
+    cat_uuid = next(iter(document["cats"]))
+    document["cats"][cat_uuid]["name"] = PERSONAL["category"]
+    document["operatingModes"] = {"0": PERSONAL["mode"]}
+    document["controls"][PARENT_UUID] = {
+        "name": PERSONAL["control"],
+        "type": "LightControllerV2",
+        "uuidAction": PARENT_UUID,
+        "room": room_uuid,
+        "cat": cat_uuid,
+        "defaultRating": 0,
+        "isSecured": False,
+        "details": {"note": f"mail {PERSONAL['email']} or 50:4F:94:C0:FF:EE in {PERSONAL['room']}"},
+        "states": {"activeMoods": "0b0c0d0e-0f10-1112-1314151617181921"},
+        "subControls": {
+            f"{PARENT_UUID}/AI1": {
+                "name": "Sub Synthetica",
+                "type": "Dimmer",
+                "uuidAction": f"{PARENT_UUID}/AI1",
+                "states": {"position": "0b0c0d0e-0f10-1112-1314151617181922"},
+            }
+        },
+    }
+    return document
+
+
+def originals() -> list[str]:
+    return [*PERSONAL.values(), SERIAL, SERIAL.lower(), "50:4F:94:C0:FF:EE", "synthserver-kelder", MAC_UUID]
+
+
+def all_uuids(document: object) -> set[str]:
+    return set(re.findall(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{16}", json.dumps(document)))
+
+
+def table(message_type: MessageType, body: bytes) -> bytes:
+    return encode_header(message_type, body) + body
+
+
+# --------------------------------------------------------------------------- structure
+
+
+def test_the_same_seed_gives_byte_identical_output_and_another_seed_does_not() -> None:
+    first = json.dumps(Anonymiser(7).structure(house()))
+    second = json.dumps(Anonymiser(7).structure(house()))
+    other = json.dumps(Anonymiser(8).structure(house()))
+
+    assert first == second
+    assert first != other
+    assert json.dumps(Anonymiser("7").structure(house())) != first  # the seed's type is part of the key
+
+
+def test_the_input_document_is_never_mutated() -> None:
+    document = house()
+    before = copy.deepcopy(document)
+
+    Anonymiser(1).structure(document)
+
+    assert document == before
+
+
+def test_no_personal_field_survives_and_the_self_check_agrees() -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+    text = json.dumps(out, ensure_ascii=False)
+
+    for original in originals():
+        assert original not in text
+    assert "synthetica" not in text.lower()
+    info = out["msInfo"]
+    assert info["latitude"] == 0
+    assert info["longitude"] == 0
+    assert info["altitude"] == 0
+    assert info["localUrl"].endswith(".example.invalid")
+    assert info["swVersion"] == "17.2.8.28"  # a version is not an address
+    anonymiser.self_check(out)
+
+
+def test_names_become_pseudonyms_of_their_kind() -> None:
+    out = Anonymiser(1).structure(house())
+
+    room_names = {room["name"] for room in out["rooms"].values()}
+    cat_names = {cat["name"] for cat in out["cats"].values()}
+    assert all(name.startswith("Room ") for name in room_names)
+    assert all(name.startswith("Category ") for name in cat_names)
+    assert all(control["name"].startswith("Control ") for control in out["controls"].values())
+    assert out["msInfo"]["projectName"].startswith("Project ")
+    assert out["msInfo"]["location"].startswith("Location ")
+    assert out["msInfo"]["msName"].startswith("Miniserver ")
+    assert out["msInfo"]["currentUser"]["name"].startswith("User ")
+    assert out["operatingModes"]["0"].startswith("Mode ")
+
+
+def test_every_uuid_keeps_the_loxone_shape_and_no_original_uuid_survives() -> None:
+    document = house()
+    out = Anonymiser(1).structure(document)
+
+    before = {uuid.lower() for uuid in all_uuids(document)}
+    after = {uuid.lower() for uuid in all_uuids(out)}
+    assert after
+    assert all(DEVICE_UUID.match(uuid) for uuid in after)
+    assert not before & after
+    assert len(after) == len(before)  # one-to-one
+
+
+def test_sub_control_keys_stay_attached_to_their_remapped_parent() -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+
+    parent = anonymiser.uuid(PARENT_UUID)
+    control = out["controls"][parent]
+    assert control["uuidAction"] == parent
+    assert list(control["subControls"]) == [f"{parent}/AI1"]
+    assert control["subControls"][f"{parent}/AI1"]["uuidAction"] == f"{parent}/AI1"
+
+
+def test_the_mac_block_of_a_uuid_keeps_its_prefix_and_follows_the_serial() -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+
+    mapped = anonymiser.uuid(MAC_UUID)
+    fake_serial = out["msInfo"]["serialNr"]
+    assert re.fullmatch(r"504F94[0-9A-F]{6}", fake_serial)
+    assert fake_serial != SERIAL
+    assert mapped.endswith("ffff" + fake_serial.lower())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0f1e5a17-1001-4a01-a1b2c3d4e5f61001",  # Loxone device shape
+        "0f1e5a17-1001-4a01-a1b2-c3d4e5f61001",  # RFC 4122 shape
+        "0f1e5a17-1001-4a01-a1b2-c3d4e5f61001ab12cd",  # the kit's 8-4-4-4-18 shape
+        "0F1E5A17-1001-4A01-A1B2C3D4E5F61001",
+    ],
+)
+def test_uuid_keeps_the_shape_it_was_given(value: str) -> None:
+    mapped = Anonymiser(1).uuid(value)
+
+    assert [len(group) for group in mapped.split("-")] == [len(group) for group in value.split("-")]
+    assert mapped != value.lower()
+    assert mapped == mapped.lower()
+
+
+def test_uuid_is_case_insensitive_and_the_nil_uuid_stays() -> None:
+    anonymiser = Anonymiser(1)
+    lower = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+
+    assert anonymiser.uuid(lower.upper()) == anonymiser.uuid(lower)
+    assert anonymiser.uuid("00000000-0000-0000-0000000000000000") == "00000000-0000-0000-0000000000000000"
+
+
+@pytest.mark.parametrize("value", ["", "not-a-uuid", "0f1e5a17-1001-4a01-a1b2c3d4e5f6100"])
+def test_uuid_refuses_what_is_not_a_uuid(value: str) -> None:
+    with pytest.raises(AnonymiserError):
+        Anonymiser(1).uuid(value)
+
+
+def test_free_text_loses_emails_macs_cloud_hosts_and_known_names() -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+
+    note = out["controls"][anonymiser.uuid(PARENT_UUID)]["details"]["note"]
+    assert "@example.invalid" in note
+    assert re.search(r"50:4F:94:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}", note)
+    assert "Room " in note
+    assert "C0:FF:EE" not in note
+
+
+def test_the_report_counts_and_never_names_an_original() -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    report = anonymiser.report()
+    counts = report.as_dict()
+    assert counts["uuids"] > 0
+    assert counts["names"] > 0
+    assert counts["serials"] >= 1
+    assert counts["coordinates"] == 3
+    rendered = report.summary() + json.dumps(counts)
+    for original in originals():
+        assert original not in rendered
+    assert ANONYMISER_TOOL == "aioloxone.anonymise"
+    assert ANONYMISER_VERSION
+
+
+def test_an_empty_report_says_so() -> None:
+    assert Anonymiser(1).report().summary() == "nothing replaced"
+
+
+# --------------------------------------------------------------------------- self-check
+
+
+def test_the_self_check_fails_loudly_on_the_raw_input_without_printing_it() -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(house())
+
+    message = str(caught.value)
+    assert "name" in caught.value.hits
+    assert "uuid" in caught.value.hits
+    assert "serial" in caught.value.hits
+    for original in originals():
+        assert original not in message
+
+
+@pytest.mark.parametrize(
+    ("leak", "kind"),
+    [
+        ({"note": "near Keuken Synthetica"}, "name"),
+        ({"name": "Vakantie Synthetica"}, "name"),
+        ({"ip": "see 10.77.0.42"}, "ip"),
+        ({"link": "50-4f-94-c0-ff-ee"}, "mac"),
+        ({"mail": "alice@synthetica.invalid"}, "email"),
+        ({"ref": "0b0c0d0e-0f10-1112-1314151617181920/AI1"}, "uuid"),
+        ('{"text": "Plafondlamp Synthetica"}', "name"),
+        ("not json: synthserver-kelder", "host"),
+    ],
+)
+def test_the_self_check_finds_each_kind_of_original(leak: object, kind: str) -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(leak)
+    assert kind in caught.value.hits
+
+
+def test_a_name_that_is_also_a_protocol_word_is_not_a_false_alarm() -> None:
+    document = house()
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = "Switch"  # also a control type
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(document)
+
+    assert out["rooms"][anonymiser.uuid(room_uuid)]["name"].startswith("Room ")
+    anonymiser.self_check(out)  # the type value "Switch" is vocabulary, not a leak
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check({"rooms": {"x": {"name": "Switch"}}})  # but never in a name position
+
+
+def test_a_short_name_is_only_a_leak_as_a_whole_value() -> None:
+    document = house()
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = "WC"
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(document)
+
+    anonymiser.self_check({"note": "AWCB"})
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check({"note": "WC"})
+
+
+# --------------------------------------------------------------------------- binary frames
+
+
+def anonymised_house() -> tuple[Anonymiser, dict[str, Any]]:
+    anonymiser = Anonymiser(3)
+    document = house()
+    anonymiser.structure(document)
+    return anonymiser, document
+
+
+def nfc_state(document: dict[str, Any], name: str) -> str:
+    state: str = document["controls"][NFC_UUID]["states"][name]
+    return state
+
+
+def test_a_value_table_is_remapped_and_drops_credential_records() -> None:
+    anonymiser, document = anonymised_house()
+    credential = nfc_state(document, "lastcode")
+    plain = "0b0c0d0e-0f10-1112-1314151617181922"
+    frame = table(
+        MessageType.VALUE_TABLE,
+        encode_value_table([StateEntry(uuid=plain, value=42.5), StateEntry(uuid=credential, value=1234.0)]),
+    )
+
+    out = anonymiser.frame(frame)
+
+    assert isinstance(out, bytes)
+    assert out[1] == MessageType.VALUE_TABLE
+    assert int.from_bytes(out[4:8], "little") == len(out) - 8 == 24
+    assert decode_value_table(out[8:]) == [StateEntry(uuid=anonymiser.uuid(plain), value=42.5)]
+    assert anonymiser.report().as_dict()["credential_records"] == 1
+    anonymiser.self_check(out)
+
+
+def test_a_text_table_drops_nfc_codes_keeps_numbers_and_hides_free_text() -> None:
+    anonymiser, document = anonymised_house()
+    code, tag = nfc_state(document, "lastcode"), nfc_state(document, "lasttag")
+    first, second = "0b0c0d0e-0f10-1112-1314151617181922", "0b0c0d0e-0f10-1112-1314151617181921"
+    icon = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+    body = encode_text_table(
+        [
+            TextEntry(uuid=code, icon_uuid=icon, text="975310"),
+            TextEntry(uuid=tag, icon_uuid=icon, text="04A1B2C3D4"),
+            TextEntry(uuid=first, icon_uuid=icon, text="21.5°C"),
+            TextEntry(uuid=second, icon_uuid=icon, text="Alice came home to Keuken Synthetica"),
+        ]
+    )
+
+    out = anonymiser.frame(table(MessageType.TEXT_TABLE, body))
+
+    assert isinstance(out, bytes)
+    entries = decode_text_table(out[8:])
+    assert [entry.uuid for entry in entries] == [anonymiser.uuid(first), anonymiser.uuid(second)]
+    assert entries[0].text == "21.5°C"
+    assert entries[0].icon_uuid == anonymiser.uuid(icon)
+    assert entries[1].text.startswith("Text ")
+    assert b"975310" not in out
+    assert b"Synthetica" not in out
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("text", ["", "On", "3 kWh", "12:30", "-4.0 %", "1.013 hPa"])
+def test_short_unit_texts_are_kept(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+    body = encode_text_table([TextEntry(uuid=PARENT_UUID, icon_uuid=PARENT_UUID, text=text)])
+
+    out = anonymiser.frame(table(MessageType.TEXT_TABLE, body))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text == text
+
+
+def test_daytimer_and_weather_tables_are_remapped_value_for_value() -> None:
+    anonymiser, _ = anonymised_house()
+    daytimer = encode_daytimer_table([DaytimerTableEntry(uuid=PARENT_UUID, default_value=1.5, timers=())])
+    weather = encode_weather_table(
+        [WeatherTableEntry(uuid=PARENT_UUID, last_update=datetime(2026, 1, 1, tzinfo=UTC), forecasts=())]
+    )
+    mapped = uuid_to_bytes_le(anonymiser.uuid(PARENT_UUID))
+
+    for message_type, body in ((MessageType.DAYTIMER_TABLE, daytimer), (MessageType.WEATHER_TABLE, weather)):
+        out = anonymiser.frame(table(message_type, body))
+        assert isinstance(out, bytes)
+        assert out[8:24] == mapped
+        assert out[24:] == body[16:]
+        anonymiser.self_check(out)
+
+
+def test_header_only_frames_pass_unchanged() -> None:
+    anonymiser, _ = anonymised_house()
+    keepalive = encode_header(MessageType.KEEPALIVE, b"")
+    estimated = encode_header(MessageType.VALUE_TABLE, b"", estimated=True, declare=999)
+
+    assert anonymiser.frame(keepalive) == keepalive
+    assert anonymiser.frame(estimated) == estimated
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"\x03\x02",  # shorter than a header
+        b"\x04\x02\x00\x00\x18\x00\x00\x00" + bytes(24),  # not a Loxone header
+        encode_header(MessageType.BINARY_FILE, b"{}") + b"{}",  # a file: never passed through
+        encode_header(MessageType.VALUE_TABLE, bytes(20)) + bytes(20),  # a truncated value record
+    ],
+)
+def test_frames_that_cannot_be_rewritten_record_by_record_are_refused(frame: bytes) -> None:
+    anonymiser, _ = anonymised_house()
+
+    with pytest.raises(AnonymiserError):
+        anonymiser.frame(frame)
+
+
+def test_the_self_check_catches_an_original_uuid_and_a_credential_record_in_a_binary_frame() -> None:
+    anonymiser, document = anonymised_house()
+    raw_uuid = table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=PARENT_UUID, value=1.0)]))
+    leaked_code = table(
+        MessageType.TEXT_TABLE,
+        encode_text_table([TextEntry(uuid=nfc_state(document, "lastcode"), icon_uuid=PARENT_UUID, text="1")]),
+    )
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(raw_uuid)
+    assert "uuid" in caught.value.hits
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(leaked_code)
+    assert "credential" in caught.value.hits
+
+
+def test_the_self_check_reads_text_frames_and_flags_unknown_binary_frames() -> None:
+    anonymiser, _ = anonymised_house()
+    text_body = b'{"note": "Keuken Synthetica"}'
+
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(encode_header(MessageType.TEXT, text_body) + text_body)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(encode_header(MessageType.BINARY_FILE, b"xx") + b"xx")
+    assert "undecodable" in caught.value.hits
+    anonymiser.self_check(b"\x03\x06\x00\x00\x00\x00\x00\x00")  # a header alone carries nothing
+
+
+# --------------------------------------------------------------------------- text frames
+
+
+def ll(control: str, value: object, code: int = 200) -> str:
+    return json.dumps({"LL": {"control": control, "value": value, "Code": str(code)}})
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "jdev/sys/getkey2/alice-synthetica",
+        "dev/sys/getjwt/abc/alice-synthetica/4/x/y",
+        "jdev/sys/refreshjwt/abc/alice-synthetica",
+        "jdev/sps/io/0b0c0d0e-0f10-1112-1314151617181920/securedDetails",
+    ],
+)
+def test_auth_and_secured_detail_reply_values_become_the_marker(control: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(ll(control, {"key": "6b6579", "salt": "73616c74"}))
+
+    assert isinstance(out, str)
+    reply = json.loads(out)["LL"]
+    assert reply["value"] == REDACTION_MARKER
+    assert "alice-synthetica" not in out
+    assert "0b0c0d0e-0f10-1112-1314151617181920" not in out
+
+
+def test_encrypted_command_echoes_and_secured_hashes_are_cut() -> None:
+    anonymiser, _ = anonymised_house()
+
+    encrypted = json.loads(str(anonymiser.frame(ll("jdev/sys/enc/c2VjcmV0", "1"))))["LL"]
+    secured = json.loads(str(anonymiser.frame(ll(f"jdev/sps/ios/{'ab' * 20}/{PARENT_UUID}/on", "1"))))["LL"]
+
+    assert encrypted["control"] == f"jdev/sys/enc/{REDACTION_MARKER}"
+    assert encrypted["value"] == REDACTION_MARKER
+    assert secured["control"] == f"jdev/sps/ios/{{hash}}/{anonymiser.uuid(PARENT_UUID)}/on"
+
+
+def test_an_ordinary_reply_keeps_its_value_but_loses_names_and_uuids() -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(ll(f"jdev/sps/io/{PARENT_UUID}/state", "Keuken Synthetica 10.77.0.42"))
+
+    assert isinstance(out, str)
+    reply = json.loads(out)["LL"]
+    assert reply["control"] == f"jdev/sps/io/{anonymiser.uuid(PARENT_UUID)}/state"
+    assert "Synthetica" not in reply["value"]
+    assert "10.77.0.42" not in reply["value"]
+    anonymiser.self_check(out)
+
+
+def test_bare_json_strings_and_plain_text_are_handled() -> None:
+    anonymiser, _ = anonymised_house()
+
+    assert anonymiser.frame('"eyJ.synthetic.jwt"') == json.dumps(REDACTION_MARKER)
+    plain = anonymiser.frame("<html>Keuken Synthetica at 10.77.0.42</html>")
+    assert isinstance(plain, str)
+    assert "Synthetica" not in plain
+    assert "10.77.0.42" not in plain
+    reply_without_control = anonymiser.frame(json.dumps({"LL": {"value": "1"}}))
+    assert json.loads(str(reply_without_control)) == {"LL": {"value": "1"}}
+    assert json.loads(str(anonymiser.frame("[1, 2]"))) == [1, 2]
+
+
+def test_a_text_frame_inside_a_binary_frame_is_scrubbed_and_reframed() -> None:
+    anonymiser, _ = anonymised_house()
+    body = ll("jdev/sys/getkey2/alice-synthetica", {"key": "6b"}).encode()
+
+    out = anonymiser.frame(encode_header(MessageType.TEXT, body) + body)
+
+    assert isinstance(out, bytes)
+    assert int.from_bytes(out[4:8], "little") == len(out) - 8
+    assert b"alice-synthetica" not in out
+    assert REDACTION_MARKER.encode() in out
+
+
+# --------------------------------------------------------------------------- edges
+
+
+def test_anonymising_an_output_again_with_the_same_anonymiser_changes_nothing() -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+
+    assert anonymiser.structure(out) == out
+
+
+def test_bytes_seeds_and_odd_fields_are_handled() -> None:
+    document = house()
+    info = document["msInfo"]
+    info.update(
+        {
+            "serialNr": "SYNTH-1",  # not MAC-shaped
+            "latitude": "51.0",  # a coordinate delivered as text
+            "macAddress": "50-4f-94-c0-ff-ee",
+            "hostname": "http://10.77.0.43/x",
+        }
+    )
+    info["currentUser"]["name"] = MAC_UUID  # a uuid where a name was expected
+    anonymiser = Anonymiser(b"seed")
+    out = anonymiser.structure(document)
+
+    assert re.fullmatch(r"504f94[0-9a-f]{6}", out["msInfo"]["serialNr"].lower())
+    assert out["msInfo"]["latitude"] == "0"
+    assert re.fullmatch(r"50-4f-94(-[0-9a-f]{2}){3}", out["msInfo"]["macAddress"])
+    assert out["msInfo"]["hostname"].startswith("http://host-")
+    assert out["msInfo"]["currentUser"]["name"] == anonymiser.uuid(MAC_UUID)
+    anonymiser.self_check(out, "", [])
+
+
+def test_replies_without_a_value_or_a_hash_segment_keep_their_shape() -> None:
+    anonymiser, _ = anonymised_house()
+
+    no_value = json.loads(str(anonymiser.frame(json.dumps({"LL": {"control": "jdev/sys/getkey2/u", "Code": "200"}}))))
+    no_hash = json.loads(str(anonymiser.frame(ll("jdev/sps/ios", "1"))))
+    numeric_control = json.loads(str(anonymiser.frame(json.dumps({"LL": {"control": 5, "value": "1"}}))))
+
+    assert no_value == {"LL": {"control": "jdev/sys/getkey2/u", "Code": "200"}}
+    assert no_hash["LL"]["control"] == "jdev/sps/ios"
+    assert numeric_control == {"LL": {"control": 5, "value": "1"}}
+
+
+def test_special_addresses_are_not_personal() -> None:
+    anonymiser, _ = anonymised_house()
+
+    assert anonymiser.scrub_text("0.0.0.0 127.0.0.1 255.255.255.255 999.1.1.1") == (
+        "0.0.0.0 127.0.0.1 255.255.255.255 999.1.1.1"
+    )
