@@ -400,9 +400,12 @@ def percent_to_position(percent: float, min_value: float, max_value: float) -> f
 def position_to_percent(position: float, min_value: float, max_value: float) -> float:
     """Map the block's position back onto 0-100 percent.
 
-    * ``position <= min_value`` → ``0.0``: at or below the block's minimum the
-      circuit reads *off* — ``min`` is the smallest position the hardware
-      reports while on (`ctl-lt-026`) [S + I — **LC-G.14-1**];
+    * ``position <= min_value`` → ``0.0``: 0 % on the percent scale, **not an
+      on/off verdict** — the on-state is ``position > 0`` (:func:`lcv2_is_on`),
+      and a consumer that displays a level should floor a ``position > 0`` at
+      its smallest non-zero step.  The rule rests on ``min`` being the smallest
+      position the hardware reports while on (`ctl-lt-026`) [S + I —
+      **LC-G.14-1**, the single flip point];
     * otherwise ``(position - min) x 100 / (max - min)``, clamped to 0-100, with
       no rounding;
     * an unusable ``min``/``max`` pair passes the position through [S].

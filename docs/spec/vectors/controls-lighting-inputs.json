@@ -365,7 +365,7 @@
     },
     {
       "id": "ctl-lt-026",
-      "source": "[S + I LC-G.14-1] position at or below the block's minimum reads 0 % — off, not a rescaled fraction; the LC-F.10-3 run covered the 75 %-to-50 mid-scale map and 1-2 % steps only",
+      "source": "[S + I LC-G.14-1] position at or below the block's minimum reads 0 % on the percent scale, not a rescaled fraction — a scale value, not an on/off verdict (on-state is position > 0); the LC-F.10-3 run covered the 75 %-to-50 mid-scale map and 1-2 % steps only",
       "given": {
         "op": "position_to_percent",
         "position": 40,

@@ -2794,7 +2794,8 @@ after a password change, duplicate-entry abort) and will live in
   §Percent ↔ position rescale (the at-or-below-min branch is the single
   flip point; vector `ctl-lt-026`).
 - **The doubt:** [S]/[I] the rule "a streamed position at or below the
-  circuit's configured `min` decodes as 0 % (off)" rests on the reading
+  circuit's configured `min` decodes as 0 %" (a scale value, not an
+  on/off verdict: on-state is `position > 0`) rests on the reading
   that `min` is the smallest position a circuit reports *while on* — the
   2026-09-10 run restated as LC-F.10-3 covered the midpoint rescale and
   the 1-2 % non-rounding, **not** an at-or-below-min reading, so the

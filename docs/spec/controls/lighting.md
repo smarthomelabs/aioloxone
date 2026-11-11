@@ -240,10 +240,14 @@ min-50/max-100 circuit; brightness steps 1–2 must not become off).
     0–100 first;
   * `min` or `max` missing → the percent passes through unrescaled [S].
 * `position_to_percent(position, min, max)`:
-  * `position ≤ min` → `0.0` — at or below the block's minimum the
-    circuit reads as *off*: `min` is the smallest position the hardware
-    reports while on (`ctl-lt-026`) [S + I — LC-G.14-1; the LC-F.10-3 run
-    did not cover an at-or-below-min read];
+  * `position ≤ min` → `0.0` — **0 % on the percent scale, not an on/off
+    verdict**: the on-state is `position > 0` (`lcv2_is_on` and the circuit
+    levels read the raw position), and a consumer that displays a level
+    should floor a `position > 0` at its smallest non-zero step, so a lit
+    circuit at its minimum never shows as 0. The rule rests on `min` being
+    the smallest position the hardware reports while on (`ctl-lt-026`) [S +
+    I — LC-G.14-1, the single flip point; the LC-F.10-3 run did not cover
+    an at-or-below-min read];
   * otherwise `(position − min) × 100 ÷ (max − min)`, clamped to 0–100;
   * `min` or `max` missing → the position passes through unrescaled [S].
 
