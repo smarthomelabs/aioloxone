@@ -298,6 +298,7 @@ def test_circuit_level_state_table() -> None:
     """The circuit types that carry a level, and the state that carries it [D §LCV2 Subcontrols]."""
     assert dict(CIRCUIT_LEVEL_STATES) == {
         "Dimmer": "position",
+        "EIBDimmer": "position",
         "ColorPickerV2": "color",
         "Switch": "active",
     }

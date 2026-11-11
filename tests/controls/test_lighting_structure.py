@@ -236,6 +236,30 @@ def test_unresolved_references_and_missing_details_are_silently_absent() -> None
     assert control.circuit_controls == ()
 
 
+def test_an_eib_dimmer_circuit_is_a_circuit_with_a_position_level() -> None:
+    """A controller lit through an ``EIBDimmer`` circuit has that circuit (§LCV2 Sub-controls).
+
+    ``EIBDimmer`` is exactly a ``Dimmer`` under another name (§Dimmer), so it
+    counts as a circuit and its ``position`` carries the level: a controller
+    whose only circuit is EIB-wired decides its on-state on the circuit axis
+    instead of reading unknown.
+    """
+    parent = make_control("LightControllerV2", label="lcv2-eib")
+    address = parent["uuidAction"]
+    parent["subControls"] = {
+        "e1": make_control("EIBDimmer", label="lcv2-e1", uuid=f"{address}/e1", states=("position",)),
+    }
+    control = parse_structure(document(c1=parent)).controls["c1"]
+    assert isinstance(control, LightControllerV2)
+    circuits = control.circuit_controls
+    assert [sub.type for sub in circuits] == ["EIBDimmer"]
+    assert isinstance(circuits[0], EIBDimmer)
+    level = lighting_family.lcv2_circuit_level(circuits[0].type, "40")
+    assert level == 40.0
+    assert lighting_family.lcv2_is_on([], None, [level]) is True
+    assert lighting_family.lcv2_is_on([], None, [lighting_family.lcv2_circuit_level("EIBDimmer", "0")]) is False
+
+
 def test_a_foreign_sub_control_is_not_a_circuit() -> None:
     """A sub-control of another family contributes no level (§States and details)."""
     parent = make_control("LightControllerV2", label="lcv2-foreign")

@@ -909,6 +909,19 @@
       "expect": {
         "is_on": false
       }
+    },
+    {
+      "id": "ctl-lt-043",
+      "source": "[R control-classes.md + I §Dimmer: EIBDimmer is exactly a Dimmer] an EIBDimmer circuit level is its position state, decoded like a Dimmer circuit's: a numeric string is the number",
+      "given": {
+        "type": "LightControllerV2",
+        "circuit_type": "EIBDimmer",
+        "level_text": "37.5"
+      },
+      "current": "the merged circuit table holds only Dimmer, ColorPickerV2 and Switch, so an EIBDimmer circuit reads no level and a controller lit only through one reads unknown",
+      "expect": {
+        "level": 37.5
+      }
     }
   ]
 }

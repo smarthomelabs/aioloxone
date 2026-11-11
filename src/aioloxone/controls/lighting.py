@@ -101,12 +101,16 @@ OFF_MOOD_IDS: Final[frozenset[str]] = frozenset({"0", "ID0", "778", "ID778"})
 ALL_ON_MOOD_ID: Final[str] = "777"
 
 #: Which state carries a circuit's brightness, per circuit type [D §LCV2
-#: Subcontrols 4218-4235].  A ``Switch`` circuit
-#: reads as 0 % or 100 %, ``Dimmer`` and ``ColorPickerV2`` pass their value
-#: through [S].  This table is a capability table — pinned by test.
+#: Subcontrols 4218-4235].  ``EIBDimmer`` is a circuit with ``Dimmer``'s
+#: ``position`` state: §Dimmer makes it exactly a ``Dimmer`` under another name
+#: [R control-classes.md + I — the v17 list names only the three documented
+#: types].  A ``Switch`` circuit reads as 0 % or 100 %, ``Dimmer``,
+#: ``EIBDimmer`` and ``ColorPickerV2`` pass their value through [S].  This
+#: table is a capability table — pinned by test.
 CIRCUIT_LEVEL_STATES: Final[Mapping[str, str]] = MappingProxyType(
     {
         "Dimmer": "position",
+        "EIBDimmer": "position",
         "ColorPickerV2": "color",
         "Switch": "active",
     }
@@ -910,7 +914,8 @@ class LightControllerV2(Control):
         """The light circuits of this block, in structure order.
 
         Circuit types are ``Dimmer``, ``ColorPickerV2`` and ``Switch`` [D §LCV2
-        Subcontrols 4218-4235], and the sub-controls are "one per light circuit
+        Subcontrols 4218-4235], plus ``EIBDimmer``, which is a ``Dimmer`` under
+        another name [R + I, §Dimmer], and the sub-controls are "one per light circuit
         plus optional master brightness and master colour" [D §LCV2 4218-4235] —
         the two master references are separate roles, so they are excluded here.
         That also keeps the two axes of §On-state apart: the circuit axis and the
@@ -1014,7 +1019,7 @@ def _reference(value: object) -> str | None:
 def lcv2_circuit_level(circuit_type: str, raw: object) -> float | None:
     """Read one circuit's brightness as 0-100 percent (§States and details).
 
-    ``Dimmer`` passes its ``position`` through, ``ColorPickerV2`` the brightness
+    ``Dimmer`` and ``EIBDimmer`` pass their ``position`` through, ``ColorPickerV2`` the brightness
     component of its ``color`` (``v`` of an ``hsv(...)``, brightness of a
     ``temp(...)``), and ``Switch`` reads as 0 % or 100 %.  A circuit type this
     map does not hold, and an unreadable value, are ``None`` — no level
