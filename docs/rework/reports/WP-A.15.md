@@ -171,3 +171,71 @@ and commit the entry on its own with `O` and the firmware in the message. Also
   prefill", never as an error. `parse_discovery_response` is exported for a
   test of your own prefill.
 - **WP-A.16:** recorded entries have no `expected.jsonl`; derive it.
+
+## Round 2 (review CHANGES, `/tmp/claude-501/r3-review/A.15-review.md`)
+
+### Commits
+
+```
+<this report>  docs(rework): WP-A.15 round 2 report
+075b476 docs(cli): token removal, the measurement rule and the shape scan
+20dbfb5 fix(cli): kill the session token on exit; give "nothing discovered" exit 3
+4346e55 fix(anonymise): close the text-state leak and stop rewriting control types
+9991729 test(testing): remove two races from the keyexchange-401 kit scenario
+```
+
+### Findings and fixes
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 (blocking) | Text-table values the structure never names leaked: IPs, colon MACs, phones, codes (`4711`), short names (`Anna`), end to end through `record` | `_state_text` runs `scrub_text` first, then keeps only a measurement (integer ≤ 3 digits, a decimal, or a number with an allowlisted unit; or `hh:mm[:ss]`). NfcCodeTouch `codes`/`history` and Intercom(V2) `address` are always pseudonymised. `scrub_text` also replaces IPv6, phone numbers and digit runs of ≥ 9. The self-check gains a **shape scan** that needs nothing learned (real IPv4/IPv6 outside the documentation ranges, with version/firmware fields exempt; MAC; Loxone serial; phone; digit run; e-mail not `@example.invalid`), so the recorder refuses to write |
+| 2 (blocking) | Substring name matching rewrote `type` values (`Jalousie`, `LightControllerV2`) | names match whole words only; keys and protocol values (`type`, `image`, `defaultIcon`, `icon`, `uuidAction`) get only their uuids remapped |
+| 3 | Denylist: unknown fields (`msInfo.phone`) passed through; a second "personal" list | no list of its own: the anonymiser asks `redaction.is_personal_field` / `is_personal_section` per field (the existing guard `test_no_second_personal_field_set_exists_in_the_package` holds). Every `msInfo`/`currentUser` string except `languageCode`/`swVersion`, and every string of a top-level section whose layout is unknown, is pseudonymised whole |
+| 4 | One-shot commands orphan a token | `record.end_session`: `kill_token()` then `close()`, in the `finally` of `raw`, `pretty`, `web`, `info` and `record` |
+| 5 | Exit 2 = "nothing discovered" and the usage error | "nothing discovered" is now **3** |
+| flaky | `test_kit_keyexchange_401_counts_across_passes` | the reviewer's fix (count up to the last `keyexchange`). A second race also showed up (`public_key_failures` read 2 while the fourth 401 was still unjudged), so the predicate now also waits for the machine's count. **60/60** passes, versus about 1 failure in 10 before |
+
+### Non-vacuity (each mutation restored afterwards)
+
+| Mutation | Fails |
+|---|---|
+| keep every text state | 14 tests, including all 10 `test_review_p1_unknown_text_state_values_never_survive` cases and `test_free_text_states…`/`test_an_intercom_address…` |
+| keep every text state **and** remove the shape scan | `test_review_p9_values_the_structure_never_names_do_not_reach_the_disk` (the recording refuses; exit 1) |
+| restore the old `_SAFE_TEXT` rule | the `Anna`, `4711` and `Jan 07:30` p1 cases |
+| drop the free-text-state rule | `test_free_text_states_of_the_nfc_reader_are_always_pseudonymised[codes/history]` |
+| remove the shape scan | all 7 `test_the_self_check_refuses_unlearned_shapes` cases |
+| plain substring name matching | `test_review_p3_names_like_control_types_do_not_corrupt_types` |
+| scrub protocol values again | `test_review_p3_…` |
+| scrub keys again | `test_a_name_that_equals_a_state_name_leaves_the_keys_alone` |
+| pass unknown sections or `msInfo` fields through | `test_review_p5_unknown_fields_and_sections_are_pseudonymised` |
+| `end_session` = plain `close()` | 6 token tests (`test_every_session_command_kills_the_token_it_was_issued[info/pretty/raw/web]`, `…_when_the_command_fails_after_login`, `test_a_recording_kills_the_token_it_was_issued`) |
+| exit 2 again | `test_discover_prints_what_answered`, `test_nothing_discovered_and_a_usage_error_have_different_codes` |
+
+### Commands (tip after this report)
+
+| Command | Result |
+|---|---|
+| `uv run pytest` | **3583 passed** |
+| `uv run mypy` | no issues, 179 files |
+| ruff check and format | clean |
+| `check_coverage.py` | pass: anonymise 96.8 %, discovery 100 %, cli 98.5–100 % |
+| `uv run prek run --all-files` | exit 0 |
+| `run_gate.sh --blocking --targets-file <18 src/tests files> --prerewrite 7de6aed` (unsandboxed) | **exit 0**, 0 flags |
+
+### Owner files (edited, uncommitted)
+
+- `LIVE-CHECKS.md`:
+  - the 12 `aioloxone watch` mentions now read `aioloxone raw` (the intro example gains `--host`/`--username`);
+  - LC-A.15-1's pass line now says "exits 3".
+- `docs/spec/testing.md` §8.6: the "CLI application owns its session" carve-out, pinned to `aioloxone.cli._http`.
+- `CHANGELOG.md`: the CLI entry mentions the token removal and exit 3; the anonymiser entry mentions phones, unknown fields, the measurement rule and the shape scan.
+- `pyproject.toml`: unchanged from round 1.
+- `AGENTS.md` (not edited), corrected repository-map line:
+  ```
+  src/aioloxone/cli/          read-only `aioloxone` CLI: raw | pretty | web | info | discover | record (`aioloxone raw --uuid <uuid>`)
+  ```
+
+### For WP-B.4
+
+- The discovery API is unchanged.
+- The reviewer found that the integration's Protocol declares `mac -> str`. The library returns `str | None`, which is correct because a reply may carry no MAC, so that Protocol must change to `str | None` in the integration.
