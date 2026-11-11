@@ -57,7 +57,7 @@ names it [R, R4 §3.8].
 |---|---|---|
 | `typed_states` | `color`, `active_scene`, `sequence_color_idx`, `sequence` | [D ColorPickerV2] |
 | `typed_details` | `picker_type` (`Rgb`/`Lumitech`/`TunableWhite`), kelvin range | [D] |
-| `color_temp_range` | `TWMin`/`TWMax`, v16 fallback `minKelvin`/`maxKelvin`, defaults | [D/I, LC-A.9-2] |
+| `color_temp_range` | `TWMin`/`TWMax`, v16 fallback `minKelvin`/`maxKelvin`, defaults; each end must be a whole number above 0, and a pair with min ≥ max falls back to 2700/6500 | [D/I, LC-A.9-2] |
 | `decode` | `color` → `HsvColor`/`TempColor` via `parse_color`; `sequenceColorIdx` → int (−1 = none); junk → `None` | [D] |
 | `command_hsv(h, s, v)` | `hsv(b, s, v)` | [D] |
 | `command_temp(brightness, kelvin)` | `temp(brightness, kelvin)` (spaced, as the fork sends live) | [O] |

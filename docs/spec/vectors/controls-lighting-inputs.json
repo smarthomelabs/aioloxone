@@ -922,6 +922,92 @@
       "expect": {
         "level": 37.5
       }
+    },
+    {
+      "id": "ctl-lt-044",
+      "source": "[S §ColorPickerV2 kelvin range validity + README rule 3] each end accepts only a whole number above 0, falling through to the v16 key and then to that end's default; a pair with low >= high is rejected for the 2700/6500 defaults",
+      "given": {
+        "op": "color_temp_range",
+        "details": [
+          {
+            "TWMin": 0
+          },
+          {
+            "TWMin": -5,
+            "minKelvin": 3000
+          },
+          {
+            "TWMin": 6500,
+            "TWMax": 2700
+          },
+          {
+            "TWMin": 0,
+            "minKelvin": 0,
+            "TWMax": -1,
+            "maxKelvin": 5000
+          },
+          {
+            "TWMin": 7000
+          },
+          {
+            "TWMin": 4000,
+            "TWMax": 4000
+          },
+          {
+            "TWMin": 2700.5,
+            "minKelvin": 2200
+          }
+        ]
+      },
+      "current": "the merged color_temp_range takes the first whole number per end as it stands, so it answers (0, 6500), (-5, 6500), (6500, 2700), (0, 5000), (7000, 6500), (4000, 4000) and (2200, 6500)",
+      "expect": {
+        "ranges": [
+          [
+            2700,
+            6500
+          ],
+          [
+            3000,
+            6500
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2700,
+            5000
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2200,
+            6500
+          ]
+        ]
+      }
+    },
+    {
+      "id": "ctl-lt-045",
+      "source": "[S §ColorPickerV2 kelvin range validity + §Turn-on planning clamp] a temperature turn-on clamps into the range the picker's details give: an inverted TWMin/TWMax pair is rejected for the defaults, so a 3000 K request stays 3000",
+      "given": {
+        "op": "plan_temp_turn_on",
+        "details": {
+          "TWMin": 6500,
+          "TWMax": 2700
+        },
+        "request_kelvin": 3000
+      },
+      "current": "the merged range helper hands the inverted pair (6500, 2700) to the clamp, and the request goes out as temp(100,2700)",
+      "expect": {
+        "action": "temp(100,3000)"
+      }
     }
   ]
 }

@@ -485,13 +485,36 @@ def _numbers(parts: tuple[str, ...], count: int) -> tuple[float, ...] | None:
     return tuple(found)
 
 
-def _detail_number(details: Mapping[str, object], keys: tuple[str, ...], default: int) -> int:
-    """First whole number found under ``keys`` in order, else ``default``."""
+def _kelvin_end(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
+    """First usable kelvin bound under ``keys`` in order, or ``None``.
+
+    A bound is usable only as a whole number **above 0**: a zero, a negative,
+    a fraction or a non-number under one key is no information, and the read
+    falls through to the next key (§ColorPickerV2 kelvin range validity) [S].
+    """
     for key in keys:
         number = whole_number(details.get(key))
-        if number is not None:
+        if number is not None and number > 0:
             return number
-    return default
+    return None
+
+
+def _reported_kelvin_range(details: Mapping[str, object]) -> tuple[int | None, int | None]:
+    """Return the usable reported kelvin bounds, ``None`` per end when none is usable.
+
+    Each end reads ``TWMin``/``TWMax`` first, then the v16 ``minKelvin`` /
+    ``maxKelvin`` (:func:`_kelvin_end`).  When the effective pair — each
+    missing end standing in as its documented default — is not a range
+    (``low >= high``), the whole report is rejected and both ends answer
+    ``None``, so the consumer falls back to the defaults for both [S].
+    """
+    low = _kelvin_end(details, ("TWMin", "minKelvin"))
+    high = _kelvin_end(details, ("TWMax", "maxKelvin"))
+    effective_low = DEFAULT_MIN_KELVIN if low is None else low
+    effective_high = DEFAULT_MAX_KELVIN if high is None else high
+    if effective_low >= effective_high:
+        return None, None
+    return low, high
 
 
 def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
@@ -502,12 +525,19 @@ def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
     §ColorPickerV2 2185-2193; D v16 2175-2183; `ctl-lt-029`].  Which key a
     given firmware writes is unverified — **LC-A.9-2**, and reading both
     spellings is the reason that stays a field question rather than a bug.
+
+    Validity (`ctl-lt-044`): each end accepts only a whole number above 0 and
+    otherwise falls through to the next key, then to that end's default; a
+    pair with ``low >= high`` is rejected and the defaults are used for both
+    [S].  So the range this returns is always a real interval, and every kelvin
+    clamped into it is a point on a picker's scale — clamping happens once,
+    here.
     """
-    low = _detail_number(details, ("TWMin", "minKelvin"), DEFAULT_MIN_KELVIN)
-
-    high = _detail_number(details, ("TWMax", "maxKelvin"), DEFAULT_MAX_KELVIN)
-
-    return low, high
+    low, high = _reported_kelvin_range(details)
+    return (
+        DEFAULT_MIN_KELVIN if low is None else low,
+        DEFAULT_MAX_KELVIN if high is None else high,
+    )
 
 
 def _clamp_percent(value: float) -> float:
@@ -1130,9 +1160,14 @@ class ColorPickerV2(Control):
 
     @property
     def typed_details(self) -> ColorPickerV2Details:
-        """Picker type and the reported kelvin bounds (``None`` when unreported)."""
-        low = _detail_number_opt(self.details, ("TWMin", "minKelvin"))
-        high = _detail_number_opt(self.details, ("TWMax", "maxKelvin"))
+        """Picker type and the reported kelvin bounds (``None`` when unreported).
+
+        The bounds pass the same validity rule as :func:`color_temp_range`: an
+        end that is not a whole number above 0 is ``None``, and a pair that is
+        not a range (``low >= high``, a missing end standing in as its default)
+        is ``None`` for both ends.
+        """
+        low, high = _reported_kelvin_range(self.details)
         return ColorPickerV2Details(
             picker_type=PickerType.from_value(self.details.get("pickerType")),
             tw_min=low,
@@ -1186,15 +1221,6 @@ class ColorPickerV2(Control):
         instead [I — **LC-A.9-2**].
         """
         return self.command_set_brightness(0.0)
-
-
-def _detail_number_opt(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
-    """First whole number under ``keys``, or ``None`` when the block reports neither."""
-    for key in keys:
-        number = whole_number(details.get(key))
-        if number is not None:
-            return number
-    return None
 
 
 class LightControllerSwitch(Switch):

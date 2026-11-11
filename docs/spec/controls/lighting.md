@@ -269,6 +269,22 @@ sub-control [D §ColorPickerV2 2181-2183].
 | picker type | `details.pickerType` | `Rgb` / `Lumitech` (colour + temperature) or `TunableWhite` (temperature only) | [D §ColorPickerV2 2194-2199, 2282-2287] |
 | kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults (`ctl-lt-029`); which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
 
+**Kelvin range validity** (`ctl-lt-044`, `ctl-lt-045`). Each end of the
+range accepts only a whole number **above 0**: an end that is missing, not a
+number, a fraction, zero or negative is no information under that key, so
+the read falls through to the v16 key and then to **that end's** default,
+the other end unaffected [S — README §Value reading rule 3; a 0 K or
+negative bound is not a colour temperature]. If the resulting pair is not a
+range (`low >= high`, e.g. `TWMin` 6500 with `TWMax` 2700, or a lone `TWMin`
+of 7000 against the 6500 default), the report is rejected and **both**
+defaults are used, 2700 / 6500 [S]: an inverted range would otherwise clamp
+every request onto one end (a 3000 K request would go out as
+`temp(100,2700)`). `color_temp_range` applies the rule, so every kelvin
+clamped into it lands inside a real interval; `typed_details.tw_min` /
+`tw_max` apply the same rule and answer `None` for an end that fails it —
+for both ends when the pair is rejected — so the typed view never reports a
+bound the range helper ignores.
+
 There is **no** `activeScene` state on ColorPickerV2 in v16 or v17 (the
 `activeScene` listings there belong to Lightscene/LightsceneRGB) [D
 absence]; an earlier model published one — that state is fiction and must
@@ -368,7 +384,8 @@ modelled scope, WP-R §5.6) [D §Central Objects 1748-1782].
   it never turns a token into a number).
 * **§5.3 pins:** the mood tables (off ids `{"0", "ID0", "778", "ID778"}`,
   all-on `"777"` and its `ID` form),
-  circuit level-state map, and kelvin-key fallback order are capability
+  circuit level-state map (with `EIBDimmer`), and kelvin-key fallback order
+  and validity rule are capability
   tables — generate or pin them by test so this file and code cannot
   drift, and the pin says *texts*. The
   fiction check "`activeScene` is not a ColorPickerV2 state" stays
