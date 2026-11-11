@@ -366,7 +366,17 @@ class OperatingMode(IntEnum):
 
     @property
     def climate_mode(self) -> ClimateMode:
-        """The neutral mode this operating mode presents."""
+        """The neutral mode this operating mode presents.
+
+        Every automatic code reads ``AUTO``: 0 (heat and cool), 1 ("Automatic,
+        only heating allowed") and 2 (only cooling allowed) are the schedule
+        running, with one side forbidden in 1 and 2. Whether the room is heating
+        or cooling right now is the action (`currentMode`, `prepareState`), not
+        the mode, so a consumer that writes `setOperatingMode/1` reads ``AUTO``
+        back. The manual codes keep their side: 3 ``HEAT_COOL``, 4 ``HEAT``,
+        5 ``COOL``; -1 is ``OFF`` [D §IRCv2 3064-3078 + S owner ruling
+        2026-11-11, climate.md §IRoomControllerV2 *Mode presentation*].
+        """
         return _OPERATING_TO_CLIMATE[self]
 
 
@@ -459,11 +469,13 @@ class VentilationTimerState(IntEnum):
     SOMEONE_CHANGING_SETTINGS = -3
 
 
+#: Every automatic code presents as AUTO; heating or cooling right now is the
+#: action, not the mode (climate.md §IRoomControllerV2 *Mode presentation*) [S].
 _OPERATING_TO_CLIMATE: Final[Mapping[OperatingMode, ClimateMode]] = {
     OperatingMode.OFF: ClimateMode.OFF,
     OperatingMode.AUTO_HEAT_COOL: ClimateMode.AUTO,
-    OperatingMode.AUTO_HEAT: ClimateMode.HEAT,
-    OperatingMode.AUTO_COOL: ClimateMode.COOL,
+    OperatingMode.AUTO_HEAT: ClimateMode.AUTO,
+    OperatingMode.AUTO_COOL: ClimateMode.AUTO,
     OperatingMode.MANUAL_HEAT_COOL: ClimateMode.HEAT_COOL,
     OperatingMode.MANUAL_HEAT: ClimateMode.HEAT,
     OperatingMode.MANUAL_COOL: ClimateMode.COOL,
@@ -1985,8 +1997,10 @@ class IRoomController(Control):
     #: The v1 mode table onto the neutral vocabulary [D §IRC v1 3360-3420].
     MODE_TO_CLIMATE: ClassVar[Mapping[int, ClimateMode]] = {
         LegacyRoomMode.AUTOMATIC: ClimateMode.AUTO,
-        LegacyRoomMode.AUTOMATIC_HEATING: ClimateMode.HEAT,
-        LegacyRoomMode.AUTOMATIC_COOLING: ClimateMode.COOL,
+        # "Automatic (currently heating/cooling)" is the automatic mode carrying an
+        # activity, which is the action (climate.md §IRoomController (v1)) [D + S].
+        LegacyRoomMode.AUTOMATIC_HEATING: ClimateMode.AUTO,
+        LegacyRoomMode.AUTOMATIC_COOLING: ClimateMode.AUTO,
         LegacyRoomMode.AUTOMATIC_HEAT: ClimateMode.HEAT,
         LegacyRoomMode.AUTOMATIC_COOL: ClimateMode.COOL,
         LegacyRoomMode.MANUAL_HEAT: ClimateMode.HEAT,
@@ -2052,7 +2066,10 @@ class IRoomController(Control):
 
         Service mode 1 ("heating and cooling off") wins over any mode value, and
         unknown codes read as off rather than as a guess
-        [D §IRC v1 3423-3425 + S climate.md §IRoomController].
+        [D §IRC v1 3423-3425 + S climate.md §IRoomController]. Every automatic
+        mode reads ``AUTO``: 0, 1 ("Automatic (currently heating)") and 2
+        ("currently cooling") — the activity is the action, not the mode; 3 and 5
+        read ``HEAT``, 4 and 6 ``COOL`` [S owner ruling 2026-11-11].
         """
         if _integral(service_mode) == self.SERVICE_OFF:
             return ClimateMode.OFF
