@@ -44,6 +44,30 @@ Search the diff for each of these; every hit is a reason to stop:
       it must not appear. The last block of a remapped uuid may start
       `ffff504f94…`; the six digits after that must not be your MAC's.
 
+### 3a. What the recorder cannot catch: short names inside sentences
+
+The anonymiser replaces every name the structure defines (rooms, categories,
+controls, users, the project), and every *shape* it can recognise: addresses,
+MACs, serials, phone numbers (also national ones such as `0475 12 34 56` or
+`(03) 123 45 67`) and e-mail addresses (also `jörg@müller.de`). It **cannot**
+recognise a first name or a nickname that appears only inside a free
+sentence — `Hi Jo, door open`, `call Anna`, `Opa's room` — because nothing
+tells a short name apart from an ordinary word. Read these strings yourself:
+
+- [ ] `structure.json` → `messageCenter`: every string value;
+- [ ] `structure.json` → `weatherServer`: every string value other than the
+      `format` entries;
+- [ ] `structure.json` → `controls`: any string field other than `name`,
+      `type`, `uuidAction`, `defaultIcon`, `room`, `cat` and the `states`
+      uuids (a control's own extra fields; `details` is already left out);
+- [ ] `structure.json` → `times`, `autopilot`, `modes`, `roomGroups`, if
+      present.
+
+Text states are not on this list on purpose: a text-table value is kept only
+when it is a measurement (`21.5 °C`, `4711 W`) or a clock time (`12:34`);
+every other text, and every value of an NFC reader's `codes`/`history`, an
+intercom's `address` and a `TextInput`, is replaced by a `Text …` pseudonym.
+
 ## 4. `frames.jsonl`
 
 - [ ] Only `"dir": "in"` binary frames and `"dir": "out"` lines that read

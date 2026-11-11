@@ -441,3 +441,60 @@ def test_the_contract_event_enum_is_the_schema_event_enum() -> None:
     from aioloxone.contract import iter_expected_types
 
     assert set(iter_expected_types()) == tags
+
+
+def _personal_vocabulary() -> frozenset[str]:
+    """Every field and section name the rule set marks, in both spellings.
+
+    ``name`` and ``uuid`` are left out: they are on almost every object and say
+    nothing about which list a literal belongs to.
+    """
+    words: set[str] = set()
+    for owner, fields_ in PERSONAL_FIELDS.items():
+        if owner == "project_names":
+            continue
+        for field in fields_:
+            head, *rest = field.split("_")
+            words.update({field, head + "".join(part.title() for part in rest)})
+    return frozenset(words - {"name", "uuid"})
+
+
+def _literal_strings(node: ast.AST) -> list[str]:
+    """The string constants a collection literal (or a dict's keys) spells out."""
+    if isinstance(node, ast.Dict):
+        items: list[ast.expr | None] = list(node.keys)
+    elif isinstance(node, ast.Set | ast.List | ast.Tuple):
+        items = list(node.elts)
+    else:
+        return []
+    return [item.value for item in items if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+
+
+def test_no_second_personal_field_list_exists_under_any_name() -> None:
+    """CG-G10-6 rule 1, T-45: no literal outside ``redaction.py`` lists two marked fields.
+
+    The name-based guard above catches ``*PERSONAL*`` identifiers only; this one
+    reads every set, list, tuple and dict-key literal in the package, whatever
+    it is called, and fails on any that names two or more of the rule set's
+    fields (``serialNr`` and ``projectName``, ``local_url`` and ``hostname``, …).
+    """
+    vocabulary = _personal_vocabulary()
+    offenders: list[str] = []
+    for path in sorted(Path("src/aioloxone").rglob("*.py")):
+        # redaction.py is the one set; testing/structures.py builds the synthetic
+        # device's *document*, whose keys are the document's own fields, not a list.
+        if path.name == "redaction.py" or path.as_posix().endswith("testing/structures.py"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            hits = sorted(set(_literal_strings(node)) & vocabulary)
+            if len(hits) >= 2:
+                offenders.append(f"{path}:{getattr(node, 'lineno', 0)}: {hits}")
+    assert not offenders, offenders
+
+
+def test_the_any_name_guard_sees_a_disguised_list() -> None:
+    """Non-vacuity for the guard above: a list under an innocent name is found."""
+    source = 'FIELDS = frozenset({"serialNr", "projectName"})\nOTHER = {"hostname": 1, "local_url": 2}\n'
+    vocabulary = _personal_vocabulary()
+    found = [node for node in ast.walk(ast.parse(source)) if len(set(_literal_strings(node)) & vocabulary) >= 2]
+    assert len(found) == 2
