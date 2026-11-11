@@ -111,17 +111,44 @@ _SEPARATED_MAC: Final = re.compile(
 )
 #: A bare 12-digit MAC/serial with a Loxone OUI (Gen 2 ``50:4F:94``, Gen 1 ``EE:E0:00`` [I], R4 §2.2).
 _BARE_SERIAL: Final = re.compile(r"(?<![0-9A-Fa-f])(?:504[Ff]94|[Ee]{3}000)[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
-_IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+#: An IPv4 address; a sentence's full stop after it is not part of it (``cam is 10.0.1.77.``).
+_IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 #: Phone numbers in international form, and long digit runs (account numbers,
 #: unformatted phone numbers): a shape rule, not a field list.
-_PHONE: Final = re.compile(r"(?<![\w+])\+\d[\d ()/.-]{5,}\d(?!\w)")
+#: Phone separators: space (any Unicode space, NBSP and thin space included),
+#: ``/``, ``.``, ``-``, the Unicode dashes U+2010-U+2015, and parentheses.
+_SEP: Final[str] = r"\s()/.\-\u2010-\u2015"
+_PHONE: Final = re.compile(rf"(?<![\w+])\+\d[\d{_SEP}]{{5,}}\d(?!\w)")
 _LONG_DIGITS: Final = re.compile(r"(?<![\w-])\d{9,}(?![\w-])")
 #: National phone candidates: digits with space, ``/``, ``.``, ``-`` or
 #: parentheses between them (``0475 12 34 56``, ``(03) 123 45 67``,
 #: ``0475/12.34.56``, ``0032 475 12 34 56``); :func:`_is_national_phone` decides.
 #: A comma is deliberately not a separator: in Belgium it is the decimal mark,
 #: so ``0475,1234`` is a number (a measurement), not a phone number.
-_PHONE_CANDIDATE: Final = re.compile(r"(?<![\w.,/:+@-])\(?\d[\d ()/.-]*\d(?![\w@])")
+#: A candidate may also start right after ``:``, ``.`` or ``/`` that follows a
+#: letter: ``tel:0475 12 34 56``, ``GSM:…``, ``Tel.…``, ``Anna/…``.
+_PHONE_CANDIDATE: Final = re.compile(
+    rf"(?:(?<![\w.,/:+@\-\u2010-\u2015])|(?<=[^\W\d_][:./]))\(?\d[\d{_SEP}]*\d(?![\w@])"
+)
+#: Belgian national register number ``YY.MM.DD-XXX.XX`` (separators optional
+#: but at least one): checked *before* the date exemption, which its first
+#: three groups would otherwise satisfy.
+_NATIONAL_NUMBER: Final = re.compile(
+    r"(?<![\w.])(?=[\d. -]{12,15}(?![\w]))\d{2}[. ]?\d{2}[. ]?\d{2}[-. ]\d{3}[. ]?\d{2}(?![\w.]\d)"
+)
+#: IBAN: a country code, two check digits and 11-30 letters or digits, compact
+#: (``BE71096123456769``) or in groups of four (``NL91 ABNA 0417 1643 00``).
+_IBAN: Final = re.compile(
+    r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)(?![A-Za-z0-9])"
+)
+#: A MAC of any vendor: Cisco dotted (``a483.e71b.2c3d``) and bare 12 hex
+#: digits holding at least one letter and one digit (``A483E71B2C3D``; an
+#: all-digit run is a number and the digit-run rule takes it). The
+#: colon/dash form is :data:`_SEPARATED_MAC`.
+_DOTTED_MAC: Final = re.compile(r"(?<![0-9A-Fa-f.])[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}(?![0-9A-Fa-f.])")
+_BARE_MAC: Final = re.compile(
+    r"(?<![0-9A-Za-z_-])(?=[0-9A-Fa-f]*[A-Fa-f])(?=[0-9A-Fa-f]*\d)[0-9A-Fa-f]{12}(?![0-9A-Za-z_-])"
+)
 #: Dates are not phone numbers: ``2026-01-01 00``, ``11.11.2026``, ``11/11/26``.
 _DATE_PREFIX: Final = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?!\d)")
 _PHONE_MIN_DIGITS: Final[int] = 8
@@ -219,6 +246,9 @@ _OWNER_BY_SECTION: Final[Mapping[str, str]] = {
     "cats": "category",
     "controls": "control",
     "subControls": "control",
+    # Optional follow-up 9: a weather field type's ``name`` is a protocol label
+    # (``temperature``), not a project-chosen name: an owner the rule set never marks.
+    "weatherFieldTypes": "weather_field_type",
 }
 
 
@@ -273,8 +303,16 @@ def _is_national_phone(candidate: str) -> bool:
     if sum(char.isdigit() for char in text) < _PHONE_MIN_DIGITS:
         return False
     if _IPV4.fullmatch(text) is not None or _DATE_PREFIX.match(text) is not None:
+        # A national register number starts like a date; _NATIONAL_NUMBER has
+        # already replaced it, so a date prefix here really is a date.
         return False
     return text.lstrip("(").startswith("0") or len(re.findall(r"\d+", text)) >= _PHONE_MIN_GROUPS
+
+
+def _is_version_key(key: str) -> bool:
+    """Return whether a field holds a version (``17.2.8.28`` is not an IPv4 address there)."""
+    lowered = key.lower()
+    return "version" in lowered or "firmware" in lowered
 
 
 def _is_name_field(section: str, key: str) -> bool:
@@ -288,6 +326,10 @@ _SERIAL_FIELD: Final[str] = _camel("serial_nr")
 #: while it has its own shape; every *other* string of ``msInfo`` and
 #: ``currentUser`` is pseudonymised, so an unknown field is never passed through.
 _MS_INFO_KEPT: Final[Mapping[str, re.Pattern[str]]] = {"languageCode": _LANGUAGE_CODE, "swVersion": _VERSION}
+#: ``msInfo`` numbers that are protocol codes the structure model reads
+#: (generation, temperature unit) and are kept; every other number of
+#: ``msInfo`` becomes ``0`` — an unknown numeric field is never passed through.
+_MS_INFO_KEPT_NUMBERS: Final[frozenset[str]] = frozenset({"miniserverType", "tempUnit"})
 #: The document sections whose layout is known: names sit in their ``name``
 #: fields, other strings are scrubbed. Every string of any other top-level
 #: section is pseudonymised whole (unknown metadata is never passed through).
@@ -726,6 +768,10 @@ class Anonymiser:
         out = _CLOUD_HOST.sub(lambda m: self._fake_host(m.group(0)), out)
         out = _SEPARATED_MAC.sub(self._fake_separated_mac, out)
         out = _BARE_SERIAL.sub(lambda m: self._fake_serial(m.group(0)), out)
+        out = _DOTTED_MAC.sub(lambda m: self._fake_dotted_mac(m.group(0)), out)
+        out = _BARE_MAC.sub(lambda m: self._fake_serial(m.group(0)), out)
+        out = _IBAN.sub(lambda m: self._fake_number(m.group(0)), out)
+        out = _NATIONAL_NUMBER.sub(lambda m: self._fake_number(m.group(0)), out)
         out = _IPV6_CANDIDATE.sub(lambda m: self._fake_ipv6(m.group(0)), out)
         if not version:
             out = _IPV4.sub(lambda m: self._fake_ip(m.group(0)), out)
@@ -736,6 +782,15 @@ class Anonymiser:
         if self._name_pattern is not None:
             out = self._name_pattern.sub(self._replace_known_name, out)
         return out
+
+    def _fake_dotted_mac(self, original: str) -> str:
+        if original in self._pseudonyms:
+            return original
+        self._counts["macs"] += 1
+        fake = self._fake_mac_hex(original.replace(".", ""))
+        if original.upper() == original:
+            fake = fake.upper()
+        return self._keep(".".join(fake[i : i + 4] for i in range(0, 12, 4)))
 
     def _fake_ipv6(self, original: str) -> str:
         try:
@@ -807,7 +862,7 @@ class Anonymiser:
                     if _is_name_field(where, key) and isinstance(value, str) and _UUID.fullmatch(value) is None:
                         self._remember_name(_KIND_BY_SECTION.get(where, "Name"), value)
                     elif not isinstance(value, str):
-                        pending.append((value, key if key in _KIND_BY_SECTION else where))
+                        pending.append((value, key if key in _KIND_BY_SECTION or key in _OWNER_BY_SECTION else where))
 
     def _remember_name(self, kind: str, value: str) -> None:
         if value.strip() and value != REDACTION_MARKER and value not in self._structure_names:
@@ -837,6 +892,9 @@ class Anonymiser:
             }
         if marked and isinstance(value, int | float) and not isinstance(value, bool):
             self._counts["coordinates"] += 1  # a marked number: the coordinates
+            return 0
+        if isinstance(value, int | float) and not isinstance(value, bool) and key not in _MS_INFO_KEPT_NUMBERS:
+            self._counts["numbers"] += 1  # an unknown number: a phone, an account, a code
             return 0
         if not isinstance(value, str):
             return self._pseudonymise_all(value) if isinstance(value, dict | list) else value
@@ -870,7 +928,8 @@ class Anonymiser:
                 return {_remap_keys(self, k): self._rewrite_name_value("Mode", v) for k, v in node.items()}
             out: dict[str, object] = {}
             for child_key, child in node.items():
-                child_section = child_key if child_key in _KIND_BY_SECTION else section
+                tracked = child_key in _KIND_BY_SECTION or child_key in _OWNER_BY_SECTION
+                child_section = child_key if tracked else section
                 out[_remap_keys(self, child_key)] = self._rewrite_field(child_key, child, section=child_section)
             return out
         if isinstance(node, list):
@@ -893,7 +952,7 @@ class Anonymiser:
             return self._rewrite_name_value(_KIND_BY_SECTION.get(section, "Name"), value)
         if key in _PROTOCOL_VALUE_KEYS:
             return _remap_keys(self, value)
-        return self.scrub_text(value, version="version" in key.lower())
+        return self.scrub_text(value, version=_is_version_key(key))
 
     def _rewrite_address(self, value: str) -> str:
         """Rewrite a URL or host field: scrub what the patterns know, replace the rest whole."""
@@ -1073,8 +1132,7 @@ class Anonymiser:
         elif isinstance(node, str):
             if key == "name" and node in self._originals["name"]:
                 hits["name"] += 1
-            lowered = key.lower()
-            self._check_string(node, hits, vocabulary, version="version" in lowered or "firmware" in lowered)
+            self._check_string(node, hits, vocabulary, version=_is_version_key(key))
 
     def _check_string(self, text: str, hits: Counter[str], vocabulary: set[str], *, version: bool = False) -> None:
         if not text:
@@ -1113,6 +1171,10 @@ class Anonymiser:
                 hits["ip_shape"] += 1
         shapes = (
             ("mac_shape", _SEPARATED_MAC),
+            ("mac_shape", _DOTTED_MAC),
+            ("mac_shape", _BARE_MAC),
+            ("iban_shape", _IBAN),
+            ("national_number_shape", _NATIONAL_NUMBER),
             ("serial_shape", _BARE_SERIAL),
             ("phone_shape", _PHONE),
             ("digits_shape", _LONG_DIGITS),

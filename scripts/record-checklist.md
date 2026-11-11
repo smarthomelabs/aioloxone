@@ -44,41 +44,100 @@ Search the diff for each of these; every hit is a reason to stop:
       it must not appear. The last block of a remapped uuid may start
       `ffff504f94…`; the six digits after that must not be your MAC's.
 
-### 3a. What the recorder cannot catch: short names inside sentences
+### 3a. The manual pass: what the recorder cannot catch
 
-The anonymiser replaces every name the structure defines (rooms, categories,
-controls, users, the project), and every *shape* it can recognise: addresses,
-MACs, serials, phone numbers (also national ones such as `0475 12 34 56` or
-`(03) 123 45 67`) and e-mail addresses (also `jörg@müller.de`). It **cannot**
-recognise a first name or a nickname that appears only inside a free
-sentence — `Hi Jo, door open`, `call Anna`, `Opa's room` — because nothing
-tells a short name apart from an ordinary word. Read these strings yourself:
+**What the anonymiser does catch.** It replaces every name the structure
+defines (rooms, categories, controls, users, the project, operating modes),
+and every string in these *shapes*, wherever it sits:
 
-- [ ] `structure.json` → `messageCenter`: every string value;
-- [ ] `structure.json` → `weatherServer`: every string value other than the
-      `format` entries;
-- [ ] `structure.json` → `controls`: any string field other than `name`,
-      `type`, `uuidAction`, `defaultIcon`, `room`, `cat` and the `states`
-      uuids (a control's own extra fields; `details` is already left out);
-- [ ] `structure.json` → `times`, `autopilot`, `modes`, `roomGroups`, if
-      present.
+- **IP addresses** (IPv4 and IPv6; also an IPv4 followed by a full stop) —
+  network addresses, *not* postal addresses;
+- **MACs** of any vendor: `aa:bb:cc:dd:ee:ff`, `aa-bb-…`, the Cisco form
+  `aabb.ccdd.eeff`, and 12 bare hex digits that mix letters and digits;
+  Loxone serials;
+- **phone numbers** with a `+` prefix, or of 8 digits or more written with
+  spaces (also non-breaking or thin spaces), `/`, `.`, `-` (also Unicode
+  dashes) or `()`, also glued to `tel:`, `GSM:`, `Tel.` or a name and `/`;
+  digit runs of 9 or more;
+- **IBANs** (compact `BE71096123456769`, or in groups of four) and the
+  **Belgian national register number** (`85.07.30-033.28`);
+- **e-mail addresses**, also with accents (`jörg@müller.de`); URLs, host
+  names and `loxonecloud.com` addresses.
 
-Text states are not on this list on purpose: a text-table value is kept only
-when it is a measurement (`21.5 °C`, `4711 W`) or a clock time (`12:34`);
-every other text, and every value of an NFC reader's `codes`/`history`, an
-intercom's `address` and a `TextInput`, is replaced by a `Text …` pseudonym.
+**What it does not catch** — look for these yourself:
+
+- **postal addresses** (`Kerkstraat 12, 9000 Gent`);
+- **licence plates** (`1-ABC-234`);
+- **coordinates written in text** (`51.05432, 3.71234`, or degrees,
+  minutes and seconds) — only the `latitude`/`longitude`/`altitude` fields
+  are set to `0`;
+- **e-mail addresses written out** (`jan at telenet dot be`,
+  `jan[at]telenet.be`);
+- **names inside sentences** (`Hi Jo, door open`, `Opa Jef zijn kamer`):
+  nothing tells a short name apart from an ordinary word;
+- a phone written with **commas** (`0475,12,34,56`): a comma is the
+  Belgian decimal mark, so `0475,1234` is read as a number;
+- **tokens and base64 blobs**;
+- an IP address in a field whose name contains `version` or `firmware`
+  (such a field is read as a version number).
+
+**Step by step.** Open `structure.json` in an editor. For each place below,
+read every string value; anything from the list above, or anything that
+says something about you, your house or the people in it, is a reason to
+delete the entry and stop.
+
+1. [ ] `rooms` → each room: every field other than `name` (already
+       replaced) and `uuid` — including `image`.
+2. [ ] `cats` → each category: every field other than `name` and `uuid` —
+       including `image`.
+3. [ ] `controls` → each control: every field other than `name`, `type`,
+       `uuidAction`, `room`, `cat` and the uuids under `states` — read
+       `defaultIcon`, `image`, `statistic` (including its `outputs`) and any
+       other field. (`details` is already left out.)
+4. [ ] `controls` → each control's `subControls` → each sub-control: the
+       same fields as step 3.
+5. [ ] `messageCenter`: every string value.
+6. [ ] `weatherServer`: every string value other than the `format` entries
+       and the `weatherFieldTypes` labels (`temperature`, `humidity`, …).
+7. [ ] `globalStates`: only uuids should be there.
+8. [ ] `operatingModes`: the keys are numbers, the values `Mode …`.
+9. [ ] `times`, `autopilot`, `modes`, `roomGroups`, if present: every
+       string value.
+10. [ ] Any other top-level section: its strings should all read `Value …`
+        (sections the anonymiser does not know are replaced whole); read
+        them anyway.
+11. [ ] `msInfo`: only `languageCode`, `swVersion`, `miniserverType`,
+        `tempUnit`, booleans, `0`s and `[redacted]`/`Value …` values.
 
 ## 4. `frames.jsonl`
 
 - [ ] Only `"dir": "in"` binary frames and `"dir": "out"` lines that read
       exactly `keepalive` or `jdev/sps/enablebinstatusupdate`.
 - [ ] No `"kind": "text"` line from the Miniserver (`"dir": "in"`).
+- [ ] **Decode the text tables and read every kept value.** From the
+      repository root, with the entry at `tests/corpus/<entry>`:
+
+      ```bash
+      uv run python - tests/corpus/<entry> <<'PY'
+      import sys
+      from aioloxone.testing import load_corpus, to_expected
+      for event in to_expected(load_corpus(sys.argv[1])):
+          if event["type"] == "text_state":
+              print(event["uuid"], repr(event["text"]))
+      PY
+      ```
+
+      Every text must be either a `Text …` pseudonym, or a measurement (a
+      number with an allowed unit, such as `21.5 °C`, `4711 W`, `0475,1234`)
+      or a clock time (`12:34`). Check that **no kept number is one you
+      recognise**: a code, a PIN, a latitude or longitude (`51.0543`), part of
+      a phone number.
 - [ ] No NFC code or tag: the reader's `lastcode`, `lasttag` and `events`
-      records are dropped by the anonymiser. Decode one text table if in
-      doubt (`uv run python -c "from aioloxone.testing import load_corpus,
-      to_expected; …"`) and check no reader state uuid appears.
-- [ ] Text states read as numbers with short units or `Text …` pseudonyms,
-      never as a sentence you recognise.
+      records are dropped, and its `codes`/`history`, an intercom's `address`
+      and a `TextInput` are always `Text …`. In the decoded list above, the
+      reader's state uuids (look them up under the `NfcCodeTouch` control in
+      `structure.json` → `states`) must not appear with any other text.
+- [ ] Value, daytimer and weather tables carry numbers only; nothing to read.
 
 ## 5. Validation and commit
 

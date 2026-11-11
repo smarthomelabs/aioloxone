@@ -53,7 +53,14 @@ connected.
   `TextInput` holds. A number written with a decimal comma (`0475,1234`) is
   treated as a measurement. Names inside free sentences cannot be recognised
   automatically; `scripts/record-checklist.md` lists exactly where to read
-  them before a recording is committed.
+  them before a recording is committed. It now also catches an IP address
+  at the end of a sentence, phone numbers written with non-breaking spaces
+  or dashes or glued to `tel:`/`GSM:`, IBANs, Belgian national register
+  numbers and MAC addresses of any vendor, and replaces unknown numbers in
+  the Miniserver's `msInfo`; weather field labels such as `temperature` are
+  kept. The checklist's manual pass lists every place to read and what no
+  tool can recognise (postal addresses, licence plates, names in sentences,
+  coordinates written in text).
 
 - `aioloxone.transport.AuthFailureLedger` and `MiniserverClient(auth_failures=...)`:
   pass the same ledger to every client built for one Miniserver so the 401 count

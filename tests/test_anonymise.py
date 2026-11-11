@@ -905,3 +905,105 @@ def test_a_text_input_is_free_text_and_always_pseudonymised(text: str) -> None:
 
     assert isinstance(out, bytes)
     assert decode_text_table(out[8:])[0].text.startswith("Text ")
+
+
+# --------------------------------------------------------------------------- WP-A.15c: shapes from review A.15b
+
+#: (probe, the original that must disappear). The reviewer's leaks L1, L2, L3,
+#: L7, L8 and L10 first, then this package's own probes.
+A15C_SHAPES = [
+    ("cam is 10.0.1.77.", "10.0.1.77"),  # L1
+    ("0475\u00a012\u00a034\u00a056", "0475\u00a012\u00a034\u00a056"),  # L2: NBSP
+    ("0475\u200912\u200934\u200956", "0475\u200912\u200934\u200956"),  # L2: thin space
+    ("0475\u201312\u201334\u201356", "0475\u201312\u201334\u201356"),  # L2: en dash
+    ("tel:0475 12 34 56", "0475 12 34 56"),  # L3
+    ("GSM:0475/12.34.56", "0475/12.34.56"),  # L3
+    ("Tel.0475 12 34 56", "0475 12 34 56"),  # L3
+    ("Anna/0475 12 34 56", "0475 12 34 56"),  # L3
+    ("BE71096123456769", "BE71096123456769"),  # L7
+    ("85.07.30-033.28", "85.07.30-033.28"),  # L8
+    ("A483E71B2C3D", "A483E71B2C3D"),  # L10
+    ("504f.9412.3456", "504f.9412.3456"),  # L10: Cisco dots
+    # own probes
+    ("gw 192.168.1.1. then", "192.168.1.1"),
+    ("fax:02\u2011123\u201145\u201167", "02\u2011123\u201145\u201167"),  # non-breaking hyphen
+    ("IBAN NL91 ABNA 0417 1643 00", "NL91 ABNA 0417 1643 00"),
+    ("rr 850730 033 28", "850730 033 28"),
+    ("mac a4:83:e7:1b:2c:3d en a483.e71b.2c3d", "a483.e71b.2c3d"),
+]
+
+
+@pytest.mark.parametrize(("probe", "original"), A15C_SHAPES)
+def test_a15c_scrub_text_replaces_the_new_shapes(probe: str, original: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.scrub_text(probe)
+
+    assert original not in out
+    anonymiser.self_check({"note": out})
+
+
+@pytest.mark.parametrize(("probe", "original"), A15C_SHAPES)
+def test_a15c_the_shape_scan_refuses_the_new_shapes(probe: str, original: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check({"note": probe})
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "2026-11-11 08:00:00",
+        "11.11.2026",
+        "1234,56 kWh on 11.11.2026",
+        "12345678 kWh",
+        "21,5 °C",
+        "0475,1234",  # the comma-decimal rule is unchanged
+        "deadbeef",  # 8 hex digits: not a MAC
+        "IRoomControllerV2",
+        "IconsFilled/light.svg",
+        "sentence ends at 12:34.",
+    ],
+)
+def test_a15c_the_new_shapes_do_not_over_redact(kept: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    assert anonymiser.scrub_text(kept) == kept
+    anonymiser.self_check({"note": kept})
+
+
+def test_a15c_unknown_ms_info_numbers_are_replaced_and_known_codes_kept() -> None:
+    document = house()
+    document["msInfo"]["phoneNumber"] = 475123456
+    document["msInfo"]["houseNumber"] = 12.5
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    assert out["msInfo"]["phoneNumber"] == 0
+    assert out["msInfo"]["houseNumber"] == 0
+    assert out["msInfo"]["miniserverType"] == document["msInfo"]["miniserverType"]
+    assert out["msInfo"]["tempUnit"] == document["msInfo"]["tempUnit"]
+    assert out["msInfo"]["sortByRating"] == document["msInfo"]["sortByRating"]
+
+
+def test_a15c_a_firmware_field_is_a_version_not_an_address() -> None:
+    document = house()
+    document["controls"][PARENT_UUID]["firmware"] = "17.2.8.28"
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    assert out["controls"][anonymiser.uuid(PARENT_UUID)]["firmware"] == "17.2.8.28"
+
+
+def test_a15c_weather_field_type_names_are_protocol_labels() -> None:
+    document = house()
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    names = [field["name"] for field in out["weatherServer"]["weatherFieldTypes"]]
+    assert names == [field["name"] for field in document["weatherServer"]["weatherFieldTypes"]]
+    assert "temperature" in names
