@@ -11,6 +11,7 @@ even though the anonymiser alone already hides the originals.
 from __future__ import annotations
 
 import asyncio
+import base64
 import io
 import json
 from pathlib import Path
@@ -297,3 +298,35 @@ async def test_the_tapped_response_class_copies_both_directions(house_fake: Fake
 
     assert ("out", "keepalive") in [(frame.direction, frame.data) for frame in tap.frames]
     assert any(frame.direction == "in" for frame in tap.frames)
+
+
+async def test_review_p9_values_the_structure_never_names_do_not_reach_the_disk(
+    house_fake: FakeMiniserver, tmp_path: Path
+) -> None:
+    intercom = house()["controls"]["9c2aa5d3-067d-6729-7aaba4624e2e7072"]["states"]["address"]
+    pushed = {
+        intercom: "192.168.178.23",
+        nfc_state("history"): "4711",
+        nfc_state("codeDate"): "+32 475 12 34 56",
+        nfc_state("deviceState"): "Anna",
+    }
+
+    async def push_later() -> None:
+        await asyncio.sleep(0.1)
+        for uuid, value in pushed.items():
+            house_fake.push(uuid, value)
+
+    out = tmp_path / "entry"
+    pusher = asyncio.create_task(push_later())
+    status = await run(cli_args(house_fake, "record", "--duration", "0.3", "--out", str(out)), out=io.StringIO())
+    await pusher
+
+    assert status == 0
+    written = b"".join(path.read_bytes() for path in out.iterdir())
+    frames = b"".join(
+        base64.b64decode(json.loads(line).get("payload_b64", ""))
+        for line in (out / "frames.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    for value in pushed.values():
+        assert value.encode() not in written
+        assert value.encode() not in frames

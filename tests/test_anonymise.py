@@ -391,7 +391,7 @@ def test_a_text_table_drops_nfc_codes_keeps_numbers_and_hides_free_text() -> Non
     anonymiser.self_check(out)
 
 
-@pytest.mark.parametrize("text", ["", "On", "3 kWh", "12:30", "-4.0 %", "1.013 hPa"])
+@pytest.mark.parametrize("text", ["", "21", "21.5°C", "3 kWh", "12:30", "-4.0 %", "1.013 hPa", "230 V", "1,5 m³/h"])
 def test_short_unit_texts_are_kept(text: str) -> None:
     anonymiser, _ = anonymised_house()
     body = encode_text_table([TextEntry(uuid=PARENT_UUID, icon_uuid=PARENT_UUID, text=text)])
@@ -565,7 +565,7 @@ def test_bytes_seeds_and_odd_fields_are_handled() -> None:
         {
             "serialNr": "SYNTH-1",  # not MAC-shaped
             "latitude": "51.0",  # a coordinate delivered as text
-            "macAddress": "50-4f-94-c0-ff-ee",
+            "macAddress": "50-4f-94-c0-ff-ee",  # not a field this code knows: pseudonymised whole
             "hostname": "http://10.77.0.43/x",
         }
     )
@@ -575,7 +575,7 @@ def test_bytes_seeds_and_odd_fields_are_handled() -> None:
 
     assert re.fullmatch(r"504f94[0-9a-f]{6}", out["msInfo"]["serialNr"].lower())
     assert out["msInfo"]["latitude"] == "0"
-    assert re.fullmatch(r"50-4f-94(-[0-9a-f]{2}){3}", out["msInfo"]["macAddress"])
+    assert out["msInfo"]["macAddress"].startswith("Value ")
     assert out["msInfo"]["hostname"].startswith("http://host-")
     assert out["msInfo"]["currentUser"]["name"] == anonymiser.uuid(MAC_UUID)
     anonymiser.self_check(out, "", [])
@@ -599,3 +599,162 @@ def test_special_addresses_are_not_personal() -> None:
     assert anonymiser.scrub_text("0.0.0.0 127.0.0.1 255.255.255.255 999.1.1.1") == (
         "0.0.0.0 127.0.0.1 255.255.255.255 999.1.1.1"
     )
+
+
+# --------------------------------------------------------------------------- round 2: review probes
+
+INTERCOM_UUID = "9c2aa5d3-067d-6729-7aaba4624e2e7072"
+
+
+def text_frame(uuid: str, text: str) -> bytes:
+    icon = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+    return table(MessageType.TEXT_TABLE, encode_text_table([TextEntry(uuid=uuid, icon_uuid=icon, text=text)]))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "84.195.12.34",  # a public IPv4 the structure never names
+        "10.0.1.80",  # a private one
+        "fd00::1234",  # an IPv6 address
+        "+32 475 12 34 56",  # a phone number
+        "0475123456",  # an unformatted one
+        "Anna",  # a short name
+        "4711",  # a code
+        "50:4F:94:12:34:56",  # a MAC
+        "anna@example.org",  # an e-mail address
+        "Jan 07:30",  # a word next to a time
+    ],
+)
+def test_review_p1_unknown_text_state_values_never_survive(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+    plain = "0b0c0d0e-0f10-1112-1314151617181922"
+
+    out = anonymiser.frame(text_frame(plain, text))
+
+    assert isinstance(out, bytes)
+    kept = decode_text_table(out[8:])[0].text
+    assert kept.startswith("Text ")
+    assert text.encode() not in out
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("state", ["codes", "history"])
+def test_free_text_states_of_the_nfc_reader_are_always_pseudonymised(state: str) -> None:
+    anonymiser, document = anonymised_house()
+
+    out = anonymiser.frame(text_frame(nfc_state(document, state), "12"))  # even a harmless-looking value
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+
+
+def test_an_intercom_address_is_always_pseudonymised() -> None:
+    anonymiser, document = anonymised_house()
+    address = document["controls"][INTERCOM_UUID]["states"]["address"]
+
+    out = anonymiser.frame(text_frame(address, "192.168.178.23"))
+
+    assert isinstance(out, bytes)
+    assert b"192.168.178.23" not in out
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+
+
+@pytest.mark.parametrize(
+    ("leak", "kind"),
+    [
+        ({"note": "call 84.195.12.34"}, "ip_shape"),
+        ({"note": "fd00::1234"}, "ip_shape"),
+        ({"note": "+32 475 12 34 56"}, "phone_shape"),
+        ({"note": "account 123456789012"}, "digits_shape"),
+        ({"note": "50:4F:94:12:34:56"}, "mac_shape"),
+        ({"note": "504F94123456"}, "serial_shape"),
+        ({"note": "bob@example.org"}, "email_shape"),
+    ],
+)
+def test_the_self_check_refuses_unlearned_shapes(leak: object, kind: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(leak)
+    assert kind in caught.value.hits
+
+
+def test_the_shape_scan_accepts_pseudonyms_documentation_addresses_and_versions() -> None:
+    anonymiser, _ = anonymised_house()
+
+    anonymiser.self_check(
+        {
+            "swVersion": "17.2.8.28",
+            "firmware": "17.0.0.0",
+            "note": "192.0.2.7 127.0.0.1 2001:db8::1 ::1 user-abc@example.invalid 12:30:45",
+            "ref": "0b0c0d0e-0f10-1112-1314151617181999",
+        }
+    )
+
+
+def test_review_p3_names_like_control_types_do_not_corrupt_types() -> None:
+    document = house()
+    jalousie = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    document["controls"][jalousie]["name"] = "Jalousie"
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = "Light"
+    document["controls"][PARENT_UUID]["details"]["note"] = "Light on, LightControllerV2 stays"
+    types_before = sorted(control["type"] for control in document["controls"].values())
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    assert sorted(control["type"] for control in out["controls"].values()) == types_before
+    assert out["controls"][anonymiser.uuid(jalousie)]["name"].startswith("Control ")
+    note = out["controls"][anonymiser.uuid(PARENT_UUID)]["details"]["note"]
+    assert note.startswith("Room ")
+    assert note.endswith(", LightControllerV2 stays")
+    controller = out["controls"][anonymiser.uuid("da1ef7db-0f74-a786-1b516938b99468e4")]
+    assert controller["type"] == "LightControllerV2"
+    anonymiser.self_check(out)
+
+
+def test_review_p5_unknown_fields_and_sections_are_pseudonymised() -> None:
+    document = house()
+    document["msInfo"]["phone"] = "+32 475 12 34 56"
+    document["msInfo"]["owner"] = "Anna Synthetica"
+    document["msInfo"]["currentUser"]["email"] = "anna@example.org"
+    document["installer"] = {"company": "Synth Installers", "contact": {"tel": "0475123456"}}
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    for original in ("+32 475 12 34 56", "Anna Synthetica", "anna@example.org", "Synth Installers", "0475123456"):
+        assert original not in text
+    assert out["msInfo"]["owner"].startswith("Value ")
+    assert out["installer"]["contact"]["tel"].startswith("Value ")
+    anonymiser.self_check(out)
+
+
+def test_the_personal_ms_info_fields_come_from_the_one_rule_set() -> None:
+    from aioloxone.redaction import PERSONAL_FIELDS
+
+    document = house()
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(document)
+
+    for field in PERSONAL_FIELDS["ms_info"]:
+        head, *rest = field.split("_")
+        raw = head + "".join(part.title() for part in rest)
+        if raw in document["msInfo"]:
+            assert out["msInfo"][raw] != document["msInfo"][raw], raw
+
+
+def test_a_name_that_equals_a_state_name_leaves_the_keys_alone() -> None:
+    document = house()
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = "position"
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    before = sorted(name for control in document["controls"].values() for name in control.get("states", {}))
+    after = sorted(name for control in out["controls"].values() for name in control.get("states", {}))
+    assert after == before
