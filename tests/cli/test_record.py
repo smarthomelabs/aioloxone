@@ -337,3 +337,59 @@ async def test_a_recording_kills_the_token_it_was_issued(house_fake: FakeMiniser
 
     assert house_fake.issued_tokens
     assert set(house_fake.issued_tokens) <= set(house_fake.revoked_tokens)
+
+
+async def test_hardening_every_new_shape_stays_off_the_disk(tmp_path: Path) -> None:
+    """WP-A.15b end to end: national phones, Unicode e-mails, a bad languageCode, a TextInput."""
+    from aioloxone.testing import FakeMiniserverConfig
+
+    from .conftest import SERIAL, house_states
+
+    document = house()
+    document["msInfo"]["languageCode"] = "0475 12 34 56"
+    document["msInfo"]["swVersion"] = "17.2 jörg@müller.de"
+    message_center = next(iter(document["messageCenter"]))
+    document["messageCenter"][message_center]["note"] = "bel (03) 123 45 67"
+    document["weatherServer"]["provider"] = "élodie.dupont@exämple.be"
+    reader = document["controls"]["aa07525c-0d31-908a-2d2e8a7793a22f69"]
+    reader["installerNote"] = "0032 475 12 34 56"
+    text_input = document["controls"]["4f311aa2-a187-66b5-97b6355aeed8bc0d"]["states"]["text"]
+    pushed = {
+        text_input: "Hi Jo, door open",
+        nfc_state("codeDate"): "0475/12.34.56",
+        nfc_state("deviceState"): "jörg@müller.de",
+    }
+    shapes = [
+        "0475 12 34 56",
+        "jörg@müller.de",
+        "(03) 123 45 67",
+        "élodie.dupont@exämple.be",
+        "0032 475 12 34 56",
+        *pushed.values(),
+    ]
+    fake = FakeMiniserver(FakeMiniserverConfig(structure=document, states=house_states(), serial=SERIAL, seed=12))
+    await fake.start()
+    try:
+
+        async def push_later() -> None:
+            await asyncio.sleep(0.1)
+            for uuid, value in pushed.items():
+                fake.push(uuid, value)
+
+        out = tmp_path / "entry"
+        pusher = asyncio.create_task(push_later())
+        status = await run(cli_args(fake, "record", "--duration", "0.3", "--out", str(out)), out=io.StringIO())
+        await pusher
+    finally:
+        await fake.stop()
+
+    assert status == 0
+    written = b"".join(path.read_bytes() for path in out.iterdir())
+    frames = b"".join(
+        base64.b64decode(json.loads(line).get("payload_b64", ""))
+        for line in (out / "frames.jsonl").read_text(encoding="utf-8").splitlines()
+    )
+    for shape in shapes:
+        assert shape.encode() not in written, shape
+        assert shape.encode() not in frames, shape
+        assert json.dumps(shape).encode() not in written, shape  # the JSON-escaped spelling too

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -43,7 +44,7 @@ import aiohttp
 
 from aioloxone.anonymise import ANONYMISER_TOOL, ANONYMISER_VERSION, Anonymiser, AnonymiserError
 from aioloxone.protocol.framing import MessageType
-from aioloxone.redaction import redacted_payload
+from aioloxone.redaction import is_personal_section, redacted_payload
 from aioloxone.structure import MiniserverType
 
 if TYPE_CHECKING:
@@ -80,22 +81,10 @@ _GENERATIONS: Final[Mapping[MiniserverType, str]] = {
     MiniserverType.GO_GEN2: "go",
     MiniserverType.COMPACT: "compact",
 }
-#: The raw document spells the rule set's fields in camelCase; the hook reads
-#: the rule set's spelling (``redaction.PERSONAL_FIELDS``), so the key is
-#: aliased on the way in and restored on the way out. ``cats`` is the raw
-#: name of the categories section.
-_RULE_SPELLING: Final[Mapping[str, str]] = {
-    "msInfo": "ms_info",
-    "serialNr": "serial_nr",
-    "msName": "ms_name",
-    "projectName": "project_name",
-    "localUrl": "local_url",
-    "remoteUrl": "remote_url",
-    "currentUser": "current_user",
-    "cats": "categories",
-    "operatingModes": "operating_modes",
-}
-_RAW_SPELLING: Final[Mapping[str, str]] = {rule: raw for raw, rule in _RULE_SPELLING.items()}
+#: A camelCase identifier key of the raw document (``serialNr``, ``currentUser``).
+_CAMEL_KEY: Final = re.compile(r"[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+")
+#: The one section whose raw name is not its rule-set name spelled in snake_case.
+_SECTION_ALIASES: Final[Mapping[str, str]] = {"cats": "categories"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,12 +188,41 @@ def tapped_ws_response_class(tap: FrameTap) -> type[aiohttp.ClientWebSocketRespo
     return _TappedResponse
 
 
-def _alias(node: object, spelling: Mapping[str, str]) -> object:
+def _rule_spelling(key: str) -> str:
+    """Spell one raw key the way the rule set does, without a list of fields.
+
+    ``serialNr`` becomes ``serial_nr`` because every camelCase key is spelled
+    in snake_case — the rule set decides what is marked, this only aligns the
+    spelling. A raw personal section (``mediaServer``) keeps its raw name,
+    which is how the rule set names it.
+    """
+    if key in _SECTION_ALIASES:
+        return _SECTION_ALIASES[key]
+    if is_personal_section(key) or _CAMEL_KEY.fullmatch(key) is None:
+        return key
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", key).lower()
+
+
+def _to_rule(node: object) -> object:
     if isinstance(node, dict):
-        return {spelling.get(key, key): _alias(value, spelling) for key, value in node.items()}
+        return {_rule_spelling(key): _to_rule(value) for key, value in node.items()}
     if isinstance(node, list):
-        return [_alias(item, spelling) for item in node]
+        return [_to_rule(item) for item in node]
     return node
+
+
+def _to_raw(original: object, redacted: object) -> object:
+    """Put the raw key spelling back, walking the original beside its redacted copy."""
+    if isinstance(original, dict) and isinstance(redacted, dict):
+        out: dict[str, object] = {}
+        for key, value in original.items():
+            alias = _rule_spelling(key)
+            if alias in redacted:  # a whole-document block was left out by the hook
+                out[key] = _to_raw(value, redacted[alias])
+        return out
+    if isinstance(original, list) and isinstance(redacted, list):
+        return [_to_raw(item, copy) for item, copy in zip(original, redacted, strict=True)]
+    return redacted
 
 
 def redact_for_disk(payload: object) -> Any:
@@ -219,7 +237,7 @@ def redact_for_disk(payload: object) -> Any:
     and restores the raw spelling. No caller can skip it: :func:`write_entry`
     is the only writer and calls it on every payload.
     """
-    return _alias(redacted_payload(_alias(payload, _RULE_SPELLING)), _RAW_SPELLING)
+    return _to_raw(payload, redacted_payload(_to_rule(payload)))
 
 
 @dataclass(slots=True)
