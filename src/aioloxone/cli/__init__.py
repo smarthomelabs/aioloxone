@@ -1,5 +1,344 @@
-"""Read-only command-line tooling.
+"""The read-only ``aioloxone`` command line.
 
-Watch, recorder and discovery. The CLI never sends a command to a
-Miniserver. Filled by work package A.15.
+Subcommands: ``raw`` (one line per state and event), ``pretty`` (the room →
+control → state tree), ``web`` (the same tree on a loopback web page),
+``info`` (what the Miniserver is), ``discover`` (LoxLIVE probe) and
+``record`` (an anonymised corpus entry, ``docs/corpus.md``).
+
+**Read-only by construction.** No subcommand sends an ``io`` or ``ios``
+command: nothing on this path calls ``MiniserverClient.command`` or
+``MiniserverClient.secured_command``, and the parser offers no subcommand
+that would.
+
+**Credentials never come from argv** (argv is visible in ``ps``): the
+password is read from ``LOXONE_PASSWORD`` or prompted for, and the parser
+takes no positional argument at all. The anonymiser seed of ``record`` comes
+from ``AIOLOXONE_RECORD_SEED`` or is drawn at random, never from argv.
+
+The CLI is an application, so it owns its ``aiohttp.ClientSession`` (the
+library itself never creates one, ``AGENTS.md`` rule 5); ``--no-verify`` is a
+connector setting, so no ``SSLContext`` is built here either.
 """
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import getpass
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, TextIO, cast
+
+import aiohttp
+
+from aioloxone.anonymise import AnonymiserError
+from aioloxone.discovery import discover
+from aioloxone.errors import LoxoneError
+from aioloxone.transport import MiniserverClient
+
+from . import formatters, record, web
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable, Sequence
+
+    from aioloxone.contract import SessionEvent, StateValue
+    from aioloxone.structure import Structure
+
+__all__ = ["PASSWORD_ENV", "SEED_ENV", "SUBCOMMANDS", "USERNAME_ENV", "build_parser", "main", "run"]
+
+#: Where the password comes from; there is no ``--password`` option.
+PASSWORD_ENV: Final[str] = "LOXONE_PASSWORD"  # noqa: S105 - the variable name, not a password
+#: An optional fallback for ``--username``.
+USERNAME_ENV: Final[str] = "LOXONE_USERNAME"
+#: An optional, secret anonymiser seed for ``record`` (stable pseudonyms across recordings).
+SEED_ENV: Final[str] = "AIOLOXONE_RECORD_SEED"
+#: The subcommands; every one of them is read-only.
+SUBCOMMANDS: Final[tuple[str, ...]] = ("raw", "pretty", "web", "info", "discover", "record")
+_DEFAULT_RECORD_SECONDS: Final[float] = 600.0
+_DEFAULT_WEB_PORT: Final[int] = 8099
+_EXIT_ERROR: Final[int] = 1
+#: ``discover`` found nothing; distinct from argparse's usage error (2).
+_EXIT_NOT_FOUND: Final[int] = 3
+_EXIT_INTERRUPTED: Final[int] = 130
+
+
+def _connection_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--host", required=True, help="Miniserver address (name or IP), without scheme")
+    parser.add_argument("--port", type=int, default=80, help="HTTP(S) port (default 80)")
+    parser.add_argument(
+        "--username",
+        default=os.environ.get(USERNAME_ENV),
+        help=f"Miniserver user (default: ${USERNAME_ENV}); the password comes from ${PASSWORD_ENV} or a prompt",
+    )
+    parser.add_argument(
+        "--tls",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="force HTTPS/WSS (--tls) or plain (--no-tls); default: the Miniserver's probe decides",
+    )
+    parser.add_argument(
+        "--verify",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="verify the TLS certificate (default); --no-verify for a self-signed Miniserver",
+    )
+
+
+def _filter_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--uuid", action="append", default=[], metavar="UUID", help="only this control or state (repeatable)"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser: read-only subcommands, no positional arguments."""
+    parser = argparse.ArgumentParser(
+        prog="aioloxone",
+        description="Read-only command line for a Loxone Miniserver. No subcommand sends a control command.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{" + ",".join(SUBCOMMANDS) + "}")
+
+    raw = commands.add_parser("raw", help="print every state update and event, one per line")
+    _connection_options(raw)
+    _filter_option(raw)
+    raw.add_argument("--format", choices=("json", "text"), default="json")
+    raw.add_argument("--duration", type=float, default=0.0, help="seconds to listen (default: until Ctrl-C)")
+
+    pretty = commands.add_parser("pretty", help="print the room/control/state tree with current values")
+    _connection_options(pretty)
+    _filter_option(pretty)
+    pretty.add_argument("--format", choices=("text", "json"), default="text")
+
+    web_view = commands.add_parser("web", help="serve the live tree on http://127.0.0.1 (loopback only)")
+    _connection_options(web_view)
+    _filter_option(web_view)
+    web_view.add_argument("--web-port", type=int, default=_DEFAULT_WEB_PORT, help="loopback port to serve on")
+    web_view.add_argument("--duration", type=float, default=0.0, help="seconds to serve (default: until Ctrl-C)")
+
+    info = commands.add_parser("info", help="print firmware, generation and counts (personal fields redacted)")
+    _connection_options(info)
+    info.add_argument("--format", choices=("text", "json"), default="text")
+
+    find = commands.add_parser("discover", help="find a Miniserver on this LAN with the LoxLIVE probe")
+    find.add_argument("--timeout", type=float, default=2.0, help="seconds to wait for a reply (default 2)")
+    find.add_argument("--format", choices=("text", "json"), default="text")
+
+    capture = commands.add_parser("record", help="record an anonymised, redacted corpus entry (read-only)")
+    _connection_options(capture)
+    capture.add_argument("--duration", type=float, default=_DEFAULT_RECORD_SECONDS, help="seconds (default 600)")
+    capture.add_argument("--out", type=Path, required=True, help="the new corpus entry directory")
+    return parser
+
+
+def _password(stdin: TextIO) -> str:
+    """Return the password from the environment, or prompt for it (never from argv)."""
+    value = os.environ.get(PASSWORD_ENV)
+    if value:
+        return value
+    if not stdin.isatty():
+        message = f"set {PASSWORD_ENV}; the password is never taken from the command line"
+        raise SystemExit(message)
+    return getpass.getpass("Miniserver password: ")
+
+
+def _host(args: argparse.Namespace) -> tuple[str, bool | None]:
+    """Return the client's ``host`` argument and its ``ssl`` choice for the TLS flags."""
+    if args.tls is True:
+        return f"https://{args.host}:{args.port}", None
+    return f"{args.host}:{args.port}", (False if args.tls is False else None)
+
+
+@contextlib.asynccontextmanager
+async def _http(args: argparse.Namespace, **session_options: Any) -> AsyncIterator[aiohttp.ClientSession]:
+    connector = aiohttp.TCPConnector(ssl=False) if not args.verify else None
+    async with aiohttp.ClientSession(connector=connector, **session_options) as http:
+        yield http
+
+
+def _client(http: aiohttp.ClientSession, args: argparse.Namespace, stdin: TextIO) -> MiniserverClient:
+    if not args.username:
+        message = f"--username (or ${USERNAME_ENV}) is required"
+        raise SystemExit(message)
+    host, ssl = _host(args)
+    return MiniserverClient(http, host, user=args.username, password=_password(stdin), ssl=ssl)
+
+
+def _structure(client: MiniserverClient) -> Structure:
+    """Return the parsed structure model (the contract types it as a protocol)."""
+    return cast("Structure", client.structure)
+
+
+async def _wait(duration: float) -> None:
+    if duration > 0:
+        await asyncio.sleep(duration)
+    else:
+        await asyncio.Event().wait()
+
+
+def _state_uuids(structure: Structure, selected: frozenset[str] | None) -> list[str]:
+    uuids = {uuid.lower() for control in structure.all_controls.values() for uuid in control.states.values()}
+    uuids.update(uuid.lower() for uuid in structure.global_states.states.values())
+    return sorted(uuids if selected is None else uuids & selected)
+
+
+async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
+    async with _http(args) as http:
+        client = _client(http, args, stdin)
+        try:
+            await client.connect()
+            structure = _structure(client)
+            selected = formatters.selected_states(structure, args.uuid)
+
+            def on_state(uuid: str) -> Callable[[StateValue], None]:
+                return lambda state: print(formatters.state_line(structure, uuid, state, args.format), file=out)
+
+            def on_event(event: SessionEvent) -> None:
+                uuid = getattr(event, "uuid", None)
+                if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
+                    return
+                print(formatters.event_line(structure, event, args.format), file=out)
+
+            for uuid in _state_uuids(structure, selected):
+                client.subscribe(uuid, on_state(uuid))
+            client.subscribe_events(on_event)
+            await client.start_updates()
+            await _wait(args.duration)
+        finally:
+            await record.end_session(client)
+    return 0
+
+
+async def _pretty(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
+    async with _http(args) as http:
+        client = _client(http, args, stdin)
+        try:
+            await client.connect()
+            await client.start_updates()
+            snapshot = client.snapshot()
+            structure = _structure(client)
+            states = snapshot.states if snapshot is not None else {}
+            values = {uuid.lower(): state for uuid, state in states.items()}
+            tree = formatters.control_tree(structure, values, selected=formatters.selected_states(structure, args.uuid))
+            print(formatters.render_tree(tree, args.format), file=out)
+        finally:
+            await record.end_session(client)
+    return 0
+
+
+async def _info(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
+    async with _http(args) as http:
+        client = _client(http, args, stdin)
+        try:
+            await client.connect()
+            block = formatters.info_block(
+                _structure(client),
+                firmware=client.probe.version if client.probe is not None else None,
+                https_status=client.https_status,
+                token_rights=client.token_rights,
+            )
+            print(formatters.render_info(block, args.format), file=out)
+        finally:
+            await record.end_session(client)
+    return 0
+
+
+async def _web(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
+    async with _http(args) as http:
+        client = _client(http, args, stdin)
+        try:
+            await client.connect()
+            structure = _structure(client)
+            view = web.LiveView(structure, selected=formatters.selected_states(structure, args.uuid))
+            for uuid in _state_uuids(structure, view.selected):
+                client.subscribe(uuid, view.updater(uuid))
+            await client.start_updates()
+            runner = await web.serve(view, args.web_port)
+            try:
+                print(f"serving http://127.0.0.1:{web.bound_port(runner)}/ (Ctrl-C to stop)", file=out)
+                await _wait(args.duration)
+            finally:
+                await runner.cleanup()
+        finally:
+            await record.end_session(client)
+    return 0
+
+
+async def _discover(args: argparse.Namespace, out: TextIO, _stdin: TextIO) -> int:
+    found = await discover(args.timeout)
+    if found is None:
+        print("no Miniserver answered the LoxLIVE probe", file=out)
+        return _EXIT_NOT_FOUND
+    if args.format == "json":
+        print(json.dumps({"ip": found.ip, "port": found.port, "mac": found.mac}), file=out)
+    else:
+        print(f"{found.ip}:{found.port}" + (f"  mac {found.mac}" if found.mac else ""), file=out)
+    return 0
+
+
+async def _record(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
+    if args.out.exists() and any(args.out.iterdir()):
+        print(f"{args.out} exists and is not empty; a recording never overwrites an entry", file=out)
+        return _EXIT_ERROR
+    tap = record.FrameTap()
+    async with _http(args, ws_response_class=record.tapped_ws_response_class(tap)) as http:
+        client = _client(http, args, stdin)
+        document, firmware, generation = await record.record_session(client, tap, duration=args.duration)
+    entry = record.build_entry(
+        structure=document,
+        frames=tap.frames,
+        seed=os.environ.get(SEED_ENV) or secrets.token_hex(16),
+        firmware=firmware,
+        generation=generation,
+        duration=args.duration,
+        today=record.capture_date(),
+    )
+    written = record.write_entry(entry, args.out)
+    print(f"anonymised: {', '.join(f'{k}={v}' for k, v in entry.report.items())}", file=out)
+    print(f"dropped: {', '.join(f'{k}={v}' for k, v in sorted(entry.dropped.items())) or 'nothing'}", file=out)
+    for path in written:
+        print(f"wrote {path}", file=out)
+    print("next: review the entry with scripts/record-checklist.md before committing it", file=out)
+    return 0
+
+
+_HANDLERS: Final = {
+    "raw": _raw,
+    "pretty": _pretty,
+    "web": _web,
+    "info": _info,
+    "discover": _discover,
+    "record": _record,
+}
+
+
+async def run(argv: Sequence[str], *, out: TextIO | None = None, stdin: TextIO | None = None) -> int:
+    """Parse ``argv`` and run one subcommand on the running loop.
+
+    Args:
+        argv: The arguments without the program name.
+        out: Where results go (default ``sys.stdout``).
+        stdin: Where an interactive prompt would read (default ``sys.stdin``).
+
+    Returns:
+        The exit status: ``0`` success, ``1`` an error, ``2`` a usage error (argparse), ``3`` nothing discovered.
+    """
+    args = build_parser().parse_args(list(argv))
+    target = out if out is not None else sys.stdout
+    try:
+        return await _HANDLERS[args.command](args, target, stdin if stdin is not None else sys.stdin)
+    except (LoxoneError, AnonymiserError, OSError) as exc:
+        # The library's messages carry no secret (transport §9); the class name tells what failed.
+        sys.stderr.write(f"aioloxone {args.command}: {type(exc).__name__}: {exc}\n")
+        return _EXIT_ERROR
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``aioloxone`` console script (also ``python -m aioloxone``)."""
+    try:
+        return asyncio.run(run(sys.argv[1:] if argv is None else argv))
+    except KeyboardInterrupt:
+        return _EXIT_INTERRUPTED

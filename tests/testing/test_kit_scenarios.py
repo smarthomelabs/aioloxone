@@ -376,7 +376,11 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
             if harness.session.state is ConnectionState.CONNECTED and not harness.fake.config.keyexchange_401:
                 harness.fake.config.keyexchange_401 = True
                 harness.inject(Fault.DROP_TCP)
-            return exchanges() > PUBLIC_KEY_FAILURE_LIMIT
+            # Wait for the machine to have *judged* the last refusal too: the fourth
+            # keyexchange can be on the wire while its 401 is still unprocessed.
+            machine = harness.session._machine  # noqa: SLF001 - no public read-out of the §2.6 count exists
+            judged = machine is not None and machine.public_key_failures >= PUBLIC_KEY_FAILURE_LIMIT
+            return exchanges() > PUBLIC_KEY_FAILURE_LIMIT and judged
 
         await _run_until(harness, reconnect_with_a_stale_key)
         machine = harness.session._machine  # noqa: SLF001 - no public read-out of the §2.6 count exists
@@ -384,4 +388,8 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
         assert machine.public_key_failures >= PUBLIC_KEY_FAILURE_LIMIT
         assert machine.public_key_repair_hint is True
         routes = [command.route for command in harness.sent]
-        assert routes.count("jdev/sys/getPublicKey") == routes.count("jdev/sys/keyexchange")  # one fetch per pass
+        # One fetch per *completed* pass: the next pass may already have fetched the
+        # key when close() cancels it, before its own keyexchange (a timing race).
+        last = len(routes) - 1 - routes[::-1].index("jdev/sys/keyexchange")
+        done = routes[: last + 1]
+        assert done.count("jdev/sys/getPublicKey") == done.count("jdev/sys/keyexchange")

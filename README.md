@@ -25,6 +25,19 @@ Requirements: Python ≥ 3.13. Runtime dependencies: `aiohttp` and
 The first consumer is the Home Assistant integration *Loxone Miniserver*
 (`loxone_miniserver`), which will contain no protocol code of its own.
 
+## Command line
+
+`aioloxone` ships a read-only command line (`python -m aioloxone`, and the
+`aioloxone` console script): `raw`, `pretty`, `web`, `info`, `discover` and
+`record`. No subcommand sends a control command; the password comes from
+`LOXONE_PASSWORD` or a prompt, never from the command line. `record` writes
+an anonymised, always-redacted corpus entry. See [`docs/cli.md`](docs/cli.md).
+
+```bash
+export LOXONE_PASSWORD=…
+python -m aioloxone pretty --host miniserver.local --username reader
+```
+
 ## Trademark
 
 Loxone and Miniserver are trademarks of Loxone Electronics GmbH. This project

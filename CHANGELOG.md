@@ -14,6 +14,39 @@ connected.
 
 ### Added
 
+- A read-only command line, `python -m aioloxone` (WP-A.15, `docs/cli.md`):
+  `raw` prints every state and event, `pretty` the room, control and state
+  tree, `web` the same tree on a page served on 127.0.0.1 only, `info` the
+  firmware and counts, `discover` the Miniserver that answers the LoxLIVE
+  probe, and `record` an anonymised corpus entry. No subcommand sends a
+  control command, the password is read from `LOXONE_PASSWORD` or a prompt
+  and never from the command line, and an NFC reader's codes and tags show
+  `[redacted]` in every view. The web view refuses any request whose `Host`
+  header does not name the loopback server. Each run removes the token it
+  logged in with from the Miniserver when it ends, and `discover` exits 3
+  when nothing answers.
+
+- `aioloxone record` always redacts: the structure and every frame are
+  anonymised before anything is written, every file passes the one
+  redaction hook as well, and the recorder refuses to write when its
+  self-check still finds an original value. There is no option that turns
+  this off. Review a recording with `scripts/record-checklist.md` before
+  committing it.
+
+- `aioloxone.discovery.discover(timeout)` finds a Miniserver on the local
+  network with the LoxLIVE broadcast and returns its address, port and MAC,
+  or `None`; `parse_discovery_response` is the one place the reply format
+  lives. It runs its socket work in a thread and stays silent on networks
+  that drop broadcasts.
+
+- `aioloxone.anonymise.Anonymiser(seed)` turns a structure file and recorded
+  frames into shareable test data: uuids keep their Loxone shape, names,
+  serial, MAC, addresses, phone numbers and URLs are replaced, a field it
+  does not know is replaced rather than kept, text states are kept only
+  when they are a measurement, NFC credential records are dropped, and a
+  self-check fails loudly, without printing the original, when anything —
+  or anything shaped like an address or a phone number — survived.
+
 - `aioloxone.transport.AuthFailureLedger` and `MiniserverClient(auth_failures=...)`:
   pass the same ledger to every client built for one Miniserver so the 401 count
   survives a client thrown away after a failed setup; a successful `connect()`

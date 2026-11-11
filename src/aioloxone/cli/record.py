@@ -1,0 +1,427 @@
+"""``aioloxone record``: capture a read-only session as an anonymised corpus entry.
+
+The recorder connects like any client, stores the structure and the frames of
+a fixed number of seconds, and writes one corpus entry in the format of
+``docs/corpus.md`` (``schema/corpus-v1.json``): ``meta.json``,
+``structure.json`` and ``frames.jsonl``.
+
+What it guarantees, in order:
+
+1. **Read-only.** It sends what a session sends to connect and to stay
+   connected — nothing else. No ``io``/``ios`` command exists on this path.
+2. **Nothing raw touches the disk.** Every frame and the structure pass
+   through :class:`~aioloxone.anonymise.Anonymiser` in memory; then *every*
+   payload — ``structure.json``, each ``frames.jsonl`` line and
+   ``meta.json`` — passes through :func:`redact_for_disk`, the one CG-3 hook
+   built on :func:`aioloxone.redaction.redacted_payload` (owner ruling CG-3,
+   2026-11-01: the recorder always redacts; there is no flag that turns
+   either step off). Then the anonymiser's self-check scans all of it, and
+   only when it passes is anything written.
+3. **What is kept of the wire.** Recording starts with
+   ``enablebinstatusupdate``. Kept: the event tables and header-only frames
+   the Miniserver sends (the stream a fake replays after
+   ``enablebinstatusupdate``, testing §6.1), and the two plain commands a
+   reader sends, ``keepalive`` and ``enablebinstatusupdate``. Dropped: every
+   text reply (auth replies carry keys, salts and tokens; a replayed reply
+   to a command the replaying client never sent would be noise), every
+   other command (they are encrypted or carry a hash), and every file
+   (the structure is stored once, as ``structure.json``). The counts of
+   what was dropped land in ``meta.json``'s notes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from struct import Struct
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
+
+import aiohttp
+
+from aioloxone.anonymise import ANONYMISER_TOOL, ANONYMISER_VERSION, Anonymiser, AnonymiserError
+from aioloxone.protocol.framing import MessageType
+from aioloxone.redaction import redacted_payload
+from aioloxone.structure import MiniserverType
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping
+    from pathlib import Path
+
+    from aioloxone.structure import Structure as ParsedStructure
+    from aioloxone.transport import MiniserverClient
+
+__all__ = [
+    "FrameTap",
+    "Recording",
+    "TappedFrame",
+    "build_entry",
+    "end_session",
+    "record_session",
+    "redact_for_disk",
+    "tapped_ws_response_class",
+    "write_entry",
+]
+
+_HEADER: Final = Struct("<BBBBI")
+_HEADER_SIZE: Final[int] = 8
+_HEADER_BYTE: Final[int] = 0x03
+#: Identifiers whose header announces no body (protocol §2.2).
+_BODYLESS: Final[frozenset[int]] = frozenset({MessageType.OUT_OF_SERVICE, MessageType.KEEPALIVE})
+#: The two plain commands a reading client sends after the stream is armed.
+_KEPT_COMMANDS: Final[frozenset[str]] = frozenset({"keepalive", "jdev/sps/enablebinstatusupdate"})
+#: ``meta.json``'s generation enum (``schema/corpus-v1.json``) per structure generation.
+_GENERATIONS: Final[Mapping[MiniserverType, str]] = {
+    MiniserverType.GEN1: "gen1",
+    MiniserverType.GEN2: "gen2",
+    MiniserverType.GO_GEN1: "go",
+    MiniserverType.GO_GEN2: "go",
+    MiniserverType.COMPACT: "compact",
+}
+#: The raw document spells the rule set's fields in camelCase; the hook reads
+#: the rule set's spelling (``redaction.PERSONAL_FIELDS``), so the key is
+#: aliased on the way in and restored on the way out. ``cats`` is the raw
+#: name of the categories section.
+_RULE_SPELLING: Final[Mapping[str, str]] = {
+    "msInfo": "ms_info",
+    "serialNr": "serial_nr",
+    "msName": "ms_name",
+    "projectName": "project_name",
+    "localUrl": "local_url",
+    "remoteUrl": "remote_url",
+    "currentUser": "current_user",
+    "cats": "categories",
+    "operatingModes": "operating_modes",
+}
+_RAW_SPELLING: Final[Mapping[str, str]] = {rule: raw for raw, rule in _RULE_SPELLING.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class TappedFrame:
+    """One logical frame seen on the socket.
+
+    Attributes:
+        t: Seconds since recording started.
+        direction: ``in`` from the Miniserver, ``out`` from the client.
+        data: A text message, or a header with its body (the corpus's logical form).
+        file: The frame is a file body (header identifier 1); never kept.
+    """
+
+    t: float
+    direction: Literal["in", "out"]
+    data: bytes | str
+    file: bool = False
+
+
+@dataclass(slots=True)
+class FrameTap:
+    """Collects the frames of one websocket into the corpus's logical form.
+
+    The Miniserver sends every message as a header message followed by its
+    body (protocol §1.1); the tap joins the two into one logical frame, the
+    form ``frames.jsonl`` stores (``docs/corpus.md``). A header that announces
+    no body (keepalive, out-of-service, an estimated header replaced by the
+    exact one) is a frame of its own.
+    """
+
+    monotonic: Callable[[], float] = time.monotonic
+    frames: list[TappedFrame] = field(default_factory=list)
+    _armed: bool = False
+    _start: float = 0.0
+    _pending: bytes | None = None
+
+    def arm(self) -> None:
+        """Start keeping frames; ``t`` counts from now."""
+        self._armed = True
+        self._start = self.monotonic()
+
+    def disarm(self) -> None:
+        """Stop keeping frames."""
+        self._armed = False
+
+    def _now(self) -> float:
+        return round(max(0.0, self.monotonic() - self._start), 3)
+
+    def _keep(self, direction: Literal["in", "out"], data: bytes | str, *, file: bool = False) -> None:
+        if self._armed:
+            self.frames.append(TappedFrame(t=self._now(), direction=direction, data=data, file=file))
+
+    def received(self, kind: aiohttp.WSMsgType, data: object) -> None:
+        """Feed one message the socket delivered (text or binary; control frames are ignored)."""
+        if kind is aiohttp.WSMsgType.BINARY and isinstance(data, bytes):
+            self._binary(data)
+        elif kind is aiohttp.WSMsgType.TEXT and isinstance(data, str):
+            header, self._pending = self._pending, None
+            self._keep("in", data, file=header is not None and header[1] == MessageType.BINARY_FILE)
+
+    def _binary(self, data: bytes) -> None:
+        if len(data) == _HEADER_SIZE and data[0] == _HEADER_BYTE:
+            if self._pending is not None:
+                self._keep("in", self._pending)  # a header nothing followed: estimated, or bodyless
+            _, identifier, _, _, length = _HEADER.unpack(data)
+            if length == 0 or identifier in _BODYLESS:
+                self._pending = None
+                self._keep("in", data)
+            else:
+                self._pending = data
+            return
+        header, self._pending = self._pending, None
+        if header is None:
+            self._keep("in", data)  # not preceded by a header: the anonymiser refuses it
+            return
+        self._keep("in", header + data, file=header[1] == MessageType.BINARY_FILE)
+
+    def sent(self, text: str) -> None:
+        """Feed one text message the client sent."""
+        self._keep("out", text)
+
+
+def tapped_ws_response_class(tap: FrameTap) -> type[aiohttp.ClientWebSocketResponse]:
+    """Return a websocket response class that copies every message into ``tap``.
+
+    Passed as ``ws_response_class`` to the recorder's own
+    ``aiohttp.ClientSession``: the session and the transport stay untouched,
+    and the copy happens below them, exactly where the wire is.
+    """
+
+    class _TappedResponse(aiohttp.ClientWebSocketResponse):
+        async def receive(self, timeout: float | None = None) -> aiohttp.WSMessage:  # noqa: ASYNC109 - aiohttp's signature
+            message = await super().receive(timeout)
+            tap.received(message.type, message.data)
+            return message
+
+        async def send_str(self, data: str, compress: int | None = None) -> None:
+            tap.sent(data)
+            await super().send_str(data, compress=compress)
+
+    return _TappedResponse
+
+
+def _alias(node: object, spelling: Mapping[str, str]) -> object:
+    if isinstance(node, dict):
+        return {spelling.get(key, key): _alias(value, spelling) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_alias(item, spelling) for item in node]
+    return node
+
+
+def redact_for_disk(payload: object) -> Any:
+    """Return ``payload`` redacted by the one rule set: the CG-3 hook every written payload passes.
+
+    The raw structure document spells the personal fields in camelCase
+    (``serialNr``, ``projectName``, ``currentUser``); the rule set
+    (:data:`aioloxone.redaction.PERSONAL_FIELDS`) names them in snake_case. The
+    hook aliases the keys to the rule set's spelling, calls
+    :func:`~aioloxone.redaction.redacted_payload` — which marks every personal
+    field and leaves every whole-document block (a control's ``details``) out —
+    and restores the raw spelling. No caller can skip it: :func:`write_entry`
+    is the only writer and calls it on every payload.
+    """
+    return _alias(redacted_payload(_alias(payload, _RULE_SPELLING)), _RAW_SPELLING)
+
+
+@dataclass(slots=True)
+class Recording:
+    """An anonymised, redacted corpus entry held in memory, ready to write.
+
+    Attributes:
+        meta: The ``meta.json`` object.
+        structure: The ``structure.json`` object.
+        frames: The ``frames.jsonl`` lines.
+        report: The anonymiser's counts (for the operator; never an original).
+        dropped: Frames not kept, by reason.
+    """
+
+    meta: dict[str, Any]
+    structure: dict[str, Any]
+    frames: list[dict[str, Any]]
+    report: dict[str, int]
+    dropped: dict[str, int]
+
+
+def _frame_line(frame: TappedFrame, data: bytes | str) -> dict[str, Any]:
+    import base64  # noqa: PLC0415 - only the writer needs it
+
+    line: dict[str, Any] = {"t": frame.t, "dir": frame.direction}
+    if isinstance(data, str):
+        line.update(kind="text", text=data)
+        return line
+    line.update(kind="binary", header_b64=base64.b64encode(data[:_HEADER_SIZE]).decode())
+    if len(data) > _HEADER_SIZE:
+        line["payload_b64"] = base64.b64encode(data[_HEADER_SIZE:]).decode()
+    return line
+
+
+def _keep_reason(frame: TappedFrame) -> str | None:
+    """Return why a frame is dropped, or ``None`` when it is kept (module docstring, point 3)."""
+    if frame.file:
+        return "files"
+    if frame.direction == "out":
+        return None if frame.data in _KEPT_COMMANDS else "commands"
+    if isinstance(frame.data, str):
+        return "text_replies"
+    return None
+
+
+def build_entry(  # noqa: PLR0913 - one argument per meta.json field the session knows
+    *,
+    structure: Mapping[str, Any],
+    frames: list[TappedFrame],
+    seed: int | str | bytes,
+    firmware: str,
+    generation: MiniserverType,
+    duration: float,
+    today: str,
+) -> Recording:
+    """Anonymise, redact and self-check one recording in memory.
+
+    Args:
+        structure: The raw structure document the session applied.
+        frames: What the tap kept.
+        seed: The anonymiser seed (never written).
+        firmware: The firmware version text of the probe.
+        generation: The Miniserver generation of the structure.
+        duration: Seconds recorded.
+        today: The capture date, ``YYYY-MM-DD``.
+
+    Returns:
+        The entry, every payload already through :func:`redact_for_disk`.
+
+    Raises:
+        AnonymiserError: the generation is unknown (a recorded entry must name it).
+        AnonymiserLeakError: the self-check found an original value.
+    """
+    gen = _GENERATIONS.get(generation)
+    if gen is None:
+        message = "the structure names no known Miniserver generation; a recorded entry must name one"
+        raise AnonymiserError(message)
+    anonymiser = Anonymiser(seed)
+    document = redact_for_disk(anonymiser.structure(structure))
+    lines: list[dict[str, Any]] = []
+    raw_frames: list[bytes | str] = []
+    dropped: dict[str, int] = {}
+    for frame in frames:
+        reason = _keep_reason(frame)
+        if reason is None:
+            try:
+                data = anonymiser.frame(frame.data)
+            except AnonymiserError:
+                reason = "unrewritable"
+            else:
+                raw_frames.append(data)
+                lines.append(redact_for_disk(_frame_line(frame, data)))
+                continue
+        dropped[reason] = dropped.get(reason, 0) + 1
+    report = anonymiser.report().as_dict()
+    notes = (
+        f"Recorded read-only with `aioloxone record` for {duration:g} s from enablebinstatusupdate; "
+        f"anonymised ({anonymiser.report().summary()}); "
+        f"dropped ({', '.join(f'{k}={v}' for k, v in sorted(dropped.items())) or 'nothing'})."
+    )
+    meta = redact_for_disk(
+        {
+            "schema": 1,
+            "source": "recorded",
+            "firmware": firmware,
+            "generation": gen,
+            "date": today,
+            "evidence": "O",
+            "redaction": {"tool": ANONYMISER_TOOL, "version": ANONYMISER_VERSION},
+            "notes": notes,
+        }
+    )
+    anonymiser.self_check(document, meta, *raw_frames)
+    return Recording(meta=meta, structure=document, frames=lines, report=report, dropped=dropped)
+
+
+def write_entry(recording: Recording, out: Path) -> list[Path]:
+    """Write one entry; the only place the recorder touches the disk.
+
+    Every payload passes :func:`redact_for_disk` once more on its way out, so
+    an entry built without :func:`build_entry` is still redacted.
+
+    Args:
+        recording: The entry built by :func:`build_entry`.
+        out: The entry directory; it must not exist or be empty.
+
+    Returns:
+        The files written.
+
+    Raises:
+        FileExistsError: ``out`` exists and is not empty (a recording never
+            overwrites evidence).
+    """
+    if out.exists() and any(out.iterdir()):
+        message = f"{out} exists and is not empty; a recording never overwrites an entry"
+        raise FileExistsError(message)
+    out.mkdir(parents=True, exist_ok=True)
+    meta = out / "meta.json"
+    structure = out / "structure.json"
+    frames = out / "frames.jsonl"
+    meta.write_text(_dump(redact_for_disk(recording.meta), indent=2), encoding="utf-8")
+    structure.write_text(_dump(redact_for_disk(recording.structure), indent=1), encoding="utf-8")
+    frames.write_text(
+        "".join(_dump(redact_for_disk(line)) for line in recording.frames),
+        encoding="utf-8",
+    )
+    return [meta, structure, frames]
+
+
+def _dump(payload: object, *, indent: int | None = None) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=indent, sort_keys=indent is not None) + "\n"
+
+
+async def record_session(
+    client: MiniserverClient,
+    tap: FrameTap,
+    *,
+    duration: float,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> tuple[dict[str, Any], str, MiniserverType]:
+    """Connect read-only, arm the tap, keep the stream for ``duration`` seconds, close.
+
+    Args:
+        client: A client built on a session whose websocket class is
+            :func:`tapped_ws_response_class` of ``tap``.
+        tap: The tap that collects the frames.
+        duration: Seconds to record after the stream is armed.
+        sleep: The wait (a test seam).
+
+    Returns:
+        The raw structure document, the firmware text and the generation —
+        held in memory only; :func:`build_entry` anonymises them.
+    """
+    try:
+        await client.connect()
+        structure = cast("ParsedStructure", client.structure)
+        document = json.loads(json.dumps(dict(structure.raw)))
+        firmware = client.probe.version if client.probe is not None else ""
+        generation = structure.ms_info.generation
+        tap.arm()
+        await client.start_updates()
+        await sleep(duration)
+        tap.disarm()
+    finally:
+        await end_session(client)
+    return document, firmware, generation
+
+
+async def end_session(client: MiniserverClient) -> None:
+    """End a one-shot session: kill its token on the Miniserver, then close.
+
+    A CLI run acquires a fresh token and never stores it, so a plain
+    ``close()`` (which by design sends no ``killtoken``) would leave one
+    orphaned token on the Miniserver per run. ``kill_token`` is best-effort
+    and does nothing when no pass authenticated.
+    """
+    try:
+        await client.kill_token()
+    finally:
+        await client.close()
+
+
+def capture_date() -> str:
+    """Return today's date in UTC, the ``meta.json`` ``date``."""
+    return datetime.now(tz=UTC).strftime("%Y-%m-%d")
