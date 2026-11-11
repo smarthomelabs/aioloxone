@@ -28,10 +28,10 @@ logging.getLogger("aioloxone").setLevel(logging.DEBUG)
 ```
 
 The read-only way to watch one control's pushed states (labelled from the
-structure file, credentials redacted, never sends a command) will be:
+structure file, credentials redacted, never sends a command) is (`--format text` for readable lines):
 
 ```bash
-uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
+uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>   # WP-A.15
 ```
 
 ## Open
@@ -423,7 +423,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **The doubt:** [I] F#10 was observed on the earlier websocket stack; the
   aiohttp channel is new code. Whether an intermediary or the Miniserver drops
   a socket whose only traffic is Loxone's keepalive is unverified on it.
-- **Test (owner runs it, read-only):** run A.15's `aioloxone watch` (or any
+- **Test (owner runs it, read-only):** run A.15's `aioloxone raw` (or any
   `connect()` + `start_updates()` script that sends no command) against the
   house for 24 h with DEBUG logging; count pass endings by close code
   (`wait_ended()`), especially 1011, and watchdog endings.
@@ -459,7 +459,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **The doubt:** [I] the meanings are documented [D v16 p. 35], but no close
   4004/4005 has ever been recorded here, nor whether the stored token still
   authenticates afterwards. The action is a client decision (auth §8.1 note).
-- **Test (owner runs it):** with A.15's `aioloxone watch` (or any
+- **Test (owner runs it):** with A.15's `aioloxone raw` (or any
   `run()` script that sends no command) connected with DEBUG logging, change
   the password of a **different** Loxone user in Loxone Config and save to the
   Miniserver; then change something on the connected user itself (not its
@@ -480,7 +480,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
 - **The doubt:** [I] whether the Miniserver sends close 4007 before it goes
   down, how long it is gone, whether it answers 503 / out-of-service or 401s
   while it boots (LC-R.2d-2), and whether the structure changes.
-- **Test (owner runs it):** keep `aioloxone watch` connected with DEBUG logging
+- **Test (owner runs it):** keep `aioloxone raw` connected with DEBUG logging
   through the next firmware update started from Loxone Config. Record only:
   the close code, the time from close to the first accepted pass, the codes of
   the refused passes, whether `StructureChanged` fired. No payloads.
@@ -521,7 +521,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   "structural changes made via API (not via Loxone Config)" [D v17 p. 11]; a
   Config deploy may push nothing on the live socket and be noticed only at the
   next pass — which, on a healthy socket, can be days away.
-- **Test (owner runs it):** with `aioloxone watch` connected and DEBUG
+- **Test (owner runs it):** with `aioloxone raw` connected and DEBUG
   logging, deploy a trivial change (rename one test control) from Loxone
   Config. Record: whether the `modifications` state moved, whether the deploy
   closed the socket (and with which code), and the time until
@@ -604,6 +604,32 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   lock) is exactly the `Code 200` trap (AGENTS.md rule 7).
 - **Result:** open
 - **Note (2026-11-04, WP-G.14):** Superseded helper pointers: the lock parse and the writability rule are owned by `docs/spec/structure.md` §6 (Locks and restrictions), pinned by `docs/spec/vectors/structure-locks.json`; the refusal before sending is named by `docs/spec/transport.md` §5.7 (a locked control raises its error before anything is sent). This note supersedes the Ported-module paths; the doubt and the test stand.
+
+### LC-A.15-1. Does `aioloxone discover` find the house Miniserver on the LAN? — owner, read-only, owned by A.15
+
+- **Helper:** `aioloxone.discovery.parse_discovery_response` — the single
+  place a LoxLIVE reply line is turned into address, port and MAC; the probe
+  is `aioloxone.discovery.discover(timeout)` (re-run of **F#20**).
+- **The doubts:** [X] (1) whether firmware 17 still answers the UDP 7070
+  probe with a line starting `LoxLIVE:` that names `<ip>:<port>` and
+  `(Mac …)`; (2) whether the port in the reply is the HTTP service port;
+  (3) whether the broadcast reaches the Miniserver from the owner's usual
+  client host (VLAN, Docker, Wi-Fi isolation).
+- **Observe first (read-only):** on the house LAN, from the host that will
+  run Home Assistant, run `uv run python -m aioloxone discover --format json`.
+  Nothing but one zero byte to UDP 255.255.255.255:7070 is sent.
+- **Test (owner runs it):** compare the reported address and port with the
+  Miniserver's known address; run it once more from a host on another VLAN
+  (or a Docker bridge container) and note the outcome.
+- **Pass:** the house Miniserver's address and HTTP port are reported (MAC
+  optional) within ~2 s; across a VLAN or bridge the probe reports nothing
+  and exits 3 ("nothing answered"; 2 is a usage error), without an error.
+- **Fail/adjust:** a reply that does not parse → record its *shape* (not its
+  values) here and fix `parse_discovery_response`; a port that is the
+  discovery port → stop taking the port from the reply.
+- **Why it matters:** the integration's setup form (WP-B.4) prefills from
+  this probe; a wrong prefill is the first impression of the project.
+- **Result:** open
 
 ### LC-A.8-1. Do the `restrictions` read-only bits appear as documented for the integration user? — volunteer wanted
 
@@ -710,7 +736,7 @@ uv run aioloxone watch --uuid <control-uuid>   # arrives with work package A.15
   table, so nothing has observed it on firmware 17 either. R4 §2.7 flags
   the daytimer push as the least-exercised table.
 - **Observe first (read-only):** a project with at least one Day Timer
-  control; run `aioloxone watch` (or a debug-logged subscribed session)
+  control; run `aioloxone raw` (or a debug-logged subscribed session)
   across a schedule change and capture the identifier-4 payload hex.
 - **Test (owner runs it):** decode the captured payload with the daytimer
   decoder; the timer minutes must match what the Lox App
@@ -1181,7 +1207,7 @@ after a password change, duplicate-entry abort) and will live in
   "will always be present", but a field survey saw it **missing on 13 of 20**
   controllers [O — survey, not a capture in this repo] — the document and
   the field disagree.
-- **Observe first (read-only):** with the CLI (`aioloxone watch --uuid
+- **Observe first (read-only):** with the CLI (`aioloxone raw --uuid
   <lcv2-uuid>`), toggle a LightControllerV2 on and off from a visualisa-
   tion button and record how `activeMoods` changes (redact names/uuids),
   plus the raw `details` keys of two controllers.
@@ -1359,7 +1385,7 @@ after a password change, duplicate-entry abort) and will live in
   manual target is the open half [D 2398 + I].
 - **Volunteer:** anyone with an `IRoomControllerV2`; the maintainer's house
   has none.
-- **Observe first (read-only):** `aioloxone watch --uuid <irc-uuid>` while you
+- **Observe first (read-only):** `aioloxone raw --uuid <irc-uuid>` while you
   set a manual temperature and a preset from the Lox App; note
   `activeMode`, `overrideReason` and the request in the debug log.
 - **Test (owner runs it):** from a manual target of 21.5 °C, send
@@ -1545,7 +1571,7 @@ after a password change, duplicate-entry abort) and will live in
   `modeId` means what in this project (`details.modes` ids are project text,
   so `VentilationMode`'s labels are display sugar only) [D, I].
 - **Run in the owner's house, after B.10** (it writes to the ventilation).
-- **Observe first (read-only):** `aioloxone watch --uuid <ventilation-uuid>` on
+- **Observe first (read-only):** `aioloxone raw --uuid <ventilation-uuid>` on
   `speed`, `activeTimerProfile`, `ventReason` and `overwriteUntil` while using
   the Lox App's ventilation presets; note which `activeTimerProfile` index
   belongs to which preset name from `details.timerProfiles`.
@@ -2403,7 +2429,7 @@ after a password change, duplicate-entry abort) and will live in
   connected, a sensor-specific slot) instead reports a marker value has never
   been observed.
 - **Observe first (read-only):** with one analog channel still unwired or its
-  sensor unplugged, `aioloxone watch --uuid <uuid>` on that state: note
+  sensor unplugged, `aioloxone raw --uuid <uuid>` on that state: note
   whether the value is absent, 0, −1, or another constant, and compare with
   the same state once the channel reads a real value.
 - **Test (owner runs it):** read-only as above; no command is sent. Record
@@ -2439,7 +2465,7 @@ after a password change, duplicate-entry abort) and will live in
   availability is LC-A.3-2 — and note the stored `from`/`to`.
 - **Test (owner runs it):** read the block's active entry at the boundary
   minutes: at `from` exactly, one minute before `to`, and at `to` exactly
-  (`aioloxone watch --uuid <daytimer-uuid>`; no command is sent).
+  (`aioloxone raw --uuid <daytimer-uuid>`; no command is sent).
 - **Pass:** the entry is active at `from`, inactive at `to` — half-open, as
   specced; settle here with the observed minutes.
 - **Fail:** still active at `to` → endpoints are inclusive; flip the second
@@ -2858,7 +2884,7 @@ after a password change, duplicate-entry abort) and will live in
   been observed here. The sibling `lastuser` state is *not* in doubt — it is
   a live-verified runtime state of the `loxone-protocol` skill [O] — so this
   entry covers the trigger key alone.
-- **Observe first (read-only):** `uv run aioloxone watch --uuid <nfc-uuid>`
+- **Observe first (read-only):** `uv run aioloxone raw --uuid <nfc-uuid>`
   (A.15) against one NFC Code Touch, then authenticate once with a valid
   code and once with a wrong one. Record only the **state key names** and
   their value shapes (redact every code, tag, user name and uuid). The

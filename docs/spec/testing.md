@@ -484,10 +484,20 @@ place in `src/` may create one:
   `client_session` fixture in a `conftest.py` hands the harness its own
   session (Home Assistant's test session, say). The consumer's fixture
   then owns that session, and the kit never closes it;
-* nothing else in `src/` creates a `ClientSession`: not the harness, not
-  the fake, not a helper. A guard test (the `testing` lane's, beside the
-  plugin tests) pins it: across `src/`, the text `ClientSession(` occurs
-  **exactly once**, in `pytest_plugin.py`'s `client_session` fixture.
+* nothing else in the *library* creates a `ClientSession`: not the
+  harness, not the fake, not a helper. A guard test (the `testing` lane's,
+  beside the plugin tests) pins it: across `src/`, outside the CLI module
+  below, the text `ClientSession(` occurs **exactly once**, in
+  `pytest_plugin.py`'s `client_session` fixture.
+* **The CLI application owns its session** (WP-A.15). The `aioloxone`
+  command line (`src/aioloxone/cli/`) is an application, not library code:
+  it has no caller to borrow a session from, so it creates its one
+  `aiohttp.ClientSession` itself, in exactly one place —
+  `aioloxone.cli._http` — and closes it there. A second guard test pins
+  that `src/aioloxone/cli/__init__.py` contains `ClientSession(` exactly
+  once, inside the async function `_http`, and nowhere else in the CLI
+  package. The CLI builds no `SSLContext` either: `--no-verify` is the
+  connector setting `ssl=False`.
 
 `AGENTS.md` is owner-only and its rule 5 is not edited here; this section
 is the record of the carve-out until the owner words it into rule 5.

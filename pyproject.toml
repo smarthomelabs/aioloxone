@@ -32,6 +32,9 @@ dependencies = [
     "cryptography>=44",
 ]
 
+[project.scripts]
+aioloxone = "aioloxone.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/smarthomelabs/aioloxone"
 Repository = "https://github.com/smarthomelabs/aioloxone"
