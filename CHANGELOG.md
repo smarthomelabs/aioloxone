@@ -46,6 +46,14 @@ connected.
   when they are a measurement, NFC credential records are dropped, and a
   self-check fails loudly, without printing the original, when anything —
   or anything shaped like an address or a phone number — survived.
+  It also recognises national phone numbers (`0475 12 34 56`,
+  `(03) 123 45 67`, `0032 475 12 34 56`) and e-mail addresses with accents
+  (`jörg@müller.de`) wherever they appear, keeps a language code or
+  firmware version only when it looks like one, and always replaces what a
+  `TextInput` holds. A number written with a decimal comma (`0475,1234`) is
+  treated as a measurement. Names inside free sentences cannot be recognised
+  automatically; `scripts/record-checklist.md` lists exactly where to read
+  them before a recording is committed.
 
 - `aioloxone.transport.AuthFailureLedger` and `MiniserverClient(auth_failures=...)`:
   pass the same ledger to every client built for one Miniserver so the 401 count
