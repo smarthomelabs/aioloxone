@@ -925,7 +925,7 @@
     },
     {
       "id": "ctl-lt-044",
-      "source": "[S §ColorPickerV2 kelvin range validity + README rule 3] each end accepts only a whole number above 0, falling through to the v16 key and then to that end's default; a pair with low >= high is rejected for the 2700/6500 defaults",
+      "source": "[S §ColorPickerV2 kelvin range validity + README rule 3] each end accepts only a whole number above 0, falling through to the v16 key and then to that end's default; a pair with low >= high (a missing end standing in as its default) is rejected for the 2700/6500 defaults",
       "given": {
         "op": "color_temp_range",
         "details": [
@@ -956,10 +956,13 @@
           {
             "TWMin": 2700.5,
             "minKelvin": 2200
+          },
+          {
+            "TWMax": 2000
           }
         ]
       },
-      "current": "the merged color_temp_range takes the first whole number per end as it stands, so it answers (0, 6500), (-5, 6500), (6500, 2700), (0, 5000), (7000, 6500), (4000, 4000) and (2200, 6500)",
+      "current": "the merged color_temp_range takes the first whole number per end as it stands, so it answers (0, 6500), (-5, 6500), (6500, 2700), (0, 5000), (7000, 6500), (4000, 4000), (2200, 6500) and (2700, 2000)",
       "expect": {
         "ranges": [
           [
@@ -988,6 +991,10 @@
           ],
           [
             2200,
+            6500
+          ],
+          [
+            2700,
             6500
           ]
         ]
