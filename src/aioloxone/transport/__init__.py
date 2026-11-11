@@ -4,7 +4,9 @@
 supervision): the bootstrap HTTP helpers, the websocket channel with its
 keepalive and watchdog, Remote Connect resolution, and the
 :class:`Supervisor` with back-off and the close-code policy table
-(:mod:`aioloxone.transport.policy`; its rows are read-only values).
+(:mod:`aioloxone.transport.policy`; its rows are read-only values), and the
+caller-owned :class:`AuthFailureLedger` that carries the transient-401 window
+across the clients a consumer builds for one Miniserver.
 
 The package root (:mod:`aioloxone`) re-exports only the committed interface
 snapshot's names, so these stay under ``aioloxone.transport``.
@@ -22,7 +24,7 @@ from aioloxone.transport.cloud import (
     ws_url,
 )
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, TlsDecision, decide_tls, http_error, parse_probe
-from aioloxone.transport.policy import CLOSE_POLICY, FATAL_CLOSE_CODES, LL_POLICY, ClosePolicy
+from aioloxone.transport.policy import CLOSE_POLICY, FATAL_CLOSE_CODES, LL_POLICY, AuthFailureLedger, ClosePolicy
 from aioloxone.transport.session import MiniserverClient
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, ReplyRouter, SystemClock, WebsocketChannel
@@ -32,6 +34,7 @@ __all__ = [
     "FATAL_CLOSE_CODES",
     "LL_POLICY",
     "ApiKeyInfo",
+    "AuthFailureLedger",
     "Clock",
     "ClosePolicy",
     "DialTarget",
