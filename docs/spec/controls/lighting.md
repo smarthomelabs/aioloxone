@@ -25,11 +25,16 @@ Registered type name: `LightControllerV2` [D].
 
 Sub-controls: one per light circuit plus optional master brightness
 (Dimmer-typed) and master colour (ColorPickerV2-typed); circuit types are
-`Dimmer`, `ColorPickerV2`, `Switch` [D §LCV2 Subcontrols 4218-4235]. The
-circuit level state is the circuit's own brightness state (`position` for
-Dimmer, `color` for ColorPickerV2, `active` for Switch) [D + S]; a Switch
-circuit reads as brightness 0 % or 100 %, and Dimmer / ColorPickerV2
-circuits pass their value through [S].
+`Dimmer`, `ColorPickerV2`, `Switch` [D §LCV2 Subcontrols 4218-4235], and
+`EIBDimmer` — absent from the v17 list, but exactly a `Dimmer` under another
+name (§Dimmer), so an EIB-wired circuit is a circuit too [R
+control-classes.md + I — **LC-A.9-8**]. The circuit level state is the circuit's own
+brightness state (`position` for Dimmer and EIBDimmer, `color` for
+ColorPickerV2, `active` for Switch) [D + S]; a Switch circuit reads as
+brightness 0 % or 100 %, and Dimmer / EIBDimmer / ColorPickerV2 circuits
+pass their value through [S]. A controller lit only through an EIBDimmer
+circuit therefore decides its on-state on the circuit axis (`ctl-lt-043`
+pins the EIBDimmer level read).
 
 ### Mood ids are text tokens
 
@@ -235,10 +240,14 @@ min-50/max-100 circuit; brightness steps 1–2 must not become off).
     0–100 first;
   * `min` or `max` missing → the percent passes through unrescaled [S].
 * `position_to_percent(position, min, max)`:
-  * `position ≤ min` → `0.0` — at or below the block's minimum the
-    circuit reads as *off*: `min` is the smallest position the hardware
-    reports while on (`ctl-lt-026`) [S + I — LC-G.14-1; the LC-F.10-3 run
-    did not cover an at-or-below-min read];
+  * `position ≤ min` → `0.0` — **0 % on the percent scale, not an on/off
+    verdict**: the on-state is `position > 0` (`lcv2_is_on` and the circuit
+    levels read the raw position), and a consumer that displays a level
+    should floor a `position > 0` at its smallest non-zero step, so a lit
+    circuit at its minimum never shows as 0. The rule rests on `min` being
+    the smallest position the hardware reports while on (`ctl-lt-026`) [S +
+    I — LC-G.14-1, the single flip point; the LC-F.10-3 run did not cover
+    an at-or-below-min read];
   * otherwise `(position − min) × 100 ÷ (max − min)`, clamped to 0–100;
   * `min` or `max` missing → the position passes through unrescaled [S].
 
@@ -263,6 +272,22 @@ sub-control [D §ColorPickerV2 2181-2183].
 | sequence index | `sequenceColorIdx` | int; **-1** means the sequence is inactive; otherwise index into `colors` (`ctl-lt-031`) | [D §ColorPickerV2 2225-2229] |
 | picker type | `details.pickerType` | `Rgb` / `Lumitech` (colour + temperature) or `TunableWhite` (temperature only) | [D §ColorPickerV2 2194-2199, 2282-2287] |
 | kelvin range | `details.TWMin`, `details.TWMax` | documented keys since 15.0, defaults 2700 / 6500; the v16 spelling is `minKelvin` / `maxKelvin` [D v17 §ColorPickerV2 2185-2193; D v16 2175-2183]. Read `TWMin`/`TWMax` first, fall back to the v16 pair, then to the defaults (`ctl-lt-029`); which key a given firmware writes is unverified [I — LC-A.9-2, helper `color temp range` reads both spellings] |
+
+**Kelvin range validity** (`ctl-lt-044`, `ctl-lt-045`). Each end of the
+range accepts only a whole number **above 0**: an end that is missing, not a
+number, a fraction, zero or negative is no information under that key, so
+the read falls through to the v16 key and then to **that end's** default,
+the other end unaffected [S — README §Value reading rule 3; a 0 K or
+negative bound is not a colour temperature]. If the resulting pair is not a
+range (`low >= high`, e.g. `TWMin` 6500 with `TWMax` 2700, or a lone `TWMin`
+of 7000 against the 6500 default), the report is rejected and **both**
+defaults are used, 2700 / 6500 [S]: an inverted range would otherwise clamp
+every request onto one end (a 3000 K request would go out as
+`temp(100,2700)`). `color_temp_range` applies the rule, so every kelvin
+clamped into it lands inside a real interval; `typed_details.tw_min` /
+`tw_max` apply the same rule and answer `None` for an end that fails it —
+for both ends when the pair is rejected — so the typed view never reports a
+bound the range helper ignores.
 
 There is **no** `activeScene` state on ColorPickerV2 in v16 or v17 (the
 `activeScene` listings there belong to Lightscene/LightsceneRGB) [D
@@ -363,7 +388,8 @@ modelled scope, WP-R §5.6) [D §Central Objects 1748-1782].
   it never turns a token into a number).
 * **§5.3 pins:** the mood tables (off ids `{"0", "ID0", "778", "ID778"}`,
   all-on `"777"` and its `ID` form),
-  circuit level-state map, and kelvin-key fallback order are capability
+  circuit level-state map (with `EIBDimmer`), and kelvin-key fallback order
+  and validity rule are capability
   tables — generate or pin them by test so this file and code cannot
   drift, and the pin says *texts*. The
   fiction check "`activeScene` is not a ColorPickerV2 state" stays

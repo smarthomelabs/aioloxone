@@ -168,7 +168,16 @@ def _plan_turn_on(given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _plan_temp_turn_on(given: dict[str, Any]) -> dict[str, Any]:
-    bounds = (given["tw_min"], given["tw_max"]) if "tw_min" in given else None
+    """``plan_temp_turn_on`` with the case's range: given bounds, or read from ``details``.
+
+    A case carrying ``details`` (``ctl-lt-045``) takes the range the way a
+    consumer does, through :func:`color_temp_range`, so the validity rule sits
+    on the path the vector pins.
+    """
+    if "details" in given:
+        bounds: tuple[int, int] | None = color_temp_range(given["details"])
+    else:
+        bounds = (given["tw_min"], given["tw_max"]) if "tw_min" in given else None
     return {
         "action": plan_temp_turn_on(
             current=_temp(given.get("last_color")),
@@ -298,6 +307,7 @@ def test_circuit_level_state_table() -> None:
     """The circuit types that carry a level, and the state that carries it [D §LCV2 Subcontrols]."""
     assert dict(CIRCUIT_LEVEL_STATES) == {
         "Dimmer": "position",
+        "EIBDimmer": "position",
         "ColorPickerV2": "color",
         "Switch": "active",
     }
@@ -625,6 +635,35 @@ def test_color_temp_range_key_order() -> None:
     assert color_temp_range({"minKelvin": 2500, "maxKelvin": 6000}) == (2500, 6000)
     assert color_temp_range({"TWMax": "not a number", "maxKelvin": 5000}) == (DEFAULT_MIN_KELVIN, 5000)
     assert color_temp_range({}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+
+
+def test_color_temp_range_rejects_a_bound_that_is_not_above_zero() -> None:
+    """A zero end falls back to that end's default only (§ColorPickerV2 kelvin range validity)."""
+    assert color_temp_range({"TWMin": 0}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+    assert color_temp_range({"TWMin": 0, "TWMax": 5000}) == (DEFAULT_MIN_KELVIN, 5000)
+    assert color_temp_range({"TWMax": 0, "TWMin": 3000}) == (3000, DEFAULT_MAX_KELVIN)
+
+
+def test_color_temp_range_falls_through_a_negative_bound_to_the_v16_key() -> None:
+    """A negative ``TWMin`` is no information, so ``minKelvin`` answers for that end."""
+    assert color_temp_range({"TWMin": -5, "minKelvin": 3000}) == (3000, DEFAULT_MAX_KELVIN)
+    assert color_temp_range({"TWMax": -1, "maxKelvin": 5000}) == (DEFAULT_MIN_KELVIN, 5000)
+    assert color_temp_range({"TWMin": -5, "minKelvin": -3}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+
+
+def test_color_temp_range_rejects_an_inverted_or_empty_pair() -> None:
+    """``low >= high`` is not a range: both defaults are used instead."""
+    assert color_temp_range({"TWMin": 6500, "TWMax": 2700}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+    assert color_temp_range({"TWMin": 4000, "TWMax": 4000}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+    # A lone end checked against the other end's default.
+    assert color_temp_range({"TWMin": 7000}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+    assert color_temp_range({"TWMax": 2000}) == (DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN)
+
+
+def test_an_inverted_range_no_longer_pins_a_request_to_one_end() -> None:
+    """A 3000 K request on an inverted report goes out as 3000, not ``temp(100,2700)``."""
+    kelvin_range = color_temp_range({"TWMin": 6500, "TWMax": 2700})
+    assert plan_temp_turn_on(request_kelvin=3000, kelvin_range=kelvin_range) == "temp(100,3000)"
 
 
 # ---------------------------------------------------------------------------

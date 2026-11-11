@@ -365,7 +365,7 @@
     },
     {
       "id": "ctl-lt-026",
-      "source": "[S + I LC-G.14-1] position at or below the block's minimum reads 0 % — off, not a rescaled fraction; the LC-F.10-3 run covered the 75 %-to-50 mid-scale map and 1-2 % steps only",
+      "source": "[S + I LC-G.14-1] position at or below the block's minimum reads 0 % on the percent scale, not a rescaled fraction — a scale value, not an on/off verdict (on-state is position > 0); the LC-F.10-3 run covered the 75 %-to-50 mid-scale map and 1-2 % steps only",
       "given": {
         "op": "position_to_percent",
         "position": 40,
@@ -908,6 +908,112 @@
       "current": "the merged lcv2_is_on reads an unreadable token as on (ctl-lt-037’s current), so [\"ID0\",\"ID778\"] reads on — the token-aware off set is the change",
       "expect": {
         "is_on": false
+      }
+    },
+    {
+      "id": "ctl-lt-043",
+      "source": "[R control-classes.md + I §Dimmer: EIBDimmer is exactly a Dimmer] an EIBDimmer circuit level is its position state, decoded like a Dimmer circuit's: a numeric string is the number",
+      "given": {
+        "type": "LightControllerV2",
+        "circuit_type": "EIBDimmer",
+        "level_text": "37.5"
+      },
+      "current": "the merged circuit table holds only Dimmer, ColorPickerV2 and Switch, so an EIBDimmer circuit reads no level and a controller lit only through one reads unknown",
+      "expect": {
+        "level": 37.5
+      }
+    },
+    {
+      "id": "ctl-lt-044",
+      "source": "[S §ColorPickerV2 kelvin range validity + README rule 3] each end accepts only a whole number above 0, falling through to the v16 key and then to that end's default; a pair with low >= high (a missing end standing in as its default) is rejected for the 2700/6500 defaults",
+      "given": {
+        "op": "color_temp_range",
+        "details": [
+          {
+            "TWMin": 0
+          },
+          {
+            "TWMin": -5,
+            "minKelvin": 3000
+          },
+          {
+            "TWMin": 6500,
+            "TWMax": 2700
+          },
+          {
+            "TWMin": 0,
+            "minKelvin": 0,
+            "TWMax": -1,
+            "maxKelvin": 5000
+          },
+          {
+            "TWMin": 7000
+          },
+          {
+            "TWMin": 4000,
+            "TWMax": 4000
+          },
+          {
+            "TWMin": 2700.5,
+            "minKelvin": 2200
+          },
+          {
+            "TWMax": 2000
+          }
+        ]
+      },
+      "current": "the merged color_temp_range takes the first whole number per end as it stands, so it answers (0, 6500), (-5, 6500), (6500, 2700), (0, 5000), (7000, 6500), (4000, 4000), (2200, 6500) and (2700, 2000)",
+      "expect": {
+        "ranges": [
+          [
+            2700,
+            6500
+          ],
+          [
+            3000,
+            6500
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2700,
+            5000
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2700,
+            6500
+          ],
+          [
+            2200,
+            6500
+          ],
+          [
+            2700,
+            6500
+          ]
+        ]
+      }
+    },
+    {
+      "id": "ctl-lt-045",
+      "source": "[S §ColorPickerV2 kelvin range validity + §Turn-on planning clamp] a temperature turn-on clamps into the range the picker's details give: an inverted TWMin/TWMax pair is rejected for the defaults, so a 3000 K request stays 3000",
+      "given": {
+        "op": "plan_temp_turn_on",
+        "details": {
+          "TWMin": 6500,
+          "TWMax": 2700
+        },
+        "request_kelvin": 3000
+      },
+      "current": "the merged range helper hands the inverted pair (6500, 2700) to the clamp, and the request goes out as temp(100,2700)",
+      "expect": {
+        "action": "temp(100,3000)"
       }
     }
   ]

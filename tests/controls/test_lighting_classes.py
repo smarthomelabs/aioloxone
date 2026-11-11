@@ -260,6 +260,23 @@ def test_picker_details_and_kelvin_range() -> None:
     assert control("ColorPickerV2").color_temp_range == (2700, 6500)
 
 
+def test_picker_details_apply_the_kelvin_validity_rule() -> None:
+    """``tw_min``/``tw_max`` never report a bound the range helper ignores."""
+
+    def bounds(**details: Any) -> tuple[int | None, int | None]:
+        typed = control("ColorPickerV2", details=details).typed_details
+        return typed.tw_min, typed.tw_max
+
+    assert bounds(TWMin=0) == (None, None)
+    assert bounds(TWMin=0, TWMax=5000) == (None, 5000)
+    assert bounds(TWMin=-5, minKelvin=3000) == (3000, None)
+    assert bounds(TWMin=6500, TWMax=2700) == (None, None)
+    assert bounds(TWMin=7000) == (None, None)
+    picker = control("ColorPickerV2", details={"TWMin": 6500, "TWMax": 2700})
+    assert picker.color_temp_range == (2700, 6500)
+    assert picker.command_temp(100, 3000) == "temp(100,3000)"
+
+
 def test_active_scene_is_not_a_picker_state() -> None:
     """``activeScene`` belongs to Lightscene/LightsceneRGB — the field is fiction here [D absence]."""
     picker = control("ColorPickerV2", states=("color", "sequence", "sequenceColorIdx", "activeScene"))

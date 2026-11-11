@@ -31,7 +31,9 @@ variant (missing → `None`, never `KeyError`) [O].
 On-state helpers: `lcv2_mood_is_off` (id 0 or name "off"/"uit" [I]) and
 `lcv2_is_on` (on when any non-off mood is active) — LC-A.9-1. Circuit
 levels: `lcv2_circuit_level` maps a `Switch` circuit to 0/100 and passes
-Dimmer/ColorPicker values through [O].
+Dimmer/ColorPicker values through [O]. An `EIBDimmer` sub-control counts
+as a circuit too (`circuit_controls`), its `position` passed through like a
+Dimmer's [R + I, LC-A.9-8].
 
 `LightControllerSwitch` is a documented subclass of `inputs.Switch` for
 LCV2 circuits; it is **not registered** in `TYPES` (the circuit type
@@ -56,7 +58,7 @@ names it [R, R4 §3.8].
 |---|---|---|
 | `typed_states` | `color`, `active_scene`, `sequence_color_idx`, `sequence` | [D ColorPickerV2] |
 | `typed_details` | `picker_type` (`Rgb`/`Lumitech`/`TunableWhite`), kelvin range | [D] |
-| `color_temp_range` | `TWMin`/`TWMax`, v16 fallback `minKelvin`/`maxKelvin`, defaults | [D/I, LC-A.9-2] |
+| `color_temp_range` | `TWMin`/`TWMax`, v16 fallback `minKelvin`/`maxKelvin`, defaults; each end must be a whole number above 0, and a pair with min ≥ max falls back to 2700/6500 | [D/I, LC-A.9-2] |
 | `decode` | `color` → `HsvColor`/`TempColor` via `parse_color`; `sequenceColorIdx` → int (−1 = none); junk → `None` | [D] |
 | `command_hsv(h, s, v)` | `hsv(b, s, v)` | [D] |
 | `command_temp(brightness, kelvin)` | `temp(brightness, kelvin)` (spaced, as the fork sends live) | [O] |

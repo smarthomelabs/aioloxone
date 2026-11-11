@@ -101,12 +101,16 @@ OFF_MOOD_IDS: Final[frozenset[str]] = frozenset({"0", "ID0", "778", "ID778"})
 ALL_ON_MOOD_ID: Final[str] = "777"
 
 #: Which state carries a circuit's brightness, per circuit type [D §LCV2
-#: Subcontrols 4218-4235].  A ``Switch`` circuit
-#: reads as 0 % or 100 %, ``Dimmer`` and ``ColorPickerV2`` pass their value
-#: through [S].  This table is a capability table — pinned by test.
+#: Subcontrols 4218-4235].  ``EIBDimmer`` is a circuit with ``Dimmer``'s
+#: ``position`` state: §Dimmer makes it exactly a ``Dimmer`` under another name
+#: [R control-classes.md + I — the v17 list names only the three documented
+#: types; **LC-A.9-8**].  A ``Switch`` circuit reads as 0 % or 100 %, ``Dimmer``,
+#: ``EIBDimmer`` and ``ColorPickerV2`` pass their value through [S].  This
+#: table is a capability table — pinned by test.
 CIRCUIT_LEVEL_STATES: Final[Mapping[str, str]] = MappingProxyType(
     {
         "Dimmer": "position",
+        "EIBDimmer": "position",
         "ColorPickerV2": "color",
         "Switch": "active",
     }
@@ -396,9 +400,12 @@ def percent_to_position(percent: float, min_value: float, max_value: float) -> f
 def position_to_percent(position: float, min_value: float, max_value: float) -> float:
     """Map the block's position back onto 0-100 percent.
 
-    * ``position <= min_value`` → ``0.0``: at or below the block's minimum the
-      circuit reads *off* — ``min`` is the smallest position the hardware
-      reports while on (`ctl-lt-026`) [S + I — **LC-G.14-1**];
+    * ``position <= min_value`` → ``0.0``: 0 % on the percent scale, **not an
+      on/off verdict** — the on-state is ``position > 0`` (:func:`lcv2_is_on`),
+      and a consumer that displays a level should floor a ``position > 0`` at
+      its smallest non-zero step.  The rule rests on ``min`` being the smallest
+      position the hardware reports while on (`ctl-lt-026`) [S + I —
+      **LC-G.14-1**, the single flip point];
     * otherwise ``(position - min) x 100 / (max - min)``, clamped to 0-100, with
       no rounding;
     * an unusable ``min``/``max`` pair passes the position through [S].
@@ -481,13 +488,36 @@ def _numbers(parts: tuple[str, ...], count: int) -> tuple[float, ...] | None:
     return tuple(found)
 
 
-def _detail_number(details: Mapping[str, object], keys: tuple[str, ...], default: int) -> int:
-    """First whole number found under ``keys`` in order, else ``default``."""
+def _kelvin_end(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
+    """First usable kelvin bound under ``keys`` in order, or ``None``.
+
+    A bound is usable only as a whole number **above 0**: a zero, a negative,
+    a fraction or a non-number under one key is no information, and the read
+    falls through to the next key (§ColorPickerV2 kelvin range validity) [S].
+    """
     for key in keys:
         number = whole_number(details.get(key))
-        if number is not None:
+        if number is not None and number > 0:
             return number
-    return default
+    return None
+
+
+def _reported_kelvin_range(details: Mapping[str, object]) -> tuple[int | None, int | None]:
+    """Return the usable reported kelvin bounds, ``None`` per end when none is usable.
+
+    Each end reads ``TWMin``/``TWMax`` first, then the v16 ``minKelvin`` /
+    ``maxKelvin`` (:func:`_kelvin_end`).  When the effective pair — each
+    missing end standing in as its documented default — is not a range
+    (``low >= high``), the whole report is rejected and both ends answer
+    ``None``, so the consumer falls back to the defaults for both [S].
+    """
+    low = _kelvin_end(details, ("TWMin", "minKelvin"))
+    high = _kelvin_end(details, ("TWMax", "maxKelvin"))
+    effective_low = DEFAULT_MIN_KELVIN if low is None else low
+    effective_high = DEFAULT_MAX_KELVIN if high is None else high
+    if effective_low >= effective_high:
+        return None, None
+    return low, high
 
 
 def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
@@ -498,12 +528,19 @@ def color_temp_range(details: Mapping[str, object]) -> tuple[int, int]:
     §ColorPickerV2 2185-2193; D v16 2175-2183; `ctl-lt-029`].  Which key a
     given firmware writes is unverified — **LC-A.9-2**, and reading both
     spellings is the reason that stays a field question rather than a bug.
+
+    Validity (`ctl-lt-044`): each end accepts only a whole number above 0 and
+    otherwise falls through to the next key, then to that end's default; a
+    pair with ``low >= high`` is rejected and the defaults are used for both
+    [S].  So the range this returns is always a real interval, and every kelvin
+    clamped into it is a point on a picker's scale — clamping happens once,
+    here.
     """
-    low = _detail_number(details, ("TWMin", "minKelvin"), DEFAULT_MIN_KELVIN)
-
-    high = _detail_number(details, ("TWMax", "maxKelvin"), DEFAULT_MAX_KELVIN)
-
-    return low, high
+    low, high = _reported_kelvin_range(details)
+    return (
+        DEFAULT_MIN_KELVIN if low is None else low,
+        DEFAULT_MAX_KELVIN if high is None else high,
+    )
 
 
 def _clamp_percent(value: float) -> float:
@@ -910,7 +947,8 @@ class LightControllerV2(Control):
         """The light circuits of this block, in structure order.
 
         Circuit types are ``Dimmer``, ``ColorPickerV2`` and ``Switch`` [D §LCV2
-        Subcontrols 4218-4235], and the sub-controls are "one per light circuit
+        Subcontrols 4218-4235], plus ``EIBDimmer``, which is a ``Dimmer`` under
+        another name [R + I, §Dimmer], and the sub-controls are "one per light circuit
         plus optional master brightness and master colour" [D §LCV2 4218-4235] —
         the two master references are separate roles, so they are excluded here.
         That also keeps the two axes of §On-state apart: the circuit axis and the
@@ -1014,7 +1052,7 @@ def _reference(value: object) -> str | None:
 def lcv2_circuit_level(circuit_type: str, raw: object) -> float | None:
     """Read one circuit's brightness as 0-100 percent (§States and details).
 
-    ``Dimmer`` passes its ``position`` through, ``ColorPickerV2`` the brightness
+    ``Dimmer`` and ``EIBDimmer`` pass their ``position`` through, ``ColorPickerV2`` the brightness
     component of its ``color`` (``v`` of an ``hsv(...)``, brightness of a
     ``temp(...)``), and ``Switch`` reads as 0 % or 100 %.  A circuit type this
     map does not hold, and an unreadable value, are ``None`` — no level
@@ -1125,9 +1163,14 @@ class ColorPickerV2(Control):
 
     @property
     def typed_details(self) -> ColorPickerV2Details:
-        """Picker type and the reported kelvin bounds (``None`` when unreported)."""
-        low = _detail_number_opt(self.details, ("TWMin", "minKelvin"))
-        high = _detail_number_opt(self.details, ("TWMax", "maxKelvin"))
+        """Picker type and the reported kelvin bounds (``None`` when unreported).
+
+        The bounds pass the same validity rule as :func:`color_temp_range`: an
+        end that is not a whole number above 0 is ``None``, and a pair that is
+        not a range (``low >= high``, a missing end standing in as its default)
+        is ``None`` for both ends.
+        """
+        low, high = _reported_kelvin_range(self.details)
         return ColorPickerV2Details(
             picker_type=PickerType.from_value(self.details.get("pickerType")),
             tw_min=low,
@@ -1181,15 +1224,6 @@ class ColorPickerV2(Control):
         instead [I — **LC-A.9-2**].
         """
         return self.command_set_brightness(0.0)
-
-
-def _detail_number_opt(details: Mapping[str, object], keys: tuple[str, ...]) -> int | None:
-    """First whole number under ``keys``, or ``None`` when the block reports neither."""
-    for key in keys:
-        number = whole_number(details.get(key))
-        if number is not None:
-            return number
-    return None
 
 
 class LightControllerSwitch(Switch):

@@ -1361,6 +1361,35 @@ after a password change, duplicate-entry abort) and will live in
   costs nothing, but the shape should be settled before then.
 - **Result:** open
 
+### LC-A.9-8. Can an `EIBDimmer` be a LightControllerV2 circuit, and is its level `position`? — volunteer wanted (an EIB-wired light controller)
+
+- **Helper:** the circuit level-state table `CIRCUIT_LEVEL_STATES` (its
+  `EIBDimmer` row) — `docs/spec/controls/lighting.md` §States and details,
+  Sub-controls paragraph (vector `ctl-lt-043`). The row is the single flip
+  point: `circuit_controls` and `lcv2_circuit_level` both read it.
+- **The doubt:** [I] the v17 document lists only `Dimmer`, `ColorPickerV2`
+  and `Switch` as LightControllerV2 circuit types [D §LCV2 Subcontrols
+  4218-4235]; `EIBDimmer` appears in no structure-file document, only in the
+  Config binary's type inventory [R control-classes.md]. The library
+  treats an `EIBDimmer` sub-control as a circuit whose level is its
+  `position` state, because §Dimmer makes it exactly a Dimmer under another
+  name. Nobody has yet seen an EIB circuit inside a light controller.
+- **Observe first (read-only):** in a `LoxAPP3.json` with KNX/EIB lighting,
+  report whether a `LightControllerV2` lists an `EIBDimmer` in
+  `subControls`, and which state keys it carries (uuids, names and rooms
+  are project text — do not record them).
+- **Test (owner runs it, read-only):** subscribe to that circuit's states
+  and dim it from the Lox App; note the `position` values streamed, and
+  `min`/`max` if present.
+- **Pass:** the sub-control's type is `EIBDimmer`, it carries `position`,
+  and `position` moves with the light — the row stands.
+- **Fail:** an EIB circuit arrives under another type string, or carries
+  its level under another state → change the one table row (and
+  `ctl-lt-043`).
+- **Why it matters:** without the row, a controller lit only through an EIB
+  circuit, with no mood and no master, reads unknown.
+- **Result:** open
+
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
 
 - **Helper:** the override command builder and the `activeMode` read —
@@ -2791,7 +2820,8 @@ after a password change, duplicate-entry abort) and will live in
   §Percent ↔ position rescale (the at-or-below-min branch is the single
   flip point; vector `ctl-lt-026`).
 - **The doubt:** [S]/[I] the rule "a streamed position at or below the
-  circuit's configured `min` decodes as 0 % (off)" rests on the reading
+  circuit's configured `min` decodes as 0 %" (a scale value, not an
+  on/off verdict: on-state is `position > 0`) rests on the reading
   that `min` is the smallest position a circuit reports *while on* — the
   2026-09-10 run restated as LC-F.10-3 covered the midpoint rescale and
   the 1-2 % non-rounding, **not** an at-or-below-min reading, so the

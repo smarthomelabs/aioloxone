@@ -383,6 +383,21 @@ connected.
 
 ### Fixed
 
+- A LightControllerV2 with an `EIBDimmer` circuit now counts it:
+  `circuit_controls` lists it and `lcv2_circuit_level` reads its `position`
+  like a Dimmer's, so a controller lit only through an EIB dimmer no longer
+  reads as unknown. That an EIB dimmer can be such a circuit is not yet
+  observed on hardware (LC-A.9-8).
+
+- `color_temp_range` and `ColorPickerV2.typed_details` now ignore a kelvin
+  bound that is not a whole number above 0. They fall back to
+  `minKelvin`/`maxKelvin`, then to that end's default. When the minimum is
+  not below the maximum, both defaults (2700/6500) are used. Before, a
+  `TWMin` of 0 was reported as a 0 K bound, and an inverted `TWMin`/`TWMax`
+  pair sent a 3000 K request out as `temp(100,2700)`.
+  `typed_details.tw_min`/`tw_max` now read `None` wherever the range helper
+  ignores a bound.
+
 - A Home Assistant restart together with a Miniserver power cut no longer asks
   for credentials. A Miniserver that is still booting answers 401 to a valid
   stored token; with a stored token, `connect()` now treats that as a retryable
