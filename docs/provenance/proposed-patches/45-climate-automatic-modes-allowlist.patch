@@ -1,0 +1,13 @@
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index a03f3ee..0b9195c 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -883,6 +883,6 @@ reason = "The integral-code reader of controls-integral-code-reader with the oth
+ [[allow]]
+ id = "irc-v2-operating-mode-climate-table"
+-snippet = '''{OperatingMode.OFF: ClimateMode.OFF, OperatingMode.AUTO_HEAT_COOL: ClimateMode.AUTO, OperatingMode.AUTO_HEAT: ClimateMode.HEAT, OperatingMode.AUTO_COOL: ClimateMode.COOL, OperatingMode.MANUAL_HEAT_COOL: ClimateMode.HEAT_COOL, OperatingMode.MANUAL_HEAT: ClimateMode.HEAT, OperatingMode.MANUAL_COOL: ClimateMode.COOL,}'''
+-reason = "The seven IRCv2 operating modes in the order of docs/spec/controls/climate.md §IRoomControllerV2 (-1 Off ... 5 Manual cool; D §IRCv2 3064-3078), each mapped onto the ClimateMode member its name states. Both enums' members are pinned by docs/provenance/interface/aioloxone/controls/climate.pyi (OperatingMode.climate_mode is the pinned reader). Data only, both passes (the shape pass sees any seven-row Enum.MEMBER: Enum.MEMBER table, the seven-row twin of enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py."
++snippet = '''{OperatingMode.OFF: ClimateMode.OFF, OperatingMode.AUTO_HEAT_COOL: ClimateMode.AUTO, OperatingMode.AUTO_HEAT: ClimateMode.AUTO, OperatingMode.AUTO_COOL: ClimateMode.AUTO, OperatingMode.MANUAL_HEAT_COOL: ClimateMode.HEAT_COOL, OperatingMode.MANUAL_HEAT: ClimateMode.HEAT, OperatingMode.MANUAL_COOL: ClimateMode.COOL,}'''
++reason = "The seven IRCv2 operating modes in the order of docs/spec/controls/climate.md §IRoomControllerV2 (-1 Off ... 5 Manual cool; D §IRCv2 3064-3078), each mapped onto the ClimateMode member that section's Mode presentation rule states: every automatic code (0, 1 heat only, 2 cool only) onto AUTO, the manual codes onto their side (S owner ruling 2026-11-11, vector ctl-cl-034). Both enums' members are pinned by docs/provenance/interface/aioloxone/controls/climate.pyi (OperatingMode.climate_mode is the pinned reader). Data only, both passes (the shape pass sees any seven-row Enum.MEMBER: Enum.MEMBER table, the seven-row twin of enum-keyed-enum-table). Added for src/aioloxone/controls/climate.py (R.3 lane controls-climate, wp/R.3-controls-climate 5770084), which hit the pin climate.py. Re-cut for the owner ruling of 2026-11-11 (proposed patch 45, branch wp/climate-auto-modes)."
+
+ [[allow]]

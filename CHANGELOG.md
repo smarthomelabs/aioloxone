@@ -353,6 +353,20 @@ connected.
 
 ### Changed
 
+- **Behaviour change:** a room controller's automatic operating modes now
+  read as `ClimateMode.AUTO`, not heat or cool (owner ruling 2026-11-11).
+  `OperatingMode.AUTO_HEAT` and `AUTO_COOL` (IRCv2 codes 1 and 2,
+  "Automatic, only heating/cooling allowed") and the legacy
+  `IRoomController` modes 1 and 2 ("Automatic, currently heating/cooling")
+  all present as `AUTO` through `OperatingMode.climate_mode`,
+  `IRoomController.climate_mode` and `IRoomController.MODE_TO_CLIMATE`.
+  Heating or cooling right now is the action, not the mode, so writing
+  `setOperatingMode/1` reads `AUTO` back. The manual modes and the legacy
+  modes 3-6 keep `HEAT`/`COOL`. A consumer that told the heating-only
+  automatic mode apart by its `HEAT` reading must read the operating mode
+  itself. Spec: `docs/spec/controls/climate.md`, vectors `ctl-cl-034`
+  and `ctl-cl-035`.
+
 - `schema/contract-v1.json` carries the owner ruling of 2026-11-04
   (WP-H.1, CG-G10-9/CG-G10-10): `TokenData` gains the optional
   `token_rights` (the raw `getjwt` rights bitmap, undecoded) and

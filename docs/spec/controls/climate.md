@@ -75,6 +75,16 @@ all stays open — **LC-A.11-1** keeps that half.
 | timers | `details.timerModes` | `[{name, id}]`, id is what `activeMode` reports; manual mode 3 exists but is not listed | [D §IRCv2 2999-3005] |
 | ventilation side | `fan`, `ventMode` (16.2+), `co2`, `co2Target` (16.3+), `humidityActual` (15.1+), `shadingHeatTemp`/`shadingCoolTemp` | numbers/enums pass through; modes are ids of the linked unit's own lists | [D §IRCv2 3201-3224] |
 
+**Mode presentation** (`OperatingMode.climate_mode`): every automatic code
+reads as the neutral `auto` — 0 Auto heat+cool, **1 Auto heat only and
+2 Auto cool only** all present as `auto`; 3 Manual heat+cool → `heat_cool`,
+4 Manual heat → `heat`, 5 Manual cool → `cool`, −1 → `off`. Codes 1 and 2
+are the schedule running with one side forbidden ("Automatic, only heating
+allowed" [D §IRCv2 3064-3072]); whether the room is heating right now is the
+*action* (`currentMode`, `prepareState`), not the mode. A consumer that
+writes `setOperatingMode/1` reads `auto` back — what is written is what is
+read [S — owner ruling 2026-11-11; `ctl-cl-034`].
+
 ### Commands
 
 | Action segment | Domain | Source |
@@ -146,8 +156,13 @@ boundaries, `temperatures` id table (0 Economy, 1 Comfort heating,
 6 Party, 7 Manual, each `isAbsolute`) [D §IRC v1 3340-3359].
 
 Mode mapping rules: service mode 1 ("heating and cooling off") **wins
-over any mode value**; the 0-6 table maps to the neutral mode vocabulary;
-unknown codes read as off [D tables + S never-guess]; offered modes are
+over any mode value**; the 0-6 table maps to the neutral mode vocabulary
+— **every automatic state 0, 1 and 2 reads `auto`** (1 "Automatic
+(currently heating)" and 2 "Automatic (currently cooling)" are the
+automatic mode carrying an activity, which is the action, not the mode),
+3 and 5 read `heat`, 4 and 6 read `cool` [D §IRC v1 3360-3420 table + S —
+owner ruling 2026-11-11; `ctl-cl-035`]; unknown codes read as off [D tables
++ S never-guess]; offered modes are
 filtered by `restrictedToMode`, and modes 1/2 are never selectable ("not
 manually selectable … use 3 & 4") [D §IRC v1 3423-3425]. Temperature id
 selection: modes 2/4/6 (the cooling modes) use `currCoolTempIx`, others
@@ -229,6 +244,11 @@ ClimateController commands: `resetMaintenance`, `setServiceMode/{active}`
   **state read** validates and reports no information rather than
   coercing; the **command path** clamps to 0.5–3.0 (§Commands,
   `ctl-cl-033`) [D §IRCv2 3252-3258 + S].
+* **Automatic modes read `auto` (owner ruling 2026-11-11):** IRCv2 codes
+  0/1/2 and v1 modes 0/1/2 all present as `auto`; heating or cooling right
+  now is the action. The table rows are [D], the presentation is [S]
+  (§IRoomControllerV2 *Mode presentation*, §IRoomController (v1);
+  `ctl-cl-034`, `ctl-cl-035`).
 * **Explicit zero (N7 family):** a requested target of 0 (°C project
   freezing guard) is sent as `0` by the temperature formatter; no plan
   branch replaces "falsy" targets with defaults.

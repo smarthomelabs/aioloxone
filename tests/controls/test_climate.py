@@ -237,7 +237,7 @@ def _refusal(call: Callable[..., object], word: str = "argument_out_of_range") -
 def test_vector_file_is_the_climate_group() -> None:
     assert _VECTORS["vectors_version"] == 1
     assert _VECTORS["layer"] == "controls"
-    assert len(_CASES) == 33
+    assert len(_CASES) == 35
 
 
 def _stub_declarations(path: Path) -> tuple[dict[str, list[str]], set[str]]:
@@ -532,6 +532,20 @@ def _capability_case(case: dict[str, Any]) -> None:
         assert (ClimateMode.HEAT_COOL in modes) is (heat[position] and cool[position])
 
 
+def _operating_mode_presentation_case(case: dict[str, Any]) -> None:
+    """IRCv2: each code's neutral mode; codes 1 and 2 are automatic [S owner ruling 2026-11-11]."""
+    modes = [OperatingMode(code).climate_mode for code in case["given"]["values"]]
+    assert [mode.value for mode in modes] == case["expect"]["modes"]
+
+
+def _room_climate_mode_case(case: dict[str, Any]) -> None:
+    """IRC v1: each mode code's neutral mode under the given service mode [S owner ruling 2026-11-11]."""
+    given = case["given"]
+    block = _block(IRoomController)
+    modes = [block.climate_mode(code, given["service_mode"]) for code in given["values"]]
+    assert [mode.value for mode in modes] == case["expect"]["modes"]
+
+
 HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "ctl-cl-001": _packed_case,
     "ctl-cl-002": _packed_case,
@@ -562,6 +576,8 @@ HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {
     "ctl-cl-031": _active_state_case,
     "ctl-cl-032": _capability_case,
     "ctl-cl-033": _tolerance_case,
+    "ctl-cl-034": _operating_mode_presentation_case,
+    "ctl-cl-035": _room_climate_mode_case,
 }
 
 
@@ -1243,8 +1259,8 @@ def test_irc_v1_service_mode_off_wins_over_the_mode() -> None:
     assert block.climate_mode(3, 1) is ClimateMode.OFF
     assert block.climate_mode(6, 1) is ClimateMode.OFF
     assert block.climate_mode(0, 0) is ClimateMode.AUTO
-    assert block.climate_mode(1, 0) is ClimateMode.HEAT
-    assert block.climate_mode(2, 0) is ClimateMode.COOL
+    assert block.climate_mode(1, 0) is ClimateMode.AUTO, "automatic, currently heating, is still automatic"
+    assert block.climate_mode(2, 0) is ClimateMode.AUTO
     assert block.climate_mode(3, 3) is ClimateMode.HEAT
     assert block.climate_mode(4, 4) is ClimateMode.COOL
     assert block.climate_mode(5, 0) is ClimateMode.HEAT
@@ -1588,8 +1604,8 @@ def test_operating_mode_presents_a_neutral_mode() -> None:
     """Each operating mode has exactly one neutral presentation [D §IRCv2 3064-3078]."""
     assert OperatingMode.OFF.climate_mode is ClimateMode.OFF
     assert OperatingMode.AUTO_HEAT_COOL.climate_mode is ClimateMode.AUTO
-    assert OperatingMode.AUTO_HEAT.climate_mode is ClimateMode.HEAT
-    assert OperatingMode.AUTO_COOL.climate_mode is ClimateMode.COOL
+    assert OperatingMode.AUTO_HEAT.climate_mode is ClimateMode.AUTO
+    assert OperatingMode.AUTO_COOL.climate_mode is ClimateMode.AUTO
     assert OperatingMode.MANUAL_HEAT_COOL.climate_mode is ClimateMode.HEAT_COOL
     assert OperatingMode.MANUAL_HEAT.climate_mode is ClimateMode.HEAT
     assert OperatingMode.MANUAL_COOL.climate_mode is ClimateMode.COOL
@@ -1674,8 +1690,8 @@ def test_irc_v1_mode_table_and_class_constants() -> None:
         "COOLING_MODES": frozenset({2, 4, 6}),
     }
     assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC] is ClimateMode.AUTO
-    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_HEATING] is ClimateMode.HEAT
-    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_COOLING] is ClimateMode.COOL
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_HEATING] is ClimateMode.AUTO
+    assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.AUTOMATIC_COOLING] is ClimateMode.AUTO
     assert IRoomController.MODE_TO_CLIMATE[LegacyRoomMode.MANUAL_COOL] is ClimateMode.COOL
     block = _block(IRoomController)
     assert block.command_mode(LegacyRoomMode.AUTOMATIC_HEAT) == "mode/3"
@@ -1789,3 +1805,61 @@ def test_builders_refuse_with_the_one_error_type(value: object) -> None:
         if error is not None:
             assert isinstance(error, LoxoneArgumentError), type(error)
             assert error.reason == "argument_out_of_range"
+
+
+def test_every_automatic_operating_mode_presents_as_auto() -> None:
+    """IRCv2 automatic codes read ``auto`` on both sides; the manual codes keep their side.
+
+    Codes 1 ("Automatic, only heating allowed") and 2 (the cooling equivalent)
+    are the schedule with one side forbidden; heating right now is the action
+    [D §IRCv2 3064-3078 + S owner ruling 2026-11-11, climate.md §IRoomControllerV2].
+    """
+    automatic = (OperatingMode.AUTO_HEAT_COOL, OperatingMode.AUTO_HEAT, OperatingMode.AUTO_COOL)
+    for mode in automatic:
+        assert mode.climate_mode is ClimateMode.AUTO, mode
+    assert OperatingMode.AUTO_HEAT.climate_mode is not ClimateMode.HEAT, "the heating side is still automatic"
+    assert OperatingMode.AUTO_COOL.climate_mode is not ClimateMode.COOL, "the cooling side is still automatic"
+    assert OperatingMode.MANUAL_HEAT.climate_mode is ClimateMode.HEAT
+    assert OperatingMode.MANUAL_COOL.climate_mode is ClimateMode.COOL
+
+
+def test_an_automatic_operating_mode_written_reads_back_as_auto() -> None:
+    """What is written is what is read: `setOperatingMode/1` and `/2` come back as ``auto``."""
+    block = _block(IRoomControllerV2)
+    for code in (0, 1, 2):
+        assert block.command_set_operating_mode(code) == f"setOperatingMode/{code}"
+        read_back = OperatingMode.from_code(code)
+        assert read_back is not None
+        assert read_back.climate_mode is ClimateMode.AUTO, code
+    for code, expected in (
+        (3, ClimateMode.HEAT_COOL),
+        (4, ClimateMode.HEAT),
+        (5, ClimateMode.COOL),
+        (-1, ClimateMode.OFF),
+    ):
+        assert block.command_set_operating_mode(code) == f"setOperatingMode/{code}"
+        read_back = OperatingMode.from_code(code)
+        assert read_back is not None
+        assert read_back.climate_mode is expected, code
+
+
+def test_every_automatic_legacy_mode_presents_as_auto() -> None:
+    """IRC v1 modes 0, 1 ("currently heating") and 2 ("currently cooling") read ``auto``.
+
+    Service mode 1 still wins over every one of them, and the offered modes are
+    unchanged — 1 and 2 are never selectable [D §IRC v1 3360-3425 + S owner
+    ruling 2026-11-11, climate.md §IRoomController (v1)].
+    """
+    block = _block(IRoomController)
+    for code in (LegacyRoomMode.AUTOMATIC, LegacyRoomMode.AUTOMATIC_HEATING, LegacyRoomMode.AUTOMATIC_COOLING):
+        assert block.climate_mode(code, 0) is ClimateMode.AUTO, code
+        assert block.climate_mode(int(code), None) is ClimateMode.AUTO, code
+        assert block.climate_mode(code, 1) is ClimateMode.OFF, code
+    assert block.climate_mode(LegacyRoomMode.AUTOMATIC_HEAT, 0) is ClimateMode.HEAT
+    assert block.climate_mode(LegacyRoomMode.AUTOMATIC_COOL, 0) is ClimateMode.COOL
+    assert block.climate_mode(LegacyRoomMode.MANUAL_HEAT, 0) is ClimateMode.HEAT
+    assert block.climate_mode(LegacyRoomMode.MANUAL_COOL, 0) is ClimateMode.COOL
+    assert block.climate_modes() == (ClimateMode.AUTO, ClimateMode.HEAT, ClimateMode.COOL)
+    # The only automatic code a consumer may write reads back as what was written.
+    assert block.command_mode(LegacyRoomMode.AUTOMATIC) == "mode/0"
+    assert block.climate_mode(0, 0) is ClimateMode.AUTO
