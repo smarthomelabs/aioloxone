@@ -719,16 +719,19 @@ class Anonymiser:
     def _learn_vocabulary(self, node: object, *, into: set[str] | None = None) -> None:
         """Remember the protocol words of an output: its keys and its ``type`` values."""
         target = self._vocabulary if into is None else into
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if isinstance(key, str):
-                    target.add(key.casefold())
-                if key == "type" and isinstance(value, str):
-                    target.add(value.casefold())
-                self._learn_vocabulary(value, into=target)
-        elif isinstance(node, list):
-            for item in node:
-                self._learn_vocabulary(item, into=target)
+        pending: list[object] = [node]
+        while pending:
+            current = pending.pop()
+            if isinstance(current, list):
+                pending.extend(current)
+                continue
+            if not isinstance(current, dict):
+                continue
+            target.update(name.casefold() for name in current if isinstance(name, str))
+            kind = current.get("type")
+            if isinstance(kind, str):
+                target.add(kind.casefold())
+            pending.extend(current.values())
 
     def _check_output(self, output: object, hits: Counter[str], vocabulary: set[str]) -> None:
         if isinstance(output, bytes | bytearray):
