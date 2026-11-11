@@ -14,6 +14,11 @@ connected.
 
 ### Added
 
+- `aioloxone.transport.AuthFailureLedger` and `MiniserverClient(auth_failures=...)`:
+  pass the same ledger to every client built for one Miniserver so the 401 count
+  survives a client thrown away after a failed setup; a successful `connect()`
+  clears it.
+
 - A rebuilt fake Miniserver for tests (`aioloxone.testing`, R.3 lane
   `testing`, `docs/spec/testing.md`). It speaks the real protocol on
   127.0.0.1 only — key exchange, one-time keys, `enc`/`fenc`, tokens,
@@ -329,6 +334,14 @@ connected.
   clean after the first test run.
 
 ### Fixed
+
+- A Home Assistant restart together with a Miniserver power cut no longer asks
+  for credentials. A Miniserver that is still booting answers 401 to a valid
+  stored token; with a stored token, `connect()` now treats that as a retryable
+  `LoxoneConnectionError` (`code=401`) until the supervisor's 401 line is crossed
+  (at least 5 failures spanning at least 300 s), and only then raises
+  `LoxoneInvalidCredentialsError`, once. Without a stored token, and for close
+  codes 4003/4006 and LL 423, the error stays immediate. `run()` is unchanged.
 
 - A connection no longer fails when the Miniserver acknowledges the status
   stream after it has already sent the first state table. A table that
