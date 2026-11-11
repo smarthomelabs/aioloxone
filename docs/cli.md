@@ -25,6 +25,10 @@ from `--username` or `LOXONE_USERNAME`. Use a read-only Miniserver user.
 | `--tls` / `--no-tls` | force HTTPS/WSS, or plain; default: the Miniserver's probe decides |
 | `--verify` / `--no-verify` | verify the TLS certificate (default), or accept a self-signed one |
 
+Every subcommand that logs in removes its token from the Miniserver
+(`killtoken`) when it ends, on success and on error alike: the CLI never
+stores a token, so a token it left behind would be orphaned.
+
 ## Subcommands
 
 | Subcommand | What it prints | Own options |
@@ -79,13 +83,19 @@ The recorder connects read-only, keeps the event stream from
 
 1. the structure and every kept frame pass the anonymiser
    (`aioloxone.anonymise`): uuids remapped in their Loxone shape, names,
-   serial, MAC, IPs, URLs, hosts and e-mail addresses replaced, NFC
-   credential records dropped;
+   serial, MAC, IPs, URLs, hosts, phone numbers and e-mail addresses
+   replaced, any `msInfo` field or section it does not know replaced
+   whole, text states kept only when they are a measurement (a number
+   with an allowed unit, or a clock time), NFC credential records dropped
+   and the NFC reader's codes and history and an intercom's address always
+   replaced;
 2. every payload then passes the one redaction hook (CG-3, owner ruling
    2026-11-01): personal fields read `[redacted]` and control `details`
    blocks are left out — there is no flag that turns either step off;
-3. the anonymiser's self-check scans everything for any original value
-   and refuses to write when one survived.
+3. the anonymiser's self-check scans everything for any original value,
+   and for anything *shaped* like an address, a MAC, a serial, a phone
+   number, an e-mail address or a long digit run that is not a
+   pseudonym, and refuses to write when one survived.
 
 Text replies from the Miniserver, encrypted or hashed commands and files are
 not recorded; their counts go into `meta.json`'s notes. The anonymiser seed
