@@ -306,20 +306,51 @@ async def test_kit_ll_code_target(client_session: aiohttp.ClientSession) -> None
 # -- the supervisor's half: run() under the harness ------------------------------------------
 
 
+#: Clock factors for the supervisor scenarios.  ``ScaledClock()``'s 1000x turns the
+#: keepalive watchdog's 90 s (``READ_TIMEOUT``, transport §6.3) into 90 ms of wall
+#: time, and a CPU-loaded machine can stall a pass longer than that waiting for a
+#: frame: the watchdog closes the socket, a first pass that never connects ends
+#: ``run()`` (transport §3.7), and the scenario never happens.  A scenario that
+#: must reach ``CONNECTED`` runs at 10x (a 9 s watchdog; the 1 s, 2 s, 4 s back-offs
+#: it crosses stay under a second).  The escalation scenario must cross transport
+#: §7.5's 300 s line inside its 20 s budget, so it runs at 100x (a 0.9 s watchdog,
+#: the line at 3 s of wall time).
+CONNECTING_CLOCK_FACTOR = 10.0
+ESCALATION_CLOCK_FACTOR = 100.0
+
+
 async def _run_until(harness: MiniserverHarness, predicate: Callable[[], bool], limit: float = 10.0) -> None:
+    """Run the supervisor until ``predicate`` holds, then close it.
+
+    ``run()`` ending first is a failure, not a success: the scenario never
+    happened, and the caller's assertions would only see its absence.  The
+    assertion names that cause, with ``run()``'s own outcome.
+    """
     runner = asyncio.create_task(harness.session.run())
+    held = False
+
+    def settled() -> bool:
+        nonlocal held
+        held = held or predicate()
+        return held or runner.done()
+
     try:
-        await _until(lambda: predicate() or runner.done(), limit)
+        await _until(settled, limit)
     finally:
         if not runner.done():
             await harness.session.close()
-        await asyncio.gather(runner, return_exceptions=True)
+        outcome = await asyncio.gather(runner, return_exceptions=True)
+    assert held, (
+        f"run() ended before the scenario's condition held (state {harness.session.state}, outcome {outcome!r})"
+    )
 
 
 async def test_kit_401_quiet_retry_reconnects_without_escalating(client_session: aiohttp.ClientSession) -> None:
     """``kit-401-quiet-retry``, first half: ``ll_code_401(count=3)`` is retried quietly, then CONNECTED."""
     config = FakeMiniserverConfig(seed=9, ll_code_401=LlCode401(count=3))
-    async with run_harness(client_session=client_session, config=config, clock=ScaledClock()) as harness:
+    async with run_harness(
+        client_session=client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
+    ) as harness:
         events: list[object] = []
         harness.session.subscribe_events(events.append)
         await _run_until(harness, lambda: harness.session.state is ConnectionState.CONNECTED)
@@ -331,7 +362,9 @@ async def test_kit_401_quiet_retry_reconnects_without_escalating(client_session:
 async def test_kit_401_quiet_retry_escalates_once_and_stops(client_session: aiohttp.ClientSession) -> None:
     """``kit-401-quiet-retry``, second half: a stretch past 5 failures and 300 s escalates once and stops."""
     config = FakeMiniserverConfig(seed=9, ll_code_401=LlCode401(count=1000))
-    async with run_harness(client_session=client_session, config=config, clock=ScaledClock()) as harness:
+    async with run_harness(
+        client_session=client_session, config=config, clock=ScaledClock(ESCALATION_CLOCK_FACTOR)
+    ) as harness:
         events: list[object] = []
         harness.session.subscribe_events(events.append)
         with pytest.raises(LoxoneInvalidCredentialsError):
@@ -340,7 +373,7 @@ async def test_kit_401_quiet_retry_escalates_once_and_stops(client_session: aioh
         logins = _routes(harness.fake).count("jdev/sys/getjwt")
         assert logins >= 5
         assert len([event for event in events if isinstance(event, AuthRequired)]) == 1
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)  # 50 s on the 100x clock, longer than any back-off before the line
         assert _routes(harness.fake).count("jdev/sys/getjwt") == logins  # it stopped
 
 
@@ -365,7 +398,9 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
     from aioloxone.protocol.auth import PUBLIC_KEY_FAILURE_LIMIT
 
     config = FakeMiniserverConfig(seed=9)
-    async with run_harness(client_session=client_session, config=config, clock=ScaledClock()) as harness:
+    async with run_harness(
+        client_session=client_session, config=config, clock=ScaledClock(CONNECTING_CLOCK_FACTOR)
+    ) as harness:
 
         def exchanges() -> int:
             return [command.route for command in harness.sent].count("jdev/sys/keyexchange")
@@ -376,7 +411,11 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
             if harness.session.state is ConnectionState.CONNECTED and not harness.fake.config.keyexchange_401:
                 harness.fake.config.keyexchange_401 = True
                 harness.inject(Fault.DROP_TCP)
-            return exchanges() > PUBLIC_KEY_FAILURE_LIMIT
+            # Wait for the machine to have *judged* the last refusal too: the fourth
+            # keyexchange can be on the wire while its 401 is still unprocessed.
+            machine = harness.session._machine  # noqa: SLF001 - no public read-out of the §2.6 count exists
+            judged = machine is not None and machine.public_key_failures >= PUBLIC_KEY_FAILURE_LIMIT
+            return exchanges() > PUBLIC_KEY_FAILURE_LIMIT and judged
 
         await _run_until(harness, reconnect_with_a_stale_key)
         machine = harness.session._machine  # noqa: SLF001 - no public read-out of the §2.6 count exists
@@ -384,4 +423,8 @@ async def test_kit_keyexchange_401_counts_across_passes(client_session: aiohttp.
         assert machine.public_key_failures >= PUBLIC_KEY_FAILURE_LIMIT
         assert machine.public_key_repair_hint is True
         routes = [command.route for command in harness.sent]
-        assert routes.count("jdev/sys/getPublicKey") == routes.count("jdev/sys/keyexchange")  # one fetch per pass
+        # One fetch per *completed* pass: the next pass may already have fetched the
+        # key when close() cancels it, before its own keyexchange (a timing race).
+        last = len(routes) - 1 - routes[::-1].index("jdev/sys/keyexchange")
+        done = routes[: last + 1]
+        assert done.count("jdev/sys/getPublicKey") == done.count("jdev/sys/keyexchange")
