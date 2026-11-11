@@ -397,6 +397,13 @@ connected.
 
 ### Fixed
 
+- A real Miniserver can be reached at all: it answers a fully encrypted
+  (`fenc`) command with one cipher of the whole reply, which the session
+  dropped as an unparsable unsolicited reply, so `getkey2` timed out on every
+  connection (observed on firmware 17.3, LC-R.2a-1). Such a reply is now
+  decrypted with the session key and routed; the value-only shape still works.
+  The fake Miniserver can serve the real shape with `fenc_whole_reply=True`.
+
 - A LightControllerV2 with an `EIBDimmer` circuit now counts it:
   `circuit_controls` lists it and `lcv2_circuit_level` reads its `position`
   like a Dimmer's, so a controller lit only through an EIB dimmer no longer

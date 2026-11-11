@@ -351,3 +351,18 @@ def test_pass_error_prefers_a_close_code_and_flattens_groups() -> None:
 def test_the_session_module_logs_through_its_own_logger() -> None:
     assert session_module._LOGGER.name == "aioloxone.transport.session"
     assert timedelta(seconds=tuning.SECURED_COMMAND_TIMEOUT) == timedelta(seconds=30)
+
+
+async def test_an_fenc_reply_encrypted_as_a_whole_is_read(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A real Miniserver encrypts the whole ``fenc`` reply, envelope included (observed 2026-11-11, LC-R.2a-1).
+
+    Before the fix the cipher was logged as an unparsable unsolicited reply and
+    ``getkey2`` timed out, so no connection was possible.
+    """
+    fake = await fake_factory(spec_config(fenc_whole_reply=True))
+    client = make_client(fake, http, command_timeout=2.0)
+    clients.append(client)
+    await client.connect()
+    assert client.structure is not None

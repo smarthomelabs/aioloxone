@@ -1751,7 +1751,15 @@ after a password change, duplicate-entry abort) and will live in
 - **Why it matters:** reply routing keys the whole auth state machine;
   a shape it cannot strip means commands time out on replies that
   actually arrived.
-- **Result:** open
+- **Result:** **Fail — a third shape, fixed** (2026-11-11, owner's Miniserver
+  Gen 1, firmware 17.3.11.10, read-only `aioloxone info`). The reply to
+  `getkey2` under `fenc` was a 364-byte text that is not JSON: base64 of 17
+  AES blocks, the **whole** LL reply encrypted with the session key, not only
+  its value. The session now decrypts such a text when an `fenc` command waits
+  and routes the plaintext reply (`Session._whole_fenc_reply`); the value-only
+  shape stays accepted. The fake serves it with `fenc_whole_reply=True`.
+  Still open: the control field of the decrypted reply (bare or `salt/<hex>/`)
+  was not logged; routing works either way.
 
 ### LC-R.2a-2. The pre-JWT `refreshtoken` path form on pre-10.2 firmware — volunteer wanted, owned by R.2a
 

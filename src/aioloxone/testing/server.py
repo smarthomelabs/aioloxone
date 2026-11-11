@@ -429,6 +429,10 @@ class FakeMiniserverConfig:
     keyexchange_401: bool = False
     ll_code_401: LlCode401 | None = None
     https_status: int | None = None
+    #: Encrypt an ``fenc`` reply as one cipher, envelope included, as a real
+    #: Miniserver does (observed 2026-11-11, LC-R.2a-1); ``False`` encrypts only
+    #: the value.
+    fenc_whole_reply: bool = False
     #: The ``unsecurePass`` flag every token reply carries (testing §3, K3).
     unsecure_pass: bool = False
     #: A raw text answer to the authenticated structure request instead of the
@@ -1354,6 +1358,10 @@ class FakeMiniserver:
         lower: bool = False,
     ) -> None:
         """Answer ``Code 200`` with ``value``; under ``fenc`` the value is encrypted (auth §7.7)."""
+        if fenc and conn.session is not None and self.config.fenc_whole_reply:
+            whole = _ll(control, value, 200, lower=lower)
+            await self._reply(conn, base64.b64encode(conn.session.aes_encrypt(whole)).decode())
+            return
         if fenc and conn.session is not None:
             plain = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
             value = base64.b64encode(conn.session.aes_encrypt(plain)).decode()

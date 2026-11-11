@@ -155,6 +155,10 @@ class ReplyRouter:
         self._outstanding.append(entry)
         return entry
 
+    def awaits_fenc(self) -> bool:
+        """Return whether an ``fenc`` command waits for its reply (a whole-reply cipher can only answer one)."""
+        return any(entry.form == "fenc" for entry in self._outstanding)
+
     def discard(self, entry: Outstanding) -> None:
         """Forget ``entry`` (it was answered, timed out or cancelled)."""
         if entry in self._outstanding:

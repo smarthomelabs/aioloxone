@@ -1276,18 +1276,44 @@ class MiniserverClient:
         try:
             reply = parse_ll(text)
         except LoxoneProtocolError:
-            _LOGGER.debug("unsolicited reply: unparsable text of %d bytes", len(text))
-            return
+            whole = self._whole_fenc_reply(text)
+            if whole is None:
+                _LOGGER.debug("unsolicited reply: unparsable text of %d bytes", len(text))
+                return
+            reply, decrypted = whole, True
+        else:
+            decrypted = False
         entry = self._router.match(reply)
         if entry is None:
             _LOGGER.debug("unsolicited reply: %s", _describe(reply))
             return
-        self._resolve(reply, entry)
+        self._resolve(reply, entry, decrypted=decrypted)
 
-    def _resolve(self, reply: ParsedReply, entry: Outstanding) -> None:
-        """Decode a routed reply and settle the command that waits for it."""
+    def _whole_fenc_reply(self, text: str) -> ParsedReply | None:
+        """Read a reply that is one cipher as a whole: the ``fenc`` shape a real Miniserver sends.
+
+        Observed 2026-11-11 (owner's Miniserver, ``getkey2`` under ``fenc``): the
+        answer was a 364-byte text that is not JSON, base64 of 17 AES blocks, so
+        the **whole** LL reply is encrypted with the session key, not only its
+        value [O — LC-R.2a-1]. The value-only shape stays accepted in
+        :meth:`_decode_reply`. ``None`` when no ``fenc`` command waits, there is
+        no session key, or the text is no cipher of an LL reply.
+        """
+        if self._session_key is None or not self._router.awaits_fenc():
+            return None
         try:
-            decoded = self._decode_reply(reply, entry)
+            return parse_ll(decrypt_control(self._session_key, text.strip()))
+        except LoxoneProtocolError:
+            return None
+
+    def _resolve(self, reply: ParsedReply, entry: Outstanding, *, decrypted: bool = False) -> None:
+        """Decode a routed reply and settle the command that waits for it.
+
+        ``decrypted`` says the reply was one cipher as a whole and is already
+        plaintext, so its value is not decrypted a second time.
+        """
+        try:
+            decoded = reply if decrypted else self._decode_reply(reply, entry)
         except LoxoneProtocolError as exc:
             if not entry.future.done():  # a late reply after the command's own timeout
                 entry.future.set_exception(exc)
