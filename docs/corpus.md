@@ -122,6 +122,34 @@ the single logical frame recorded here; both must yield the same
 messages, and `expected.jsonl` the listed events (`tests/corpus/
 test_a3_framing_tables.py`).
 
+## How a recording becomes an entry (WP-A.15)
+
+`aioloxone record` (see [`docs/cli.md`](cli.md)) writes a `recorded` entry:
+`meta.json` (`evidence: "O"`, the firmware and generation, `redaction`
+naming `aioloxone.anonymise` and its version), `structure.json` and
+`frames.jsonl`. It writes no `expected.jsonl`: the events a conforming
+decoder must produce are derived from the frames by the conformance suite
+(A.16), not written by the same decoder that would be judged.
+
+What the recorder keeps of the wire, from `enablebinstatusupdate` on: the
+Miniserver's event tables and header-only frames, and the client's
+`keepalive` and `jdev/sps/enablebinstatusupdate` lines. Text replies (auth
+replies carry keys and tokens), encrypted or hashed commands and files are
+dropped and counted in `notes`. A fake built with `from_corpus` replays the
+inbound frames after its own `enablebinstatusupdate` reply (testing §6.1).
+
+Before anything touches the disk, the structure and every frame pass the
+anonymiser (`aioloxone.anonymise.Anonymiser`) and every payload passes the
+one redaction hook (CG-3): personal fields of `structure.json` read
+`[redacted]`, and control `details` blocks are left out — the hook never
+serialises a whole-document block. The anonymiser's self-check then refuses
+to write if any original survived.
+
+The owner reviews each recording with
+[`scripts/record-checklist.md`](../scripts/record-checklist.md), runs
+`uv run pytest tests/test_corpus_schema.py`, and commits the entry on its
+own with the evidence tag and the firmware in the message.
+
 ## Converting loxstudio's fixtures (owner decision D19)
 
 loxstudio holds Go codec fixtures captured on fw 17.0.3.31 (private
@@ -135,7 +163,7 @@ licence). Mapping onto this format:
 | `*-table.bin` / `*-update.bin` | one `binary` frame each: split the 8-byte header into `header_b64`, the rest into `payload_b64`, `dir: "in"` | no `t` (single messages have no session time — use `0.0`) |
 | `weather-1entry.bin` | as above; expected line `{"type": "weather", …}` | the per-entry `timestamp` epoch is unverified (verification debt 4) — `expected.jsonl` must keep `timestamp_raw` |
 | `enable-reply.json` | a `text` frame with the LL reply | none |
-| `structure-sanitized.json` | `structure.json` | A.8's anonymiser contract not yet written; keep as-is until A.15 |
+| `structure-sanitized.json` | `structure.json` | run it through `aioloxone.anonymise.Anonymiser.structure` and the recorder's redaction hook, then review it with `scripts/record-checklist.md` |
 
 Per D19 the conversion happens only after the owner reviews the
 anonymised diff. The owner's question: *may the A.15 anonymiser convert
