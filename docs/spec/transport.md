@@ -917,6 +917,44 @@ now)`; open check **LC-R.2d-2**]. The predicate is pure and
 vector-pinned (`escalate-*`): below either bound the answer is "keep
 retrying".
 
+The history the predicate judges — the count of consecutive rejections
+and the monotonic reading of the first — lives in one small mutable
+object, `AuthFailureLedger` (`policy.py`): `record(now) -> bool` adds a
+rejection and answers with the predicate, `clear()` starts the run over.
+It holds no threshold of its own [P]. The supervisor keeps **its own**
+ledger per session and empties it on any non-401 ending and on a pass
+that reached `CONNECTED` (unchanged behaviour).
+
+**The bare `connect()` gets the same line** (owner ruling 2026-11-11,
+`contract-pending.md` § "Owner ruling of 2026-11-11 (WP-A.7b)"): a
+consumer that sets up with `connect()` + `start_updates()` and builds a
+**new client per setup attempt** (Home Assistant) never reaches the
+supervisor's window on its first pass, so the history must outlive the
+client. The caller owns one ledger per Miniserver and passes it to every
+client it builds (`MiniserverClient(auth_failures=ledger)`); without one
+the client keeps a private ledger, so only repeated `connect()` calls on
+that one client accumulate. When the client was **built with a stored
+token**, a `connect()` that ends on a credentials rejection (the
+`PASSWORD_REJECTED` reading of `classify`, §7.4) records it at the
+client clock's `monotonic()`:
+
+* below the line — `LoxoneConnectionError(code=401)`, its `__cause__` the
+  rejection; retryable, no event, the session stays `CONNECTING` and
+  nothing keeps running (CG-G10-1 interim rule 4);
+* the rejection that crosses the line — `LoxoneInvalidCredentialsError`,
+  and the ledger is emptied: the escalation is reported once, as the
+  supervisor ends its `run()` once;
+* any other ending of the pass, and a `connect()` that returns, empty the
+  ledger ("consecutive", as on the supervisor);
+* without a stored token (a password login, nothing a boot could
+  explain) the 401 is raised at once and the ledger is not touched; 4003,
+  4006 and LL 423 are raised at once as before (and empty the ledger).
+
+`run()` does not consult the caller's ledger: its first pass hands a 401
+to the supervisor exactly as before. Every client that shares a ledger
+must read one monotonic clock (the default `SystemClock` does, within one
+process) [P].
+
 7.6 `close()` during back-off or during a pass ends `run()` promptly —
 one tick, not one back-off wait — and the final event is
 `ConnectionChanged(CLOSED)`; the latch means a closed session never
@@ -1026,7 +1064,9 @@ source or pinned by a test (WP-R §5.3):
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
   appear;
 * the back-off schedule and escalation predicate — pure functions with
-  vectors, no second copy inside the supervisor loop;
+  vectors, no second copy inside the supervisor loop; the run they judge
+  is counted by one class, `AuthFailureLedger`, which the supervisor and
+  `connect()` (§7.5) both use, so no second threshold or counter exists;
 * the liveness constants (§6.4) — one tuning module;
 * the policy table vs the consumer documentation table — a test
   compares them so the docs cannot drift;

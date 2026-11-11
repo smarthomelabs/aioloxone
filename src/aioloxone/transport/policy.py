@@ -62,6 +62,7 @@ __all__ = [
     "USER_BLOCKED",
     "USER_DISABLED",
     "USER_DISABLED_REPLY",
+    "AuthFailureLedger",
     "ClosePolicy",
     "Decision",
     "EventKind",
@@ -442,3 +443,46 @@ def should_escalate_auth_failure(consecutive: int, first_failure: float, now: fl
     return (
         consecutive >= tuning.AUTH_ESCALATION_MIN_FAILURES and now - first_failure >= tuning.AUTH_ESCALATION_MIN_SECONDS
     )
+
+
+@dataclass(slots=True)
+class AuthFailureLedger:
+    """The running count of the transient-401 window (transport §7.5), one per outage or per entry.
+
+    It holds the history :func:`should_escalate_auth_failure` judges and nothing
+    else: how many credentials rejections came in a row, and when the first of
+    them came. The supervisor keeps one per session for its own passes. A
+    caller that builds a **new** client for every setup attempt (Home
+    Assistant does) owns one and hands the same object to each client
+    (``MiniserverClient(auth_failures=...)``), so the count survives the client
+    that saw it; ``connect()`` then applies the same line as the supervisor
+    (owner ruling 2026-11-11, contract-pending).
+
+    Every reading passed in must come from one monotonic clock: a ledger
+    shared by several clients needs clients that share a clock (the default
+    :class:`~aioloxone.transport.websocket.SystemClock` does).
+
+    Attributes:
+        failures: Consecutive credentials rejections recorded so far.
+        first_failure: The monotonic reading of the first of them, ``None``
+            while the ledger is empty.
+    """
+
+    failures: int = 0
+    first_failure: float | None = None
+
+    def record(self, now: float) -> bool:
+        """Record one rejection at monotonic ``now``; return whether it crosses the §7.5 line.
+
+        The answer is :func:`should_escalate_auth_failure` over the updated
+        count and the first failure's reading — the one rule, never a copy.
+        """
+        if self.first_failure is None:
+            self.first_failure = now
+        self.failures += 1
+        return should_escalate_auth_failure(self.failures, self.first_failure, now)
+
+    def clear(self) -> None:
+        """Forget the run: a success, or any other ending, breaks "consecutive" (transport §7.5)."""
+        self.failures = 0
+        self.first_failure = None

@@ -34,6 +34,7 @@ from aioloxone.transport.policy import (
     FATAL_CLOSE_CODES,
     LL_POLICY,
     POLICY_ROWS,
+    AuthFailureLedger,
     ClosePolicy,
     classify,
     close_policy,
@@ -110,6 +111,28 @@ def test_the_escalation_needs_both_bounds() -> None:
     assert not should_escalate_auth_failure(50, 0.0, 1.0)
     assert not should_escalate_auth_failure(1, 0.0, 3600.0)
     assert should_escalate_auth_failure(5, 0.0, 300.0)
+
+
+@pytest.mark.parametrize("case", _ESCALATE, ids=[case["id"] for case in _ESCALATE])
+def test_the_ledger_answers_the_escalation_vectors(case: dict[str, Any]) -> None:
+    """The ledger holds the history; the answer is the one predicate's (transport §7.5, ruling 2026-11-11)."""
+    given = case["given"]["escalate"]
+    ledger = AuthFailureLedger(failures=given["consecutive"] - 1, first_failure=given["first_failure"])
+    assert ledger.record(given["now"]) is case["expect"]
+    assert ledger.failures == given["consecutive"]
+
+
+def test_the_ledger_keeps_the_first_reading_and_clears() -> None:
+    ledger = AuthFailureLedger()
+    verdicts = [ledger.record(now) for now in (10.0, 20.0, 30.0, 40.0)]
+    assert verdicts == [False] * 4
+    assert (ledger.failures, ledger.first_failure) == (4, 10.0)
+    assert ledger.record(309.0) is False  # five failures, but 299 s since the first
+    assert ledger.record(310.0) is True  # six failures spanning 300 s
+    ledger.clear()
+    assert (ledger.failures, ledger.first_failure) == (0, None)
+    assert ledger.record(1000.0) is False
+    assert (ledger.failures, ledger.first_failure) == (1, 1000.0)
 
 
 def test_the_schedule_doubles_to_the_cap_and_stays_there() -> None:

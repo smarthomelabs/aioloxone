@@ -32,11 +32,11 @@ from aioloxone.contract import AuthRequired, ConnectionState, OutOfService, Slot
 from aioloxone.transport.policy import (
     CREDENTIALS_ESCALATED,
     PASSWORD_REJECTED,
+    AuthFailureLedger,
     ClosePolicy,
     Decision,
     classify,
     reconnect_delay,
-    should_escalate_auth_failure,
 )
 from aioloxone.transport.tuning import JITTER_MAX, JITTER_MIN
 
@@ -119,9 +119,9 @@ class Supervisor:
         self._logged: set[str] = set()
         self._slots_reported = False
         self._out_of_service_reported = False
-        # The transient-401 window (transport §7.5).
-        self._auth_failures = 0
-        self._first_auth_failure = 0.0
+        # The transient-401 window (transport §7.5): the supervisor's own ledger,
+        # never the caller's connect() ledger (contract-pending, ruling 2026-11-11).
+        self._auth_window = AuthFailureLedger()
 
     @property
     def reconnects(self) -> int:
@@ -208,18 +208,14 @@ class Supervisor:
         self._logged = set()
         self._slots_reported = False
         self._out_of_service_reported = False
-        self._auth_failures = 0  # "consecutive" (transport §7.5) never spans a connected pass
+        self._auth_window.clear()  # "consecutive" (transport §7.5) never spans a connected pass
 
     def _escalate(self, decision: Decision) -> Decision:
         """Count a password-login rejection and escalate it past the §7.5 window; reset on anything else."""
         if decision.policy is not PASSWORD_REJECTED:
-            self._auth_failures = 0
+            self._auth_window.clear()
             return decision
-        now = self._clock.monotonic()
-        if self._auth_failures == 0:
-            self._first_auth_failure = now
-        self._auth_failures += 1
-        if should_escalate_auth_failure(self._auth_failures, self._first_auth_failure, now):
+        if self._auth_window.record(self._clock.monotonic()):
             return Decision(policy=CREDENTIALS_ESCALATED, close_code=decision.close_code, code=decision.code)
         return decision
 

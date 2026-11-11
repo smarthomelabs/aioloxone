@@ -124,6 +124,7 @@ from aioloxone.transport.cloud import (
     ws_url,
 )
 from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, decide_tls
+from aioloxone.transport.policy import PASSWORD_REJECTED, AuthFailureLedger, classify
 from aioloxone.transport.rules import (
     evaluate_predicate,
     fenc_reply,
@@ -153,6 +154,8 @@ _LOGGER: Final = logging.getLogger(__name__)
 STRUCTURE_FILE: Final[str] = "data/LoxAPP3.json"
 
 _CODE_OK: Final[int] = 200
+#: The credentials-rejection code a below-the-line connect() error carries (transport §7.5).
+_LL_UNAUTHORISED: Final[int] = 401
 _CALLBACK = Callable[[Any], Any]
 
 
@@ -177,6 +180,13 @@ class MiniserverClient:
             (§2.6) instead of ``host``.
         clock: The time source; tests inject one so nothing sleeps on the wall clock.
         rng: The reconnect jitter source (transport §7.3); a seeded one in tests.
+        auth_failures: The caller-owned history of the transient-401 window for
+            :meth:`connect` (transport §7.5, owner ruling 2026-11-11). Pass the
+            same :class:`~aioloxone.transport.policy.AuthFailureLedger` to every
+            client built for one Miniserver, so the count survives a client
+            that is thrown away after a failed setup. ``None`` keeps the
+            history in this client only. It is read only with a stored
+            ``token``; all clients sharing it must share one monotonic clock.
         command_timeout: Seconds one command waits for its reply.
         initial_tables_window: ``INITIAL_TABLES_WINDOW`` (§3.5).
         remote_connect_url: The Remote Connect service base (a test seam).
@@ -197,6 +207,7 @@ class MiniserverClient:
         remote_serial: str | None = None,
         clock: Clock | None = None,
         rng: random.Random | None = None,
+        auth_failures: AuthFailureLedger | None = None,
         command_timeout: float = tuning.COMMAND_TIMEOUT,
         initial_tables_window: float = tuning.INITIAL_TABLES_WINDOW,
         remote_connect_url: str | None = None,
@@ -209,6 +220,10 @@ class MiniserverClient:
         self._password = password
         self._ssl = ssl
         self._initial_token = token
+        # The connect() grace window applies to a client built with a stored token
+        # (owner ruling 2026-11-11); the machine may drop that token mid-pass.
+        self._stored_token = token is not None
+        self._auth_failures = auth_failures if auth_failures is not None else AuthFailureLedger()
         self._client_uuid = client_uuid or (token.client_uuid if token is not None else None)
         if not self._client_uuid:
             self._client_uuid = commands.new_client_uuid()
@@ -364,24 +379,83 @@ class MiniserverClient:
         A ``TokenChanged`` from the login is delivered before this returns
         (owner ruling 2026-11-08, transport §3.1/§8.1); nothing else is.
 
+        With a stored ``token``, a credentials rejection (401) is judged by the
+        §7.5 line the supervisor uses (owner ruling 2026-11-11): it is recorded
+        in the ``auth_failures`` ledger, and below the line it raises a
+        retryable :class:`~aioloxone.errors.LoxoneConnectionError` with
+        ``code=401`` — a Miniserver that is still booting refuses a valid
+        token. Only the rejection that crosses the line raises
+        :class:`~aioloxone.errors.LoxoneInvalidCredentialsError` (and empties
+        the ledger). Any other outcome of a pass empties it as well. Without a
+        stored token the 401 is raised at once.
+
         Raises:
-            LoxoneAuthError: credentials or the stored token were refused.
+            LoxoneAuthError: credentials or the stored token were refused (with
+                a stored token: only past the §7.5 line); 4003, 4006 and LL 423
+                at once.
             LoxoneConnectionError: unreachable, refused, a configuration
                 refusal (``url-*``, ``probe-reply-unparsable``, ``remote-*``,
-                ``tls-target-no-serial``) raised before any auth traffic, or a
-                session whose supervisor already ended.
+                ``tls-target-no-serial``) raised before any auth traffic, a
+                session whose supervisor already ended, or a stored-token 401
+                below the §7.5 line (``code=401``).
             LoxoneUnsupportedError: an unknown route, or firmware below the floor.
 
         After a raise nothing keeps running.
+        """
+        if not self._may_start_pass():
+            return
+        try:
+            await self._first_pass()
+        except LoxoneError as exc:
+            if self._closed:
+                raise  # close() ended the pass: nothing to judge
+            self._judge_first_pass(exc)
+        self._auth_failures.clear()
+
+    def _judge_first_pass(self, error: LoxoneError) -> NoReturn:
+        """Raise what :meth:`connect` reports for a failed first pass (transport §7.5, ruling 2026-11-11).
+
+        Raises:
+            LoxoneConnectionError: a stored-token 401 below the §7.5 line
+                (``code=401``), recorded in the ledger.
+            LoxoneError: ``error`` itself — every other ending (the ledger is
+                emptied), a 401 without a stored token, or the 401 that crosses
+                the line (the ledger is emptied: the escalation is reported once).
+        """
+        if classify(error).policy is not PASSWORD_REJECTED:
+            self._auth_failures.clear()
+            raise error
+        if not self._stored_token:
+            raise error
+        if self._auth_failures.record(self._clock.monotonic()):
+            self._auth_failures.clear()
+            raise error
+        message = f"the Miniserver refused the stored login {self._auth_failures.failures} time(s); retry later"
+        raise LoxoneConnectionError(message, code=_LL_UNAUTHORISED) from error
+
+    async def _connect(self) -> None:
+        """Run the first pass up to the structure: :meth:`connect` without the §7.5 judgement (``run()``'s)."""
+        if self._may_start_pass():
+            await self._first_pass()
+
+    def _may_start_pass(self) -> bool:
+        """Return whether a first pass may start now; ``False`` while one already runs.
+
+        Raises:
+            LoxoneConnectionError: the session is closed, or its supervisor ended.
         """
         if self._closed:
             message = "the session is closed"
             raise LoxoneConnectionError(message)
         if self._main is not None and not self._main.done():
-            return
+            return False
         if self._supervising:
             message = "the session has ended; build a new one"
             raise LoxoneConnectionError(message)
+        return True
+
+    async def _first_pass(self) -> None:
+        """Start the session task and wait until its first pass applied the structure."""
         loop = asyncio.get_running_loop()
         ready: asyncio.Future[None] = loop.create_future()
         self._done = loop.create_future()
@@ -456,7 +530,7 @@ class MiniserverClient:
         """
         try:
             try:
-                await self.connect()
+                await self._connect()
                 await self.start_updates()
             except LoxoneInvalidCredentialsError as exc:
                 if self._closed:
