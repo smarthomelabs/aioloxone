@@ -31,8 +31,9 @@ variant (missing → `None`, never `KeyError`) [O].
 On-state helpers: `lcv2_mood_is_off` (id 0 or name "off"/"uit" [I]) and
 `lcv2_is_on` (on when any non-off mood is active) — LC-A.9-1. Circuit
 levels: `lcv2_circuit_level` maps a `Switch` circuit to 0/100 and passes
-Dimmer/EIBDimmer/ColorPicker values through [O]; an `EIBDimmer` sub-control
-counts as a circuit (`circuit_controls`), read on its `position` state.
+Dimmer/ColorPicker values through [O]. An `EIBDimmer` sub-control counts
+as a circuit too (`circuit_controls`), its `position` passed through like a
+Dimmer's [R + I, LC-A.9-8].
 
 `LightControllerSwitch` is a documented subclass of `inputs.Switch` for
 LCV2 circuits; it is **not registered** in `TYPES` (the circuit type

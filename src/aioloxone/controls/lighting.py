@@ -104,7 +104,7 @@ ALL_ON_MOOD_ID: Final[str] = "777"
 #: Subcontrols 4218-4235].  ``EIBDimmer`` is a circuit with ``Dimmer``'s
 #: ``position`` state: §Dimmer makes it exactly a ``Dimmer`` under another name
 #: [R control-classes.md + I — the v17 list names only the three documented
-#: types].  A ``Switch`` circuit reads as 0 % or 100 %, ``Dimmer``,
+#: types; **LC-A.9-8**].  A ``Switch`` circuit reads as 0 % or 100 %, ``Dimmer``,
 #: ``EIBDimmer`` and ``ColorPickerV2`` pass their value through [S].  This
 #: table is a capability table — pinned by test.
 CIRCUIT_LEVEL_STATES: Final[Mapping[str, str]] = MappingProxyType(

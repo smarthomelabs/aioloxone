@@ -28,7 +28,7 @@ Sub-controls: one per light circuit plus optional master brightness
 `Dimmer`, `ColorPickerV2`, `Switch` [D §LCV2 Subcontrols 4218-4235], and
 `EIBDimmer` — absent from the v17 list, but exactly a `Dimmer` under another
 name (§Dimmer), so an EIB-wired circuit is a circuit too [R
-control-classes.md + I]. The circuit level state is the circuit's own
+control-classes.md + I — **LC-A.9-8**]. The circuit level state is the circuit's own
 brightness state (`position` for Dimmer and EIBDimmer, `color` for
 ColorPickerV2, `active` for Switch) [D + S]; a Switch circuit reads as
 brightness 0 % or 100 %, and Dimmer / EIBDimmer / ColorPickerV2 circuits
