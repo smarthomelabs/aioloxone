@@ -24,6 +24,7 @@ from aioloxone.contract import (
     TokenChanged,
     VerifySpec,
 )
+from aioloxone.controls.intercom import parse_secured_details
 from aioloxone.errors import (
     LoxoneCommandRejected,
     LoxoneConnectionError,
@@ -611,6 +612,26 @@ async def test_secured_details_without_an_object_is_refused(
     fake.inject(Fault.LL_CODE_503, route=f"jdev/sps/io/{SECURED_ACTION_UUID}/securedDetails")
     with pytest.raises(LoxoneCommandRejected):
         await client.secured_details(SECURED_ACTION_UUID)
+
+
+async def test_secured_details_feed_straight_into_the_parser(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """The session's answer composes with ``parse_secured_details`` without a copy step:
+    the documented pair, end to end over the fake (WP-B.22)."""
+    fake.add_handler(
+        "jdev/sps/io",
+        lambda command, args, session: (
+            None
+            if args[1:2] != ("securedDetails",)
+            else '{"videoInfo": {"streamUrl": "http://192.0.2.1/mjpg/video.mjpg", "user": "u", "pass": "p"}}'
+        ),
+    )
+    client = await _connected(fake, http, clients)
+    details = parse_secured_details(await client.secured_details(SECURED_ACTION_UUID))
+    assert details is not None
+    assert details.stream_url == "http://192.0.2.1/mjpg/video.mjpg"
+    assert details.credential("video") == ("u", "p")
 
 
 async def test_commands_need_an_open_pass(

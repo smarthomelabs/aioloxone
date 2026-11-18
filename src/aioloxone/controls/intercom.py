@@ -267,7 +267,7 @@ class SecuredDetails:
 
 def _channel(payload: object) -> dict[str, object]:
     """Return one reply section, or an empty one when it is not an object."""
-    return dict(payload) if isinstance(payload, dict) else {}
+    return dict(payload) if isinstance(payload, Mapping) else {}
 
 
 def parse_secured_details(raw: object) -> SecuredDetails | None:
@@ -294,7 +294,7 @@ def parse_secured_details(raw: object) -> SecuredDetails | None:
         except ValueError:
             msg = "secured details reply is not JSON"
             raise LoxoneProtocolError(msg, reason="not_an_object") from None
-    if not isinstance(payload, dict):
+    if not isinstance(payload, Mapping):
         msg = "secured details reply is not a JSON object"
         raise LoxoneProtocolError(msg, reason="not_an_object")
     video = _channel(payload.get(_VIDEO_SECTION))

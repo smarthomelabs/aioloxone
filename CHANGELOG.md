@@ -397,6 +397,14 @@ connected.
 
 ### Fixed
 
+- `parse_secured_details` accepted only a `str` or a plain `dict`, but
+  `secured_details()` answers a read-only mapping (`MappingProxyType`), so the
+  documented composition — feed the session's answer straight to the parser —
+  raised `not_an_object` on every real reply. Both checks now accept any
+  `Mapping`, matching the section reader and the JWT decoder. Found by the
+  Home Assistant integration (WP-B.22): its camera tests could never fetch
+  intercom details; the unit pair was never composed in a test before.
+
 - A real Miniserver can be reached at all: it answers a fully encrypted
   (`fenc`) command with one cipher of the whole reply, which the session
   dropped as an unparsable unsolicited reply, so `getkey2` timed out on every

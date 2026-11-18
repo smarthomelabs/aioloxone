@@ -12,6 +12,7 @@ import inspect
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
@@ -394,6 +395,16 @@ def test_parse_secured_details_accepts_the_unwrapped_guess() -> None:
     assert details.stream_url == "http://192.0.2.1/mjpg/video.mjpg"
     assert details.sip_host == ""
     assert details.has_audio_credentials is False
+
+
+def test_parse_secured_details_accepts_the_sessions_read_only_mapping() -> None:
+    """``secured_details()`` answers a read-only mapping; feeding it back is the documented
+    composition (WP-B.22 found the parser refused exactly that shape)."""
+    details = parse_secured_details(MappingProxyType(_reply()))
+    assert details is not None
+    assert details.stream_url.startswith("https://remoteConnect")
+    assert details.alert_image == "/cgi-bin/alertImage.jpg"
+    assert details.credential("video") == (FAKE_VIEWER_NAME, FAKE_VIEWER_TEXT)
 
 
 @pytest.mark.parametrize("junk", ['{"a": 1}', {"videoInfo": "junk"}, {"audioInfo": 5}])
