@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
     import aiohttp
 
+    from aioloxone.protocol.tables import WeatherTableEntry
+
     from .server import Fault, SentCommand
 
 __all__ = ["MiniserverHarness", "run_harness"]
@@ -64,6 +66,10 @@ class MiniserverHarness:
     def push_text(self, uuid: str, text: str, *, icon_uuid: str = DEFAULT_ICON_UUID) -> None:
         """Broadcast a text state with the icon its text entry carries (§5.2)."""
         self.fake.push_text(uuid, text, icon_uuid=icon_uuid)
+
+    def push_weather(self, entry: WeatherTableEntry) -> None:
+        """Broadcast one weather record on the weather table (§5.2)."""
+        self.fake.push_weather(entry)
 
     def feed(self, uuid: str, value: float | str) -> None:
         """Set a state without broadcasting it (§5.2)."""

@@ -22,13 +22,14 @@ from typing import Any
 import aiohttp
 import pytest
 
-from aioloxone.contract import AuthRequired, ConnectionState, TokenChanged, TokenData
+from aioloxone.contract import AuthRequired, ConnectionState, TokenChanged, TokenData, WeatherEntry, WeatherEvent
 from aioloxone.errors import (
     LoxoneAuthError,
     LoxoneConnectionError,
     LoxoneInvalidCredentialsError,
     LoxoneTimeoutError,
 )
+from aioloxone.protocol.tables import WeatherTableEntry
 from aioloxone.testing import (
     INFO_STATE_UUID,
     FakeMiniserver,
@@ -169,6 +170,43 @@ async def test_kit_ack_after_tables(client_session: aiohttp.ClientSession) -> No
         snapshot = harness.session.snapshot()
         assert snapshot is not None
         assert snapshot.states[INFO_STATE_UUID].value == 21.5
+
+
+async def test_harness_push_weather_arrives_as_a_weather_event(client_session: aiohttp.ClientSession) -> None:
+    """``push_weather``: the fake's identifier-7 table reaches the client as a ``WeatherEvent`` (testing §5.2).
+
+    Subscribed before the push, so the wait is only satisfied by the pushed
+    record.
+    """
+    weather_uuid = "0f1e0000-0000-0000-ffff0000000000aa"
+    last_update = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    forecasts = tuple(
+        WeatherEntry(
+            timestamp_raw=1_000_000 + index,
+            weather_type=index,
+            wind_direction=10 * index,
+            solar_radiation=200 + index,
+            relative_humidity=40 + index,
+            temperature=10.5 + index,
+            perceived_temperature=9.5 + index,
+            dew_point=5.5 + index,
+            precipitation=0.5 + index,
+            wind_speed=2.5 + index,
+            barometric_pressure=1010.5 + index,
+        )
+        for index in range(3)
+    )
+    async with _harnessed(client_session) as harness:
+        events: list[WeatherEvent] = []
+        harness.session.subscribe_events(
+            lambda event: events.append(event) if isinstance(event, WeatherEvent) else None
+        )
+        await harness.setup()  # start_updates arms delivery; a push before it reaches no subscriber
+        harness.push_weather(WeatherTableEntry(uuid=weather_uuid, last_update=last_update, forecasts=forecasts))
+        await _until(lambda: bool(events))  # empty before the push: the wait is only true because of it
+        assert events[0].uuid == weather_uuid
+        assert events[0].last_update == last_update
+        assert events[0].entries == forecasts  # the encode/decode round trip preserves every value
 
 
 @pytest.mark.parametrize("identifier", [0, 1])

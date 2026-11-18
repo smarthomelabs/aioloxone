@@ -135,12 +135,14 @@ from aioloxone.protocol.tables import StateEntry, TextEntry
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
 
 from .corpus import HASH_PLACEHOLDER, Corpus, load_corpus
-from .encoding import encode_header, encode_text_table, encode_value_table
+from .encoding import encode_header, encode_text_table, encode_value_table, encode_weather_table
 from .structures import DEFAULT_ICON_UUID, DEFAULT_LAST_MODIFIED, default_states, default_structure
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
     from pathlib import Path
+
+    from aioloxone.protocol.tables import WeatherTableEntry
 
 
 __all__ = [
@@ -840,6 +842,11 @@ class FakeMiniserver:
         self._icons[uuid] = icon_uuid
         body = encode_text_table([TextEntry(uuid=uuid, icon_uuid=icon_uuid, text=text)])
         self._broadcast(MessageType.TEXT_TABLE, body)
+
+    def push_weather(self, entry: WeatherTableEntry) -> None:
+        """Broadcast one weather record on the weather table: the identifier-7 weather event (§5.2, protocol §5.4)."""
+        body = encode_weather_table([entry])
+        self._broadcast(MessageType.WEATHER_TABLE, body)
 
     def set_states(self, states: Mapping[str, float | str]) -> None:
         """Replace values in the store without broadcasting (§5.2)."""
