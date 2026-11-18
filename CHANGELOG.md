@@ -14,6 +14,12 @@ connected.
 
 ### Added
 
+- The fake Miniserver and the integration harness can push a weather table:
+  `FakeMiniserver.push_weather(entry)` and `MiniserverHarness.push_weather(entry)`
+  broadcast one weather record as the Miniserver's identifier-7 weather event,
+  so a consumer test can exercise `WeatherEvent` delivery without a Miniserver
+  on the network (WP-B.23).
+
 - A read-only command line, `python -m aioloxone` (WP-A.15, `docs/cli.md`):
   `raw` prints every state and event, `pretty` the room, control and state
   tree, `web` the same tree on a page served on 127.0.0.1 only, `info` the
