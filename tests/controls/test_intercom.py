@@ -407,6 +407,16 @@ def test_parse_secured_details_accepts_the_sessions_read_only_mapping() -> None:
     assert details.credential("video") == (FAKE_VIEWER_NAME, FAKE_VIEWER_TEXT)
 
 
+def test_parse_secured_details_reads_read_only_sections() -> None:
+    """A read-only mapping inside the reply (each section) is a section, not an empty one."""
+    reply = {section: MappingProxyType(body) for section, body in _reply().items()}
+    details = parse_secured_details(reply)
+    assert details is not None
+    assert details.stream_url.startswith("https://remoteConnect")
+    assert details.sip_host == FAKE_SIP_HOST
+    assert details.credential("video") == (FAKE_VIEWER_NAME, FAKE_VIEWER_TEXT)
+
+
 @pytest.mark.parametrize("junk", ['{"a": 1}', {"videoInfo": "junk"}, {"audioInfo": 5}])
 def test_parse_secured_details_tolerates_bad_sections(junk: object) -> None:
     """A section that is not an object is absent, not an error."""
