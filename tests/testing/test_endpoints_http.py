@@ -22,7 +22,7 @@ from aioloxone.protocol import commands
 from aioloxone.protocol.crypto import HashAlg, hmac_hex, load_miniserver_public_key
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
 from aioloxone.protocol.messages import KeepaliveReply, ValueTable
-from aioloxone.testing import INFO_STATE_UUID, AuthMode, FakeMiniserver
+from aioloxone.testing import INFO_STATE_UUID, AuthMode, FakeMiniserver, Fault
 
 from .conftest import RawClient, basic
 
@@ -165,6 +165,37 @@ async def test_sys_info_over_http_is_behind_the_gate(client_session: aiohttp.Cli
     """Testing §3: the gate enforces what the device enforces — an unauthenticated ``sys/info`` is 401."""
     fake = await make_fake()
     assert (await _get(client_session, f"{fake.url}/jdev/sys/info"))[0] == 401
+
+
+async def test_sys_info_over_http_respects_handlers_and_route_faults(
+    client_session: aiohttp.ClientSession, make_fake: Make
+) -> None:
+    """A handler and an armed ``LL_CODE_*`` fault reach the HTTP ``sys/info`` like any other route (§5.4, §4.1)."""
+    handled = await make_fake(auth_mode=AuthMode.NONE)
+    handled.add_handler("jdev/sys/info", lambda _command, _args, _fake: "handler-was-here")
+    status, text = await _get(client_session, f"{handled.url}/jdev/sys/info")
+    reply = parse_ll(text)
+    assert (status, isinstance(reply, LLResponse), getattr(reply, "value", None)) == (200, True, "handler-was-here")
+
+    faulted = await make_fake()
+    faulted.inject(Fault.LL_CODE_423, route="jdev/sys/info")
+    status, text = await _get(client_session, f"{faulted.url}/jdev/sys/info", headers=basic())
+    reply = parse_ll(text)
+    assert status == 200  # the fault is an LL Code, not an HTTP status
+    assert isinstance(reply, LLResponse)
+    assert reply.code == 423
+
+
+async def test_set_sys_info_answers_the_socket_too(raw: Connect) -> None:
+    """The override answers both carriers: the HTTP route and the websocket command share one method."""
+    client = await raw(auth_mode=AuthMode.NONE)
+    client.fake.set_sys_info('<MiniserverInfo marker="l1r2"/>')
+    await client.send("jdev/sys/info")
+    for _ in range(4):
+        frame = await client.frame()
+        if isinstance(frame, str) and "l1r2" in frame:
+            return
+    pytest.fail("the websocket answer ignored the set_sys_info override")
 
 
 async def test_sys_info_answers_the_token_form_and_refuses_a_wrong_hmac(
