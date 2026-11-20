@@ -1,0 +1,414 @@
+"""The transport §5.7 device reads: ``fetch_file`` bounds and ``sys_info`` passthrough.
+
+Every case drives :mod:`aioloxone.transport.reads` against a real local
+``aiohttp`` app on loopback (no mock): the bound is checked against the reply's
+declared length and against a bounded streaming read for a missing or lying one,
+both refused **before** the body reaches the caller, and the authenticated URL —
+whose query carries the ``autht`` credential — never reaches a log line.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import logging
+import socket
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from aiohttp import web
+
+from aioloxone.contract import TokenData
+from aioloxone.errors import (
+    LoxoneAuthError,
+    LoxoneConnectionError,
+    LoxoneInvalidCredentialsError,
+    LoxoneProtocolError,
+    LoxoneTimeoutError,
+    LoxoneUnsupportedError,
+)
+from aioloxone.transport import reads
+from aioloxone.transport.cloud import DialTarget
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import aiohttp
+
+_KEY = "aa" * 20
+_TOKEN = "head.body.tail"  # noqa: S105 - a synthetic token shape the URL tests hunt for
+
+
+def _token() -> TokenData:
+    return TokenData(token=_TOKEN, valid_until=0, hash_alg="SHA256")
+
+
+def _ll_reply(value: Any) -> str:
+    """The common ``Code``-string LL envelope the fake answers ``getkey`` with (protocol §6.1)."""
+    return json.dumps({"LL": {"control": "dev/sys/getkey", "Code": "200", "value": value}})
+
+
+def _reply(**kwargs: Any) -> Any:
+    """Return an async handler answering with these ``web.Response`` kwargs (aiohttp deprecates bare functions)."""
+
+    async def _handler(_request: web.Request) -> web.Response:
+        return web.Response(**kwargs)
+
+    return _handler
+
+
+def _getkey_app() -> web.Application:
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply(_KEY)))
+    return app
+
+
+def _file_app(handler: Callable[[web.Request], Any]) -> web.Application:
+    app = _getkey_app()
+    app.router.add_get("/camimage/{rest:.*}", handler)
+    return app
+
+
+@pytest.fixture
+def dead_target() -> DialTarget:
+    """A loopback port just released: nothing listens there, the classic refusal case."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return DialTarget(scheme="http", host="127.0.0.1", port=port)
+
+
+async def test_declared_oversize_is_refused_before_the_body_is_read(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A ``Content-Length`` over the bound is refused without reading the body (transport §5.7)."""
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        response.headers["Content-Length"] = "100000"  # a huge declared length, nothing written
+        await response.prepare(request)
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="loxone", token=_token(), max_bytes=10)
+    assert refused.value.reason == "oversize-body"
+
+
+async def test_declared_length_within_the_bound_is_read(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A declared length at the bound is read whole (the bound is ``>`` not ``>=``)."""
+
+    async def _file(_request: web.Request) -> web.Response:
+        return web.Response(body=b"0123456789", content_type="image/jpeg")
+
+    target: DialTarget = await serve(_file_app(_file))
+    body, content_type = await reads.fetch_file(
+        http, target, ssl=False, path="camimage/x", user="loxone", token=_token(), max_bytes=10
+    )
+    assert (body, content_type) == (b"0123456789", "image/jpeg")
+
+
+async def test_a_lying_or_missing_length_is_caught_by_the_bounded_read(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """No declared length: one bounded streaming read catches a body over the bound (§5.7)."""
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()  # chunked: no Content-Length
+        await response.prepare(request)
+        await response.write(b"x" * 100)  # a "small" reply that turns out to run on
+        await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="loxone", token=_token(), max_bytes=10)
+    assert refused.value.reason == "oversize-body"
+
+
+async def test_the_authenticated_url_and_the_raw_path_are_never_logged(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The token form's URL (credential in the query) and the file path reach no log record (§9.1)."""
+    caplog.set_level(logging.DEBUG)
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await response.write(b"y" * 100)
+        await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneProtocolError):
+        await reads.fetch_file(
+            http, target, ssl=False, path="camimage/some-uuid-123/456", user="loxone", token=_token(), max_bytes=10
+        )
+    # The library's own records: §9.1 constrains what aioloxone logs. (The loopback
+    # test server's aiohttp.access lines echo its request line; that is not the library.)
+    library_text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("aioloxone"))
+    assert "autht" not in library_text
+    assert "some-uuid-123" not in library_text
+    assert str(target.port) not in library_text
+    # The refusal is logged once, as the route word and the byte count (transport §9.1).
+    assert "camimage" in library_text
+
+
+async def test_a_refused_token_form_maps_through_the_http_error_table(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A non-200 file answer is the transport §3.6 class carrying the code."""
+
+    async def _file(_request: web.Request) -> web.Response:
+        return web.Response(status=403)
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneAuthError) as refused:  # http_error(403) is LoxoneAuthError (§3.6)
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="loxone", token=_token())
+    assert refused.value.code == 403
+
+
+async def test_an_unknown_file_route_is_the_html_404(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """The HTML error page of an unknown route is the §3.6 route-unknown refusal."""
+    app = _getkey_app()
+
+    async def _html(_request: web.Request) -> web.Response:
+        return web.Response(
+            status=404,
+            text="<html><errorcode>404</errorcode></html>",
+            content_type="text/html",
+        )
+
+    app.router.add_get("/data/LoxAPP3.json", _html)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneUnsupportedError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="data/LoxAPP3.json", user="loxone", token=_token())
+    assert refused.value.reason == "route-unknown"
+
+
+async def test_an_unparsable_getkey_answer_refuses(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A getkey answer with no key carries the unusable-challenge refusal (auth §3.1a)."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply("")))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="loxone", token=_token())
+    assert refused.value.reason == "salt-unusable"
+
+
+async def test_a_getkey_timeout_raises_the_connection_timeout(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A getkey that never answers inside the request budget is a LoxoneTimeoutError."""
+    app = web.Application()
+
+    async def _slow(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(text="never")
+
+    app.router.add_get("/jdev/sys/getkey", _slow)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneTimeoutError):
+        await reads.fetch_file(
+            http, target, ssl=False, path="camimage/x", user="loxone", token=_token(), request_timeout=0.05
+        )
+
+
+async def test_sys_info_returns_the_raw_text_bom_included(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """``sys_info`` decodes UTF-8 without stripping the BOM: the text passes through unchanged (§5.7)."""
+    payload = '\ufeff<?xml version="1.0"?><MiniserverInfo/>'.encode()
+
+    app = web.Application()
+    app.router.add_get("/jdev/sys/info", _reply(body=payload))
+    target: DialTarget = await serve(app)
+    text = await reads.sys_info(http, target, ssl=False)
+    assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
+
+
+async def test_sys_info_maps_a_refusal_through_the_error_table(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A refused ``/jdev/sys/info`` is the transport §3.6 class, not a raw status."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/info", _reply(status=401))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneInvalidCredentialsError) as refused:  # http_error(401): the password-rejected class
+        await reads.sys_info(http, target, ssl=False)
+    assert refused.value.code == 401
+
+
+# ------------------------------------------------------------- the getkey answer shapes
+
+
+async def test_a_dict_shaped_getkey_answer_carries_the_key(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A ``getkey`` answer carrying ``{"key": …}`` is the other unpinned shape (LC-F.7-3)."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply({"key": _KEY})))
+    app.router.add_get("/camimage/{rest:.*}", _reply(body=b"still", content_type="image/jpeg"))
+    target: DialTarget = await serve(app)
+    body, content_type = await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert (body, content_type) == (b"still", "image/jpeg")
+
+
+async def test_a_bare_json_getkey_answer_is_no_ll_envelope(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A JSON answer that is no LL envelope refuses with ``ll-unparsable`` (protocol §6.7)."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=json.dumps({"nope": 1})))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.reason == "ll-unparsable"
+
+
+async def test_an_html_page_at_the_getkey_route_is_the_route_unknown(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """An HTML error page inside a 200 answer is §3.6's route-unknown refusal."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text="<html><errorcode>404</errorcode></html>"))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneUnsupportedError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.reason == "route-unknown"
+
+
+async def test_a_refused_getkey_ll_code_maps_through_the_error_table(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A ``Code`` other than 200 on the getkey answer is its §3.6 class."""
+    app = web.Application()
+    refused_body = json.dumps({"LL": {"control": "dev/sys/getkey", "Code": "401", "value": ""}})
+    app.router.add_get("/jdev/sys/getkey", _reply(text=refused_body))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneInvalidCredentialsError):
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_refused_getkey_http_status_maps_through_the_error_table(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A bare non-200 status on the getkey GET is its §3.6 class (403: the refused token)."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(status=403))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneAuthError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.code == 403
+
+
+# ------------------------------------------------------------- the transport failures
+
+
+async def test_a_file_request_to_a_tls_target_that_speaks_plain_refuses(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The file GET's failed TLS handshake is a connection refusal (§3.6), never a raw SSL error."""
+
+    async def _key(*_args: Any, **_kw: Any) -> str:
+        return _KEY
+
+    monkeypatch.setattr(reads, "_get_key", _key)  # the TLS leg under test is the file's, not getkey's
+    target: DialTarget = await serve(_file_app(_reply(body=b"x", content_type="image/jpeg")))
+    tls = dataclasses.replace(target, scheme="https")
+    with pytest.raises(LoxoneConnectionError, match="TLS handshake"):
+        await reads.fetch_file(http, tls, ssl=True, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_file_request_to_an_unreachable_port_refuses(
+    http: aiohttp.ClientSession,
+    dead_target: DialTarget,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The file GET against nothing listening is the §3.6 connection refusal."""
+
+    async def _key(*_args: Any, **_kw: Any) -> str:
+        return _KEY
+
+    monkeypatch.setattr(reads, "_get_key", _key)
+    with pytest.raises(LoxoneConnectionError, match="unreachable"):
+        await reads.fetch_file(http, dead_target, ssl=False, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_slow_file_request_times_out(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A file route that never answers inside the request budget is a LoxoneTimeoutError."""
+    app = _getkey_app()
+
+    async def _slow(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(body=b"never")
+
+    app.router.add_get("/camimage/{rest:.*}", _slow)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneTimeoutError):
+        await reads.fetch_file(
+            http, target, ssl=False, path="camimage/x", user="u", token=_token(), request_timeout=0.05
+        )
+
+
+async def test_a_getkey_request_to_a_tls_target_that_speaks_plain_refuses(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """The getkey GET's failed TLS handshake is the §3.6 connection refusal."""
+    target: DialTarget = await serve(_getkey_app())
+    tls = dataclasses.replace(target, scheme="https")
+    with pytest.raises(LoxoneConnectionError, match="TLS handshake"):
+        await reads.fetch_file(http, tls, ssl=True, path="camimage/x", user="u", token=_token())
+
+
+async def test_a_getkey_request_to_an_unreachable_port_refuses(
+    http: aiohttp.ClientSession, dead_target: DialTarget
+) -> None:
+    """The getkey GET against nothing listening is the §3.6 connection refusal."""
+    with pytest.raises(LoxoneConnectionError, match="unreachable"):
+        await reads.fetch_file(http, dead_target, ssl=False, path="camimage/x", user="u", token=_token())
+
+
+async def test_sys_info_to_a_tls_target_that_speaks_plain_refuses(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A ``sys_info`` whose TLS handshake fails is a connection refusal, not a raw SSL error."""
+    app = web.Application()
+    app.router.add_get("/jdev/sys/info", _reply(text="x"))
+    target: DialTarget = await serve(app)
+    tls = dataclasses.replace(target, scheme="https")
+    with pytest.raises(LoxoneConnectionError, match="TLS handshake"):
+        await reads.sys_info(http, tls, ssl=True)
+
+
+async def test_sys_info_to_an_unreachable_port_refuses(http: aiohttp.ClientSession, dead_target: DialTarget) -> None:
+    """A ``sys_info`` against nothing listening is the §3.6 connection refusal."""
+    with pytest.raises(LoxoneConnectionError, match="unreachable"):
+        await reads.sys_info(http, dead_target, ssl=False)
+
+
+async def test_a_slow_sys_info_times_out(http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]) -> None:
+    """A ``/jdev/sys/info`` that never answers inside the request budget is a LoxoneTimeoutError."""
+    app = web.Application()
+
+    async def _slow(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(text="never")
+
+    app.router.add_get("/jdev/sys/info", _slow)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneTimeoutError):
+        await reads.sys_info(http, target, ssl=False, request_timeout=0.05)

@@ -1,0 +1,321 @@
+"""The transport §5.7 device reads: ``fetch_file`` and ``sys_info`` over HTTP.
+
+Both are caller-initiated HTTP reads on the caller's injected ``aiohttp.Client-
+Session`` (transport §1.2) against the session's adopted dial target (transport
+§2.5-§2.7): this module never creates a session and never builds an
+``SSLContext``. They are not bootstrap GETs, so they do not ride the §3.3 retry
+budget — one GET each, bounded by the request timeout, no retry.
+
+``fetch_file`` (transport §5.7, gate item CG-F12-3 / CG-G10-11) is the one place
+the library assembles an authenticated device-file URL: two GETs — the plain
+``jdev/sys/getkey`` (the one-time key of auth §4.4a, HTTP carrier, spent by the
+one request that follows it) and then the file on the HTTP token form
+``{path}?autht={tokenHash}&user={user}`` with ``tokenHash = HMAC-{hashAlg}(key,
+token)`` per auth §3.2 and the persisted ``TokenData.hashAlg`` (auth §4.4a's rule
+for a key that arrives without an algorithm). **Plain, never ``enc``**: the file
+family is not encryptable (auth §7.6, v16 p. 26). The auth construction lives
+behind :func:`file_fetch_url` alone because **LC-F.12-5** is open (whether every
+generation serves these non-``/jdev`` routes with that form); the flip is local.
+
+**The URL is never logged.** The token form puts a credential in the query
+string, so the whole URL and the raw path are unloggable (transport §5.7, §9.1).
+The only line this module writes is transport §9.1's one line per failed §5.7
+read, carrying the *route word* (the leading path segment, the identifying
+segments dropped) and the byte count — never a URL.
+
+The body of a file is refused **before it is read** when it exceeds
+``MAX_FETCH_BYTES`` (transport §5.7, §6.4): a declared ``Content-Length`` over
+the bound is refused outright, and a missing or lying length is caught by one
+bounded streaming read, both as ``LoxoneProtocolError`` with reason
+``oversize-body`` (the CG-G10-8 refusal-word table).
+
+``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing,
+no size cap and no BOM handling here — those belong to ``controls/system.md``
+(``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). Nothing in the library polls it.
+
+The HTTP status → error mapping is transport §3.6's one table, reused from
+:func:`aioloxone.transport.http.http_error`; transport failures and timeouts are
+wrapped at this boundary (``raise … from err``).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Final
+from urllib.parse import urlencode
+
+import aiohttp
+
+from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
+from aioloxone.protocol import crypto
+from aioloxone.protocol.crypto import HashAlg
+from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
+from aioloxone.transport import tuning
+from aioloxone.transport.cloud import DialTarget, http_url
+from aioloxone.transport.http import http_error
+
+if TYPE_CHECKING:
+    from aioloxone.contract import TokenData
+    from aioloxone.transport.http import SslArgument
+
+__all__ = ["fetch_file", "file_fetch_url", "sys_info"]
+
+_LOGGER: Final = logging.getLogger(__name__)
+
+_CODE_OK: Final[int] = 200
+_HTTP_NOT_FOUND: Final[int] = 404
+
+#: The one-time key request of auth §4.4a, sent plain over HTTP before the file.
+_GETKEY_PATH: Final[str] = "jdev/sys/getkey"
+#: The undocumented diagnostics endpoint [O R4 §2.12].
+_SYS_INFO_PATH: Final[str] = "jdev/sys/info"
+
+
+def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str) -> str:
+    """Return the authenticated device-file URL (transport §5.7, **LC-F.12-5**).
+
+    ``{path}?autht={tokenHash}&user={user}`` against the adopted ``target``: the
+    single place the query is assembled, so it is the single place to flip if
+    **LC-F.12-5** finds another form. The result carries a credential — it is
+    returned, never logged (transport §9.1). ``token_hash`` is lower-case hex
+    (auth §3.2), the user is percent-encoded into the query.
+    """
+    query = urlencode({"autht": token_hash, "user": user})
+    return f"{http_url(target, path)}?{query}"
+
+
+def _request_error(message: str, *, reason: str | None = None) -> LoxoneProtocolError:
+    """Build a body-level protocol refusal carrying no URL, path or credential."""
+    return LoxoneProtocolError(message, reason=reason)
+
+
+def _oversize() -> LoxoneProtocolError:
+    """Refuse a body over ``MAX_FETCH_BYTES`` before the parser sees it (§5.7)."""
+    message = "the device file is larger than the fetch limit"
+    return _request_error(message, reason="oversize-body")
+
+
+def _route_word(path: str) -> str:
+    """Return the leading path segment as a loggable route word, the rest dropped.
+
+    The raw path (a ``camimage/{uuidAction}/{timestamp}`` carries an action uuid
+    and a timestamp) is never logged; the route word names the route, not the
+    file, and never a credential, which is transport §9.1's rule.
+    """
+    stripped = path.strip("/")
+    return stripped.split("/", 1)[0].lower() if stripped else ""
+
+
+def _log_failed_read(path: str, count: int) -> None:
+    """Write transport §9.1's one line for a failed §5.7 read: route word and byte count."""
+    _LOGGER.warning("device file read refused (route %s): %d bytes", _route_word(path), count)
+
+
+def _one_time_key(reply: LLResponse) -> str:
+    """Return the key a ``getkey`` reply carries, in whichever shape it arrives.
+
+    Whether that reply is a bare string or an object is unpinned (**LC-F.7-3**),
+    so both shapes are read; anything else carries no key. The key is a secret:
+    it never enters a message, ``repr`` or diagnostic (auth §9.1).
+    """
+    value: object = reply.value
+    if isinstance(value, str):
+        return value
+    carried = value.get("key") if isinstance(value, Mapping) else None
+    return carried if isinstance(carried, str) else ""
+
+
+async def _get(
+    session: aiohttp.ClientSession, url: str, *, ssl: SslArgument, request_timeout: float
+) -> tuple[str, int]:
+    """GET ``url`` once on the injected session; return the body text and status.
+
+    Raises:
+        LoxoneTimeoutError: the request did not answer inside ``timeout``.
+        LoxoneConnectionError: a transport failure or a failed TLS handshake.
+        LoxoneError: the transport §3.6 class of an answered non-200 status.
+    """
+    try:
+        async with session.get(url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout)) as response:
+            text = await response.text(errors="replace")
+            if response.status != _CODE_OK:
+                html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
+                raise http_error(response.status, html_404=html_404)
+            return text, response.status
+    except TimeoutError as exc:
+        message = "the Miniserver did not answer the device read in time"
+        raise LoxoneTimeoutError(message) from exc
+    except aiohttp.ClientSSLError as exc:
+        message = "the TLS handshake with the Miniserver failed"
+        raise LoxoneConnectionError(message) from exc
+    except aiohttp.ClientError as exc:
+        message = "the Miniserver is unreachable"
+        raise LoxoneConnectionError(message) from exc
+
+
+async def _get_key(
+    session: aiohttp.ClientSession, target: DialTarget, *, ssl: SslArgument, request_timeout: float
+) -> str:
+    """Fetch the one-time key from the plain ``jdev/sys/getkey`` (auth §4.4a, HTTP carrier).
+
+    Raises:
+        LoxoneProtocolError: the answer carries no LL envelope or no decodable key.
+        LoxoneError: as :func:`_get`, and the §3.6 class of a non-200 ``Code``.
+    """
+    text, _ = await _get(session, http_url(target, _GETKEY_PATH), ssl=ssl, request_timeout=request_timeout)
+    reply = parse_ll(text)
+    if isinstance(reply, HtmlError):
+        raise http_error(reply.code, html_404=True)
+    if not isinstance(reply, LLResponse):
+        message = "the getkey answer carries no LL envelope"
+        raise _request_error(message, reason="ll-unparsable")
+    if reply.code != _CODE_OK:
+        raise http_error(reply.code)
+    key = _one_time_key(reply)
+    if not key:
+        message = "the getkey answer carries no usable key"
+        raise _request_error(message, reason="salt-unusable")
+    return key
+
+
+async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and timeout: one bounded read
+    session: aiohttp.ClientSession,
+    url: str,
+    *,
+    ssl: SslArgument,
+    path: str,
+    request_timeout: float,
+    max_bytes: int,
+) -> tuple[bytes, str]:
+    """GET the authenticated file URL, refusing a body over ``max_bytes`` before it is read.
+
+    Returns:
+        The body bytes and the reply's ``Content-Type`` (empty when the reply
+        carries none).
+
+    Raises:
+        LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
+            ``max_bytes`` (a declared length, or one read past a missing or
+            lying length).
+        LoxoneError: as :func:`_get`, and the §3.6 class of a non-200 status.
+    """
+    try:
+        async with session.get(url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout)) as response:
+            content_type = response.headers.get("Content-Type", "")
+            if response.status != _CODE_OK:
+                text = await response.text(errors="replace")
+                html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
+                raise http_error(response.status, html_404=html_404)
+            declared = response.content_length
+            if declared is not None and declared > max_bytes:
+                _log_failed_read(path, declared)
+                raise _oversize()
+            body = await response.content.read(max_bytes + 1)
+    except TimeoutError as exc:
+        message = "the Miniserver did not answer the file request in time"
+        raise LoxoneTimeoutError(message) from exc
+    except aiohttp.ClientSSLError as exc:
+        message = "the TLS handshake with the Miniserver failed"
+        raise LoxoneConnectionError(message) from exc
+    except aiohttp.ClientError as exc:
+        message = "the Miniserver is unreachable"
+        raise LoxoneConnectionError(message) from exc
+    if len(body) > max_bytes:
+        _log_failed_read(path, len(body))
+        raise _oversize()
+    return body, content_type
+
+
+async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, credentials and the read's bounds
+    session: aiohttp.ClientSession,
+    target: DialTarget,
+    *,
+    ssl: SslArgument,
+    path: str,
+    user: str,
+    token: TokenData,
+    request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
+    max_bytes: int = tuning.MAX_FETCH_BYTES,
+) -> tuple[bytes, str]:
+    """Fetch one finite device file over the HTTP token form (transport §5.7).
+
+    Two GETs on the injected session: the plain ``jdev/sys/getkey`` (a fresh
+    key, never reused) and then the file on :func:`file_fetch_url`'s authenticated
+    form, hashing the token under that key with the token's persisted algorithm.
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession``.
+        target: The session's adopted dial target (transport §2.5).
+        ssl: The aiohttp ``ssl`` value the caller decided (§1.2).
+        path: The device file path, for example ``camimage/{uuid}/{timestamp}``.
+            It is never logged (transport §9.1).
+        user: The Miniserver user the token was issued for.
+        token: The session's current token; its ``hash_alg`` hashes the request.
+        request_timeout: Seconds each GET may take.
+        max_bytes: The read bound (``MAX_FETCH_BYTES``).
+
+    Returns:
+        The body and the reply's ``Content-Type``.
+
+    Raises:
+        LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
+            ``max_bytes``, refused before it is read.
+        LoxoneAuthError: the token form was refused (HTTP 401/403 through §3.6).
+        LoxoneTimeoutError: a GET did not answer inside ``timeout``.
+        LoxoneConnectionError: unreachable, or a failed TLS handshake.
+    """
+    key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
+    token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
+    url = file_fetch_url(target, path, user=user, token_hash=token_hash)
+    return await _bounded_get(session, url, ssl=ssl, path=path, request_timeout=request_timeout, max_bytes=max_bytes)
+
+
+async def sys_info(
+    session: aiohttp.ClientSession,
+    target: DialTarget,
+    *,
+    ssl: SslArgument,
+    request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
+) -> str:
+    """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
+
+    No parsing, no size cap, no BOM strip: those belong to ``controls/system.md``
+    (``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). The body is decoded as UTF-8
+    (never ``utf-8-sig``) so a leading byte-order mark survives untouched.
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession``.
+        target: The session's adopted dial target (transport §2.5).
+        ssl: The aiohttp ``ssl`` value the caller decided (§1.2).
+        request_timeout: Seconds the GET may take.
+
+    Returns:
+        The diagnostics text exactly as served.
+
+    Raises:
+        LoxoneAuthError: the route refused (HTTP 401/403 through §3.6).
+        LoxoneTimeoutError: the request did not answer inside ``timeout``.
+        LoxoneConnectionError: unreachable, or a failed TLS handshake.
+    """
+    try:
+        async with session.get(
+            http_url(target, _SYS_INFO_PATH),
+            ssl=ssl,
+            timeout=aiohttp.ClientTimeout(total=request_timeout),
+        ) as response:
+            if response.status != _CODE_OK:
+                text = await response.text(errors="replace")
+                html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
+                raise http_error(response.status, html_404=html_404)
+            raw = await response.read()
+    except TimeoutError as exc:
+        message = "the Miniserver did not answer the sys_info request in time"
+        raise LoxoneTimeoutError(message) from exc
+    except aiohttp.ClientSSLError as exc:
+        message = "the TLS handshake with the Miniserver failed"
+        raise LoxoneConnectionError(message) from exc
+    except aiohttp.ClientError as exc:
+        message = "the Miniserver is unreachable"
+        raise LoxoneConnectionError(message) from exc
+    return raw.decode("utf-8", errors="replace")

@@ -133,6 +133,12 @@ class DummySession:
     async def secured_details(self, uuid: str) -> Mapping[str, Any]:
         return {}
 
+    async def fetch_file(self, path: str) -> tuple[bytes, str]:
+        return b"", ""
+
+    async def sys_info(self) -> str:
+        return ""
+
 
 def test_dummy_session_satisfies_protocol() -> None:
     """A consumer-side dummy passes the runtime isinstance check."""
@@ -588,8 +594,12 @@ def test_target_is_never_serialised_unredacted() -> None:
 
 
 def test_session_protocol_carries_the_accepted_members() -> None:
-    """CG-G10-1/9/10/13: ``start_updates`` and the three new read-outs are contract."""
-    for name in ("start_updates", "token_rights", "https_status", "target"):
+    """CG-G10-1/9/10/13: ``start_updates`` and the three new read-outs are contract.
+
+    CG-F12-3/CG-G10-11 (WP-L.1): the two §5.7 device reads, ``fetch_file`` and
+    ``sys_info``, are accepted contract members too (docs/contract.md, operations table).
+    """
+    for name in ("start_updates", "token_rights", "https_status", "target", "fetch_file", "sys_info"):
         assert hasattr(MiniserverSession, name), name
     members = cast("set[str]", getattr(MiniserverSession, "__protocol_attrs__", set()))
     assert members <= {
@@ -610,6 +620,8 @@ def test_session_protocol_carries_the_accepted_members() -> None:
         "command",
         "secured_command",
         "secured_details",
+        "fetch_file",
+        "sys_info",
     }
 
 
