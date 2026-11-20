@@ -136,11 +136,12 @@ def _checked_path(path: str) -> None:
     (``reason="argument_out_of_range"``), and it never reaches the wire. A
     ``?`` splices into the token query, a ``#`` pushes the credential into the
     fragment, a ``..`` segment walks the route elsewhere, a scheme or a leading
-    ``//`` repoints the request at another host, and control characters are
-    never part of a device path (review finding 7).
+    ``//`` repoints the request at another host, a ``%`` escape could rebuild a
+    ``..`` the segment check never sees (``%2e%2e``, review r2-4), and control
+    characters are never part of a device path (review finding 7).
     """
     outside_domain = (
-        any(char in path for char in "?#")
+        any(char in path for char in "?#%")  # a percent escape could rebuild ``..`` (review r2-4)
         or ".." in path.split("/")
         or "://" in path
         or path.startswith("//")
@@ -226,7 +227,11 @@ async def _get(
     """
     try:
         async with session.get(
-            url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout), allow_redirects=False
+            url,
+            ssl=ssl,
+            timeout=aiohttp.ClientTimeout(total=request_timeout),
+            allow_redirects=False,
+            raise_for_status=False,  # a caller session may set it; the status table decides (review r2-2)
         ) as response:
             text = await response.text(errors="replace")
             if response.status != _CODE_OK:
@@ -234,14 +239,15 @@ async def _get(
                 raise http_error(response.status, html_404=html_404)
             return text, response.status
     except TimeoutError:
-        message = "the Miniserver did not answer the device read in time"
-        raise LoxoneTimeoutError(message) from None
+        failure: LoxoneError = LoxoneTimeoutError("the Miniserver did not answer the device read in time")
     except aiohttp.ClientSSLError:
-        message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from None
+        failure = LoxoneConnectionError("the TLS handshake with the Miniserver failed")
     except aiohttp.ClientError:
-        message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from None
+        failure = LoxoneConnectionError("the Miniserver is unreachable")
+    # Raised after the handler, not inside it: ``from None`` only hides the cause, while
+    # ``__context__`` would still hold the aiohttp error whose text is the credential URL
+    # (review r2-3).
+    raise failure
 
 
 async def _get_key(
@@ -304,7 +310,11 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
     """
     try:
         async with session.get(
-            url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout), allow_redirects=False
+            url,
+            ssl=ssl,
+            timeout=aiohttp.ClientTimeout(total=request_timeout),
+            allow_redirects=False,
+            raise_for_status=False,  # a caller session may set it; the status table decides (review r2-2)
         ) as response:
             content_type = response.headers.get("Content-Type", "")
             if response.status != _CODE_OK:
@@ -322,16 +332,14 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
                 if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
                     raise _oversize()
             body = bytes(buf)
+            return body, content_type
     except TimeoutError:
-        message = "the Miniserver did not answer the file request in time"
-        raise LoxoneTimeoutError(message) from None
+        failure: LoxoneError = LoxoneTimeoutError("the Miniserver did not answer the file request in time")
     except aiohttp.ClientSSLError:
-        message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from None
+        failure = LoxoneConnectionError("the TLS handshake with the Miniserver failed")
     except aiohttp.ClientError:
-        message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from None
-    return body, content_type
+        failure = LoxoneConnectionError("the Miniserver is unreachable")
+    raise failure  # outside the handler: no ``__context__`` carries the URL (review r2-3)
 
 
 async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, credentials and the read's bounds

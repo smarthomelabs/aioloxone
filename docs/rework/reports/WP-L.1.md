@@ -237,3 +237,16 @@ truncated here).
 The review's "what holds" table needed no change; the reviewer's own eleven
 defect patches except one are the round-1 §3 proofs, and the one survivor
 (content type) is §8 row 9.
+
+## Integrator fixes at merge
+
+Review round 2 (`~/github/wt/L.1/L.1-review-r2.md`, MERGE-WITH-FIXES):
+
+| Item | Change | Failing line before the fix |
+|---|---|---|
+| r2-1, r2-3 | The aiohttp error is no longer in flight when the library raises: both reads assign the refusal in the handler and raise it after the `except` block, so neither `__cause__` nor `__context__` holds an exception whose text is the credential URL. | `E AssertionError: assert TimeoutError() is None` (`…__context__`) in `test_a_timed_out_read_carries_no_credential_in_its_exception_chain` |
+| r2-2 | `raise_for_status=False` on both GETs: a caller session built with `raise_for_status=True` no longer turns a 401 into "unreachable"; the §3.6 table decides. | `FAILED tests/transport/test_reads.py::test_a_raising_caller_session_keeps_the_status_table_and_the_credential_out` |
+| r2-4 | A `%` in a device path is refused before sending: `%2e%2e` would otherwise rebuild a `..` the segment check never sees. | `FAILED …::test_a_path_that_cannot_ride_the_url_is_refused_before_anything_is_sent[camimage/%2e%2e/%2e%2e/x]` |
+| r2-5 | The whole-body test runs with and without a Content-Length (chunked). | test only |
+
+Notes: r2-6 (a path refused before sending writes no log line; the `sys_info` route word is `jdev`) recorded here; r2-7 (two descriptive round-1 commit subjects) left as history.

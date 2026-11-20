@@ -260,14 +260,18 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
 
 
+@pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])
 async def test_a_multi_chunk_body_arrives_whole(
-    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
 ) -> None:
     """A file that arrives in 1 000-byte pieces comes back complete — the read accumulates to EOF (§5.7)."""
 
     async def _file(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()
-        response.headers["Content-Length"] = str(len(_PICTURE))
+        if declared:
+            response.headers["Content-Length"] = str(len(_PICTURE))
+        else:
+            response.enable_chunked_encoding()  # no length at all: the read must still reach EOF
         await response.prepare(request)
         for start in range(0, len(_PICTURE), 1000):  # a real JPEG trickles over TCP in pieces
             await response.write(_PICTURE[start : start + 1000])
@@ -408,6 +412,7 @@ async def test_a_successful_read_logs_nothing(
         "http://evil.invalid/x",  # a scheme repoints at another host
         "//evil.invalid/x",  # a leading // does the same
         "camimage/\x01x",  # a control character is never part of a device path
+        "camimage/%2e%2e/%2e%2e/x",  # an escaped traversal the segment check would not see (review r2-4)
     ],
 )
 async def test_a_path_that_cannot_ride_the_url_is_refused_before_anything_is_sent(
@@ -673,3 +678,56 @@ async def test_a_slow_sys_info_times_out(http: aiohttp.ClientSession, serve: Cal
     target: DialTarget = await serve(_sys_info_app(_slow))
     with pytest.raises(LoxoneTimeoutError):
         await reads.sys_info(http, target, ssl=False, user="u", token=_token(), request_timeout=0.05)
+
+
+async def test_a_raising_caller_session_keeps_the_status_table_and_the_credential_out(
+    serve: Callable[[web.Application], Any],
+) -> None:
+    """A caller session built with ``raise_for_status=True`` changes nothing (review r2-1, r2-2).
+
+    The 401 still maps through the §3.6 table (not to "unreachable"), and no
+    exception in the whole chain — cause **or** context — names the token
+    query or the user, because aiohttp's own errors carry the full URL.
+    """
+    import aiohttp as _aiohttp
+
+    app = _getkey_app()
+    app.router.add_get("/camimage/{rest:.*}", _reply(status=401, text="no"))
+    target: DialTarget = await serve(app)
+    async with _aiohttp.ClientSession(raise_for_status=True) as raising:
+        with pytest.raises(LoxoneError) as refused:
+            await reads.fetch_file(raising, target, ssl=False, path="camimage/x", user=_CAM_USER, token=_token())
+    assert isinstance(refused.value, LoxoneInvalidCredentialsError)
+    chain: list[BaseException] = []
+    link: BaseException | None = refused.value
+    while link is not None and link not in chain:
+        chain.append(link)
+        link = link.__cause__ or link.__context__
+    text = "".join(traceback.format_exception(refused.value)) + "".join(repr(item) for item in chain)
+    assert "autht" not in text
+    assert _CAM_USER not in text
+
+
+async def test_a_timed_out_read_carries_no_credential_in_its_exception_chain(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """``from None`` hides only the cause: the context must not hold aiohttp's error either (review r2-1, r2-3).
+
+    The timeout path is the one an ordinary session reaches with an aiohttp
+    exception in flight; walk ``__cause__`` and ``__context__`` and look at
+    every ``repr`` and every argument for the token query and the user.
+    """
+    app = _getkey_app()
+
+    async def _slow(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(body=b"never")
+
+    app.router.add_get("/camimage/{rest:.*}", _slow)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneTimeoutError) as refused:
+        await reads.fetch_file(
+            http, target, ssl=False, path="camimage/x", user=_CAM_USER, token=_token(), request_timeout=0.05
+        )
+    assert refused.value.__context__ is None  # raised after the handler, nothing in flight
+    assert refused.value.__cause__ is None
