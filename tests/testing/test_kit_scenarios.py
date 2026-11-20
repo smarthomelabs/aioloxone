@@ -305,6 +305,77 @@ async def test_kit_one_time_key(
     assert token.token in fake.revoked_tokens
 
 
+# -- device reads: fetch_file and sys_info (transport §5.7) ------------------------------
+
+
+async def test_kit_file_fetch_autht(
+    client_session: aiohttp.ClientSession,
+    make_fake: Callable[..., Awaitable[FakeMiniserver]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``kit-file-fetch-autht``, client half: plain getkey then ``?autht=…&user=…``, never logged.
+
+    The real :class:`MiniserverClient` fetches a registered device file, gets
+    back its bytes and content type, and neither the URL nor the raw path (the
+    action uuid and timestamp) reaches a log line.
+    """
+    caplog.set_level(logging.DEBUG)
+    fake = await make_fake()
+    fake.add_file("camimage/0f1e/123", b"\xff\xd8fake-jpeg", content_type="image/jpeg")
+    async with run_harness(client_session=client_session, fake=fake) as harness:
+        await harness.session.connect()
+        body, content_type = await harness.session.fetch_file("camimage/0f1e/123")
+    assert (body, content_type) == (b"\xff\xd8fake-jpeg", "image/jpeg")
+    http_routes = [command.route for command in fake.sent if command.transport == "http"]
+    assert http_routes.index("jdev/sys/getkey") < http_routes.index("camimage")
+    # The credential and the raw path never appear in any log record (transport §9.1).
+    assert "autht" not in caplog.text
+    assert "0f1e" not in caplog.text
+    assert "123" not in caplog.text
+
+
+async def test_kit_sys_info_rides_the_token_form(client_session: aiohttp.ClientSession) -> None:
+    """The session authenticates ``sys_info`` like the file family: plain getkey, then ``?autht=`` (LC-L.1-1).
+
+    Owner decision of 2026-11-20: the diagnostics read rides the same HTTP token
+    form as ``fetch_file``; whether devices answer that form is **LC-L.1-1**.
+    """
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        await harness.session.sys_info()
+        http_routes = [command.route for command in harness.fake.sent if command.transport == "http"]
+    assert http_routes[-1] == "jdev/sys/info"
+    assert http_routes[-2] == "jdev/sys/getkey"  # a fresh one-time key immediately before the read
+
+
+async def test_kit_sys_info_returns_the_raw_text(client_session: aiohttp.ClientSession) -> None:
+    """``sys_info`` hands out the raw ``/jdev/sys/info`` text unchanged, BOM included (transport §5.7)."""
+    payload = '﻿<?xml version="1.0"?><MiniserverInfo Version="17.0.0.0"/>'
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        harness.fake.set_sys_info(payload)
+        assert await harness.session.sys_info() == payload  # BOM (U+FEFF) preserved, unparsed
+
+
+async def test_kit_sys_info_default_carries_a_bom(client_session: aiohttp.ClientSession) -> None:
+    """The fake's default diagnostics answer is the BOM-prefixed XML tree the client passes through."""
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        text = await harness.session.sys_info()
+    assert text.startswith("﻿")
+    assert "MiniserverInfo" in text
+
+
+async def test_kit_file_fetch_serves_the_registered_content_type(client_session: aiohttp.ClientSession) -> None:
+    """The fake answers a registered file with the content type it was registered with, not a fixed one (review 9)."""
+
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        harness.fake.add_file("camimage/0f1e/ping", b"\x89PNG", content_type="image/png")
+        body, content_type = await harness.session.fetch_file("camimage/0f1e/ping")
+    assert (body, content_type) == (b"\x89PNG", "image/png")
+
+
 async def test_kit_revoke_token(
     client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:

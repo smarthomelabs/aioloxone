@@ -114,7 +114,7 @@ from aioloxone.protocol.messages import (
 )
 from aioloxone.structure import Control, is_writable, parse_firmware_version, parse_lock, parse_structure
 from aioloxone.structure.locks import UNLOCKED
-from aioloxone.transport import tuning
+from aioloxone.transport import reads, tuning
 from aioloxone.transport.cloud import (
     CLOUDDNS_URL,
     REMOTE_CONNECT_URL,
@@ -729,6 +729,83 @@ class MiniserverClient:
             message = "the securedDetails answer carries no object"
             raise LoxoneProtocolError(message)
         return MappingProxyType(dict(value))
+
+    # ------------------------------------------------------------- device reads (§5.7)
+
+    def _device_dial(self) -> DialTarget:
+        """Return the adopted dial target a device read rides, or refuse: no pass has resolved one.
+
+        Raises:
+            LoxoneConnectionError: no pass has adopted a target yet, so there is
+                no base to address (transport §2.5, §5.7).
+        """
+        dial = self._dial
+        if dial is None:
+            message = "no target has been resolved yet; await connect() first"
+            raise LoxoneConnectionError(message)
+        return dial
+
+    async def fetch_file(self, path: str) -> tuple[bytes, str]:
+        """Fetch one **finite** device file over the HTTP token form (transport §5.7).
+
+        Two GETs on the caller's session against the adopted base: the plain
+        ``jdev/sys/getkey`` (a fresh one-time key, auth §4.4a) then the file on
+        ``{path}?autht={tokenHash}&user={user}`` (auth §3.2, §7.6's file-family
+        exclusion — plain, never ``enc``). A body above ``MAX_FETCH_BYTES`` is
+        refused **before it is read** (transport §5.7). The URL carries the
+        credential, so neither it nor ``path`` is ever logged; the log line is
+        the route word and the byte count (transport §9.1).
+
+        Args:
+            path: The device file path, e.g. ``camimage/{uuidAction}/{timestamp}``.
+
+        Returns:
+            The body and the reply's ``Content-Type``.
+
+        Raises:
+            LoxoneConnectionError: no resolved target, or unreachable.
+            LoxoneAuthError: the token form was refused (HTTP 401/403, §3.6).
+            LoxoneTimeoutError: a GET did not answer inside the request timeout.
+            LoxoneProtocolError: ``reason="oversize-body"`` above the read bound.
+        """
+        dial = self._device_dial()
+        token = self._token_data
+        if token is None:  # pragma: no cover - a pass that resolved a target authenticated and holds a token
+            message = "no token to sign the file request with; await connect() first"
+            raise LoxoneConnectionError(message)
+        return await reads.fetch_file(
+            self._http,
+            dial,
+            ssl=self._aiohttp_ssl(),
+            path=path,
+            user=self._user,
+            token=token,
+        )
+
+    async def sys_info(self) -> str:
+        """Return the raw ``/jdev/sys/info`` text unchanged (transport §5.7).
+
+        Rides the file family's HTTP token form: a plain ``jdev/sys/getkey``,
+        then the route on ``reads.sys_info_url``'s authenticated form — the
+        owner decision of 2026-11-20, pinned by **LC-L.1-1**.
+
+        No parsing, no size cap, no BOM strip: those belong to the structure/
+        control layer (``controls/system.md``). Nothing in the library polls it.
+
+        Returns:
+            The diagnostics text exactly as served.
+
+        Raises:
+            LoxoneConnectionError: no resolved target, or unreachable.
+            LoxoneAuthError: the route refused (HTTP 401/403, §3.6).
+            LoxoneTimeoutError: the request did not answer inside the timeout.
+        """
+        dial = self._device_dial()
+        token = self._token_data
+        if token is None:  # pragma: no cover - a pass that resolved a target authenticated and holds a token
+            message = "no token to sign the sys_info request with; await connect() first"
+            raise LoxoneConnectionError(message)
+        return await reads.sys_info(self._http, dial, ssl=self._aiohttp_ssl(), user=self._user, token=token)
 
     # ------------------------------------------------------------- HTTP phase
 

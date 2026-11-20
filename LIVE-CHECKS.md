@@ -36,6 +36,41 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
 
 ## Open
 
+### LC-L.1-1. Does `/jdev/sys/info` answer the HTTP token form, and does anything refuse an unauthenticated GET? — owner, read-only (one Gen 2, one Gen 1 wanted)
+
+- **Helper:** `sys_info_url` — the one place `transport/reads.py` assembles
+  the diagnostics read's URL, so carrier and auth form are a local flip
+  (WP-L.1 review finding 2).
+- **Owner decision recorded (2026-11-20):** `sys_info()` rides the file
+  family's HTTP token form — a plain `jdev/sys/getkey`, then
+  `jdev/sys/info?autht=…&user=…` — **pending this check**. The fake serves
+  it behind its authentication gate and accepts exactly that form.
+- **Tests that depend on it:** `test_kit_sys_info_rides_the_token_form`,
+  `test_sys_info_answers_the_token_form_and_refuses_a_wrong_hmac`,
+  `test_sys_info_over_http_is_behind_the_gate`; B.29's diagnostics poll
+  consumes the result shape.
+- **The doubt:** [I] — the transport §5.7 `sys_info()` row names no carrier
+  and no auth form; testing §2 limits the HTTP token form to the file
+  family, and transport §3.4 rules basic auth out as a client path.
+  Whether a real device answers `jdev/sys/info` with the token form (or
+  expects the answer over the authenticated socket, where the fake already
+  replies with the raw XML but this library's reply router correlates only
+  LL envelopes) is unobserved on every generation.
+- **Observe first (read-only):** once `sys_info()` ships, call it once with
+  debug logging on (redacted); record only the numeric status and whether
+  the answer parsed — never the URL, never the text.
+- **Test (owner runs it, read-only):** one plain-HTTP `GET /jdev/sys/info`
+  (a) with no authentication at all and (b) with the `?autht=…&user=…`
+  token form under a fresh `jdev/sys/getkey`. Record only the status codes.
+- **Pass:** (a) answers 401 or 403 and (b) answers the XML text.
+- **Fail:** (b) is refused too — then the flip is `sys_info_url` alone
+  (or the socket carrier, which first needs a §3.5 reply-router ruling
+  for its non-LL answer).
+- **Why it matters:** B.29 polls the diagnostics read on a schedule; a
+  wrong carrier turns every poll into a `LoxoneInvalidCredentialsError`
+  on a healthy entry.
+- **Result:** open
+
 ### F#8. Username percent-encoding: UTF-8 vs latin-1 — owned by A.4
 
 - **Helper:** `percent_encode_credential` and the password-hash input

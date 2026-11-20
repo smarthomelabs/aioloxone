@@ -860,6 +860,47 @@ class MiniserverSession(Protocol):
         """
         ...
 
+    async def fetch_file(self, path: str) -> tuple[bytes, str]:
+        """Fetch one **finite** device file over the HTTP token form (`docs/contract.md`).
+
+        A ``camimage/{uuidAction}/{timestamp}`` bell picture or an intercom
+        still [D], over the session's adopted base and the HTTP token form. A
+        body above ``MAX_FETCH_BYTES`` is refused before it is read. The URL
+        carries the auth form, so neither it nor ``path`` is ever logged; the
+        log line is the route word and the byte count (transport §9.1). Whether
+        every generation serves these non-``/jdev`` routes with that form is
+        unobserved (**LC-F.12-5**).
+
+        Args:
+            path: The device file path.
+
+        Returns:
+            The ``(body, content_type)`` pair.
+
+        Raises:
+            LoxoneConnectionError: No resolved target, or the device is unreachable.
+            LoxoneAuthError: The token form was refused.
+            LoxoneProtocolError: ``reason="oversize-body"``, above the read bound.
+        """
+        ...
+
+    async def sys_info(self) -> str:
+        """Return the raw ``/jdev/sys/info`` text [O R4 §2.12] (`docs/contract.md`).
+
+        Rides the file family's HTTP token form (a plain ``jdev/sys/getkey``,
+        then ``?autht=``) — the owner decision of 2026-11-20, pinned by
+        **LC-L.1-1**. Parsing, the size cap and BOM handling belong to the
+        structure/control layer, not here, and nothing in the library polls it.
+
+        Returns:
+            The diagnostics text exactly as served.
+
+        Raises:
+            LoxoneConnectionError: No resolved target, or the device is unreachable.
+            LoxoneAuthError: The route refused.
+        """
+        ...
+
 
 def iter_expected_types() -> Iterator[str]:
     """Yield the contract's event type tags, in schema order.

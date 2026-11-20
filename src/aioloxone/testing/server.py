@@ -440,6 +440,12 @@ class FakeMiniserverConfig:
     #: A raw text answer to the authenticated structure request instead of the
     #: serialised structure (testing §3, K5); ``None`` serves the structure.
     structure_text: str | None = None
+    #: The raw ``/jdev/sys/info`` answer (transport §5.7); ``None`` serves a fixed
+    #: synthetic XML tree. A test sets it to exercise the diagnostics read.
+    sys_info_text: str | None = None
+    #: Device files the ``?autht=`` token form serves (transport §5.7), keyed by
+    #: the lower-cased path; the value is the ``(body, content_type)`` served.
+    files: Mapping[str, tuple[bytes, str]] = field(default_factory=dict)
     #: The fake's clock (``validUntil``, ``received_at``, certificates); ``None``
     #: is the wall clock. Inject a fixed one for byte-identical runs (§1.4).
     clock: Callable[[], datetime] | None = None
@@ -735,6 +741,10 @@ class FakeMiniserver:
         self._issued: list[str] = []
         self._revoked: list[str] = []
         self._http_keys: dict[str, int] = {}
+        self._files: dict[str, tuple[bytes, str]] = {
+            path.strip("/").lower(): (body, content_type) for path, (body, content_type) in self.config.files.items()
+        }
+        self._sys_info_text: str | None = self.config.sys_info_text  # instance-level: never mutate shared config
         self._user_salts: dict[str, Salt] = {}
         self._visu_salts: dict[str, Salt] = {}
         self._ll401_knob: LlCode401 | None = self.config.ll_code_401
@@ -882,6 +892,26 @@ class FakeMiniserver:
     def accept_token(self, token: str) -> None:
         """Accept ``token`` — captured earlier, maybe from another fake — for any configured user (§5.5)."""
         self._tokens[token] = _Token(user=None, valid_until=self._clock() + self._token_lifetime())
+
+    def add_file(self, path: str, body: bytes, *, content_type: str) -> None:
+        """Serve ``path`` over the ``?autht=`` token form with ``content_type`` (transport §5.7).
+
+        ``path`` matches case-insensitively without a leading slash — the
+        ``camimage/{uuidAction}/{timestamp}`` of a bell picture, an intercom
+        still. A registered path answers the authenticated HTTP read with
+        ``body`` and ``content_type``; an unauthenticated one is refused, and
+        the structure file is never served here (transport §3.4).
+        """
+        self._files[path.strip("/").lower()] = (body, content_type)
+
+    def set_sys_info(self, text: str | None) -> None:
+        """Set the raw ``/jdev/sys/info`` answer (transport §5.7); ``None`` restores the default tree.
+
+        The override lives on this instance, never on the (possibly shared)
+        config, and answers both carriers: the HTTP route and the websocket
+        command run through :meth:`_sys_info`.
+        """
+        self._sys_info_text = text
 
     def revoke_token(self, token: str) -> None:
         """Forget ``token`` without a ``killtoken`` (§5.5, K4).
@@ -1692,7 +1722,13 @@ class FakeMiniserver:
         return _ll("dev/cfg/apiKey", "{" + ", ".join(fields_) + "}", 200)
 
     def _sys_info(self) -> str:
-        """``/jdev/sys/info``: synthetic BOM-prefixed XML, never an ``LL`` reply (controls/system.md)."""
+        """``/jdev/sys/info``: synthetic BOM-prefixed XML, never an ``LL`` reply (controls/system.md).
+
+        The instance override from :meth:`set_sys_info` answers both carriers —
+        the HTTP route and the websocket command run through this one method.
+        """
+        if self._sys_info_text is not None:
+            return self._sys_info_text
         return _SYS_INFO_XML.format(version=self.config.firmware_version, name=self.config.device_name)
 
     def _certificate_chain(self) -> str:
@@ -1763,11 +1799,12 @@ class FakeMiniserver:
             # §3.4); the status command is websocket-only (transport §3.5).
             self._record(conn, path, transport="http")
             return web.Response(status=401) if lowered.startswith("data/") else _status_response(404)
-        if "autht" in request.query and not lowered.startswith("jdev/"):
-            if not self._file_auth(request):
-                self._record(conn, path, transport="http")
-                return web.Response(status=401)
-            conn.authenticated, conn.user = True, request.query.get("user")
+        if "autht" in request.query and (not lowered.startswith("jdev/") or lowered == "jdev/sys/info"):
+            # The token form carries the file family and, per the owner decision
+            # of 2026-11-20 (LC-L.1-1), the jdev/sys/info diagnostics read.
+            served = self._http_file(request, conn, path, lowered)
+            if served is not None:
+                return served
         else:
             user = self._basic_auth(request)
             if self._gate_on and user is None:
@@ -1776,6 +1813,25 @@ class FakeMiniserver:
             conn.authenticated, conn.user = True, user
         await self._execute(conn, path, encrypted=False, fenc=False, transport="http")
         return None
+
+    def _http_file(self, request: web.Request, conn: _Connection, path: str, lowered: str) -> web.StreamResponse | None:
+        """Refuse or serve a read on the ``?autht=`` token form (transport §5.7).
+
+        Returns a finished response to refuse (no valid token form) or to serve
+        a registered file; ``None`` when the token form passed but the path is
+        not a registered file — ``jdev/sys/info`` (owner decision 2026-11-20,
+        LC-L.1-1) and any handler route then continue as a command.
+        """
+        if not self._file_auth(request):
+            self._record(conn, path, transport="http")
+            return web.Response(status=401)
+        conn.authenticated, conn.user = True, request.query.get("user")
+        entry = self._files.get(lowered)
+        if entry is None:
+            return None  # _execute records the continued command once
+        self._record(conn, path, transport="http")
+        body, content_type = entry
+        return web.Response(status=200, body=body, content_type=content_type)
 
     def _file_auth(self, request: web.Request) -> bool:
         """``?autht={hash}&user={user}`` under one HTTP-issued one-time key (transport §5.7, auth §4.4a)."""
