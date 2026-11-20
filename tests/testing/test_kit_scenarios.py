@@ -366,6 +366,16 @@ async def test_kit_sys_info_default_carries_a_bom(client_session: aiohttp.Client
     assert "MiniserverInfo" in text
 
 
+async def test_kit_file_fetch_serves_the_registered_content_type(client_session: aiohttp.ClientSession) -> None:
+    """The fake answers a registered file with the content type it was registered with, not a fixed one (review 9)."""
+
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        harness.fake.add_file("camimage/0f1e/ping", b"\x89PNG", content_type="image/png")
+        body, content_type = await harness.session.fetch_file("camimage/0f1e/ping")
+    assert (body, content_type) == (b"\x89PNG", "image/png")
+
+
 async def test_kit_revoke_token(
     client_session: aiohttp.ClientSession, make_fake: Callable[..., Awaitable[FakeMiniserver]]
 ) -> None:
