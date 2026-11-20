@@ -46,6 +46,14 @@ def _token() -> TokenData:
     return TokenData(token=_TOKEN, valid_until=0, hash_alg="SHA256")
 
 
+def test_the_user_name_rides_the_credential_encoder() -> None:
+    """The query encodes the user with auth §3.5's one switch-point, not a form encoder (F#8)."""
+    dial = DialTarget(scheme="http", host="127.0.0.1", port=1900)
+    url = reads.file_fetch_url(dial, "camimage/x", user="Vision Air 1", token_hash="0f1e")
+    assert "autht=0f1e&user=Vision%20Air%201" in url  # a space is %20, never a form-encoded +
+    assert "+" not in url
+
+
 def _ll_reply(value: Any) -> str:
     """The common ``Code``-string LL envelope the fake answers ``getkey`` with (protocol §6.1)."""
     return json.dumps({"LL": {"control": "dev/sys/getkey", "Code": "200", "value": value}})

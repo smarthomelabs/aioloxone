@@ -44,12 +44,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final
-from urllib.parse import urlencode
 
 import aiohttp
 
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol import crypto
+from aioloxone.protocol.commands import percent_encode_credential
 from aioloxone.protocol.crypto import HashAlg
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
 from aioloxone.transport import tuning
@@ -82,9 +82,10 @@ def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str)
     single place the query is assembled, so it is the single place to flip if
     **LC-F.12-5** finds another form. The result carries a credential — it is
     returned, never logged (transport §9.1). ``token_hash`` is lower-case hex
-    (auth §3.2), the user is percent-encoded into the query.
+    (auth §3.2); the user rides auth §3.5's one credential encoder (F#8), not
+    a form encoder, so a space is ``%20`` and never ``+``.
     """
-    query = urlencode({"autht": token_hash, "user": user})
+    query = f"autht={token_hash}&user={percent_encode_credential(user)}"
     return f"{http_url(target, path)}?{query}"
 
 
