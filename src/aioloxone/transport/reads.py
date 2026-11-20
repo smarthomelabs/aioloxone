@@ -25,8 +25,9 @@ segments dropped) and the byte count — never a URL.
 
 The body of a file is refused **before it is read** when it exceeds
 ``MAX_FETCH_BYTES`` (transport §5.7, §6.4): a declared ``Content-Length`` over
-the bound is refused outright, and a missing or lying length is caught by one
-bounded streaming read, both as ``LoxoneProtocolError`` with reason
+the bound is refused outright, and a missing or lying length is caught while
+the body is accumulated piece by piece to EOF — one ``read()`` returns only
+what is buffered — both as ``LoxoneProtocolError`` with reason
 ``oversize-body`` (the CG-G10-8 refusal-word table).
 
 ``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing,
@@ -70,6 +71,8 @@ _HTTP_NOT_FOUND: Final[int] = 404
 _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
 #: The undocumented diagnostics endpoint [O R4 §2.12].
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
+#: The streaming read's piece size — bound-checked after every piece (§5.7).
+_READ_CHUNK: Final[int] = 64 * 1024
 
 
 def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str) -> str:
@@ -196,8 +199,8 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and time
 
     Raises:
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
-            ``max_bytes`` (a declared length, or one read past a missing or
-            lying length).
+            ``max_bytes`` (a declared length, or the accumulation past a missing
+            or lying one).
         LoxoneError: as :func:`_get`, and the §3.6 class of a non-200 status.
     """
     try:
@@ -211,7 +214,13 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and time
             if declared is not None and declared > max_bytes:
                 _log_failed_read(path, declared)
                 raise _oversize()
-            body = await response.content.read(max_bytes + 1)
+            buf = bytearray()  # read() returns one buffered chunk — accumulate until EOF
+            async for chunk in response.content.iter_chunked(_READ_CHUNK):
+                buf += chunk
+                if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
+                    _log_failed_read(path, len(buf))
+                    raise _oversize()
+            body = bytes(buf)
     except TimeoutError as exc:
         message = "the Miniserver did not answer the file request in time"
         raise LoxoneTimeoutError(message) from exc

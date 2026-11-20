@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
 _KEY = "aa" * 20
 _TOKEN = "head.body.tail"  # noqa: S105 - a synthetic token shape the URL tests hunt for
+#: A body large enough to arrive from the kernel in many pieces (review finding 1).
+_PICTURE = b"j" * 300_000
 
 
 def _token() -> TokenData:
@@ -234,6 +236,48 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     target: DialTarget = await serve(app)
     text = await reads.sys_info(http, target, ssl=False)
     assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
+
+
+async def test_a_multi_chunk_body_arrives_whole(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A file that arrives in 1 000-byte pieces comes back complete — the read accumulates to EOF (§5.7)."""
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        response.headers["Content-Length"] = str(len(_PICTURE))
+        await response.prepare(request)
+        for start in range(0, len(_PICTURE), 1000):  # a real JPEG trickles over TCP in pieces
+            await response.write(_PICTURE[start : start + 1000])
+            await asyncio.sleep(0.002)
+        await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    body, _ = await reads.fetch_file(
+        http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=len(_PICTURE)
+    )
+    assert len(body) == len(_PICTURE)
+
+
+async def test_a_chunked_oversize_body_trickling_in_is_refused(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """No declared length, small pieces past the bound: the accumulation still refuses oversize (§5.7)."""
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()  # chunked: no Content-Length
+        await response.prepare(request)
+        for _ in range(10):  # a "small" reply that turns out to run on, one drip at a time
+            await response.write(b"x" * 100)
+            await asyncio.sleep(0.002)
+        await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=250)
+    assert refused.value.reason == "oversize-body"
 
 
 async def test_sys_info_maps_a_refusal_through_the_error_table(
