@@ -14,6 +14,17 @@ connected.
 
 ### Added
 
+- The session can read two things off the device over plain HTTP:
+  `await client.fetch_file(path)` returns one finite device file — a
+  `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still — as
+  `(body, content_type)`, refusing a body over 8 MiB before it is read into
+  memory, and `await client.sys_info()` returns the raw `/jdev/sys/info`
+  diagnostics text exactly as served. Neither the authenticated URL nor the
+  file path ever reaches a log line. The fake Miniserver serves both —
+  `fake.add_file(path, body, content_type=...)` and `fake.set_sys_info(text)`
+  — so a consumer test can exercise them without a Miniserver on the network
+  (WP-L.1).
+
 - The fake Miniserver and the integration harness can push a weather table:
   `FakeMiniserver.push_weather(entry)` and `MiniserverHarness.push_weather(entry)`
   broadcast one weather record as the Miniserver's identifier-7 weather event,

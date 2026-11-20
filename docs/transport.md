@@ -291,6 +291,27 @@ control is refused with `LoxoneLockedError` before sending.
 `secured_details(uuid)` reads the stream credentials `fenc`-encrypted and
 returns a mapping that is never logged.
 
+## Device reads
+
+`fetch_file(path)` GETs one finite device file — a
+`camimage/{uuidAction}/{timestamp}` bell picture, an intercom still — and
+returns `(body, content_type)` (transport §5.7). It is a plain-HTTP read, not
+a websocket command: a fresh `jdev/sys/getkey` challenge, then the file at
+`{path}?autht={tokenHash}&user={user}`, the HMAC computed with the algorithm
+the token was minted under (`TokenData.hash_alg`). A body over
+`MAX_FETCH_BYTES` is refused **before it is read** — the declared
+`Content-Length` first, and a bounded streaming read for a missing or lying
+one — with `LoxoneProtocolError(reason="oversize-body")`. The URL carries the
+credential, so neither the URL nor the raw path is ever logged: the one line
+a refused read writes is the route word and the byte count (§9.1). Whether
+every generation serves these non-`/jdev` routes with the token form is
+unobserved (**LC-F.12-5**); the auth construction lives behind the single
+helper `file_fetch_url`, the flip point when hardware says otherwise.
+
+`sys_info()` returns the raw `/jdev/sys/info` text — no parsing, no size cap,
+no BOM stripping, all of which belong to the structure/control layer — and
+nothing in the library polls it (contract: `sys_info()`).
+
 ## Remote Connect
 
 Pass `remote_serial=` to dial through Loxone's cloud. The target is resolved
@@ -313,6 +334,7 @@ of the final URL); the websocket then dials the scheme of the adopted target
 | HTTP 500 / 503 / 901 | `LoxoneConnectionError` / `LoxoneOutOfServiceError` / `LoxoneSlotsExhaustedError` |
 | refused, DNS, reset / timeout | `LoxoneConnectionError` / `LoxoneTimeoutError` (after three tries, 1 s and 2 s apart) |
 | HTML 404 page | `LoxoneUnsupportedError(reason="route-unknown")` |
+| device file over `MAX_FETCH_BYTES` | `LoxoneProtocolError(reason="oversize-body")`, refused before the body is read |
 | firmware below 10.2 | `LoxoneUnsupportedError(reason="firmware-below-floor")`, before the socket opens |
 | bad address or contradiction | `LoxoneConnectionError` with `reason` `url-scheme`, `url-host`, `url-choice`, `probe-reply-unparsable`, `remote-status-<n>`, `remote-port-closed` or `tls-target-no-serial` |
 | close 4003 / 4006 | `LoxoneUserBlockedError` / `LoxoneUserDisabledError` (on a later pass: the policy table above) |
