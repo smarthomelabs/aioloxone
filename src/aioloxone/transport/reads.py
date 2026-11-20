@@ -47,7 +47,12 @@ from typing import TYPE_CHECKING, Final
 
 import aiohttp
 
-from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
+from aioloxone.errors import (
+    LoxoneArgumentError,
+    LoxoneConnectionError,
+    LoxoneProtocolError,
+    LoxoneTimeoutError,
+)
 from aioloxone.protocol import crypto
 from aioloxone.protocol.commands import percent_encode_credential
 from aioloxone.protocol.crypto import HashAlg
@@ -92,6 +97,29 @@ def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str)
 def _request_error(message: str, *, reason: str | None = None) -> LoxoneProtocolError:
     """Build a body-level protocol refusal carrying no URL, path or credential."""
     return LoxoneProtocolError(message, reason=reason)
+
+
+def _checked_path(path: str) -> None:
+    """Refuse a path that cannot ride the token form before any byte is sent.
+
+    Contract §Errors, the `LoxoneArgumentError` row: a command refused **before
+    sending** because an argument is outside its documented domain
+    (``reason="argument_out_of_range"``), and it never reaches the wire. A
+    ``?`` splices into the token query, a ``#`` pushes the credential into the
+    fragment, a ``..`` segment walks the route elsewhere, a scheme or a leading
+    ``//`` repoints the request at another host, and control characters are
+    never part of a device path (review finding 7).
+    """
+    outside_domain = (
+        any(char in path for char in "?#")
+        or ".." in path.split("/")
+        or "://" in path
+        or path.startswith("//")
+        or any(not char.isprintable() for char in path)  # control characters and DEL
+    )
+    if outside_domain:
+        message = "the device file path cannot ride the token form"
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
 
 
 def _oversize() -> LoxoneProtocolError:
@@ -269,12 +297,15 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         The body and the reply's ``Content-Type``.
 
     Raises:
+        LoxoneArgumentError: ``path`` cannot ride the token form, refused
+            before anything is sent (contract §Errors).
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
             ``max_bytes``, refused before it is read.
         LoxoneAuthError: the token form was refused (HTTP 401/403 through §3.6).
         LoxoneTimeoutError: a GET did not answer inside ``timeout``.
         LoxoneConnectionError: unreachable, or a failed TLS handshake.
     """
+    _checked_path(path)  # refused before sending: not even the getkey leaves (contract §Errors)
     key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
     token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
     url = file_fetch_url(target, path, user=user, token_hash=token_hash)

@@ -21,6 +21,7 @@ from aiohttp import web
 
 from aioloxone.contract import TokenData
 from aioloxone.errors import (
+    LoxoneArgumentError,
     LoxoneAuthError,
     LoxoneConnectionError,
     LoxoneInvalidCredentialsError,
@@ -286,6 +287,37 @@ async def test_a_chunked_oversize_body_trickling_in_is_refused(
     with pytest.raises(LoxoneProtocolError) as refused:
         await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=250)
     assert refused.value.reason == "oversize-body"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "camimage?x=1",  # would splice into the token query (review finding 7)
+        "camimage#frag",  # would push autht into the fragment
+        "camimage/../../etc/passwd",  # a traversal segment
+        "http://evil.invalid/x",  # a scheme repoints at another host
+        "//evil.invalid/x",  # a leading // does the same
+        "camimage/\x01x",  # a control character is never part of a device path
+    ],
+)
+async def test_a_path_that_cannot_ride_the_url_is_refused_before_anything_is_sent(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], path: str
+) -> None:
+    """Contract §Errors, `LoxoneArgumentError` row: refused **before sending**, never reaches the wire."""
+    hits: list[str] = []
+
+    async def _seen(request: web.Request) -> web.Response:
+        hits.append(request.path)
+        return web.Response(text="never")
+
+    app = _getkey_app()
+    app.router.add_get("/{rest:.*}", _seen)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneArgumentError) as refused:  # also a ValueError, per the contract row
+        await reads.fetch_file(http, target, ssl=False, path=path, user="u", token=_token())
+    assert refused.value.reason == "argument_out_of_range"
+    assert isinstance(refused.value, ValueError)
+    assert hits == []  # not even the getkey was sent
 
 
 async def test_sys_info_maps_a_refusal_through_the_error_table(
