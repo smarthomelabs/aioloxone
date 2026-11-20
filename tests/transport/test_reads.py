@@ -335,6 +335,24 @@ async def test_sys_info_maps_a_refusal_through_the_error_table(
 # ------------------------------------------------------------- the getkey answer shapes
 
 
+async def test_a_getkey_answer_that_is_not_hex_refuses(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A key outside the hex domain is the unusable-challenge refusal, never a raw `ValueError`.
+
+    auth.md §6.4's word: "a failed or unusable salt reply fails its own entry
+    only (reasons `salt-rejected`, `salt-unusable`)" - the contract wraps
+    transport exceptions at the boundary, and a `ValueError` from `fromhex`
+    is a programming-visible escape (review finding 8).
+    """
+    app = web.Application()
+    app.router.add_get("/jdev/sys/getkey", _reply(text=_ll_reply("not-a-hex-key!")))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.reason == "salt-unusable"
+
+
 async def test_a_dict_shaped_getkey_answer_carries_the_key(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:

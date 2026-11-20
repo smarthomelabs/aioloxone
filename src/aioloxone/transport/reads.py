@@ -208,7 +208,19 @@ async def _get_key(
     if not key:
         message = "the getkey answer carries no usable key"
         raise _request_error(message, reason="salt-unusable")
+    if not _is_hex(key):
+        message = "the getkey answer carries a key that is not hex"
+        raise _request_error(message, reason="salt-unusable")
     return key
+
+
+def _is_hex(value: str) -> bool:
+    """Whether the value is in ``bytes.fromhex``'s domain — the shape ``hmac_hex`` needs."""
+    try:
+        bytes.fromhex(value)
+    except ValueError:
+        return False
+    return True
 
 
 async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and timeout: one bounded read
