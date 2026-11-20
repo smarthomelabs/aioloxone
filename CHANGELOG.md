@@ -19,8 +19,14 @@ connected.
   `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still — as
   `(body, content_type)`, refusing a body over 8 MiB before it is read into
   memory, and `await client.sys_info()` returns the raw `/jdev/sys/info`
-  diagnostics text exactly as served. Neither the authenticated URL nor the
-  file path ever reaches a log line. The fake Miniserver serves both —
+  diagnostics text exactly as served. Both ride the HTTP token form; a
+  refused read maps through the status table, so a 401 on either is a
+  `LoxoneInvalidCredentialsError` (a refused read, not a reauth trigger).
+  Neither the authenticated URL nor the file path ever reaches a log line.
+  `MiniserverSession` gained the two `fetch_file` and `sys_info` members —
+  additive, a MINOR, but a consumer that implements the protocol itself (a
+  hand-written fake session, checked with `isinstance`) must add both before
+  the check passes again. The fake Miniserver serves both —
   `fake.add_file(path, body, content_type=...)` and `fake.set_sys_info(text)`
   — so a consumer test can exercise them without a Miniserver on the network
   (WP-L.1).
