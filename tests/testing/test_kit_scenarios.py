@@ -334,6 +334,20 @@ async def test_kit_file_fetch_autht(
     assert "123" not in caplog.text
 
 
+async def test_kit_sys_info_rides_the_token_form(client_session: aiohttp.ClientSession) -> None:
+    """The session authenticates ``sys_info`` like the file family: plain getkey, then ``?autht=`` (LC-L.1-1).
+
+    Owner decision of 2026-11-20: the diagnostics read rides the same HTTP token
+    form as ``fetch_file``; whether devices answer that form is **LC-L.1-1**.
+    """
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        await harness.session.sys_info()
+        http_routes = [command.route for command in harness.fake.sent if command.transport == "http"]
+    assert http_routes[-1] == "jdev/sys/info"
+    assert http_routes[-2] == "jdev/sys/getkey"  # a fresh one-time key immediately before the read
+
+
 async def test_kit_sys_info_returns_the_raw_text(client_session: aiohttp.ClientSession) -> None:
     """``sys_info`` hands out the raw ``/jdev/sys/info`` text unchanged, BOM included (transport §5.7)."""
     payload = '﻿<?xml version="1.0"?><MiniserverInfo Version="17.0.0.0"/>'

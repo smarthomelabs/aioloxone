@@ -161,6 +161,28 @@ async def test_sys_info_is_xml_that_no_ll_parse_accepts(client_session: aiohttp.
     assert refused.value.reason == "ll-unparsable"
 
 
+async def test_sys_info_over_http_is_behind_the_gate(client_session: aiohttp.ClientSession, make_fake: Make) -> None:
+    """Testing §3: the gate enforces what the device enforces — an unauthenticated ``sys/info`` is 401."""
+    fake = await make_fake()
+    assert (await _get(client_session, f"{fake.url}/jdev/sys/info"))[0] == 401
+
+
+async def test_sys_info_answers_the_token_form_and_refuses_a_wrong_hmac(
+    raw: Connect, client_session: aiohttp.ClientSession
+) -> None:
+    """The token form serves the diagnostics text exactly like the file family; a wrong HMAC is refused."""
+    client = await _login_token(raw)
+    fake = client.fake
+    key = await _http_key(client_session, fake)
+    wrong = f"{fake.url}/jdev/sys/info?autht={hmac_hex(HashAlg.SHA256, key, 'not-the-token')}&user=loxone"
+    assert (await _get(client_session, wrong))[0] == 401
+    fresh = await _http_key(client_session, fake)
+    good = f"{fake.url}/jdev/sys/info?autht={hmac_hex(HashAlg.SHA256, fresh, client.token or '')}&user=loxone"
+    status, text = await _get(client_session, good)
+    assert status == 200
+    assert text.startswith("﻿<?xml")  # the raw tree, BOM and all, not an LL reply
+
+
 async def test_a_handler_without_a_reply_leaves_the_core_answer(
     client_session: aiohttp.ClientSession, make_fake: Make
 ) -> None:

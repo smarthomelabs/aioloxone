@@ -34,6 +34,9 @@ what is buffered — both as ``LoxoneProtocolError`` with reason
 ``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing,
 no size cap and no BOM handling here — those belong to ``controls/system.md``
 (``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). Nothing in the library polls it.
+Its carrier is the file family's HTTP token form — the owner decision of
+2026-11-20, [I] and pinned by **LC-L.1-1** — chosen in :func:`sys_info_url`
+alone.
 
 The HTTP status → error mapping is transport §3.6's one table, reused from
 :func:`aioloxone.transport.http.http_error`; transport failures and timeouts are
@@ -71,7 +74,7 @@ if TYPE_CHECKING:
     from aioloxone.contract import TokenData
     from aioloxone.transport.http import SslArgument
 
-__all__ = ["fetch_file", "file_fetch_url", "sys_info"]
+__all__ = ["fetch_file", "file_fetch_url", "sys_info", "sys_info_url"]
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -90,11 +93,31 @@ def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str)
     """Return the authenticated device-file URL (transport §5.7, **LC-F.12-5**).
 
     ``{path}?autht={tokenHash}&user={user}`` against the adopted ``target``: the
-    single place the query is assembled, so it is the single place to flip if
-    **LC-F.12-5** finds another form. The result carries a credential — it is
-    returned, never logged (transport §9.1). ``token_hash`` is lower-case hex
-    (auth §3.2); the user rides auth §3.5's one credential encoder (F#8), not
-    a form encoder, so a space is ``%20`` and never ``+``.
+    single place the file family's URL is assembled, so it is the single place
+    to flip if **LC-F.12-5** finds another form. The result carries a
+    credential — it is returned, never logged (transport §9.1).
+    """
+    return _token_form_url(target, path, user=user, token_hash=token_hash)
+
+
+def sys_info_url(target: DialTarget, *, user: str, token_hash: str) -> str:
+    """Return the authenticated ``/jdev/sys/info`` URL — the route-choice helper, [I] **LC-L.1-1**.
+
+    The single place the diagnostics read's carrier and auth form are chosen.
+    The spec names no form for this route (testing §2 limits ``?autht=`` to the
+    file family, transport §3.4 rules basic auth out as a client path); the
+    owner decision of 2026-11-20 rides it the file family's token form, pending
+    **LC-L.1-1**. If hardware answers differently, this function is the flip.
+    """
+    return _token_form_url(target, _SYS_INFO_PATH, user=user, token_hash=token_hash)
+
+
+def _token_form_url(target: DialTarget, path: str, *, user: str, token_hash: str) -> str:
+    """Assemble ``{path}?autht={tokenHash}&user={user}`` — the one place the query is built.
+
+    ``token_hash`` is lower-case hex (auth §3.2); the user rides auth §3.5's
+    one credential encoder (F#8), not a form encoder, so a space is ``%20``
+    and never ``+``.
     """
     query = f"autht={token_hash}&user={percent_encode_credential(user)}"
     return f"{http_url(target, path)}?{query}"
@@ -365,72 +388,58 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         raise
 
 
-async def sys_info(
+async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credentials and the timeout
     session: aiohttp.ClientSession,
     target: DialTarget,
     *,
     ssl: SslArgument,
+    user: str,
+    token: TokenData,
     request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
 ) -> str:
     """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
+
+    Two GETs like ``fetch_file``: a plain ``jdev/sys/getkey``, then the route
+    on :func:`sys_info_url`'s token form — the same carrier as the file family
+    (owner decision of 2026-11-20, **LC-L.1-1**).
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession``.
+        target: The session's adopted dial target (transport §2.5).
+        ssl: The aiohttp ``ssl`` value the caller decided (§1.2).
+        user: The Miniserver user the token was issued for.
+        token: The session's current token; its ``hash_alg`` hashes the request.
+        request_timeout: Seconds each GET may take.
 
     Raises:
         LoxoneError: as :func:`_sys_info`; every failure writes §9.1's one
         DEBUG line for this read before it is raised.
     """
     try:
-        return await _sys_info(session, target, ssl=ssl, request_timeout=request_timeout)
+        return await _sys_info(session, target, ssl=ssl, user=user, token=token, request_timeout=request_timeout)
     except LoxoneError as failure:
         _log_failed_read(_SYS_INFO_PATH, failure, 0)
         raise
 
 
-async def _sys_info(
+async def _sys_info(  # noqa: PLR0913 - the same GET surface as sys_info, one step deeper
     session: aiohttp.ClientSession,
     target: DialTarget,
     *,
     ssl: SslArgument,
+    user: str,
+    token: TokenData,
     request_timeout: float,
 ) -> str:
-    """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
+    """Do the two authenticated GETs behind :func:`sys_info`.
 
     No parsing, no size cap, no BOM strip: those belong to ``controls/system.md``
-    (``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). The body is decoded as UTF-8
-    (never ``utf-8-sig``) so a leading byte-order mark survives untouched.
-
-    Args:
-        session: The caller's ``aiohttp.ClientSession``.
-        target: The session's adopted dial target (transport §2.5).
-        ssl: The aiohttp ``ssl`` value the caller decided (§1.2).
-        request_timeout: Seconds the GET may take.
-
-    Returns:
-        The diagnostics text exactly as served.
-
-    Raises:
-        LoxoneAuthError: the route refused (HTTP 401/403 through §3.6).
-        LoxoneTimeoutError: the request did not answer inside ``timeout``.
-        LoxoneConnectionError: unreachable, or a failed TLS handshake.
+    (``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). The text arrives through
+    :func:`_get`, whose UTF-8 decode (aiohttp's default charset, never
+    ``utf-8-sig``) leaves a leading byte-order mark untouched.
     """
-    try:
-        async with session.get(
-            http_url(target, _SYS_INFO_PATH),
-            ssl=ssl,
-            timeout=aiohttp.ClientTimeout(total=request_timeout),
-            allow_redirects=False,
-        ) as response:
-            if response.status != _CODE_OK:
-                text = await response.text(errors="replace")
-                html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
-                raise http_error(response.status, html_404=html_404)
-            raw = await response.read()
-    except TimeoutError:
-        message = "the Miniserver did not answer the sys_info request in time"
-        raise LoxoneTimeoutError(message) from None
-    except aiohttp.ClientSSLError:
-        message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from None
-    except aiohttp.ClientError:
-        message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from None
-    return raw.decode("utf-8", errors="replace")
+    key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
+    token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
+    url = sys_info_url(target, user=user, token_hash=token_hash)
+    text, _ = await _get(session, url, ssl=ssl, request_timeout=request_timeout)
+    return text

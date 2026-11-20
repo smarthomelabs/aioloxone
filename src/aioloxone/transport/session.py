@@ -785,6 +785,10 @@ class MiniserverClient:
     async def sys_info(self) -> str:
         """Return the raw ``/jdev/sys/info`` text unchanged (transport §5.7).
 
+        Rides the file family's HTTP token form: a plain ``jdev/sys/getkey``,
+        then the route on ``reads.sys_info_url``'s authenticated form — the
+        owner decision of 2026-11-20, pinned by **LC-L.1-1**.
+
         No parsing, no size cap, no BOM strip: those belong to the structure/
         control layer (``controls/system.md``). Nothing in the library polls it.
 
@@ -797,7 +801,11 @@ class MiniserverClient:
             LoxoneTimeoutError: the request did not answer inside the timeout.
         """
         dial = self._device_dial()
-        return await reads.sys_info(self._http, dial, ssl=self._aiohttp_ssl())
+        token = self._token_data
+        if token is None:  # pragma: no cover - a pass that resolved a target authenticated and holds a token
+            message = "no token to sign the sys_info request with; await connect() first"
+            raise LoxoneConnectionError(message)
+        return await reads.sys_info(self._http, dial, ssl=self._aiohttp_ssl(), user=self._user, token=token)
 
     # ------------------------------------------------------------- HTTP phase
 

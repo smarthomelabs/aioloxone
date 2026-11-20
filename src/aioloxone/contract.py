@@ -887,8 +887,10 @@ class MiniserverSession(Protocol):
     async def sys_info(self) -> str:
         """Return the raw ``/jdev/sys/info`` text [O R4 §2.12] (`docs/contract.md`).
 
-        Parsing, the size cap and BOM handling belong to the structure/control
-        layer, not here, and nothing in the library polls it.
+        Rides the file family's HTTP token form (a plain ``jdev/sys/getkey``,
+        then ``?autht=``) — the owner decision of 2026-11-20, pinned by
+        **LC-L.1-1**. Parsing, the size cap and BOM handling belong to the
+        structure/control layer, not here, and nothing in the library polls it.
 
         Returns:
             The diagnostics text exactly as served.

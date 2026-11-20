@@ -83,6 +83,12 @@ def _file_app(handler: Callable[[web.Request], Any]) -> web.Application:
     return app
 
 
+def _sys_info_app(handler: Callable[[web.Request], Any]) -> web.Application:
+    app = _getkey_app()
+    app.router.add_get("/jdev/sys/info", handler)
+    return app
+
+
 @pytest.fixture
 def dead_target() -> DialTarget:
     """A loopback port just released: nothing listens there, the classic refusal case."""
@@ -241,12 +247,17 @@ async def test_sys_info_returns_the_raw_text_bom_included(
 ) -> None:
     """``sys_info`` decodes UTF-8 without stripping the BOM: the text passes through unchanged (§5.7)."""
     payload = '\ufeff<?xml version="1.0"?><MiniserverInfo/>'.encode()
+    seen: dict[str, str] = {}
 
-    app = web.Application()
-    app.router.add_get("/jdev/sys/info", _reply(body=payload))
-    target: DialTarget = await serve(app)
-    text = await reads.sys_info(http, target, ssl=False)
+    async def _info(request: web.Request) -> web.Response:
+        seen.update(request.query)
+        return web.Response(body=payload)
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    text = await reads.sys_info(http, target, ssl=False, user="u", token=_token())
     assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
+    assert seen.get("user") == "u"
+    assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
 
 
 async def test_a_multi_chunk_body_arrives_whole(
@@ -366,11 +377,9 @@ async def test_a_failed_sys_info_writes_one_debug_line(
 ) -> None:
     """The other §5.7 read gets its own one line: every sys_info failure is logged once (§9.1)."""
     caplog.set_level(logging.DEBUG)
-    app = web.Application()
-    app.router.add_get("/jdev/sys/info", _reply(status=401))
-    target: DialTarget = await serve(app)
+    target: DialTarget = await serve(_sys_info_app(_reply(status=401)))
     with pytest.raises(LoxoneInvalidCredentialsError):
-        await reads.sys_info(http, target, ssl=False)
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
     lines = [r.getMessage() for r in caplog.records if r.name.startswith("aioloxone")]
     assert len(lines) == 1
     assert "route jdev" in lines[0]
@@ -425,11 +434,9 @@ async def test_sys_info_maps_a_refusal_through_the_error_table(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:
     """A refused ``/jdev/sys/info`` is the transport §3.6 class, not a raw status."""
-    app = web.Application()
-    app.router.add_get("/jdev/sys/info", _reply(status=401))
-    target: DialTarget = await serve(app)
+    target: DialTarget = await serve(_sys_info_app(_reply(status=401)))
     with pytest.raises(LoxoneInvalidCredentialsError) as refused:  # http_error(401): the password-rejected class
-        await reads.sys_info(http, target, ssl=False)
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
     assert refused.value.code == 401
 
 
@@ -644,29 +651,25 @@ async def test_sys_info_to_a_tls_target_that_speaks_plain_refuses(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:
     """A ``sys_info`` whose TLS handshake fails is a connection refusal, not a raw SSL error."""
-    app = web.Application()
-    app.router.add_get("/jdev/sys/info", _reply(text="x"))
-    target: DialTarget = await serve(app)
+    target: DialTarget = await serve(_sys_info_app(_reply(text="x")))
     tls = dataclasses.replace(target, scheme="https")
     with pytest.raises(LoxoneConnectionError, match="TLS handshake"):
-        await reads.sys_info(http, tls, ssl=True)
+        await reads.sys_info(http, tls, ssl=True, user="u", token=_token())
 
 
 async def test_sys_info_to_an_unreachable_port_refuses(http: aiohttp.ClientSession, dead_target: DialTarget) -> None:
     """A ``sys_info`` against nothing listening is the §3.6 connection refusal."""
     with pytest.raises(LoxoneConnectionError, match="unreachable"):
-        await reads.sys_info(http, dead_target, ssl=False)
+        await reads.sys_info(http, dead_target, ssl=False, user="u", token=_token())
 
 
 async def test_a_slow_sys_info_times_out(http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]) -> None:
     """A ``/jdev/sys/info`` that never answers inside the request budget is a LoxoneTimeoutError."""
-    app = web.Application()
 
     async def _slow(_request: web.Request) -> web.Response:
         await asyncio.sleep(1)
         return web.Response(text="never")
 
-    app.router.add_get("/jdev/sys/info", _slow)
-    target: DialTarget = await serve(app)
+    target: DialTarget = await serve(_sys_info_app(_slow))
     with pytest.raises(LoxoneTimeoutError):
-        await reads.sys_info(http, target, ssl=False, request_timeout=0.05)
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), request_timeout=0.05)

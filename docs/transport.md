@@ -300,17 +300,24 @@ a websocket command: a fresh `jdev/sys/getkey` challenge, then the file at
 `{path}?autht={tokenHash}&user={user}`, the HMAC computed with the algorithm
 the token was minted under (`TokenData.hash_alg`). A body over
 `MAX_FETCH_BYTES` is refused **before it is read** — the declared
-`Content-Length` first, and a bounded streaming read for a missing or lying
-one — with `LoxoneProtocolError(reason="oversize-body")`. The URL carries the
-credential, so neither the URL nor the raw path is ever logged: the one line
-a refused read writes is the route word and the byte count (§9.1). Whether
+`Content-Length` first, then the bound enforced on the running total as the
+pieces accumulate to EOF — with `LoxoneProtocolError(reason="oversize-body")`.
+The URL carries the credential, so neither the URL nor the raw path is ever
+logged and no error carries it as a cause: each failed read writes one DEBUG
+line (§9.1) with the route word, the refusal word and the byte count, and
+each is raised `from None`. Whether
 every generation serves these non-`/jdev` routes with the token form is
 unobserved (**LC-F.12-5**); the auth construction lives behind the single
 helper `file_fetch_url`, the flip point when hardware says otherwise.
 
 `sys_info()` returns the raw `/jdev/sys/info` text — no parsing, no size cap,
 no BOM stripping, all of which belong to the structure/control layer — and
-nothing in the library polls it (contract: `sys_info()`).
+nothing in the library polls it (contract: `sys_info()`). It rides the same
+carrier as the file family — a plain `jdev/sys/getkey`, then the route on the
+token form — the owner decision of 2026-11-20, chosen in the one helper
+`sys_info_url` and pinned by **LC-L.1-1**. A 401 on either read maps through
+§3.6 to `LoxoneInvalidCredentialsError` — it says the *read* was refused, and
+is not by itself a reauth trigger (open owner question, `WP-L.1` report).
 
 ## Remote Connect
 

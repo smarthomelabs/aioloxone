@@ -744,6 +744,7 @@ class FakeMiniserver:
         self._files: dict[str, tuple[bytes, str]] = {
             path.strip("/").lower(): (body, content_type) for path, (body, content_type) in self.config.files.items()
         }
+        self._sys_info_text: str | None = self.config.sys_info_text  # instance-level: never mutate shared config
         self._user_salts: dict[str, Salt] = {}
         self._visu_salts: dict[str, Salt] = {}
         self._ll401_knob: LlCode401 | None = self.config.ll_code_401
@@ -904,8 +905,13 @@ class FakeMiniserver:
         self._files[path.strip("/").lower()] = (body, content_type)
 
     def set_sys_info(self, text: str | None) -> None:
-        """Set the raw ``/jdev/sys/info`` answer (transport §5.7); ``None`` restores the default tree."""
-        self.config.sys_info_text = text
+        """Set the raw ``/jdev/sys/info`` answer (transport §5.7); ``None`` restores the default tree.
+
+        The override lives on this instance, never on the (possibly shared)
+        config, and answers both carriers: the HTTP route and the websocket
+        command run through :meth:`_sys_info`.
+        """
+        self._sys_info_text = text
 
     def revoke_token(self, token: str) -> None:
         """Forget ``token`` without a ``killtoken`` (§5.5, K4).
@@ -1716,7 +1722,13 @@ class FakeMiniserver:
         return _ll("dev/cfg/apiKey", "{" + ", ".join(fields_) + "}", 200)
 
     def _sys_info(self) -> str:
-        """``/jdev/sys/info``: synthetic BOM-prefixed XML, never an ``LL`` reply (controls/system.md)."""
+        """``/jdev/sys/info``: synthetic BOM-prefixed XML, never an ``LL`` reply (controls/system.md).
+
+        The instance override from :meth:`set_sys_info` answers both carriers —
+        the HTTP route and the websocket command run through this one method.
+        """
+        if self._sys_info_text is not None:
+            return self._sys_info_text
         return _SYS_INFO_XML.format(version=self.config.firmware_version, name=self.config.device_name)
 
     def _certificate_chain(self) -> str:
@@ -1779,15 +1791,6 @@ class FakeMiniserver:
             key = self._stream.hex(_KEY_HEX_CHARS)
             self._http_keys[key] = 0
             return web.Response(status=200, text=_ll("dev/sys/getkey", key, 200))
-        if lowered == "jdev/sys/info":
-            # The undocumented diagnostics text (transport §5.7): served as stored,
-            # BOM and all; parsing is the consumer's (controls/system.md). Served
-            # like the other sys endpoints, ungated, so a consumer can read it.
-            self._record(conn, path, transport="http")
-            text = self.config.sys_info_text
-            if text is None:
-                text = self._sys_info()
-            return web.Response(status=200, text=text)
         if lowered.startswith(("jdev/", "data/")) and self._ll_route_fault(path) is not None:
             await self._execute(conn, path, encrypted=False, fenc=False, transport="http", gate=False)
             return None
@@ -1796,7 +1799,9 @@ class FakeMiniserver:
             # §3.4); the status command is websocket-only (transport §3.5).
             self._record(conn, path, transport="http")
             return web.Response(status=401) if lowered.startswith("data/") else _status_response(404)
-        if "autht" in request.query and not lowered.startswith("jdev/"):
+        if "autht" in request.query and (not lowered.startswith("jdev/") or lowered == "jdev/sys/info"):
+            # The token form carries the file family and, per the owner decision
+            # of 2026-11-20 (LC-L.1-1), the jdev/sys/info diagnostics read.
             served = self._http_file(request, conn, path, lowered)
             if served is not None:
                 return served
@@ -1810,20 +1815,21 @@ class FakeMiniserver:
         return None
 
     def _http_file(self, request: web.Request, conn: _Connection, path: str, lowered: str) -> web.StreamResponse | None:
-        """Refuse or serve a device file on the ``?autht=`` token form (transport §5.7).
+        """Refuse or serve a read on the ``?autht=`` token form (transport §5.7).
 
-        Returns a finished response to refuse (no valid token form) or to serve a
-        registered file; ``None`` when the token form passed but the path is not
-        a registered file, so the caller answers it as a command (a handler).
+        Returns a finished response to refuse (no valid token form) or to serve
+        a registered file; ``None`` when the token form passed but the path is
+        not a registered file — ``jdev/sys/info`` (owner decision 2026-11-20,
+        LC-L.1-1) and any handler route then continue as a command.
         """
         if not self._file_auth(request):
             self._record(conn, path, transport="http")
             return web.Response(status=401)
         conn.authenticated, conn.user = True, request.query.get("user")
-        self._record(conn, path, transport="http")
         entry = self._files.get(lowered)
         if entry is None:
-            return None
+            return None  # _execute records the continued command once
+        self._record(conn, path, transport="http")
         body, content_type = entry
         return web.Response(status=200, body=body, content_type=content_type)
 
