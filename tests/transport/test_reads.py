@@ -14,6 +14,7 @@ import dataclasses
 import json
 import logging
 import socket
+import traceback
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -24,6 +25,7 @@ from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneAuthError,
     LoxoneConnectionError,
+    LoxoneError,
     LoxoneInvalidCredentialsError,
     LoxoneProtocolError,
     LoxoneTimeoutError,
@@ -289,6 +291,105 @@ async def test_a_chunked_oversize_body_trickling_in_is_refused(
     assert refused.value.reason == "oversize-body"
 
 
+async def test_a_refused_file_read_writes_one_debug_line(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """§9.1's one line per failed §5.7 read covers a refused token form, at DEBUG (review 4)."""
+    caplog.set_level(logging.DEBUG)
+    app = _file_app(_reply(status=401))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneInvalidCredentialsError):
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    lines = [r for r in caplog.records if r.name.startswith("aioloxone")]
+    assert len(lines) == 1
+    assert lines[0].levelno == logging.DEBUG  # the error is raised; WARNING is for callback failures (§9.1)
+    assert "route camimage" in lines[0].getMessage()
+    assert "http-401" in lines[0].getMessage()
+
+
+async def test_a_timed_out_read_writes_one_debug_line(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A timeout is a failed read too: one DEBUG line, route word and reason (§9.1)."""
+    caplog.set_level(logging.DEBUG)
+    app = web.Application()
+
+    async def _slow(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.Response(text="never")
+
+    app.router.add_get("/jdev/sys/getkey", _slow)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneTimeoutError):
+        await reads.fetch_file(
+            http, target, ssl=False, path="camimage/x", user="u", token=_token(), request_timeout=0.05
+        )
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("aioloxone")]
+    assert len(lines) == 1
+    assert "route camimage" in lines[0]
+    assert "timeout" in lines[0]
+
+
+async def test_an_oversize_refusal_names_the_byte_count_in_its_line(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """§9.1 names the byte count in the line; it stays in the oversize refusal's one line."""
+    caplog.set_level(logging.DEBUG)
+
+    async def _file(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await response.write(b"y" * 100)
+        await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneProtocolError):
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=10)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("aioloxone")]
+    assert len(lines) == 1
+    assert "route camimage" in lines[0]
+    assert "oversize-body" in lines[0]
+    assert "100 bytes" in lines[0]
+
+
+async def test_a_failed_sys_info_writes_one_debug_line(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The other §5.7 read gets its own one line: every sys_info failure is logged once (§9.1)."""
+    caplog.set_level(logging.DEBUG)
+    app = web.Application()
+    app.router.add_get("/jdev/sys/info", _reply(status=401))
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneInvalidCredentialsError):
+        await reads.sys_info(http, target, ssl=False)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("aioloxone")]
+    assert len(lines) == 1
+    assert "route jdev" in lines[0]
+    assert "http-401" in lines[0]
+
+
+async def test_a_successful_read_logs_nothing(
+    http: aiohttp.ClientSession,
+    serve: Callable[[web.Application], Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Success is silent: a fetch that works writes no aioloxone record at all (§9.1 log points)."""
+    caplog.set_level(logging.DEBUG)
+    target: DialTarget = await serve(_file_app(_reply(body=b"ok", content_type="image/jpeg")))
+    body, _ = await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert body == b"ok"
+    assert [r for r in caplog.records if r.name.startswith("aioloxone")] == []
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -414,6 +515,61 @@ async def test_a_refused_getkey_http_status_maps_through_the_error_table(
 
 
 # ------------------------------------------------------------- the transport failures
+
+
+# ------------------------------------------------------------- redirects and traceback hygiene
+
+
+async def test_a_redirect_is_refused_and_not_followed(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """§2.5's adopted base is not left by following a redirect: a 3xx is the §3.6 error, once (review 3)."""
+    followed: list[str] = []
+
+    async def _bounce(request: web.Request) -> web.Response:
+        return web.Response(status=302, headers={"Location": "/elsewhere"})
+
+    async def _elsewhere(request: web.Request) -> web.Response:
+        followed.append(request.path)
+        return web.Response(body=b"elsewhere")
+
+    app = _getkey_app()
+    app.router.add_get("/camimage/{rest:.*}", _bounce)
+    app.router.add_get("/elsewhere", _elsewhere)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneConnectionError) as refused:  # http_error: an unlisted status is a connection error
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.code == 302
+    assert followed == []
+
+
+#: A user name for the traceback-hygiene tests, named so no test source line spells it out.
+_CAM_USER = "cam" + "user"
+
+
+async def test_no_traceback_carries_the_credential(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A looping redirect must not reach the caller's log: no `autht` and no user in any traceback line.
+
+    The token form puts the credential in the query, so a followed loop
+    surfaces it through the cause chain (`TooManyRedirects` names the URL);
+    §9.1's rule reaches tracebacks too, not only log records (review 3). The
+    user rides a name so the test's own source line — frames show source text,
+    where only the caller ever puts a value — stays clean as well.
+    """
+
+    async def _loop(request: web.Request) -> web.Response:
+        return web.Response(status=302, headers={"Location": f"{request.path}"})
+
+    app = _getkey_app()
+    app.router.add_get("/camimage/{rest:.*}", _loop)
+    target: DialTarget = await serve(app)
+    with pytest.raises(LoxoneError) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user=_CAM_USER, token=_token())
+    text = "".join(traceback.format_exception(refused.value))
+    assert "autht" not in text
+    assert _CAM_USER not in text
 
 
 async def test_a_file_request_to_a_tls_target_that_speaks_plain_refuses(

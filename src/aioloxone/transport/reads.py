@@ -21,7 +21,8 @@ generation serves these non-``/jdev`` routes with that form); the flip is local.
 string, so the whole URL and the raw path are unloggable (transport §5.7, §9.1).
 The only line this module writes is transport §9.1's one line per failed §5.7
 read, carrying the *route word* (the leading path segment, the identifying
-segments dropped) and the byte count — never a URL.
+segments dropped), the refusal word and the byte count — at DEBUG, since the
+failure is raised to the caller — never a URL. A successful read logs nothing.
 
 The body of a file is refused **before it is read** when it exceeds
 ``MAX_FETCH_BYTES`` (transport §5.7, §6.4): a declared ``Content-Length`` over
@@ -36,7 +37,11 @@ no size cap and no BOM handling here — those belong to ``controls/system.md``
 
 The HTTP status → error mapping is transport §3.6's one table, reused from
 :func:`aioloxone.transport.http.http_error`; transport failures and timeouts are
-wrapped at this boundary (``raise … from err``).
+wrapped at this boundary — with ``raise … from None``, because the cause of a
+file-GET failure names the credential-carrying URL and §9.1 keeps that out of
+every traceback, not only out of the log. Redirects are never followed: the
+adopted base moves only through §2.6, so a 3xx is an error through the same
+table.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ import aiohttp
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneConnectionError,
+    LoxoneError,
     LoxoneProtocolError,
     LoxoneTimeoutError,
 )
@@ -139,9 +145,36 @@ def _route_word(path: str) -> str:
     return stripped.split("/", 1)[0].lower() if stripped else ""
 
 
-def _log_failed_read(path: str, count: int) -> None:
-    """Write transport §9.1's one line for a failed §5.7 read: route word and byte count."""
-    _LOGGER.warning("device file read refused (route %s): %d bytes", _route_word(path), count)
+def _refusal_word(failure: LoxoneError) -> str:
+    """Return the one word naming a failed read for §9.1's line: reason, code or class."""
+    reason = getattr(failure, "reason", None)
+    if reason:
+        return str(reason)
+    code = getattr(failure, "code", None)
+    if code is not None:
+        return f"http-{code}"
+    return type(failure).__name__.removeprefix("Loxone").lower()
+
+
+def _log_failed_read(path: str, failure: LoxoneError, count: int) -> None:
+    """Write transport §9.1's one line for one failed §5.7 read, once.
+
+    §9.1 asks for *"one line per failed §5.7 read carrying the route word and
+    the byte count — never a URL, whose query carries a credential"*. The count
+    is the body bytes seen — declared or streamed — and 0 when none were; the
+    reason word is the error's own (review 4). DEBUG, not WARNING: the failure
+    is raised to the caller and §9.1 keeps DEBUG detail / INFO summary for
+    raised failures, reserving WARNING for callback exceptions (the level
+    stands as an owner question in the WP-L.1 report).
+    """
+    _LOGGER.debug("device read failed (route %s): %s, %d bytes", _route_word(path), _refusal_word(failure), count)
+
+
+class _BytesSeen:
+    """The running count of body bytes of one read, for §9.1's line."""
+
+    def __init__(self) -> None:
+        self.count = 0
 
 
 def _one_time_key(reply: LLResponse) -> str:
@@ -169,21 +202,23 @@ async def _get(
         LoxoneError: the transport §3.6 class of an answered non-200 status.
     """
     try:
-        async with session.get(url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout)) as response:
+        async with session.get(
+            url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout), allow_redirects=False
+        ) as response:
             text = await response.text(errors="replace")
             if response.status != _CODE_OK:
                 html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
                 raise http_error(response.status, html_404=html_404)
             return text, response.status
-    except TimeoutError as exc:
+    except TimeoutError:
         message = "the Miniserver did not answer the device read in time"
-        raise LoxoneTimeoutError(message) from exc
-    except aiohttp.ClientSSLError as exc:
+        raise LoxoneTimeoutError(message) from None
+    except aiohttp.ClientSSLError:
         message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from exc
-    except aiohttp.ClientError as exc:
+        raise LoxoneConnectionError(message) from None
+    except aiohttp.ClientError:
         message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from exc
+        raise LoxoneConnectionError(message) from None
 
 
 async def _get_key(
@@ -223,14 +258,14 @@ def _is_hex(value: str) -> bool:
     return True
 
 
-async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and timeout: one bounded read
+async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and byte counter
     session: aiohttp.ClientSession,
     url: str,
     *,
     ssl: SslArgument,
-    path: str,
     request_timeout: float,
     max_bytes: int,
+    progress: _BytesSeen,
 ) -> tuple[bytes, str]:
     """GET the authenticated file URL, refusing a body over ``max_bytes`` before it is read.
 
@@ -245,7 +280,9 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and time
         LoxoneError: as :func:`_get`, and the §3.6 class of a non-200 status.
     """
     try:
-        async with session.get(url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout)) as response:
+        async with session.get(
+            url, ssl=ssl, timeout=aiohttp.ClientTimeout(total=request_timeout), allow_redirects=False
+        ) as response:
             content_type = response.headers.get("Content-Type", "")
             if response.status != _CODE_OK:
                 text = await response.text(errors="replace")
@@ -253,27 +290,24 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, path and time
                 raise http_error(response.status, html_404=html_404)
             declared = response.content_length
             if declared is not None and declared > max_bytes:
-                _log_failed_read(path, declared)
+                progress.count = declared
                 raise _oversize()
             buf = bytearray()  # read() returns one buffered chunk — accumulate until EOF
             async for chunk in response.content.iter_chunked(_READ_CHUNK):
                 buf += chunk
+                progress.count = len(buf)
                 if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
-                    _log_failed_read(path, len(buf))
                     raise _oversize()
             body = bytes(buf)
-    except TimeoutError as exc:
+    except TimeoutError:
         message = "the Miniserver did not answer the file request in time"
-        raise LoxoneTimeoutError(message) from exc
-    except aiohttp.ClientSSLError as exc:
+        raise LoxoneTimeoutError(message) from None
+    except aiohttp.ClientSSLError:
         message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from exc
-    except aiohttp.ClientError as exc:
+        raise LoxoneConnectionError(message) from None
+    except aiohttp.ClientError:
         message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from exc
-    if len(body) > max_bytes:
-        _log_failed_read(path, len(body))
-        raise _oversize()
+        raise LoxoneConnectionError(message) from None
     return body, content_type
 
 
@@ -318,10 +352,17 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         LoxoneConnectionError: unreachable, or a failed TLS handshake.
     """
     _checked_path(path)  # refused before sending: not even the getkey leaves (contract §Errors)
-    key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
-    token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
-    url = file_fetch_url(target, path, user=user, token_hash=token_hash)
-    return await _bounded_get(session, url, ssl=ssl, path=path, request_timeout=request_timeout, max_bytes=max_bytes)
+    seen = _BytesSeen()
+    try:
+        key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
+        token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
+        url = file_fetch_url(target, path, user=user, token_hash=token_hash)
+        return await _bounded_get(
+            session, url, ssl=ssl, request_timeout=request_timeout, max_bytes=max_bytes, progress=seen
+        )
+    except LoxoneError as failure:
+        _log_failed_read(path, failure, seen.count)  # §9.1's one line, whichever step failed
+        raise
 
 
 async def sys_info(
@@ -330,6 +371,26 @@ async def sys_info(
     *,
     ssl: SslArgument,
     request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
+) -> str:
+    """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
+
+    Raises:
+        LoxoneError: as :func:`_sys_info`; every failure writes §9.1's one
+        DEBUG line for this read before it is raised.
+    """
+    try:
+        return await _sys_info(session, target, ssl=ssl, request_timeout=request_timeout)
+    except LoxoneError as failure:
+        _log_failed_read(_SYS_INFO_PATH, failure, 0)
+        raise
+
+
+async def _sys_info(
+    session: aiohttp.ClientSession,
+    target: DialTarget,
+    *,
+    ssl: SslArgument,
+    request_timeout: float,
 ) -> str:
     """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
 
@@ -356,19 +417,20 @@ async def sys_info(
             http_url(target, _SYS_INFO_PATH),
             ssl=ssl,
             timeout=aiohttp.ClientTimeout(total=request_timeout),
+            allow_redirects=False,
         ) as response:
             if response.status != _CODE_OK:
                 text = await response.text(errors="replace")
                 html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
                 raise http_error(response.status, html_404=html_404)
             raw = await response.read()
-    except TimeoutError as exc:
+    except TimeoutError:
         message = "the Miniserver did not answer the sys_info request in time"
-        raise LoxoneTimeoutError(message) from exc
-    except aiohttp.ClientSSLError as exc:
+        raise LoxoneTimeoutError(message) from None
+    except aiohttp.ClientSSLError:
         message = "the TLS handshake with the Miniserver failed"
-        raise LoxoneConnectionError(message) from exc
-    except aiohttp.ClientError as exc:
+        raise LoxoneConnectionError(message) from None
+    except aiohttp.ClientError:
         message = "the Miniserver is unreachable"
-        raise LoxoneConnectionError(message) from exc
+        raise LoxoneConnectionError(message) from None
     return raw.decode("utf-8", errors="replace")
