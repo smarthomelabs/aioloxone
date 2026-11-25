@@ -69,7 +69,24 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
 - **Why it matters:** B.29 polls the diagnostics read on a schedule; a
   wrong carrier turns every poll into a `LoxoneInvalidCredentialsError`
   on a healthy entry.
-- **Result:** open
+- **Result:** **fail branch on the observed device** (coordinator, 2026-11-25,
+  one Gen 1 on firmware 17.3.11.10; the Gen 2 half of the check is not run, and
+  part (a) — the unauthenticated GET — was not exercised). The token form
+  (`?autht=…&user=…`, the app token, permission 4, `tokenRights` 1668) does
+  **not** answer the XML: `/jdev/sys/info` returns HTTP 200 with the 66-byte
+  body `{"LL": { "control": "dev/sys/info", "value": "", "Code": "403"}}`. The
+  same command over the authenticated websocket answers
+  `LLResponse(control='dev/sys/info', code=403, value='')` in both plain and
+  `fenc` form. The same user over HTTP basic auth gets HTTP 200,
+  `Content-Type: application/json`, and an XML body with a UTF-8 BOM
+  (2218 bytes) that `controls.system.parse_sys_info` parses (27 children).
+  So on this device the refusal rides the token's rights, not the carrier: the
+  route and the user are fine under basic auth while the token form answers
+  `Code 403`. WP-L.3 turned the silent case into an error: `sys_info()` and
+  `fetch_file()` now raise `LoxoneCommandRejected` (carries `403`, the control
+  echo) on an HTTP 200 carrying an LL refusal instead of handing the envelope
+  to the caller as body text. Whether a Gen 2 answers the token form stays
+  open.
 
 ### F#8. Username percent-encoding: UTF-8 vs latin-1 — owned by A.4
 

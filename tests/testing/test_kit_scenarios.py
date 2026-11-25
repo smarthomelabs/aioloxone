@@ -25,6 +25,7 @@ import pytest
 from aioloxone.contract import AuthRequired, ConnectionState, TokenChanged, TokenData, WeatherEntry, WeatherEvent
 from aioloxone.errors import (
     LoxoneAuthError,
+    LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneInvalidCredentialsError,
     LoxoneTimeoutError,
@@ -374,6 +375,38 @@ async def test_kit_file_fetch_serves_the_registered_content_type(client_session:
         harness.fake.add_file("camimage/0f1e/ping", b"\x89PNG", content_type="image/png")
         body, content_type = await harness.session.fetch_file("camimage/0f1e/ping")
     assert (body, content_type) == (b"\x89PNG", "image/png")
+
+
+async def test_kit_sys_info_refusal_knob_raises_command_rejected(client_session: aiohttp.ClientSession) -> None:
+    """``fake.set_read_refusal(403)`` makes the client see LC-L.1-1's refusal end to end.
+
+    The fake answers the token-form read with the observed 66-byte HTTP 200
+    envelope; the client turns it into ``LoxoneCommandRejected`` carrying the
+    code, and clearing the knob restores the raw text.
+    """
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        harness.fake.set_read_refusal(403)
+        with pytest.raises(LoxoneCommandRejected) as refused:
+            await harness.session.sys_info()
+        assert refused.value.code == 403
+        assert "dev/sys/info" in str(refused.value)  # the fake echoes the route as the device does
+        harness.fake.set_read_refusal(None)
+        assert "MiniserverInfo" in await harness.session.sys_info()
+
+
+async def test_kit_file_fetch_refusal_knob_raises_command_rejected(client_session: aiohttp.ClientSession) -> None:
+    """The same knob refuses a registered device file; clearing it serves the bytes again."""
+    async with _harnessed(client_session) as harness:
+        await harness.session.connect()
+        harness.fake.add_file("camimage/0f1e/456", b"\xff\xd8fake-jpeg", content_type="image/jpeg")
+        harness.fake.set_read_refusal(403)
+        with pytest.raises(LoxoneCommandRejected) as refused:
+            await harness.session.fetch_file("camimage/0f1e/456")
+        assert refused.value.code == 403
+        harness.fake.set_read_refusal(None)
+        body, _content_type = await harness.session.fetch_file("camimage/0f1e/456")
+        assert body == b"\xff\xd8fake-jpeg"
 
 
 async def test_kit_revoke_token(

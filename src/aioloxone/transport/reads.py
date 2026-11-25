@@ -44,6 +44,16 @@ Its carrier is the file family's HTTP token form — the owner decision of
 2026-11-20, [I] and pinned by **LC-L.1-1** — chosen in :func:`sys_info_url`
 alone.
 
+A Miniserver that will not serve a token-form route under the presented rights
+can answer **HTTP 200 with an ``LL`` envelope whose ``Code`` refuses the
+command** — observed live 2026-11-25 on a Gen 1 (firmware 17.3.11.10) for
+``jdev/sys/info`` [O **LC-L.1-1**]. Such a body is a refusal, not reply data:
+:func:`_ll_refusal` recognises it with the one §6 parser
+(:func:`aioloxone.protocol.ll.parse_ll` — no second parser) and both reads
+raise the contract's ``LoxoneCommandRejected`` carrying the code. An envelope
+with a 2xx ``Code`` and every non-envelope body (the XML text, a camera
+still) pass through unchanged, as §5.7 says the raw text is returned.
+
 The HTTP status → error mapping is transport §3.6's one table, reused from
 :func:`aioloxone.transport.http.http_error`; transport failures and timeouts are
 wrapped at this boundary — with ``raise … from None``, because the cause of a
@@ -64,6 +74,7 @@ import aiohttp
 
 from aioloxone.errors import (
     LoxoneArgumentError,
+    LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneError,
     LoxoneProtocolError,
@@ -87,6 +98,14 @@ _LOGGER: Final = logging.getLogger(__name__)
 
 _CODE_OK: Final[int] = 200
 _HTTP_NOT_FOUND: Final[int] = 404
+#: The first status above the 2xx band: an ``LL`` ``Code`` below this and at
+#: or above :data:`_CODE_OK` is a success, every other value is a refusal.
+_CODE_3XX: Final[int] = 300
+
+#: The byte prefix an ``LL`` envelope can start with: whitespace and a UTF-8
+#: BOM before the opening brace. Checked on the bytes so a device file (a
+#: JPEG, a PNG) never goes near the JSON parser at all.
+_ENVELOPE_LEAD: Final[bytes] = b" \t\r\n\x0b\x0c\xef\xbb\xbf"
 
 #: The one-time key request of auth §4.4a, sent plain over HTTP before the file.
 _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
@@ -174,6 +193,49 @@ def _oversize() -> LoxoneProtocolError:
     """
     message = "the device reply is larger than the read limit"
     return _request_error(message, reason="oversize-body")
+
+
+def _ll_refusal(body: bytes) -> LLResponse | None:
+    """Return the refusal inside an HTTP 200 body, or ``None`` when there is none.
+
+    A Miniserver that will not serve a token-form route under the presented
+    rights answers HTTP 200 with an ``LL`` envelope whose ``Code`` refuses the
+    command — observed live 2026-11-25 on a Gen 1 (firmware 17.3.11.10) as the
+    66-byte body ``{"LL": {"control": "dev/sys/info", "value": "",
+    "Code": "403"}}`` [O **LC-L.1-1**]. The one §6 parser decides the shape and
+    accepts every dialect and ``Code``/``code`` spelling (§6.5a); a body that
+    parses to no envelope, parses to nothing at all, carries no code (the
+    parser's synthetic ``0``), or carries a 2xx ``Code`` is ordinary reply
+    data — the XML diagnostics text, a camera still — and passes through
+    unchanged as §5.7 requires.
+    """
+    head = body.lstrip(_ENVELOPE_LEAD)
+    if not head.startswith(b"{"):
+        return None  # cheap byte gate: an image or an XML body never reaches the parser
+    try:
+        reply = parse_ll(head.decode(_DEFAULT_REPLY_CHARSET, errors="replace"))
+    except LoxoneProtocolError:
+        return None  # a brace-open body that is no envelope is reply data, not a refusal
+    if isinstance(reply, LLResponse) and reply.code != 0 and not _CODE_OK <= reply.code < _CODE_3XX:
+        return reply
+    return None
+
+
+def _refused(refusal: LLResponse) -> LoxoneCommandRejected:
+    """Build the contract's error for a non-success ``LL Code`` inside an HTTP 200.
+
+    Contract §Errors, the ``LoxoneCommandRejected`` row — the class named for a
+    "non-success LL ``Code`` (carries ``code``)": the integration's plain
+    ``HomeAssistantError``, never a reauth. The auth family is the wrong answer
+    here [O **LC-L.1-1**]: the same user serves the XML over basic auth while
+    the app token's rights refuse the route, so re-authenticating changes
+    nothing (the same reading auth §8 gives ``token-rights-denied``). The
+    message names the control echo and the code only — never the URL, path,
+    user or token (AGENTS.md rule 2).
+    """
+    control = refusal.control or "the device read"
+    message = f"the Miniserver refused {control} with Code {refusal.code}"
+    return LoxoneCommandRejected(refusal.code, message, reason="ll-refusal")
 
 
 def _route_word(path: str) -> str:
@@ -437,6 +499,8 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
             ``max_bytes``, refused before it is read.
         LoxoneAuthError: the token form was refused (HTTP 401/403 through §3.6).
+        LoxoneCommandRejected: the HTTP 200 body is an ``LL`` envelope with a
+            non-2xx ``Code`` (carries the code; **LC-L.1-1**).
         LoxoneTimeoutError: a GET did not answer inside ``timeout``.
         LoxoneConnectionError: unreachable, or a failed TLS handshake.
     """
@@ -449,6 +513,9 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         body, content_type, _charset = await _bounded_get(
             session, url, ssl=ssl, request_timeout=request_timeout, max_bytes=max_bytes, progress=seen
         )
+        refusal = _ll_refusal(body)
+        if refusal is not None:
+            raise _refused(refusal)  # an HTTP 200 carrying an LL refusal [O LC-L.1-1]
     except LoxoneError as failure:
         _log_failed_read(path, failure, seen.count)  # §9.1's one line, whichever step failed
         raise
@@ -489,6 +556,8 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
     Raises:
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
             ``max_bytes``, refused before it is read.
+        LoxoneCommandRejected: the HTTP 200 body is an ``LL`` envelope with a
+            non-2xx ``Code`` (carries the code; **LC-L.1-1**).
         LoxoneError: as :func:`_sys_info`; every failure writes §9.1's one
         DEBUG line for this read before it is raised.
     """
@@ -528,7 +597,12 @@ async def _sys_info(  # noqa: PLR0913 - the same GET surface as sys_info, one st
     ``MAX_SYS_INFO_BYTES``, is the one ``controls/system.md`` §1 names. The
     decode uses the reply's declared charset — UTF-8 when it declares none or
     names an unknown codec (never ``utf-8-sig``) — so a leading byte-order
-    mark survives untouched.
+    mark survives untouched. An HTTP 200 whose body is an ``LL`` envelope with
+    a non-2xx ``Code`` is a refusal, not the text: :func:`_ll_refusal` turns it
+    into :func:`_refused`' error before any decode [O **LC-L.1-1**].
+
+    Raises:
+        LoxoneCommandRejected: the reply is an ``LL`` refusal envelope.
     """
     key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
     token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
@@ -536,4 +610,7 @@ async def _sys_info(  # noqa: PLR0913 - the same GET surface as sys_info, one st
     body, _content_type, charset = await _bounded_get(
         session, url, ssl=ssl, request_timeout=request_timeout, max_bytes=max_bytes, progress=progress
     )
+    refusal = _ll_refusal(body)
+    if refusal is not None:
+        raise _refused(refusal)  # an HTTP 200 carrying an LL refusal [O LC-L.1-1]
     return body.decode(charset, errors="replace")

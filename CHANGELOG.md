@@ -32,6 +32,13 @@ connected.
   — so a consumer test can exercise them without a Miniserver on the network
   (WP-L.1).
 
+- The fake Miniserver can now refuse those two reads the way a real device
+  does: `fake.set_read_refusal(403)` makes the token-form `sys_info` and every
+  registered `?autht=` file read answer HTTP 200 with an `LL` refusal envelope
+  (the shape observed on **LC-L.1-1**), and `fake.set_read_refusal(None)`
+  restores the bodies, so a consumer test can drive the client's refusal
+  handling without a Miniserver on the network (WP-L.3).
+
 - The fake Miniserver and the integration harness can push a weather table:
   `FakeMiniserver.push_weather(entry)` and `MiniserverHarness.push_weather(entry)`
   broadcast one weather record as the Miniserver's identifier-7 weather event,
@@ -386,6 +393,20 @@ connected.
   CloudDNS or Remote-Connect URL from `session.target` had no serial to build
   with. The redaction rules are unchanged: the member is still marked, so a
   `redacted_payload` of the record shows `[redacted]` (WP-L.2).
+
+- **Behaviour change:** a device read that answers HTTP 200 with an `LL`
+  refusal inside the body is an error now, not text. A Miniserver whose token
+  rights refuse the route answers the token form of `/jdev/sys/info` this way
+  — `Code 403` inside a 66-byte envelope, observed live (**LC-L.1-1**) — and
+  `sys_info()` used to hand that envelope out as if it were the diagnostics
+  text (and `fetch_file()` as if it were the file), so the consumer only found
+  out when parsing failed. Both reads now raise `LoxoneCommandRejected`
+  carrying the code — the class the contract names for a non-success LL
+  `Code`, an ordinary `HomeAssistantError` in Home Assistant, deliberately
+  *not* an auth class: the same user serves the XML under basic auth, so a
+  reauth would heal nothing. A `Code 200` envelope and every non-envelope
+  body (the BOM-prefixed XML, a camera still) still pass through exactly
+  unchanged (WP-L.3).
 
 - **Behaviour change:** a room controller's automatic operating modes now
   read as `ClimateMode.AUTO`, not heat or cool (owner ruling 2026-11-11).
