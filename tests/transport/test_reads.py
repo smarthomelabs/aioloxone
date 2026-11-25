@@ -29,6 +29,7 @@ from aioloxone.controls.system import MAX_SYS_INFO_BYTES
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneAuthError,
+    LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneError,
     LoxoneInvalidCredentialsError,
@@ -263,6 +264,115 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
     assert seen.get("user") == "u"
     assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
+
+
+#: The exact 66-byte token-form ``/jdev/sys/info`` answer observed live
+#: 2026-11-25 on the owner's Gen 1 (firmware 17.3.11.10): HTTP 200 carrying an
+#: ``LL`` refusal, not the XML text (**LC-L.1-1**).
+_REFUSAL_BODY = '{"LL": {"control": "dev/sys/info", "value": "", "Code": "403"}}'
+
+
+async def test_the_observed_sys_info_refusal_in_an_http_200_is_a_rejected_command(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The LC-L.1-1 capture is a refusal, not text: ``LoxoneCommandRejected`` with the code.
+
+    Contract §Errors, the ``LoxoneCommandRejected`` row ("non-success LL
+    ``Code`` (carries ``code``)"), never an auth class: a reauth would heal
+    nothing on a device whose token rights simply refuse the route. The §9.1
+    DEBUG line names the refusal word; the message carries the control echo
+    and no credential.
+    """
+    caplog.set_level(logging.DEBUG)
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(text=_REFUSAL_BODY)
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    with pytest.raises(LoxoneCommandRejected) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert refused.value.code == 403
+    assert refused.value.reason == "ll-refusal"
+    assert "dev/sys/info" in str(refused.value)
+    assert _TOKEN not in str(refused.value)
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("aioloxone")]
+    assert len(lines) == 1
+    assert "route jdev" in lines[0]  # §9.1's route word for jdev/sys/info
+    assert "ll-refusal" in lines[0]
+
+
+async def test_an_ll_refusal_in_a_file_answer_is_a_rejected_command(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """``fetch_file`` recognises the same body the same way: no refused bytes reach the caller."""
+
+    async def _file(_request: web.Request) -> web.Response:
+        return web.Response(text=_REFUSAL_BODY)
+
+    target: DialTarget = await serve(_file_app(_file))
+    with pytest.raises(LoxoneCommandRejected) as refused:
+        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert refused.value.code == 403
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _REFUSAL_BODY,  # the ``Code``-string dialect (§6.1)
+        '{"LL": {"control": "dev/sys/info", "value": "", "code": 403}}',  # the lower-case integer dialect (§6.2)
+    ],
+)
+async def test_the_refusal_recognition_uses_the_one_ll_parser_over_every_dialect(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], body: str
+) -> None:
+    """Every spelling the §6 parser accepts refuses alike — this layer adds no second parser."""
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(text=body)
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    with pytest.raises(LoxoneCommandRejected) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert refused.value.code == 403
+
+
+async def test_an_ll_envelope_with_code_200_is_still_returned_as_the_raw_text(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A ``Code 200`` envelope inside an HTTP 200 is reply data: §5.7 hands out the raw text."""
+    envelope = '{"LL": {"control": "dev/sys/info", "value": "", "Code": "200"}}'
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(text=envelope)
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    assert await reads.sys_info(http, target, ssl=False, user="u", token=_token()) == envelope
+
+
+async def test_an_envelope_without_a_code_is_reply_data_not_a_refusal(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """The parser's synthetic code ``0`` of a code-less envelope (§6.7) names no refusal: the text stands."""
+    body = '{"LL": {"control": "dev/sys/info", "value": ""}}'
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(text=body)
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    assert await reads.sys_info(http, target, ssl=False, user="u", token=_token()) == body
+
+
+async def test_a_body_that_opens_like_json_but_is_no_envelope_passes_through(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A file body that merely starts with ``{`` and will not parse is data, not a refusal to hunt in."""
+
+    async def _file(_request: web.Request) -> web.Response:
+        return web.Response(body=b"{ not json")
+
+    target: DialTarget = await serve(_file_app(_file))
+    body, _content_type = await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token())
+    assert body == b"{ not json"
 
 
 async def test_an_unknown_declared_charset_falls_back_to_utf8(
