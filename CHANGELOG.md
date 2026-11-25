@@ -435,9 +435,12 @@ connected.
   judged an object by its own class, and a registered per-type control
   (`IRoomControllerV2` and the rest of the controls registry) is a subclass of
   `Control` whose name matched no group of `PERSONAL_FIELDS`, so the
-  project-chosen `name` — the field SR-7.5 names for every control — reached a
-  diagnostics export unmarked. The owner of an object now falls back to the
-  nearest base class the sets know, so `control.name` is marked wherever it
+  project-chosen `name` — the field SR-7.5 names for every control — survived
+  `redacted_payload`: a per-type control passed to it on its own kept its name.
+  The whole-structure payload, the diagnostics path a consumer normally
+  serialises, marked control names before and marks them still. The owner of
+  an object now falls back to the nearest base class the sets know, so
+  `control.name` is marked wherever it
   sits. Shapes, field names and the mark list are unchanged: uuids, type
   strings, states and numbers stay exactly as a diagnostics consumer needs
   them (WP-L.2).
@@ -448,7 +451,11 @@ connected.
   over it is a `LoxoneProtocolError` with `reason="oversize-body"` and never
   fills memory. Before, the whole reply was read first, so a device that
   declared a huge `Content-Length` and wrote nothing held the read until the
-  request timeout instead of being refused at once (WP-L.2).
+  request timeout instead of being refused at once.
+  The same reads now also read a non-200 answer only as far as the head of its
+  body — enough to tell an unknown route from a refused token — so a huge error
+  body is never accumulated either, and a reply that declares a charset the
+  machine does not know decodes as UTF-8 instead of failing (WP-L.2, review round 1).
 
 - `parse_secured_details` accepted only a `str` or a plain `dict`, but
   `secured_details()` answers a read-only mapping (`MappingProxyType`), so the

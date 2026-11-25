@@ -246,15 +246,19 @@ counter-waiting session tests before its fix).
   `session.target.serial` is filled after a resolved pass; it is still
   personal data (never log it; `redacted_payload` marks it).
 * `client.sys_info()` can now raise `LoxoneProtocolError` with
-  `reason="oversize-body"` (and does so quickly — a lying `Content-Length`
-  no longer waits out the request timeout). Its `str | None` device-error
+  `reason="oversize-body"` — quickly when the declared `Content-Length` is
+  itself over the cap; a declared length *under* the cap with a body that
+  never arrives still ends as `LoxoneTimeoutError` at the request timeout,
+  bounded but not refused. Its `str | None` device-error
   mapping table gains that reason word; nothing else about the return value
   changed.
-* Diagnostics exports built through `redacted_payload` now show
-  `[redacted]` for **every** control's `name` (they already did for room
-  and category names on the generic model view, and did *not* for typed
-  controls). The integration must not depend on control names surviving
-  redaction — SR-7.5 says they never may.
+* A bare per-type control passed to `redacted_payload` on its own now shows
+  `[redacted]` for its `name` (before, only the whole-structure path — the one
+  the integration's diagnostics use — marked control names; that path is
+  unchanged, so the integration's own exports look the same). The integration
+  must not depend on control names surviving redaction — SR-7.5 says they
+  never may.
 * No API removals; the module-level `aioloxone.transport.reads.sys_info`
-  gained a keyword `max_bytes: int = MAX_SYS_INFO_BYTES`; the session method
-  `sys_info()` signature is unchanged.
+  gained a keyword `max_bytes: int | None = None` (`None` resolves to
+  `MAX_SYS_INFO_BYTES` on use — review F5); the session method `sys_info()`
+  signature is unchanged.
