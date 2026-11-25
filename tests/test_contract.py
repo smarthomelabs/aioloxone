@@ -586,6 +586,15 @@ def test_target_carries_the_resolved_target_and_nothing_secret() -> None:
         assert secret not in repr(target)
 
 
+def test_the_target_repr_never_prints_the_serial() -> None:
+    """The serial is personal data (SR-7.5, transport §9.2) and the record is held,
+    logged through ``%r`` and shown in pytest assertion diffs: the repr keeps the
+    value out, the way :class:`ApiKeyInfo` already does (review F4)."""
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
+    assert "001122334455" not in repr(target)
+    assert "serial" not in repr(target)
+
+
 def test_target_is_never_serialised_unredacted() -> None:
     """docs/contract.md §Target: "never safe to log or serialise unredacted"."""
     target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
