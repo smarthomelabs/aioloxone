@@ -53,6 +53,7 @@ table.
 
 from __future__ import annotations
 
+import codecs
 import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final
@@ -92,8 +93,9 @@ _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
 #: The streaming read's piece size — bound-checked after every piece (§5.7).
 _READ_CHUNK: Final[int] = 64 * 1024
-#: The charset of a reply that declares none: the default the unbounded decode
-#: path used before this reader was bounded (aiohttp's fallback for this route).
+#: The fallback charset: of a reply that declares none, and of one that names a
+#: codec this machine does not have — the default the unbounded decode path used
+#: before this reader was bounded (aiohttp's fallback for this route).
 _DEFAULT_REPLY_CHARSET: Final[str] = "utf-8"
 
 
@@ -299,6 +301,24 @@ def _is_hex(value: str) -> bool:
     return True
 
 
+def _reply_charset(declared: str | None) -> str:
+    """Return the codec name to decode a reply body with — never an unknown one.
+
+    A reply may declare a charset this machine has no codec for. The name is
+    resolved once with :func:`codecs.lookup`; a name that resolves to nothing
+    falls back to :data:`_DEFAULT_REPLY_CHARSET`, which is what main's
+    ``response.text()`` did through aiohttp's ``get_encoding``. Handing the
+    unknown name to ``bytes.decode`` would raise a bare ``LookupError``,
+    outside the contract's error hierarchy (contract §Errors).
+    """
+    if not declared:
+        return _DEFAULT_REPLY_CHARSET
+    try:
+        return codecs.lookup(declared).name
+    except (LookupError, ValueError):
+        return _DEFAULT_REPLY_CHARSET
+
+
 async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and byte counter
     session: aiohttp.ClientSession,
     url: str,
@@ -316,7 +336,8 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
     Returns:
         The body bytes, the reply's ``Content-Type`` (empty when the reply
         carries none) and the charset to decode the body with (the reply's
-        declared charset, else UTF-8 — the fallback of §1).
+        declared charset when a codec for it exists, UTF-8 otherwise — see
+        :func:`_reply_charset`).
 
     Raises:
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
@@ -348,7 +369,7 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
                 if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
                     raise _oversize()
             body = bytes(buf)
-            charset = response.charset or _DEFAULT_REPLY_CHARSET
+            charset = _reply_charset(response.charset)
             return body, content_type, charset
     except TimeoutError:
         failure: LoxoneError = LoxoneTimeoutError("the Miniserver did not answer the device read in time")
@@ -483,8 +504,9 @@ async def _sys_info(  # noqa: PLR0913 - the same GET surface as sys_info, one st
     (``parse_sys_info``). The size cap applies here, through the same
     :func:`_bounded_get` the file family uses — the cap value,
     ``MAX_SYS_INFO_BYTES``, is the one ``controls/system.md`` §1 names. The
-    decode uses the reply's declared charset, UTF-8 when it declares none
-    (never ``utf-8-sig``), so a leading byte-order mark survives untouched.
+    decode uses the reply's declared charset — UTF-8 when it declares none or
+    names an unknown codec (never ``utf-8-sig``) — so a leading byte-order
+    mark survives untouched.
     """
     key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
     token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)

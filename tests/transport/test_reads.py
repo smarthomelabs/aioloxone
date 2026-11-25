@@ -261,6 +261,39 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
 
 
+async def test_an_unknown_declared_charset_falls_back_to_utf8(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A reply naming a codec this machine does not know decodes as UTF-8, never a bare
+    ``LookupError``: every read failure stays a ``LoxoneError`` (contract §Errors). Main's
+    ``response.text()`` did the same: aiohttp's ``get_encoding`` drops an unknown name."""
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(
+            body='\ufeff<?xml version="1.0"?><MiniserverInfo/>'.encode(),
+            headers={"Content-Type": "text/xml; charset=bogus-xyz"},
+        )
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    text = await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
+
+
+async def test_a_declared_charset_decodes_the_reply(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A reply that declares a charset this machine knows is decoded with it (§5.7)."""
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(
+            body="Miniserver caf\xe9".encode("latin-1"),
+            headers={"Content-Type": "text/xml; charset=iso-8859-1"},
+        )
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    assert await reads.sys_info(http, target, ssl=False, user="u", token=_token()) == "Miniserver caf\xe9"
+
+
 @pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])
 async def test_an_oversize_sys_info_is_refused_before_the_body_is_read(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
