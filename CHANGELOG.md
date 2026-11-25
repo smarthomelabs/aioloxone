@@ -19,7 +19,8 @@ connected.
   `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still — as
   `(body, content_type)`, refusing a body over 8 MiB before it is read into
   memory, and `await client.sys_info()` returns the raw `/jdev/sys/info`
-  diagnostics text exactly as served. Both ride the HTTP token form; a
+  diagnostics text exactly as served, refusing a body over the parser's
+  1 MiB diagnostics cap before it is read. Both ride the HTTP token form; a
   refused read maps through the status table, so a 401 on either is a
   `LoxoneInvalidCredentialsError` (a refused read, not a reauth trigger).
   Neither the authenticated URL nor the file path ever reaches a log line.
@@ -376,6 +377,16 @@ connected.
 
 ### Changed
 
+- `Target.serial` is the serial as text, and it now carries one. The
+  resolved target record's `serial` member is `str | None` holding the API-key
+  probe's `snr` verbatim — the serial is hex/MAC text forwarded unchanged into
+  hostnames, which an `int` cannot hold (owner ruling of 2026-11-10,
+  `docs/spec/contract-pending.md`). Before, the member was typed `int | None`
+  and the session left it `None` on every pass, so a consumer building a
+  CloudDNS or Remote-Connect URL from `session.target` had no serial to build
+  with. The redaction rules are unchanged: the member is still marked, so a
+  `redacted_payload` of the record shows `[redacted]` (WP-L.2).
+
 - **Behaviour change:** a room controller's automatic operating modes now
   read as `ClimateMode.AUTO`, not heat or cool (owner ruling 2026-11-11).
   `OperatingMode.AUTO_HEAT` and `AUTO_COOL` (IRCv2 codes 1 and 2,
@@ -419,6 +430,25 @@ connected.
   clean after the first test run.
 
 ### Fixed
+
+- A shareable payload no longer keeps a control's name. `redacted_payload`
+  judged an object by its own class, and a registered per-type control
+  (`IRoomControllerV2` and the rest of the controls registry) is a subclass of
+  `Control` whose name matched no group of `PERSONAL_FIELDS`, so the
+  project-chosen `name` — the field SR-7.5 names for every control — reached a
+  diagnostics export unmarked. The owner of an object now falls back to the
+  nearest base class the sets know, so `control.name` is marked wherever it
+  sits. Shapes, field names and the mark list are unchanged: uuids, type
+  strings, states and numbers stay exactly as a diagnostics consumer needs
+  them (WP-L.2).
+
+- `client.sys_info()` refuses a large reply before reading it, not after. The
+  size cap of `controls/system.md` §1 (1 MiB) is now enforced while the reply
+  streams — the declared length first, then the accumulating body — so a body
+  over it is a `LoxoneProtocolError` with `reason="oversize-body"` and never
+  fills memory. Before, the whole reply was read first, so a device that
+  declared a huge `Content-Length` and wrote nothing held the read until the
+  request timeout instead of being refused at once (WP-L.2).
 
 - `parse_secured_details` accepted only a `str` or a plain `dict`, but
   `secured_details()` answers a read-only mapping (`MappingProxyType`), so the
