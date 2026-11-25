@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, ClassVar, Final, Protocol, cast, runtime_checkable
@@ -606,13 +606,18 @@ class Target:
     Args:
         host: The adopted host, in the form the session dials.
         port: The adopted port.
-        serial: The device serial, when the pass resolved one.
+        serial: The device serial as the API-key probe's ``snr`` carries it
+            verbatim — hex/MAC text (owner ruling of 2026-11-10,
+            ``docs/spec/contract-pending.md``); ``None`` when the pass
+            resolved none. Left out of the ``repr``, as in ``ApiKeyInfo``: a
+            held record reaches ``%r`` logs and pytest assertion diffs, and the
+            serial never may (transport §9.2, review F4).
         cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
     """
 
     host: str
     port: int
-    serial: int | None = None
+    serial: str | None = field(default=None, repr=False)
     cloud_domain: str | None = None
 
 

@@ -10,10 +10,14 @@ whose query carries the ``autht`` credential — never reaches a log line.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import socket
+import subprocess
+import sys
+import time
 import traceback
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +25,7 @@ import pytest
 from aiohttp import web
 
 from aioloxone.contract import TokenData
+from aioloxone.controls.system import MAX_SYS_INFO_BYTES
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneAuthError,
@@ -260,6 +265,95 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
 
 
+async def test_an_unknown_declared_charset_falls_back_to_utf8(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A reply naming a codec this machine does not know decodes as UTF-8, never a bare
+    ``LookupError``: every read failure stays a ``LoxoneError`` (contract §Errors). Main's
+    ``response.text()`` did the same: aiohttp's ``get_encoding`` drops an unknown name."""
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(
+            body='\ufeff<?xml version="1.0"?><MiniserverInfo/>'.encode(),
+            headers={"Content-Type": "text/xml; charset=bogus-xyz"},
+        )
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    text = await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
+
+
+async def test_a_declared_charset_decodes_the_reply(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A reply that declares a charset this machine knows is decoded with it (§5.7)."""
+
+    async def _info(_request: web.Request) -> web.Response:
+        return web.Response(
+            body="Miniserver caf\xe9".encode("latin-1"),
+            headers={"Content-Type": "text/xml; charset=iso-8859-1"},
+        )
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    assert await reads.sys_info(http, target, ssl=False, user="u", token=_token()) == "Miniserver caf\xe9"
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])
+async def test_an_oversize_sys_info_is_refused_before_the_body_is_read(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
+) -> None:
+    """``sys_info`` applies its bound while reading: a declared length over it is refused
+    outright and a missing one is caught as the body trickles in — **before EOF**, which
+    this stream never sends: the refusal arrives far inside ``request_timeout``
+    (transport §5.7, the same bounded read as ``fetch_file``)."""
+
+    async def _info(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        if declared:
+            response.headers["Content-Length"] = "100000"  # a huge declared length, nothing written
+            await response.prepare(request)
+        else:
+            response.enable_chunked_encoding()  # no length at all: the bounded read catches it
+            await response.prepare(request)
+            with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+                while True:  # never EOF: a reader that waits for it waits out the timeout
+                    await response.write(b"x" * 100)
+                    await asyncio.sleep(0.002)
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    started = time.monotonic()
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), max_bytes=250, request_timeout=5.0)
+    assert refused.value.reason == "oversize-body"
+    assert time.monotonic() - started < 1.0  # refused while reading, not at EOF or at the timeout
+
+
+async def test_sys_info_default_bound_is_the_diagnostics_cap(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """Without an explicit bound the read carries ``MAX_SYS_INFO_BYTES``: a body over the
+    diagnostics cap is refused, one exactly at it arrives (controls/system.md's limit)."""
+
+    async def _big(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        response.headers["Content-Length"] = str(MAX_SYS_INFO_BYTES + 1)  # lying length, nothing written
+        await response.prepare(request)
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_big))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert refused.value.reason == "oversize-body"
+
+    async def _at_bound(_request: web.Request) -> web.Response:
+        return web.Response(body=b"x" * MAX_SYS_INFO_BYTES)  # the bound is `>`, not `>=`
+
+    target = await serve(_sys_info_app(_at_bound))
+    text = await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert len(text) == MAX_SYS_INFO_BYTES
+
+
 @pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])
 async def test_a_multi_chunk_body_arrives_whole(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
@@ -289,21 +383,34 @@ async def test_a_multi_chunk_body_arrives_whole(
 async def test_a_chunked_oversize_body_trickling_in_is_refused(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:
-    """No declared length, small pieces past the bound: the accumulation still refuses oversize (§5.7)."""
+    """No declared length, small pieces past the bound and no EOF in sight: the bounded
+    accumulation refuses while the body trickles in, far inside the request timeout
+    — a reader that checked only after the full read would wait the 5 s out (§5.7)."""
 
     async def _file(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()  # chunked: no Content-Length
         await response.prepare(request)
-        for _ in range(10):  # a "small" reply that turns out to run on, one drip at a time
-            await response.write(b"x" * 100)
-            await asyncio.sleep(0.002)
-        await response.write_eof()
+        with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+            while True:  # a "small" reply that turns out to run on, one drip at a time
+                await response.write(b"x" * 100)
+                await asyncio.sleep(0.002)
         return response
 
     target: DialTarget = await serve(_file_app(_file))
+    started = time.monotonic()
     with pytest.raises(LoxoneProtocolError) as refused:
-        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=250)
+        await reads.fetch_file(
+            http,
+            target,
+            ssl=False,
+            path="camimage/x",
+            user="u",
+            token=_token(),
+            max_bytes=250,
+            request_timeout=5.0,
+        )
     assert refused.value.reason == "oversize-body"
+    assert time.monotonic() - started < 1.0  # the check runs inside the read loop, not after it
 
 
 async def test_a_refused_file_read_writes_one_debug_line(
@@ -443,6 +550,48 @@ async def test_sys_info_maps_a_refusal_through_the_error_table(
     with pytest.raises(LoxoneInvalidCredentialsError) as refused:  # http_error(401): the password-rejected class
         await reads.sys_info(http, target, ssl=False, user="u", token=_token())
     assert refused.value.code == 401
+
+
+async def test_a_non_200_body_is_read_only_as_a_bounded_prefix(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A 500 whose body streams on and on (a 64 MiB error page is real) is refused from
+    the head of the body alone: the error path never waits for, or accumulates, the
+    whole error body, so it answers with the §3.6 class of the status, not a timeout."""
+
+    async def _boom(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse(status=500)
+        response.enable_chunked_encoding()  # no length: the body runs on past any bound
+        await response.prepare(request)
+        with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+            while True:  # never EOF: a reader of the whole body waits out the timeout
+                await response.write(b"e" * (64 * 1024))
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_boom))
+    started = time.monotonic()
+    with pytest.raises(LoxoneConnectionError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), request_timeout=5.0)
+    assert refused.value.code == 500  # the status-table class, not a LoxoneTimeoutError
+    assert time.monotonic() - started < 1.0  # the head was read, the stream was not
+
+
+def test_importing_the_transport_loads_no_controls_registry() -> None:
+    """Layering: the transport (layer b) must not pull the controls registry
+    (layer c) in just by being imported. ``MAX_SYS_INFO_BYTES`` is read lazily;
+    this counts ``aioloxone.controls`` modules in a fresh interpreter, where the
+    test process's own imports cannot hide the answer (review F5)."""
+    code = (
+        "import sys; import aioloxone.transport.session;"
+        "print(sum(1 for m in sys.modules if m.startswith('aioloxone.controls')))"
+    )
+    built = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert built.stdout.strip() == "0"
 
 
 # ------------------------------------------------------------- the getkey answer shapes

@@ -574,11 +574,11 @@ def test_package_exports_the_contract_v1_names() -> None:
 
 def test_target_carries_the_resolved_target_and_nothing_secret() -> None:
     """CG-G10-13: the four members a hostname builder needs, no credential."""
-    target = Target(host="cloud.example.invalid", port=1900, serial=123456, cloud_domain="abc.loxcloud")
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
     assert (target.host, target.port, target.serial, target.cloud_domain) == (
         "cloud.example.invalid",
         1900,
-        123456,
+        "001122334455",
         "abc.loxcloud",
     )
     assert isinstance(hash(target), int)
@@ -586,9 +586,18 @@ def test_target_carries_the_resolved_target_and_nothing_secret() -> None:
         assert secret not in repr(target)
 
 
+def test_the_target_repr_never_prints_the_serial() -> None:
+    """The serial is personal data (SR-7.5, transport §9.2) and the record is held,
+    logged through ``%r`` and shown in pytest assertion diffs: the repr keeps the
+    value out, the way :class:`ApiKeyInfo` already does (review F4)."""
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
+    assert "001122334455" not in repr(target)
+    assert "serial" not in repr(target)
+
+
 def test_target_is_never_serialised_unredacted() -> None:
     """docs/contract.md §Target: "never safe to log or serialise unredacted"."""
-    target = Target(host="cloud.example.invalid", port=1900, serial=123456, cloud_domain="abc.loxcloud")
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
     with pytest.raises(TypeError, match="never safe to serialise it unredacted"):
         to_jsonable(target)
 
@@ -864,6 +873,11 @@ AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
     "contract.MiniserverSession.subscribe_structure_changed(cb)": (
         "CG-1: the structure-reload callback may return an awaitable"
     ),
+    "contract.Target.serial": (
+        "owner ruling 2026-11-10 (WP-A.6 review): Target.serial is str | None — the probe's "
+        "snr is hex/MAC text; the snapshot, schema and contract module change together in "
+        "the owner's snapshot update"
+    ),
 }
 
 Drift = dict[str, tuple[str, str | None]]
@@ -996,20 +1010,30 @@ def test_the_public_annotations_match_the_committed_snapshot() -> None:
 
 
 def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
-    """CG-1's widening is implemented, and the snapshot still says otherwise.
+    """Every ruled delta is implemented in the ruled shape, and the snapshot still lacks it.
 
-    The second half of the pin above: it fails if a live callback annotation
-    reverts to the snapshot's narrower shape — the accepted ruling would be
-    unimplemented — so the delta list cannot quietly hollow out in either
-    direction.
+    The second half of the pin above: it fails if a ruled annotation reverts to
+    the snapshot's shape — the accepted ruling would be unimplemented — and, per
+    ruling, if the live shape drifts to anything else (F6), so the delta list
+    cannot quietly hollow out in either direction.
     """
     live = _annotation_drift(_snapshot_tree("contract.pyi"))
     for path, ruling in AUTHORED_ANNOTATION_DELTA.items():
         assert path in live, f"{path}: {ruling}"
         snapshot_text, live_text = live[path]
         assert live_text is not None
-        assert "Awaitable" in live_text
-        assert "Awaitable" not in snapshot_text
+        if ruling.startswith("CG-1:"):
+            # The Awaitable shape is this ruling's specific widening; other
+            # ruled deltas (e.g. Target.serial) carry their own shapes.
+            assert "Awaitable" in live_text
+            assert "Awaitable" not in snapshot_text
+        elif path == "contract.Target.serial":
+            # The ruling's exact shapes (owner ruling of 2026-11-10): live is
+            # str | None, the committed snapshot still says int | None. A drift
+            # of the live member to any other type must fail here too (F6), not
+            # merely keep the difference-list non-empty.
+            assert live_text == "str | None"
+            assert snapshot_text == "int | None"
 
 
 def _snapshot_classes(tree: ast.Module) -> dict[str, tuple[list[str], list[str]]]:
