@@ -550,6 +550,30 @@ async def test_sys_info_maps_a_refusal_through_the_error_table(
     assert refused.value.code == 401
 
 
+async def test_a_non_200_body_is_read_only_as_a_bounded_prefix(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """A 500 whose body streams on and on (a 64 MiB error page is real) is refused from
+    the head of the body alone: the error path never waits for, or accumulates, the
+    whole error body, so it answers with the §3.6 class of the status, not a timeout."""
+
+    async def _boom(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse(status=500)
+        response.enable_chunked_encoding()  # no length: the body runs on past any bound
+        await response.prepare(request)
+        with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+            while True:  # never EOF: a reader of the whole body waits out the timeout
+                await response.write(b"e" * (64 * 1024))
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_boom))
+    started = time.monotonic()
+    with pytest.raises(LoxoneConnectionError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), request_timeout=5.0)
+    assert refused.value.code == 500  # the status-table class, not a LoxoneTimeoutError
+    assert time.monotonic() - started < 1.0  # the head was read, the stream was not
+
+
 # ------------------------------------------------------------- the getkey answer shapes
 
 

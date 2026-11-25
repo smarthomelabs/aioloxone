@@ -29,7 +29,9 @@ The body of a file is refused **before it is read** when it exceeds
 the bound is refused outright, and a missing or lying length is caught while
 the body is accumulated piece by piece to EOF — one ``read()`` returns only
 what is buffered — both as ``LoxoneProtocolError`` with reason
-``oversize-body`` (the CG-G10-8 refusal-word table).
+``oversize-body`` (the CG-G10-8 refusal-word table). A non-200 reply is read only
+as far as the head of its body — enough to spot the §3.6 HTML error page — so an
+error body of any size is never waited for or accumulated either.
 
 ``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing
 and no BOM handling here — those belong to ``controls/system.md``. The read is
@@ -93,6 +95,9 @@ _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
 #: The streaming read's piece size — bound-checked after every piece (§5.7).
 _READ_CHUNK: Final[int] = 64 * 1024
+#: How much of a non-200 body is ever read: enough to recognise the HTML error
+#: page of §3.6; the rest of an error reply is never waited for or accumulated.
+_ERROR_BODY_PREFIX: Final[int] = 64 * 1024
 #: The fallback charset: of a reply that declares none, and of one that names a
 #: codec this machine does not have — the default the unbounded decode path used
 #: before this reader was bounded (aiohttp's fallback for this route).
@@ -355,7 +360,11 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
         ) as response:
             content_type = response.headers.get("Content-Type", "")
             if response.status != _CODE_OK:
-                text = await response.text(errors="replace")
+                # Only the head of an error body is read — a 64 MiB error page is
+                # real (review F3); :data:`_ERROR_BODY_PREFIX` is enough to spot
+                # the §3.6 HTML error page, and the rest is never accumulated.
+                head = await response.content.read(_ERROR_BODY_PREFIX)
+                text = head.decode(_reply_charset(response.charset), errors="replace")
                 html_404 = recognise_html_error(text) is not None and response.status == _HTTP_NOT_FOUND
                 raise http_error(response.status, html_404=html_404)
             declared = response.content_length
