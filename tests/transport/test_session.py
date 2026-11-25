@@ -415,7 +415,7 @@ async def test_the_session_reports_its_probe(
     assert client.probe.version == fake.config.firmware_version
     assert client.token_rights == 4
     assert client.token is not None
-    assert client.target.serial is None
+    assert client.target.serial == fake.config.serial  # the transport fills it from the probe's snr
 
 
 # ---------------------------------------------------------------- commands

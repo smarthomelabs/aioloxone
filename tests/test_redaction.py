@@ -353,7 +353,7 @@ def test_the_token_value_is_marked_in_a_shareable_payload() -> None:
 
 def test_the_resolved_target_is_never_published_unredacted() -> None:
     """contract §Target: safe to hold, never safe to serialise unredacted."""
-    target = Target(host="home.example.invalid", port=1900, serial=1234, cloud_domain="d.loxcloud")
+    target = Target(host="home.example.invalid", port=1900, serial="001122334455", cloud_domain="d.loxcloud")
     assert owner_of(target) == "target"
     assert refuses_unredacted("target")
     with pytest.raises(TypeError, match="never safe to serialise it unredacted"):

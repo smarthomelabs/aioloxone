@@ -347,8 +347,9 @@ class MiniserverClient:
     def target(self) -> Target:
         """Return the resolved target the latest pass dialled (transport §5.7, CG-G10-13).
 
-        ``serial`` stays ``None``: the contract types it ``int`` while the probe's
-        ``snr`` is text (see the WP-A.6 report); no conversion is guessed.
+        ``serial`` carries the probe's ``snr`` verbatim — hex/MAC text, per
+        the owner ruling of 2026-11-10 (``docs/spec/contract-pending.md``);
+        the transport fills it from the probe.
 
         Raises:
             LoxoneConnectionError: no pass has resolved a target yet.
@@ -855,7 +856,7 @@ class MiniserverClient:
         self._public_key = load_miniserver_public_key(key_text)
         self._probe = probe
         self._dial = dial
-        self._target = Target(host=dial.host, port=dial.port, serial=None, cloud_domain=dial.cloud_domain)
+        self._target = Target(host=dial.host, port=dial.port, serial=probe.serial, cloud_domain=dial.cloud_domain)
         if self._machine is None:
             self._machine = AuthMachine(
                 user=self._user,

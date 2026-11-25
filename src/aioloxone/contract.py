@@ -606,13 +606,16 @@ class Target:
     Args:
         host: The adopted host, in the form the session dials.
         port: The adopted port.
-        serial: The device serial, when the pass resolved one.
+        serial: The device serial as the API-key probe's ``snr`` carries it
+            verbatim — hex/MAC text (owner ruling of 2026-11-10,
+            ``docs/spec/contract-pending.md``); ``None`` when the pass
+            resolved none.
         cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
     """
 
     host: str
     port: int
-    serial: int | None = None
+    serial: str | None = None
     cloud_domain: str | None = None
 
 

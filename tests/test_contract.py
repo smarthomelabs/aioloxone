@@ -574,11 +574,11 @@ def test_package_exports_the_contract_v1_names() -> None:
 
 def test_target_carries_the_resolved_target_and_nothing_secret() -> None:
     """CG-G10-13: the four members a hostname builder needs, no credential."""
-    target = Target(host="cloud.example.invalid", port=1900, serial=123456, cloud_domain="abc.loxcloud")
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
     assert (target.host, target.port, target.serial, target.cloud_domain) == (
         "cloud.example.invalid",
         1900,
-        123456,
+        "001122334455",
         "abc.loxcloud",
     )
     assert isinstance(hash(target), int)
@@ -588,7 +588,7 @@ def test_target_carries_the_resolved_target_and_nothing_secret() -> None:
 
 def test_target_is_never_serialised_unredacted() -> None:
     """docs/contract.md §Target: "never safe to log or serialise unredacted"."""
-    target = Target(host="cloud.example.invalid", port=1900, serial=123456, cloud_domain="abc.loxcloud")
+    target = Target(host="cloud.example.invalid", port=1900, serial="001122334455", cloud_domain="abc.loxcloud")
     with pytest.raises(TypeError, match="never safe to serialise it unredacted"):
         to_jsonable(target)
 
@@ -864,6 +864,11 @@ AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
     "contract.MiniserverSession.subscribe_structure_changed(cb)": (
         "CG-1: the structure-reload callback may return an awaitable"
     ),
+    "contract.Target.serial": (
+        "owner ruling 2026-11-10 (WP-A.6 review): Target.serial is str | None — the probe's "
+        "snr is hex/MAC text; the snapshot, schema and contract module change together in "
+        "the owner's snapshot update"
+    ),
 }
 
 Drift = dict[str, tuple[str, str | None]]
@@ -1008,8 +1013,11 @@ def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
         assert path in live, f"{path}: {ruling}"
         snapshot_text, live_text = live[path]
         assert live_text is not None
-        assert "Awaitable" in live_text
-        assert "Awaitable" not in snapshot_text
+        if ruling.startswith("CG-1:"):
+            # The Awaitable shape is this ruling's specific widening; other
+            # ruled deltas (e.g. Target.serial) carry their own shapes.
+            assert "Awaitable" in live_text
+            assert "Awaitable" not in snapshot_text
 
 
 def _snapshot_classes(tree: ast.Module) -> dict[str, tuple[list[str], list[str]]]:
