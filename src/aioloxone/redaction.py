@@ -176,17 +176,35 @@ def refuses_unredacted(owner: str) -> bool:
 def owner_of(node: object) -> str:
     """Return the group key a node's own fields are looked up under.
 
+    The leaf class's snake_case name is the owner when it is a registered
+    one; otherwise the nearest base class whose name is, matched in MRO
+    order. A registered per-type control (``IRoomControllerV2``) is a
+    subclass of ``Control`` and carries the *same* ``name`` field, so
+    SR-7.5's ``control.name`` mark applies to it — judging it by its own
+    class name would let a real control's name reach a shareable payload.
+    This mirrors `structure/model.py`'s ``_serialisable_field``, which
+    already matches ``raw``/``details`` across the whole hierarchy.
+
     Args:
         node: Any value being serialised.
 
     Returns:
-        The snake_case class name of a dataclass instance, otherwise ``""`` —
-        the empty owner never matches a marked field, so plain JSON data is
-        judged by :func:`owner_hint` instead.
+        The snake_case name of the node's own class or nearest owner
+        base; the leaf's own name when no class in the hierarchy is a
+        registered owner; ``""`` for anything that is not a dataclass
+        instance — the empty owner never matches a marked field, so plain
+        JSON data is judged by :func:`owner_hint` instead.
     """
-    if is_dataclass(node) and not isinstance(node, type):
-        return _snake(type(node).__name__)
-    return ""
+    if not (is_dataclass(node) and not isinstance(node, type)):
+        return ""
+    leaf = _snake(type(node).__name__)
+    if leaf in _OWNERS:
+        return leaf
+    for base in type(node).__mro__[1:]:
+        owner = _snake(base.__name__)
+        if owner in _OWNERS:
+            return owner
+    return leaf
 
 
 def is_personal_field(owner: str, key: str) -> bool:

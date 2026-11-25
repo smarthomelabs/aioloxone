@@ -342,6 +342,43 @@ def test_the_default_keeps_todays_output() -> None:
     assert to_jsonable(plain, redact=None) == plain
 
 
+def test_project_chosen_names_never_survive_a_shareable_payload() -> None:
+    """SR-7.5 marks every project-chosen name — rooms, categories, controls.
+
+    The integration's diagnostics hand the hook a registered per-type
+    control (``IRoomControllerV2``, a subclass of ``Control``), not the
+    generic one. SR-7.5's mark sits on the control's ``name`` whichever
+    class carries it, so the payload resolves the subclass under its
+    ``control`` base; the uuids, types and numbers the diagnostics need
+    stay untouched.
+    """
+    from aioloxone.controls.climate import IRoomControllerV2
+    from aioloxone.structure.model import Category, Control, Room
+
+    typed = IRoomControllerV2(
+        uuid="a/1",
+        name="Esszimmer Decke",
+        room=Room(uuid="r1", name="Kueche"),
+        category=Category(uuid="c1", name="Gruppe Eins"),
+    )
+    generic = Control(uuid="b/2", name="Gang Licht", room=Room(uuid="r2", name="Gang"))
+    assert owner_of(typed) == "control"  # the per-type class resolves to its base's owner
+    for control in (typed, generic):
+        payload = redact({"controls": {"x": control}})["controls"]["x"]
+        direct = redact(control)
+        assert payload["name"] == direct["name"] == REDACTION_MARKER
+        assert payload["room"]["name"] == direct["room"]["name"] == REDACTION_MARKER
+        assert payload["category"] is None or payload["category"]["name"] == REDACTION_MARKER
+        text = json.dumps([payload, direct])
+        for leaked in ("Esszimmer", "Kueche", "Gruppe Eins", "Gang Licht", "Gang"):
+            assert leaked not in text
+        # what the diagnostics need survives untouched
+        assert payload["uuid"] == direct["uuid"]
+        assert payload["type"] == direct["type"] == ""
+        assert payload["is_secured"] is False
+        assert payload["restrictions"] == {"bits": 0}
+
+
 def test_the_token_value_is_marked_in_a_shareable_payload() -> None:
     """The token value is a secret (contract §TokenData): persistence keeps it, a report must not."""
     event = TokenChanged(token=TokenData(token=SENTINEL, valid_until=5, hash_alg="sha1"))
