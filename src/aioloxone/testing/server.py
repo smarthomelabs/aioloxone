@@ -745,6 +745,7 @@ class FakeMiniserver:
             path.strip("/").lower(): (body, content_type) for path, (body, content_type) in self.config.files.items()
         }
         self._sys_info_text: str | None = self.config.sys_info_text  # instance-level: never mutate shared config
+        self._read_refusal: int | None = None  # instance-level too: the refusal knob of §5.7 reads
         self._user_salts: dict[str, Salt] = {}
         self._visu_salts: dict[str, Salt] = {}
         self._ll401_knob: LlCode401 | None = self.config.ll_code_401
@@ -912,6 +913,24 @@ class FakeMiniserver:
         command run through :meth:`_sys_info`.
         """
         self._sys_info_text = text
+
+    def set_read_refusal(self, code: int | None) -> None:
+        """Refuse the token-form §5.7 reads with ``Code <code>`` inside an HTTP 200; ``None`` restores.
+
+        The refusal is the shape observed live on **LC-L.1-1** [O] (2026-11-25,
+        Gen 1, firmware 17.3.11.10): the ``?autht=`` route answers HTTP 200 with
+        ``{"LL": {"control": <echo>, "value": "", "Code": "<code>"}}`` — for
+        ``jdev/sys/info`` the 66-byte body ``{"LL": {"control": "dev/sys/info",
+        "value": "", "Code": "403"}}`` — instead of the diagnostics XML or the
+        registered file. While armed it covers the token-form ``jdev/sys/info``
+        read and every ``?autht=`` file read, and only those: the basic-auth
+        read and the websocket command keep serving their body, as they did on
+        the observed device. A consumer test arms it to drive the client's
+        ``LoxoneCommandRejected`` handling without a Miniserver on the network.
+        Instance-level, never on the (possibly shared) config, like
+        :meth:`set_sys_info`.
+        """
+        self._read_refusal = code
 
     def revoke_token(self, token: str) -> None:
         """Forget ``token`` without a ``killtoken`` (§5.5, K4).
@@ -1827,6 +1846,11 @@ class FakeMiniserver:
             return web.Response(status=401)
         conn.authenticated, conn.user = True, request.query.get("user")
         entry = self._files.get(lowered)
+        if self._read_refusal is not None:
+            # The rights-side refusal of LC-L.1-1: an HTTP 200 carrying the LL
+            # envelope, armed by set_read_refusal.
+            self._record(conn, path, transport="http")
+            return web.Response(status=200, text=_ll(_echo(path), "", self._read_refusal))
         if entry is None:
             return None  # _execute records the continued command once
         self._record(conn, path, transport="http")
