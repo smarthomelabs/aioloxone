@@ -15,6 +15,8 @@ import dataclasses
 import json
 import logging
 import socket
+import subprocess
+import sys
 import time
 import traceback
 from typing import TYPE_CHECKING, Any
@@ -572,6 +574,24 @@ async def test_a_non_200_body_is_read_only_as_a_bounded_prefix(
         await reads.sys_info(http, target, ssl=False, user="u", token=_token(), request_timeout=5.0)
     assert refused.value.code == 500  # the status-table class, not a LoxoneTimeoutError
     assert time.monotonic() - started < 1.0  # the head was read, the stream was not
+
+
+def test_importing_the_transport_loads_no_controls_registry() -> None:
+    """Layering: the transport (layer b) must not pull the controls registry
+    (layer c) in just by being imported. ``MAX_SYS_INFO_BYTES`` is read lazily;
+    this counts ``aioloxone.controls`` modules in a fresh interpreter, where the
+    test process's own imports cannot hide the answer (review F5)."""
+    code = (
+        "import sys; import aioloxone.transport.session;"
+        "print(sum(1 for m in sys.modules if m.startswith('aioloxone.controls')))"
+    )
+    built = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert built.stdout.strip() == "0"
 
 
 # ------------------------------------------------------------- the getkey answer shapes

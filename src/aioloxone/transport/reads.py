@@ -62,7 +62,6 @@ from typing import TYPE_CHECKING, Final
 
 import aiohttp
 
-from aioloxone.controls.system import MAX_SYS_INFO_BYTES
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneConnectionError,
@@ -324,6 +323,18 @@ def _reply_charset(declared: str | None) -> str:
         return _DEFAULT_REPLY_CHARSET
 
 
+def _default_sys_info_bound() -> int:
+    """Return the default ``sys_info`` bound, ``MAX_SYS_INFO_BYTES``.
+
+    Imported on use: importing the transport (layer b) must not load the
+    controls registry (layer c) — review F5. The constant's final home below
+    both layers is the owner's call.
+    """
+    from aioloxone.controls.system import MAX_SYS_INFO_BYTES  # noqa: PLC0415 - layering: read lazily, see review F5
+
+    return MAX_SYS_INFO_BYTES
+
+
 async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and byte counter
     session: aiohttp.ClientSession,
     url: str,
@@ -452,7 +463,7 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
     user: str,
     token: TokenData,
     request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
-    max_bytes: int = MAX_SYS_INFO_BYTES,
+    max_bytes: int | None = None,
 ) -> str:
     """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
 
@@ -471,7 +482,9 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
         user: The Miniserver user the token was issued for.
         token: The session's current token; its ``hash_alg`` hashes the request.
         request_timeout: Seconds each GET may take.
-        max_bytes: The read bound (``MAX_SYS_INFO_BYTES``).
+        max_bytes: The read bound; ``None`` takes ``MAX_SYS_INFO_BYTES``,
+            imported on use — importing the transport (layer b) must not
+            load the controls registry (layer c) (review F5).
 
     Raises:
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
@@ -488,7 +501,7 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
             user=user,
             token=token,
             request_timeout=request_timeout,
-            max_bytes=max_bytes,
+            max_bytes=_default_sys_info_bound() if max_bytes is None else max_bytes,
             progress=seen,
         )
     except LoxoneError as failure:
