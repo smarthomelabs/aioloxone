@@ -1010,12 +1010,12 @@ def test_the_public_annotations_match_the_committed_snapshot() -> None:
 
 
 def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
-    """CG-1's widening is implemented, and the snapshot still says otherwise.
+    """Every ruled delta is implemented in the ruled shape, and the snapshot still lacks it.
 
-    The second half of the pin above: it fails if a live callback annotation
-    reverts to the snapshot's narrower shape — the accepted ruling would be
-    unimplemented — so the delta list cannot quietly hollow out in either
-    direction.
+    The second half of the pin above: it fails if a ruled annotation reverts to
+    the snapshot's shape — the accepted ruling would be unimplemented — and, per
+    ruling, if the live shape drifts to anything else (F6), so the delta list
+    cannot quietly hollow out in either direction.
     """
     live = _annotation_drift(_snapshot_tree("contract.pyi"))
     for path, ruling in AUTHORED_ANNOTATION_DELTA.items():
@@ -1027,6 +1027,13 @@ def test_the_ruled_widening_is_what_the_snapshot_still_lacks() -> None:
             # ruled deltas (e.g. Target.serial) carry their own shapes.
             assert "Awaitable" in live_text
             assert "Awaitable" not in snapshot_text
+        elif path == "contract.Target.serial":
+            # The ruling's exact shapes (owner ruling of 2026-11-10): live is
+            # str | None, the committed snapshot still says int | None. A drift
+            # of the live member to any other type must fail here too (F6), not
+            # merely keep the difference-list non-empty.
+            assert live_text == "str | None"
+            assert snapshot_text == "int | None"
 
 
 def _snapshot_classes(tree: ast.Module) -> dict[str, tuple[list[str], list[str]]]:
