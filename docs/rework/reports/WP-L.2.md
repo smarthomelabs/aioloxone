@@ -262,3 +262,169 @@ counter-waiting session tests before its fix).
   gained a keyword `max_bytes: int | None = None` (`None` resolves to
   `MAX_SYS_INFO_BYTES` on use — review F5); the session method `sys_info()`
   signature is unchanged.
+
+---
+
+# Review round 2 (fixes for `L.2-review.md`, MERGE-WITH-FIXES)
+
+Seven fixes, one commit each, on top of round 1's `5de30ae`. Each was made
+non-vacuous by reintroducing the defect in the foreground first; the real
+failing line is pasted below every item. `docs/contract.md` and `docs/spec/`
+are owner-only and were not touched — F8 is proposed text, nothing more.
+
+|F|Commit|What|
+|---|---|---|
+|F1|`37b96b4`|`transport: fall back to UTF-8 for an unknown declared reply charset|
+|F2|`b395ce7`|`tests: pin the oversize refusal to arrive before EOF or timeout|
+|F3|`1daffeb`|`transport: read only a bounded head of a non-200 body|
+|F4|`fd3ca67`|`contract: keep the serial out of Target's repr|
+|F5|`6f860fb`|`transport: read MAX_SYS_INFO_BYTES lazily, not at import|
+|F6|`d2af656`|`tests: pin the ruled Target.serial delta to its two shapes|
+|F7|`21b64e8`|`docs: state what the redaction fix really covered and what the cap refuses|
+
+## R2.1 — F1: unknown declared charset must not escape as `LookupError`
+
+`_bounded_get` now resolves the declared name once through
+`_reply_charset` → `codecs.lookup(declared).name`, falling back to
+`_DEFAULT_REPLY_CHARSET` (`utf-8`) on `LookupError`/`ValueError` — what
+main effectively did via aiohttp's `get_encoding`. No non-`LoxoneError`
+can leave the read (contract §Errors). Tests: a reply with
+`Content-Type: text/xml; charset=bogus-xyz` comes back decoded, and a
+declared `iso-8859-1` body still decodes with its charset.
+
+Non-vacuity (before the fix):
+
+```
+FAILED tests/transport/test_reads.py::test_an_unknown_declared_charset_falls_back_to_utf8 - LookupError: unknown encoding: bogus-xyz
+```
+
+## R2.2 — F2: the no-length refusal is pinned to arrive before EOF
+
+The `without-length` case of the sys_info oversize test and
+`test_a_chunked_oversize_body_trickling_in_is_refused` now serve a
+chunked stream that never sends EOF and assert the refusal arrives under
+1 s inside a 5 s `request_timeout`. A reader that checked only after the
+full read waits out the timeout.
+
+Non-vacuity (mutation M2: size check moved after the read loop, then
+restored; `git diff` of `reads.py` verified empty before committing):
+
+```
+FAILED tests/transport/test_reads.py::test_an_oversize_sys_info_is_refused_before_the_body_is_read[without-length] - aioloxone.errors.LoxoneTimeoutError: the Miniserver did not answer the device read in time
+FAILED tests/transport/test_reads.py::test_a_chunked_oversize_body_trickling_in_is_refused - aioloxone.errors.LoxoneTimeoutError: the Miniserver did not answer the device read in time
+```
+
+## R2.3 — F3: a non-200 body is read only as `_ERROR_BODY_PREFIX`
+
+The §3.6 branch of `_bounded_get` reads at most 64 KiB of the error body
+(`response.content.read`) and decodes it with the same charset rule as a
+200, just enough for `recognise_html_error`. A 500 whose body streams on
+and on answers with `LoxoneConnectionError(code=500)` in milliseconds.
+
+Non-vacuity (before the fix, an endless 64 KiB-piece 500 body):
+
+```
+FAILED tests/transport/test_reads.py::test_a_non_200_body_is_read_only_as_a_bounded_prefix - AssertionError: assert None == 500
+ +  where None = LoxoneTimeoutError('the Miniserver did not answer the device read in time').code
+```
+
+## R2.4 — F4: `Target`'s repr hides the serial
+
+`serial` is `field(default=None, repr=False)`, the `ApiKeyInfo`
+precedent; the docstring says why. `host` stays visible — it is the
+record's reason to exist and `ApiKeyInfo` keeps comparable context.
+
+Non-vacuity (before the fix):
+
+```
+>       assert "001122334455" not in repr(target)
+E       assert '001122334455' not in "Target(host...c.loxcloud')"
+E         '001122334455' is contained here:
+E           , serial='001122334455', cloud_domain='abc.loxcloud')
+```
+
+## R2.5 — F5: the transport imports the cap lazily
+
+`reads.py` no longer imports `aioloxone.controls.system` at module level;
+`sys_info`'s keyword became `max_bytes: int | None = None` and
+`_default_sys_info_bound()` imports the constant on first default read.
+A new subprocess test counts `aioloxone.controls` modules after
+`import aioloxone.transport.session` in a fresh interpreter and requires
+zero. **Owner question (unchanged from review Q4): the constant's final
+home.** Option (b) — one home below both layers, re-exported from
+`controls.system` — touches `transport.md` §6.4's tunables list, so it is
+a spec edit, not a lane change; this fix is the review's option (a).
+
+Non-vacuity (before the fix):
+
+```
+FAILED tests/transport/test_reads.py::test_importing_the_transport_loads_no_controls_registry - AssertionError: assert '13' == '0'
+```
+
+## R2.6 — F6: the `Target.serial` delta entry asserts its shapes
+
+`test_the_ruled_widening_is_what_the_snapshot_still_lacks` gained an
+`elif path == "contract.Target.serial":` branch asserting
+`live_text == "str | None"` and `snapshot_text == "int | None"`.
+
+Non-vacuity, both halves: with the live annotation drifted to
+`serial: bytes | None`, round 1's test still passed (presence-only —
+`1 passed`), which is the gap; the new branch fails the same drift:
+
+```
+E               AssertionError: assert 'bytes | None' == 'str | None'
+tests/test_contract.py:1035: AssertionError
+```
+
+The drift was reverted; both files verified unchanged against their
+committed state before the round-2 commits.
+
+## R2.7 — F7: wording
+
+CHANGELOG and report §7 now say: the leak was a bare per-type control
+passed to `redacted_payload` on its own (the whole-structure path already
+marked names), and the immediate refusal holds when the declared
+`Content-Length` is over the cap (a declared length under the cap with a
+body that never arrives still ends as the bounded `LoxoneTimeoutError`).
+The CHANGELOG's sys_info entry also gained the F1/F3 facts.
+
+## R2.8 — F8: proposed owner edits (not applied; owner-only files)
+
+`docs/contract.md` line 136 — from
+
+    serial: int | None
+
+to
+
+    serial: str | None   # the API-key probe's snr, verbatim; never in the repr
+
+`docs/contract.md` lines 45-47, the `sys_info()` row — from "parsing,
+size cap and BOM handling belong to the structure/control layer, not
+here" to:
+
+> `sys_info()` — the raw `/jdev/sys/info` text [O R4 §2.12]; the cap's
+> value and rule are `controls/system.md`'s (`MAX_SYS_INFO_BYTES`,
+> 1 MiB); the session enforces it **while reading** (declared length
+> first, then the accumulating body) and refuses a larger reply as
+> `LoxoneProtocolError(reason="oversize-body")`; a non-200 answer's body
+> is read only as a bounded head. Parsing and BOM handling stay in the
+> structure/control layer, and nothing in the library polls it.
+
+`docs/spec/transport.md` §5.7, the `sys_info` row — the same sentence
+"the parse, the BOM rule and the size cap belong to
+`controls/system.md`" needs the same split: the **value and rule** stay
+in `controls/system.md`; the **enforcement while reading** moves to this
+row (same wording as above). §6.4's tunables list is unaffected unless
+the owner takes F5 option (b), which would move the constant's home and
+must keep `controls/system.md`'s public name.
+
+## R2.9 — Commands, final tree, foreground
+
+|Command|Last line|
+|---|---|
+|`uv run --frozen pytest -q -p no:cacheprovider`|`3812 passed in 403.28s (0:06:43)`|
+|`uv run --frozen ruff check .`|`All checks passed!`|
+|`uv run --frozen ruff format --check .`|`182 files already formatted`|
+|`uv run --frozen mypy`|`Success: no issues found in 181 source files`|
+|`uv run --frozen python scripts/check_coverage.py`|`check_coverage: OK - all 61 modules are above 95.00 %.`|
+|`uv run --frozen prek run --all-files`|every hook `Passed` (last: `pytest (fast subset, no network) ... Passed`)|
