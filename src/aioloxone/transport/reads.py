@@ -31,9 +31,13 @@ the body is accumulated piece by piece to EOF — one ``read()`` returns only
 what is buffered — both as ``LoxoneProtocolError`` with reason
 ``oversize-body`` (the CG-G10-8 refusal-word table).
 
-``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing,
-no size cap and no BOM handling here — those belong to ``controls/system.md``
-(``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). Nothing in the library polls it.
+``sys_info`` hands out the raw ``/jdev/sys/info`` text [O R4 §2.12]: no parsing
+and no BOM handling here — those belong to ``controls/system.md``. The read is
+built on the same bounded reader as ``fetch_file``, capped at that file's
+``MAX_SYS_INFO_BYTES`` ("refuse anything above 1 MiB before the parser sees
+it", ``controls/system.md`` §1): the cap applies *while* the reply is read —
+over a declared ``Content-Length`` or past a missing or lying one — so an
+oversize body never accumulates in memory, let alone reaches the parser.
 Its carrier is the file family's HTTP token form — the owner decision of
 2026-11-20, [I] and pinned by **LC-L.1-1** — chosen in :func:`sys_info_url`
 alone.
@@ -55,6 +59,7 @@ from typing import TYPE_CHECKING, Final
 
 import aiohttp
 
+from aioloxone.controls.system import MAX_SYS_INFO_BYTES
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneConnectionError,
@@ -87,6 +92,9 @@ _GETKEY_PATH: Final[str] = "jdev/sys/getkey"
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
 #: The streaming read's piece size — bound-checked after every piece (§5.7).
 _READ_CHUNK: Final[int] = 64 * 1024
+#: The charset of a reply that declares none: the default the unbounded decode
+#: path used before this reader was bounded (aiohttp's fallback for this route).
+_DEFAULT_REPLY_CHARSET: Final[str] = "utf-8"
 
 
 def file_fetch_url(target: DialTarget, path: str, *, user: str, token_hash: str) -> str:
@@ -153,8 +161,12 @@ def _checked_path(path: str) -> None:
 
 
 def _oversize() -> LoxoneProtocolError:
-    """Refuse a body over ``MAX_FETCH_BYTES`` before the parser sees it (§5.7)."""
-    message = "the device file is larger than the fetch limit"
+    """Refuse a body over the read's bound before the caller sees it (§5.7).
+
+    The bound is the caller's: ``MAX_FETCH_BYTES`` for the file family,
+    ``MAX_SYS_INFO_BYTES`` for ``sys_info`` (``controls/system.md`` §1).
+    """
+    message = "the device reply is larger than the read limit"
     return _request_error(message, reason="oversize-body")
 
 
@@ -295,12 +307,16 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
     request_timeout: float,
     max_bytes: int,
     progress: _BytesSeen,
-) -> tuple[bytes, str]:
-    """GET the authenticated file URL, refusing a body over ``max_bytes`` before it is read.
+) -> tuple[bytes, str, str]:
+    """GET the authenticated URL, refusing a body over ``max_bytes`` before it is read.
+
+    The one bounded reader behind both §5.7 reads: ``fetch_file`` bounds the
+    body by ``MAX_FETCH_BYTES``, ``sys_info`` by ``MAX_SYS_INFO_BYTES``.
 
     Returns:
-        The body bytes and the reply's ``Content-Type`` (empty when the reply
-        carries none).
+        The body bytes, the reply's ``Content-Type`` (empty when the reply
+        carries none) and the charset to decode the body with (the reply's
+        declared charset, else UTF-8 — the fallback of §1).
 
     Raises:
         LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
@@ -332,9 +348,10 @@ async def _bounded_get(  # noqa: PLR0913 - the GET plus its bound, timeout and b
                 if len(buf) > max_bytes:  # a missing or lying length is caught as it trickles in
                     raise _oversize()
             body = bytes(buf)
-            return body, content_type
+            charset = response.charset or _DEFAULT_REPLY_CHARSET
+            return body, content_type, charset
     except TimeoutError:
-        failure: LoxoneError = LoxoneTimeoutError("the Miniserver did not answer the file request in time")
+        failure: LoxoneError = LoxoneTimeoutError("the Miniserver did not answer the device read in time")
     except aiohttp.ClientSSLError:
         failure = LoxoneConnectionError("the TLS handshake with the Miniserver failed")
     except aiohttp.ClientError:
@@ -388,15 +405,16 @@ async def fetch_file(  # noqa: PLR0913 - the injected GET surface: target, crede
         key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
         token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
         url = file_fetch_url(target, path, user=user, token_hash=token_hash)
-        return await _bounded_get(
+        body, content_type, _charset = await _bounded_get(
             session, url, ssl=ssl, request_timeout=request_timeout, max_bytes=max_bytes, progress=seen
         )
     except LoxoneError as failure:
         _log_failed_read(path, failure, seen.count)  # §9.1's one line, whichever step failed
         raise
+    return body, content_type
 
 
-async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credentials and the timeout
+async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credentials and the read's bound
     session: aiohttp.ClientSession,
     target: DialTarget,
     *,
@@ -404,12 +422,17 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
     user: str,
     token: TokenData,
     request_timeout: float = tuning.HTTP_REQUEST_TIMEOUT,
+    max_bytes: int = MAX_SYS_INFO_BYTES,
 ) -> str:
     """Return the raw ``/jdev/sys/info`` text unchanged, BOM included (§5.7).
 
     Two GETs like ``fetch_file``: a plain ``jdev/sys/getkey``, then the route
     on :func:`sys_info_url`'s token form — the same carrier as the file family
-    (owner decision of 2026-11-20, **LC-L.1-1**).
+    (owner decision of 2026-11-20, **LC-L.1-1**). The reply arrives through
+    the one bounded reader: a body over ``max_bytes`` is refused before it is
+    read, so the size cap of ``controls/system.md`` §1 ("refuse anything
+    above 1 MiB before the parser sees it", ``MAX_SYS_INFO_BYTES``) applies
+    while the reply streams, not after.
 
     Args:
         session: The caller's ``aiohttp.ClientSession``.
@@ -418,15 +441,28 @@ async def sys_info(  # noqa: PLR0913 - the injected GET surface: target, credent
         user: The Miniserver user the token was issued for.
         token: The session's current token; its ``hash_alg`` hashes the request.
         request_timeout: Seconds each GET may take.
+        max_bytes: The read bound (``MAX_SYS_INFO_BYTES``).
 
     Raises:
+        LoxoneProtocolError: ``reason="oversize-body"`` when the body exceeds
+            ``max_bytes``, refused before it is read.
         LoxoneError: as :func:`_sys_info`; every failure writes §9.1's one
         DEBUG line for this read before it is raised.
     """
+    seen = _BytesSeen()
     try:
-        return await _sys_info(session, target, ssl=ssl, user=user, token=token, request_timeout=request_timeout)
+        return await _sys_info(
+            session,
+            target,
+            ssl=ssl,
+            user=user,
+            token=token,
+            request_timeout=request_timeout,
+            max_bytes=max_bytes,
+            progress=seen,
+        )
     except LoxoneError as failure:
-        _log_failed_read(_SYS_INFO_PATH, failure, 0)
+        _log_failed_read(_SYS_INFO_PATH, failure, seen.count)  # §9.1's one line
         raise
 
 
@@ -438,16 +474,22 @@ async def _sys_info(  # noqa: PLR0913 - the same GET surface as sys_info, one st
     user: str,
     token: TokenData,
     request_timeout: float,
+    max_bytes: int,
+    progress: _BytesSeen,
 ) -> str:
     """Do the two authenticated GETs behind :func:`sys_info`.
 
-    No parsing, no size cap, no BOM strip: those belong to ``controls/system.md``
-    (``parse_sys_info``, ``MAX_SYS_INFO_BYTES``). The text arrives through
-    :func:`_get`, whose UTF-8 decode (aiohttp's default charset, never
-    ``utf-8-sig``) leaves a leading byte-order mark untouched.
+    No parsing and no BOM strip: those belong to ``controls/system.md``
+    (``parse_sys_info``). The size cap applies here, through the same
+    :func:`_bounded_get` the file family uses — the cap value,
+    ``MAX_SYS_INFO_BYTES``, is the one ``controls/system.md`` §1 names. The
+    decode uses the reply's declared charset, UTF-8 when it declares none
+    (never ``utf-8-sig``), so a leading byte-order mark survives untouched.
     """
     key = await _get_key(session, target, ssl=ssl, request_timeout=request_timeout)
     token_hash = crypto.hmac_hex(HashAlg.parse(token.hash_alg), key, token.token)
     url = sys_info_url(target, user=user, token_hash=token_hash)
-    text, _ = await _get(session, url, ssl=ssl, request_timeout=request_timeout)
-    return text
+    body, _content_type, charset = await _bounded_get(
+        session, url, ssl=ssl, request_timeout=request_timeout, max_bytes=max_bytes, progress=progress
+    )
+    return body.decode(charset, errors="replace")

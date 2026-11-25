@@ -21,6 +21,7 @@ import pytest
 from aiohttp import web
 
 from aioloxone.contract import TokenData
+from aioloxone.controls.system import MAX_SYS_INFO_BYTES
 from aioloxone.errors import (
     LoxoneArgumentError,
     LoxoneAuthError,
@@ -258,6 +259,59 @@ async def test_sys_info_returns_the_raw_text_bom_included(
     assert text == '\ufeff<?xml version="1.0"?><MiniserverInfo/>'
     assert seen.get("user") == "u"
     assert len(seen.get("autht", "")) == 64  # the token form reaches the route (owner decision, LC-L.1-1)'
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])
+async def test_an_oversize_sys_info_is_refused_before_the_body_is_read(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
+) -> None:
+    """``sys_info`` applies its bound while reading: a declared length over it is refused
+    outright and a missing one is caught as the body trickles in (transport §5.7, the
+    same bounded read as ``fetch_file``)."""
+
+    async def _info(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        if declared:
+            response.headers["Content-Length"] = "100000"  # a huge declared length, nothing written
+            await response.prepare(request)
+        else:
+            response.enable_chunked_encoding()  # no length at all: the bounded read catches it
+            await response.prepare(request)
+            for _ in range(10):
+                await response.write(b"x" * 100)
+                await asyncio.sleep(0.002)
+            await response.write_eof()
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_info))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), max_bytes=250)
+    assert refused.value.reason == "oversize-body"
+
+
+async def test_sys_info_default_bound_is_the_diagnostics_cap(
+    http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
+) -> None:
+    """Without an explicit bound the read carries ``MAX_SYS_INFO_BYTES``: a body over the
+    diagnostics cap is refused, one exactly at it arrives (controls/system.md's limit)."""
+
+    async def _big(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        response.headers["Content-Length"] = str(MAX_SYS_INFO_BYTES + 1)  # lying length, nothing written
+        await response.prepare(request)
+        return response
+
+    target: DialTarget = await serve(_sys_info_app(_big))
+    with pytest.raises(LoxoneProtocolError) as refused:
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert refused.value.reason == "oversize-body"
+
+    async def _at_bound(_request: web.Request) -> web.Response:
+        return web.Response(body=b"x" * MAX_SYS_INFO_BYTES)  # the bound is `>`, not `>=`
+
+    target = await serve(_sys_info_app(_at_bound))
+    text = await reads.sys_info(http, target, ssl=False, user="u", token=_token())
+    assert len(text) == MAX_SYS_INFO_BYTES
 
 
 @pytest.mark.parametrize("declared", [True, False], ids=["with-length", "without-length"])

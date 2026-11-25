@@ -789,13 +789,17 @@ class MiniserverClient:
         then the route on ``reads.sys_info_url``'s authenticated form — the
         owner decision of 2026-11-20, pinned by **LC-L.1-1**.
 
-        No parsing, no size cap, no BOM strip: those belong to the structure/
-        control layer (``controls/system.md``). Nothing in the library polls it.
+        The size cap applies while the reply is read (``MAX_SYS_INFO_BYTES``,
+        transport §5.7); no parsing and no BOM strip: those belong to the
+        structure/control layer (``controls/system.md``). Nothing in the
+        library polls it.
 
         Returns:
             The diagnostics text exactly as served.
 
         Raises:
+            LoxoneProtocolError: the reply is over the diagnostics cap
+                (``reason="oversize-body"``), refused before it is read.
             LoxoneConnectionError: no resolved target, or unreachable.
             LoxoneAuthError: the route refused (HTTP 401/403, §3.6).
             LoxoneTimeoutError: the request did not answer inside the timeout.
