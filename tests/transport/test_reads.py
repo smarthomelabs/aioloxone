@@ -10,10 +10,12 @@ whose query carries the ``autht`` credential — never reaches a log line.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import socket
+import time
 import traceback
 from typing import TYPE_CHECKING, Any
 
@@ -299,8 +301,9 @@ async def test_an_oversize_sys_info_is_refused_before_the_body_is_read(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any], *, declared: bool
 ) -> None:
     """``sys_info`` applies its bound while reading: a declared length over it is refused
-    outright and a missing one is caught as the body trickles in (transport §5.7, the
-    same bounded read as ``fetch_file``)."""
+    outright and a missing one is caught as the body trickles in — **before EOF**, which
+    this stream never sends: the refusal arrives far inside ``request_timeout``
+    (transport §5.7, the same bounded read as ``fetch_file``)."""
 
     async def _info(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()
@@ -310,16 +313,18 @@ async def test_an_oversize_sys_info_is_refused_before_the_body_is_read(
         else:
             response.enable_chunked_encoding()  # no length at all: the bounded read catches it
             await response.prepare(request)
-            for _ in range(10):
-                await response.write(b"x" * 100)
-                await asyncio.sleep(0.002)
-            await response.write_eof()
+            with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+                while True:  # never EOF: a reader that waits for it waits out the timeout
+                    await response.write(b"x" * 100)
+                    await asyncio.sleep(0.002)
         return response
 
     target: DialTarget = await serve(_sys_info_app(_info))
+    started = time.monotonic()
     with pytest.raises(LoxoneProtocolError) as refused:
-        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), max_bytes=250)
+        await reads.sys_info(http, target, ssl=False, user="u", token=_token(), max_bytes=250, request_timeout=5.0)
     assert refused.value.reason == "oversize-body"
+    assert time.monotonic() - started < 1.0  # refused while reading, not at EOF or at the timeout
 
 
 async def test_sys_info_default_bound_is_the_diagnostics_cap(
@@ -376,21 +381,34 @@ async def test_a_multi_chunk_body_arrives_whole(
 async def test_a_chunked_oversize_body_trickling_in_is_refused(
     http: aiohttp.ClientSession, serve: Callable[[web.Application], Any]
 ) -> None:
-    """No declared length, small pieces past the bound: the accumulation still refuses oversize (§5.7)."""
+    """No declared length, small pieces past the bound and no EOF in sight: the bounded
+    accumulation refuses while the body trickles in, far inside the request timeout
+    — a reader that checked only after the full read would wait the 5 s out (§5.7)."""
 
     async def _file(request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse()  # chunked: no Content-Length
         await response.prepare(request)
-        for _ in range(10):  # a "small" reply that turns out to run on, one drip at a time
-            await response.write(b"x" * 100)
-            await asyncio.sleep(0.002)
-        await response.write_eof()
+        with contextlib.suppress(ConnectionError):  # the refusal drops the connection
+            while True:  # a "small" reply that turns out to run on, one drip at a time
+                await response.write(b"x" * 100)
+                await asyncio.sleep(0.002)
         return response
 
     target: DialTarget = await serve(_file_app(_file))
+    started = time.monotonic()
     with pytest.raises(LoxoneProtocolError) as refused:
-        await reads.fetch_file(http, target, ssl=False, path="camimage/x", user="u", token=_token(), max_bytes=250)
+        await reads.fetch_file(
+            http,
+            target,
+            ssl=False,
+            path="camimage/x",
+            user="u",
+            token=_token(),
+            max_bytes=250,
+            request_timeout=5.0,
+        )
     assert refused.value.reason == "oversize-body"
+    assert time.monotonic() - started < 1.0  # the check runs inside the read loop, not after it
 
 
 async def test_a_refused_file_read_writes_one_debug_line(
