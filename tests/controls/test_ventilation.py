@@ -297,6 +297,32 @@ def test_details_flags_accept_the_documented_misspelling() -> None:
     assert _block(hasPresence="false").typed_details.has_presence is False
 
 
+def test_observed_air_quality_and_heat_exchanger_flags() -> None:
+    """`hasAirQuality`/`hasHeatExchanger` parse like the documented flags [O owner's Gen 1, fw 17.3, 2026-11-26].
+
+    The consumer's rule (``ventilation.md`` §States, owner ruling 2026-11-26): only a key the
+    block *names* with value ``false`` hides the matching reading — so the parse must give the
+    same answer for an explicit ``false`` and for silence, while the raw ``details`` mapping
+    keeps the two apart, exactly as it already does for ``hasHumidityMax``. Synthetic block,
+    invented uuid (``_UUID``), no real names.
+    """
+    refused = _block(hasAirQuality=False, hasHeatExchanger=False)
+    assert refused.typed_details.has_air_quality is False
+    assert refused.typed_details.has_heat_exchanger is False
+    assert "hasAirQuality" in refused.details, "an explicit false is a refusal the consumer may act on"
+    assert "hasHeatExchanger" in refused.details
+
+    advertised = _block(hasAirQuality=True, hasHeatExchanger="true")
+    assert advertised.typed_details.has_air_quality is True
+    assert advertised.typed_details.has_heat_exchanger is True
+
+    silent = _block()
+    assert silent.typed_details.has_air_quality is False
+    assert silent.typed_details.has_heat_exchanger is False
+    assert "hasAirQuality" not in silent.details, "absence is silence, not refusal"
+    assert "hasHeatExchanger" not in silent.details
+
+
 def test_modes_are_the_blocks_own_list() -> None:
     name = "A11 Ventilation"
     block = _fixture_block(name)

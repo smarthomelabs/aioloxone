@@ -270,6 +270,20 @@ def test_every_interface_name_exists() -> None:
     assert missing == []
 
 
+#: View fields this module carries beyond the committed snapshot, each with
+#: the ruling that authorises it. RUN-R.3 §5 allows an additive change and
+#: asks for the delta to be named, so the delta is pinned rather than left
+#: open — the same mechanism as ``AUTHORED_ANNOTATION_DELTA`` and
+#: ``AUTHORED___ALL___DELTA`` in ``tests/test_contract.py``. The owner's spec
+#: edit ``c18c40a`` (2026-11-26) documents the two observed ventilation
+#: details flags (``ventilation.md`` §States, [O owner's Gen 1, fw 17.3,
+#: 2026-11-26]); the owner regenerates the snapshot (CG-G10-12), and once the
+#: snapshot carries the fields this entry must go.
+AUTHORED_VIEW_FIELD_DELTA: dict[str, tuple[str, ...]] = {
+    "VentilationDetails": ("has_air_quality", "has_heat_exchanger"),
+}
+
+
 def test_view_field_names_match_the_frozen_interface() -> None:
     """`interface_check.py` pins functions; the view field names are pinned here."""
     declared, _ = _stub_declarations(_STUB)
@@ -284,7 +298,10 @@ def test_view_field_names_match_the_frozen_interface() -> None:
         # every one of its own, even when the base Control happens to use it too.
         skip = inherited if isinstance(declared_class, type) and issubclass(declared_class, Control) else set()
         own = [field.name for field in fields(declared_class) if field.name not in skip]
-        assert own == stub_fields, class_name
+        allowed = AUTHORED_VIEW_FIELD_DELTA.get(class_name, ())
+        extra = tuple(name for name in own if name not in stub_fields)
+        assert extra == allowed, f"{class_name}: fields beyond the snapshot without a ruling behind them"
+        assert tuple(name for name in own if name not in allowed) == tuple(stub_fields), class_name
     assert checked >= 15
 
 
@@ -294,6 +311,10 @@ def test_no_public_name_beyond_the_snapshot() -> None:
     The snapshot gives the public `decode` to the v2 and ventilation blocks only,
     so `AcControl` and `IRoomController` hold theirs as a private `_decode`; an
     extra public name here would be a signature no owner ruling has pinned.
+
+    The ruled additions in :data:`AUTHORED_VIEW_FIELD_DELTA` are excepted:
+    a frozen slotted dataclass carries its defaulted fields as class members,
+    so the field pin above and the member pin below share one delta.
     """
     _, names = _stub_declarations(_STUB)
     declared_names = names | _stub_all_names(_STUB)
@@ -308,7 +329,8 @@ def test_no_public_name_beyond_the_snapshot() -> None:
             if parent.__module__ != climate_module.__name__:
                 inherited |= {name for name in vars(parent) if not name.startswith("_")}
         own = {name for name in vars(declared_class) if not name.startswith("_")}
-        assert own - declared_members - inherited == set(), class_name
+        ruled = set(AUTHORED_VIEW_FIELD_DELTA.get(class_name, ()))
+        assert own - declared_members - inherited - ruled == set(), class_name
 
 
 def _stub_class_members(path: Path) -> dict[str, set[str]]:
