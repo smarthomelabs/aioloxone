@@ -92,6 +92,7 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "ms_info": frozenset(
         {
             "altitude",
+            "cat_title",
             "currency",
             "hostname",
             "latitude",
@@ -101,6 +102,7 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "ms_name",
             "project_name",
             "remote_url",
+            "room_title",
             "serial_nr",
         }
     ),
