@@ -34,7 +34,14 @@ maintainer's block [O **LC-F.10-2** settled, *confirmed negative*; D command lis
 
 Details: `hasPresence`, `hasAbsenceMin/Max`, `hasPresenceMin/Max`,
 `hasHumidityMax`, `hasIndorHumidity` — accept the documented misspelling
-**and** a corrected spelling if one appears; `type` (0 generic, 1 leaf);
+**and** a corrected spelling if one appears; `hasAirQuality` and
+`hasHeatExchanger` — undocumented but delivered [O owner's Gen 1, fw
+17.3, 2026-11-26: both `false` on a block without those sensors, while
+`airQualityIndoor` reads 0]; read like the documented flags: only an
+explicit `false` hides the matching reading (`airQualityIndoor`,
+`airQualityMax`), an absent key keeps it. `hasHeatExchanger` is carried
+for consumers; the observed `heatExchanger` state is not in the States
+table and no reading is gated on it yet; `type` (0 generic, 1 leaf);
 `modes`; `timerProfiles`
 `[{name, useCase?, interval, speed{value, enabled}, modes[ids], defaultMode}]`
 [D §Ventilation 5906-5990].

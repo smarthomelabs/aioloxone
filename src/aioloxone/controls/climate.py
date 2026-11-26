@@ -1515,7 +1515,15 @@ class VentilationStates:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class VentilationDetails:
-    """Ventilation `details` decoded [D §Ventilation 5906-5990]."""
+    """Ventilation `details` decoded [D §Ventilation 5906-5990].
+
+    ``has_air_quality`` and ``has_heat_exchanger`` are undocumented but
+    delivered [O owner's Gen 1, fw 17.3, 2026-11-26]; like the documented
+    flags, only a key the block *names* with value `false` refuses the
+    matching reading — a consumer tells *absent* from *explicit false* by
+    testing the raw key in the block's `details` mapping
+    [ventilation.md §States].
+    """
 
     has_presence: bool = False
     has_absence_min: bool = False
@@ -1524,6 +1532,8 @@ class VentilationDetails:
     has_presence_max: bool = False
     has_humidity_max: bool = False
     has_indoor_humidity: bool = False
+    has_air_quality: bool = False
+    has_heat_exchanger: bool = False
     type: int | None = None
     modes: tuple[NamedMode, ...] = ()
     timer_profiles: tuple[VentilationPreset, ...] = ()
@@ -2601,6 +2611,8 @@ class Ventilation(Control):
             has_presence_max=_details_flag(details, "hasPresenceMax"),
             has_humidity_max=_details_flag(details, "hasHumidityMax"),
             has_indoor_humidity=_details_flag(details, "hasIndorHumidity", "hasIndoorHumidity"),
+            has_air_quality=_details_flag(details, "hasAirQuality"),
+            has_heat_exchanger=_details_flag(details, "hasHeatExchanger"),
             type=_integral(details.get("type")),
             modes=ventilation_modes(details),
             timer_profiles=ventilation_presets(details),

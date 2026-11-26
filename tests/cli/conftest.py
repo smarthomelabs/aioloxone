@@ -32,6 +32,8 @@ PERSONAL: dict[str, str] = {
     "room": "Keuken Synthetica",
     "category": "Verlichting Synthetica",
     "local_url": "http://10.77.0.42",
+    "cat_title": "Zones Synthetica",
+    "room_title": "Ruimtes Synthetica",
 }
 
 
@@ -46,6 +48,8 @@ def house() -> dict[str, Any]:
             "location": PERSONAL["location"],
             "msName": PERSONAL["ms_name"],
             "localUrl": PERSONAL["local_url"],
+            "catTitle": PERSONAL["cat_title"],
+            "roomTitle": PERSONAL["room_title"],
         }
     )
     info["currentUser"]["name"] = PERSONAL["user"]

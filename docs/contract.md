@@ -42,9 +42,16 @@ A session is exactly three things (R3c §4):
   is ever logged; the log line is the route word and the byte count,
   redacted. Whether every generation serves these non-`/jdev` routes with
   that auth form is unobserved (LC-F.12-5) |
-| `sys_info()` | the raw `/jdev/sys/info` text [O R4 §2.12]; parsing, size
-  cap and BOM handling belong to the structure/control layer, not here, and
-  nothing in the library polls it |
+| `sys_info()` | the raw `/jdev/sys/info` text [O R4 §2.12]; the cap's
+  value and rule are `controls/system.md`'s (`MAX_SYS_INFO_BYTES`, 1 MiB);
+  the session enforces it **while reading** (declared length first, then the
+  accumulating body) and refuses a larger reply as
+  `LoxoneProtocolError(reason="oversize-body")`; a non-200 answer's body is
+  read only as a bounded head. An HTTP 200 whose body is an `LL` envelope
+  with a non-2xx `Code` (the device refusing the read to this user, live
+  LC-L.1-1) raises `LoxoneCommandRejected(reason="ll-refusal")` carrying the
+  code — never an authentication error. Parsing and BOM handling stay in the
+  structure/control layer, and nothing in the library polls it |
 
 ```python
 unsub = session.subscribe(uuid, on_value)      # callback(StateValue), arrival order
@@ -133,7 +140,7 @@ still image): a frozen, log-safe record
 
     target: host: str        # the adopted host, the form the session uses
             port: int        # the adopted port
-            serial: int | None
+            serial: str | None   # the API-key probe's snr, verbatim; never in the repr
             cloud_domain: str | None   # the adopted DataCenter domain, None for a local target
 
 It is refreshed per pass, carries **no credential and no token**, and is the

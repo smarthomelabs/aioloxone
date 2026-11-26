@@ -768,6 +768,7 @@ only "unparsable text reply".
 | `not_xml` | `LoxoneProtocolError` | `not_xml` | a reply documented as XML does not parse as XML |
 | `not_an_object` | `LoxoneProtocolError` | `not_an_object` | a reply documented as a key/value mapping parses to anything else |
 | `oversize-body` | `LoxoneProtocolError` | `oversize-body` | a bounded read (`MAX_FETCH_BYTES`, a frame body) is refused before the parser sees it |
+| `ll-refusal` | `LoxoneCommandRejected` | `ll-refusal` | a §5.7 read (`sys_info`, `fetch_file`) answered HTTP 200 with an `LL` envelope carrying a non-2xx `Code`; the code rides on the error, never the URL or token; never an authentication error (live LC-L.1-1) |
 | `configuration` (and a section's own sub-word, e.g. `probe-reply-unparsable`) | `LoxoneConnectionError` | `configuration` / the sub-word | the target address cannot be built, or the probe reply is unusable |
 | (existing words) | unchanged classes | unchanged | `protocol.md` §10.2, `auth.md`, `transport.md` as written |
 

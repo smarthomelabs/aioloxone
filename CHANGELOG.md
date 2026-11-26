@@ -14,6 +14,16 @@ connected.
 
 ### Added
 
+- The ventilation block's own capabilities grow two typed flags:
+  `Ventilation.typed_details.has_air_quality` and
+  `Ventilation.typed_details.has_heat_exchanger` decode the `hasAirQuality`
+  and `hasHeatExchanger` details the device delivers but no document names
+  [O owner's Gen 1, fw 17.3, 2026-11-26]. A consumer hides the matching
+  reading (`airQualityIndoor`/`airQualityMax`; the spec names no heat-exchanger reading yet)
+  only when the block *names* the flag `false` — tell absence from an
+  explicit false by testing the raw key in `details`, exactly as the
+  humidity flags are handled today (WP-L.4).
+
 - The session can read two things off the device over plain HTTP:
   `await client.fetch_file(path)` returns one finite device file — a
   `camimage/{uuidAction}/{timestamp}` bell picture, an intercom still — as
@@ -383,6 +393,19 @@ connected.
   `docs/testing/fake-miniserver.md`.
 
 ### Changed
+
+- The section display titles are personal data: `catTitle` and `roomTitle`
+  of `msInfo` show `[redacted]` in every `redacted_payload`, in `info` and
+  in a recorded structure file (SR-7.5, owner ruling 2026-11-26, vector
+  SI-31) (WP-L.4).
+
+- The spec now records the owner's rulings from the WP-L.2 and WP-L.3
+  reviews: `Target.serial` is text, the diagnostics size cap belongs to
+  `controls/system.md` and the session enforces it while reading, the
+  rights-side refusal of a §5.7 read is its own error row, the fake's
+  `set_read_refusal` knob is specified, section titles joined the personal
+  list, and the two ventilation flags above became spec text. Documentation
+  only — the behaviour each row describes is already shipped (WP-L.4).
 
 - `Target.serial` is the serial as text, and it now carries one. The
   resolved target record's `serial` member is `str | None` holding the API-key

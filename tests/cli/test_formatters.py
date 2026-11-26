@@ -160,3 +160,5 @@ def test_info_redacts_every_personal_field(structure: Structure, fmt: str) -> No
     assert "17.0.0.0" in rendered
     assert block["controls"] == len(structure.controls)
     assert block["ms_info"]["serial_nr"] == REDACTION_MARKER
+    assert block["ms_info"]["cat_title"] == REDACTION_MARKER, "SR-7.5 owner ruling 2026-11-26"
+    assert block["ms_info"]["room_title"] == REDACTION_MARKER

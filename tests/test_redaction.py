@@ -32,6 +32,7 @@ from aioloxone.redaction import (
     redacted_payload,
     refuses_unredacted,
 )
+from aioloxone.structure.parse import parse_structure
 
 VECTORS = Path("docs/spec/vectors/structure-index.json")
 SCHEMA = Path("schema/contract-v1.json")
@@ -287,6 +288,21 @@ def test_every_pinned_field_is_actually_marked() -> None:
             assert redact({"operating_modes": {0: SENTINEL}})["operating_modes"]["0"] == REDACTION_MARKER
             continue
         assert redact({container: {UUID: {field: SENTINEL}}})[container][UUID][field] == (REDACTION_MARKER), path
+
+
+def test_the_section_display_titles_from_the_wire_are_marked() -> None:
+    """SR-7.5 (owner ruling 2026-11-26): ``catTitle``/``roomTitle`` are project-chosen text.
+
+    Vector ``SI-31`` pins the model attribute names; this test pins the wire-key
+    spelling and the marker on the whole path: a parsed ``msInfo`` section with
+    synthetic titles redacts both values. Synthetic titles, no real project.
+    """
+    parsed = parse_structure({"msInfo": {"catTitle": "Synthetic zones", "roomTitle": "Synthetic rooms"}})
+    assert parsed.ms_info.cat_title == "Synthetic zones"
+    assert parsed.ms_info.room_title == "Synthetic rooms"
+    payload = redact(parsed.ms_info)
+    assert payload["cat_title"] == REDACTION_MARKER
+    assert payload["room_title"] == REDACTION_MARKER
 
 
 def test_a_raw_personal_section_marks_every_leaf_of_any_shape() -> None:

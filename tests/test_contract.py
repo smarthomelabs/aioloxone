@@ -873,11 +873,6 @@ AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
     "contract.MiniserverSession.subscribe_structure_changed(cb)": (
         "CG-1: the structure-reload callback may return an awaitable"
     ),
-    "contract.Target.serial": (
-        "owner ruling 2026-11-10 (WP-A.6 review): Target.serial is str | None — the probe's "
-        "snr is hex/MAC text; the snapshot, schema and contract module change together in "
-        "the owner's snapshot update"
-    ),
 }
 
 Drift = dict[str, tuple[str, str | None]]

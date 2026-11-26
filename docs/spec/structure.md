@@ -443,7 +443,7 @@ source (a cached old document, the `cfg/apiKey` reply, or nothing):
   | `squareMeasure` / `squareMeasureligh` | string | real spelling first, documented mis-spelling fallback (SR-1.9) | SF L244 + [O] |
   | `location` | string | address text; personal | SF L246-250 |
   | `latitude`, `longitude`, `altitude` | number | since 12.16.14; personal | SF L255-257 |
-  | `catTitle`, `roomTitle` | string | section display titles | SF L275, L278 |
+  | `catTitle`, `roomTitle` | string | section display titles; project-chosen, personal (SR-7.5, owner ruling 2026-11-26) | SF L275, L278 |
   | `miniserverType` | integer | 0-4 (SR-3.2) | SF L281-286 |
   | `sortByRating` | boolean | rating-sort flag | SF L287-289 |
   | `currentUser` | object | `{name, uuid, isAdmin, changePassword, userRights}` — `userRights` documented as a permission-string list (SF L296-303), delivered as an integer bitmap [O capture; SR-3.1, LC-R.2b-7] | SF L290-303 |
@@ -1202,8 +1202,9 @@ data without touching logic (WP-R §5.3).
   serial number, Miniserver name, project name, local and remote URLs,
   hostname, location address, latitude/longitude/altitude, currency, the
   current user's name and uuid, media-server MAC/hosts (raw), and every
-  project-chosen name (rooms, categories, controls, operating-mode names)
-  are project or personal data. Nothing may put them into fixtures, docs
+  project-chosen name (rooms, categories, controls, operating-mode names,
+  and the `catTitle`/`roomTitle` section display titles — owner ruling
+  2026-11-26) are project or personal data. Nothing may put them into fixtures, docs
   or logs [AGENTS rule 2]; synthetic fixtures use invented names, uuids
   and values only. This list *is* the mark list — one set, pinned for the
   structure-model view by vector `SI-31` (`structure-index.json`).
