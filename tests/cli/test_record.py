@@ -91,7 +91,7 @@ async def test_cg3_no_personal_field_reaches_any_written_file(house_fake: FakeMi
             assert original.encode() not in content, "a personal value reached the disk or the terminal"
     document = json.loads((out / "structure.json").read_text(encoding="utf-8"))
     info = document["msInfo"]
-    for field in ("serialNr", "projectName", "location", "msName", "localUrl"):
+    for field in ("serialNr", "projectName", "location", "msName", "localUrl", "catTitle", "roomTitle"):
         assert info[field] == REDACTION_MARKER, field
     assert info["currentUser"]["name"] == REDACTION_MARKER
     assert all(room["name"] == REDACTION_MARKER for room in document["rooms"].values())
