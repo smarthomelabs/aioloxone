@@ -19,7 +19,7 @@ connected.
   `Ventilation.typed_details.has_heat_exchanger` decode the `hasAirQuality`
   and `hasHeatExchanger` details the device delivers but no document names
   [O owner's Gen 1, fw 17.3, 2026-11-26]. A consumer hides the matching
-  reading (`airQualityIndoor`/`airQualityMax`, the heat-exchanger mode pair)
+  reading (`airQualityIndoor`/`airQualityMax`; the spec names no heat-exchanger reading yet)
   only when the block *names* the flag `false` — tell absence from an
   explicit false by testing the raw key in `details`, exactly as the
   humidity flags are handled today (WP-L.4).
