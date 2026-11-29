@@ -8,9 +8,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
-Importing `aioloxone` gives you the session contract, the error hierarchy
-and a client (`aioloxone.transport.MiniserverClient`) that keeps itself
-connected.
+## 0.1.0 - 2026-11-29
+
+The first functional release. Importing `aioloxone` gives you the session
+contract, the error hierarchy and a client
+(`aioloxone.transport.MiniserverClient`) that keeps itself connected, plus the
+typed structure model, the control families, the redaction hook and a fake
+Miniserver for tests (`aioloxone.testing`). Contract v1 is pre-1.0: a later
+0.x minor may still change public names.
 
 ### Added
 

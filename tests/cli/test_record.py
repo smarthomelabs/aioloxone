@@ -397,7 +397,7 @@ async def test_hardening_every_new_shape_stays_off_the_disk(tmp_path: Path) -> N
 
 #: WP-A.15c: every new shape, as it would sit in a sentence (the review's L1, L2, L3, L7, L8, L10).
 A15C_SHAPES = [
-    ("cam is 10.0.1.77.", "10.0.1.77"),
+    ("cam is 10.9.8.77.", "10.9.8.77"),
     ("bel 0475\u00a012\u00a034\u00a056", "0475\u00a012\u00a034\u00a056"),
     ("bel 0475\u201312\u201334\u201356", "0475\u201312\u201334\u201356"),
     ("Tel.0475 12 34 56", "0475 12 34 56"),

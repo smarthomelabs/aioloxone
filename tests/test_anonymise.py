@@ -615,7 +615,7 @@ def text_frame(uuid: str, text: str) -> bytes:
     "text",
     [
         "84.195.12.34",  # a public IPv4 the structure never names
-        "10.0.1.80",  # a private one
+        "10.9.8.80",  # a private one
         "fd00::1234",  # an IPv6 address
         "+32 475 12 34 56",  # a phone number
         "0475123456",  # an unformatted one
@@ -858,7 +858,7 @@ def test_measurements_and_clock_times_are_still_kept(text: str) -> None:
     anonymiser.self_check(out)
 
 
-@pytest.mark.parametrize("text", ["2026-01-01 00:00:00", "11.11.2026", "17.2.8.28", "10.0.1.80", "123,4567"])
+@pytest.mark.parametrize("text", ["2026-01-01 00:00:00", "11.11.2026", "17.2.8.28", "10.9.8.80", "123,4567"])
 def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
     anonymiser, _ = anonymised_house()
 
@@ -874,7 +874,7 @@ def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
         ("languageCode", "0475 12 34 56", False),  # review
         ("languageCode", "+32 475 12 34 56", False),  # review
         ("languageCode", "alice@gmail.com", False),  # review
-        ("languageCode", "10.0.1.5", False),  # review
+        ("languageCode", "10.9.8.5", False),  # review
         ("languageCode", "Anna", False),  # own: a short name
         ("languageCode", "nl BE", False),  # own: not a code
         ("swVersion", "17.2.8.28", True),
@@ -912,7 +912,7 @@ def test_a_text_input_is_free_text_and_always_pseudonymised(text: str) -> None:
 #: (probe, the original that must disappear). The reviewer's leaks L1, L2, L3,
 #: L7, L8 and L10 first, then this package's own probes.
 A15C_SHAPES = [
-    ("cam is 10.0.1.77.", "10.0.1.77"),  # L1
+    ("cam is 10.9.8.77.", "10.9.8.77"),  # L1
     ("0475\u00a012\u00a034\u00a056", "0475\u00a012\u00a034\u00a056"),  # L2: NBSP
     ("0475\u200912\u200934\u200956", "0475\u200912\u200934\u200956"),  # L2: thin space
     ("0475\u201312\u201334\u201356", "0475\u201312\u201334\u201356"),  # L2: en dash

@@ -111,7 +111,7 @@ _SEPARATED_MAC: Final = re.compile(
 )
 #: A bare 12-digit MAC/serial with a Loxone OUI (Gen 2 ``50:4F:94``, Gen 1 ``EE:E0:00`` [I], R4 §2.2).
 _BARE_SERIAL: Final = re.compile(r"(?<![0-9A-Fa-f])(?:504[Ff]94|[Ee]{3}000)[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
-#: An IPv4 address; a sentence's full stop after it is not part of it (``cam is 10.0.1.77.``).
+#: An IPv4 address; a sentence's full stop after it is not part of it (``cam is 10.9.8.77.``).
 _IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 #: Phone numbers in international form, and long digit runs (account numbers,
 #: unformatted phone numbers): a shape rule, not a field list.

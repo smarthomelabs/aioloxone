@@ -9,7 +9,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aioloxone"
-version = "0.0.1"
+version = "0.1.0"
 description = "Async, typed client library for the Loxone Miniserver (pre-alpha: 0.0.1 is a placeholder that reserves the name)"
 readme = "README.md"
 requires-python = ">=3.13"
