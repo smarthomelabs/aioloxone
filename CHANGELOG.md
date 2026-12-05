@@ -8,6 +8,28 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Fixed
+
+- The record built from a `securedDetails` reply — and the per-channel pair
+  inside it — can no longer be serialised at all, redacted or not: it holds
+  stream user names and passwords, and even a marker-shaped copy would say
+  which channel holds a usable pair. Asking for one now raises, and its
+  debug representation prints every field name with no value behind it.
+- The debug representation of a parsed structure, a control, a room, a
+  category, a message-center entry, a statistic output, a resolved target, a
+  dial target and an NFC access record no longer prints project names,
+  addresses or user names: those are the same values the redacted payload
+  already refuses, and a held record reaches `%r` log lines and test failure
+  output. Each record names the fields it shows; anything else, including
+  fields added later, prints as `***`.
+- The message-center and statistic-output display names are now marked as
+  project text in redacted payloads — previously a statistic output's name
+  leaked when a control was redacted on its own instead of through the whole
+  structure — and the two serialisation paths now answer identically.
+- `to_jsonable` no longer emits a model's private internal fields (the
+  control rating view among them); they were never part of the published
+  shape.
+
 ### Changed
 
 - What the library says about the protocol got checked against the
