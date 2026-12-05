@@ -109,9 +109,6 @@ def http_error(status: int, *, html_404: bool = False) -> LoxoneError:
     return kind(message, code=status)
 
 
-#: The one hidden field of :class:`ApiKeyInfo`: the serial is personal (transport §9.2).
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ApiKeyInfo:
     """The typed ``jdev/cfg/apiKey`` probe result (transport §2.7) [R + O + P].

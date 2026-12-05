@@ -255,9 +255,6 @@ class CommandResult:
     verified: bool | None = None
 
 
-#: The one hidden field of :class:`TokenData`: the token value, shown as the fixed mark.
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TokenData:
     """The persistable token — with no password field, deliberately.

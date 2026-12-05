@@ -308,8 +308,6 @@ def _strip_one_pad(data: bytes) -> bytes:
 #: anything useful.
 _HIDDEN_MARK: Final[str] = "<hidden>"
 
-#: Which fields of each secret dataclass the shared hidden ``repr`` replaces (§9.1).
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SessionKey:
