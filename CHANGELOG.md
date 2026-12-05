@@ -20,6 +20,15 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   six individually overwritten attributes, and the light-controller helpers
   and read-only surfaces keep their pinned signatures. Tests gained explicit
   `pytest.param` ids and named helpers in exchange for the matched shapes.
+- Provenance work package P.1b finished the fact-only allow-list: the
+  similarity gate now measures zero with an allow-list that masks nothing but
+  eight protocol facts and pure import/`__all__` headers. Getting there
+  changed how the code is written, not what it does: every enum member and
+  wire-table entry documents itself, the token store, the daytimer and the
+  weather encoder derive their key names from their own dataclass fields
+  instead of repeating them, the NFC history and animation tables are derived
+  from the enums they index, hidden-value reprs share one implementation, and
+  several test fixtures state their key-to-field mappings as data.
 - The README's Credits section became Acknowledgements: the library is
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in

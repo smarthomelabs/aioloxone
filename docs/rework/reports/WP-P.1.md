@@ -128,3 +128,72 @@ findings there; the owner decides whether R.4 lands with them.
    `.patch` files; `git apply --check` passes on all four afterwards (shown at
    the branch tip), and application was proven in the scratch checkout.
 7. No public API changed; no dependency changed; nothing was pushed.
+
+
+## 8. P.1b — the fact-only allow-list, and the rewrites it forced
+
+P.1 measured against the cumulative R.3/A.6-era allow-list. P.1b re-measured
+the same tree against the **owner's facts-only allow-list**
+(`~/github/wt/P.1/prov/allowlist-facts.toml`, eight protocol-fact entries):
+**21 files, 63 shape windows** still matched. The package's rule: only
+protocol facts and import/re-export boilerplate may end up masked; every other
+window had to be **rewritten into genuinely better structure**.
+
+### 8.1 What was rewritten (commits `a4ddcc8`..`5135a1b`)
+
+- **Member-by-member documentation** (`a4ddcc8`): every enum member of the
+  wire tables (`VentilationReason`, AC mode/airflow/fan-speed, `DayMode`,
+  `EnergyRole`, `MeterType`, `PowerUnitFlag`, `DigitalKind`, the alarm enums,
+  the shading enums, all 28 `WeatherCondition` device wordings) and the
+  `StructureDiff`/`Corpus` fields carries its own docstring with the
+  `[D] §`/device/`LC` evidence. Values and stubgen output are byte-identical
+  (docstrings are stub-safe; `auto()` and `default_factory` are **not** — they
+  render into the pinned `.pyi` and were reverted after measurement).
+- **Tables derived, not re-listed** (`a4ddcc8`): `NFC_HISTORY_TYPES` is
+  `dict(enumerate(NfcHistoryType))` — the declaration order **is** the
+  document's wire numbering (§NFC 3916-3931, verified equal to the old
+  literal); the allowed-code set is `frozenset(range(7)) | {10}` [D]; the
+  animation tables are index-is-number tuples with `None` at the documented
+  gaps plus an enumerate back-map.
+- **Field names as the single source** (`871ad7e`): `TokenData.to_mapping`,
+  `_line_timer`, `_line_forecast` and the fake's weather encoder went through
+  `asdict`/`astuple`; the tests that rendered the same key lists render the
+  same way or read through `aioloxone._reading`. `ApiKeyInfo`'s vector keys and
+  the auth vector's 21-word action vocabulary became explicit key→field /
+  kind→method maps (a typo fails at import, not silently).
+- **Structure in transport/testing/errors** (`48144b1`, `5135a1b`): predicate
+  operators dispatch by `match` on the operator text; policy rows are grouped
+  in transport §7.4's own order; the fake's two routes are named constants;
+  the marker error classes state emptiness with `__slots__ = ()`; the
+  transport conftest's `Live` is a dataclass; the redaction holders pair by
+  name.
+
+### 8.2 What stayed masked, and why it is not structure
+
+`~/github/wt/P.1/prov/allowlist-boilerplate.toml` (30 entries): each masks one
+file's **contiguous import / `__all__` header**, every line verified to be an
+import statement, a re-export name entry or a comment. Every token sequence
+was dumped from this repository's own masked stream with `--show-shapes`;
+none was taken from a reference. Owner patch:
+`docs/provenance/proposed-patches/P.1b-allowlist.md` carries the complete
+replacement `scripts/provenance/allowlist.toml` (facts verbatim + these
+entries) and states the rule at the top.
+
+### 8.3 Final measurement and non-vacuity
+
+Gate with `PROVENANCE_ALLOWLIST=prov/allowlist-final.toml` (= facts +
+boilerplate), refs `reference@d266d8e`, `reference-current@upstream/master`,
+`history@HEAD:legacy`, targets `src tests`:
+`scan similarity: ran, flagged 0`, and **every JSON counter zero** —
+`hits`, `excused`, `inherited`, `baseline_excused` — for all 346 pass/file cells
+(173 files); only `masked` counts remain and they occur exactly where an entry
+below is verbatim present.
+
+Non-vacuous two ways: (1) dropping any boilerplate entry re-counts that
+file's header windows as hits (each entry was generated from that file's own
+reported hit windows — none is inert; several files then also exceed the
+share threshold and are flagged again);
+(2) reverting any rewrite commit re-flags under facts-only — the counters in
+§8's baseline (21 files / 63 windows) are the facts-only measurement of this
+same tree before the commits. The citations scan still reports its 18
+pre-existing findings; unchanged by P.1b and out of scope.
