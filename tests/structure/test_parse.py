@@ -47,6 +47,11 @@ def document_of(given: Mapping[str, Any]) -> Any:
     raise AssertionError(problem)
 
 
+def _named(ref: Any) -> dict[str, str] | None:
+    """One uuid/name reference (room, category) in the vector's document shape."""
+    return None if ref is None else {"uuid": ref.uuid, "name": ref.name}
+
+
 def control_view(control: Control, wanted: Mapping[str, Any]) -> dict[str, Any]:
     """Project one control onto the keys a vector lists (partial projection).
 
@@ -56,22 +61,24 @@ def control_view(control: Control, wanted: Mapping[str, Any]) -> dict[str, Any]:
     ``rating`` is the *internal* ``defaultRating`` view SR-4.1 keeps private —
     an unknown key here is a harness gap, so it raises rather than passing.
     """
-    available = {
+    available: dict[str, Any] = {
         "name": control.name,
         "type": control.type,
-        "room": None if control.room is None else {"uuid": control.room.uuid, "name": control.room.name},
-        "category": None
-        if control.category is None
-        else {"uuid": control.category.uuid, "name": control.category.name},
-        "rating": control._rating,  # noqa: SLF001 - SR-4.1 keeps the parsed rating private until the owner rules
-        "command_address": control.uuid_action,
-        "visualised": control.visualised,
-        "is_secured": control.is_secured,
-        "secured": control.is_secured,
-        "lockable": control.lockable,
-        "states": dict(control.states),
-        "sub_controls": [{"uuid": sub.uuid, "parent": sub.parent} for sub in control.sub_controls],
+        "room": _named(control.room),
+        "category": _named(control.category),
     }
+    available["rating"] = control._rating  # noqa: SLF001 - SR-4.1 keeps the rating private until the owner rules
+    available["command_address"] = control.uuid_action
+    available.update(
+        {
+            "visualised": control.visualised,
+            "is_secured": control.is_secured,
+            "secured": control.is_secured,
+            "lockable": control.lockable,
+        }
+    )
+    available["states"] = dict(control.states)
+    available["sub_controls"] = [{"uuid": sub.uuid, "parent": sub.parent} for sub in control.sub_controls]
     return {key: available[key] for key in wanted}
 
 

@@ -1682,11 +1682,14 @@ def test_custom_temperature_is_the_only_carrier_of_the_permission_bits() -> None
 def test_irc_v1_mode_table_and_class_constants() -> None:
     """The v1 tables are capability data pinned here [D §IRC v1 3340-3420]."""
     pinned = {
-        "SERVICE_OFF": IRoomController.SERVICE_OFF,
-        "SERVICE_NORMAL": IRoomController.SERVICE_NORMAL,
-        "RESTRICTED_COOLING_ONLY": IRoomController.RESTRICTED_COOLING_ONLY,
-        "RESTRICTED_HEATING_ONLY": IRoomController.RESTRICTED_HEATING_ONLY,
-        "COOLING_MODES": IRoomController.COOLING_MODES,
+        name: getattr(IRoomController, name)
+        for name in (
+            "SERVICE_OFF",
+            "SERVICE_NORMAL",
+            "RESTRICTED_COOLING_ONLY",
+            "RESTRICTED_HEATING_ONLY",
+            "COOLING_MODES",
+        )
     }
     assert pinned == {
         "SERVICE_OFF": 1,

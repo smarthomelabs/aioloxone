@@ -21,6 +21,7 @@ from typing import Any
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone._reading import as_count
 from aioloxone.contract import WeatherEntry
 from aioloxone.controls.weather import (
     STREAM_NAMES,
@@ -348,20 +349,8 @@ def test_any_weather_type_value_decodes_to_a_condition_never_a_guess(type_id: ob
         assert int(condition) == numeric
 
 
-def read_int(value: object) -> int | None:
-    """Read a value as an int the way README §Value reading rules 2 and 4 allow."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else None
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            return None
-    return None
+#: Reading a vector value as an int is the library's own rule 2/4 reader.
+read_int = as_count
 
 
 @given(offset=st.integers(min_value=0, max_value=96 * 3600))

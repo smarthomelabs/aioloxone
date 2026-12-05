@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
@@ -30,7 +30,7 @@ from aioloxone.transport.cloud import (
     tls_dial_target,
     ws_url,
 )
-from aioloxone.transport.http import decide_tls, http_error, parse_probe
+from aioloxone.transport.http import ApiKeyInfo, decide_tls, http_error, parse_probe
 from aioloxone.transport.rules import evaluate_predicate, initial_tables_complete
 from aioloxone.transport.tuning import SECURED_COMMAND_TIMEOUT
 from aioloxone.transport.websocket import keepalive_due, watchdog_expired
@@ -166,6 +166,21 @@ def test_tls_dial_target(case: dict[str, Any]) -> None:
     assert result == case["expect"]
 
 
+#: The vector file's probe keys and the :class:`ApiKeyInfo` field behind each.
+_PROBE_KEYS: Final[tuple[tuple[str, str], ...]] = (
+    ("serial", "serial"),
+    ("version", "version"),
+    ("https_status", "https_status"),
+    ("local", "local"),
+    ("in_trust", "is_in_trust"),
+)
+
+
+def probe_document(info: ApiKeyInfo) -> dict[str, object]:
+    """One probe result in the vector file's key names (transport §9.2)."""
+    return {name: getattr(info, field) for name, field in _PROBE_KEYS}
+
+
 _PROBE = _cases("probe")
 
 
@@ -175,14 +190,7 @@ def test_probe(case: dict[str, Any]) -> None:
     if "error" in case["expect"]:
         assert _error_word(lambda: parse_probe(value)) == case["expect"]
         return
-    info = parse_probe(value)
-    assert {
-        "serial": info.serial,
-        "version": info.version,
-        "https_status": info.https_status,
-        "local": info.local,
-        "in_trust": info.is_in_trust,
-    } == case["expect"]
+    assert probe_document(parse_probe(value)) == case["expect"]
 
 
 _INITIAL = _cases("initial")
