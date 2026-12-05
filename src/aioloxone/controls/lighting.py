@@ -30,9 +30,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
-from aioloxone._reading import (
-    parse_json_text as _json_value,
-)
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -343,7 +341,7 @@ def parse_mood_list(raw: object) -> tuple[Mood, ...]:
     known, which the plain turn-on rule then answers with the documented
     ``plus`` fallback rather than a guess.
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return ()
@@ -356,7 +354,7 @@ def _mood_ids_of(raw: object) -> tuple[str, ...] | None:
     One element that will not normalise drops the **whole** read: never one
     silently-dropped id, never an id that is not a token (§States and details).
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return None
@@ -977,7 +975,7 @@ class LightControllerV2(Control):
         if state_name == "moodList":
             return parse_mood_list(raw)
         if state_name in ("circuitNames", "daylightConfig"):
-            parsed = _json_value(raw)
+            parsed = parse_json_text(raw)
             return parsed if isinstance(parsed, Mapping) else None
         if state_name == "presence":
             return _presence_allowed(raw)

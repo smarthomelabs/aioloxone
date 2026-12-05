@@ -20,18 +20,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import ClassVar, Final
 
-from aioloxone._reading import (
-    as_number as _number,
-)
-from aioloxone._reading import (
-    as_whole_number as _whole,
-)
-from aioloxone._reading import (
-    digital_state as _digital,
-)
-from aioloxone._reading import (
-    text_or_empty as _text,
-)
+from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.structure.model import Control
 
@@ -109,7 +98,7 @@ def bell_active(raw: object) -> bool | None:
     LC-A.10-6]. A missing or unreadable value is *no information*, so a
     falsy reading always clears the ringing view instead of keeping it.
     """
-    number = _number(raw)
+    number = as_number(raw)
     if number is None:
         return None
     return number >= BELL_RINGING_THRESHOLD
@@ -274,11 +263,11 @@ def parse_secured_details(raw: object) -> SecuredDetails | None:
         video = dict(payload)
     audio = _channel(payload.get(_AUDIO_SECTION))
     return SecuredDetails(
-        stream_url=_text(video.get("streamUrl")),
-        alert_image=_text(video.get("alertImage")),
-        sip_host=_text(audio.get("host")),
-        _video=_ChannelCredentials(user=_text(video.get("user")), password=_text(video.get("pass"))),
-        _audio=_ChannelCredentials(user=_text(audio.get("user")), password=_text(audio.get("pass"))),
+        stream_url=text_or_empty(video.get("streamUrl")),
+        alert_image=text_or_empty(video.get("alertImage")),
+        sip_host=text_or_empty(audio.get("host")),
+        _video=_ChannelCredentials(user=text_or_empty(video.get("user")), password=text_or_empty(video.get("pass"))),
+        _audio=_ChannelCredentials(user=text_or_empty(audio.get("user")), password=text_or_empty(audio.get("pass"))),
     )
 
 
@@ -360,7 +349,7 @@ def _answer_entry(entry: object) -> str:
             if isinstance(candidate, str) and candidate:
                 return candidate
         return ""
-    text = _text(entry)
+    text = text_or_empty(entry)
     return "" if not text or _is_loxone_id(text) else text
 
 
@@ -393,7 +382,7 @@ class Intercom(Control):
     @property
     def stores_bell_images(self) -> bool:
         """Report whether recorded bell images are fetchable, 8.3+ [D §Intercom 3460-3463]."""
-        return _digital(self.details.get(_BELL_IMAGES_DETAIL)) is True
+        return digital_state(self.details.get(_BELL_IMAGES_DETAIL)) is True
 
     @staticmethod
     def bell_active(raw: object) -> bool | None:
@@ -453,7 +442,7 @@ class IntercomV2(Control):
     @staticmethod
     def device_state(raw: object) -> IntercomDeviceState | None:
         """Decode ``deviceState`` by table; an unnamed code is *unknown* [D §IntercomV2 3591-3595]."""
-        code = _whole(raw)
+        code = as_whole_number(raw)
         if code is None:
             return None
         return INTERCOM_DEVICE_STATES.get(code, IntercomDeviceState.UNKNOWN)
@@ -461,7 +450,7 @@ class IntercomV2(Control):
     @staticmethod
     def muted(raw: object) -> bool | None:
         """Decode ``muted`` — the Qb output [D §IntercomV2 3583-3584]."""
-        return _digital(raw)
+        return digital_state(raw)
 
     def answer_command(self) -> str:
         """Return the word that deactivates the bell [D §IntercomV2 3607-3608]."""
@@ -477,7 +466,7 @@ class IntercomV2(Control):
         The index is an enumeration of the delivered answers, so a negative or
         non-integral index names nothing and refuses instead of sending.
         """
-        whole = _whole(index)
+        whole = as_whole_number(index)
         if whole is None or whole < 0:
             msg = "answer index must be a non-negative integer"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")

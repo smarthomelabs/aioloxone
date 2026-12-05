@@ -24,9 +24,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
-from aioloxone._reading import (
-    as_number as _number,
-)
+from aioloxone._reading import as_number
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
@@ -118,7 +116,7 @@ def _whole_number(value: object, default: int) -> int:
     """
     if isinstance(value, int) and not isinstance(value, bool):
         return value
-    number = _number(value)
+    number = as_number(value)
     return default if number is None else int(number)
 
 
@@ -154,7 +152,7 @@ class PlayState(IntEnum):
         [README §Value reading rule 2]), decodes as *unknown*, never as stopped and
         never as a crash [D 1610-1614; vector ``ctl-au-003``].
         """
-        number = _number(value)
+        number = as_number(value)
         if number is None or number != int(number):
             return cls.UNKNOWN  # a fractional or unreadable value names no state [S]
         try:
@@ -231,7 +229,7 @@ class AudioZoneV2(Control):
     @property
     def player_id(self) -> int | None:
         """Return the zone id inside its server; **id 0 is legitimate** [D 1533-1534]."""
-        raw = _number(self.details.get("playerid"))
+        raw = as_number(self.details.get("playerid"))
         return None if raw is None else int(raw)
 
     @property
@@ -366,7 +364,7 @@ def volume_command(value: float) -> str:
     word to a pulse-only zone is the fault
     :func:`accepts_absolute_volume` exists to prevent.
     """
-    number = _number(value)
+    number = as_number(value)
     if number is None:
         msg = "volume needs a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")

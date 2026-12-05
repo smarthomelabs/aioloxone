@@ -20,15 +20,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
-from aioloxone._reading import (
-    as_number as _number,
-)
-from aioloxone._reading import (
-    as_whole_number as _whole,
-)
-from aioloxone._reading import (
-    digital_state as _digital,
-)
+from aioloxone._reading import as_number, as_whole_number, digital_state
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
@@ -322,7 +314,7 @@ def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | 
     (LC-F.10-1)]. A pair the table does not carry — because a state is missing —
     has no mode; the lookup answers ``None`` and no mode is invented.
     """
-    return ALARM_MODE_BY_STATES.get((_digital(armed), _digital(disabled_move)))
+    return ALARM_MODE_BY_STATES.get((digital_state(armed), digital_state(disabled_move)))
 
 
 def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
@@ -335,7 +327,7 @@ def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
     stamp format has never been captured unredacted [I — LC-A.10-4 / F#21];
     this function's ``unit`` argument is the flip point for LC-A.10-4.
     """
-    number = _number(value)
+    number = as_number(value)
     if number is not None:
         if not number:
             return None
@@ -395,7 +387,7 @@ class NfcAccessEvent:
 
 def _history_type(value: object) -> NfcHistoryType | None:
     """Map an entry ``type`` code; a code the table does not name is nothing."""
-    code = _whole(value)
+    code = as_whole_number(value)
     if code is None:
         return None
     return NFC_HISTORY_TYPES.get(code)
@@ -442,7 +434,7 @@ def _access_event(entry: object) -> NfcAccessEvent | None:
         return None
     return NfcAccessEvent(
         user=_entry_user(entry),
-        output=_whole(entry.get("output")),
+        output=as_whole_number(entry.get("output")),
         type=_history_type(entry.get("type")),
         ts=unix_timestamp(entry.get("ts")),
     )
@@ -459,7 +451,7 @@ def smoke_causes(bits: object) -> frozenset[SmokeCause]:
     An unreadable value claims **no** cause, never a guess [D §SmokeAlarm
     5261-5266, 5228-5233].
     """
-    code = _whole(bits)
+    code = as_whole_number(bits)
     if code is None:
         return frozenset()
     return frozenset(cause for cause, bit in SMOKE_CAUSE_BITS.items() if code & bit)
@@ -580,7 +572,7 @@ class SmokeAlarm(Control):
     @property
     def has_acoustic_alarm(self) -> bool:
         """Report whether a Qh device is wired, from ``details.hasAcousticAlarm`` [D §SmokeAlarm 5220-5227]."""
-        return _digital(self.details.get(_SMOKE_ACOUSTIC_DETAIL)) is True
+        return digital_state(self.details.get(_SMOKE_ACOUSTIC_DETAIL)) is True
 
     @staticmethod
     def causes(alarm_cause: object) -> frozenset[SmokeCause]:

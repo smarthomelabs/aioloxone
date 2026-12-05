@@ -27,15 +27,7 @@ from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
-from aioloxone._reading import (
-    instant_number,
-)
-from aioloxone._reading import (
-    non_empty_text as _optional_text,
-)
-from aioloxone._reading import (
-    text_or_empty as _text,
-)
+from aioloxone._reading import instant_number, non_empty_text, text_or_empty
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
 from .energy import _decode_records, _RecordField
@@ -272,10 +264,10 @@ def _field_types(raw: object) -> tuple[WeatherField, ...]:
 #: unknown-unit, not unitless by declaration.
 _WEATHER_FIELD_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("id", "id", _field_id, required=True),
-    _RecordField("name", "name", _text),
+    _RecordField("name", "name", text_or_empty),
     _RecordField("analog", "analog", _flag),
-    _RecordField("unit", "unit", _optional_text),
-    _RecordField("format", "format", _optional_text),
+    _RecordField("unit", "unit", non_empty_text),
+    _RecordField("format", "format", non_empty_text),
 )
 
 
