@@ -151,7 +151,7 @@ class WindowPosition(StrEnum):
     UNKNOWN = "unknown"
     """The contact reads 0 or nothing: unknown, or the sensor is offline.
 
-    [D §Jalousie, via shading.md §window contacts].
+    [D §WindowMonitor 6227-6240; shading.md §WindowMonitor].
     """
 
 
@@ -163,10 +163,10 @@ class JalousieAutoMode(StrEnum):
     AUTO = "auto"
     """Regular automatic shading [shading §Jalousie auto row]."""
     SHADE = "shade"
-    """The one-shot ``shade`` action to the ``shadePosition``.
+    """The one-shot ``shade`` action to the configured shading position [D §Jalousie 3783-3785].
 
     It has no distinct reported state and is never decoded, only sent
-    [D §Jalousie 3728-3735, 3783-3785].
+    [D §Jalousie 3728-3735 + S].
     """
 
 

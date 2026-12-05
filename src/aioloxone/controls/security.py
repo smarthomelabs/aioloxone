@@ -121,7 +121,7 @@ class AlarmAction(StrEnum):
     ARM = "arm"
     """Arm the area through the exit delay: ``delayedon/0`` (home), ``delayedon/1`` (away).
 
-    A plain ``on`` is never sent [D §Alarm 1109-1113 + O LC-F.10-1].
+    A plain ``on`` is never sent [D §Alarm 1102-1113 + O LC-F.10-1].
     """
     DISARM = "disarm"
     """Disarm: ``off`` [D §Alarm 1120-1121]."""
@@ -158,21 +158,21 @@ class NfcHistoryType(StrEnum):
     NFC_NAMED = "nfc_named"
     NFC_AMBIGUOUS = "nfc_ambiguous"
     APP = "app"
-    """A use via the app [D §NFC 3916-3931; access-security.md §History types]."""
+    """A use via the app [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_CODE = "denied_code"
-    """A denied code [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied code [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_NFC = "denied_nfc"
-    """A denied nfc use [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied nfc use [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_APP = "denied_app"
-    """A denied app use [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied app use [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     ALLOWED_EXTERNAL = "allowed_external"
-    """An allowed external trigger [D §NFC 3916-3931; access-security.md §History types]."""
+    """An allowed external trigger [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_EXTERNAL = "denied_external"
-    """A denied external trigger [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied external trigger [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     CODE_DISABLED = "code_disabled"
-    """A disabled keycode [D §NFC 3916-3931; access-security.md §History types]."""
+    """A disabled keycode [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     NFC_DISABLED = "nfc_disabled"
-    """A disabled nfc [D §NFC 3916-3931; access-security.md §History types]."""
+    """A disabled nfc [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
 
 
 #: Wire ``type`` -> history type [D §NFC 3916-3931]: the document numbers the
@@ -231,7 +231,7 @@ def alarm_arm_command(mode: AlarmArmMode | str) -> str:
     """Build the delayed arm command for a mode: ``delayedon/0`` or ``delayedon/1``.
 
     The argument of ``delayedon`` is the *movement* flag, 0 = without movement
-    and 1 = with movement [D §Alarm 1109-1113], and the owner's 2026-09-13
+    and 1 = with movement [D §Alarm 1102-1113], and the owner's 2026-09-13
     read-back run settled which mode each spelling reaches (LC-F.10-1):
     ``delayedon/0`` arms home, ``delayedon/1`` arms away.
     """
