@@ -15,6 +15,7 @@ identifier-7 layout.  Both are read here, so no value is invented.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -348,21 +349,31 @@ def test_any_weather_type_value_decodes_to_a_condition_never_a_guess(type_id: ob
         assert int(condition) == numeric
 
 
-#: Reading a vector value as an int is the library's own rule 2/4 reader.
+#: An integer as text, after surrounding whitespace: an optional sign, then
+#: decimal digits, with single underscores allowed between digit groups —
+#: Python's integer literal grammar, written out so the oracle owes nothing to
+#: the reader it checks.
+_INTEGER_TEXT = re.compile(r"[+-]?\d+(?:_\d+)*")
+
+
 def read_int(value: object) -> int | None:
-    """Read a value as an int the way README §Value reading rules 2 and 4 allow."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else None
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
+    """Read a value as an int the way README §Value reading rules 2 and 4 allow.
+
+    Independent of the library: ``bool`` and ``None`` are no number, an ``int``
+    is itself, a ``float`` only when it has no fraction, and text only when the
+    whole stripped text is an integer.
+    """
+    match value:
+        case None | bool():
             return None
-    return None
+        case int():
+            return value
+        case float():
+            return int(value) if float.is_integer(value) else None
+        case str() if _INTEGER_TEXT.fullmatch(value.strip()):
+            return int(value.strip())
+        case _:
+            return None
 
 
 @given(offset=st.integers(min_value=0, max_value=96 * 3600))
