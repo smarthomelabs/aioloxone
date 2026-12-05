@@ -24,10 +24,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   value readers (number, flag, text) shared by every control family live in
   one small module, `aioloxone._reading`; enum tables, dispatch tables and
   test fixtures went back to the plain literal form when the cleverer one
-  only moved tokens around; and the similarity gate now measures zero hits
-  and zero excused windows over `src/` and `tests/` with an allow-list that
-  masks nothing but eight protocol facts, this repository's own import
-  headers, and ten universal language idioms (owner ruling pending, see
+  only moved tokens around; and the similarity gate now flags no file and
+  excuses no window over `src/` and `tests/` (one small match is left visible
+  on purpose) with an allow-list that masks nothing but eight protocol facts,
+  this repository's own import headers, and seven narrow language idioms
+  (owner ruling pending, see
   `docs/provenance/proposed-patches/P.1b-allowlist.md`).
 - The README's Credits section became Acknowledgements: the library is
   described as an independent implementation written from Loxone's published
