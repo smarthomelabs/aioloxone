@@ -24,7 +24,9 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
-from aioloxone._reading import as_number as _number
+from aioloxone._reading import (
+    as_number as _number,
+)
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control

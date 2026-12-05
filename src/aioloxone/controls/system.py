@@ -43,7 +43,7 @@ from aioloxone._reading import (
     non_empty_text as _optional_text,
 )
 from aioloxone._reading import (
-    parse_json_text as _parse_json,
+    parse_json_text,
 )
 from aioloxone._reading import (
     render_text as _text,
@@ -187,7 +187,7 @@ def _items(value: object) -> Sequence[object] | None:
 
 def _loaded(payload: JsonValue | str) -> JsonValue:
     """Return the parsed payload; unreadable JSON is *no information* [S]."""
-    return cast("JsonValue", _parse_json(payload))
+    return cast("JsonValue", parse_json_text(payload))
 
 
 def _unix(seconds: object) -> datetime | None:

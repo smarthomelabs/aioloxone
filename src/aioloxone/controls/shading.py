@@ -29,6 +29,9 @@ from aioloxone._reading import (
     as_whole_number as _whole,
 )
 from aioloxone._reading import (
+    digital_state as _digital,
+)
+from aioloxone._reading import (
     text_or_empty as _text,
 )
 from aioloxone.errors import LoxoneArgumentError
@@ -213,16 +216,6 @@ _SHADE_POSITION_STATE: Final[str] = "shadePosition"
 _ONLINE_DEVICE_CODE: Final[int] = 2
 _PERCENT_SCALE: Final[float] = 100.0
 _NUMBER_PRECISION: Final[int] = 6
-
-
-def _digital(value: object) -> bool | None:
-    """Decode a digital payload: a boolean stays a boolean, 0 is off [S — README rule 2]."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is None:
-        return None
-    return number != 0
 
 
 def _clamp(value: float, low: float, high: float) -> float:

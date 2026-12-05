@@ -27,9 +27,15 @@ from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
-from aioloxone._reading import instant_number
-from aioloxone._reading import non_empty_text as _optional_text
-from aioloxone._reading import text_or_empty as _text
+from aioloxone._reading import (
+    instant_number,
+)
+from aioloxone._reading import (
+    non_empty_text as _optional_text,
+)
+from aioloxone._reading import (
+    text_or_empty as _text,
+)
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
 from .energy import _decode_records, _RecordField
@@ -204,7 +210,7 @@ def _flag(value: object) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return value.strip() in ("0", "1") and value.strip() == "1"
+        return value.strip() == "1"
     reading = instant_number(value)
     return reading is not None and math.isfinite(float(reading)) and float(reading) != 0
 

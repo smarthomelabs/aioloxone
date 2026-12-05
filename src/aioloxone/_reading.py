@@ -44,16 +44,17 @@ __all__ = [
 def as_number(value: object) -> float | None:
     """Return *value* as a finite float, or ``None`` when it names no number.
 
-    A boolean is not a number, a numeric string is one, and anything that
-    cannot be read — including a non-finite result — is *no information*
-    [README §Value reading rules 2-4].
+    Only :class:`int`, :class:`float` and :class:`str` can carry one: a
+    boolean is not a number, a numeric string (trimmed) is one, and anything
+    else — containers, ``Decimal``, anything with ``__float__`` — is *no
+    information*. A value too large for a float, or a non-finite reading, is
+    *no information* too [README §Value reading rules 2-4].
     """
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
-    candidate = value.strip() if isinstance(value, str) else value
     try:
-        reading = float(candidate)  # type: ignore[arg-type]  # str/int/float by the guards above
-    except (TypeError, ValueError):
+        reading = float(value.strip() if isinstance(value, str) else value)
+    except (ValueError, OverflowError):
         return None
     return reading if math.isfinite(reading) else None
 

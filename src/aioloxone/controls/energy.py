@@ -145,17 +145,6 @@ _METER_TYPES: Final[frozenset[str]] = frozenset({"Meter"})
 _EMPTY_MAPPING: Mapping[str, JsonValue] = {}
 
 
-def _is_set(value: object) -> bool:
-    """Return :func:`_flag` for a field whose no-information reading is *off*.
-
-    The flag fields of these read models carry no unknown state — a key that never
-    arrived and a value that cannot be read both answer "not on", while ``false``
-    and ``0`` stay the streamed fact that the thing is off [README §Value reading
-    rule 1].
-    """
-    return _flag(value)
-
-
 def _whole_or_zero(value: object) -> int:
     """Return an integral number, or ``0`` for a field that carries none."""
     return _whole_number(value) or 0
@@ -502,11 +491,11 @@ def _open_ended_stamp(value: object) -> datetime | None:
 #: :class:`ManagedLoad`: model field → wire key → reader [D §EnergyManager 2481-2496].
 _MANAGED_LOAD_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("id", "id", _whole_number, required=True),
-    _RecordField("is_active", "isActive", _is_set),
-    _RecordField("is_preparing", "isPreparing", _is_set),
+    _RecordField("is_active", "isActive", _flag),
+    _RecordField("is_preparing", "isPreparing", _flag),
     _RecordField("active_until", "activeUntil", _open_ended_stamp),
-    _RecordField("is_waiting_for_activation", "isWaitingforActivation", _is_set),
-    _RecordField("is_permanent_on", "isPermanentOn", _is_set),
+    _RecordField("is_waiting_for_activation", "isWaitingforActivation", _flag),
+    _RecordField("is_permanent_on", "isPermanentOn", _flag),
 )
 
 
@@ -591,11 +580,11 @@ _MANAGED_LOAD2_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("power", "pwr", _number),
     _RecordField("provided_power", "ppwr", _number),
     _RecordField("has_actual", "hasActual", _flag),
-    _RecordField("active", "active", _is_set),
-    _RecordField("activated_manually", "activatedManually", _is_set),
-    _RecordField("deactivated_manually", "deactivatedManually", _is_set),
+    _RecordField("active", "active", _flag),
+    _RecordField("activated_manually", "activatedManually", _flag),
+    _RecordField("deactivated_manually", "deactivatedManually", _flag),
     _RecordField("minimum_active_until", "minimumActiveUntil", loxone_timestamp),
-    _RecordField("active_due_to_daily_runtime", "activeDueToDailyRuntime", _is_set),
+    _RecordField("active_due_to_daily_runtime", "activeDueToDailyRuntime", _flag),
 )
 
 
@@ -1192,7 +1181,7 @@ def _managed_load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, 
     return (
         None
         if load_id is None
-        else (load_id, _text(entry.get("name")), _number(entry.get("power")), _is_set(entry.get("hasStatus")))
+        else (load_id, _text(entry.get("name")), _number(entry.get("power")), _flag(entry.get("hasStatus")))
     )
 
 

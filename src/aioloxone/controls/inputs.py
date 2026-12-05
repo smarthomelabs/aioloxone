@@ -28,8 +28,12 @@ from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
-from aioloxone._reading import parse_json_text
-from aioloxone._reading import text_or_none as _text
+from aioloxone._reading import (
+    parse_json_text,
+)
+from aioloxone._reading import (
+    text_or_none as _text,
+)
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 

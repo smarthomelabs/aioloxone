@@ -44,6 +44,8 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 from aioloxone.structure.units import TemperatureUnit
 
+from ._shared import raw_bool
+
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
 
@@ -201,18 +203,7 @@ def _flag(value: object) -> bool | None:
     [S inputs.md §Digital; the documented 0/1 rows are e.g. §SmokeAlarm
     5255-5260].
     """
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is not None:
-        return number > 0
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text == "on":
-            return True
-        if text == "off":
-            return False
-    return None
+    return raw_bool(value)
 
 
 #: The text spellings a *details* flag carries in the structure files this lane

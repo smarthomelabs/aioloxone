@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import math
 
+from aioloxone._reading import as_number
 from aioloxone.errors import LoxoneArgumentError
 
 __all__ = [
@@ -84,24 +85,10 @@ def raw_number(value: object) -> float | None:
     non-numeric string and a non-finite number carry no information
     (rule 3), and the read never guesses and never answers ``0.0`` for a
     value it could not read (rule 1).
+
+    The rule itself is implemented once, in :func:`aioloxone._reading.as_number`.
     """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int | float):
-        number = float(value)
-    elif isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            number = float(text)
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(number):
-        return None
-    return number
+    return as_number(value)
 
 
 def raw_bool(value: object) -> bool | None:
