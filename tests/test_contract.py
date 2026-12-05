@@ -318,6 +318,25 @@ def test_token_data_optional_fields_round_trip_and_stay_absent() -> None:
     assert loaded.to_mapping() == old
 
 
+def test_token_data_store_key_set_is_pinned() -> None:
+    """The store's key set IS the format: a new dataclass field must show up here.
+
+    ``to_mapping`` renders the dataclass's own fields, so without this pin a
+    field added to ``TokenData`` would silently change the persisted format.
+    """
+    shipped = TokenData(token="t", valid_until=5, hash_alg="sha256")
+    assert set(shipped.to_mapping()) == {"token", "valid_until", "hash_alg", "unsecure_password"}
+    widened = TokenData(token="t", valid_until=5, hash_alg="sha256", token_rights=0x11, client_uuid="u")
+    assert set(widened.to_mapping()) == {
+        "token",
+        "valid_until",
+        "hash_alg",
+        "unsecure_password",
+        "token_rights",
+        "client_uuid",
+    }
+
+
 def test_token_data_is_secret_free_in_repr() -> None:
     """The token value never shows up in repr/str (AGENTS.md rule 2)."""
     token = TokenData(token="jwt placeholder value", valid_until=555_555, hash_alg="sha1", unsecure_password=True)

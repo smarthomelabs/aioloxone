@@ -613,6 +613,7 @@ def test_window_monitor_reads_contacts_in_array_order() -> None:
             "windows": [
                 {"uuid": "w1", "name": "Kitchen", "room": "room-uuid-1", "installPlace": "Top"},
                 {"no-uuid": True},
+                {"uuid": ""},  # an empty uuid is no uuid: no contact, but the index counts
                 "junk",
                 {"uuid": "w2"},
             ]
@@ -620,7 +621,7 @@ def test_window_monitor_reads_contacts_in_array_order() -> None:
     )
     assert subject.contacts == (
         WindowContact(uuid="w1", name="Kitchen", room="room-uuid-1", install_place="Top", index=0),
-        WindowContact(uuid="w2", name="", room="", install_place="", index=3),
+        WindowContact(uuid="w2", name="", room="", install_place="", index=4),
     )
     assert control("WindowMonitor").contacts == ()
     assert control("WindowMonitor", details={"windows": "junk"}).contacts == ()

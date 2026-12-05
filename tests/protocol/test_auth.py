@@ -1309,35 +1309,28 @@ class _Check:
         assert not isinstance(self.last_error, LoxoneAuthError), self.case_id
 
 
-#: §4.10's ``actions`` vocabulary: entry kind to ``_Check`` handler method. A
-#: kind with no entry here fails the case, so a new word in the vector file
-#: cannot pass unnoticed.
-_ENTRY_HANDLER_NAMES: Final[tuple[tuple[str, str], ...]] = (
-    ("send", "send"),
-    ("retry_command_once", "retry"),
-    ("fail", "fail"),
-    ("emit", "emit"),
-    ("emit_if_token_text_changed", "emit_if_changed"),
-    ("diagnostic", "diagnostic"),
-    ("record_error", "record_error"),
-    ("drop_token", "dropped"),
-    ("discard_token", "dropped"),
-    ("count_refresh_failure", "counted"),
-    ("count_public_key_failure", "counted"),
-    ("reset_refresh_failures", "refresh_failures_reset"),
-    ("repair_hint", "repair_hint"),
-    ("reset_pass_counters", "pass_counters_reset"),
-    ("store_token", "token_stored"),
-    ("store_valid_until", "expiry_stored"),
-    ("store_token_rights", "rights_stored"),
-    ("store_unsecure_pass", "unsecure_stored"),
-    ("report_weak_password", "weak_reported"),
-    ("hash_chain", "hash_chain"),
-    ("connection_state", "connection_state"),
-)
-
 _ENTRY_HANDLERS: Final[dict[str, Callable[[_Check, Mapping[str, object]], None]]] = {
-    kind: getattr(_Check, method) for kind, method in _ENTRY_HANDLER_NAMES
+    "send": _Check.send,
+    "retry_command_once": _Check.retry,
+    "fail": _Check.fail,
+    "emit": _Check.emit,
+    "emit_if_token_text_changed": _Check.emit_if_changed,
+    "diagnostic": _Check.diagnostic,
+    "record_error": _Check.record_error,
+    "drop_token": _Check.dropped,
+    "discard_token": _Check.dropped,
+    "count_refresh_failure": _Check.counted,
+    "count_public_key_failure": _Check.counted,
+    "reset_refresh_failures": _Check.refresh_failures_reset,
+    "repair_hint": _Check.repair_hint,
+    "reset_pass_counters": _Check.pass_counters_reset,
+    "store_token": _Check.token_stored,
+    "store_valid_until": _Check.expiry_stored,
+    "store_token_rights": _Check.rights_stored,
+    "store_unsecure_pass": _Check.unsecure_stored,
+    "report_weak_password": _Check.weak_reported,
+    "hash_chain": _Check.hash_chain,
+    "connection_state": _Check.connection_state,
 }
 
 
