@@ -132,9 +132,12 @@ findings there; the owner decides whether R.4 lands with them.
 
 ## 8. P.1b — the fact-only allow-list, and the rewrites it forced
 
+(Superseded in parts by §9: several P.1b rewrites were themselves reverted
+in the P.1c review round.)
+
 P.1 measured against the cumulative R.3/A.6-era allow-list. P.1b re-measured
-the same tree against the **owner's facts-only allow-list**
-(`~/github/wt/P.1/prov/allowlist-facts.toml`, eight protocol-fact entries):
+the same tree against the **owner's facts-only allow-list** (the owner's
+facts list, kept outside the repository; eight protocol-fact entries):
 **21 files, 63 shape windows** still matched. The package's rule: only
 protocol facts and import/re-export boilerplate may end up masked; every other
 window had to be **rewritten into genuinely better structure**.
@@ -170,7 +173,8 @@ window had to be **rewritten into genuinely better structure**.
 
 ### 8.2 What stayed masked, and why it is not structure
 
-`~/github/wt/P.1/prov/allowlist-boilerplate.toml` (30 entries): each masks one
+The import-header entries of the delivered replacement list (30 at P.1b
+delivery, regenerated for the P.1c tree): each masks one
 file's **contiguous import / `__all__` header**, every line verified to be an
 import statement, a re-export name entry or a comment. Every token sequence
 was dumped from this repository's own masked stream with `--show-shapes`;
@@ -181,8 +185,7 @@ entries) and states the rule at the top.
 
 ### 8.3 Final measurement and non-vacuity
 
-Gate with `PROVENANCE_ALLOWLIST=prov/allowlist-final.toml` (= facts +
-boilerplate), refs `reference@d266d8e`, `reference-current@upstream/master`,
+Gate with the delivered replacement list (facts + import headers), refs `reference@d266d8e`, `reference-current@upstream/master`,
 `history@HEAD:legacy`, targets `src tests`:
 `scan similarity: ran, flagged 0`, and **every JSON counter zero** —
 `hits`, `excused`, `inherited`, `baseline_excused` — for all 346 pass/file cells

@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 # P.1 patch 47 — _args parses its JSON string envelope through a named helper
 # (owner patch; scripts/guard/** is protected). Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab.
 # scripts/guard/_policy.py lines 135-138 (try/except ValueError -> raw = None)

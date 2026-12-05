@@ -1,3 +1,7 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
+# SUPERSEDED by P.1b-allowlist.md (rev 2): the replacement
+# scripts/provenance/allowlist.toml already covers this file's entry; do not
+# apply both. Kept as history of the intermediate step.
 diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
 index a03f3ee..0b9195c 100644
 --- a/scripts/provenance/allowlist.toml

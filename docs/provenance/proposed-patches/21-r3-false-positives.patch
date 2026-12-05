@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 diff --git a/docs/provenance/owner-patches/guard-clean-room-cases.sh b/docs/provenance/owner-patches/guard-clean-room-cases.sh
 index 56c37bb..a118854 100644
 --- a/docs/provenance/owner-patches/guard-clean-room-cases.sh

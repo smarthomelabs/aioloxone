@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 diff --git a/scripts/r3/dispatch.sh b/scripts/r3/dispatch.sh
 index 3d85805..54f1194 100755
 --- a/scripts/r3/dispatch.sh

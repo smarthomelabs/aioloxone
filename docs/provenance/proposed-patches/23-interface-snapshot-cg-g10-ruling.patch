@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 From: WP-H.1 (apply the owner's CG-G10 ruling to the interface snapshot)
 Subject: [PATCH 23] docs(provenance): carry the CG-G10-12 ruling column
 

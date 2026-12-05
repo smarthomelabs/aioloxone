@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 diff --git a/.claude/settings.json b/.claude/settings.json
 index 9a38bd3..3cbb9c5 100644
 --- a/.claude/settings.json

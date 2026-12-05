@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 From: WP-H.2 (clean-room lane repositories: a lane's history never held the derived code)
 Subject: [PATCH 20] r3: build-lane-repo / import-lane / close-lane; dispatch, gate, sandbox for lane repositories
 

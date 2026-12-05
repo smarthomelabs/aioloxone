@@ -10,25 +10,25 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Changed
 
-- Provenance work package P.1 restructured the code shapes the provenance
-  gate still matched against the old reference project, so the gate now
-  reports no hits and no excused windows over `src/` and `tests/`. The
-  rewrites are behaviour-preserving: `lcv2_is_on` names the brightness rule
-  its circuit and master steps share, the fake Miniserver documents every
-  `Fault` member and every NFC history type, `Fault` sets are built as
-  unions, a reconnect starts from one fresh pass-artefact object instead of
-  six individually overwritten attributes, and the light-controller helpers
-  and read-only surfaces keep their pinned signatures. Tests gained explicit
-  `pytest.param` ids and named helpers in exchange for the matched shapes.
-- Provenance work package P.1b finished the fact-only allow-list: the
-  similarity gate now measures zero with an allow-list that masks nothing but
-  eight protocol facts and pure import/`__all__` headers. Getting there
-  changed how the code is written, not what it does: every enum member and
-  wire-table entry documents itself, the token store, the daytimer and the
-  weather encoder derive their key names from their own dataclass fields
-  instead of repeating them, the NFC history and animation tables are derived
-  from the enums they index, hidden-value reprs share one implementation, and
-  several test fixtures state their key-to-field mappings as data.
+- What the library says about the protocol got checked against the
+  documentation and corrected. `Fault` members now state the close situation
+  they actually mean (4003 is a user blocked after failed logins, not a
+  blocked device; the `LL_CODE_*` faults expire at the next token or
+  `route=` command, not at any command), the alarm, ventilation, NFC, smoke,
+  meter, weather and lighting members carry the document section each claim
+  rests on, and claims with no evidence were deleted rather than softened. A
+  kit built on the library (Home Assistant, loxone-mcp) reads these
+  docstrings; they now say what the device does.
+- Internals were tidied where the provenance gate still matched the old
+  reference project; behaviour and the public API are unchanged. The
+  value readers (number, flag, text) shared by every control family live in
+  one small module, `aioloxone._reading`; enum tables, dispatch tables and
+  test fixtures went back to the plain literal form when the cleverer one
+  only moved tokens around; and the similarity gate now measures zero hits
+  and zero excused windows over `src/` and `tests/` with an allow-list that
+  masks nothing but eight protocol facts, this repository's own import
+  headers, and ten universal language idioms (owner ruling pending, see
+  `docs/provenance/proposed-patches/P.1b-allowlist.md`).
 - The README's Credits section became Acknowledgements: the library is
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in

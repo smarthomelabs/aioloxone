@@ -1,4 +1,9 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 # P.1 patch 46 — drop five allow-list entries WP-P.1 made unused (owner patch).
+# SUPERSEDED by P.1b-allowlist.md (rev 2): that patch replaces the whole
+# scripts/provenance/allowlist.toml, so these five deletions are already in it.
+# Do not apply this patch together with the replacement; it is kept only as
+# history of the intermediate step.
 # Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab (branch wp/P.1-provenance-zero, before the patches commit).
 # The five entries excused one window each in commands.py, firmware.py and
 # lighting.py; those regions are restructured in the WP-P.1 commits, and a full

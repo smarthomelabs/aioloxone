@@ -1,3 +1,4 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
 # P.1 patch 48 — similarity.py import block: single-use stdlib imports become
 # named from-imports (owner patch; scripts/provenance/** is protected).
 # Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab. The plain `import difflib/keyword/tomllib` run is a 30-token
