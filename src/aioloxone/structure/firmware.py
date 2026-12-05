@@ -87,17 +87,18 @@ def software_version_string(version: object) -> str:
         non-integer number is treated as *not a version* rather than rendered
         per-platform [policy, WP-F.9 S-49].
     """
-    if version is None:
-        return ""
-    if isinstance(version, str):
-        return version.strip()
-    if isinstance(version, (list, tuple)):
-        return ".".join(_version_part(part) for part in version if _version_part(part))
-    if isinstance(version, bool):
-        return ""  # SR-2.2: a boolean is never a firmware version
-    if isinstance(version, int):
-        return str(version)
-    return ""
+    # SR-2.1 as one dispatch on the incoming shape. A bool must be refused
+    # before the int case: bool is a subclass of int in Python (SR-2.2).
+    match version:
+        case None | bool():
+            return ""
+        case str():
+            return version.strip()
+        case list() | tuple():
+            return ".".join(text for part in version if (text := _version_part(part)))
+        case int():
+            return str(version)
+    return ""  # a float or any other object is not a version (SR-2.2, S-49)
 
 
 def _version_part(part: object) -> str:
