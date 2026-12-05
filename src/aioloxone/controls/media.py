@@ -20,10 +20,10 @@ consumer that asks for one of those words is refused with ``no_such_command``
 from __future__ import annotations
 
 import math
+import urllib.parse
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
-from urllib.parse import quote
 
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
@@ -419,9 +419,9 @@ def tts_command(text: str, volume: float | None = None) -> str:
     nothing downstream re-escapes it [README §Command construction].  It differs from
     the TextInput escaper on purpose — each has its own rule and its own live check
     (**LC-A.12-4** here, **LC-A.9-5** there).  Whether the firmware accepts exactly
-    this encoding is the open half of **LC-A.12-4**; :func:`quote` is the flip point.
+    this encoding is the open half of **LC-A.12-4**; :func:`urllib.parse.quote` is the flip point.
     """
-    escaped = quote(text, safe="", encoding="utf-8", errors="strict")
+    escaped = urllib.parse.quote(text, safe="", encoding="utf-8", errors="strict")
     if volume is None:
         return f"tts/{escaped}"
     return f"tts/{escaped}/{_decimal(volume)}"
