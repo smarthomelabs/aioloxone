@@ -254,30 +254,34 @@ async def _http_status(raw: Connect, session: aiohttp.ClientSession) -> None:
 
 
 TRIGGERS: dict[Fault, Check] = {
-    Fault.CLOSE_4003: _close_check(Fault.CLOSE_4003, 4003),
-    Fault.CLOSE_4004: _close_check(Fault.CLOSE_4004, 4004),
-    Fault.CLOSE_4005: _close_check(Fault.CLOSE_4005, 4005),
-    Fault.CLOSE_4006: _close_check(Fault.CLOSE_4006, 4006),
-    Fault.CLOSE_4007: _close_check(Fault.CLOSE_4007, 4007),
-    Fault.CLOSE_4008: _close_check(Fault.CLOSE_4008, 4008),
-    Fault.CLOSE_1000: _close_check(Fault.CLOSE_1000, 1000),
-    Fault.CLOSE_1011: _close_check(Fault.CLOSE_1011, 1011),
+    fault: _close_check(fault, code)
+    for fault, code in (
+        (Fault.CLOSE_4003, 4003),
+        (Fault.CLOSE_4004, 4004),
+        (Fault.CLOSE_4005, 4005),
+        (Fault.CLOSE_4006, 4006),
+        (Fault.CLOSE_4007, 4007),
+        (Fault.CLOSE_4008, 4008),
+        (Fault.CLOSE_1000, 1000),
+        (Fault.CLOSE_1011, 1011),
+    )
+} | {
     Fault.CLOSE_CODE: _close_code_any,
     Fault.STALL: _stall,
     Fault.DROP_TCP: _drop_tcp,
+    Fault.LL_CODE_423: _ll_code_check(Fault.LL_CODE_423, 423),
     Fault.REFUSE_CONNECTIONS: _refuse_connections,
     Fault.NO_REPLIES: _no_replies,
     Fault.REPLY_DELAY: _reply_delay,
-    Fault.AUTH_TIMEOUT: _auth_timeout,
-    Fault.LL_CODE_423: _ll_code_check(Fault.LL_CODE_423, 423),
     Fault.LL_CODE_477: _ll_code_check(Fault.LL_CODE_477, 477),
-    Fault.LL_CODE_503: _ll_code_check(Fault.LL_CODE_503, 503),
-    Fault.LL_CODE_901: _ll_code_check(Fault.LL_CODE_901, 901),
+    Fault.AUTH_TIMEOUT: _auth_timeout,
     Fault.OUT_OF_SERVICE: _out_of_service,
     Fault.ESTIMATED_HEADER: _estimated_header,
+    Fault.LL_CODE_503: _ll_code_check(Fault.LL_CODE_503, 503),
     Fault.GARBAGE_HEADER: _garbage_header,
     Fault.TRUNCATED_BODY: _truncated_body,
     Fault.CHANGE_LAST_MODIFIED: _change_last_modified,
+    Fault.LL_CODE_901: _ll_code_check(Fault.LL_CODE_901, 901),
     Fault.OVERSIZED_FRAME: _oversized_frame,
     Fault.HTTP_STATUS: _http_status,
 }

@@ -88,17 +88,11 @@ class DummySession:
     def stats(self) -> SessionStats:
         return SessionStats()
 
-    @property
-    def token_rights(self) -> int | None:
-        return None
-
-    @property
-    def https_status(self) -> int | None:
-        return None
-
-    @property
-    def target(self) -> Target:
-        return Target(host="miniserver.invalid", port=1900)
+    #: The dummy holds no token and never probed: these reads answer the
+    #: contract's "nothing yet" values as plain data, not as behaviour.
+    token_rights: int | None = None
+    https_status: int | None = None
+    target: Target = Target(host="miniserver.invalid", port=1900)
 
     async def connect(self) -> None:
         self._state = ConnectionState.CONNECTED

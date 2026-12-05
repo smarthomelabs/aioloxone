@@ -305,8 +305,7 @@ def test_the_writable_question_carries_the_side_keyword() -> None:
 
 def _satisfies(value: object, hint: Any) -> bool:
     """Check one value against one annotation, as far as runtime typing goes."""
-    origin = getattr(hint, "__origin__", None)
-    if origin is not None:
+    if (origin := getattr(hint, "__origin__", None)) is not None:
         return isinstance(value, origin)
     return isinstance(value, hint) if isinstance(hint, type) else True
 
