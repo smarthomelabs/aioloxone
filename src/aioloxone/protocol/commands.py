@@ -139,6 +139,17 @@ _SECRET_FIRST_ARG_WORDS: Final[frozenset[str]] = frozenset(
 _SECRET_ENVELOPE_WORDS: Final[dict[str, int]] = {"salt": 1, "nextsalt": 2}
 
 
+def _command_path(area: str, word: str, *parts: str) -> str:
+    """Join one ``jdev/{area}/{word}[/{part}...]`` command path.
+
+    The one spelling of the document's path form: the ``jdev`` prefix, an
+    area, the command word, then the document's positional slots in order.
+    Parts are interpolated **unchanged** — credential encoding belongs to
+    :func:`percent_encode_credential` at the caller, never to this join.
+    """
+    return "/".join((_JDEV_PREFIX, area, word, *parts))
+
+
 def io(uuid: str, action: str) -> str:
     """Return ``jdev/sps/io/{uuid}/{action}`` — an ordinary control command.
 
@@ -147,7 +158,7 @@ def io(uuid: str, action: str) -> str:
     the ``jdev/`` spelling; ``dev/`` is inbound-only material (§6.8 of the
     protocol spec).
     """
-    return f"jdev/sps/io/{uuid}/{action}"
+    return _command_path("sps", "io", uuid, action)
 
 
 def secured_details(uuid: str) -> str:
@@ -170,7 +181,7 @@ def ios(hmac_hash: str, uuid: str, action: str) -> str:
     an error (§7.4a, §9.1) — which is why :func:`correlation_key` keys a secured
     command on the uuid alone.
     """
-    return f"jdev/sps/ios/{hmac_hash}/{uuid}/{action}"
+    return _command_path("sps", "ios", hmac_hash, uuid, action)
 
 
 def keyexchange(encrypted_key_b64: str) -> str:
@@ -185,7 +196,7 @@ def keyexchange(encrypted_key_b64: str) -> str:
     to the encrypted-command cipher, not to this line (§2.4a) [X — Loxone's own
     client interpolates it raw while it does encode the cipher].
     """
-    return f"jdev/sys/keyexchange/{encrypted_key_b64}"
+    return _command_path("sys", "keyexchange", encrypted_key_b64)
 
 
 def getkey2(user: str) -> str:
@@ -196,7 +207,7 @@ def getkey2(user: str) -> str:
     2026-11-03), so the wire line is that cipher of this path, not this path.
     ``user`` is a case-sensitive, already-encoded path argument [O].
     """
-    return f"jdev/sys/getkey2/{user}"
+    return _command_path("sys", "getkey2", user)
 
 
 def getkey() -> str:
@@ -207,7 +218,7 @@ def getkey() -> str:
     it. Plain only on the pre-auth token-auth branch, ``fenc`` on an
     authenticated socket (§7.6).
     """
-    return "jdev/sys/getkey"
+    return _command_path("sys", "getkey")
 
 
 def getjwt(
@@ -225,7 +236,7 @@ def getjwt(
     and a URL-encoded client description. ``getjwt`` **must** be encrypted —
     a plain ``getjwt`` is answered ``400 Bad Request`` [D v16 p. 30].
     """
-    return f"jdev/sys/getjwt/{hmac_hash}/{user}/{permission}/{client_uuid}/{info}"
+    return _command_path("sys", "getjwt", hmac_hash, user, str(permission), client_uuid, info)
 
 
 def authwithtoken(hmac_hash: str, user: str) -> str:
@@ -247,7 +258,7 @@ def checktoken(hmac_hash: str, user: str) -> str:
     Miniserver answers any command that is not the authenticate-or-acquire-token
     command with ``400`` (§4.4) [D v16 p. 9].
     """
-    return f"jdev/sys/checktoken/{hmac_hash}/{user}"
+    return _command_path("sys", "checktoken", hmac_hash, user)
 
 
 def refreshjwt(hmac_hash: str, user: str) -> str:
@@ -256,7 +267,7 @@ def refreshjwt(hmac_hash: str, user: str) -> str:
     [D v16 p. 31]; the floor is firmware 10.2, when JSON Web Tokens arrived
     (§4.9). Rides ``fenc``: its reply is a new token (§7.6).
     """
-    return f"jdev/sys/refreshjwt/{hmac_hash}/{user}"
+    return _command_path("sys", "refreshjwt", hmac_hash, user)
 
 
 def refreshtoken_legacy(hmac_hash: str, user: str) -> str:
@@ -270,7 +281,7 @@ def refreshtoken_legacy(hmac_hash: str, user: str) -> str:
     ``vendor/Commands.js`` ``TOKEN.REFRESH``]. **F#12** covers the analogous
     doubt for ``killtoken``.
     """
-    return f"jdev/sys/refreshtoken/{hmac_hash}/{user}"
+    return _command_path("sys", "refreshtoken", hmac_hash, user)
 
 
 def killtoken(hmac_hash: str, user: str) -> str:
@@ -281,7 +292,7 @@ def killtoken(hmac_hash: str, user: str) -> str:
     also requires — or merely tolerates — the raw-token form for JWTs is
     **F#12**; this builder is the single call site that would change.
     """
-    return f"jdev/sys/killtoken/{hmac_hash}/{user}"
+    return _command_path("sys", "killtoken", hmac_hash, user)
 
 
 def getvisusalt(user: str) -> str:
@@ -293,7 +304,7 @@ def getvisusalt(user: str) -> str:
     decision WP-G.11) — and because the other client never sends this command at
     all, nothing about its form here is **[X]**.
     """
-    return f"jdev/sys/getvisusalt/{user}"
+    return _command_path("sys", "getvisusalt", user)
 
 
 def checkuservisupwd(hmac_hash: str) -> str:
@@ -304,7 +315,7 @@ def checkuservisupwd(hmac_hash: str) -> str:
     password, so it rides ``enc`` like ``ios``: the hash must not travel in
     clear, and the reply is a code, so response encryption would buy nothing.
     """
-    return f"jdev/sps/checkuservisupwd/{hmac_hash}"
+    return _command_path("sps", "checkuservisupwd", hmac_hash)
 
 
 def enablebinstatusupdate() -> str:
@@ -312,7 +323,7 @@ def enablebinstatusupdate() -> str:
 
     [D v16 p. 19; transport §3.5 owns what its ``Code 200`` starts].
     """
-    return "jdev/sps/enablebinstatusupdate"
+    return _command_path("sps", "enablebinstatusupdate")
 
 
 def loxappversion3() -> str:
@@ -322,7 +333,7 @@ def loxappversion3() -> str:
     download is not an auth command (§7.6); ``enc`` is the only encryption form
     the document allows for it [D v16 p. 26].
     """
-    return "jdev/sps/LoxAPPversion3"
+    return _command_path("sps", "LoxAPPversion3")
 
 
 def keepalive() -> str:
@@ -347,7 +358,7 @@ def encrypted_command(ciphertext_b64: str, *, form: EncryptionForm = "enc") -> s
     :func:`aioloxone.protocol.crypto.encryption_plaintext`; this function adds
     no padding, no envelope and no terminator — §7.2 owns those, in one place.
     """
-    return f"jdev/sys/{form}/{percent_encode_component(ciphertext_b64)}"
+    return _command_path("sys", form, percent_encode_component(ciphertext_b64))
 
 
 def format_client_uuid(raw: bytes) -> str:
