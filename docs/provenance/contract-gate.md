@@ -48,3 +48,12 @@ CG-G10-14, WP-G.10). The owner accepted every default there; contract v1 is
 ruled unreleased, so its meaning changes are v1 corrections; the opt-in
 `structure_check_interval` (CG-G10-11) stays on hold. Applying the texts to
 `docs/contract.md` and the interface snapshot is WP-H.1.
+
+## Open item from work package P.6 (2026-12-05)
+
+`docs/spec/contract-pending.md` §CG-P6-1 proposes three things. It replaces
+the contract's §"Callback rule" so that the sentence matches the CG-1
+ruling above, and states that a callback may await its own session. It
+also states what `close()` does from a callback and under cancellation.
+No name or signature moves. The owner decides. Until then its *Interim
+rule* binds (`docs/spec/README.md` P-2).

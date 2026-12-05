@@ -62,9 +62,15 @@ context [P — `AGENTS.md` rule 5; contract §"Lifecycle" construction
 note]. A test asserting that the injected session's connector saw every
 request is the non-vacuity pin for this rule [P].
 
-1.3 Everything the transport starts runs inside one task group owned by
-the session; `close()` cancels them all and leaves no task or socket
-behind [P — contract: `close()` is idempotent and latches].
+1.3 The transport starts exactly three kinds of task, all owned by the
+session: the **session task** (the passes and, between them, the
+supervisor); inside each pass, the pass's task group (receive loop,
+watchdog, keepalive, token refresh, a live structure re-check); and the
+**dispatcher task** of §4.4, which is a sibling of the session task and
+never a member of a pass's group. `close()` ends all of them and leaves no
+task or socket behind (§7.6) [P — contract: `close()` is idempotent and
+latches; review findings L-M1/L-M2: a callback run inside the pass's group
+deadlocks a `close()` and stalls the pump].
 
 1.4 The consumer-facing availability vocabulary is exactly
 `ConnectionState` (contract §"Lifecycle"): the transport maps every
@@ -547,6 +553,26 @@ Normative consequences:
   (§7.1) includes the `enablebinstatusupdate` step without the caller
   doing anything, so ordering guarantee 1 holds for every later
   `CONNECTED` and no reconnect needs the caller to re-arm updates [P].
+* **One first pass, shared** [P — review finding L-M6]. Every concurrent
+  entry into step 1 (`connect()`, and `run()`'s first step) shares one
+  first pass in progress. The first caller runs it. Only that caller
+  applies §7.5's judgement and touches the `auth_failures` ledger. Every
+  concurrent caller waits for that outcome, shielded so that its own
+  cancellation cancels only itself. It then returns, or raises **the same
+  exception object** the first caller raises. A caller arriving after a
+  successful first pass on a live session returns at once. If the caller
+  running the pass is cancelled, the pass ends, that caller re-raises
+  `CancelledError`, and every waiting caller raises
+  `LoxoneConnectionError` ("connect() was cancelled", no `reason`, no
+  `code`). `start_updates()` already uses this shape for its own
+  concurrent callers.
+* **Delivered before return** [P — §4.4.6 barriers]. `connect()` returns
+  only after the login's `TokenChanged` (§8.1) has been delivered.
+  `start_updates()` returns only after the first
+  `ConnectionChanged(CONNECTED)` has been delivered. `run()` raises a final
+  row's error only after its `AuthRequired` has been delivered. Called from
+  dispatch context (§4.4.6), none of them waits for delivery: those events
+  reach subscribers after the current callback returns.
 * `snapshot()` keeps the meaning contract §"Ordering guarantees" gives it
   (`None` until the first `CONNECTED`). The window between steps 1 and 3
   is read through `session.structure`, never through a partial snapshot —
@@ -632,14 +658,86 @@ ordering guarantee 5) [P — restated here because the transport is the
 deliverer].
 
 4.4 Callbacks (`subscribe`, `subscribe_events`, `subscribe_connection`,
-`subscribe_structure_changed`) are invoked in the event loop; a callback
-may return an awaitable and the transport **awaits it**; a callback that
-raises (sync or async) has its exception logged once, redacted, and
-delivery continues — the session is never ended and no other subscriber
-is starved by one bad callback (owner ruling CG-1, accepted
-2026-11-01) [P]. Unsubscribe is a callable, safe to call twice [P —
-contract]. Awaiting a slow callback delays later deliveries on the same
-dispatch point — documented consequence of CG-1, not a defect [P].
+`subscribe_structure_changed`) are delivered by **one dispatcher task per
+session through one FIFO queue**. The owner ruling CG-1 (accepted
+2026-11-01) sets what is awaited and what is contained. Review findings
+L-M1, L-M2 and L-m6 and contract pending gate item CG-P6-1 (see
+`docs/spec/contract-pending.md`) set where callbacks run [P]. Unsubscribe
+is a callable, safe to call twice [P — contract].
+
+4.4.1 **Enqueue, never deliver inline.** Every point that hands an event
+to subscribers appends one item to the session's dispatch queue and
+returns without awaiting. That covers a state value applied by the pump,
+a `TextStateEvent` or other table event, `ConnectionChanged`,
+`StructureChanged`, `TokenChanged`, `SlotsExhausted`, `OutOfService` and
+`AuthRequired`. The pump, the pass, the supervisor and every public
+operation continue at once. Everything that is not delivery stays where
+it is and never waits for a callback: applying a value to the session's
+states, settling a read-back waiter (§5.2), resolving a command reply
+(§4.2), and the structure re-check (§7.7) [P].
+
+4.4.2 **The dispatcher.** One task, named `aioloxone-dispatch` and owned
+by the session. It is never a member of a pass's task group and never the
+session task (§1.3). An enqueue that finds no dispatcher alive starts
+one. The dispatcher takes items in queue order. It delivers each item to
+the subscribers registered **at the moment it takes the item**, from a
+copy of the list, so a callback may subscribe or unsubscribe during
+delivery. Once an unsubscribe handle has returned, that callback is never
+started again. The dispatcher returns when the queue is empty **and** no
+session task is alive. At most one dispatcher delivers at a time, so FIFO
+order holds across a restart [P].
+
+4.4.3 **Serial delivery, and what is awaited.** For each subscriber the
+dispatcher calls `cb(payload)`. **If the result is awaitable**
+(`inspect.isawaitable`), it awaits it before the next call. Any other
+result is ignored. The test is on the result, never on the callable, so a
+`lambda` returning a coroutine and an object with an `async def __call__`
+are awaited too [P — owner ruling CG-1, 2026-11-01
+(`docs/provenance/contract-gate.md`); review finding L-m6; contract pending
+gate item CG-P6-1 corrects the contract sentence to this rule].
+A slow callback therefore delays every later delivery, and only delivery.
+The pump, the watchdog (§6.3), the keepalive (§6.2) and command replies
+are never held by a callback [P].
+
+4.4.4 **Exceptions.** An `Exception` raised by the call or by the awaited
+coroutine is logged once per callback object at WARNING, redacted (§9),
+and delivery continues with the next subscriber. The session never ends.
+An `asyncio.CancelledError` raised while the dispatcher task is not being
+cancelled (`cancelling() == 0`) is handled the same way. While the
+dispatcher **is** being cancelled (§7.6, a cancelled `close()`), the
+`CancelledError` propagates and the dispatcher stops. `KeyboardInterrupt`
+and `SystemExit` are not caught [P — CG-1].
+
+4.4.5 **Ordering and reads.** One FIFO keeps contract ordering guarantees
+2 and 3, and the order of `ConnectionChanged` flips. The session's reads
+(`state`, `snapshot()`, `structure`, `stats`) reflect the pump. They may
+be **ahead** of the event being delivered, never behind it: a callback
+reads a value at least as new as its event. §7.7's rule that a
+`StructureChanged` callback sees the structure the event announces holds
+in this form: the callback sees the announced structure or a later one,
+never the one it replaced [P].
+
+4.4.6 **Dispatch context and barriers.** The dispatcher sets a
+`contextvars.ContextVar` to the session's identity around each callback
+call, and every task a callback creates inherits it. Code running with it
+set is **in dispatch context**. Some operations promise that an event was
+delivered before they return: `connect()`, `start_updates()` and `run()`
+(§3.7) and `close()` (§7.6). Each of them ends with a **barrier**: a
+marker enqueued after its events, resolved by the dispatcher when it
+reaches the marker, and never passed to a subscriber. In dispatch context
+the barrier is **skipped**, because waiting would wait for the running
+callback. The operation returns once its own work is done [P — L-M1: the
+deadlock has a second form, a callback awaiting a task that calls
+`close()`].
+
+4.4.7 **Back-pressure.** The queue is unbounded. A bound would make the
+pump wait for callbacks again (L-M2), and dropping items would break
+"every value in arrival order". When the queue length reaches
+`DISPATCH_BACKLOG_WARN` (10,000 items, in §6.4's tuning module), the
+session logs **one** WARNING that carries the length and nothing else: no
+uuid, no value. The warning re-arms when the queue is next empty [P —
+sizing: the initial table of at least 5,000 states in protocol §10.4
+arrives as one burst of that many items].
 
 ## 5. The command path
 
@@ -762,8 +860,9 @@ A stalled but open socket must therefore be noticed within the window
 command timeout, verification default, the bootstrap budget triple
 `HTTP_REQUEST_TIMEOUT` / `HTTP_CONNECT_TRIES` / `HTTP_RETRY_BASE_DELAY`
 (§3.3), `INITIAL_TABLES_WINDOW` (§3.5), the websocket frame-size bound
-(§6.5), `MAX_FETCH_BYTES` (§5.7), and the back-off base, cap and jitter
-bounds (§7.3)) live in one tuning module that the pump and the session
+(§6.5), `MAX_FETCH_BYTES` (§5.7), the back-off base, cap and jitter
+bounds (§7.3), and the dispatch backlog warning `DISPATCH_BACKLOG_WARN`
+(§4.4.7)) live in one tuning module that the pump and the session
 import; none is written twice
 (WP-R §5.3; protocol §8.3; T-76 closes the four that had no home in this
 list) [P].
@@ -958,9 +1057,38 @@ process) [P].
 7.6 `close()` during back-off or during a pass ends `run()` promptly —
 one tick, not one back-off wait — and the final event is
 `ConnectionChanged(CLOSED)`; the latch means a closed session never
-reopens (contract §"Lifecycle") [P]. A cancellation arriving while a
-callback is awaited must still reach the teardown path (CG-1's
-consequence) [P].
+reopens (contract §"Lifecycle") [P]. The rules of `close()` [P — review
+findings L-M1, L-M3; contract pending gate item CG-P6-1 — see
+`docs/spec/contract-pending.md`]:
+
+1. **One teardown.** The first call sets the latch and starts one
+   teardown task, named `aioloxone-close`. The teardown stops the
+   supervisor, ends the pass (the session task and its group), closes the
+   socket, flips to `CLOSED` (an enqueue, §4.4.1) and settles what `run()`
+   waits for. Every call, whether first, second or concurrent, awaits that
+   teardown **shielded**. The teardown never waits for the dispatcher, so
+   awaiting it from a callback cannot deadlock.
+2. **Outside dispatch context**, `close()` then runs its barrier
+   (§4.4.6). It returns once `ConnectionChanged(CLOSED)` has been
+   delivered and the dispatcher has returned. A second or concurrent call
+   also returns only then, and delivers nothing new.
+3. **Inside dispatch context** (a callback, or a task it created),
+   `close()` returns once the teardown is done, without the barrier: the
+   pass has ended, the socket is closed and `state` is `CLOSED`.
+   `ConnectionChanged(CLOSED)` is delivered after the current callback
+   returns, as the last event, and the dispatcher then returns.
+4. **Cancellation is never swallowed.** If the task calling `close()` is
+   cancelled while it waits, by `cancel()` or by an enclosing
+   `asyncio.timeout`, `close()` re-raises the `CancelledError`. The
+   teardown task keeps running to its end. Outside dispatch context,
+   `close()` also **cancels the dispatcher**. The running callback sees
+   `CancelledError` at its next await. Every item still queued, `CLOSED`
+   included, is discarded and never delivered. The teardown waits for the
+   session task with a wait that does not raise for that task's own
+   cancellation (`asyncio.wait`), so no `suppress(CancelledError)` can
+   absorb the caller's cancellation.
+5. Cancelling `run()` closes the session through rule 2, because `run()`'s
+   own handler consumed the cancellation, and `run()` then re-raises it.
 
 7.7 The structure file is re-checked on every reconnect pass: the
 version token (§3.4) compared with the cached `lastModified`. On a
@@ -1101,9 +1229,10 @@ source or pinned by a test (WP-R §5.3):
 
 ## Improvements (this layer, WP-R §5)
 
-* **CG-1 callback contract** (§4.4): awaitables awaited, exceptions
-  contained, delivery never starved — written as behaviour, typed by
-  the contract lane [P].
+* **CG-1 callback contract** (§4.4): coroutines awaited, exceptions
+  contained, delivery never starved. Since P.6, one dispatcher task
+  delivers, so a callback can await the session it subscribed to
+  (CG-P6-1) [P].
 * **Diagnostics over logs** (N5, §1.1 and §9): the protocol/auth layers
   return values; this layer logs them, redacted [P — WP-R §5.5].
 * **No wall-clock tests**: back-off, jitter (injected RNG), keepalive

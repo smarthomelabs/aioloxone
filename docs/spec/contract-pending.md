@@ -11,6 +11,11 @@ paragraphs below no longer bind: the contract states the ruling, and
 `docs/spec/README.md` P-2 again defers to `docs/contract.md`.** This file
 stays as the record of what conflicted and how it was decided.
 
+**Open again since 2026-12-05 (work package P.6):** one item,
+**CG-P6-1**, the last section of this file. It is not yet ruled. Its
+*Interim rule* binds over `docs/contract.md` (`docs/spec/README.md` P-2)
+until the owner rules. Every CG-G10 item stays applied.
+
 Original status: **normative interim rules** (WP-G.10, gate list for the
 owner). This
 file was the only place an implementer reads about a contract change that has
@@ -1195,3 +1200,84 @@ expected.
   caller's `aiohttp.ClientSession`. Library code never creates a `ClientSession` or builds an
   `SSLContext`, except the `aioloxone.testing` pytest plugin's `client_session` fixture, which
   opens one session per test because a fixture has no caller to borrow one from."
+
+---
+
+## CG-P6-1 — where callbacks run, what is awaited, and `close()` from a callback
+
+**Open** (work package P.6, 2026-12-05). Its *Interim rule* binds until the
+owner rules (`docs/spec/README.md` P-2).
+
+**From** review findings L-M1, L-M2, L-M3 and L-m6 (aioloxone review of
+`main` @ `e4ecd1f`, 2026-12-05). **Spec owner:** `transport.md` §1.3, §3.7,
+§4.4, §7.6. Design: `docs/rework/design/P.6-session-lifecycle.md`.
+
+**Conflict.**
+
+1. `docs/contract.md` §"Callback rule" says the implementation "checks with
+   `inspect.iscoroutinefunction` and never awaits a sync callback". The
+   implementation awaits whatever any callback returns when it is awaitable
+   (L-m6), and the transport spec (§4.4 before P.6) said "a callback may
+   return an awaitable and the transport awaits it". These are three
+   readings of one rule. The binding one is the owner's ruling CG-1
+   (2026-11-01, `docs/provenance/contract-gate.md`): "A callback may return
+   an awaitable; the transport awaits it." The code follows it. The
+   contract sentence is the stale one.
+2. The contract says a callback "must not block". It does not say whether
+   a callback may await the session it subscribed to. On 0.1.0, awaiting
+   `close()` from a callback deadlocks the session (L-M1), and awaiting
+   `command()` stalls the pump until the command times out (L-M2).
+3. The contract does not say what `close()` does when its caller is
+   cancelled. 0.1.0 swallows the cancellation (L-M3).
+
+**Proposed contract text** (replaces §"Callback rule" and appends one
+bullet to §Lifecycle after "`close()` is idempotent and latches"):
+
+```
+### Callback rule
+
+Every `cb` is a plain callable run in the event loop, by one delivery task
+per session, in the order the events happened. A callback may be sync or
+async. If calling it returns an awaitable, the awaitable is awaited before
+the next delivery. The check is on what the call returns, not on the
+callable. Any other return value is ignored. A callback may await any
+operation of the session it subscribed to: `command()`,
+`secured_command()`, `close()`, and the rest. A slow callback delays later deliveries, never the
+connection. Exceptions raised by a callback are logged (redacted) once per
+callback and never end the session. Callbacks must not mutate what they
+receive: every object the contract passes out is a frozen dataclass. While
+a callback runs, the session's own reads (`state`, `snapshot()`,
+`structure`) may already show newer values than the event it was given,
+never older ones.
+
+- `close()` never swallows its caller's cancellation. When it returns
+  normally, `ConnectionChanged(CLOSED)` has been delivered. Called from
+  inside a callback, it returns once the connection is closed, and
+  `ConnectionChanged(CLOSED)` follows after that callback returns. A
+  `close()` that is cancelled still finishes closing the connection, but
+  the events not yet delivered, `CLOSED` included, are dropped.
+```
+
+**Interim rule (binding today).**
+
+1. Delivery is `transport.md` §4.4: one dispatcher task, one FIFO queue,
+   subscribers resolved when an item is delivered, serial delivery.
+2. A callback's result is awaited when it is awaitable (`transport.md`
+   §4.4.3, the CG-1 ruling).
+3. Exceptions follow `transport.md` §4.4.4.
+4. `close()` follows `transport.md` §7.6 rules 1–5. `connect()`,
+   `start_updates()` and `run()` follow §3.7's "one first pass, shared" and
+   "delivered before return".
+5. No public name, signature, dataclass field or enum member moves. The
+   interface snapshot is untouched.
+
+**Implements in.** `transport` (`session.py`, `supervisor.py` only if its
+`emit`/`flip` hooks change shape internally, `tuning.py` for
+`DISPATCH_BACKLOG_WARN`). Work package P.6.
+
+**Compatibility.** A v1 correction (contract §Versioning): no name or
+signature moves. Item 1 corrects the contract sentence to the CG-1
+ruling the code already follows, so no behaviour changes. Narrowing the
+rule to coroutines only would change that ruling. It is owner question Q1
+in the design note, not this item. Items 2 and 3 turn a deadlock, a stall and a swallowed
+cancellation into defined behaviour. They break nothing that worked.
