@@ -255,31 +255,57 @@ class Fault(StrEnum):
     """
 
     CLOSE_4003 = "close_4003"
+    """Close 4003: the token is blocked (fatal, no retry)."""
     CLOSE_4004 = "close_4004"
+    """Close 4004: the password is wrong."""
     CLOSE_4005 = "close_4005"
+    """Close 4005: a new login replaced this client."""
     CLOSE_4006 = "close_4006"
+    """Close 4006: the user was disabled (fatal, no retry)."""
     CLOSE_4007 = "close_4007"
+    """Close 4007: too many clients are connected."""
     CLOSE_4008 = "close_4008"
+    """Close 4008: the Miniserver is in safe mode."""
     CLOSE_1011 = "close_1011"
+    """Close 1011: an internal server error ended the socket."""
     CLOSE_1000 = "close_1000"
+    """Close 1000: an ordinary server-side close."""
     CLOSE_CODE = "close_code"
+    """Close with the ``code=`` parameter the caller passed."""
     STALL = "stall"
+    """Accept the socket but never answer while armed."""
     DROP_TCP = "drop_tcp"
+    """Cut the TCP connection without a close frame."""
     REFUSE_CONNECTIONS = "refuse_connections"
+    """Refuse the next ``count`` connection attempts outright."""
     NO_REPLIES = "no_replies"
+    """Answer nothing at all while armed."""
     REPLY_DELAY = "reply_delay"
+    """Delay every reply by the ``seconds`` parameter."""
     AUTH_TIMEOUT = "auth_timeout"
+    """Never complete the authentication phase."""
     LL_CODE_503 = "ll_code_503"
+    """Answer the next auth command with ``LL Code 503``."""
     LL_CODE_901 = "ll_code_901"
+    """Answer the next auth command with ``LL Code 901``."""
     LL_CODE_477 = "ll_code_477"
+    """Answer the next auth command with ``LL Code 477``."""
     OUT_OF_SERVICE = "out_of_service"
+    """Push the identifier-5 out-of-service event."""
     ESTIMATED_HEADER = "estimated_header"
+    """Answer with a header whose size is estimated."""
     GARBAGE_HEADER = "garbage_header"
+    """Answer with bytes that are no header at all."""
     TRUNCATED_BODY = "truncated_body"
+    """Announce a body longer than the frame carries."""
     CHANGE_LAST_MODIFIED = "change_last_modified"
+    """Move the structure version token at once."""
     OVERSIZED_FRAME = "oversized_frame"
+    """Answer with a frame over the read bound."""
     LL_CODE_423 = "ll_code_423"
+    """Answer the next auth command with ``LL Code 423``."""
     HTTP_STATUS = "http_status"
+    """Answer the next HTTP request with the ``code=`` status."""
 
 
 _CLOSE_CODES: Final[dict[Fault, int]] = {
@@ -292,18 +318,15 @@ _CLOSE_CODES: Final[dict[Fault, int]] = {
     Fault.CLOSE_1000: 1000,
     Fault.CLOSE_1011: 1011,
 }
-_SOCKET_FAULTS: Final = frozenset(
-    {
-        *_CLOSE_CODES,
-        Fault.CLOSE_CODE,
-        Fault.DROP_TCP,
-        Fault.OVERSIZED_FRAME,
-        Fault.OUT_OF_SERVICE,
-        Fault.ESTIMATED_HEADER,
-        Fault.GARBAGE_HEADER,
-        Fault.TRUNCATED_BODY,
-    }
-)
+_SOCKET_FAULTS: Final = frozenset(_CLOSE_CODES) | {
+    Fault.CLOSE_CODE,
+    Fault.DROP_TCP,
+    Fault.OVERSIZED_FRAME,
+    Fault.OUT_OF_SERVICE,
+    Fault.ESTIMATED_HEADER,
+    Fault.GARBAGE_HEADER,
+    Fault.TRUNCATED_BODY,
+}
 _LL_CODE_FAULTS: Final[dict[Fault, int]] = {
     Fault.LL_CODE_423: 423,
     Fault.LL_CODE_477: 477,
@@ -730,24 +753,24 @@ class FakeMiniserver:
         self.states: dict[str, float | str] = self.config.resolved_states()
         self._users = self.config.resolved_users()
         self._last_modified = str(self._structure.get("lastModified", DEFAULT_LAST_MODIFIED))
-        self._icons: dict[str, str] = {}
-        self._echo_rules: list[EchoRule] = []
-        self._handlers: dict[str, CommandHandler] = {}
-        self._faults: dict[Fault, _FaultState] = {}
-        self._sent: list[SentCommand] = []
-        self._open: list[_Connection] = []
+        self._icons = dict[str, str]()
+        self._echo_rules = list[EchoRule]()
+        self._handlers = dict[str, CommandHandler]()
+        self._faults = dict[Fault, _FaultState]()
+        self._sent = list[SentCommand]()
+        self._open = list[_Connection]()
         self._connection_count = 0
-        self._tokens: dict[str, _Token] = {}
-        self._issued: list[str] = []
-        self._revoked: list[str] = []
-        self._http_keys: dict[str, int] = {}
+        self._tokens = dict[str, _Token]()
+        self._issued = list[str]()
+        self._revoked = list[str]()
+        self._http_keys = dict[str, int]()
         self._files: dict[str, tuple[bytes, str]] = {
             path.strip("/").lower(): (body, content_type) for path, (body, content_type) in self.config.files.items()
         }
         self._sys_info_text: str | None = self.config.sys_info_text  # instance-level: never mutate shared config
         self._read_refusal: int | None = None  # instance-level too: the refusal knob of §5.7 reads
-        self._user_salts: dict[str, Salt] = {}
-        self._visu_salts: dict[str, Salt] = {}
+        self._user_salts = dict[str, Salt]()
+        self._visu_salts = dict[str, Salt]()
         self._ll401_knob: LlCode401 | None = self.config.ll_code_401
         self._ll401_used = 0
         self._ll401_since = time.monotonic()
