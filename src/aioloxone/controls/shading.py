@@ -743,10 +743,9 @@ def _window_contact(index: int, entry: object) -> WindowContact | None:
     value inside ``windowStates`` [D §WindowMonitor 6205-6224]. A row with no
     usable ``uuid`` is not a contact.
     """
-    if not isinstance(entry, dict):
-        return None
-    uuid = entry.get("uuid")
-    if not isinstance(uuid, str) or not uuid:
+    if not isinstance(entry, dict) or not isinstance((uuid := entry.get("uuid")), str):
+        return None  # a row without a usable uuid is not a contact
+    if uuid == "":
         return None
     return WindowContact(
         uuid=uuid,
