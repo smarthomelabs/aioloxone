@@ -78,9 +78,15 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control, MsInfo, Structure
 from aioloxone.structure.parse import parse_structure
 from aioloxone.structure.units import TemperatureUnit
-from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    OBJECT_ID_RE,
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = REPOSITORY_ROOT
 _STUB = _ROOT / "docs/provenance/interface/aioloxone/controls/climate.pyi"
 _SOURCE = _ROOT / "src/aioloxone/controls/climate.py"
 _VECTORS = json.loads((_ROOT / "docs/spec/vectors/controls-climate.json").read_text(encoding="utf-8"))

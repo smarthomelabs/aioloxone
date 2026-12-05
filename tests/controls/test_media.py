@@ -13,7 +13,6 @@ drive those assertions.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -45,9 +44,13 @@ from aioloxone.controls.media import (
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 from aioloxone.structure.parse import parse_structure
-from fixtures import load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
 
 #: The volume-mode bits, in the documented order of the mode values [D 1561-1568].

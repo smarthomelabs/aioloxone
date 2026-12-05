@@ -73,9 +73,11 @@ __all__ = [
 #: Where the authored synthetic house lives.  Section shapes §3, rooms and
 #: uuid rules §4, ``cfmt`` strings §5, control types named in
 #: ``docs/spec/controls/*.md``; names and ids invented (SR-7.5, AGENTS rule 2).
-SYNTHETIC_HOUSE: Final[Path] = (
-    Path(__file__).resolve().parent.parent / "fixtures" / "structure" / "synthetic-house.json"
-)
+#: The repository root: every file in tests/controls sits two levels below it.
+REPOSITORY_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
+
+#: The synthetic house document every controls test reads.
+SYNTHETIC_HOUSE: Final[Path] = REPOSITORY_ROOT / "tests" / "fixtures" / "structure" / "synthetic-house.json"
 
 #: The five mandatory control members [D Structure File v17 p. 15, listed by
 #: SR-3.10 and read back by SR-4.1].

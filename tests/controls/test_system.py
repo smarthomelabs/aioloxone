@@ -18,7 +18,6 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from datetime import time as time_of_day
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -53,9 +52,8 @@ from aioloxone.controls.system import (
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.structure.model import JsonValue, MessageCenterEntry, Structure
-from fixtures import load_synthetic_house
+from fixtures import REPOSITORY_ROOT, load_synthetic_house
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
 
 #: The route the transport puts in front of a command's action segment (contract):

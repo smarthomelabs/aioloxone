@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from hypothesis import given
@@ -34,9 +33,8 @@ from aioloxone.controls.weather import (
 )
 from aioloxone.protocol.tables import WeatherTableEntry
 from aioloxone.structure.model import WeatherServerInfo
-from fixtures import load_synthetic_house
+from fixtures import REPOSITORY_ROOT, load_synthetic_house
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
 WEATHER_CORPUS = REPOSITORY_ROOT / "tests" / "corpus" / "tables-weather" / "expected.jsonl"
 

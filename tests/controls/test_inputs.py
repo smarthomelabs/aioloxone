@@ -41,11 +41,12 @@ from aioloxone.controls.inputs import (
 )
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
-from fixtures import make_control
-
-VECTORS: Final[Path] = (
-    Path(__file__).resolve().parents[2] / "docs" / "spec" / "vectors" / "controls-lighting-inputs.json"
+from fixtures import (
+    REPOSITORY_ROOT,
+    make_control,
 )
+
+VECTORS: Final[Path] = REPOSITORY_ROOT / "docs/spec/vectors/controls-lighting-inputs.json"
 
 
 def build(loxone_type: str, *, details: dict[str, Any] | None = None, states: tuple[str, ...] = ()) -> Any:

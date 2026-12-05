@@ -12,7 +12,6 @@ import datetime as dt
 import inspect
 import json
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -57,11 +56,16 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
-from fixtures import load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
 #: The committed vectors, resolved next to this file so the test runs from any
 #: working directory.
-VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+VECTORS = REPOSITORY_ROOT / "docs/spec/vectors/controls-shading-security-intercom.json"
 GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
 CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-se-")}
 
