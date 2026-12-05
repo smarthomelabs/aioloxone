@@ -104,12 +104,19 @@ class DayMode(IntEnum):
     """The weekday mode ids of a daytimer mode list [D §Daytimer 2372-2376; I — LC-A.11-8]."""
 
     MONDAY = 3
+    """Monday — weekday id 3, ``date.isoweekday() + 2`` [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     TUESDAY = 4
+    """Tuesday — weekday id 4 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     WEDNESDAY = 5
+    """Wednesday — weekday id 5 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     THURSDAY = 6
+    """Thursday — weekday id 6 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     FRIDAY = 7
+    """Friday — weekday id 7 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     SATURDAY = 8
+    """Saturday — weekday id 8 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     SUNDAY = 9
+    """Sunday — weekday id 9, the end of the documented 3-9 run [D §Daytimer 2372-2376]."""
 
 
 def daytimer_mode_for_date(day: date) -> DayMode:

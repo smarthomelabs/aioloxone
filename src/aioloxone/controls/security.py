@@ -96,25 +96,35 @@ class AlarmArmMode(StrEnum):
     """How the alarm is armed: inside with movement disabled, or away."""
 
     HOME = "home"
+    """Armed inside with movement detection disabled [access-security.md §Alarm; D §Alarm 1100-1113]."""
     AWAY = "away"
+    """Armed with everything watched [access-security.md §Alarm; D §Alarm 1100-1113]."""
 
 
 class AlarmMode(StrEnum):
     """The alarm mode as *read* from its two streamed states."""
 
     DISARMED = "disarmed"
+    """Neither streamed state is on [D §Alarm 1100-1113]."""
     ARMED_HOME = "armed_home"
+    """Armed with movement disabled [D §Alarm 1100-1113 + access-security.md]."""
     ARMED_AWAY = "armed_away"
+    """Armed with movement enabled [D §Alarm 1100-1113 + access-security.md]."""
 
 
 class AlarmAction(StrEnum):
     """The five actions the modelled Alarm surface offers."""
 
     ARM = "arm"
+    """Arm in the requested mode; ``on`` arms immediately [D §Alarm 1100-1113]."""
     DISARM = "disarm"
+    """Disarm with the code [D §Alarm 1100-1113]."""
     ACKNOWLEDGE = "acknowledge"
+    """Acknowledge the alarm — the ``quit`` command [D §Alarm 1122-1123]."""
     MOTION_ON = "motion_on"
+    """Enable movement detection: ``dismv/1`` [D §Alarm 1124-1128]."""
     MOTION_OFF = "motion_off"
+    """Disable movement detection: ``dismv/0`` [D §Alarm 1124-1128]."""
 
 
 class SmokeCause(StrEnum):
@@ -165,38 +175,21 @@ class NfcHistoryType(StrEnum):
     """A transponder whose user is currently disabled."""
 
 
-#: Wire ``type`` code -> history type [D §NFC 3916-3931].
-NFC_HISTORY_TYPES: Final[dict[int, NfcHistoryType]] = {
-    0: NfcHistoryType.CODE,
-    1: NfcHistoryType.CODE_NAMED,
-    2: NfcHistoryType.CODE_AMBIGUOUS,
-    3: NfcHistoryType.NFC,
-    4: NfcHistoryType.NFC_NAMED,
-    5: NfcHistoryType.NFC_AMBIGUOUS,
-    6: NfcHistoryType.APP,
-    7: NfcHistoryType.DENIED_CODE,
-    8: NfcHistoryType.DENIED_NFC,
-    9: NfcHistoryType.DENIED_APP,
-    10: NfcHistoryType.ALLOWED_EXTERNAL,
-    11: NfcHistoryType.DENIED_EXTERNAL,
-    12: NfcHistoryType.CODE_DISABLED,
-    13: NfcHistoryType.NFC_DISABLED,
-}
+#: Wire ``type`` -> history type [D §NFC 3916-3931]: the document numbers the
+#: types densely from 0 to 13 in exactly the declaration order above, so the
+#: enum's own iteration order is the code table — one list, no drift.
+NFC_HISTORY_TYPES: Final[dict[int, NfcHistoryType]] = dict(enumerate(NfcHistoryType))
 
-#: The allowed half of the table; anything else — including a code this table
-#: does not name — is a denial, because permission is never assumed
-#: [D §NFC 3916-3931 + S].
+#: The wire codes that grant passage [D §NFC 3916-3931]: the seven recognised
+#: identifications (0-6) and the external allow (10). Anything else — including
+#: a code this table does not name — is a denial, because permission is never
+#: assumed [S].
+_NFC_ALLOWED_CODES: Final[frozenset[int]] = frozenset(range(7)) | {10}
+
+#: The allowed half of the table, read off the code table so the two can
+#: never disagree about a type.
 NFC_ALLOWED_HISTORY_TYPES: Final[frozenset[NfcHistoryType]] = frozenset(
-    {
-        NfcHistoryType.CODE,
-        NfcHistoryType.CODE_NAMED,
-        NfcHistoryType.CODE_AMBIGUOUS,
-        NfcHistoryType.NFC,
-        NfcHistoryType.NFC_NAMED,
-        NfcHistoryType.NFC_AMBIGUOUS,
-        NfcHistoryType.APP,
-        NfcHistoryType.ALLOWED_EXTERNAL,
-    }
+    NFC_HISTORY_TYPES[code] for code in sorted(_NFC_ALLOWED_CODES)
 )
 
 #: Smoke-alarm cause bitmask [D §SmokeAlarm 5261-5266].

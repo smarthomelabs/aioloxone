@@ -299,21 +299,31 @@ class EnergyRole(StrEnum):
     """What a Meter register means, independent of the project's state names."""
 
     POWER = "power"
+    """The current power: the ``actual`` register [D §Meter state meanings 4398-4430]."""
     ENERGY_TOTAL = "energy_total"
+    """Cumulative energy: the ``total`` register and the period totals [D §Meter state meanings 4398-4430]."""
     ENERGY_EXPORT = "energy_export"
+    """Energy leaving the house: the feed-in register [D §Meter state meanings 4398-4430 + S]."""
     STORAGE_PERCENT = "storage_percent"
+    """State of charge: raw divided by ``storageMax`` [energy.md §Storage meters]."""
 
 
 class MeterType(StrEnum):
     """``details.type`` of a Meter block, available since 13.01 [D §Meter 4366-4381]."""
 
     UNIDIRECTIONAL = "unidirectional"
+    """One direction of flow — the documented default when the key is missing or empty [D §Meter 4366-4381]."""
     BIDIRECTIONAL = "bidirectional"
+    """Both directions: consumption and feed-in [D §Meter 4366-4381]."""
     STORAGE = "storage"
-    #: The documented label for *old meter objects*.  Any value outside the three
-    #: documented spellings — free-form strings real projects carry, e.g.
-    #: ``Module Meter`` [I — LC-G.14-2, the meter-type census] — classifies like it.
+    """A storage meter; percent divides by ``storageMax`` [D §Meter 4366-4381]."""
     LEGACY = "legacy"
+    """The documented label for *old meter objects*.
+
+    Any value outside the three documented spellings — free-form strings real
+    projects carry, e.g. ``Module Meter`` — classifies like it
+    [I — LC-G.14-2, the meter-type census].
+    """
 
     @classmethod
     def from_details(cls, details: Mapping[str, JsonValue]) -> MeterType:
@@ -641,15 +651,25 @@ class PowerUnitFlag(IntEnum):
     """
 
     BACKUP_MODE_ACTIVE = 1
+    """Document bit 1, mask ``0x01``: backup mode active [D §PowerUnit 6285-6296]."""
     OVERCURRENT = 2
+    """Document bit 2, mask ``0x02`` [D §PowerUnit 6285-6296]."""
     BATTERY_MISSING = 3
+    """Document bit 3, mask ``0x04`` [D §PowerUnit 6285-6296]."""
     BATTERY_EMPTY = 4
+    """Document bit 4, mask ``0x08`` [D §PowerUnit 6285-6296]."""
     BATTERY_TEST_ACTIVE = 5
+    """Document bit 5, mask ``0x10`` [D §PowerUnit 6285-6296]."""
     BATTERY_TEST_FINISHED = 6
+    """Document bit 6, mask ``0x20`` [D §PowerUnit 6285-6296]."""
     BATTERY_NEEDS_SERVICE = 7
+    """Document bit 7, mask ``0x40`` [D §PowerUnit 6285-6296]."""
     BATTERY_DEFECTIVE = 8
+    """Document bit 8, mask ``0x80`` [D §PowerUnit 6285-6296]."""
     BATTERY_TEST_OK = 9
+    """Document bit 9, mask ``0x100`` [D §PowerUnit 6285-6296]."""
     OVERHEATING = 10
+    """Document bit 10, mask ``0x200``: the device is overheating [D §PowerUnit 6285-6296]."""
 
 
 def device_info_flags(device_info: int) -> frozenset[PowerUnitFlag]:

@@ -423,22 +423,34 @@ class VentilationReason(IntEnum):
     """Ventilation `ventReason` codes 0 … 10 [D §Ventilation 5992-6016]."""
 
     BASIC = 0
+    """``ventReason`` 0: basic ventilation — a fact, not absence [D §Ventilation 5992-6016]."""
     INCREASED = 1
+    """``ventReason`` 1: increased ventilation [D §Ventilation 5992-6016]."""
     RESERVED_2 = 2
+    """``ventReason`` 2: reserved by the document [D §Ventilation 5992-6016]."""
     RESERVED_3 = 3
+    """``ventReason`` 3: reserved by the document [D §Ventilation 5992-6016]."""
     STOP = 4
+    """``ventReason`` 4: stopped through the ``St`` input [D §Ventilation 5992-6016]."""
     WINDOW_OPEN = 5
+    """``ventReason`` 5: window state through the ``Iw`` input [D §Ventilation 5992-6016]."""
     TURBO = 6
+    """``ventReason`` 6: turbo through the ``Tb`` input [D §Ventilation 5992-6016]."""
     MANUAL = 7
+    """``ventReason`` 7: manual (timer) operation [D §Ventilation 5992-6016]."""
     EXHAUST = 8
+    """``ventReason`` 8: exhaust through the ``Ex`` input [D §Ventilation 5992-6016]."""
     FALL_ASLEEP = 9
+    """``ventReason`` 9: fall-asleep through the ``Sl`` input [D §Ventilation 5992-6016]."""
     FROST_PROTECTION = 10
+    """``ventReason`` 10: frost protection, firmware 10.2 and later [D §Ventilation 5992-6016]."""
 
 
 class VentilationTimerState(IntEnum):
     """The negative `activeTimerProfile` readings [D §Ventilation 6024-6031]."""
 
     MANUAL = -1
+    """``ventReason`` 7: manual (timer) operation [D §Ventilation 5992-6016]."""
     NO_TIMER = -2
     SOMEONE_CHANGING_SETTINGS = -3
 
@@ -1078,6 +1090,7 @@ class NamedMode:
 def _named_modes(records: object) -> tuple[NamedMode, ...]:
     """Decode a `[{name, id}]` list, skipping records that carry no name."""
     modes: list[NamedMode] = []
+    """The details' ``modes``: selectable operating modes in list order [D §ACControl 6563-6602]."""
     for record in _as_list(records):
         data = _as_mapping(record)
         name = _text(data.get("name"))
@@ -1452,7 +1465,9 @@ class AcControlDetails:
     type: str | None = None
     modes: tuple[NamedMode, ...] = ()
     airflow: tuple[NamedMode, ...] = ()
+    """The details' ``airflow``: named airflow settings in list order [D §ACControl 6563-6602]."""
     fanspeed: tuple[NamedMode, ...] = ()
+    """The details' ``fanspeed``: named fan stages in list order [D §ACControl 6563-6602]."""
     connected_inputs: int | None = None
     connected_parameters: int | None = None
     external_controlled: bool = False

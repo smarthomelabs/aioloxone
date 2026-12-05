@@ -107,60 +107,99 @@ class CoverKind(StrEnum):
     """Device class a shading control drives (shading §Device-class mapping)."""
 
     BLIND = "blind"
+    """Blinds — Jalousie animation 0 [D §Jalousie 3694-3701]."""
     SHUTTER = "shutter"
+    """Shutters — Jalousie animation 1 [D §Jalousie 3694-3701]."""
     CURTAIN = "curtain"
+    """Curtain — Jalousie animations 2, 4 and 5 [D §Jalousie 3694-3701]."""
     AWNING = "awning"
+    """Awning — no document names it for any cover.
+
+    Another client maps animation 6 to it [X; shading §The animation values].
+    """
     GARAGE = "garage"
+    """Garage door — gate animation 0 [D §Gate 2834-2840]."""
     GATE = "gate"
+    """Gate — gate animations 1, 2 and 3 [D §Gate 2834-2840]."""
     DOOR = "door"
+    """Folding door — gate animations 4 and 5 [D §Gate 2834-2840]."""
 
 
 class MotionDirection(StrEnum):
     """Which way a cover is travelling right now (shading §Jalousie, §Gate)."""
 
     OPENING = "opening"
+    """The cover travels towards open [shading §Jalousie, §Gate]."""
     CLOSING = "closing"
+    """The cover travels towards closed [shading §Jalousie, §Gate]."""
     STOPPED = "stopped"
+    """The cover stands still [shading §Jalousie, §Gate]."""
 
 
 class WindowPosition(StrEnum):
     """Contact position decoded from a WindowMonitor bitmask (shading §WindowMonitor)."""
 
     CLOSED = "closed"
+    """The contact reports closed [shading §WindowMonitor; LC-A.10-3]."""
     TILTED = "tilted"
+    """The contact reports tilted [shading §WindowMonitor; LC-A.10-3]."""
     OPEN = "open"
+    """The contact reports fully open [shading §WindowMonitor; LC-A.10-3]."""
     UNKNOWN = "unknown"
+    """A bitmask the contact table does not name [S]."""
 
 
 class JalousieAutoMode(StrEnum):
     """Sun-automation view of a Jalousie (shading §Jalousie auto row)."""
 
     OFF = "off"
+    """Sun automation off [shading §Jalousie auto row]."""
     AUTO = "auto"
+    """Regular automatic shading [shading §Jalousie auto row]."""
     SHADE = "shade"
+    """Shading only, to the ``shadePosition`` [shading §Jalousie auto row]."""
 
 
-#: Jalousie ``details.animation`` [D §Jalousie 3694-3701]. ``3`` prints
-#: "Not supported" and ``6`` appears in neither export, so neither is in the
-#: table: no class is invented for them (shading §The animation values).
-JALOUSIE_ANIMATIONS: Final[dict[int, CoverKind]] = {
-    0: CoverKind.BLIND,
-    1: CoverKind.SHUTTER,
-    2: CoverKind.CURTAIN,
-    4: CoverKind.CURTAIN,
-    5: CoverKind.CURTAIN,
-}
+#: Cover kind per ``details.animation`` number, the tuple index being the
+#: number itself; a ``None`` entry keeps a documented gap in the numbering
+#: instead of shifting the later entries. Jalousie [D §Jalousie 3694-3701]:
+#: ``3`` prints "Not supported" and ``6`` appears in neither export, so neither
+#: names a class (shading §The animation values). Gate [D §Gate 2834-2840]:
+#: garage door, single gate left/right, gate both sides, then two folding-door
+#: spellings.
+_JALOUSIE_BY_ANIMATION: Final[tuple[CoverKind | None, ...]] = (
+    CoverKind.BLIND,
+    CoverKind.SHUTTER,
+    CoverKind.CURTAIN,
+    None,
+    CoverKind.CURTAIN,
+    CoverKind.CURTAIN,
+)
+_GATE_BY_ANIMATION: Final[tuple[CoverKind | None, ...]] = (
+    CoverKind.GARAGE,
+    CoverKind.GATE,
+    CoverKind.GATE,
+    CoverKind.GATE,
+    CoverKind.DOOR,
+    CoverKind.DOOR,
+)
 
-#: Gate ``details.animation`` [D §Gate 2834-2840]: garage door, single gate
-#: left/right, gate both sides, then two folding-door spellings.
-GATE_ANIMATIONS: Final[dict[int, CoverKind]] = {
-    0: CoverKind.GARAGE,
-    1: CoverKind.GATE,
-    2: CoverKind.GATE,
-    3: CoverKind.GATE,
-    4: CoverKind.DOOR,
-    5: CoverKind.DOOR,
-}
+
+def _animations_by_number(by_animation: tuple[CoverKind | None, ...]) -> dict[int, CoverKind]:
+    """Turn one index-is-the-number tuple into the sparse wire table.
+
+    Args:
+        by_animation: The cover kinds in animation-number order; ``None`` where
+            the document numbers a value that names no class.
+
+    Returns:
+        A mapping of animation number to cover kind, gaps left out.
+    """
+    return {number: kind for number, kind in enumerate(by_animation) if kind is not None}
+
+
+JALOUSIE_ANIMATIONS: Final[dict[int, CoverKind]] = _animations_by_number(_JALOUSIE_BY_ANIMATION)
+GATE_ANIMATIONS: Final[dict[int, CoverKind]] = _animations_by_number(_GATE_BY_ANIMATION)
 
 _POSITION_STATE: Final[str] = "position"
 _SHADE_POSITION_STATE: Final[str] = "shadePosition"

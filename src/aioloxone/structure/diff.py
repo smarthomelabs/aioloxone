@@ -39,8 +39,11 @@ class StructureDiff:
     """
 
     added: tuple[str, ...] = ()
+    """Uuids present now and absent in the previous parse."""
     removed: tuple[str, ...] = ()
+    """Uuids the previous parse had and this one no longer has."""
     changed: tuple[str, ...] = ()
+    """Uuids present in both whose tracked fields differ."""
     last_modified_changed: bool = False
 
     @property
