@@ -9,11 +9,47 @@ numbers are untouched, which is what the *shape* pass fingerprints (names to
 
 ``test_similarity.py`` asserts this file is flagged on the shape pass while the
 sibling that implements the same behaviour independently is not.
+
+The import block and ``__all__`` re-export a handful of standard-library
+names for no use of their own: their token shape is the one the allow-list's
+``import-header-tables`` entry carries, so
+``test_shipped_allowlist_loads_masks_and_explains_itself`` sees an
+import-header mask here and does not depend on any idiom entry.
 """
 
 from __future__ import annotations
 
 import struct
+from array import array
+from collections.abc import Callable, Sequence
+from concurrent.futures import Executor
+from email.mime.base import MIMEBase
+from importlib.resources.abc import ResourceReader, TraversableResources
+from multiprocessing.dummy.connection import Client as DummyClient
+
+__all__ = [
+    "AT_COUNT",
+    "AT_FLAGS",
+    "AT_VALUE",
+    "KEY_LEN",
+    "PREAMBLE",
+    "SHORTEST",
+    "STRIDE",
+    "Callable",
+    "DummyClient",
+    "Executor",
+    "MIMEBase",
+    "RecordError",
+    "RecordFlagError",
+    "RecordOffsetError",
+    "RecordSizeError",
+    "ResourceReader",
+    "Sequence",
+    "TraversableResources",
+    "array",
+    "parse_stream",
+    "render",
+]
 
 STRIDE = 28
 KEY_LEN = 16
