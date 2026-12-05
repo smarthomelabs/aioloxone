@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -150,20 +150,9 @@ def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure:
 def _with_index(parsed: Structure) -> Structure:
     """Attach the indexes built over the document and its controls (SR-4.2)."""
     index = build_index(parsed.raw, parsed.all_controls.values())
-    return Structure(
-        last_modified=parsed.last_modified,
-        ms_info=parsed.ms_info,
-        global_states=parsed.global_states,
-        rooms=parsed.rooms,
-        categories=parsed.categories,
-        operating_modes=parsed.operating_modes,
-        controls=parsed.controls,
-        all_controls=parsed.all_controls,
-        weather_server=parsed.weather_server,
-        message_center=parsed.message_center,
-        index=index,
-        raw=parsed.raw,
-    )
+    # One field to add, so one field to change: a copy-with keeps the eleven
+    # untouched fields from drifting out of this call the day the model grows.
+    return replace(parsed, index=index)
 
 
 def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
