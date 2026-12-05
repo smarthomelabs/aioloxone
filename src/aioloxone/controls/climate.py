@@ -179,22 +179,6 @@ _SPEED_MIN: Final[int] = 0
 # --- shared private readers -----------------------------------------------
 
 
-def _flag(value: object) -> bool | None:
-    """Decode a digital wire value, row by row, or *no information*.
-
-    The table is `inputs.md` §Digital and nothing else: a bool is itself; a
-    number > 0 is on and a number ≤ 0 is off, so -1 (a real Loxone "not on"
-    reading) is **off** and not on; a string that parses as a number follows the
-    number rule, which makes `"0"` off; only the words `on` and `off` (trimmed,
-    any case) mean anything, because they are this decoder's own contract and no
-    document defines other words [D absence]; every other value — an empty string
-    included — carries no information, so the consumer keeps its previous state
-    [S inputs.md §Digital; the documented 0/1 rows are e.g. §SmokeAlarm
-    5255-5260].
-    """
-    return raw_bool(value)
-
-
 #: The text spellings a *details* flag carries in the structure files this lane
 #: reads. States never use them — §Digital admits only `on`/`off` there [O
 #: spelling, `tests/fixtures/controls/A.11.json`
@@ -210,7 +194,7 @@ def _flag_or_false(value: object) -> bool:
     digital state, an unreadable details flag means *not enabled* rather than
     *no information*.
     """
-    flag = _flag(value)
+    flag = raw_bool(value)
     if flag is not None:
         return flag
     if isinstance(value, str):
@@ -668,7 +652,7 @@ def parse_override_entries(raw: object) -> tuple[OverrideEntry, ...]:
                 level=as_whole_number(data.get("level")),
                 severity=as_whole_number(data.get("severity")),
                 source=text_or_none(data.get("source")),
-                is_timer=_flag(data.get("isTimer")),
+                is_timer=raw_bool(data.get("isTimer")),
             )
         )
     return tuple(entries)
@@ -1026,7 +1010,7 @@ _AC_TO_MODE: Final[Mapping[int, ClimateMode]] = {
 
 def _ac_is_on(status: object) -> bool:
     """Whether an AC power state says *on*; an unreadable reading is not on."""
-    return _flag(status) is True
+    return raw_bool(status) is True
 
 
 def ac_action(status: object, mode: object) -> ClimateAction:
@@ -1544,7 +1528,7 @@ def _decode_text(raw: object) -> str | None:
 
 def _decode_digital(raw: object) -> bool | None:
     """Decode a digital value [D digital value tables]."""
-    return _flag(raw)
+    return raw_bool(raw)
 
 
 def _decode_operating_mode(raw: object) -> OperatingMode | None:
@@ -2524,7 +2508,7 @@ class AcControl(Control):
         decoder for the v2 and ventilation blocks only.
         """
         if state_name in ("Override", "override"):
-            if as_whole_number(raw) == _PAUSE_NONE or _flag(raw) is False:
+            if as_whole_number(raw) == _PAUSE_NONE or raw_bool(raw) is False:
                 return None
             return _decode_info(raw)
         decoder = _AC_DECODERS.get(state_name)
