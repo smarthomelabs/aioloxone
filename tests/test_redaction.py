@@ -111,11 +111,14 @@ def test_marked_names_are_real_model_fields() -> None:
 
     model = _structure_model()
     holders = {
-        "ms_info": model.MsInfo,
-        "current_user": model.CurrentUser,
-        "room": model.Room,
-        "category": model.Category,
-        "control": model.Control,
+        name: getattr(model, cls)
+        for name, cls in (
+            ("ms_info", "MsInfo"),
+            ("current_user", "CurrentUser"),
+            ("room", "Room"),
+            ("category", "Category"),
+            ("control", "Control"),
+        )
     }
     for path in sorted(flat_marks()):
         holder_name, field_name = path.split(".", 1)
