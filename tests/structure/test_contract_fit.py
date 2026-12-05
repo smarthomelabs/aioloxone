@@ -149,14 +149,15 @@ def test_the_defaults_the_snapshot_prints_as_ellipsis_are_the_documented_values(
     below); only the spec says what it holds.  ``CR-11``/``CR-12`` fix
     ``StatisticInfo`` at ``frequency=0, outputs=()`` and SR-5.6 makes the
     frequency code ``0`` mean "none" rather than "unset"; SR-1.6/SR-1.8 keep
-    ``Control.details`` a plain field, so the payload stays in equality and in
-    the debug view.
+    ``Control.details`` a plain field, so the payload stays in equality — while
+    the debug view of review L-M14 names the field and prints none of it.
     """
     assert StatisticInfo() == StatisticInfo(frequency=0, outputs=())
     assert StatisticInfo().frequency == 0  # the code for "none", not a missing default
     control = Control(uuid="a1000000-0000-0000-ffff000000000001", details={"active": 1})
     assert control.details == {"active": 1}
-    assert "details" in repr(control)
+    assert "details='***'" in repr(control)
+    assert "active" not in repr(control)
     assert control != replace(control, details={})
 
 

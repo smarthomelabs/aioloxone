@@ -606,9 +606,9 @@ class Target:
         serial: The device serial as the API-key probe's ``snr`` carries it
             verbatim — hex/MAC text (owner ruling of 2026-11-10,
             ``docs/spec/contract-pending.md``); ``None`` when the pass
-            resolved none. Left out of the ``repr``, as in ``ApiKeyInfo``: a
-            held record reaches ``%r`` logs and pytest assertion diffs, and the
-            serial never may (transport §9.2, review F4).
+            resolved none. Hidden from the ``repr`` — like every member here —
+            because a held record reaches ``%r`` logs and pytest assertion
+            diffs, and the serial never may (transport §9.2, reviews F4, L-M14).
         cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
     """
 
@@ -616,6 +616,15 @@ class Target:
     port: int
     serial: str | None = field(default=None, repr=False)
     cloud_domain: str | None = None
+
+    def __repr__(self) -> str:
+        """Name the four members and print none of them (SR-7.5, review L-M14).
+
+        The record is held, reaches ``%r`` logs and pytest assertion diffs,
+        and every member is an address or the serial — so the hiding is
+        total here, where the payload path marks all four too.
+        """
+        return redaction.hidden_repr(self, ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

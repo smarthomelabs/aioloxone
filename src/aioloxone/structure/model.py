@@ -24,6 +24,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, ClassVar, Final
 
+from aioloxone.redaction import hidden_repr
+
 from .index import StructureIndex
 from .locks import Restrictions
 from .units import TemperatureUnit
@@ -114,6 +116,10 @@ class Room:
     image: str | None = None
     default_rating: int | None = None
 
+    def __repr__(self) -> str:
+        """Print identity and settings; the room name is project text (SR-7.5, L-M14)."""
+        return hidden_repr(self, ("uuid", "image", "default_rating"))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Category:
@@ -140,6 +146,10 @@ class Category:
     color_shade: int | None = None
     default_rating: int | None = None
 
+    def __repr__(self) -> str:
+        """Print identity and style; the category name is project text (SR-7.5, L-M14)."""
+        return hidden_repr(self, ("uuid", "type", "color", "color_shade", "default_rating"))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CurrentUser:
@@ -165,6 +175,10 @@ class CurrentUser:
     is_admin: bool = False
     change_password: bool = False
     user_rights: int | tuple[str, ...] = ()
+
+    def __repr__(self) -> str:
+        """Print the capability flags; uuid and name identify a person (SR-7.5, L-M14)."""
+        return hidden_repr(self, ("is_admin", "change_password", "user_rights"))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -222,6 +236,12 @@ class MsInfo:
     current_user: CurrentUser | None = None
     language_code: str | None = None
 
+    def __repr__(self) -> str:
+        """Print the unit settings only: every other field is personal (SR-7.5, L-M14)."""
+        return hidden_repr(
+            self, ("temp_unit", "square_measure", "generation", "sort_by_rating", "current_user", "language_code")
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SunTimes:
@@ -274,6 +294,10 @@ class StatisticOutput:
     format: str = ""
     uuid: str = ""
     visu_type: int | None = None
+
+    def __repr__(self) -> str:
+        """Print the output wiring; the display name is project text (SR-7.5, L-M14)."""
+        return hidden_repr(self, ("id", "format", "uuid", "visu_type"))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -336,6 +360,10 @@ class MessageCenterEntry:
     uuid_action: str = ""
     states: Mapping[str, str] = _EMPTY
 
+    def __repr__(self) -> str:
+        """Print identity and states; the display name is project text (SR-7.5, L-M14)."""
+        return hidden_repr(self, ("uuid", "uuid_action", "states"))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Control:
@@ -367,8 +395,9 @@ class Control:
             (SR-1.2) though its uuids are still counted by the index.
         details: The type-specific visualisation payload, raw by policy
             (SR-1.6) and never handed out as the serialisable model view
-            (SR-1.8); unlike :attr:`raw` it is a plain field, in equality and
-            the debug representation alike (SR-1.6 excludes ``raw`` only).
+            (SR-1.8); unlike :attr:`raw` it is a plain field, so it counts in
+            equality — while the debug representation prints none of it,
+            because project text hides in the payload too (review L-M14).
         sub_controls: The control's sub-controls, nested first then flat
             (SR-4.5), in file order.
         parent: The **parent's file key** for a sub-control, ``None`` for a
@@ -420,6 +449,33 @@ class Control:
     #: serialisable view (``_lean`` skips private fields).
     _rating: int | None = field(default=None, repr=False, compare=False)
 
+    def __repr__(self) -> str:
+        """Print the wiring, never the name or the raw payload (SR-7.5, L-M14).
+
+        Subclasses inherit this: the type name is theirs, and every field a
+        subclass adds is hidden until it lists the field as shown.
+        """
+        return hidden_repr(
+            self,
+            (
+                "uuid",
+                "uuid_action",
+                "type",
+                "room",
+                "category",
+                "states",
+                "sub_controls",
+                "parent",
+                "is_secured",
+                "restrictions",
+                "lockable",
+                "has_history",
+                "has_control_notes",
+                "statistic",
+                "visualised",
+            ),
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Structure:
@@ -468,6 +524,24 @@ class Structure:
     # stubgen writes for a lambda: the factory is a lambda here, not a named function.
     index: StructureIndex = field(default_factory=lambda: StructureIndex())  # noqa: PLW0108
     raw: Mapping[str, JsonValue] = field(default=_EMPTY, repr=False, compare=False)
+
+    def __repr__(self) -> str:
+        """Print the document shape; the operating-mode texts are project text (L-M14)."""
+        return hidden_repr(
+            self,
+            (
+                "last_modified",
+                "ms_info",
+                "global_states",
+                "rooms",
+                "categories",
+                "controls",
+                "all_controls",
+                "weather_server",
+                "message_center",
+                "index",
+            ),
+        )
 
     def to_jsonable(self) -> dict[str, Any]:
         """Return the lean serialisable view (SR-1.8).

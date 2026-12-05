@@ -616,10 +616,11 @@ def test_history_entries_accept_text_and_objects() -> None:
 
 
 def test_access_record_repr_carries_no_credential_field() -> None:
-    """The parsed record keeps no text besides the user name [S — §Credentials]."""
+    """The parsed record keeps no text besides the user name [S — §Credentials] —
+    and the user name is personal too: the repr prints none of it (review L-M14)."""
     event = NfcAccessEvent(user=FAKE_USER_NAME, output=1, type=NfcHistoryType.CODE, ts=None)
     assert "description" not in repr(event)
-    assert FAKE_USER_NAME in repr(event)
+    assert FAKE_USER_NAME not in repr(event)
     assert FAKE_STREAM_LABEL not in repr(event)
 
 

@@ -667,3 +667,127 @@ def test_the_two_serialisation_paths_redact_identically() -> None:
     assert not [key for key in direct if key.startswith("_")]
     assert "details" not in direct  # SR-1.8: neither path emits the raw payload
     assert "details" not in through_structure
+
+
+# ---------------------------------------------------------------------------------------
+# The debug representation must not print what the payload refuses to (review L-M14)
+# ---------------------------------------------------------------------------------------
+
+
+ROOM = "b0000000-0000-0000-0000-000000000001"
+CAT = "c0000000-0000-0000-0000-000000000002"
+
+
+def _leaf(name: str) -> str:
+    """One unique piece of invented personal text per marked leaf."""
+    return f"PERSONAL-{name}-LEAF"
+
+
+#: The coordinates are marked numbers; a recognizable float leaks as its digits.
+_REPR_NUMBERS = ("11.222333", "44.555666", "77.888999")
+
+
+def _repr_document() -> dict[str, Any]:
+    """A synthetic document placing a unique sentinel in every marked leaf."""
+    return {
+        "lastModified": "2026-12-05T00:00:00Z",
+        "msInfo": {
+            "serialNr": _leaf("serialnr"),
+            "msName": _leaf("msname"),
+            "projectName": _leaf("project"),
+            "localUrl": _leaf("localurl"),
+            "remoteUrl": _leaf("remoteurl"),
+            "hostname": _leaf("hostname"),
+            "tempUnit": 0,
+            "currency": _leaf("currency"),
+            "location": _leaf("location"),
+            "latitude": 11.222333,
+            "longitude": 44.555666,
+            "altitude": 77.888999,
+            "catTitle": _leaf("cattitle"),
+            "roomTitle": _leaf("roomtitle"),
+            "miniserverType": 0,
+            "sortByRating": False,
+            "currentUser": {
+                "uuid": _leaf("useruuid"),
+                "name": _leaf("username"),
+                "isAdmin": True,
+                "changePassword": False,
+            },
+            "languageCode": "EN",
+        },
+        "rooms": {ROOM: {"uuid": ROOM, "name": _leaf("room"), "defaultRating": 0}},
+        "cats": {CAT: {"uuid": CAT, "name": _leaf("cat"), "type": 1}},
+        "operatingModes": {"0": _leaf("opmode")},
+        "controls": {
+            UUID: {
+                "uuid": UUID,
+                "name": _leaf("control"),
+                "type": "Switch",
+                "room": ROOM,
+                "cat": CAT,
+                "statistic": {"frequency": 1, "outputs": [{"id": 0, "name": _leaf("statout"), "format": "%.1f"}]},
+            }
+        },
+        "messageCenter": {"1": {"uuid": UUID, "name": _leaf("mc")}},
+    }
+
+
+def _repr_leaves() -> list[str]:
+    names = [
+        "serialnr",
+        "msname",
+        "project",
+        "localurl",
+        "remoteurl",
+        "hostname",
+        "currency",
+        "location",
+        "cattitle",
+        "roomtitle",
+        "useruuid",
+        "username",
+        "room",
+        "cat",
+        "opmode",
+        "control",
+        "statout",
+        "mc",
+    ]
+    return [_leaf(name) for name in names] + list(_REPR_NUMBERS)
+
+
+def test_no_personal_text_survives_any_model_repr() -> None:
+    """L-M14: every model object's ``repr`` is as clean as its redacted payload."""
+    structure = parse_structure(_repr_document())
+    assert structure.ms_info.current_user is not None
+    assert structure.message_center is not None
+    # operating_modes is deliberately not a walked object: the mapping *is* the
+    # mode texts; the record that holds it (Structure) hides it and the payload
+    # marks it — a plain str-valued dict has no repr of its own to clean.
+    objects: list[object] = [
+        structure,
+        structure.ms_info,
+        structure.ms_info.current_user,
+        structure.rooms,
+        *structure.rooms.values(),
+        *structure.categories.values(),
+        *structure.all_controls.values(),
+        *structure.message_center.values(),
+    ]
+    for control in structure.all_controls.values():
+        assert control.statistic is not None
+        objects.extend([control.statistic, *control.statistic.outputs])
+    for obj in objects:
+        text = repr(obj)
+        leaked = [leaf for leaf in _repr_leaves() if leaf in text]
+        assert not leaked, f"{type(obj).__name__} prints {leaked}"
+
+
+def test_the_target_repr_prints_no_address_and_no_serial() -> None:
+    """docs/contract.md §Target: never safe to log — host, port, domain and serial stay out."""
+    target = Target(host=_leaf("targethost"), port=1900, serial="001122334455", cloud_domain=_leaf("targetdomain"))
+    text = repr(target)
+    assert _leaf("targethost") not in text
+    assert _leaf("targetdomain") not in text
+    assert "1900" not in text

@@ -201,3 +201,11 @@ def test_parse_url_refuses_an_unusable_port(text: str) -> None:
 def test_parse_url_reads_a_bare_ipv6_literal_as_a_host() -> None:
     parsed = parse_url("2001:db8::1")
     assert (parsed.host, parsed.port, parsed.scheme_given) == ("2001:db8::1", 80, False)
+
+
+def test_dial_target_repr_hides_the_address() -> None:
+    """The record reaches logs through ``%r``: host and cloud domain stay out (L-M14)."""
+    target = DialTarget(scheme="https", host="PERSONAL-host.invalid", port=1900, cloud_domain="PERSONAL-domain")
+    text = repr(target)
+    assert "PERSONAL" not in text
+    assert "https" in text  # the scheme is not personal: a reader still sees how it dials

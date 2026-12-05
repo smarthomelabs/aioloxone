@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from aioloxone.errors import LoxoneConnectionError
+from aioloxone.redaction import hidden_repr
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -115,6 +116,10 @@ class DialTarget:
     def tls(self) -> bool:
         """Whether this target is dialled over TLS."""
         return self.scheme in _TLS_SCHEMES
+
+    def __repr__(self) -> str:
+        """Print how it dials, not where: host and cloud domain are personal (L-M14)."""
+        return hidden_repr(self, ("scheme", "port"))
 
 
 def _configuration(message: str, *, reason: str) -> LoxoneConnectionError:
