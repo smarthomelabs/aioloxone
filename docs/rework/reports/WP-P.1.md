@@ -200,3 +200,88 @@ share threshold and are flagged again);
 §8's baseline (21 files / 63 windows) are the facts-only measurement of this
 same tree before the commits. The citations scan still reports its 18
 pre-existing findings; unchanged by P.1b and out of scope.
+
+
+## 9. P.1c — the review-fix round (Fable review of this branch)
+
+The review of `wp/P.1-provenance-zero` found four blockers, three majors and
+ten minors. Every one is addressed; the item→commit map is below. Nothing was
+pushed; the branch is the deliverable.
+
+| item | what it was | commit |
+|---|---|---|
+| **B1** | ~40 docstrings asserted protocol statements with no evidence, several **wrong** (4003 close meaning, `LL_CODE_*` expiry, alarm disarm polarity, NFC member meanings, `PowerUnitFlag` masks, `WindowPosition.UNKNOWN`) | `9105dbd` — each claim rewritten from the document section, deleted, or demoted to `[I — LC-…]` with a `LIVE-CHECKS.md` entry |
+| **B2** | the weather property test's `read_int` oracle was *the library's own function*, so it could not catch the library (it already disagreed on `'1.0'`, `'1e1'`, `'2.'`) | `64aa513` — the independent exact oracle restored; import of `as_count` removed |
+| **B3** | patch 49 claimed a green blocking wall, its hook never passed `--prerewrite`, and the history pin was a branch-only commit | `9917268` — rev 2: hook passes `--prerewrite 7de6aed`; pin is `e4ecd1f02160f0cd9a4196d3648641304d01b289` (ancestor of `main`, tree contains `legacy/`); measured numbers replace the claim |
+| **B4** | replacing the allow-list breaks `test_shipped_allowlist_loads_masks_and_explains_itself` (`masked > 0`) | `3e5bed7` + `9917268` — both golden fixtures carry a four-class exception ladder masked by old and new lists alike; the patch doc ships them together and says so |
+| **M1** | the number reader existed five times with three different bool/str semantics | `8073cde` — one `aioloxone._reading` implementation (`bool` rejected, `str` stripped, `OverflowError` caught, no `type: ignore`); `flag`/`digital`/`integral`/`text` copies merged |
+| **M2** | ~30 shape-only rewrites that read **worse** than what they replaced (one-line getters hidden behind helpers, dict literals → comprehension maps, `__slots__ = ()` that did nothing, walrus-guarded contact reader, `match` dispatch replacing the operator table, test rows via `getattr`, `_marked_repr` hiding new-secret escape) | `884df4f` (library) + `64aa513` (tests) — every one reverted to the clear form; the restored forms are what part 3 of the replacement allow-list masks |
+| **M3** | NFC wire codes and the allowed-type set were derived from enum declaration order — a reorder would silently renumber a permission table | `64aa513` — the derivation stays (the document's table *is* the order) but is now pinned by full 14-row and 8-member literal tests |
+| **m1** | `or not uuid` guard had no test row | `64aa513` — empty-uuid row added (index counts, contact does not) |
+| **m2** | `TokenData.to_mapping` key set (the persisted format) unpinned | `64aa513` — `test_token_data_store_key_set_is_pinned` |
+| **m3** | `_marked_repr` shared helper | `884df4f` — per-class reprs restored |
+| **m4** | nine-name import alias stacks per module | `8073cde` — one merged import each |
+| **m5** | fake's public route constants | `884df4f` — `_WEBSOCKET_PATH`, `_CATCH_ALL_PATH` |
+| **m6** | CHANGELOG was commit-log prose with a wrong attribution (NFC types → fake Miniserver) | `9917268` — user impact first; NFC types are `controls/security.py`; `_reading` named |
+| **m7** | patch-doc staleness (45/46 superseded, two-facts-entries claim stale) | `9917268` |
+| **m8** | patches applied cleanly only with `git apply` | `9917268` — every delivered `.patch` says so |
+| **m9** | `to_mapping` deep-copies `valid_until` | accepted as-is; noted here, no code change |
+| **m10** | report/patch text cited out-of-repository paths | `9917268` — described as the owner's facts list (outside the repository) |
+
+### 9.1 The allow-list, rev 2 — what is masked now
+
+Facts (owner's eight entries, verbatim) + 30 import/`__all__` header entries
+(dumped from this repository's own masked stream) + **ten language-idiom
+entries for the owner's ruling** (the M2 restores re-opened windows whose
+shape is a universal idiom; each entry is one narrow token sequence, listed
+with its firing sites in `docs/provenance/proposed-patches/P.1b-allowlist.md`):
+
+`idiom-property-returns-one-attribute`, `idiom-annotated-empty-container`,
+`idiom-exception-class-only-docstring`, `idiom-dict-literal-of-attribute-reads`
+(three rows), `idiom-dict-literal-of-spec-numbers` (three rows),
+`idiom-enum-literal-of-spec-words` (five members),
+`idiom-table-of-check-factories`, `idiom-table-of-bare-values`,
+`idiom-type-guarded-row-reader`, `idiom-strict-integer-parse` (exact pass).
+
+Measured after the round: removing any **facts** entry — or all eight — leaves
+flagged 0 (they became doubly covered); removing an **import-header** entry
+re-flags that file's header window (`import-header-test-ll` →
+`tests/protocol/test_ll.py` 24-35); removing `idiom-property-returns-one-attribute`
+re-flags the accessor runs in `protocol/auth.py` and `transport/session.py`.
+The list is minimal in that every entry demonstrably masks something.
+
+### 9.2 Measurements at the round's tip
+
+- Gate, replacement list, refs `reference@d266d8e` /
+  `reference-current@upstream/master` / `history@<pin>:legacy`, targets
+  `src tests`: `scan similarity: ran, flagged 0`; every JSON counter
+  (`hits`, `excused`, `inherited`, `baseline_excused`) zero for every file;
+  `masked` remains (54 files shape, 9 exact).
+- Blocking mode (`--blocking --prerewrite 7de6aed`): similarity flagged 0;
+  **prerewrite flagged 78 with the replacement list** (16 with the shipped
+  list — its reference-shaped entries masked more there); citations flagged 18
+  (all `tests/r3/**` mentions of the word "PyLoxone", owned by R.3). Exit 1
+  either way: **R.4 is not green**; the owner decides how it lands
+  (`P.1-r4-blocking.md`).
+- `uv run --frozen pytest`: **3824 passed**. `scripts/check_coverage.py`:
+  all 62 modules above 95 %. `uv run --frozen prek run --all-files`: every
+  hook passes (ruff, ruff-format, mypy strict, gitleaks, protected files,
+  guard parity, agent files, provenance gate report, fast pytest).
+- Interface check: no new drift against the pre-round baseline (the 13
+  pre-existing CG-5 modules unchanged; `aioloxone/_reading.py` shows as
+  `added`, expected for a new private module).
+
+### 9.3 Non-vacuity
+
+- `9105dbd`: each corrected statement was quoted wrong in the parent commit
+  (the review's own quotes); the `LL_CODE_*` expiry wording, the 4003 text and
+  the NFC member set each fail the review's reading if reverted.
+- `64aa513`: the restored `read_int` disagrees with `as_count` on `'1.0'`,
+  `'1e1'`, `'2.'` — property failures the copied oracle could not see; the NFC
+  pins fail on any enum reorder; the key-set pin fails if a `TokenData` field
+  is added without a format decision.
+- `3e5bed7`: applying the replacement allow-list **without** the golden segment
+  fails `test_shipped_allowlist_loads_masks_and_explains_itself` (measured in
+  a scratch checkout: 1 failed); with it, 159/159 pass on both lists.
+- `884df4f`/`8073cde`: full suite green on the reverted forms; the weather
+  property test plus the 3824-test run are the behaviour-preserving proof.
