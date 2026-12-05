@@ -1,44 +1,51 @@
-# P.1 patch 49 (rev 2) — make the provenance gate blocking (R.4).
+# P.1 patch 49 (rev 3) — make the provenance gate blocking (R.4).
 # Apply with: git apply docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch
 # (git apply; a hand-rolled `patch -p1` may reject the context lines).
-# Base: commit 3e5bed7 of branch wp/P.1-provenance-zero.
+# Base: branch wp/P.1-provenance-zero at 08ce206; the three files it touches are
+# byte-identical on main e4ecd1f, and it applies there too.
 #
-# This rev replaces the first delivery, which was wrong in three ways:
-#   * the hook never passed --prerewrite, so the hook could not run the wall it
-#     claimed to run; it now passes --prerewrite 7de6aed, which must equal
-#     docs/provenance/prerewrite-rev (hook args do not go through a shell, so
-#     the pin is spelled out; run_gate.sh re-checks it against HEAD's copy);
-#   * the history corpus was pinned to 62c6d8ab…, a branch-only commit that a
-#     squash-merge would erase; it is pinned to
-#     e4ecd1f02160f0cd9a4196d3648641304d01b289, an ancestor of main whose tree
-#     still contains legacy/ (verified with git merge-base and git ls-tree);
-#   * the state section claimed a green wall. It is not green with either
-#     allow-list; see P.1-r4-blocking.md for the measured numbers.
+# Rev 3 changes one thing against rev 2 (P.1c review, N2): rev 2 set
+# PROVENANCE_ALLOW_MISSING_REFS on the CI step and said the opt-out could only
+# excuse the two external refs. It excuses every unreadable ref: with a dead
+# history pin the history ref was skipped too and the similarity scan read
+# "skipped". The CI step now names its corpus explicitly instead —
+# PROVENANCE_REFS="history=<workspace>@<pin>:legacy" — and sets no opt-out, so
+# an unreadable pin fails the step before any scan runs.
+#
+# What the patch does:
+#   * prek hook: PROVENANCE_GATE=blocking, --prerewrite 7de6aed (hook args do
+#     not go through a shell, so the pin is spelled out; run_gate.sh re-checks
+#     it against docs/provenance/prerewrite-rev in HEAD). Default corpus: both
+#     external refs plus the history pin, so the hook needs the reference
+#     checkout; without it blocking mode refuses to run.
+#   * CI step: blocking, --prerewrite "$(cat docs/provenance/prerewrite-rev)",
+#     corpus = the imported history at the pin only (the runner has no
+#     reference checkout), read from the fetched objects (fetch-depth: 0). The
+#     pin is spelled in two places, ci.yaml and the run_gate.sh default; keep
+#     them equal.
+#   * run_gate.sh: the default history corpus is read from the pinned commit
+#     e4ecd1f02160f0cd9a4196d3648641304d01b289 (an ancestor of main whose tree
+#     contains legacy/), overridable with PROVENANCE_HISTORY_PIN, instead of
+#     HEAD:legacy, so the corpus survives the deletion of legacy/.
 #
 # Owner steps, in order:
 #   1. merge WP-P.1's commits AND apply the replacement allow-list
-#      (P.1b-allowlist.md → scripts/provenance/allowlist.toml). The replacement
-#      ships together with the golden-fixture segment in
-#      tests/provenance/test_similarity.py's pair (WP-P.1 commit "tests: give
-#      the golden pair a masked-by-both-lists segment"); the shipped test suite
-#      passes with the old list and with the replacement alike.
-#   2. apply this patch: prek hook and CI step go blocking; CI passes
-#      --prerewrite from docs/provenance/prerewrite-rev and sets
-#      PROVENANCE_ALLOW_MISSING_REFS for the step only. That runner has no
-#      PyLoxone checkout, so the opt-out can only ever excuse the two external
-#      refs; run_gate.sh prints that the variable was set and names each
-#      skipped ref, and the history ref resolves from the fetched objects.
+#      (P.1b-allowlist.md → scripts/provenance/allowlist.toml); the shipped
+#      test suite passes with the old list and with the replacement alike.
+#   2. apply this patch.
 #   3. delete the imported history with PATHS ONLY:
 #        git rm -r legacy && git commit -m "repository: delete the imported reference history (R.4)"
 #      — deliberately not a patch file: a deletion patch would carry a fresh
 #      copy of the imported content into this directory.
-#   4. if main history is ever rewritten away from the pin, re-pin with
-#      PROVENANCE_HISTORY_PIN=<sha of a commit that contains legacy/>; blocking
-#      mode refuses a dead configured ref instead of shrinking the corpus.
+#   4. if main history is ever rewritten away from the pin, re-pin in both
+#      places (ci.yaml, and run_gate.sh or PROVENANCE_HISTORY_PIN) with the sha
+#      of a commit that contains legacy/. A dead pin fails a blocking run;
+#      only PROVENANCE_ALLOW_MISSING_REFS, which excuses every unreadable ref
+#      and says so, turns it into a printed skip.
 #
-# Blocking mode is NOT green at delivery, with either allow-list — see the
-# measured numbers in P.1-r4-blocking.md. The owner decides whether R.4 lands
-# with those findings visible in the scan output or after they are worked off.
+# Blocking mode is NOT green at delivery, with either allow-list — measured
+# numbers in P.1-r4-blocking.md. The owner decides whether R.4 lands with those
+# findings visible in the scan output or after they are worked off.
 
 diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
 index 97e6502..38f4f37 100644
