@@ -22,15 +22,32 @@ from __future__ import annotations
 
 import ast
 import json
-import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from datetime import time as time_of_day
 from enum import IntEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 from xml.etree import ElementTree as ET
 
+from aioloxone._reading import (
+    as_count as _whole_number,
+)
+from aioloxone._reading import (
+    as_number as _number,
+)
+from aioloxone._reading import (
+    digital_flag as _flag,
+)
+from aioloxone._reading import (
+    non_empty_text as _optional_text,
+)
+from aioloxone._reading import (
+    parse_json_text as _parse_json,
+)
+from aioloxone._reading import (
+    render_text as _text,
+)
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 
@@ -156,71 +173,6 @@ _SECONDS_PER_DAY: Final[int] = 24 * 60 * 60
 _TOKEN_SWAPS: Final[Mapping[str, str]] = {"true": "True", "false": "False", "null": "None"}
 
 
-def _number(value: object) -> float | None:
-    """Read a value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2], a numeric string is
-    [rule 4], and an unreadable value is *no information* rather than a guess
-    [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
-def _whole_number(value: object) -> int | None:
-    """Read a value as an integral number, or nothing when it is not one.
-
-    An int is taken as it stands — going through ``float`` would lose the low bits of
-    a large mask or counter, and a bitmask is read bit by bit.
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
-def _flag(value: object) -> bool:
-    """Read a value as a flag, keeping ``false``/``0`` as a read fact."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    return False if number is None else number != 0
-
-
-def _text(value: object) -> str:
-    """Return a value as text, or the empty string when it carries none."""
-    if isinstance(value, str):
-        return value
-    if value is None or isinstance(value, bool):
-        return ""
-    if isinstance(value, (int, float)):
-        return str(value)
-    return ""
-
-
-def _optional_text(value: object) -> str | None:
-    """Return an optional text field, keeping "absent" apart from "empty".
-
-    The empty string is not a uid, a serial or a control uuid, so it reads the same way
-    as the missing key [README §Value reading rule 1].
-    """
-    return value if isinstance(value, str) and value else None
-
-
 def _mapping(value: object) -> Mapping[str, object] | None:
     """Return a value as a JSON object, or nothing when it is not one."""
     return value if isinstance(value, Mapping) else None
@@ -235,13 +187,7 @@ def _items(value: object) -> Sequence[object] | None:
 
 def _loaded(payload: JsonValue | str) -> JsonValue:
     """Return the parsed payload; unreadable JSON is *no information* [S]."""
-    if not isinstance(payload, str):
-        return payload
-    try:
-        parsed: JsonValue = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return parsed
+    return cast("JsonValue", _parse_json(payload))
 
 
 def _unix(seconds: object) -> datetime | None:

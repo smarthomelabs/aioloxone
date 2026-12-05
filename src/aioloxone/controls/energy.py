@@ -23,14 +23,30 @@ and an unreadable value decodes to no information rather than to a guess.
 
 from __future__ import annotations
 
-import json
-import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from typing import Any, ClassVar, Final
 
+from aioloxone._reading import (
+    as_count as _whole_number,
+)
+from aioloxone._reading import (
+    as_number as _number,
+)
+from aioloxone._reading import (
+    digital_flag as _flag,
+)
+from aioloxone._reading import (
+    non_empty_text as _non_empty_text,
+)
+from aioloxone._reading import (
+    parse_json_text as _loaded,
+)
+from aioloxone._reading import (
+    render_text as _text,
+)
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.firmware import loxone_timestamp
@@ -129,57 +145,6 @@ _METER_TYPES: Final[frozenset[str]] = frozenset({"Meter"})
 _EMPTY_MAPPING: Mapping[str, JsonValue] = {}
 
 
-def _number(value: object) -> float | None:
-    """Read a pushed or stored value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2]; a numeric string is
-    [rule 4]; an unreadable value is *no information*, never zero [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            number = float(text)
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
-def _flag(value: object) -> bool | None:
-    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off.
-
-    A real boolean is the fact itself; anything else is a number that is off exactly
-    when it is zero, and a value that is no number at all is no information rather
-    than "off" [README §Value reading rules 2 and 3].
-    """
-    if isinstance(value, bool):
-        return value
-    return (number := _number(value)) is not None and number != 0
-
-
-def _whole_number(value: object) -> int | None:
-    """Read a value as an integral number, or nothing when it is not one.
-
-    An int is taken as it stands — going through ``float`` would lose the low bits of
-    a large mask or counter, and a bitmask is read bit by bit.
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
 def _is_set(value: object) -> bool:
     """Return :func:`_flag` for a field whose no-information reading is *off*.
 
@@ -188,32 +153,12 @@ def _is_set(value: object) -> bool:
     and ``0`` stay the streamed fact that the thing is off [README §Value reading
     rule 1].
     """
-    return _flag(value) or False
+    return _flag(value)
 
 
 def _whole_or_zero(value: object) -> int:
     """Return an integral number, or ``0`` for a field that carries none."""
     return _whole_number(value) or 0
-
-
-def _text(value: object) -> str:
-    """Read a value as display text; anything unreadable becomes the empty string."""
-    if isinstance(value, str):
-        return value
-    if value is None or isinstance(value, bool):
-        return ""
-    if isinstance(value, (int, float)):
-        return str(value)
-    return ""
-
-
-def _non_empty_text(value: object) -> str | None:
-    """Read an optional text field, keeping "absent" apart from "empty".
-
-    The empty string is not a uuid, a state name or a user name, so it reads the same
-    way as the missing key [README §Value reading rule 1].
-    """
-    return value if isinstance(value, str) and value else None
 
 
 def _mapping(value: object) -> Mapping[str, JsonValue] | None:
@@ -228,22 +173,6 @@ def _items(value: object) -> Sequence[JsonValue] | None:
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return value
     return None
-
-
-def _loaded(payload: JsonValue | str) -> JsonValue:
-    """Return the parsed payload, reading JSON text only when text was pushed.
-
-    A payload that is not readable JSON is *no information* (``None``), which every
-    parser below turns into its empty result: a corrupt stream never crashes a
-    consumer [S energy.md §EnergyManager2].
-    """
-    if not isinstance(payload, str):
-        return payload
-    try:
-        parsed: JsonValue = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return parsed
 
 
 def _price(value: object) -> float | None:

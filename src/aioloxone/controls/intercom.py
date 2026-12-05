@@ -15,12 +15,23 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import ClassVar, Final
 
+from aioloxone._reading import (
+    as_number as _number,
+)
+from aioloxone._reading import (
+    as_whole_number as _whole,
+)
+from aioloxone._reading import (
+    digital_state as _digital,
+)
+from aioloxone._reading import (
+    text_or_empty as _text,
+)
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.structure.model import Control
 
@@ -87,45 +98,6 @@ INTERCOM_DEVICE_STATES: Final[dict[int, IntercomDeviceState]] = {
     2: IntercomDeviceState.REBOOTING,
     3: IntercomDeviceState.INITIALIZING,
 }
-
-
-def _number(value: object) -> float | None:
-    """Read a streamed number; a boolean is not a number and junk is nothing."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _whole(value: object) -> int | None:
-    """Read an integral code without inventing one."""
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
-def _digital(value: object) -> bool | None:
-    """Decode a digital payload: a boolean stays a boolean, 0 is off [S — README rule 2]."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is None:
-        return None
-    return number != 0
-
-
-def _text(value: object) -> str:
-    """Return a wire value rendered as text, or the empty string."""
-    return value if isinstance(value, str) else ""
 
 
 def bell_active(raw: object) -> bool | None:

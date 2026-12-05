@@ -27,6 +27,9 @@ from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
+from aioloxone._reading import instant_number
+from aioloxone._reading import non_empty_text as _optional_text
+from aioloxone._reading import text_or_empty as _text
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
 from .energy import _decode_records, _RecordField
@@ -152,27 +155,19 @@ def _whole(value: object) -> int | None:
     return _int_text(value)
 
 
-def _text(value: object) -> str:
-    """Return a value as display text, or the empty string when it is not text."""
-    return value if isinstance(value, str) else ""
-
-
-def _optional_text(value: object) -> str | None:
-    """Return an optional text field, keeping "no value" apart from an empty one."""
-    if isinstance(value, str) and value:
-        return value
-    return None
-
-
 def _flag(value: object) -> bool:
-    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off."""
+    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off.
+
+    A numeric reading counts only when it is finite; the text spellings this
+    stream uses are exactly ``"0"`` and ``"1"``; anything else reads as off
+    [README §Value reading rules 2 and 3].
+    """
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return math.isfinite(float(value)) and float(value) != 0
-    if isinstance(value, str) and value.strip() in ("0", "1"):
-        return value.strip() == "1"
-    return False
+    if isinstance(value, str):
+        return value.strip() in ("0", "1") and value.strip() == "1"
+    reading = instant_number(value)
+    return reading is not None and math.isfinite(float(reading)) and float(reading) != 0
 
 
 def _field_id(value: object) -> int | None:

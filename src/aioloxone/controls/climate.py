@@ -22,13 +22,24 @@ into the parser's mapping, so no other lane ever edits this file to add a type.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, IntFlag, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
+from aioloxone._reading import (
+    as_number as _number,
+)
+from aioloxone._reading import (
+    as_whole_number as _integral,
+)
+from aioloxone._reading import (
+    parse_json_text,
+)
+from aioloxone._reading import (
+    text_or_none as _text,
+)
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 from aioloxone.structure.units import TemperatureUnit
@@ -177,30 +188,6 @@ _SPEED_MIN: Final[int] = 0
 # --- shared private readers -----------------------------------------------
 
 
-def _number(value: object) -> float | None:
-    """Decode a wire value as a number, or *no information*.
-
-    A numeric string is a number, an absent or unparsable value is ``None`` —
-    never a guess and never 0 — and a boolean is not a number
-    [S README §Value reading rules 1-4]. Non-finite numbers carry no information.
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
-    try:
-        number = float(value.strip() if isinstance(value, str) else value)
-    except ValueError:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _integral(value: object) -> int | None:
-    """Decode a wire value that names a code, id or count [S README §Value reading]."""
-    number = _number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
-
-
 def _flag(value: object) -> bool | None:
     """Decode a digital wire value, row by row, or *no information*.
 
@@ -251,29 +238,16 @@ def _flag_or_false(value: object) -> bool:
     return False
 
 
-def _text(value: object) -> str | None:
-    """Return a text value unchanged, or ``None`` when the key carries none."""
-    return value if isinstance(value, str) else None
-
-
 def _as_list(value: object) -> list[Any]:
     """Accept a list that arrives as inline JSON text as well as the list [O shape]."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (ValueError, TypeError):
-            return []
-    return list(value) if isinstance(value, list) else []
+    parsed = parse_json_text(value)
+    return list(parsed) if isinstance(parsed, list) else []
 
 
 def _as_mapping(value: object) -> Mapping[str, Any]:
     """Accept an object that arrives as inline JSON text as well as the object [O shape]."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (ValueError, TypeError):
-            return {}
-    return value if isinstance(value, Mapping) else {}
+    parsed = parse_json_text(value)
+    return parsed if isinstance(parsed, Mapping) else {}
 
 
 def _clamp(value: float, low: float, high: float) -> float:

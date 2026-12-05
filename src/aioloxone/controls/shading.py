@@ -18,11 +18,19 @@ refuse with ``argument_out_of_range`` (README §Arguments out of range).
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from aioloxone._reading import (
+    as_number as _number,
+)
+from aioloxone._reading import (
+    as_whole_number as _whole,
+)
+from aioloxone._reading import (
+    text_or_empty as _text,
+)
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -159,36 +167,6 @@ _SHADE_POSITION_STATE: Final[str] = "shadePosition"
 _ONLINE_DEVICE_CODE: Final[int] = 2
 _PERCENT_SCALE: Final[float] = 100.0
 _NUMBER_PRECISION: Final[int] = 6
-
-
-def _number(value: object) -> float | None:
-    """Read a streamed number without inventing one (README §Value reading).
-
-    Numeric strings are numbers; booleans are not numbers; anything else, and
-    every non-finite result, is *no information*.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        reading = float(value)
-    elif isinstance(value, str):
-        try:
-            reading = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(reading):
-        return None
-    return reading
-
-
-def _whole(value: object) -> int | None:
-    """Read an integral code: a numeric string is the number, a fraction is not."""
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
 
 
 def _digital(value: object) -> bool | None:
@@ -415,11 +393,6 @@ def has_lock_info(value: object) -> bool:
     """Report whether a contact code carries any lock information."""
     code = _whole(value)
     return code is not None and bool(code & (BIT_LOCKED | BIT_UNLOCKED))
-
-
-def _text(value: object) -> str:
-    """Return a detail rendered as text, or the empty string."""
-    return value if isinstance(value, str) else ""
 
 
 def _detail_rows(value: object) -> tuple[object, ...]:

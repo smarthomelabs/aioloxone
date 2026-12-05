@@ -22,13 +22,14 @@ cannot read and for a state this family does not model.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
+from aioloxone._reading import parse_json_text
+from aioloxone._reading import text_or_none as _text
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -261,12 +262,7 @@ def text_state_icon_and_color(raw: object) -> Mapping[str, str]:
     mapping** — an unreadable icon descriptor is a display gap, never an error
     and never a fabricated icon.
     """
-    parsed: object = raw
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return MappingProxyType({})
+    parsed = parse_json_text(raw)
     if not isinstance(parsed, Mapping):
         return MappingProxyType({})
     entries = {key: value for key, value in parsed.items() if isinstance(key, str) and isinstance(value, str)}
@@ -615,11 +611,6 @@ class TextStateStates:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TextStateDetails:
     """No modelled details on ``TextState``."""
-
-
-def _text(value: object) -> str | None:
-    """Read a detail that is text, or ``None`` when it is absent or not text."""
-    return value if isinstance(value, str) else None
 
 
 def _clamped_value(value: float, minimum: float | None, maximum: float | None) -> str:

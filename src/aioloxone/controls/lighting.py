@@ -23,7 +23,6 @@ Three things hold across the whole file:
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -31,6 +30,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
+from aioloxone._reading import parse_json_text as _json_value
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -246,19 +246,6 @@ class Mood:
     id: str
     name: str
     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
-
-
-def _json_value(raw: object) -> object:
-    """Parse a JSON-text state, or pass an already-parsed value through.
-
-    Malformed text is *no information* (``None``), never a partial guess.
-    """
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except ValueError:
-            return None
-    return raw
 
 
 def _mood_token_of(entry: object) -> str | None:

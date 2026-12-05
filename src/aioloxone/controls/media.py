@@ -19,12 +19,12 @@ consumer that asks for one of those words is refused with ``no_such_command``
 
 from __future__ import annotations
 
-import math
 import urllib.parse
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from aioloxone._reading import as_number as _number
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
@@ -107,40 +107,17 @@ _VOLUME_MAX: Final[float] = 100.0
 _DECIMALS: Final[int] = 6
 
 
-def _number(value: object) -> float | None:
-    """Read a pushed value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2], a numeric string is
-    [rule 4], and an unreadable value is *no information* rather than a guess
-    [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
 def _whole_number(value: object, default: int) -> int:
     """Read a value as an integral number, falling back to ``default``.
 
-    An int is taken as it stands, so a large mask keeps its low bits.
+    A plain ``int`` is taken as it stands, so a large mask keeps its low bits,
+    and a fractional reading is truncated rather than rejected — this is the
+    argument-shaping reader, not a code decoder [README §Value reading].
     """
-    if isinstance(value, bool) or value is None:
-        return default
-    if isinstance(value, int):
+    if isinstance(value, int) and not isinstance(value, bool):
         return value
     number = _number(value)
-    if number is None:
-        return default
-    return int(number)
+    return default if number is None else int(number)
 
 
 def _decimal(value: float) -> str:
