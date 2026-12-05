@@ -109,7 +109,22 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
         }
     ),
     "current_user": frozenset({"name", "uuid"}),
-    "project_names": frozenset({"category.name", "control.name", "operating_mode.text", "room.name"}),
+    "project_names": frozenset(
+        {
+            "category.name",
+            "control.name",
+            "message_center.name",
+            # The message-center entry is the same text as seen through the
+            # MessageCenterEntry class instead of the section key; L-M14.
+            "message_center_entry.name",
+            "operating_mode.text",
+            "room.name",
+            # The statistic block's display name is project text too; the key
+            # path reaches it through the control, the class path through
+            # StatisticOutput (L-M14's second missing owner).
+            "statistic_output.name",
+        }
+    ),
     "raw_personal_sections": frozenset({"mediaServer"}),
 }
 

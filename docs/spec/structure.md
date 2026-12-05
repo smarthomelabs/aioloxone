@@ -1203,8 +1203,10 @@ data without touching logic (WP-R §5.3).
   hostname, location address, latitude/longitude/altitude, currency, the
   current user's name and uuid, media-server MAC/hosts (raw), and every
   project-chosen name (rooms, categories, controls, operating-mode names,
-  and the `catTitle`/`roomTitle` section display titles — owner ruling
-  2026-11-26) are project or personal data. Nothing may put them into fixtures, docs
+  the message-center display names, the statistic-output display names,
+  and the `catTitle`/`roomTitle` section display titles — owner rulings
+  2026-11-26 and 2026-12-05 review L-M14) are project or personal data.
+  Nothing may put them into fixtures, docs
   or logs [AGENTS rule 2]; synthetic fixtures use invented names, uuids
   and values only. This list *is* the mark list — one set, pinned for the
   structure-model view by vector `SI-31` (`structure-index.json`).

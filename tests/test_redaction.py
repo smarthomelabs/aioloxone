@@ -119,6 +119,9 @@ def test_marked_names_are_real_model_fields() -> None:
         "room": model.Room,
         "category": model.Category,
         "control": model.Control,
+        "message_center": model.MessageCenterEntry,
+        "message_center_entry": model.MessageCenterEntry,
+        "statistic_output": model.StatisticOutput,
     }
     for path in sorted(flat_marks()):
         holder_name, field_name = path.split(".", 1)
@@ -204,7 +207,7 @@ def test_marker_text_is_the_documented_marker() -> None:
         pytest.param("categories", "structure", "category", id="categories"),
         pytest.param("controls", "structure", "control", id="controls"),
         pytest.param("all_controls", "structure", "control", id="all-controls"),
-        pytest.param("message_center", "structure", "structure", id="message-center"),
+        pytest.param("message_center", "structure", "message_center", id="message-center"),
         pytest.param(UUID, "control", "control", id="uuid-key"),
         pytest.param("0", "structure", "structure", id="numeric-key"),
     ],
@@ -601,3 +604,66 @@ def test_private_model_fields_never_reach_a_payload() -> None:
     payload = redact(control)
     assert not [key for key in payload if key.startswith("_")]
     assert payload["name"] == REDACTION_MARKER
+
+
+# ---------------------------------------------------------------------------------------
+# The two project-name owners the set was missing, and the two paths' parity (review L-M14)
+# ---------------------------------------------------------------------------------------
+
+
+def _marked_names_document() -> dict[str, Any]:
+    """A synthetic document placing the sentinel in every project-chosen name."""
+    return {
+        "lastModified": "2026-12-05T00:00:00Z",
+        "rooms": {UUID: {"uuid": UUID, "name": SENTINEL}},
+        "cats": {UUID: {"uuid": UUID, "name": SENTINEL}},
+        "operatingModes": {"0": SENTINEL},
+        "controls": {
+            UUID: {
+                "uuid": UUID,
+                "uuidAction": UUID,
+                "name": SENTINEL,
+                "type": "Switch",
+                "room": UUID,
+                "cat": UUID,
+                "states": {"Active": "a1000000-0000-0000-0000000000000001"},
+                "statistic": {"frequency": 1, "outputs": [{"id": 0, "name": SENTINEL, "format": "%.1f"}]},
+            }
+        },
+        "messageCenter": {"1": {"uuid": UUID, "name": SENTINEL}},
+    }
+
+
+def test_the_message_center_name_is_marked_on_both_paths() -> None:
+    """L-M14: the message-center display name is project text — key path and class path."""
+    structure = parse_structure(_marked_names_document())
+    assert structure.message_center is not None
+    through_structure = redact(structure)["message_center"]["1"]
+    assert through_structure["name"] == REDACTION_MARKER
+    direct = redact(structure.message_center["1"])
+    assert direct["name"] == REDACTION_MARKER
+    assert direct["uuid"] == UUID  # identity stays (SR-7.2)
+
+
+def test_the_statistic_output_name_is_marked_on_both_paths() -> None:
+    """L-M14: a statistic output's name was marked through the structure but not the control."""
+    structure = parse_structure(_marked_names_document())
+    control = structure.controls[UUID]
+    through_structure = redact(structure)["controls"][UUID]["statistic"]["outputs"][0]
+    direct = redact(control)["statistic"]["outputs"][0]
+    assert through_structure["name"] == REDACTION_MARKER
+    assert direct["name"] == REDACTION_MARKER
+    assert direct["format"] == "%.1f"
+
+
+def test_the_two_serialisation_paths_redact_identically() -> None:
+    """One test, both paths, the same objects: a control alone and inside its structure."""
+    structure = parse_structure(_marked_names_document())
+    control = structure.controls[UUID]
+    through_structure = redact(structure)["controls"][UUID]
+    direct = redact(control)
+    assert direct == through_structure
+    assert SENTINEL not in json.dumps(direct)
+    assert not [key for key in direct if key.startswith("_")]
+    assert "details" not in direct  # SR-1.8: neither path emits the raw payload
+    assert "details" not in through_structure

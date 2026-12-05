@@ -337,7 +337,8 @@ today's output. `PERSONAL_FIELDS` **is** the set of `structure.md` SR-7.5, in
 one place: the serial number, Miniserver name, project name, local and remote
 URLs, hostname, location, latitude/longitude/altitude, currency, the current
 user's name and uuid, media-server MAC addresses and hosts, and every
-project-chosen name (rooms, categories, controls, operating-mode names). The
+project-chosen name (rooms, categories, controls, operating-mode names,
+the message-center and statistic-output display names). The
 whole-document payload (`Structure.raw`, and each control's `details`) is
 **never** serialised: `to_jsonable` refuses it rather than emitting a copy
 that happens to look clean. The output of `redacted_payload` keeps these
@@ -346,6 +347,11 @@ whether redacted or not. Two consumers never opt in, because they never opt
 out: the recorder in `aioloxone.testing` and the integration's diagnostics
 export always redact (CG-3's ruling), each with a test that fails when a
 personal field survives.
+
+Records that carry a stream credential — the parsed `securedDetails`
+result and its channel-pair record — are refused in **both** modes
+(`structure.md` SR-7.4): a redaction of one would still say which
+channel holds a usable pair, so no payload of them exists.
 
 ## Versioning
 
