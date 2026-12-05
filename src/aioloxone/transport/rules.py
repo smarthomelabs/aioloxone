@@ -43,34 +43,14 @@ TEXT_TABLE_ID: Final[int] = 3
 _HTTPS_DEFAULT_PORT: Final[int] = 443
 
 
-def _comparator(op_text: str) -> Callable[[Any, Any], bool]:
-    """Return the comparison a predicate operator text stands for (§5.2).
-
-    Args:
-        op_text: One of the six ``VerifySpec`` operators.
-
-    Returns:
-        The :mod:`operator` function for it.
-
-    Raises:
-        KeyError: On any other text — ``VerifySpec`` validates first, so a
-            reach here means the two layers disagree about the vocabulary.
-    """
-    match op_text:
-        case "==":
-            return operator.eq
-        case "!=":
-            return operator.ne
-        case "<":
-            return operator.lt
-        case ">":
-            return operator.gt
-        case "<=":
-            return operator.le
-        case ">=":
-            return operator.ge
-        case _:
-            raise KeyError(op_text)
+_OPERATORS: Final[Mapping[str, Callable[[Any, Any], bool]]] = {
+    "==": operator.eq,
+    "!=": operator.ne,
+    "<": operator.lt,
+    ">": operator.gt,
+    "<=": operator.le,
+    ">=": operator.ge,
+}
 
 
 def initial_tables_complete(*, acked: bool, arrived: Mapping[int, float], now: float, window: float) -> bool:
@@ -118,7 +98,7 @@ def evaluate_predicate(predicate: str, value: float | str) -> bool:
     """
     op_text, _, literal_text = predicate.partition(" ")
     literal = _literal(literal_text)
-    compare = _comparator(op_text)
+    compare = _OPERATORS[op_text]
     if isinstance(literal, str):
         return isinstance(value, str) and compare(value, literal)
     if isinstance(value, str):

@@ -170,46 +170,27 @@ class JalousieAutoMode(StrEnum):
     """
 
 
-#: Cover kind per ``details.animation`` number, the tuple index being the
-#: number itself; a ``None`` entry keeps a documented gap in the numbering
-#: instead of shifting the later entries. Jalousie [D §Jalousie 3694-3701]:
-#: ``3`` prints "Not supported" and ``6`` appears in neither export, so neither
-#: names a class (shading §The animation values). Gate [D §Gate 2834-2840]:
-#: garage door, single gate left/right, gate both sides, then two folding-door
-#: spellings.
-_JALOUSIE_BY_ANIMATION: Final[tuple[CoverKind | None, ...]] = (
-    CoverKind.BLIND,
-    CoverKind.SHUTTER,
-    CoverKind.CURTAIN,
-    None,
-    CoverKind.CURTAIN,
-    CoverKind.CURTAIN,
-)
-_GATE_BY_ANIMATION: Final[tuple[CoverKind | None, ...]] = (
-    CoverKind.GARAGE,
-    CoverKind.GATE,
-    CoverKind.GATE,
-    CoverKind.GATE,
-    CoverKind.DOOR,
-    CoverKind.DOOR,
-)
+#: Jalousie ``details.animation`` [D §Jalousie 3694-3701]. ``3`` prints
+#: "Not supported" and ``6`` appears in neither export, so neither is in the
+#: table: no class is invented for them (shading §The animation values).
+JALOUSIE_ANIMATIONS: Final[dict[int, CoverKind]] = {
+    0: CoverKind.BLIND,
+    1: CoverKind.SHUTTER,
+    2: CoverKind.CURTAIN,
+    4: CoverKind.CURTAIN,
+    5: CoverKind.CURTAIN,
+}
 
-
-def _animations_by_number(by_animation: tuple[CoverKind | None, ...]) -> dict[int, CoverKind]:
-    """Turn one index-is-the-number tuple into the sparse wire table.
-
-    Args:
-        by_animation: The cover kinds in animation-number order; ``None`` where
-            the document numbers a value that names no class.
-
-    Returns:
-        A mapping of animation number to cover kind, gaps left out.
-    """
-    return {number: kind for number, kind in enumerate(by_animation) if kind is not None}
-
-
-JALOUSIE_ANIMATIONS: Final[dict[int, CoverKind]] = _animations_by_number(_JALOUSIE_BY_ANIMATION)
-GATE_ANIMATIONS: Final[dict[int, CoverKind]] = _animations_by_number(_GATE_BY_ANIMATION)
+#: Gate ``details.animation`` [D §Gate 2834-2840]: garage door, single gate
+#: left/right, gate both sides, then two folding-door spellings.
+GATE_ANIMATIONS: Final[dict[int, CoverKind]] = {
+    0: CoverKind.GARAGE,
+    1: CoverKind.GATE,
+    2: CoverKind.GATE,
+    3: CoverKind.GATE,
+    4: CoverKind.DOOR,
+    5: CoverKind.DOOR,
+}
 
 _POSITION_STATE: Final[str] = "position"
 _SHADE_POSITION_STATE: Final[str] = "shadePosition"
@@ -755,9 +736,10 @@ def _window_contact(index: int, entry: object) -> WindowContact | None:
     value inside ``windowStates`` [D §WindowMonitor 6205-6224]. A row with no
     usable ``uuid`` is not a contact.
     """
-    if not isinstance(entry, dict) or not isinstance((uuid := entry.get("uuid")), str):
-        return None  # a row without a usable uuid is not a contact
-    if uuid == "":
+    if not isinstance(entry, dict):
+        return None
+    uuid = entry.get("uuid")
+    if not isinstance(uuid, str) or not uuid:
         return None
     return WindowContact(
         uuid=uuid,

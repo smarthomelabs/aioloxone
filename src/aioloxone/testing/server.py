@@ -173,8 +173,8 @@ FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture cr
 FAKE_VISU_CODE: Final[str] = "0000"
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
 #: The fake's two routes, named so the upgrade path is spelled in one place.
-WEBSOCKET_PATH: Final[str] = "/ws/rfc6455"
-CATCH_ALL_PATH: Final[str] = "/{tail:.*}"
+_WEBSOCKET_PATH: Final[str] = "/ws/rfc6455"
+_CATCH_ALL_PATH: Final[str] = "/{tail:.*}"
 
 FAKE_SERIAL: Final[str] = "001122334455"
 FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
@@ -776,24 +776,24 @@ class FakeMiniserver:
         self.states: dict[str, float | str] = self.config.resolved_states()
         self._users = self.config.resolved_users()
         self._last_modified = str(self._structure.get("lastModified", DEFAULT_LAST_MODIFIED))
-        self._icons = dict[str, str]()
-        self._echo_rules = list[EchoRule]()
-        self._handlers = dict[str, CommandHandler]()
-        self._faults = dict[Fault, _FaultState]()
-        self._sent = list[SentCommand]()
-        self._open = list[_Connection]()
+        self._icons: dict[str, str] = {}
+        self._echo_rules: list[EchoRule] = []
+        self._handlers: dict[str, CommandHandler] = {}
+        self._faults: dict[Fault, _FaultState] = {}
+        self._sent: list[SentCommand] = []
+        self._open: list[_Connection] = []
         self._connection_count = 0
-        self._tokens = dict[str, _Token]()
-        self._issued = list[str]()
-        self._revoked = list[str]()
-        self._http_keys = dict[str, int]()
+        self._tokens: dict[str, _Token] = {}
+        self._issued: list[str] = []
+        self._revoked: list[str] = []
+        self._http_keys: dict[str, int] = {}
         self._files: dict[str, tuple[bytes, str]] = {
             path.strip("/").lower(): (body, content_type) for path, (body, content_type) in self.config.files.items()
         }
         self._sys_info_text: str | None = self.config.sys_info_text  # instance-level: never mutate shared config
         self._read_refusal: int | None = None  # instance-level too: the refusal knob of §5.7 reads
-        self._user_salts = dict[str, Salt]()
-        self._visu_salts = dict[str, Salt]()
+        self._user_salts: dict[str, Salt] = {}
+        self._visu_salts: dict[str, Salt] = {}
         self._ll401_knob: LlCode401 | None = self.config.ll_code_401
         self._ll401_used = 0
         self._ll401_since = time.monotonic()
@@ -1020,8 +1020,8 @@ class FakeMiniserver:
         """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
         app = web.Application()
         router = app.router
-        router.add_route("GET", WEBSOCKET_PATH, self._websocket)
-        router.add_route("*", CATCH_ALL_PATH, self._http)
+        router.add_route("GET", _WEBSOCKET_PATH, self._websocket)
+        router.add_route("*", _CATCH_ALL_PATH, self._http)
         return app
 
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:

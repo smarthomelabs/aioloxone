@@ -31,7 +31,6 @@ from enum import StrEnum
 from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
-from aioloxone.redaction import _marked_repr
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -257,7 +256,6 @@ class CommandResult:
 
 
 #: The one hidden field of :class:`TokenData`: the token value, shown as the fixed mark.
-_TOKEN_DATA_REPR_MARKS: Final[Mapping[str, str]] = {"token": "'***'"}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -289,7 +287,11 @@ class TokenData:
 
     def __repr__(self) -> str:
         """Render the token as ``'***'``: the value stays in the data, never in text."""
-        return _marked_repr(self, _TOKEN_DATA_REPR_MARKS)
+        return (
+            f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
+            f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
+            f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
+        )
 
     def to_mapping(self) -> dict[str, object]:
         """Return the token-store form: the four shipped keys, plus what is present.

@@ -383,8 +383,7 @@ class MiniserverClient:
     @property
     def token(self) -> TokenData | None:
         """Return the token the session currently holds (persist it on ``TokenChanged``)."""
-        token: TokenData | None = self._token_data
-        return token
+        return self._token_data
 
     @property
     def client_uuid(self) -> str:

@@ -57,8 +57,8 @@ or logging — it returns values and the caller's layer logs.
 
 from __future__ import annotations
 
-from dataclasses import fields, is_dataclass
-from typing import TYPE_CHECKING, Any, Final
+from dataclasses import is_dataclass
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -140,21 +140,6 @@ _PROJECT_OWNERS: Final[frozenset[str]] = frozenset(leaf.split(".", 1)[0] for lea
 
 #: Group keys of both sets: what an object's own fields are looked up under.
 _OWNERS: Final[frozenset[str]] = frozenset(PERSONAL_FIELDS) | frozenset(_SECRET_FIELDS) | _PROJECT_OWNERS
-
-
-def _marked_repr(obj: Any, marks: Mapping[str, str]) -> str:
-    """Render a dataclass like its default ``repr`` with named fields replaced.
-
-    Each name in *marks* is shown as its mark text instead of the value; every
-    other field renders as ``name=value!r``. This is the single implementation
-    behind every secret-hiding ``__repr__`` in the library, so a hidden field
-    cannot drift out of one class's text and stay hidden in another's.
-    """
-    parts = [
-        f"{field.name}={marks[field.name]}" if field.name in marks else f"{field.name}={getattr(obj, field.name)!r}"
-        for field in fields(obj)
-    ]
-    return f"{type(obj).__name__}({', '.join(parts)})"
 
 
 def _snake(name: str) -> str:
