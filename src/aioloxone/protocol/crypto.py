@@ -39,10 +39,13 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, unquote
 
+from aioloxone.redaction import _marked_repr
+
 if TYPE_CHECKING:
     # Both are annotation-only here: this module never reads a clock and never
     # constructs a generator, it accepts one (§5.1, hard rule 4).
     import random
+    from collections.abc import Mapping
     from datetime import datetime
 
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -308,6 +311,10 @@ def _strip_one_pad(data: bytes) -> bytes:
 #: anything useful.
 _HIDDEN_MARK: Final[str] = "<hidden>"
 
+#: Which fields of each secret dataclass the shared hidden ``repr`` replaces (§9.1).
+_SESSION_KEY_REPR_MARKS: Final[Mapping[str, str]] = {"key": _HIDDEN_MARK, "iv": _HIDDEN_MARK}
+_SALT_REPR_MARKS: Final[Mapping[str, str]] = {"hex": _HIDDEN_MARK}
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SessionKey:
@@ -329,7 +336,7 @@ class SessionKey:
         pinned field list byte-for-byte and still keeps a secret out of a log line
         that formats the whole object.
         """
-        return f"SessionKey(key={_HIDDEN_MARK}, iv={_HIDDEN_MARK})"
+        return _marked_repr(self, _SESSION_KEY_REPR_MARKS)
 
     def __post_init__(self) -> None:
         """Reject a key or IV of a size this protocol cannot use (§2.1).
@@ -429,7 +436,7 @@ class Salt:
 
     def __repr__(self) -> str:
         """Return a ``repr`` that hides the salt and keeps the schedulable fields (§5.3)."""
-        return f"Salt(hex={_HIDDEN_MARK}, created={self.created!r}, uses={self.uses!r})"
+        return _marked_repr(self, _SALT_REPR_MARKS)
 
     @classmethod
     def generate(cls, now: datetime, *, rng: random.Random | None = None) -> Salt:
