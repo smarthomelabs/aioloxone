@@ -284,12 +284,12 @@ LL_POLICY: Final[Mapping[int, ClosePolicy]] = MappingProxyType(
     }
 )
 
-#: Every row once, in the order of transport §7.4's table (the documentation
-#: table in ``docs/transport.md`` is compared with this tuple by a test).
-POLICY_ROWS: Final[tuple[ClosePolicy, ...]] = (
-    USER_BLOCKED,
-    USER_DISABLED,
-    USER_DISABLED_REPLY,
+#: §7.4's table by section: fatal user states, then act-and-continue rows, then
+#: transient connection rows, then the two catch-alls. Concatenated in document
+#: order; the documentation table in ``docs/transport.md`` is compared with the
+#: result by a test.
+_FATAL_ROWS: Final[tuple[ClosePolicy, ...]] = (USER_BLOCKED, USER_DISABLED, USER_DISABLED_REPLY)
+_ACT_ROWS: Final[tuple[ClosePolicy, ...]] = (
     PROMPT_RECONNECT,
     FIRMWARE_UPDATE,
     SLOTS_EXHAUSTED,
@@ -299,12 +299,12 @@ POLICY_ROWS: Final[tuple[ClosePolicy, ...]] = (
     TOKEN_REJECTED,
     PASSWORD_REJECTED,
     CREDENTIALS_ESCALATED,
-    CONNECTION_LOST,
-    MESSAGE_TOO_BIG,
-    SERVER_RESTART,
-    UNKNOWN_CLOSE_CODE,
-    PROPAGATE,
 )
+_TRANSIENT_ROWS: Final[tuple[ClosePolicy, ...]] = (CONNECTION_LOST, MESSAGE_TOO_BIG, SERVER_RESTART)
+_CATCH_ALL_ROWS: Final[tuple[ClosePolicy, ...]] = (UNKNOWN_CLOSE_CODE, PROPAGATE)
+
+#: Every row once, in the order of transport §7.4's table.
+POLICY_ROWS: Final[tuple[ClosePolicy, ...]] = _FATAL_ROWS + _ACT_ROWS + _TRANSIENT_ROWS + _CATCH_ALL_ROWS
 
 
 def close_policy(code: int) -> ClosePolicy:

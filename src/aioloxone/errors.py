@@ -80,6 +80,8 @@ class LoxoneConnectionError(LoxoneError):
     ``cannot_connect``).
     """
 
+    __slots__ = ()
+
 
 class LoxoneTimeoutError(LoxoneConnectionError):
     """A reply or keepalive did not arrive in time.
@@ -90,6 +92,8 @@ class LoxoneTimeoutError(LoxoneConnectionError):
     and the window are tuning constants).
     """
 
+    __slots__ = ()
+
 
 class LoxoneOutOfServiceError(LoxoneConnectionError):
     """The Miniserver announced a restart and is not serving requests.
@@ -97,6 +101,8 @@ class LoxoneOutOfServiceError(LoxoneConnectionError):
     Signalled by the out-of-service header (identifier 5, no payload) or by
     ``Code 503`` [D]. Reconnect with backoff; do **not** reauthenticate.
     """
+
+    __slots__ = ()
 
 
 class LoxoneSlotsExhaustedError(LoxoneConnectionError):
@@ -106,6 +112,8 @@ class LoxoneSlotsExhaustedError(LoxoneConnectionError):
     websocket close 4008 (no event slot free [D]). Back off and reconnect
     [I]; consumers should surface a repair (another client holds a slot).
     """
+
+    __slots__ = ()
 
 
 class LoxoneProtocolError(LoxoneConnectionError):
@@ -121,6 +129,8 @@ class LoxoneProtocolError(LoxoneConnectionError):
     Messages carry frame sizes and codes only — never payload bytes.
     """
 
+    __slots__ = ()
+
 
 class LoxoneAuthError(LoxoneError):
     """Authentication or authorisation failed.
@@ -128,6 +138,8 @@ class LoxoneAuthError(LoxoneError):
     Retrying with the same credentials will not help; consumers start a
     reauthentication flow.
     """
+
+    __slots__ = ()
 
 
 class LoxoneInvalidCredentialsError(LoxoneAuthError):
@@ -140,6 +152,8 @@ class LoxoneInvalidCredentialsError(LoxoneAuthError):
     unknown user, still reported here as invalid credentials).
     """
 
+    __slots__ = ()
+
 
 class LoxoneTokenError(LoxoneAuthError):
     """Token authentication, refresh or validation failed.
@@ -150,6 +164,8 @@ class LoxoneTokenError(LoxoneAuthError):
     reauthenticate with the password; a *refresh* that fails for connection
     reasons never kills the stored token.
     """
+
+    __slots__ = ()
 
 
 class LoxoneUserBlockedError(LoxoneAuthError):
@@ -198,6 +214,8 @@ class LoxoneCommandError(LoxoneError):
     either; verification happens through the state stream
     (:attr:`aioloxone.contract.CommandResult.verified`) [O].
     """
+
+    __slots__ = ()
 
 
 class LoxoneArgumentError(LoxoneCommandError, ValueError):

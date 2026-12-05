@@ -172,6 +172,10 @@ FAKE_USER: Final[str] = "loxone"  # the generic default name; no real account
 FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
 FAKE_VISU_CODE: Final[str] = "0000"
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
+#: The fake's two routes, named so the upgrade path is spelled in one place.
+WEBSOCKET_PATH: Final[str] = "/ws/rfc6455"
+CATCH_ALL_PATH: Final[str] = "/{tail:.*}"
+
 FAKE_SERIAL: Final[str] = "001122334455"
 FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
 
@@ -996,8 +1000,9 @@ class FakeMiniserver:
     def build_app(self) -> web.Application:
         """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
         app = web.Application()
-        app.router.add_route("GET", "/ws/rfc6455", self._websocket)
-        app.router.add_route("*", "/{tail:.*}", self._http)
+        router = app.router
+        router.add_route("GET", WEBSOCKET_PATH, self._websocket)
+        router.add_route("*", CATCH_ALL_PATH, self._http)
         return app
 
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
