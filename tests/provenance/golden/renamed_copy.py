@@ -60,3 +60,19 @@ def render(out: dict[str, tuple[int, float]]) -> str:
         flag, reading = out[key]
         lines.append(f"{key} {flag} {reading:.3f}")
     return "\n".join(lines)
+
+
+class RecordError(Exception):
+    """Base of this module's errors: a class whose whole body is its docstring."""
+
+
+class RecordSizeError(RecordError):
+    """The row is not the width the layout promises."""
+
+
+class RecordOffsetError(RecordError):
+    """An offset falls outside the record."""
+
+
+class RecordFlagError(RecordError):
+    """A flag bit this reader does not name."""
