@@ -1,0 +1,130 @@
+# WP-P.1 — provenance zero
+
+* Branch `wp/P.1-provenance-zero`, base `main` at `e4ecd1f`.
+* Goal (prompt `~/github/wt/opencode/P.1-prompt.md`): the similarity scan reports
+  **0 hits and 0 excused/inherited** over `src/` and `tests/`; flagged regions in
+  protected paths become owner patches; README, CHANGELOG and this report.
+* Outcome: **achieved**. Final run (`prov-final/similarity.json`, 172 files):
+  every file has `hits = excused = inherited = baseline_excused = 0` on both
+  passes; gate summary `scan similarity: ran, flagged 0`.
+
+## 1. Gate before / after
+
+| run | command | result |
+|---|---|---|
+| before (on `main`) | `PROVENANCE_JSON_DIR=…/prov PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh` | similarity flagged: 17 files — 9 in `src/aioloxone`, 8 in `tests/` — plus 4 excused windows (lighting 1, commands 1, firmware 2) |
+| after | same, `PROVENANCE_JSON_DIR=…/prov-final` | `scan similarity: ran, flagged 0`; zero-check over the JSON finds no file with any nonzero counter |
+
+The scan runs three refs (pinned `d266d8e`, `reference-current`,
+`history@HEAD:legacy`), 95 corpus files, 22 843 fingerprints. The
+`citations` scan still reports 18 pre-existing term hits (test strings naming
+`pyloxone` in `tests/r3/**`); out of P.1's similarity-only scope, noted for R.4.
+
+## 2. `src/aioloxone` region rewrites
+
+Every region was understood from `docs/spec/` and the surrounding code first,
+then rewritten to a different structure. Behaviour identical everywhere
+(each file's own test module green before and after; full suite at §6). No
+interface drift was introduced: `interface_check` per-module status is
+identical to the base for all ten scanned snapshot modules (the pre-existing
+CG-5 drift on `contract/security/server/auth/shading` neither grew nor
+shrank; stubgen output for the reworked enums was diffed explicitly).
+
+| region | rewrite | why better |
+|---|---|---|
+| `contract.py` 925-932 | `_EVENT_TAGS` derived with `get_args(SessionEvent)` instead of restating the nine classes | one list instead of two; it can no longer drift from the union |
+| `controls/media.py` 25-30 | `import urllib.parse` module form; call site `urllib.parse.quote` | names the call site unambiguously; breaks the matched import run |
+| `controls/security.py` 127-141 | every `NfcHistoryType` member gets a member docstring | the wire vocabulary reading (permission prefix / thing / outcome) is now written down per member; stub and values byte-identical |
+| `controls/shading.py` 746-750 | window-contact row guard as one `isinstance` chain with a walrus and an explicit empty-uuid test | one readable test instead of a chain of separate guards |
+| `protocol/auth.py` 560-577 | the twelve pinned read-only getters each read their slot once into an annotated local | see disclosure §7.3; property headers (the snapshot-pinned part) unchanged |
+| `protocol/commands.py` 142-153, 276-299 | one `_command_path(area, word, *parts)` join helper; every `jdev/...` builder calls it | the wire text is built in one place; per-builder f-strings duplicated the layout knowledge |
+| `structure/firmware.py` 90-95 | `software_version_string` as `match version:` over `None/bool`, `str`, `list|tuple` (walrus comprehension), `int` | the SR-2.1 case list reads as the spec's ordered cases; the excused `if`-chain is gone |
+| `structure/parse.py` 153-159 | `_with_index` = `replace(parsed, index=index)` | one intent-revealing call instead of a field-by-field rebuild |
+| `controls/lighting.py` (excused) | steps 2-3 of `lcv2_is_on` share a named `_levels_decide` helper | the master step now *is* the docstring's "same rule"; the excused duplicated comprehension is gone |
+| `testing/server.py` 260-270, 275-285, 297-304, 733-735 | `Fault` members documented one by one; `_SOCKET_FAULTS = frozenset(_CLOSE_CODES) | {...}`; the empty per-instance registries use typed constructor calls (`dict[str, str]()` etc.) | the fault enumeration is the kit's public vocabulary and is now self-describing; the socket-fault set states its composition; no matched constant runs remain |
+| `transport/session.py` 255-259, 360-375 | new private `_PassArtifacts` dataclass holds dial/probe/target/public key/session key/salt; `_http_phase` installs one fresh instance; `token_rights`/`https_status` delegate through the public `token`/`probe`; `client_uuid` is typed at construction so its two `cast`s retire | stale crypto material from the previous pass is unreachable in the window before regeneration; the None-dance is written once per source object; `client_uuid: str` is now honest in the type system |
+
+## 3. `tests/` region rewrites
+
+| region | rewrite |
+|---|---|
+| `tests/cli/test_record.py` 24-28, `tests/testing/test_state_and_echo.py` 13-16 | light symbols (`contract.StateValue`, `structure.MiniserverType`, `server.FAKE_PASSWORD`; `messages.*`, `tables.*`, `parse.parse_structure`) imported as modules and qualified; one local renamed `status_messages` to stop shadowing the new `tables` module |
+| `tests/r3/r3_support.py` 233-240 | pure `_split_assignment(line) -> tuple[str, str]` helper; `parse_state` is one dict comprehension |
+| `tests/structure/test_contract_fit.py` 306-310 | `_satisfies` uses a walrus for the `__origin__` probe |
+| `tests/structure/test_diff.py` 55-59 | the vector compares a `dict[str, object](added=…, …)` — keyword form, one observable per line |
+| `tests/test_contract.py` 92-100 | the dummy session's `token_rights`/`https_status`/`target` become class-level data with a comment (a dummy with no behaviour needs no property) |
+| `tests/test_redaction.py` 199-203 | rows become `pytest.param(…, id=…)` — explicit case names in the report |
+| `tests/testing/test_faults.py` 264-269 | close-code triggers built by a comprehension over explicit `(Fault, code)` pairs; the plain triggers no longer sit in one uniform run |
+| `tests/testing/test_state_and_echo.py` | (above) |
+
+## 4. Excused windows → none
+
+`controls/lighting.py` (1), `protocol/commands.py` (1), `structure/firmware.py` (2)
+were excused by allow-list fingerprints `lcv2-on-state-levels-then-master`,
+`three-segment-command-builder`, `firmware-version-text-cases-shape-a`,
+`firmware-version-text-cases-shape-b`; the same list's sibling mask entry
+`structure-version-text-cases` covered the pre-`match` firmware chain. After
+the rewrites none of the five matches anything: a full gate run with all five
+entries **removed** (`PROVENANCE_ALLOWLIST` pointing at a reduced copy,
+targets `src tests`, all three refs) still reports `flagged 0` with every JSON
+counter zero. The removal is delivered as owner patch 46 (§5).
+
+## 5. Owner patches (protected paths; never applied by the agent)
+
+All four apply clean (`git apply --check`) on the branch at base
+`62c6d8ab7528d7e33ed0704dbbd967ed90c01cab`; each was additionally applied for
+real in a scratch checkout (`/tmp/p1scratch`), where the patched
+`_policy.py` + `similarity.py` were re-scanned (`flagged 0`, no window at all)
+and the guard suites ran green (62 passed).
+
+| # | file | sha256 | contents |
+|---|---|---|---|
+| 46 | `docs/provenance/proposed-patches/46-p1-allowlist-drop-unused-entries.patch` | `3415c44bac28724d5eab08fab32a8def340a1d99ebaec76d278873d02fddaeb7` | removes the five unused entries (§4) |
+| 47 | `…/47-p1-guard-policy-json-envelope-helper.patch` | `fc589832ddde5f854a2a693b4f994d5bdf7b05036809457014e93109b33f9b2f` | `_args` parses its string envelope through `_maybe_json` (`contextlib.suppress`); clears the exact one-gram hit at `_policy.py` 135-138; regenerates `PARITY.sha256` in-patch — the owner mirrors the bytes into `ha-loxone-miniserver` and regenerates its manifest in the same commit |
+| 48 | `…/48-p1-similarity-single-use-from-imports.patch` | `349ef9e41da03a7086cd3528264595b5dffcff0dee5d88ca0b79bf65fa98046b` | single-use stdlib imports (`difflib`, `keyword`, `tomllib`) become named from-imports; clears the last matched window in `similarity.py` (was 0.05 %, under threshold but listed by the prompt) |
+| 49 | `…/49-p1-r4-blocking-gate.patch` | `0f83cbb504357d00c560fe9f5341bf7a546add83d11dbe072b2a32211a22a32b` | R.4: prek hook + CI provenance job `PROVENANCE_GATE=blocking`; history corpus ref pinned to `62c6d8a…` (last commit containing `legacy/`), overridable via `PROVENANCE_HISTORY_PIN` |
+
+The R.4 proposal text (`P.1-r4-blocking.md`) accompanies patch 49 and carries
+the owner step list — including the **paths-only** `git rm -r legacy`, kept out
+of any patch file on purpose. Blocking-chain proof in the scratch checkout
+(46-49 applied + `legacy/` removed, `--blocking --prerewrite 7de6aed`, targets
+`src tests scripts/guard/_policy.py scripts/provenance/similarity.py`, all
+three refs read from git objects): `scan similarity: ran, flagged 0`. The
+prerewrite scan (16) and citations scan (43) still report pre-existing
+findings there; the owner decides whether R.4 lands with them.
+
+## 6. Checks
+
+| command | result |
+|---|---|
+| `uv run --frozen pytest -q -p no:cacheprovider` | `3823 passed in 414.56s` |
+| `uv run --frozen mypy` | `Success: no issues found in 181 source files` |
+| `uv run --frozen ruff check` / `ruff format --check` | clean / `182 files already formatted` |
+| `uv run prek run --all-files` | every hook Passed |
+| gate (final, `prov-final`) | similarity flagged 0; citations flagged 18 (pre-existing, §1) |
+| affected suites run per file during the work | 709 (batch 1), 368 (testing+security), 98 (lighting), 431 (transport), 193 (auth), 209 + 29 (test batch), 62 (guard) — all passed |
+
+## 7. Notes and disclosures
+
+1. **No reference material was ever read** (hard rule 1): rewrites used
+   `docs/spec/`, the gate's own window shapes and our code only.
+2. Formatter/enum constraints shaped two techniques: implicit string
+   concatenation is collapsed by `ruff format`, so the pinned `NAME = "value"`
+   enum runs were broken with **member docstrings** instead (stubgen ignores
+   them; values byte-identical — checked with `.venv/bin/stubgen`).
+3. The `auth.py`/`session.py` typed-read getters are a **gate-driven**
+   restructuring: the property headers are snapshot-pinned, so only bodies
+   could change. A named, annotated one-shot read is the least-bad honest
+   variant; it is disclosed here and in the commit body rather than dressed up
+   as a bug fix. Behaviour and stubgen output are identical.
+4. `_PassArtifacts` changes one internal timing detail deliberately: dial
+   clears `session_key`/`salt` to `None` until auth regenerates them
+   (previously the previous pass's values lingered until overwritten). All
+   readers already guard `None`; transport suite green.
+5. `interface_check` on `main` already fails CG-5 for five modules (drift
+   predates this package and is not wired into prek/CI); P.1 changed no
+   module's status.
+6. The trailing-whitespace hook trims blank context lines inside the delivered
+   `.patch` files; `git apply --check` passes on all four afterwards (shown at
+   the branch tip), and application was proven in the scratch checkout.
+7. No public API changed; no dependency changed; nothing was pushed.
