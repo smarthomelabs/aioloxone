@@ -559,12 +559,14 @@ class AuthMachine:
     @property
     def state(self) -> AuthState:
         """Return the machine's current state."""
-        return self._state
+        state: AuthState = self._state
+        return state
 
     @property
     def token(self) -> Token | None:
         """Return the token this machine holds, or ``None`` when it holds none."""
-        return self._token
+        token: Token | None = self._token
+        return token
 
     @property
     def refresh_failures(self) -> int:
@@ -574,17 +576,20 @@ class AuthMachine:
         does — so the limit genuinely accumulates on a device that closes the
         socket before every pass, where a per-pass counter would never trip.
         """
-        return self._refresh_failures
+        refresh_failures: int = self._refresh_failures
+        return refresh_failures
 
     @property
     def next_refresh(self) -> datetime | None:
         """Return the instant the next refresh is due, or ``None`` with no token."""
-        return self._next_refresh
+        next_refresh: datetime | None = self._next_refresh
+        return next_refresh
 
     @property
     def public_key_failures(self) -> int:
         """Return the consecutive passes that failed as ``public-key-stale`` (§2.6)."""
-        return self._public_key_failures
+        public_key_failures: int = self._public_key_failures
+        return public_key_failures
 
     @property
     def public_key_repair_hint(self) -> bool:
@@ -607,22 +612,26 @@ class AuthMachine:
         T-28 retired the age gate: diagnostic metadata only, kept so a repair
         conversation can say when a key was fetched.
         """
-        return self._key_issued_at
+        key_issued_at: datetime | None = self._key_issued_at
+        return key_issued_at
 
     @property
     def stale_key_retry_used(self) -> bool:
         """Return whether this command chain already spent its fresh-key retry."""
-        return self._stale_retry_used
+        stale_retry_used: bool = self._stale_retry_used
+        return stale_retry_used
 
     @property
     def password_logins(self) -> int:
         """Return how many password logins this pass has started (§4.7, at most one)."""
-        return self._password_logins
+        password_logins: int = self._password_logins
+        return password_logins
 
     @property
     def weak_password(self) -> bool:
         """Return the stored ``unsecurePass`` flag (§4.1)."""
-        return self._weak_password
+        weak_password: bool = self._weak_password
+        return weak_password
 
     @property
     def weak_password_reported(self) -> bool:
@@ -635,12 +644,14 @@ class AuthMachine:
         repeating the warning (the difference between the §4.10 rows
         ``token-check.200-check`` and ``token-check.200-auth-envelope``).
         """
-        return self._weak_password_reported
+        weak_password_reported: bool = self._weak_password_reported
+        return weak_password_reported
 
     @property
     def recorded_error(self) -> LoxoneError | None:
         """Return the last error recorded without failing the pass (§4.7)."""
-        return self._recorded_error
+        recorded_error: LoxoneError | None = self._recorded_error
+        return recorded_error
 
     @property
     def diagnostics(self) -> tuple[str, ...]:
@@ -650,7 +661,8 @@ class AuthMachine:
         ``reply-in-wrong-state`` (defence in depth for a transport that
         forwards), ``unroutable-control`` and ``input-in-wrong-state`` (§4.10).
         """
-        return self._diagnostics
+        diagnostics: tuple[str, ...] = self._diagnostics
+        return diagnostics
 
     # ------------------------------------------------------------------- inputs
 
