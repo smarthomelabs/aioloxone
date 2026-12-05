@@ -195,6 +195,17 @@ def lcv2_mood_is_off(mood_id: object) -> bool:
     return token is not None and token in OFF_MOOD_IDS
 
 
+def _levels_decide(levels: Iterable[float | None]) -> bool | None:
+    """Decide on a brightness list: above zero is on, all-known-zero is off.
+
+    An explicit ``0.0`` decides (README §Value reading rules 1 and 3); this
+    is the shared rule of the circuit-level and master-level steps of
+    :func:`lcv2_is_on`.
+    """
+    known = [level for level in levels if level is not None]
+    return any(level > 0 for level in known) if known else None
+
+
 def lcv2_is_on(
     active_moods: Iterable[object] | None,
     master_position: float | None,
@@ -217,12 +228,10 @@ def lcv2_is_on(
         tokens = [lcv2_mood_id(mood_id) for mood_id in active_moods]
         if tokens and all(token is not None for token in tokens):
             return any(token not in OFF_MOOD_IDS for token in tokens)
-    known_levels = [level for level in circuit_levels if level is not None]
-    if known_levels:
-        return any(level > 0 for level in known_levels)
-    if master_position is not None:
-        return master_position > 0
-    return None
+    decision = _levels_decide(circuit_levels)
+    if decision is None:
+        decision = _levels_decide((master_position,))
+    return decision
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
