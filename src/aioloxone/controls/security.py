@@ -119,22 +119,42 @@ class SmokeCause(StrEnum):
 
 
 class NfcHistoryType(StrEnum):
-    """An NFC history entry type [D §NFC 3916-3931]."""
+    """An NFC history entry type [D §NFC 3916-3931].
+
+    The wire name reads as morphemes: an optional permission prefix
+    (``denied_``/``allowed_``), the presenting thing (``code``, ``nfc``,
+    ``app``, ``external``) and an outcome suffix (``_named``,
+    ``_ambiguous``, ``_disabled``).
+    """
 
     CODE = "code"
+    """A keypad code matched to exactly one user."""
     CODE_NAMED = "code_named"
+    """A keypad code entered with a user selected first."""
     CODE_AMBIGUOUS = "code_ambiguous"
+    """A keypad code several users share."""
     NFC = "nfc"
+    """A transponder matched to exactly one user."""
     NFC_NAMED = "nfc_named"
+    """A transponder presented with a user selected first."""
     NFC_AMBIGUOUS = "nfc_ambiguous"
+    """A transponder several users share."""
     APP = "app"
+    """A login through the Loxone app rather than a terminal."""
     DENIED_CODE = "denied_code"
+    """A keypad code no user is allowed with."""
     DENIED_NFC = "denied_nfc"
+    """A transponder no user is allowed with."""
     DENIED_APP = "denied_app"
+    """An app login the permission check refused."""
     ALLOWED_EXTERNAL = "allowed_external"
+    """An external trigger the permission check allowed."""
     DENIED_EXTERNAL = "denied_external"
+    """An external trigger the permission check refused."""
     CODE_DISABLED = "code_disabled"
+    """A keypad code whose user is currently disabled."""
     NFC_DISABLED = "nfc_disabled"
+    """A transponder whose user is currently disabled."""
 
 
 #: Wire ``type`` code -> history type [D §NFC 3916-3931].
