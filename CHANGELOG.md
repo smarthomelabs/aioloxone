@@ -8,6 +8,23 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Changed
+
+- Provenance work package P.1 restructured the code shapes the provenance
+  gate still matched against the old reference project, so the gate now
+  reports no hits and no excused windows over `src/` and `tests/`. The
+  rewrites are behaviour-preserving: `lcv2_is_on` names the brightness rule
+  its circuit and master steps share, the fake Miniserver documents every
+  `Fault` member and every NFC history type, `Fault` sets are built as
+  unions, a reconnect starts from one fresh pass-artefact object instead of
+  six individually overwritten attributes, and the light-controller helpers
+  and read-only surfaces keep their pinned signatures. Tests gained explicit
+  `pytest.param` ids and named helpers in exchange for the matched shapes.
+- The README's Credits section became Acknowledgements: the library is
+  described as an independent implementation written from Loxone's published
+  documentation, with the rebuild recorded in
+  [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session

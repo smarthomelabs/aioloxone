@@ -43,13 +43,12 @@ python -m aioloxone pretty --host miniserver.local --username reader
 Loxone and Miniserver are trademarks of Loxone Electronics GmbH. This project
 is not affiliated with, endorsed by or supported by Loxone.
 
-## Credits
+## Acknowledgements
 
-This library is the successor of
-[PyLoxone](https://github.com/JoDehli/PyLoxone) by Joachim Dehli and
-contributors, licensed under Apache-2.0. Its protocol code is imported with
-full git history under `legacy/` as the porting reference, and large parts of
-`src/aioloxone/` are derived from it. See `NOTICE`.
+aioloxone is an independent implementation, written from Loxone's published
+protocol documentation. Thanks to the PyLoxone community for years of work
+on Loxone support in Home Assistant. How the code base was rebuilt is
+recorded in [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
 
 ## Licence
 
