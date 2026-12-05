@@ -18,6 +18,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone.contract import to_jsonable
 from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.intercom import (
     BELL_RINGING_THRESHOLD,
@@ -36,6 +37,7 @@ from aioloxone.controls.intercom import (
     secured_details_request,
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.redaction import redacted_payload
 from aioloxone.structure import parse_structure
 from aioloxone.structure.model import Control, JsonValue
 from fixtures import (
@@ -609,3 +611,82 @@ def test_only_the_id_shape_is_dropped_from_the_answers() -> None:
     hex_id = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
     wrong_shape = "zzzzzzzz-1234-5678-9012345678901234"
     assert v2_with_answers([hex_id, wrong_shape]).answers == (wrong_shape,)
+
+
+# ---------------------------------------------------------------------------------
+# L-B1: no serialisation path and no repr prints a secured-details credential
+# ---------------------------------------------------------------------------------
+
+#: The review L-B1 repro values: the pair also sits in the stream URL userinfo.
+CAM_USER = "camuser"
+CAM_PASS = "camsecret"  # noqa: S105 - a synthetic stream credential the test hunts for
+SIP_USER = "sipuser"
+SIP_PASS = "sipsecret"  # noqa: S105 - a synthetic SIP credential the test hunts for
+CAM_STREAM_URL = f"http://{CAM_USER}:{CAM_PASS}@192.0.2.9/v"
+
+
+def _credential_bearing_reply() -> dict[str, Any]:
+    """A reply of the L-B1 shape: credentials in the pair *and* in the URL."""
+    return {
+        "videoInfo": {"streamUrl": CAM_STREAM_URL, "user": CAM_USER, "pass": CAM_PASS},
+        "audioInfo": {"host": FAKE_SIP_HOST, "user": SIP_USER, "pass": SIP_PASS},
+    }
+
+
+def _secrets() -> tuple[str, ...]:
+    """Every credential text the reply carries."""
+    return (CAM_USER, CAM_PASS, SIP_USER, SIP_PASS, CAM_STREAM_URL, FAKE_SIP_HOST)
+
+
+@pytest.mark.parametrize("redact", [False, True, None])
+def test_secured_details_is_never_serialised(redact: bool | None) -> None:  # noqa: FBT001
+    """``to_jsonable`` refuses the record in both modes: a redaction of it does not exist [SR-7.4]."""
+    details = parse_secured_details(_credential_bearing_reply())
+    assert details is not None
+    with pytest.raises(TypeError, match="never serialised") as excinfo:
+        to_jsonable(details, redact=redact)
+    for secret in _secrets():
+        assert secret not in str(excinfo.value)
+
+
+def test_redacted_payload_refuses_secured_details_too() -> None:
+    """``redacted_payload`` is the documented safe path — here it must refuse, not mask."""
+    details = parse_secured_details(_credential_bearing_reply())
+    assert details is not None
+    with pytest.raises(TypeError, match="never serialised") as excinfo:
+        redacted_payload(details)
+    for secret in _secrets():
+        assert secret not in str(excinfo.value)
+
+
+def test_channel_credentials_are_never_serialised_either() -> None:
+    """The pair itself refuses both modes, not only when reached through the record."""
+    details = parse_secured_details(_credential_bearing_reply())
+    assert details is not None
+    for channel in (details._video, details._audio):  # noqa: SLF001 - the owner check is the subject
+        with pytest.raises(TypeError, match="never serialised") as excinfo:
+            redacted_payload(channel)
+        for secret in _secrets():
+            assert secret not in str(excinfo.value)
+
+
+def test_channel_credentials_repr_is_masked() -> None:
+    """The pair's repr names both fields and prints neither value (AGENTS rule 2)."""
+    details = parse_secured_details(_credential_bearing_reply())
+    assert details is not None
+    for channel in (details._video, details._audio):  # noqa: SLF001 - the repr is the subject
+        text = repr(channel)
+        assert text.startswith("_ChannelCredentials(user='***', password='***')")
+        for secret in _secrets():
+            assert secret not in text
+
+
+def test_secured_details_repr_hides_the_addresses() -> None:
+    """The stream URL can carry credentials in its userinfo, so no address is printed either."""
+    details = parse_secured_details(_credential_bearing_reply())
+    assert details is not None
+    text = repr(details) + str(details)
+    assert text.startswith("SecuredDetails(")
+    for secret in _secrets():
+        assert secret not in text
+    assert "192.0.2.9" not in text

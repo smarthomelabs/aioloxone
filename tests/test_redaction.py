@@ -24,14 +24,17 @@ from aioloxone.contract import Target, TokenChanged, TokenData, to_jsonable
 from aioloxone.redaction import (
     PERSONAL_FIELDS,
     REDACTION_MARKER,
+    hidden_repr,
     is_marked,
     is_personal_field,
     is_personal_section,
     owner_hint,
     owner_of,
     redacted_payload,
+    refuses_serialisation,
     refuses_unredacted,
 )
+from aioloxone.structure.model import Control
 from aioloxone.structure.parse import parse_structure
 
 VECTORS = Path("docs/spec/vectors/structure-index.json")
@@ -551,3 +554,50 @@ def test_the_any_name_guard_sees_a_disguised_list() -> None:
     vocabulary = _personal_vocabulary()
     found = [node for node in ast.walk(ast.parse(source)) if len(set(_literal_strings(node)) & vocabulary) >= 2]
     assert len(found) == 2
+
+
+# ---------------------------------------------------------------------------------------
+# The one hiding repr and the records that are never serialised at all (review L-B1)
+# ---------------------------------------------------------------------------------------
+
+
+def test_hidden_repr_shows_only_the_listed_fields() -> None:
+    """A field not listed as shown renders as the mark — the safe-by-default rule."""
+    rendered = hidden_repr(TokenData(token="leak-me", valid_until=7, hash_alg="sha1"), ("valid_until", "hash_alg"))
+    assert rendered == (
+        "TokenData(token='***', valid_until=7, hash_alg='sha1', unsecure_password='***', "
+        "token_rights='***', client_uuid='***')"
+    )
+
+
+def test_hidden_repr_hides_a_field_the_class_never_listed() -> None:
+    """A secret field of a record shown with an empty list never prints, whatever it is called."""
+
+    @dataclass(frozen=True, slots=True)
+    class Grown:
+        known: str = "shown"
+        added_later: str = "new-secret"
+
+    assert hidden_repr(Grown(), ("known",)) == "Grown(known='shown', added_later='***')"
+
+
+def test_hidden_repr_keeps_fields_declared_repr_false_absent() -> None:
+    """A ``repr=False`` field stays out of the text entirely, as in the default ``repr``."""
+    assert "serial" not in hidden_repr(Target(host="h.invalid", port=1), ())
+
+
+def test_the_secured_details_pair_owners_refuse_any_payload() -> None:
+    """The owner names :func:`owner_of` derives for the two records are the two refused owners."""
+    from aioloxone.controls.intercom import SecuredDetails, _ChannelCredentials
+
+    for record in (SecuredDetails(), _ChannelCredentials(user="u", password="p")):
+        assert refuses_serialisation(owner_of(record)), type(record).__name__
+    assert not refuses_serialisation("target")  # target refuses unredacted, and answers redacted
+
+
+def test_private_model_fields_never_reach_a_payload() -> None:
+    """The model's private internal views (SR-4.1's rating) are not part of the published shape."""
+    control = Control(uuid=UUID, uuid_action=UUID, name=SENTINEL, _rating=7)
+    payload = redact(control)
+    assert not [key for key in payload if key.startswith("_")]
+    assert payload["name"] == REDACTION_MARKER

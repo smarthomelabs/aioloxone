@@ -33,6 +33,7 @@ from aioloxone._reading import (
     text_or_empty as _text,
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
 __all__ = [
@@ -181,15 +182,22 @@ class _ChannelCredentials:
     user: str = ""
     password: str = ""
 
+    def __repr__(self) -> str:
+        """Return a ``repr`` naming both fields and carrying neither value (AGENTS rule 2)."""
+        return hidden_repr(self, ())
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SecuredDetails:
     """The non-credential half of a ``securedDetails`` reply, plus one accessor.
 
     [D §Intercom 3470-3503] The credential pairs are held in fields excluded
-    from ``repr`` and equality, so the generated ``repr``/``str`` of this
-    record is safe to log and only :meth:`credential` reaches the values
-    (access-security §Credential-bearing fields, AGENTS rule 2).
+    from ``repr`` and equality, so the ``repr``/``str`` of this record is
+    safe to log and only :meth:`credential` reaches the values
+    (access-security §Credential-bearing fields, AGENTS rule 2). The
+    addresses are hidden from the ``repr`` too: the stream URL can carry a
+    user/password pair in its userinfo [O review L-B1], so no field of this
+    record is printable and the serialiser refuses it outright (SR-7.4).
     """
 
     stream_url: str = ""
@@ -197,6 +205,10 @@ class SecuredDetails:
     sip_host: str = ""
     _video: _ChannelCredentials = field(default_factory=_ChannelCredentials, repr=False, compare=False)
     _audio: _ChannelCredentials = field(default_factory=_ChannelCredentials, repr=False, compare=False)
+
+    def __repr__(self) -> str:
+        """Return a ``repr`` naming every field and carrying no value: the URL can hold credentials."""
+        return hidden_repr(self, ())
 
     @property
     def has_video_credentials(self) -> bool:

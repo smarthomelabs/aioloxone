@@ -255,7 +255,10 @@ class CommandResult:
     verified: bool | None = None
 
 
-#: The one hidden field of :class:`TokenData`: the token value, shown as the fixed mark.
+#: What :class:`TokenData` shows in its ``repr``: every field except the token value.
+_TOKEN_DATA_REPR_SHOWN: Final[frozenset[str]] = frozenset(
+    {"valid_until", "hash_alg", "unsecure_password", "token_rights", "client_uuid"}
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -287,11 +290,7 @@ class TokenData:
 
     def __repr__(self) -> str:
         """Render the token as ``'***'``: the value stays in the data, never in text."""
-        return (
-            f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
-            f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
-            f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
-        )
+        return redaction.hidden_repr(self, _TOKEN_DATA_REPR_SHOWN)
 
     def to_mapping(self) -> dict[str, object]:
         """Return the token-store form: the four shipped keys, plus what is present.
@@ -1151,8 +1150,15 @@ def _mark_every_leaf(value: object) -> Any:
 
 
 def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
-    """Convert a contract dataclass (or a model dataclass) to a dict."""
+    """Convert a contract dataclass (or a model dataclass) to a dict.
+
+    Private fields (``_``-prefixed) are not part of the published shape —
+    the model keeps internal views there (`structure.md` SR-4.1's rating,
+    the secured-details pairs) — so the walk never emits them.
+    """
     owner = redaction.owner_of(node)
+    if redaction.refuses_serialisation(owner):
+        _refuse_never_serialised(type(node).__name__)
     if not redact and redaction.refuses_unredacted(owner):
         _refuse_unredacted(type(node).__name__)
     out: dict[str, Any] = {}
@@ -1162,6 +1168,8 @@ def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
     omit = _ABSENT_IS_HOLES.get(type(node).__name__, frozenset())
     for field_ in fields(cast("Any", node)):
         # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
+        if field_.name.startswith("_"):
+            continue
         value = getattr(node, field_.name)
         if value is None and field_.name in omit:
             continue
@@ -1269,5 +1277,22 @@ def _refuse_raw(key: object) -> None:
         f"to_jsonable: {key!r} is the whole-document payload and is never serialised"
         " (docs/contract.md §Serialisation, structure.md SR-1.8);"
         " use aioloxone.redaction.redacted_payload for a shareable payload"
+    )
+    raise TypeError(msg)
+
+
+def _refuse_never_serialised(name: str) -> None:
+    """Refuse to serialise a record that carries a credential in any mode.
+
+    Raises:
+        TypeError: Always — `structure.md` SR-7.4: secured-details results are
+            never serialised; a redaction of one would still publish which
+            channel holds a usable pair. The message names the record, never
+            a value (AGENTS rule 2).
+    """
+    msg = (
+        f"to_jsonable: a {name} is never serialised, redacted or not — it carries stream"
+        " credentials (structure.md SR-7.4, AGENTS rule 2); read a value through the"
+        " record's own accessor and never publish it"
     )
     raise TypeError(msg)

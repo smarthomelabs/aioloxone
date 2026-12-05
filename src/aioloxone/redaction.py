@@ -57,15 +57,16 @@ or logging — it returns values and the caller's layer logs.
 
 from __future__ import annotations
 
-from dataclasses import is_dataclass
-from typing import TYPE_CHECKING, Final
+from dataclasses import fields, is_dataclass
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 __all__ = [
     "PERSONAL_FIELDS",
     "REDACTION_MARKER",
+    "hidden_repr",
     "is_marked",
     "is_personal_field",
     "is_personal_section",
@@ -74,6 +75,7 @@ __all__ = [
     "owner_hint",
     "owner_of",
     "redacted_payload",
+    "refuses_serialisation",
     "refuses_unredacted",
 ]
 
@@ -152,12 +154,52 @@ def _snake(name: str) -> str:
     return "".join(out)
 
 
+def hidden_repr(obj: Any, shown: Iterable[str], *, hidden: str = "'***'") -> str:
+    """Render a dataclass like its default ``repr``, showing only what is listed.
+
+    This is the one implementation of a hiding ``repr`` in the library. A
+    class hands over the field names it says are safe to print; **every
+    other field renders as ``hidden``**, so a field added later is hidden
+    until its owner lists it — the safe-by-default rule the per-class
+    literal ``repr``s were asked to keep (AGENTS rule 2, review findings
+    L-B1 and L-M14). A field declared ``repr=False`` stays absent from the
+    text entirely, exactly as the default ``repr`` omits it.
+
+    Args:
+        obj: The dataclass instance to render.
+        shown: The field names whose values may appear; anything else, and
+            anything added later, is replaced by the mark.
+        hidden: The replacement text for one hidden field.
+
+    Returns:
+        The rendered text: ``ClassName(field=value, ...)`` in field order.
+
+    Raises:
+        TypeError: If ``obj`` is not a dataclass instance.
+    """
+    shown_names = frozenset(shown)
+    parts = [
+        f"{field_.name}={getattr(obj, field_.name)!r}" if field_.name in shown_names else f"{field_.name}={hidden}"
+        for field_ in fields(obj)
+        if field_.repr
+    ]
+    return f"{type(obj).__name__}({', '.join(parts)})"
+
+
 #: Records whose every member is a device address or an identity, so an
 #: unredacted serialisation is refused outright: `docs/contract.md` §Target —
 #: "the record is safe to *hold* and to pass to a hostname builder but never
 #: safe to log or serialise unredacted". This is not a second personal-field
 #: set: it names which *record* cannot be published, not which field is personal.
 _UNREDACTABLE_OWNERS: Final[frozenset[str]] = frozenset({"target"})
+
+#: Records carrying a credential this library must never publish in any
+#: form — refused with ``redact=False`` *and* with ``redact=True``, because
+#: a marker-shaped payload of them would still advertise which channel holds
+#: a usable pair (SR-7.4: "secured details are never serialised"; AGENTS
+#: rule 2). Owner names are what :func:`owner_of` derives from the class
+#: names — including the doubled underscore of the private pair class.
+_NEVER_SERIALISED_OWNERS: Final[frozenset[str]] = frozenset({"secured_details", "__channel_credentials"})
 
 
 def refuses_unredacted(owner: str) -> bool:
@@ -173,6 +215,23 @@ def refuses_unredacted(owner: str) -> bool:
         True when only a redacted payload of it is allowed.
     """
     return owner in _UNREDACTABLE_OWNERS
+
+
+def refuses_serialisation(owner: str) -> bool:
+    """Return whether an object of ``owner`` may not be serialised at all.
+
+    A record listed here carries a credential whose *presence and shape* is
+    already a disclosure, so unlike :func:`refuses_unredacted` a redacted
+    payload of it does not exist either: both serialisation modes raise
+    (SR-7.4, AGENTS rule 2).
+
+    Args:
+        owner: The redaction owner of the object about to be serialised.
+
+    Returns:
+        True when no payload of it is allowed in either mode.
+    """
+    return owner in _NEVER_SERIALISED_OWNERS
 
 
 def owner_of(node: object) -> str:
