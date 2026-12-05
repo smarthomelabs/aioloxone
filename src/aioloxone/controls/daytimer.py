@@ -116,7 +116,7 @@ class DayMode(IntEnum):
     SATURDAY = 8
     """Saturday — weekday id 8 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     SUNDAY = 9
-    """Sunday — weekday id 9, the end of the documented 3-9 run [D §Daytimer 2372-2376]."""
+    """Sunday — weekday id 9, the end of the documented 3-9 run [D §Daytimer 2372-2376; I — LC-A.11-8]."""
 
 
 def daytimer_mode_for_date(day: date) -> DayMode:

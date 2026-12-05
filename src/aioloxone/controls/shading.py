@@ -146,7 +146,10 @@ class WindowPosition(StrEnum):
     OPEN = "open"
     """The contact reports fully open [shading §WindowMonitor; LC-A.10-3]."""
     UNKNOWN = "unknown"
-    """A bitmask the contact table does not name [S]."""
+    """The contact reads 0 or nothing: unknown, or the sensor is offline.
+
+    [D §Jalousie, via shading.md §window contacts].
+    """
 
 
 class JalousieAutoMode(StrEnum):
@@ -157,7 +160,11 @@ class JalousieAutoMode(StrEnum):
     AUTO = "auto"
     """Regular automatic shading [shading §Jalousie auto row]."""
     SHADE = "shade"
-    """Shading only, to the ``shadePosition`` [shading §Jalousie auto row]."""
+    """The one-shot ``shade`` action to the ``shadePosition``.
+
+    It has no distinct reported state and is never decoded, only sent
+    [D §Jalousie 3728-3735, 3783-3785].
+    """
 
 
 #: Cover kind per ``details.animation`` number, the tuple index being the

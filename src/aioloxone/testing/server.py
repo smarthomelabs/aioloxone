@@ -259,17 +259,17 @@ class Fault(StrEnum):
     """
 
     CLOSE_4003 = "close_4003"
-    """Close 4003: the token is blocked (fatal, no retry)."""
+    """Close 4003: the user is blocked after too many failed logins; fatal, never retried [D auth.md §8.1]."""
     CLOSE_4004 = "close_4004"
-    """Close 4004: the password is wrong."""
+    """Close 4004: some user was changed [D auth.md §8.1]."""
     CLOSE_4005 = "close_4005"
-    """Close 4005: a new login replaced this client."""
+    """Close 4005: the connected user was changed [D auth.md §8.1]."""
     CLOSE_4006 = "close_4006"
     """Close 4006: the user was disabled (fatal, no retry)."""
     CLOSE_4007 = "close_4007"
-    """Close 4007: too many clients are connected."""
+    """Close 4007: a firmware update is running [D auth.md §8.1]."""
     CLOSE_4008 = "close_4008"
-    """Close 4008: the Miniserver is in safe mode."""
+    """Close 4008: no event slot is free for this session [D auth.md §8.1]."""
     CLOSE_1011 = "close_1011"
     """Close 1011: an internal server error ended the socket."""
     CLOSE_1000 = "close_1000"
@@ -283,31 +283,50 @@ class Fault(StrEnum):
     REFUSE_CONNECTIONS = "refuse_connections"
     """Refuse the next ``count`` connection attempts outright."""
     NO_REPLIES = "no_replies"
-    """Answer nothing at all while armed."""
+    """Accept requests and answer none of them.
+
+    The websocket stays silent; pushes and HTTP keep flowing [D testing.md §4].
+    """
     REPLY_DELAY = "reply_delay"
-    """Delay every reply by the ``seconds`` parameter."""
+    """Delay each websocket answer by the ``seconds`` parameter: late, but correct [D testing.md §4]."""
     AUTH_TIMEOUT = "auth_timeout"
-    """Never complete the authentication phase."""
+    """At the auth deadline answer ``420`` and close the socket, authenticated or not [D testing.md §4]."""
     LL_CODE_503 = "ll_code_503"
-    """Answer the next auth command with ``LL Code 503``."""
+    """Answer ``LL Code 503`` to the next token or password command.
+
+    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
+    [D testing.md §4].
+    """
     LL_CODE_901 = "ll_code_901"
-    """Answer the next auth command with ``LL Code 901``."""
+    """Answer ``LL Code 901`` (slots exhausted) to the next token or password command.
+
+    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
+    [D testing.md §4].
+    """
     LL_CODE_477 = "ll_code_477"
-    """Answer the next auth command with ``LL Code 477``."""
+    """Answer ``LL Code 477`` (invalid token) to the next token or password command.
+
+    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
+    [D testing.md §4].
+    """
     OUT_OF_SERVICE = "out_of_service"
     """Push the identifier-5 out-of-service event."""
     ESTIMATED_HEADER = "estimated_header"
-    """Answer with a header whose size is estimated."""
+    """Push a header whose size is estimated and never replace it [D testing.md §4]."""
     GARBAGE_HEADER = "garbage_header"
-    """Answer with bytes that are no header at all."""
+    """Push bytes that decode to no header at all [D testing.md §4]."""
     TRUNCATED_BODY = "truncated_body"
     """Announce a body longer than the frame carries."""
     CHANGE_LAST_MODIFIED = "change_last_modified"
     """Move the structure version token at once."""
     OVERSIZED_FRAME = "oversized_frame"
-    """Answer with a frame over the read bound."""
+    """Push a websocket frame over the client's read bound [D testing.md §4]."""
     LL_CODE_423 = "ll_code_423"
-    """Answer the next auth command with ``LL Code 423``."""
+    """Answer ``LL Code 423`` (requesting user disabled) to the next token or password command.
+
+    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
+    [D testing.md §4].
+    """
     HTTP_STATUS = "http_status"
     """Answer the next HTTP request with the ``code=`` status."""
 

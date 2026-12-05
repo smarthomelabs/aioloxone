@@ -316,7 +316,7 @@ class MeterType(StrEnum):
     BIDIRECTIONAL = "bidirectional"
     """Both directions: consumption and feed-in [D §Meter 4366-4381]."""
     STORAGE = "storage"
-    """A storage meter; percent divides by ``storageMax`` [D §Meter 4366-4381]."""
+    """A storage meter; percent divides by ``storageMax`` [D §Meter 4383-4385]."""
     LEGACY = "legacy"
     """The documented label for *old meter objects*.
 
@@ -651,25 +651,31 @@ class PowerUnitFlag(IntEnum):
     """
 
     BACKUP_MODE_ACTIVE = 1
-    """Document bit 1, mask ``0x01``: backup mode active [D §PowerUnit 6285-6296]."""
+    """Document bit 1: backup mode active.
+
+    Mask ``0x01`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2].
+    """
     OVERCURRENT = 2
-    """Document bit 2, mask ``0x02`` [D §PowerUnit 6285-6296]."""
+    """Document bit 2; mask ``0x02`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_MISSING = 3
-    """Document bit 3, mask ``0x04`` [D §PowerUnit 6285-6296]."""
+    """Document bit 3; mask ``0x04`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_EMPTY = 4
-    """Document bit 4, mask ``0x08`` [D §PowerUnit 6285-6296]."""
+    """Document bit 4; mask ``0x08`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_ACTIVE = 5
-    """Document bit 5, mask ``0x10`` [D §PowerUnit 6285-6296]."""
+    """Document bit 5; mask ``0x10`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_FINISHED = 6
-    """Document bit 6, mask ``0x20`` [D §PowerUnit 6285-6296]."""
+    """Document bit 6; mask ``0x20`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_NEEDS_SERVICE = 7
-    """Document bit 7, mask ``0x40`` [D §PowerUnit 6285-6296]."""
+    """Document bit 7; mask ``0x40`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_DEFECTIVE = 8
-    """Document bit 8, mask ``0x80`` [D §PowerUnit 6285-6296]."""
+    """Document bit 8; mask ``0x80`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_OK = 9
-    """Document bit 9, mask ``0x100`` [D §PowerUnit 6285-6296]."""
+    """Document bit 9; mask ``0x100`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     OVERHEATING = 10
-    """Document bit 10, mask ``0x200``: the device is overheating [D §PowerUnit 6285-6296]."""
+    """Document bit 10: the device is overheating.
+
+    Mask ``0x200`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2].
+    """
 
 
 def device_info_flags(device_info: int) -> frozenset[PowerUnitFlag]:

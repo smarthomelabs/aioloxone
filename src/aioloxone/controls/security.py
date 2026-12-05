@@ -105,7 +105,10 @@ class AlarmMode(StrEnum):
     """The alarm mode as *read* from its two streamed states."""
 
     DISARMED = "disarmed"
-    """Neither streamed state is on [D §Alarm 1100-1113]."""
+    """The ``armed`` state is off — disarmed, whatever the movement state reads.
+
+    [D §Alarm 1053-1054 + O 2026-09-13 (LC-F.10-1)].
+    """
     ARMED_HOME = "armed_home"
     """Armed with movement disabled [D §Alarm 1100-1113 + access-security.md]."""
     ARMED_AWAY = "armed_away"
@@ -116,15 +119,18 @@ class AlarmAction(StrEnum):
     """The five actions the modelled Alarm surface offers."""
 
     ARM = "arm"
-    """Arm in the requested mode; ``on`` arms immediately [D §Alarm 1100-1113]."""
+    """Arm the area through the exit delay: ``delayedon/0`` (home), ``delayedon/1`` (away).
+
+    A plain ``on`` is never sent [D §Alarm 1109-1113 + O LC-F.10-1].
+    """
     DISARM = "disarm"
-    """Disarm with the code [D §Alarm 1100-1113]."""
+    """Disarm: ``off`` [D §Alarm 1120-1121]."""
     ACKNOWLEDGE = "acknowledge"
     """Acknowledge the alarm — the ``quit`` command [D §Alarm 1122-1123]."""
     MOTION_ON = "motion_on"
-    """Enable movement detection: ``dismv/1`` [D §Alarm 1124-1128]."""
+    """Enable movement detection: ``dismv/1`` [D §Alarm 1124-1128; polarity I — LC-R.2c-1]."""
     MOTION_OFF = "motion_off"
-    """Disable movement detection: ``dismv/0`` [D §Alarm 1124-1128]."""
+    """Disable movement detection: ``dismv/0`` [D §Alarm 1124-1128; polarity I — LC-R.2c-1]."""
 
 
 class SmokeCause(StrEnum):
@@ -146,33 +152,27 @@ class NfcHistoryType(StrEnum):
     """
 
     CODE = "code"
-    """A keypad code matched to exactly one user."""
     CODE_NAMED = "code_named"
-    """A keypad code entered with a user selected first."""
     CODE_AMBIGUOUS = "code_ambiguous"
-    """A keypad code several users share."""
     NFC = "nfc"
-    """A transponder matched to exactly one user."""
     NFC_NAMED = "nfc_named"
-    """A transponder presented with a user selected first."""
     NFC_AMBIGUOUS = "nfc_ambiguous"
-    """A transponder several users share."""
     APP = "app"
-    """A login through the Loxone app rather than a terminal."""
+    """A use via the app [D §NFC 3916-3931; access-security.md §History types]."""
     DENIED_CODE = "denied_code"
-    """A keypad code no user is allowed with."""
+    """A denied code [D §NFC 3916-3931; access-security.md §History types]."""
     DENIED_NFC = "denied_nfc"
-    """A transponder no user is allowed with."""
+    """A denied nfc use [D §NFC 3916-3931; access-security.md §History types]."""
     DENIED_APP = "denied_app"
-    """An app login the permission check refused."""
+    """A denied app use [D §NFC 3916-3931; access-security.md §History types]."""
     ALLOWED_EXTERNAL = "allowed_external"
-    """An external trigger the permission check allowed."""
+    """An allowed external trigger [D §NFC 3916-3931; access-security.md §History types]."""
     DENIED_EXTERNAL = "denied_external"
-    """An external trigger the permission check refused."""
+    """A denied external trigger [D §NFC 3916-3931; access-security.md §History types]."""
     CODE_DISABLED = "code_disabled"
-    """A keypad code whose user is currently disabled."""
+    """A disabled keycode [D §NFC 3916-3931; access-security.md §History types]."""
     NFC_DISABLED = "nfc_disabled"
-    """A transponder whose user is currently disabled."""
+    """A disabled nfc [D §NFC 3916-3931; access-security.md §History types]."""
 
 
 #: Wire ``type`` -> history type [D §NFC 3916-3931]: the document numbers the

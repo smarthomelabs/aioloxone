@@ -450,9 +450,11 @@ class VentilationTimerState(IntEnum):
     """The negative `activeTimerProfile` readings [D §Ventilation 6024-6031]."""
 
     MANUAL = -1
-    """``ventReason`` 7: manual (timer) operation [D §Ventilation 5992-6016]."""
+    """``-1``: the app's own manual timer, not delivered by the Miniserver [D §Ventilation 6024-6031]."""
     NO_TIMER = -2
+    """``-2``: no timer is active [D §Ventilation 6024-6031]."""
     SOMEONE_CHANGING_SETTINGS = -3
+    """``-3``: someone else is changing the settings [D §Ventilation 6024-6031]."""
 
 
 #: Every automatic code presents as AUTO; heating or cooling right now is the
@@ -1090,7 +1092,6 @@ class NamedMode:
 def _named_modes(records: object) -> tuple[NamedMode, ...]:
     """Decode a `[{name, id}]` list, skipping records that carry no name."""
     modes: list[NamedMode] = []
-    """The details' ``modes``: selectable operating modes in list order [D §ACControl 6563-6602]."""
     for record in _as_list(records):
         data = _as_mapping(record)
         name = _text(data.get("name"))
@@ -1464,6 +1465,7 @@ class AcControlDetails:
 
     type: str | None = None
     modes: tuple[NamedMode, ...] = ()
+    """The details' ``modes``: selectable operating modes in list order [D §ACControl 6563-6602]."""
     airflow: tuple[NamedMode, ...] = ()
     """The details' ``airflow``: named airflow settings in list order [D §ACControl 6563-6602]."""
     fanspeed: tuple[NamedMode, ...] = ()
