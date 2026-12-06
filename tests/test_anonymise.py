@@ -168,7 +168,7 @@ def test_the_input_document_is_never_mutated() -> None:
 
 
 def test_no_personal_field_survives_and_the_self_check_agrees() -> None:
-    anonymiser = Anonymiser(1)
+    anonymiser = Anonymiser(1, firmware="17.2.8.28")
     out = anonymiser.structure(house())
     text = json.dumps(out, ensure_ascii=False)
 
@@ -180,7 +180,7 @@ def test_no_personal_field_survives_and_the_self_check_agrees() -> None:
     assert info["longitude"] == 0
     assert info["altitude"] == 0
     assert info["localUrl"].endswith(".example.invalid")
-    assert info["swVersion"] == "17.2.8.28"  # a version is not an address
+    assert info["swVersion"] == "17.2.8.28"  # the probe's own firmware text is not an address
     anonymiser.self_check(out)
 
 
@@ -721,12 +721,13 @@ def test_the_self_check_refuses_unlearned_shapes(leak: object, kind: str) -> Non
 
 
 def test_the_shape_scan_accepts_pseudonyms_documentation_addresses_and_versions() -> None:
-    anonymiser, _ = anonymised_house()
+    anonymiser = Anonymiser(3, firmware="17.2.8.28")
+    anonymiser.structure(house())
 
     anonymiser.self_check(
         {
-            "swVersion": "17.2.8.28",
-            "firmware": "17.0.0.0",
+            "swVersion": "17.2.8.28",  # the trusted firmware text (review P.11c item 9)
+            "firmware": "16.1.11",  # a version no IPv4 address can be
             "note": "192.0.2.7 127.0.0.1 2001:db8::1 ::1 user-abc@example.invalid 12:30:45",
             "ref": "0b0c0d0e-0f10-1112-1314151617181999",
         }
@@ -939,7 +940,8 @@ def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
         ("languageCode", "10.9.8.5", False),  # review
         ("languageCode", "Anna", False),  # own: a short name
         ("languageCode", "nl BE", False),  # own: not a code
-        ("swVersion", "17.2.8.28", True),
+        ("swVersion", "17.2.8.28", True),  # the trusted firmware text
+        ("swVersion", "10.9.8.77", False),  # review P.11c item 9: IPv4-shaped, not the firmware
         ("swVersion", "17.0", True),
         ("swVersion", "17.2 Anna", False),  # own
         ("swVersion", "0475 12 34 56", False),  # own
@@ -948,7 +950,7 @@ def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
 def test_kept_ms_info_fields_must_have_their_own_shape(field: str, value: str, *, kept: bool) -> None:
     document = house()
     document["msInfo"][field] = value
-    anonymiser = Anonymiser(1)
+    anonymiser = Anonymiser(1, firmware="17.2.8.28")
 
     out = anonymiser.structure(document)
 

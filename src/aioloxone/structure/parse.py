@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -62,6 +63,8 @@ _MODE_KEY_MAX_LENGTH: Final[int] = 11  # len("-2147483648")
 #: SR-3.9: one debug line per distinct type string per process (noise control).
 #: See :func:`_note_generic_type` for why this layer cannot call a type known.
 _LOGGED_TYPES: set[str] = set()
+#: The shape of a control type name the debug note may print (``IRoomControllerV2``).
+_TYPE_NAME_SHAPE: Final = re.compile(r"[A-Z][A-Za-z0-9]{0,63}")
 
 
 def check_and_decode_if_needed(message: bytes | str) -> str:
@@ -536,10 +539,22 @@ def _control_class(control_type: str) -> type[Control]:
 
 
 def _note_unknown_type(control_type: str) -> None:
-    """Log each distinct unknown type string once per process at debug level (SR-3.9)."""
+    """Log each distinct unknown type string once per process at debug level (SR-3.9).
+
+    The type is named only when it has a type name's shape — an identifier of
+    at most 64 characters starting with a capital — because an unvalidated
+    string in a raw document can carry anything (review P.11c item 9); any
+    other type is logged by its length alone.
+    """
     if control_type not in _LOGGED_TYPES:
         _LOGGED_TYPES.add(control_type)
-        _LOGGER.debug("control type %r has no registered class: generic control", control_type)
+        if _TYPE_NAME_SHAPE.fullmatch(control_type) is not None:
+            _LOGGER.debug("control type %r has no registered class: generic control", control_type)
+        else:
+            _LOGGER.debug(
+                "a control type that is not a type name (%d characters) has no registered class: generic control",
+                len(control_type),
+            )
 
 
 def _string_map(states: object) -> Mapping[str, str]:

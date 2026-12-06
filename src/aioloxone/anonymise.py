@@ -707,7 +707,6 @@ _PLAIN_SHAPES: Final[Mapping[str, Callable[[str], bool]]] = {
     "control_type": _is_control_type,
     "timestamp": lambda text: _TIMESTAMP.fullmatch(text) is not None,
     "language": lambda text: _LANGUAGE_CODE.fullmatch(text) is not None,
-    "version": lambda text: _VERSION.fullmatch(text) is not None,
 }
 #: The fixed state-name vocabularies of the schema's non-control state maps.
 _STATE_VOCABULARIES: Final[Mapping[str, frozenset[str]]] = {
@@ -776,6 +775,11 @@ def _coordinates(text: str) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+def _is_ipv4_shaped(text: str) -> bool:
+    """Return whether ``text`` reads as an IPv4 address (four dotted numbers of at most 255)."""
+    return _IPV4.fullmatch(text) is not None and all(int(octet) <= 255 for octet in text.split("."))  # noqa: PLR2004
+
+
 def _is_private_ipv4(text: str) -> bool:
     """Return whether an IPv4-shaped string is a real address that is not a documentation one."""
     try:
@@ -820,11 +824,15 @@ class Anonymiser:
         seed: The secret that keys every replacement. The same seed gives the
             same output; a different seed gives unrelated replacements. It is
             never written anywhere by this class.
+        firmware: The firmware version text the session's probe reported, the
+            one version an IPv4-shaped version field may keep (review P.11c
+            item 9). Without it every IPv4-shaped version is pseudonymised.
     """
 
-    def __init__(self, seed: int | str | bytes) -> None:
+    def __init__(self, seed: int | str | bytes, *, firmware: str | None = None) -> None:
         """Key the replacements; nothing has been seen yet."""
         self._key = _seed_key(seed)
+        self._firmware = firmware or None
         self._uuids: dict[str, str] = {}
         self._originals: dict[str, set[str]] = {
             kind: set() for kind in ("name", "serial", "mac", "ip", "url", "email", "host", "uuid", "number")
@@ -1474,10 +1482,24 @@ class Anonymiser:
             return "uuid" if _is_icon(value) else "pseudonym"
         if kind == "enum":
             return "keep" if value in node.values else "pseudonym"
+        if kind == "version":
+            return "keep" if self._trusted_version(value) else "pseudonym"
         plain = _PLAIN_SHAPES.get(kind)
         if plain is not None:
             return "keep" if plain(value) else "pseudonym"
         return "keep" if self._shaped(value, _SHAPES[kind]) else "pseudonym"
+
+    def _trusted_version(self, text: str) -> bool:
+        """Return whether ``text`` may stand as a version where an IPv4 address would otherwise be read.
+
+        A version that cannot be an IPv4 address (``16.1.11``) is a version by its
+        shape. One that can (``17.2.8.28``) is trusted only when it is the
+        firmware text the caller passed in from the session's probe (review
+        P.11c item 9): an address planted in a version field is pseudonymised.
+        """
+        if _VERSION.fullmatch(text) is None:
+            return False
+        return not _is_ipv4_shaped(text) or text == self._firmware
 
     def _shaped(self, value: str, check: Callable[[str], bool]) -> bool:
         """Return whether a protocol value has its shape and names nothing the house uses."""
@@ -1549,7 +1571,7 @@ class Anonymiser:
             return self._rewrite_name_value(_KIND_BY_SECTION.get(section, "Name"), value)
         if key in _PROTOCOL_VALUE_KEYS:
             return _remap_keys(self, value)
-        return self.scrub_text(value, version=_is_version_key(key))
+        return self.scrub_text(value, version=_is_version_key(key) and self._trusted_version(value))
 
     def _rewrite_address(self, value: str) -> str:
         """Rewrite a URL or host field: scrub what the patterns know, replace the rest whole."""
@@ -1773,7 +1795,7 @@ class Anonymiser:
         elif isinstance(node, str):
             if key == "name" and node.casefold() in {name.casefold() for name in self._originals["name"]}:
                 hits["name"] += 1
-            self._check_string(node, hits, vocabulary, version=_is_version_key(key))
+            self._check_string(node, hits, vocabulary, version=_is_version_key(key) and self._trusted_version(node))
 
     def _check_string(self, text: str, hits: Counter[str], vocabulary: set[str], *, version: bool = False) -> None:
         if not text:

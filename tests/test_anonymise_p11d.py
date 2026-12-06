@@ -8,6 +8,7 @@ tests pin the shapes the last review found, not a completeness claim.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ import pytest
 from aioloxone._anonymise_schema import documented_states
 from aioloxone.anonymise import Anonymiser, AnonymiserLeakError
 from aioloxone.protocol.tables import decode_value_table
+from aioloxone.structure import parse_structure
 from test_anonymise import PARENT_UUID, house
 from test_anonymise_p11c import DIMMER_POSITION, PHONE, S1, S2, text_frame, value_frame, written
 
@@ -137,6 +139,29 @@ def test_p11d_8_a_dropped_subtree_cannot_change_a_kept_reading() -> None:
 
     assert isinstance(out, bytes)
     assert [entry.value for entry in decode_value_table(out[8:])] == [470.5]
+
+
+# --------------------------------------------------------------------------- item 9
+
+
+def test_p11d_9_an_address_in_the_version_field_is_pseudonymised() -> None:
+    document = house()
+    document["msInfo"]["swVersion"] = "10.9.8.77"
+
+    assert "10.9.8.77" not in written(document)
+    trusted = house()
+    trusted["msInfo"]["swVersion"] = "17.2.8.28"
+    assert '"17.2.8.28"' in written(trusted)  # the probe's firmware text, passed by the recorder
+
+
+def test_p11d_9_an_unvalidated_type_string_stays_out_of_the_debug_log(caplog: pytest.LogCaptureFixture) -> None:
+    planted = "Anna Pieters +32 475 12 34 56"
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse_structure(one_control(planted, {}))
+    message = "\n".join(record.getMessage() for record in caplog.records)
+    assert "Anna" not in message
+    assert "475" not in message
+    assert "not a type name" in message
 
 
 # --------------------------------------------------------------------------- item 10

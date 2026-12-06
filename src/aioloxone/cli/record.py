@@ -320,7 +320,7 @@ def build_entry(  # noqa: PLR0913 - one argument per meta.json field the session
     if gen is None:
         message = "the structure names no known Miniserver generation; a recorded entry must name one"
         raise AnonymiserError(message)
-    anonymiser = Anonymiser(seed)
+    anonymiser = Anonymiser(seed, firmware=firmware)
     document = redact_for_disk(anonymiser.structure(structure))
     lines: list[dict[str, Any]] = []
     raw_frames: list[bytes | str] = []
