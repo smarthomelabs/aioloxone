@@ -27,7 +27,8 @@ from __future__ import annotations
 import secrets
 from typing import Final, Literal
 
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone._reading import as_count
+from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.protocol.crypto import percent_encode_component, strip_salt_prefix
 
 __all__ = [
@@ -221,6 +222,32 @@ def getkey() -> str:
     return _command_path("sys", "getkey")
 
 
+def _permission_slot(permission: object) -> str:
+    """Return the ``permission`` slot of :func:`getjwt`: a whole number, or a refusal.
+
+    The slot carries the permission this client requests — 4 is the app
+    permission this library asks for (owner decision D7) [D v16 p. 30]. No
+    document names a fraction, a boolean or a negative permission there, and
+    ``str(...)`` used to put ``nan``, ``True`` and ``1.5`` on an
+    authentication command (finding P.11b-6). So the value is read as a whole
+    number — an ``int`` exactly, through the shared reader of this package —
+    and anything else refuses with ``LoxoneArgumentError`` and the layer's
+    ``argument_out_of_range`` [README §Arguments out of range].
+
+    The gate lives here rather than in ``controls._shared`` because
+    ``protocol/`` is the lower layer and may not import the controls: this is
+    the same rule, written where it can be reached from an auth command.
+    """
+    if isinstance(permission, bool):
+        msg = f"a boolean is not a permission: {permission!r}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    whole = as_count(permission)
+    if whole is None or whole < 0:
+        msg = f"{permission!r} is not a whole permission"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return str(whole)
+
+
 def getjwt(
     hmac_hash: str,
     user: str,
@@ -235,8 +262,12 @@ def getjwt(
     client's identity in the Loxone 8-4-4-16 form (:func:`format_client_uuid`)
     and a URL-encoded client description. ``getjwt`` **must** be encrypted —
     a plain ``getjwt`` is answered ``400 Bad Request`` [D v16 p. 30].
+
+    The permission is a whole number and nothing else: ``str(permission)`` used
+    to spell ``nan``, ``True`` and ``1.5`` into an authentication command, so
+    the slot is read by :func:`_permission_slot` (finding P.11b-6).
     """
-    return _command_path("sys", "getjwt", hmac_hash, user, str(permission), client_uuid, info)
+    return _command_path("sys", "getjwt", hmac_hash, user, _permission_slot(permission), client_uuid, info)
 
 
 def authwithtoken(hmac_hash: str, user: str) -> str:

@@ -21,13 +21,13 @@ import json
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.protocol import commands
 from aioloxone.protocol.commands import (
     COMMAND_ENCRYPTION_FORM,
@@ -381,6 +381,20 @@ _BUILDER_SAMPLES: Final[dict[str, Callable[[], str]]] = {
     "loxappversion3": loxappversion3,
     "keepalive": keepalive,
 }
+
+
+@pytest.mark.parametrize("not_a_permission", [float("nan"), float("inf"), float("-inf"), 1.5, True, False, -1, None])
+def test_getjwt_refuses_a_permission_that_is_not_a_whole_number(not_a_permission: object) -> None:
+    """The permission slot is a whole number, so no ``nan`` reaches an auth command.
+
+    Finding P.11b-6: ``str(permission)`` interpolated whatever it was given, so
+    ``getjwt`` could carry ``jdev/sys/getjwt/H/u/nan/…``, ``True`` or ``1.5``.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        getjwt("H", "u", cast("int", not_a_permission), FIXTURE_IDENTITY, "i")
+    assert caught.value.reason == "argument_out_of_range"
+    assert getjwt("H", "u", 4, FIXTURE_IDENTITY, "i") == f"jdev/sys/getjwt/H/u/4/{FIXTURE_IDENTITY}/i"
+    assert getjwt("H", "u", 0, FIXTURE_IDENTITY, "i").split("/")[5] == "0"
 
 
 # ------------------------------------------------------------- §9.1 the log redaction
