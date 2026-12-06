@@ -182,6 +182,20 @@ class _StateDelivery:
 type _Item = _StateDelivery | SessionEvent | asyncio.Future[None]
 
 
+@dataclass(eq=False, slots=True)
+class _Subscription:
+    """One registration (transport §4.4.2): its callback, and the queue position it starts after.
+
+    Identity is the registration, never the callable: the same callable
+    registered twice is two subscriptions, and an unsubscribe handle ends
+    only its own.
+    """
+
+    callback: _CALLBACK
+    since: int
+    active: bool = True
+
+
 @dataclass(slots=True)
 class _PassArtifacts:
     """What one dial-and-login sequence resolves, kept as one unit.
@@ -322,16 +336,19 @@ class MiniserverClient:
         self._states: dict[str, StateValue] = {}
         self._verify_waiters: dict[str, list[asyncio.Future[StateValue]]] = {}
         # Subscribers (CG-1).
-        self._state_subscribers: dict[str, list[_CALLBACK]] = {}
-        self._event_subscribers: list[_CALLBACK] = []
-        self._connection_subscribers: list[_CALLBACK] = []
-        self._structure_subscribers: list[_CALLBACK] = []
+        self._state_subscribers: dict[str, list[_Subscription]] = {}
+        self._event_subscribers: list[_Subscription] = []
+        self._connection_subscribers: list[_Subscription] = []
+        self._structure_subscribers: list[_Subscription] = []
         self._failed_subscribers: set[int] = set()
-        # Delivery (transport §4.4): one FIFO queue, one dispatcher task.
-        self._queue: deque[_Item] = deque()
+        # Delivery (transport §4.4): one FIFO queue, one dispatcher task. One
+        # counter orders enqueues and registrations (§4.4.2).
+        self._queue: deque[tuple[int, _Item]] = deque()
+        self._position = 0
         self._dispatcher: asyncio.Task[None] | None = None
         self._wake: asyncio.Future[None] | None = None
         self._dispatch_stopped = False
+        self._generation = 0
         self._backlog_warned = False
         # Counters of closed passes (the live channel holds the current pass's).
         self._archived = [0, 0, 0, 0]
@@ -756,25 +773,32 @@ class MiniserverClient:
         return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
 
     def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
-        """Receive every value for ``uuid`` in arrival order (CG-1: sync or async)."""
-        listeners = self._state_subscribers.setdefault(uuid, [])
-        listeners.append(cb)
-        return functools.partial(_remove, listeners, cb)
+        """Receive every value for ``uuid`` in arrival order (CG-1: sync or async).
+
+        Values applied before this call are not delivered to it, even while
+        they wait in the queue: seed from :meth:`snapshot`, which is never
+        older than anything queued (transport §4.4.2).
+        """
+        return self._register(self._state_subscribers.setdefault(uuid, []), cb)
 
     def subscribe_events(self, cb: Callable[[SessionEvent], None | Awaitable[None]]) -> Unsubscribe:
         """Receive every event that is not a per-uuid state value."""
-        self._event_subscribers.append(cb)
-        return functools.partial(_remove, self._event_subscribers, cb)
+        return self._register(self._event_subscribers, cb)
 
     def subscribe_connection(self, cb: Callable[[ConnectionChanged], None | Awaitable[None]]) -> Unsubscribe:
         """Receive the lifecycle transitions."""
-        self._connection_subscribers.append(cb)
-        return functools.partial(_remove, self._connection_subscribers, cb)
+        return self._register(self._connection_subscribers, cb)
 
     def subscribe_structure_changed(self, cb: Callable[[StructureChanged], None | Awaitable[None]]) -> Unsubscribe:
         """Receive structure reloads."""
-        self._structure_subscribers.append(cb)
-        return functools.partial(_remove, self._structure_subscribers, cb)
+        return self._register(self._structure_subscribers, cb)
+
+    def _register(self, listeners: list[_Subscription], cb: _CALLBACK) -> Unsubscribe:
+        """Add one registration; it receives what is enqueued from now on (transport §4.4.2)."""
+        self._position += 1
+        subscription = _Subscription(callback=cb, since=self._position)
+        listeners.append(subscription)
+        return functools.partial(_remove, listeners, subscription)
 
     async def command(self, cmd: Command) -> CommandResult:
         """Send one ``io`` command, await its reply, read it back when asked (transport §5.1-§5.2).
@@ -1669,7 +1693,8 @@ class MiniserverClient:
             if isinstance(item, asyncio.Future) and not item.done():
                 item.set_result(None)
             return
-        self._queue.append(item)
+        self._position += 1
+        self._queue.append((self._position, item))
         if len(self._queue) >= tuning.DISPATCH_BACKLOG_WARN and not self._backlog_warned:
             self._backlog_warned = True
             _LOGGER.warning("the subscriber backlog reached %d events; a callback is slow", len(self._queue))
@@ -1689,56 +1714,109 @@ class MiniserverClient:
         """Return whether a session task runs: the dispatcher stays while one does (§4.4.2)."""
         return self._main is not None and not self._main.done()
 
-    async def _dispatch(self) -> None:
-        """Deliver queued items in order; return once the queue is empty and no session task is alive (§4.4.2)."""
-        loop = asyncio.get_running_loop()
-        while True:
-            while self._queue:
-                item = self._queue.popleft()
-                if not self._queue:
-                    self._backlog_warned = False  # the warning re-arms once the queue is empty (§4.4.7)
-                if isinstance(item, asyncio.Future):
-                    if not item.done():
-                        item.set_result(None)  # a barrier: everything before it was delivered
-                    continue
-                for listeners, callback in self._targets(item):
-                    if callback in listeners:  # an unsubscribed callback never starts again
-                        await self._deliver(callback, item.value if isinstance(item, _StateDelivery) else item)
-            if not self._session_alive():
-                return
-            wake: asyncio.Future[None] = loop.create_future()
-            self._wake = wake
-            try:
-                await wake
-            finally:
-                self._wake = None
+    def _delivers(self, generation: int) -> bool:
+        """Return whether a dispatcher started at ``generation`` may still deliver (§7.6 rule 4, §3.7)."""
+        return not self._dispatch_stopped and generation == self._generation
 
-    def _targets(self, item: _StateDelivery | SessionEvent) -> list[tuple[list[_CALLBACK], _CALLBACK]]:
-        """Return who receives ``item``: the subscribers registered now, with the list each came from."""
+    async def _dispatch(self, *, linger: bool = True) -> None:
+        """Deliver queued items in order (§4.4.2).
+
+        Returns once the queue is empty and no session task is alive — at once
+        on an empty queue without ``linger`` (the teardown's final delivery,
+        §7.6 rule 1) — or as soon as delivery was stopped, even between two
+        subscribers of one item. A dispatcher that ends any other way releases
+        every queued barrier marker, so no waiter is left hanging.
+        """
+        loop = asyncio.get_running_loop()
+        generation = self._generation
+        try:
+            while True:
+                while self._queue and self._delivers(generation):
+                    position, item = self._queue.popleft()
+                    if not self._queue:
+                        self._backlog_warned = False  # the warning re-arms once the queue is empty (§4.4.7)
+                    await self._deliver_item(position, item, generation)
+                if not linger or not self._delivers(generation) or not self._session_alive():
+                    return
+                wake: asyncio.Future[None] = loop.create_future()
+                self._wake = wake
+                try:
+                    await wake
+                finally:
+                    self._wake = None
+        except BaseException:
+            self._release_markers()
+            raise
+
+    async def _deliver_item(self, position: int, item: _Item, generation: int) -> None:
+        """Deliver one taken item to its registrations, or resolve it when it is a barrier marker (§4.4.2)."""
+        if isinstance(item, asyncio.Future):
+            if not item.done():
+                item.set_result(None)  # a barrier: everything before it was delivered
+            return
+        payload = item.value if isinstance(item, _StateDelivery) else item
+        for subscription in self._targets(item):
+            if not self._delivers(generation):
+                return  # stopped: the rest of this item's subscribers are dropped too
+            # Registered before the item was queued, and not unsubscribed since (§4.4.2).
+            if subscription.active and subscription.since < position:
+                await self._deliver(subscription.callback, payload)
+
+    def _targets(self, item: _StateDelivery | SessionEvent) -> list[_Subscription]:
+        """Return the registrations that may receive ``item``: a copy, so callbacks may (un)subscribe."""
         if isinstance(item, _StateDelivery):
-            listeners = self._state_subscribers.get(item.uuid, [])
-            return [(listeners, callback) for callback in listeners]
-        targets = [(self._event_subscribers, callback) for callback in self._event_subscribers]
+            return list(self._state_subscribers.get(item.uuid, []))
+        targets = list(self._event_subscribers)
         if isinstance(item, ConnectionChanged):
-            targets += [(self._connection_subscribers, callback) for callback in self._connection_subscribers]
+            targets += self._connection_subscribers
         elif isinstance(item, StructureChanged):
-            targets += [(self._structure_subscribers, callback) for callback in self._structure_subscribers]
+            targets += self._structure_subscribers
         return targets
 
     async def _deliver(self, callback: _CALLBACK, payload: object) -> None:
-        """Call one subscriber in dispatch context; await what it returns when awaitable (§4.4.3-§4.4.4, CG-1)."""
+        """Call one subscriber in dispatch context; await what it returns when awaitable (§4.4.3-§4.4.4, CG-1).
+
+        The call is synchronous, so whatever it raises, and any cancellation of
+        the delivering task it requests, is the callback's own failure. An
+        awaitable result is awaited as its own task: a callback that cancels
+        its current task cancels only that one. Only a cancellation of the
+        delivering task itself — a stopped delivery (§7.6 rule 4) — stops it.
+
+        Raises:
+            asyncio.CancelledError: the delivering task was cancelled.
+        """
+        task = cast("asyncio.Task[Any]", asyncio.current_task())
+        before = task.cancelling()
         token = _DISPATCHING.set(self)
         try:
-            result = callback(payload)
-            if inspect.isawaitable(result):
-                await result
-        except asyncio.CancelledError as exc:
-            task = asyncio.current_task()
-            if task is not None and task.cancelling():
-                raise  # a cancelled close() stops the dispatcher (§7.6 rule 4)
-            self._log_failure(callback, exc)
-        except Exception as exc:  # noqa: BLE001 - CG-1: a subscriber's failure never ends the session
-            self._log_failure(callback, exc)
+            try:
+                result = callback(payload)
+            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - CG-1: never ends the session
+                _restore_cancelling(task, before)
+                self._log_failure(callback, exc)
+                return
+            if task.cancelling() > before:
+                _restore_cancelling(task, before)
+                self._log_failure(callback, asyncio.CancelledError())
+                return
+            if not inspect.isawaitable(result):
+                return
+            inner = (
+                asyncio.create_task(result, name="aioloxone-callback")
+                if asyncio.iscoroutine(result)
+                else asyncio.ensure_future(result)
+            )
+            try:
+                await inner
+            except asyncio.CancelledError as exc:
+                if task.cancelling() > before:
+                    raise
+                self._log_failure(callback, exc)
+            except Exception as exc:  # noqa: BLE001 - CG-1
+                self._log_failure(callback, exc)
+            if task.cancelling() > before:
+                # The callback absorbed the stop meant for the delivering task.
+                raise asyncio.CancelledError
         finally:
             _DISPATCHING.reset(token)
 
@@ -1760,13 +1838,27 @@ class MiniserverClient:
         """Return whether the caller runs in this session's dispatch context (§4.4.6)."""
         return _DISPATCHING.get() is self
 
+    def _mark(self) -> asyncio.Future[None]:
+        """Enqueue one barrier marker; it resolves once everything queued before it was delivered (§4.4.6)."""
+        marker: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._enqueue(marker)
+        return marker
+
+    async def _await_marker(self, marker: asyncio.Future[None] | None) -> None:
+        """Wait for ``marker``, shielded so one cancelled waiter never cancels it for the others.
+
+        Skipped in dispatch context (§4.4.6): waiting there would wait for the
+        running callback.
+        """
+        if marker is None or marker.done() or self._in_dispatch():
+            return
+        await asyncio.shield(marker)
+
     async def _barrier(self) -> None:
         """Wait until everything queued so far was delivered; skipped in dispatch context (§4.4.6)."""
         if self._in_dispatch() or self._dispatch_stopped:
             return
-        marker: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self._enqueue(marker)
-        await marker
+        await self._await_marker(self._mark())
 
     async def _dispatch_drained(self) -> None:
         """Wait until the dispatcher delivered everything and returned: ``close()``'s barrier (§7.6 rule 2)."""
@@ -1775,16 +1867,34 @@ class MiniserverClient:
         if dispatcher is not None and not dispatcher.done():
             await asyncio.wait({dispatcher})
 
-    def _stop_dispatch(self) -> None:
-        """Cancel the running callback and drop what is queued: a cancelled ``close()`` (§7.6 rule 4)."""
-        self._dispatch_stopped = True
+    def _stop_dispatch(self, *, latch: bool = True) -> None:
+        """Cancel the running callback and drop what is queued (§7.6 rule 4, §3.7).
+
+        Args:
+            latch: Stop delivery for good (a cancelled ``close()``). Without it
+                (a cancelled first ``start_updates()``) the next enqueue starts
+                a fresh dispatcher.
+        """
+        self._dispatch_stopped = self._dispatch_stopped or latch
+        self._generation += 1
         dispatcher = self._dispatcher
         if dispatcher is not None and not dispatcher.done():
             dispatcher.cancel()
-        while self._queue:
-            item = self._queue.popleft()
-            if isinstance(item, asyncio.Future) and not item.done():
-                item.set_result(None)  # a waiting barrier is released, not left hanging
+        if not latch:
+            self._dispatcher = None
+        self._release_markers()
+        self._queue.clear()
+
+    def _release_markers(self) -> None:
+        """Resolve and remove every queued barrier marker: nothing is left waiting on a stopped delivery."""
+        kept: deque[tuple[int, _Item]] = deque()
+        for position, item in self._queue:
+            if isinstance(item, asyncio.Future):
+                if not item.done():
+                    item.set_result(None)
+            else:
+                kept.append((position, item))
+        self._queue = kept
 
     # ------------------------------------------------------------- sending
 
@@ -1907,6 +2017,12 @@ async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
     return structure if structure.last_modified == marker else None
 
 
+def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:
+    """Withdraw the cancellation requests a callback made on the task delivering it (§4.4.4)."""
+    while task.cancelling() > count:
+        task.uncancel()
+
+
 def _callback_name(callback: _CALLBACK) -> str:
     """Return a callback's qualified name for a log line: code identifiers only, never its data (§9)."""
     target: object = callback.func if isinstance(callback, functools.partial) else callback
@@ -1917,10 +2033,11 @@ def _callback_name(callback: _CALLBACK) -> str:
     return f"{module}.{qualname}" if isinstance(module, str) else qualname
 
 
-def _remove(listeners: list[_CALLBACK], callback: _CALLBACK) -> None:
-    """Unsubscribe ``callback``; safe to call twice (contract §The three operations)."""
-    if callback in listeners:
-        listeners.remove(callback)
+def _remove(listeners: list[_Subscription], subscription: _Subscription) -> None:
+    """End one registration; safe to call twice (contract §The three operations, transport §4.4.2)."""
+    subscription.active = False
+    if subscription in listeners:
+        listeners.remove(subscription)
 
 
 def _pass_error(group: BaseExceptionGroup[BaseException]) -> tuple[LoxoneError, BaseException | None]:

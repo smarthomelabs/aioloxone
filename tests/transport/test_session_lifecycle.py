@@ -15,6 +15,7 @@ suite. The fake Miniserver is steered through its public API only
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -962,3 +963,145 @@ async def test_r1_a_failing_callback_is_logged_without_its_text(
         messages = " ".join(record.getMessage() for record in failures)
         assert "cancels_with_the_token raised CancelledError" in messages
         assert "raises_with_the_token raised ValueError" in messages
+
+
+async def test_r6_a_stopped_delivery_starts_no_further_subscriber_of_the_same_item(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 6 (§7.6 rule 4): a callback that absorbs the stop does not let its siblings run."""
+    async with asyncio.timeout(LIMIT):
+        client = await _connected(fake, http, clients)
+        started = asyncio.Event()
+        later: list[float | str] = []
+
+        async def absorbs(value: StateValue) -> None:
+            started.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+
+        client.subscribe(SWITCH_STATE_UUID, absorbs)
+        client.subscribe(SWITCH_STATE_UUID, lambda value: later.append(value.value))
+        fake.push(SWITCH_STATE_UUID, 1.0)
+        await started.wait()
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.2):
+                await client.close()
+        await settle()
+        assert later == []
+
+
+@pytest.mark.parametrize("style", ["async", "sync"])
+async def test_r7_a_callback_cancelling_its_own_task_fails_alone(
+    style: str, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 7 (§4.4.4, CG-1): a self-cancelling callback is that callback's failure; delivery goes on."""
+    async with asyncio.timeout(LIMIT):
+        client = await _connected(fake, http, clients)
+        sibling: list[float | str] = []
+
+        async def cancels_itself_async(value: StateValue) -> None:
+            cast_task = asyncio.current_task()
+            assert cast_task is not None
+            cast_task.cancel()
+            await asyncio.sleep(0)
+
+        def cancels_itself_sync(value: StateValue) -> None:
+            cast_task = asyncio.current_task()
+            assert cast_task is not None
+            cast_task.cancel()
+
+        client.subscribe(SWITCH_STATE_UUID, cancels_itself_async if style == "async" else cancels_itself_sync)
+        client.subscribe(SWITCH_STATE_UUID, lambda value: sibling.append(value.value))
+        fake.push(SWITCH_STATE_UUID, 1.0)
+        fake.push(SWITCH_STATE_UUID, 2.0)
+        await eventually(lambda: _value(client, SWITCH_STATE_UUID) == 2.0)
+        await client._barrier()  # a marker queued behind both values is reached
+        assert sibling == [1.0, 2.0]
+        assert caplog.text.count(FAILURE_LOG) == 1
+        assert client.state is ConnectionState.CONNECTED
+
+
+async def test_r12_a_seeded_subscriber_never_receives_a_value_older_than_its_seed(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 12 (§4.4.2): seed from ``snapshot()``, subscribe — queued older values are not replayed."""
+    async with asyncio.timeout(LIMIT):
+        client = await _connected(fake, http, clients)
+        gate = asyncio.Event()
+
+        async def holding(value: StateValue) -> None:
+            await gate.wait()
+
+        client.subscribe(DIMMER_VALUE_UUID, holding)
+        fake.push(DIMMER_VALUE_UUID, 40.0)
+        fake.push(SWITCH_STATE_UUID, 11.0)
+        fake.push(SWITCH_STATE_UUID, 22.0)
+        await eventually(lambda: _value(client, SWITCH_STATE_UUID) == 22.0)
+        published: list[float | str | None] = [_value(client, SWITCH_STATE_UUID)]
+        client.subscribe(SWITCH_STATE_UUID, lambda value: published.append(value.value))
+        gate.set()
+        fake.push(SWITCH_STATE_UUID, 33.0)
+        await eventually(lambda: published[-1] == 33.0)
+        assert published == [22.0, 33.0]
+
+
+async def test_r12b_a_structure_rebind_with_a_queued_burst_publishes_no_stale_value(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 12: the integration's pattern — rebind on ``StructureChanged``, seed, subscribe."""
+    async with asyncio.timeout(LIMIT):
+        live = await start_live(fake, http, clients)
+        gate = asyncio.Event()
+        published: list[float | str] = []
+
+        async def holding(value: StateValue) -> None:
+            await gate.wait()
+
+        def rebind(event: StructureChanged) -> None:
+            snapshot = live.client.snapshot()
+            assert snapshot is not None
+            published.append(snapshot.states[NEW_STATE_UUID].value)
+            live.client.subscribe(NEW_STATE_UUID, lambda value: published.append(value.value))
+
+        live.client.subscribe(DIMMER_VALUE_UUID, holding)
+        live.client.subscribe_structure_changed(rebind)
+        fake.push(DIMMER_VALUE_UUID, 40.0)  # holds the dispatcher: everything below queues up
+        _deploy(fake)
+        await live.end_pass_with(Fault.CLOSE_1011)
+        await live.back_off(1 * FACTOR)
+        await eventually(lambda: _value(live.client, NEW_STATE_UUID) == 1.0)
+        fake.push(NEW_STATE_UUID, 2.0)
+        fake.push(NEW_STATE_UUID, 3.0)
+        await eventually(lambda: _value(live.client, NEW_STATE_UUID) == 3.0)
+        gate.set()
+        await eventually(lambda: bool(published))
+        fake.push(NEW_STATE_UUID, 4.0)
+        await eventually(lambda: published[-1] == 4.0)
+        assert published == [3.0, 4.0]
+        await live.client.close()
+
+
+async def test_r13_a_re_registered_callable_does_not_receive_the_item_in_delivery(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 13 (§4.4.2): membership is the registration, not the callable."""
+    async with asyncio.timeout(LIMIT):
+        client = await _connected(fake, http, clients)
+        got: list[float | str] = []
+        handles: list[Callable[[], None]] = []
+
+        def record(value: StateValue) -> None:
+            got.append(value.value)
+
+        def swap(value: StateValue) -> None:
+            if len(handles) == 1:
+                handles[0]()
+                handles.append(client.subscribe(SWITCH_STATE_UUID, record))
+
+        client.subscribe(SWITCH_STATE_UUID, swap)
+        handles.append(client.subscribe(SWITCH_STATE_UUID, record))
+        fake.push(SWITCH_STATE_UUID, 1.0)
+        await eventually(lambda: len(handles) == 2)
+        fake.push(SWITCH_STATE_UUID, 2.0)
+        await eventually(lambda: 2.0 in got)
+        assert got == [2.0]
