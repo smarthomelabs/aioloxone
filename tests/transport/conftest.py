@@ -291,6 +291,8 @@ class Live:
         await eventually(
             lambda: self.client.state is ConnectionState.CONNECTED and self.client._channel is not None  # noqa: SLF001
         )
+        # The state is ahead of delivery (transport §4.4.5): wait until the flip reached ``events`` too.
+        await self.client._barrier()  # noqa: SLF001
 
 
 async def start_live(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], **kw: Any) -> Live:

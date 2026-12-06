@@ -208,6 +208,7 @@ async def test_daytimer_and_weather_tables_are_delivered_never_waited_for(
     for kind, body in ((MessageType.DAYTIMER_TABLE, daytimer), (MessageType.WEATHER_TABLE, weather)):
         await client._on_frame(encode_header(kind, body))
         await client._on_frame(body)
+    await eventually(lambda: len(events) == 2)  # delivery runs in the dispatcher (transport §4.4.1)
     assert [type(event) for event in events] == [DaytimerEvent, WeatherEvent]
 
 

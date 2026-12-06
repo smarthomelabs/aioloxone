@@ -21,6 +21,7 @@ __all__ = [
     "BACKOFF_BASE_SECONDS",
     "BACKOFF_CAP_SECONDS",
     "COMMAND_TIMEOUT",
+    "DISPATCH_BACKLOG_WARN",
     "FILE_TIMEOUT",
     "HTTP_CONNECT_TRIES",
     "HTTP_REQUEST_TIMEOUT",
@@ -80,6 +81,11 @@ MAX_MESSAGE_SIZE: Final[int] = 5 * 1024 * 1024
 
 #: The largest device file one fetch may read (transport §5.7) [P].
 MAX_FETCH_BYTES: Final[int] = 8 * 1024 * 1024
+
+#: Queued subscriber deliveries at which the session logs one WARNING (transport
+#: §4.4.7); it re-arms once the queue is empty. Room for two initial tables of a
+#: large house (protocol §10.4: at least 5,000 states each) [P].
+DISPATCH_BACKLOG_WARN: Final[int] = 10_000
 
 #: The reconnect schedule's base and cap and the jitter bounds (transport §7.3);
 #: :mod:`aioloxone.transport.policy` reads them from here [P].

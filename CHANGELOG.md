@@ -10,6 +10,25 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- A subscriber callback can now await the session it subscribed to.
+  Callbacks run in one delivery task per session instead of inside the
+  connection, so awaiting `close()` from a callback no longer deadlocks the
+  session, and awaiting `command()` or `secured_command()` from a callback
+  no longer times out because the reply was never read. A slow callback
+  delays only later callbacks, never the keepalive or command replies.
+- `close()` no longer swallows its caller's cancellation: a `close()`
+  inside `asyncio.timeout(...)` now raises `TimeoutError` when the timeout
+  fires. The connection is still closed, but the callback that was running
+  is cancelled and the events not yet delivered, the final
+  `ConnectionChanged(CLOSED)` included, are dropped.
+- `close()` awaited from a callback now returns as soon as the connection
+  is closed; `ConnectionChanged(CLOSED)` is delivered after that callback
+  returns, as the last event. A second or concurrent `close()` now returns
+  only once the session is fully closed.
+- A second `connect()` called while the first is still connecting now waits
+  for it and returns only once the structure is readable, or raises the
+  same error the first call raises. Before, it returned at once with no
+  structure and reset the shared login-failure ledger.
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say
@@ -114,6 +133,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Changed
 
+- Callbacks are delivered from a queue after the connection has applied
+  each value, so inside a callback `state`, `snapshot()` and `structure` may
+  already show a newer value than the event being delivered, never an older
+  one. A `StructureChanged` callback sees the announced structure or a later
+  one. `connect()`, `start_updates()` and `close()` still return only after
+  their own events were delivered; a test that pushes a value and reads its
+  subscriber's output must yield to the event loop first. Delivery logs one
+  warning when 10,000 events wait for a slow callback.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a

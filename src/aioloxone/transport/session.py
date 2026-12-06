@@ -23,8 +23,12 @@ Task layout (transport §1.3): one session task runs the passes and, between
 them, the supervisor. Each pass runs **inline** in that task and owns an
 ``asyncio.TaskGroup`` whose children are the receive loop, the watchdog, the
 keepalive loop and the token-refresh loop (plus a live structure re-check when
-the ``modifications`` state moves). ``close()`` cancels the session task, the
-group cancels its children, and nothing is left behind.
+the ``modifications`` state moves). Subscriber callbacks run in a third kind
+of task, the **dispatcher** (transport §4.4): a sibling of the session task
+that drains one FIFO queue, so no callback ever runs inside a pass. ``close()``
+runs one shared teardown task that cancels the session task (the group cancels
+its children); the dispatcher returns once its queue is empty and no session
+task is alive, and nothing is left behind (§7.6).
 
 Logging (transport §9): command lines go through
 :func:`aioloxone.protocol.commands.command_for_log` only; no host, serial,
@@ -35,12 +39,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import inspect
 import json
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
@@ -158,6 +163,24 @@ _CODE_OK: Final[int] = 200
 _LL_UNAUTHORISED: Final[int] = 401
 _CALLBACK = Callable[[Any], Any]
 
+#: The session whose dispatcher is running the current callback (transport §4.4.6).
+#: Set around each callback call; every task a callback creates inherits it.
+_DISPATCHING: Final[contextvars.ContextVar[object | None]] = contextvars.ContextVar(
+    "aioloxone_dispatching", default=None
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _StateDelivery:
+    """One queued state value; its subscribers are read when it is delivered (transport §4.4.2)."""
+
+    uuid: str
+    value: StateValue
+
+
+#: One dispatch queue item: a state value, a contract event, or a barrier marker (transport §4.4.6).
+type _Item = _StateDelivery | SessionEvent | asyncio.Future[None]
+
 
 @dataclass(slots=True)
 class _PassArtifacts:
@@ -262,6 +285,10 @@ class MiniserverClient:
         self._ever_connected = False
         self._pass_connected = False
         self._main: asyncio.Task[None] | None = None
+        # The first pass in progress, shared by every concurrent connect() (transport §3.7).
+        self._connecting: asyncio.Future[None] | None = None
+        # The one teardown every close() awaits, shielded (transport §7.6 rule 1).
+        self._teardown: asyncio.Task[None] | None = None
         self._done: asyncio.Future[None] | None = None
         self._ended: asyncio.Future[LoxoneError] | None = None
         self._supervisor = Supervisor(
@@ -300,6 +327,12 @@ class MiniserverClient:
         self._connection_subscribers: list[_CALLBACK] = []
         self._structure_subscribers: list[_CALLBACK] = []
         self._failed_subscribers: set[int] = set()
+        # Delivery (transport §4.4): one FIFO queue, one dispatcher task.
+        self._queue: deque[_Item] = deque()
+        self._dispatcher: asyncio.Task[None] | None = None
+        self._wake: asyncio.Future[None] | None = None
+        self._dispatch_stopped = False
+        self._backlog_warned = False
         # Counters of closed passes (the live channel holds the current pass's).
         self._archived = [0, 0, 0, 0]
 
@@ -418,8 +451,52 @@ class MiniserverClient:
             LoxoneUnsupportedError: an unknown route, or firmware below the floor.
 
         After a raise nothing keeps running.
+
+        Concurrent calls share one first pass (transport §3.7): only the first
+        runs it and judges it; every other call waits for that outcome and
+        returns, or raises the same exception object. A waiting call that is
+        cancelled cancels only itself. If the running call is cancelled, the
+        waiting calls raise :class:`~aioloxone.errors.LoxoneConnectionError`.
         """
+        await self._shared_first_pass(judge=True)
+        await self._barrier()
+
+    async def _shared_first_pass(self, *, judge: bool) -> None:
+        """Run the first pass, or wait for the one in progress (transport §3.7 "one first pass, shared").
+
+        Args:
+            judge: Apply §7.5's judgement and the ledger (``connect()``); ``run()`` does not.
+
+        Raises:
+            LoxoneError: the shared pass's outcome; for a waiter, the very object
+                the running caller raised.
+        """
+        shared = self._connecting
+        if shared is not None:
+            await asyncio.shield(shared)
+            return
         if not self._may_start_pass():
+            return
+        shared = asyncio.get_running_loop().create_future()
+        self._connecting = shared
+        try:
+            await self._run_first_pass(judge=judge)
+        except BaseException as exc:
+            failure = exc if isinstance(exc, Exception) else LoxoneConnectionError("connect() was cancelled")
+            shared.set_exception(failure)
+            shared.exception()  # retrieved: a waiting caller re-raises it through the shield
+            if isinstance(exc, Exception):
+                await self._barrier()  # the login's TokenChanged is delivered before the raise
+            raise
+        else:
+            shared.set_result(None)
+        finally:
+            self._connecting = None
+
+    async def _run_first_pass(self, *, judge: bool) -> None:
+        """Run the first pass up to the structure; with ``judge``, apply §7.5's judgement (ruling 2026-11-11)."""
+        if not judge:
+            await self._first_pass()
             return
         try:
             await self._first_pass()
@@ -452,8 +529,7 @@ class MiniserverClient:
 
     async def _connect(self) -> None:
         """Run the first pass up to the structure: :meth:`connect` without the §7.5 judgement (``run()``'s)."""
-        if self._may_start_pass():
-            await self._first_pass()
+        await self._shared_first_pass(judge=False)
 
     def _may_start_pass(self) -> bool:
         """Return whether a first pass may start now; ``False`` while one already runs.
@@ -479,7 +555,7 @@ class MiniserverClient:
         # The HTTP phase runs inside the session task, so close() cancels it like
         # any other step and nothing (no public-key GET, no upgrade) follows a
         # close (transport §7.6).
-        self._main = asyncio.create_task(self._session_main(ready), name="aioloxone-session")
+        self._start_main(self._session_main(ready))
         try:
             await ready
         except BaseException:
@@ -506,6 +582,7 @@ class MiniserverClient:
         arming = self._arming
         if arming is not None:
             await asyncio.shield(arming)
+            await self._barrier()
             return
         arming = asyncio.get_running_loop().create_future()
         self._arming = arming
@@ -523,6 +600,7 @@ class MiniserverClient:
             await self._end_pass()
             raise
         arming.set_result(None)
+        await self._barrier()  # the first CONNECTED is delivered before this returns (§3.7)
 
     async def run(self) -> None:
         """Keep the session alive in place: ``connect()``, ``start_updates()``, then supervise (transport §7.1).
@@ -553,7 +631,11 @@ class MiniserverClient:
                 if self._closed:
                     raise
                 self._grace_first_pass(exc)
-            await asyncio.shield(cast("asyncio.Future[None]", self._done))
+            try:
+                await asyncio.shield(cast("asyncio.Future[None]", self._done))
+            except Exception:
+                await self._barrier()  # a final row's AuthRequired is delivered before the raise (§3.7)
+                raise
         except asyncio.CancelledError:
             await self.close()
             raise
@@ -574,9 +656,13 @@ class MiniserverClient:
         arming.set_result(None)  # run() armed the session: a later start_updates() is a no-op
         self._arming = arming
         self._done = loop.create_future()
-        self._main = asyncio.create_task(
-            self._supervise(PassEnding(error=error, connected=False)), name="aioloxone-session"
-        )
+        self._start_main(self._supervise(PassEnding(error=error, connected=False)))
+
+    def _start_main(self, body: Coroutine[Any, Any, None]) -> None:
+        """Start the session task; when it ends, wake the dispatcher so it can return (transport §4.4.2)."""
+        main = asyncio.create_task(body, name="aioloxone-session")
+        main.add_done_callback(self._wake_dispatcher)
+        self._main = main
 
     def _raise_if_ended(self) -> None:
         """Raise the pass's own error when it ended while the caller waited (CG-G10-1 interim rule 4).
@@ -595,11 +681,34 @@ class MiniserverClient:
         """Close the session: idempotent and latching; sends no ``killtoken`` (transport §7.6, §8.2).
 
         During a back-off or a pass it ends the session within one tick; the
-        final event is ``ConnectionChanged(CLOSED)``.
+        final event is ``ConnectionChanged(CLOSED)``. The rules of §7.6:
+
+        * Every call, first, second or concurrent, waits for the one teardown.
+        * Outside a callback it returns once ``ConnectionChanged(CLOSED)`` has
+          been delivered. Awaited from a callback (or a task it created) it
+          returns once the connection is closed, and ``CLOSED`` is delivered
+          after that callback returns.
+        * It never swallows its caller's cancellation: the teardown still
+          finishes, but the running callback is cancelled and every event not
+          yet delivered, ``CLOSED`` included, is dropped.
         """
-        if self._closed:
-            return
-        self._closed = True
+        teardown = self._teardown
+        if teardown is None:
+            self._closed = True
+            teardown = asyncio.create_task(self._close_now(), name="aioloxone-close")
+            self._teardown = teardown
+        in_dispatch = self._in_dispatch()
+        try:
+            await asyncio.shield(teardown)
+            if not in_dispatch:
+                await self._dispatch_drained()
+        except asyncio.CancelledError:
+            if not in_dispatch:
+                self._stop_dispatch()
+            raise
+
+    async def _close_now(self) -> None:
+        """Run the one teardown (transport §7.6 rule 1); it never waits for the dispatcher."""
         await self._supervisor.close()
         await self._end_pass()
         await self._set_state(ConnectionState.CLOSED)
@@ -1135,9 +1244,9 @@ class MiniserverClient:
         main = self._main
         if main is not None and not main.done():
             main.cancel()
-            if main is not asyncio.current_task():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await main
+            # asyncio.wait never raises for the session task's own ending, so only the
+            # caller's own cancellation can leave here (transport §7.6 rule 4).
+            await asyncio.wait({main})
         await self._close_channel()
 
     # ------------------------------------------------------------- auth
@@ -1539,37 +1648,135 @@ class MiniserverClient:
             self._tables_done.set()
 
     async def _apply_state(self, uuid: str, value: StateValue) -> None:
-        """Store a confirmed value, settle read-backs, deliver to subscribers when armed."""
+        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1)."""
         self._states[uuid] = value
         for waiter in self._verify_waiters.pop(uuid, []):
             if not waiter.done():
                 waiter.set_result(value)
         if self._delivering:
-            for callback in list(self._state_subscribers.get(uuid, ())):
-                await self._invoke(callback, value)
+            self._enqueue(_StateDelivery(uuid, value))
 
-    # ------------------------------------------------------------- dispatch
+    # ------------------------------------------------------------- dispatch (transport §4.4)
 
     async def _emit(self, event: SessionEvent) -> None:
-        """Deliver one event to the event subscribers and its filtered views."""
-        targets = list(self._event_subscribers)
-        if isinstance(event, ConnectionChanged):
-            targets += self._connection_subscribers
-        elif isinstance(event, StructureChanged):
-            targets += self._structure_subscribers
-        for callback in targets:
-            await self._invoke(callback, event)
+        """Queue one event for the event subscribers and its filtered views; never waits (§4.4.1)."""
+        self._enqueue(event)
 
-    async def _invoke(self, callback: _CALLBACK, payload: object) -> None:
-        """Call one subscriber; await an awaitable; contain and log an exception once (CG-1)."""
+    def _enqueue(self, item: _Item) -> None:
+        """Append one item and make sure a dispatcher will take it (transport §4.4.1-§4.4.2, §4.4.7)."""
+        if self._dispatch_stopped:
+            # A cancelled close() dropped delivery for good (§7.6 rule 4).
+            if isinstance(item, asyncio.Future) and not item.done():
+                item.set_result(None)
+            return
+        self._queue.append(item)
+        if len(self._queue) >= tuning.DISPATCH_BACKLOG_WARN and not self._backlog_warned:
+            self._backlog_warned = True
+            _LOGGER.warning("the subscriber backlog reached %d events; a callback is slow", len(self._queue))
+        dispatcher = self._dispatcher
+        if dispatcher is None or dispatcher.done():
+            self._dispatcher = asyncio.create_task(self._dispatch(), name="aioloxone-dispatch")
+        else:
+            self._wake_dispatcher()
+
+    def _wake_dispatcher(self, _: object = None) -> None:
+        """Wake an idle dispatcher: an item arrived, or the session task ended."""
+        wake = self._wake
+        if wake is not None and not wake.done():
+            wake.set_result(None)
+
+    def _session_alive(self) -> bool:
+        """Return whether a session task runs: the dispatcher stays while one does (§4.4.2)."""
+        return self._main is not None and not self._main.done()
+
+    async def _dispatch(self) -> None:
+        """Deliver queued items in order; return once the queue is empty and no session task is alive (§4.4.2)."""
+        loop = asyncio.get_running_loop()
+        while True:
+            while self._queue:
+                item = self._queue.popleft()
+                if not self._queue:
+                    self._backlog_warned = False  # the warning re-arms once the queue is empty (§4.4.7)
+                if isinstance(item, asyncio.Future):
+                    if not item.done():
+                        item.set_result(None)  # a barrier: everything before it was delivered
+                    continue
+                for listeners, callback in self._targets(item):
+                    if callback in listeners:  # an unsubscribed callback never starts again
+                        await self._deliver(callback, item.value if isinstance(item, _StateDelivery) else item)
+            if not self._session_alive():
+                return
+            wake: asyncio.Future[None] = loop.create_future()
+            self._wake = wake
+            try:
+                await wake
+            finally:
+                self._wake = None
+
+    def _targets(self, item: _StateDelivery | SessionEvent) -> list[tuple[list[_CALLBACK], _CALLBACK]]:
+        """Return who receives ``item``: the subscribers registered now, with the list each came from."""
+        if isinstance(item, _StateDelivery):
+            listeners = self._state_subscribers.get(item.uuid, [])
+            return [(listeners, callback) for callback in listeners]
+        targets = [(self._event_subscribers, callback) for callback in self._event_subscribers]
+        if isinstance(item, ConnectionChanged):
+            targets += [(self._connection_subscribers, callback) for callback in self._connection_subscribers]
+        elif isinstance(item, StructureChanged):
+            targets += [(self._structure_subscribers, callback) for callback in self._structure_subscribers]
+        return targets
+
+    async def _deliver(self, callback: _CALLBACK, payload: object) -> None:
+        """Call one subscriber in dispatch context; await what it returns when awaitable (§4.4.3-§4.4.4, CG-1)."""
+        token = _DISPATCHING.set(self)
         try:
             result = callback(payload)
             if inspect.isawaitable(result):
                 await result
-        except Exception:  # noqa: BLE001 - CG-1: a subscriber's failure never ends the session
-            if id(callback) not in self._failed_subscribers:
-                self._failed_subscribers.add(id(callback))
-                _LOGGER.warning("a subscriber callback raised; delivery continues", exc_info=True)
+        except asyncio.CancelledError as exc:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise  # a cancelled close() stops the dispatcher (§7.6 rule 4)
+            self._log_failure(callback, exc)
+        except Exception as exc:  # noqa: BLE001 - CG-1: a subscriber's failure never ends the session
+            self._log_failure(callback, exc)
+        finally:
+            _DISPATCHING.reset(token)
+
+    def _log_failure(self, callback: _CALLBACK, error: BaseException) -> None:
+        """Log a raising callback once per callback object, at WARNING (§4.4.4)."""
+        if id(callback) not in self._failed_subscribers:
+            self._failed_subscribers.add(id(callback))
+            _LOGGER.warning("a subscriber callback raised; delivery continues", exc_info=error)
+
+    def _in_dispatch(self) -> bool:
+        """Return whether the caller runs in this session's dispatch context (§4.4.6)."""
+        return _DISPATCHING.get() is self
+
+    async def _barrier(self) -> None:
+        """Wait until everything queued so far was delivered; skipped in dispatch context (§4.4.6)."""
+        if self._in_dispatch() or self._dispatch_stopped:
+            return
+        marker: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._enqueue(marker)
+        await marker
+
+    async def _dispatch_drained(self) -> None:
+        """Wait until the dispatcher delivered everything and returned: ``close()``'s barrier (§7.6 rule 2)."""
+        self._wake_dispatcher()
+        dispatcher = self._dispatcher
+        if dispatcher is not None and not dispatcher.done():
+            await asyncio.wait({dispatcher})
+
+    def _stop_dispatch(self) -> None:
+        """Cancel the running callback and drop what is queued: a cancelled ``close()`` (§7.6 rule 4)."""
+        self._dispatch_stopped = True
+        dispatcher = self._dispatcher
+        if dispatcher is not None and not dispatcher.done():
+            dispatcher.cancel()
+        while self._queue:
+            item = self._queue.popleft()
+            if isinstance(item, asyncio.Future) and not item.done():
+                item.set_result(None)  # a waiting barrier is released, not left hanging
 
     # ------------------------------------------------------------- sending
 
