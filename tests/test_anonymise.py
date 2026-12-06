@@ -1007,3 +1007,85 @@ def test_a15c_weather_field_type_names_are_protocol_labels() -> None:
     names = [field["name"] for field in out["weatherServer"]["weatherFieldTypes"]]
     assert names == [field["name"] for field in document["weatherServer"]["weatherFieldTypes"]]
     assert "temperature" in names
+
+
+# --------------------------------------------------------------------------- WP-P.11a: M10, location values
+
+#: A control state whose name is astronomical (invented control, invented uuids).
+SUN_CONTROL = "0b0c0d0e-0f10-1112-1314151617181a00"
+SUN_AZIMUTH = "0b0c0d0e-0f10-1112-1314151617181a01"
+
+
+def house_with_a_sun_control() -> dict[str, Any]:
+    document = house()
+    document["controls"][SUN_CONTROL] = {
+        "name": "Zon Synthetica",
+        "type": "InfoOnlyAnalog",
+        "uuidAction": SUN_CONTROL,
+        "defaultRating": 0,
+        "isSecured": False,
+        "states": {"sunAzimuth": SUN_AZIMUTH},
+    }
+    return document
+
+
+def global_state(document: dict[str, Any], name: str) -> str:
+    state: str = document["globalStates"][name]
+    return state
+
+
+@pytest.mark.parametrize("name", ["sunrise", "sunset", "miniserverTime"])
+def test_p11a_location_values_in_the_value_table_are_replaced(name: str) -> None:
+    anonymiser = Anonymiser(3)
+    document = house_with_a_sun_control()
+    anonymiser.structure(document)
+    location = global_state(document, name)
+    frame = table(
+        MessageType.VALUE_TABLE,
+        encode_value_table(
+            [
+                StateEntry(uuid=PLAIN_STATE, value=42.5),
+                StateEntry(uuid=location, value=470.0),
+                StateEntry(uuid=SUN_AZIMUTH, value=187.25),
+            ]
+        ),
+    )
+
+    out = anonymiser.frame(frame)
+
+    assert isinstance(out, bytes)
+    assert decode_value_table(out[8:]) == [
+        StateEntry(uuid=anonymiser.uuid(PLAIN_STATE), value=42.5),
+        StateEntry(uuid=anonymiser.uuid(location), value=0.0),
+        StateEntry(uuid=anonymiser.uuid(SUN_AZIMUTH), value=0.0),
+    ]
+    assert anonymiser.report().as_dict()["location_values"] == 2
+    anonymiser.self_check(out)
+
+
+def test_p11a_a_location_value_in_the_text_table_is_pseudonymised() -> None:
+    anonymiser = Anonymiser(3)
+    document = house_with_a_sun_control()
+    anonymiser.structure(document)
+
+    out = anonymiser.frame(text_frame(global_state(document, "sunset"), "16:54"))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("name", ["sunrise", "sunset"])
+def test_p11a_the_self_check_refuses_a_surviving_location_value(name: str) -> None:
+    anonymiser = Anonymiser(3)
+    document = house_with_a_sun_control()
+    anonymiser.structure(document)
+    remapped = anonymiser.uuid(global_state(document, name))
+    value_frame = table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=remapped, value=470.0)]))
+    text_table_frame = text_frame(remapped, "07:50")
+
+    for frame in (value_frame, text_table_frame):
+        with pytest.raises(AnonymiserLeakError) as caught:
+            anonymiser.self_check(frame)
+        assert caught.value.hits == {"location": 1}
+    anonymiser.self_check(table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=remapped, value=0.0)])))

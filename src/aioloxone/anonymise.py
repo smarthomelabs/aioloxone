@@ -84,7 +84,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "1"
+ANONYMISER_VERSION: Final[str] = "2"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
@@ -380,6 +380,18 @@ _CIPHER_WRAPPERS: Final[tuple[str, ...]] = ("/enc/", "/fenc/")
 _NIL_HEX: Final[str] = "0" * 32
 _PUBLIC_IPS: Final[frozenset[str]] = frozenset({"0.0.0.0", "255.255.255.255"})  # noqa: S104 - matched, never bound
 _LOOPBACK_PREFIX: Final[str] = "127."
+#: State names whose *values*, read beside the recording date, place the house
+#: (finding L-M10): sunrise and sunset give latitude by day length and
+#: longitude by solar noon; dawn, dusk, the sun's position, the Miniserver's
+#: local clock and any time-zone offset do the same. ``globalStates.sunrise``
+#: and ``sunset`` are documented members (structure SR-3.3 [D]); the rest are
+#: a fail-safe name rule [policy]. Matched case-insensitively anywhere in a
+#: state name (``sunAzimuth``, ``sunsetOffset``).
+_LOCATION_STATE: Final = re.compile(
+    r"sunrise|sunset|dawn|dusk|twilight|azimuth|elevation|altitude|latitude|longitude"
+    r"|sun_?(?:position|height|angle)|time_?zone|utc_?offset|tz_?offset|miniservertime",
+    re.IGNORECASE,
+)
 
 
 class AnonymiserError(ValueError):
@@ -478,6 +490,29 @@ def _is_private_ipv6(text: str) -> bool:
     return not (address in _DOCUMENTATION_V6 or address.is_loopback or address.is_unspecified)
 
 
+def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
+    """Return the uuids of every state whose name places the house (:data:`_LOCATION_STATE`).
+
+    Reads ``globalStates`` and every ``states`` map anywhere outside ``msInfo``
+    (controls, sub-controls, unknown sections alike), lower-cased.
+    """
+    found: set[str] = set()
+    pending: list[tuple[str, object]] = [(key, value) for key, value in document.items() if key != "msInfo"]
+    while pending:
+        key, node = pending.pop()
+        if isinstance(node, list):
+            pending.extend((key, item) for item in node)
+        elif isinstance(node, dict):
+            if key in {"globalStates", "states"}:
+                found.update(
+                    uuid.lower()
+                    for name, uuid in node.items()
+                    if isinstance(uuid, str) and _LOCATION_STATE.search(str(name)) is not None
+                )
+            pending.extend((str(child_key), child) for child_key, child in node.items())
+    return found
+
+
 def _remap_keys(anonymiser: Anonymiser, text: str) -> str:
     """Remap the uuids inside a key or a protocol value and change nothing else."""
     return _UUID.sub(lambda match: anonymiser.uuid(match[0]), text)
@@ -507,6 +542,7 @@ class Anonymiser:
         }
         self._pseudonyms: set[str] = set()
         self._credentials: frozenset[str] = frozenset()
+        self._location: frozenset[str] = frozenset()
         self._free_text: frozenset[str] = frozenset()
         self._vocabulary: set[str] = set()
         self._counts: Counter[str] = Counter()
@@ -556,6 +592,7 @@ class Anonymiser:
             for uuid, (control, state) in index.state_owners.items()
             if state.lower() in _FREE_TEXT_STATES.get(control.type.lower(), frozenset())
         )
+        self._location = frozenset(_location_state_uuids(document))
         self._collect(document)
         self._compile_names()
         result = self._rewrite_document(document)
@@ -1053,7 +1090,17 @@ class Anonymiser:
 
     def _value_table(self, body: bytes) -> bytes:
         entries = self._decoded(decode_value_records(body))
-        return encode_value_table(replace(entry, uuid=self._map_uuid(entry.uuid)) for entry in self._kept(entries))
+        return encode_value_table(
+            replace(entry, uuid=self._map_uuid(entry.uuid), value=self._state_value(entry.uuid, entry.value))
+            for entry in self._kept(entries)
+        )
+
+    def _state_value(self, uuid: str, value: float) -> float:
+        """Keep a value-table value, except a location state's, which becomes ``0`` (finding L-M10)."""
+        if uuid.lower() not in self._location:
+            return value
+        self._counts["location_values"] += 1
+        return 0.0
 
     def _text_table(self, body: bytes) -> bytes:
         entries = self._decoded(decode_text_records(body))
@@ -1076,7 +1123,9 @@ class Anonymiser:
         reader's codes and history, an intercom's address — is never kept.
         """
         scrubbed = self.scrub_text(text)
-        if uuid.lower() not in self._free_text and scrubbed == text and _safe_state_text(text):
+        if uuid.lower() in self._location:
+            self._counts["location_values"] += 1
+        elif uuid.lower() not in self._free_text and scrubbed == text and _safe_state_text(text):
             return text
         self._counts["texts"] += 1
         return self._keep(f"Text {self._digest('text', text)[:6]}")
@@ -1237,5 +1286,9 @@ class Anonymiser:
             if original in self._credentials:
                 hits["credential"] += 1
             text = getattr(entry, "text", None)
+            if original in self._location and (
+                getattr(entry, "value", 0.0) != 0.0 or (isinstance(text, str) and text not in self._pseudonyms)
+            ):
+                hits["location"] += 1
             if isinstance(text, str):
                 self._check_string(text, hits, vocabulary)
