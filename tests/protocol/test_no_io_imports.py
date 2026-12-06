@@ -230,6 +230,24 @@ def test_the_package_root_still_binds_nothing() -> None:
     assert [node for node in tree.body if not isinstance(node, ast.Expr)] == []
 
 
+def test_the_frame_encoders_import_only_the_standard_library_and_the_protocol() -> None:
+    """``encoding.py`` is sans-I/O too: stdlib modules and the protocol's own, nothing else.
+
+    ``encoding.py`` was moved here from the test kit by WP-L.10 (review P.0 m30)
+    and is not in the WP-R.3 row, so the clock, logger, coroutine and
+    environment tests above never see it. The move exists so importing it pulls
+    in nothing but the standard library and the protocol core — in particular
+    no part of ``aioloxone.testing`` — and this asserts exactly that: every
+    import is a stdlib module, ``__future__`` or under ``aioloxone.protocol``.
+    The set of stdlib names comes from the interpreter itself, so a newly
+    added module cannot pass by accident.
+    """
+    allowed_lane = frozenset({"__future__"}) | frozenset(sys.stdlib_module_names)
+    imported = _imported_names(_tree(PROTOCOL_DIR / "encoding.py"))
+    outside = sorted(name for name in imported if name.split(".")[0] not in allowed_lane)
+    assert all(name == "aioloxone.protocol" or name.startswith("aioloxone.protocol.") for name in outside), outside
+
+
 # ---------------------------------------------------------------------------
 # ``const.py``: every value the spec states, pinned as a value
 # ---------------------------------------------------------------------------
