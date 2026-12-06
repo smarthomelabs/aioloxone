@@ -33,6 +33,7 @@ Fix round: `~/github/wt/P.0/reports/L.6-review.md` — items 1–16, see
 |`f24056d` docs: tighten the fake page's boundaries to what the code does|L.6b 13|
 |`379f38a` docs: record the three stale testing-spec entries|L.6b 14|
 |`adbc535` docs: state the callback logging as _invoke does it|L.6b 16|
+|`5245719` docs: say what each page does when the code and the spec differ|L.6b framing|
 |`docs: rebuild the report's citations and its code-vs-spec list`|L.6b 4, 15|
 |`docs: record the L.6b round in the report`|L.6b mapping|
 
@@ -236,6 +237,13 @@ row. Docs only: `docs/protocol/auth.md`,
 |14|A "Where `docs/spec/testing.md` is behind the kit" section: the `?autht=` file-family row, the weather-empty row, and the `ll_code_401` clock, each with the code that contradicts it|`379f38a`|
 |15|The M17/M18 tables above: `request_kill` at `auth.py:777` with its send/discard at `:841-852` and the 401/423/477 branches at `:997-1018`; `TOKEN_REFRESH_MIN_DELAY` at `auth.py:92` and the delay code through `:377`; the `AUTH_TIMEOUT` row no longer claims "held until cleared" and cites `:1190-1201`; citations added for the file, expiry and reply-shape rules; the gate summary says `test_citations.py:188` verifies the auth page's exemption|`docs: rebuild the report's citations and its code-vs-spec list`|
 |16|[PRE-EXISTING] `docs/contract.md`: the callback rule states the real logging — one fixed line with `exc_info=True`, once per callback id, no redaction of the exception text, and the consequence for a callback that raises|`adbc535`|
+
+The two pages' opening sentences ("where they disagree, the spec wins")
+were no longer the whole rule once the round documented differences where
+the code is ahead, so `5245719` restates them: the page describes the
+code's behaviour, names the disagreement and points at where the list
+lives. That commit also names `MiniserverSession._whole_fenc_reply` and
+imports the three names the non-pytest snippet uses.
 
 ### Gates for this round
 
