@@ -125,12 +125,18 @@ recorded here, and LC-F.6-1 settles it (§4.5).
 | `jdev/sps/ios/{hash}/{uuid}/{action}` | `ios` | `enc` | secured state change; the hash is a secret, never a log line, key or repr (§6.1, §7.4a, §9.1) |
 | `jdev/sps/io/{uuid}/securedDetails` | `secured_details` | `fenc` | the reply carries stream/SIP credentials — that is why the response value is encrypted too; never logged, serialised or cached (§6.6) |
 
-The form rule (§7.6): every command whose **reply** carries a secret
-rides `fenc`, every command whose **request** carries a secret rides at
-least `enc`, and only `keyexchange` plus the pre-auth token-auth
-`getkey` travel plain — over `ws` and `wss` alike (§7.6a). The table is
-one constant map (`COMMAND_ENCRYPTION_FORM` +
-`command_encryption_form(word, pre_auth=…)`).
+The form rule (§7.6) for the **auth commands of the socket**: every one
+whose **reply** carries a secret rides `fenc`, every one whose **request**
+carries a secret rides at least `enc`, and within this set only
+`keyexchange` plus the pre-auth token-auth `getkey` travel plain — over
+`ws` and `wss` alike (§7.6a). The table is one constant map
+(`COMMAND_ENCRYPTION_FORM` + `command_encryption_form(word, pre_auth=…)`).
+
+Plain is not exclusive to those two commands: the same map carries `io`,
+`enablebinstatusupdate` and `keepalive` as `plain`, and the `?autht=` file
+reads are plain HTTP GETs (transport §5.7). What the rule constrains is
+that no secret-bearing command drops below its row — the transport may
+encrypt an ordinary command the table calls plain, never the reverse.
 
 `percent_encode_credential` escapes everything outside unreserved
 characters (letters, digits, `-._~`) as UTF-8, so `/`, `?`, `#`, `%` and
@@ -197,9 +203,17 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 - **Fresh key per command** (§4.4a), and the **first `401` on any token
   command is not a dead token**: whatever the key's age, the machine
   issues a fresh `getkey` and retries the same command once, keeping the
-  token. The old age-gated retry (`TOKEN_KEY_MAX_AGE`) is retired — its
-  [X] anchor turned out to be dead code — and `key_issued_at` is stored
-  as diagnostic metadata only, stamped on the key reply (§4.4a).
+  token. "Any token command" is the three that share the §4.7 handler —
+  `authwithtoken`, `checktoken` and `refreshjwt`
+  (`auth.py:_token_command_failure`, reached from `_token_check_reply`
+  and `_refresh_reply`). **`killtoken` is deliberately not one of them:**
+  the kill transition leaves `TOKEN_KEY` for `IDLE` when the key reply
+  lands, so the kill's own reply is dropped with `reply-in-wrong-state`
+  (`auth.py:_token_key_reply`, `on_reply`) and a `401` on a kill never
+  spends a retry — kill is best-effort by design. The old age-gated
+  retry (`TOKEN_KEY_MAX_AGE`) is retired — its [X] anchor turned out to
+  be dead code — and `key_issued_at` is stored as diagnostic metadata
+  only, stamped on the key reply (§4.4a).
 - **`authwithtoken` success** is a `Code 200` envelope (object or string
   value) or the bare-JSON-string [I] variant (§4.5). Three reply shapes
   matter to the stored expiry, and the code treats them differently:
@@ -235,7 +249,10 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   at the next point — after `TOKEN_REFRESH_MAX_FAILURES` (3) the attempt
   fails with the token kept and the transport reports a connection-class
   failure, never `AUTH_REQUIRED`. A close while `REFRESHING` counts as
-  one failure and returns to `IDLE` with the token kept. **A failed
+  one failure: below the limit the machine returns to `IDLE` and fails
+  the pass as `connection-lost`; the increment that fills the limit ends
+  the attempt in `FAILED` with reason `token-refresh-failed` instead,
+  the token still kept (`auth.py:_close`, `_refresh_exhausted`). **A failed
   refresh never sends `killtoken`** (AGENTS.md invariant).
 - **Invalid token** (§4.7, one table): second `401` or `477` → the token
   is **dropped locally, never killed**, and exactly one password login
@@ -269,9 +286,18 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   never on reload, errors or failed refreshes. On an authenticated
   socket its own `getkey` precedes it (the old "run one `getkey2`
   first" escape hatch for a lost key is **gone** — every token command
-  rides a fresh key); with no socket it sends nothing, discards the
-  local copy and emits `TokenKilled`. Any reply code completes the kill
-  on our side (`Code 200` proves nothing [O]); kill is best-effort.
+  rides a fresh key). **The order is part of the rule:** when the key
+  reply lands, the machine clears its own token copy, emits
+  `TokenKilled` and returns to `IDLE` in the same action list that
+  carries the `killtoken` `Send` (`auth.py:_token_key_reply` →
+  `_kill_locally`), so the token is gone locally before the command
+  reaches the wire; the transport drops its persisted view after it has
+  driven those actions, or after catching their error
+  (`session.py:kill_token`), so a failed send leaves no stored token
+  either. With no socket (`IDLE` or `FAILED` while holding a token) it
+  sends nothing, discards the local copy and emits `TokenKilled`. Any
+  reply code completes the kill on our side (`Code 200` proves nothing
+  [O]); kill is best-effort.
 - **Firmware floor 10.2** (§4.9): token acquisition over this transport
   exists only as `getjwt`, and the machine has no pre-JWT path; a
   bootstrap below 10.2 (field `jdev/cfg/apiKey`) is reported
