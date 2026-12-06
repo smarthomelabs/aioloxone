@@ -1,9 +1,10 @@
-# P.1d → owner: replace the similarity allow-list — facts + import boilerplate + language idioms
+# P.1e → owner: replace the similarity allow-list — facts + import boilerplate + language idioms
 
 Text-only proposal (WP-P.1, owner decision). Nothing here is applied by the
 package. The block at the bottom is the **complete replacement** for
 `scripts/provenance/allowlist.toml` (protected path; owner applies it).
-**Rev 3** (P.1d) supersedes revs 1 and 2 of this file. It also supersedes
+**Rev 4** (P.1e) supersedes revs 1 to 3 of this file; it differs from rev 3
+only by dropping `idiom-enum-literal-of-spec-words` (see Part 3). It also supersedes
 patches `45-climate-automatic-modes-allowlist.patch` and
 `46-p1-allowlist-drop-unused-entries.patch`: both are diffs against the old
 `allowlist.toml`, which this replacement overwrites whole, so neither applies
@@ -45,7 +46,7 @@ dumped from **this repository's own masked token stream** with
 
 ## Part 3, the idioms — for the owner's ruling
 
-Seven entries. Each row says where the sequence occurs in `src`/`tests`
+Six entries. Each row says where the sequence occurs in `src`/`tests`
 ("fires") and what the gate reports when that one entry is removed from this
 list (report mode, all three refs, targets `src tests`). Entries are global:
 a sequence is masked wherever it occurs, and every 30-token window touching it
@@ -57,13 +58,12 @@ is dropped.
 | `idiom-annotated-empty-container` | `N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]` | 3× in `testing/server.py` | `testing/server.py` 779-781 (1 hit, 0.04 %); flagged 0 |
 | `idiom-exception-class-only-docstring` | `class N ( N ) :` ×3 | 11× in 3 files: `errors.py` 7, both golden fixtures 2 each | **`errors.py` 74-165 flagged** (3 hits, 3.06 %) |
 | `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 (rev 2: ×3) | 24× in 6 files: `transport/rules.py`, `tests/protocol/test_auth.py` 17, `tests/structure/test_parse.py` 2, `tests/test_redaction.py`, `tests/transport/test_vectors.py`, `tests/controls/test_climate.py` | **`transport/rules.py` 46-52 flagged** (2 hits, 1.27 %); under threshold: `test_climate.py` 1684-1689, `test_auth.py` 1312-1318, `test_parse.py` 66-70, `test_redaction.py` 113-118, `test_vectors.py` 179-184 |
-| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× in 4 files: `controls/shading.py` 7, `controls/intercom.py` 2, `structure/model.py` 3, `tests/controls/test_security.py` 12 | `tests/controls/test_security.py` 454-459, 462-467 (2 hits, 0.20 %); flagged 0 |
-| `idiom-enum-literal-of-spec-words` | `class N ( N ) : N = S N = S N = S N = S class N ( N ) :` (rev 2: `N = S` ×5) | 1×, `controls/security.py` (`SmokeCause`, then the `NfcHistoryType` header) | `controls/security.py` 128-148 (2 hits, 0.39 %); flagged 0 |
+| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× in 4 files: `controls/shading.py` 7, `controls/intercom.py` 2, `structure/model.py` 3, `tests/controls/test_security.py` 12 `controls/shading.py` 166-181 (3 hits; with the visible 728-732 hit the file goes from 0.20 % to 0.78 % against the 1.00 % line) and `tests/controls/test_security.py` 454-459, 462-467 (2 hits, 0.20 %); flagged 0. Not needed for flagged 0, but it is the entry that keeps `shading.py` furthest from the threshold, and in substance it is a number-to-member protocol table |
 | `idiom-table-of-bare-values` | `N . N : N ,` ×3 | 12× in 2 files: `tests/testing/test_faults.py` 10, `anonymise.py` 2 | `tests/testing/test_faults.py` 264-269 (1 hit, 0.16 %); flagged 0 |
 
-Removing all seven: flagged 2 (`errors.py`, `transport/rules.py`) and 11 more
+Removing all six: flagged 2 (`errors.py`, `transport/rules.py`) and 11 more
 files with hits under the threshold (besides the visible `shading.py` window). Only two entries prevent a flag; the
-other five hide hits that would stay under the threshold — the owner may drop
+other four hide hits that would stay under the threshold — the owner may drop
 any of them and accept the visible hit, as this round did for the window
 contact reader.
 
@@ -74,11 +74,17 @@ shape hit, 0.20 %, under the threshold; the code is unchanged from `main`) and
 `idiom-strict-integer-parse` (the `tests/controls/test_weather.py` oracle is
 rewritten in its own form and no longer matches).
 
+Dropped in rev 4 (review P.1d): `idiom-enum-literal-of-spec-words`. Rev 3
+had narrowed it to the token sequence of one place in one file, spanning two
+classes (`SmokeCause` and the header of `NfcHistoryType`) — the same kind of
+entry as the dropped `idiom-type-guarded-row-reader`. Without it
+`controls/security.py` 128-148 stays visible as two shape hits (0.39 %), under
+the threshold; the code is unchanged.
+
 Narrowed in rev 3: `idiom-dict-literal-of-attribute-reads` from three rows to
 five — the fewest that still cover its named tables; three rows also fired in
 `cli/formatters.py`, `protocol/auth.py` and `transport/policy.py`, which hit
-nothing. `idiom-enum-literal-of-spec-words` from any five string constants
-(30 occurrences in 10 files) to the one sequence that covers its hits.
+nothing.
 
 ## Part 2, the import headers
 
@@ -99,12 +105,13 @@ same commit without changing a flag.
 
 With this replacement as the only allow-list, over `src` and `tests` against
 all three corpora (`reference@d266d8e`, `reference-current@upstream/master`,
-`history@HEAD:legacy`), at `08ce206`:
+`history@HEAD:legacy`), at `7ea7857` (rev 4):
 
 - report mode: `scan similarity: ran, flagged 0`. Every JSON counter (`hits`,
   `excused`, `inherited`, `baseline_excused`) is zero for every file except
-  one shape hit in `controls/shading.py` 728-732 (0.20 %, left visible on
-  purpose). `masked` windows remain in 50 files (shape) and 8 (exact).
+  two, left visible on purpose: one shape hit in `controls/shading.py`
+  728-732 (0.20 %) and two in `controls/security.py` 128-148 (0.39 %).
+  `masked` windows remain in 49 files (shape) and 8 (exact).
 - blocking mode (`--blocking --prerewrite 7de6aed`): `scan similarity: ran,
   flagged 0`, `scan prerewrite: ran, flagged 78`, `scan citations: ran,
   flagged 18`, exit 1. With the **old** shipped list the same run measures
@@ -205,10 +212,9 @@ reason = "The close faults of docs/spec/testing.md §4.2 mapped to the close cod
 # shape, and the reason names every file it fires in: a property returning one
 # attribute, an annotated empty-container initialiser, a run of exception
 # classes with only a docstring, a five-row dict literal of attribute reads,
-# a dict literal of spec numbers, a four-member string enum, a table of bare
-# values. Every token sequence below was dumped from THIS repository's own
-# masked token stream (similarity.py --show-shapes), never from a reference
-# file.
+# a dict literal of spec numbers, a table of bare values. Every token
+# sequence below was dumped from THIS repository's own masked token stream
+# (similarity.py --show-shapes), never from a reference file.
 [[allow]]
 id = "reexport-header-src-aioloxone"
 pass = "shape"
@@ -481,13 +487,6 @@ pass = "shape"
 tokens = "# : N . N , # : N . N , # : N . N ,"
 shape = "# : N . N , # : N . N , # : N . N ,"
 reason = "language idiom: a dict literal keyed by protocol numbers with enum-member values, three rows in a row: the document's table typed out as data. It fires in the animation tables of src/aioloxone/controls/shading.py, in src/aioloxone/controls/intercom.py, src/aioloxone/structure/model.py and in the NFC pins of tests/controls/test_security.py."
-
-[[allow]]
-id = "idiom-enum-literal-of-spec-words"
-pass = "shape"
-tokens = "class N ( N ) : N = S N = S N = S N = S class N ( N ) :"
-shape = "class N ( N ) : N = S N = S N = S N = S class N ( N ) :"
-reason = "language idiom: a StrEnum whose members are the documented wire words. The shape is one class header, four members and the next class header: SmokeCause's four cause words followed by the NfcHistoryType header in src/aioloxone/controls/security.py, the only place it fires; the words themselves are protocol facts."
 
 [[allow]]
 id = "idiom-table-of-bare-values"
