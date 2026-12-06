@@ -1568,3 +1568,67 @@ async def test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap(
         await running
         await settle()
         assert _aioloxone_tasks(before) == set()
+
+
+async def test_c4_a_stopped_dispatcher_unwinds_before_the_retry_delivers(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """P.6b review 4 (§3.7, §4.4.2): the cancelled first arm's dispatcher never releases the retry's barrier.
+
+    The old callback is held in its cancellation cleanup while the retry's
+    ``connect()`` runs; the retry's first event waits until the old dispatcher
+    has unwound, and ``connect()`` returns only after that event was delivered.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http, initial_tables_window=0.3)
+        clients.append(client)
+        await client.connect()
+        order: list[str] = []
+        started = asyncio.Event()
+        cleanup = asyncio.Event()
+
+        async def unwinds_slowly(value: StateValue) -> None:
+            if started.is_set():
+                return
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await cleanup.wait()
+                order.append("old unwound")
+                raise
+
+        held = asyncio.Event()
+        retry_seen = asyncio.Event()
+
+        async def holds_the_retry(event: SessionEvent) -> None:
+            if isinstance(event, StructureChanged) and not retry_seen.is_set():
+                retry_seen.set()
+                order.append("retry delivery")
+                await held.wait()
+
+        client.subscribe(SWITCH_STATE_UUID, unwinds_slowly)
+        _without_text_table(fake)
+        arming = asyncio.create_task(client.start_updates())
+        await started.wait()
+        arming.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await arming
+        client.subscribe_events(holds_the_retry)
+        fake.config.initial_tables = (MessageType.VALUE_TABLE, MessageType.TEXT_TABLE)
+        fake.set_last_modified(NEW_MARKER)  # the retry announces a new structure: one event to hold
+        retry = asyncio.create_task(client.connect())
+        await eventually(
+            lambda: any(isinstance(item, StructureChanged) for _, item in client._queue) or retry_seen.is_set()
+        )
+        await settle()
+        assert order == []  # the old dispatcher is still unwinding: nothing of the retry is delivered yet
+        cleanup.set()
+        await eventually(retry_seen.is_set)
+        await settle()
+        assert order == ["old unwound", "retry delivery"]
+        assert not retry.done()  # its barrier sits behind the held delivery, never released by the old task
+        held.set()
+        await retry
+        await client.start_updates()
+        assert client.state is ConnectionState.CONNECTED

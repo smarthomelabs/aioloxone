@@ -375,6 +375,9 @@ class MiniserverClient:
         self._queue: deque[tuple[int, _Item]] = deque()
         self._position = 0
         self._dispatcher: asyncio.Task[None] | None = None
+        # Dispatchers stopped without the latch that are still unwinding: the
+        # next one waits for them before it delivers (review P.6b item 4).
+        self._retired: set[asyncio.Task[None]] = set()
         self._wake: asyncio.Future[None] | None = None
         self._dispatch_stopped = False
         self._generation = 0
@@ -1883,12 +1886,20 @@ class MiniserverClient:
         Returns once the queue is empty and no session task is alive — at once
         on an empty queue without ``linger`` (the teardown's final delivery,
         §7.6 rule 1) — or as soon as delivery was stopped, even between two
-        subscribers of one item. A dispatcher that ends any other way releases
-        every queued barrier marker, so no waiter is left hanging.
+        subscribers of one item. A dispatcher of the current generation that
+        ends any other way releases every queued barrier marker, so no waiter is
+        left hanging; a stopped one never touches the queue again.
+
+        It first waits until every stopped dispatcher has unwound: the running
+        callback it cancelled finishes its cleanup before the next delivery
+        starts (§3.7, review P.6b item 4).
         """
         loop = asyncio.get_running_loop()
         generation = self._generation
         try:
+            retired = self._retired - {asyncio.current_task()}
+            if retired:
+                await asyncio.wait(retired)
             while True:
                 while self._queue and self._delivers(generation):
                     position, item = self._queue.popleft()
@@ -1904,7 +1915,8 @@ class MiniserverClient:
                 finally:
                     self._wake = None
         except BaseException:
-            self._release_markers()
+            if generation == self._generation:
+                self._release_markers()  # a stopped dispatcher's markers were released by the stop
             raise
 
     async def _deliver_item(self, position: int, item: _Item, generation: int) -> None:
@@ -2046,6 +2058,9 @@ class MiniserverClient:
         dispatcher = self._dispatcher
         if dispatcher is not None and not dispatcher.done():
             dispatcher.cancel()
+            if not latch:
+                self._retired.add(dispatcher)
+                dispatcher.add_done_callback(self._retired.discard)
         if not latch:
             self._dispatcher = None
         self._release_markers()
