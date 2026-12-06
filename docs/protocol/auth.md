@@ -290,14 +290,37 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
   really sends is LC-A.4-1 (§7.3).
 - **Short final block:** right-pad the ciphertext with zeros to 16 bytes
   before decrypting (§7.3), and again in the `fenc` reply path (§7.7).
-- **Decrypting an `fenc` reply value** (§7.7): the value arrives as
-  plain base64, not percent-encoded [I — LC-R.2a-1; a percent-encoded
-  value is additionally accepted]; decode, pad, AES-256-CBC decrypt with
-  the session key and IV, `strip_reply_padding`, parse as a clear reply.
-  A value nothing accepts is `fenc-reply-unusable`, never an empty
-  success. A `401` on the request means "could not decrypt" [D v16
-  p. 27 step 14] — which is why the key exchange must be first on the
-  socket.
+- **Decrypting an `fenc` reply** (§7.7): the session accepts **two
+  shapes**, and only one of them has been observed.
+  - **The whole envelope as one cipher — [O 2026-11-11].** The house
+    Gen 1 (firmware 17.3.11.10) answered `getkey2` under `fenc` with a
+    364-byte text that is not JSON: base64 of 17 AES blocks, so the
+    whole `LL` reply was encrypted with the session key, not only its
+    value (`LIVE-CHECKS.md` `LC-R.2a-1`, result "Fail — a third shape,
+    fixed"). `Session._whole_fenc_reply` decrypts such a text only
+    while an `fenc` command is outstanding, and routes the plaintext
+    reply. A text that still does not parse — or that arrives with no
+    `fenc` command waiting or no session key — is discarded as
+    unsolicited (`session.py:_route_text`), never turned into a
+    failure.
+  - **The value alone — §7.7's accepted reading, not an observation
+    [I].** The value arrives as plain base64, not percent-encoded; a
+    percent-encoded value is additionally accepted. Decode, pad,
+    AES-256-CBC decrypt with the session key and IV,
+    `strip_reply_padding`, parse as a clear reply. No capture has ever
+    shown a value-only `fenc` reply; the shape is kept because the
+    value-only reading is what §7.2/§7.7 describe, and dropping it
+    would break a device that answers that way (`session.py`,
+    `_decode_reply`). An **invalid nonempty encrypted success value** on
+    this routed path is `fenc-reply-unusable`, never an empty success; a
+    non-200 reply whose value does not decrypt is passed through as it
+    arrived, because its code already says what happened.
+  - Spec §7.7 describes the value-only shape only; the whole-envelope
+    shape the code also handles is missing there. Recorded in
+    `docs/rework/reports/WP-L.6.md` under "code vs spec".
+  - A `401` on the request means "could not decrypt" [D v16 p. 27
+    step 14] — which is why the key exchange must be first on the
+    socket.
 - The public key arrives as base64 SPKI between `CERTIFICATE BEGIN/END`
   markers, on one line with no line breaks on the observed device [O +
   R]; the loader strips the markers, decodes, imports SPKI and rejects
