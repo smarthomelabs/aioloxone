@@ -35,6 +35,36 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
 
+- Clearing a text value works now. An empty action is a sendable segment —
+  it is how a cleared text input travels — so `Command(uuid=…, action="")`
+  is legal and `TextInput.text_input_command("")` builds it; whether
+  firmware accepts the trailing empty segment is live check **LC-A.9-9**
+  (WP-P.11).
+- A command argument that is not a real number refuses instead of doing
+  something surprising. `nan`, `inf` and `True` now raise
+  `LoxoneArgumentError` at every number-taking builder — dimmer positions,
+  colour pickers, media and tts volumes, presence and air-conditioning
+  durations — through one shared check, and no builder quietly retypes a
+  time argument any more: a malformed `override` end-time used to drop its
+  slot and a fractional timer interval used to become 0, which is the stop
+  form; durations now keep their fraction and their documented floor, and
+  the audio lane's private number formatter is gone in favour of the one
+  shared wire-number spelling. Breaking: `step_temperature_command(0)`
+  raises where it returned `""` — with the empty action sendable, the empty
+  string is no longer a safe "no command" marker.
+- `IntercomV2.answers` finally answers. It read the structure file's
+  name-to-uuid map, so it always returned `()`; it is now a static decoder
+  of the live state value, `IntercomV2.answers(value)`, and the new
+  `IntercomV2.answers_state_uuid` names the state to subscribe to
+  (breaking; the property never worked).
+- Discovery no longer blocks or trusts strangers. `discover()` runs on the
+  event loop instead of a worker thread, a cancelled search releases UDP
+  7071 immediately, and a reply counts only when it claims the very address
+  it arrived from — the reply text is unauthenticated and forgeable by
+  anyone on the network. Breaking for users of the test seams:
+  `discover(socket_factory=…, monotonic=…)` is gone; `target=` and `bind=`
+  (used loopback-only by the tests) replace them.
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session
