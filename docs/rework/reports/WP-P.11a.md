@@ -308,3 +308,178 @@ The report commit itself passed the same hooks when it was committed.
 * Did not change the weather table: forecasts are left as they are, and the checklist says so.
 * Did not exclude future recorded entries by pattern; recorded entries carry no name marker
   (§5.2 step 2).
+
+---
+
+# P.11b — fix round after the review (FIX FIRST)
+
+Brief: `~/github/wt/opencode/P.11b-prompt.md`; review: `P.11a-review.md` (Opus, FIX FIRST) and its
+probes, both in the orchestrator's reports folder. The owner's ruling on MI-4 (2026-12-06) arrived
+during the round and was added to it. Branch `wp/P.11a-anonymiser`, only added commits, base `bdc9fd4`.
+Every planted value in the new tests is invented.
+
+## B1. Commits
+
+| commit | item |
+|---|---|
+| `57f704f` | MA-1: numbers kept per record, none in unknown or personal sections |
+| `280bc18` | MI-1: a word key holding a known name is pseudonymised |
+| `0ce2c8a` | MI-2: icons, types and weather labels kept only in their documented forms |
+| `c634646` | MI-3: location state names matched by spelling and synonym |
+| `da67b32` | MI-4 (owner ruling): coordinate-like text pseudonymised everywhere |
+| `eee75db` | `ANONYMISER_VERSION` 2 → 3, module comment, record-test oracle |
+| `61048b9` | CHANGELOG, record checklist, `docs/cli.md`, `docs/corpus.md` |
+
+## B2. Per item
+
+**MA-1.** `_NUMBERS_BY_RECORD` lists the numeric keys each record keeps: `rooms` (`defaultRating`,
+`type`), `cats` (`defaultRating`, `color`, `colorShade`), `controls`/`subControls`
+(`defaultRating`, `restrictions`), `statistic` (`frequency`), `outputs` (`id`, `visuType`),
+`weatherFieldTypes`, `times` and `modes` (`id`). I derived the table from the structure spec (SR-3.4,
+SR-3.10) plus a names-only count of every non-zero number in the five structure fixtures and the
+house entry. No value was printed. `_deny` now carries the record's container name, and a number is
+kept only when `holder == "record"`, the section is not personal, and the key is in that record's
+set. The check path shares `_deny`, so the self-check refuses the same numbers. `_NUMBER_FIELDS`
+stays as the list of key *names* that are kept.
+Test: `tests/test_anonymise.py::test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record`.
+It plants `id`, `frequency`, `default`, `restrictions` and `color` with a phone number and coordinates
+in a control, a room, a category, `weatherServer`, an unknown section and `caller`. It also checks the
+self-check on four planted places, and that the real protocol numbers are kept.
+Non-vacuous: reverting the kept expression to `holder == "record" and key in _NUMBER_FIELDS` fails
+that test.
+
+**MI-1.** `_key_passes` refuses a `states`/`globalStates`/`format` key, or a word-keyed sub-control,
+when `_key_names_the_house` finds a known name in it. The key is read word by word (camel case,
+letter/digit seams and `_` become spaces). There is no machine-readable list of protocol state names,
+so a "known protocol name" is what the structure itself shows: a documented `globalStates` member
+(SR-3.3) or a state name that two state maps share. Such a key always stays. A house name that is
+itself such a protocol name (a room called `position`) is left out of the key pattern, which keeps
+`test_a_name_that_equals_a_state_name_leaves_the_keys_alone` passing unchanged.
+Test: `test_p11b_a_kept_key_that_holds_a_known_name_is_pseudonymised` (`Zolder`, `zolderTemp`,
+`ZOLDER` in `globalStates`, `zolder_humidity` in `format`, `Zolder` as a sub-control key).
+Non-vacuous: dropping `and not self._key_names_the_house(key)` from the names branch fails it.
+
+**MI-2.**
+* `_ICON` is now an optional `Icons/` or `IconsFilled/` folder plus a lower-case icon name, or
+  `<uuid>.svg`. All 56 `image` values in the house entry have the `IconsFilled/<lower>.svg` shape
+  (shape count only).
+* A `type` is kept per record: a control or sub-control type that `aioloxone.controls.CONTROL_TYPES`
+  knows (or empty), or a category type from the four documented ones (SR-3.4). Anywhere else, `type`
+  is denied.
+* A weather field `name` is kept when, lower-cased and without separators, it spells a documented
+  weather quantity (protocol §5.4 entry fields plus the SR-3.10 `format` keys).
+
+Tests: `test_p11b_icons_types_and_weather_labels_keep_only_their_documented_forms` (17 cases).
+`test_a15c_weather_field_type_names_are_protocol_labels` was changed on purpose: the fixture's
+`condition` and `humidity` are not documented quantities and now become pseudonyms. The test lists
+the four that stay and runs the self-check.
+Non-vacuous: restoring the old icon regex, the `_WORD` type check and the `_WORD` weather-name check
+fails 11 of the 17 cases (every deny case).
+
+**MI-3.** `_is_location_state` reads the name lower-cased with `_`, `-` and spaces removed, against a
+wider stem rule:
+* day length, daylight, noon, local time, and `utc`/`gmt`/`dst`/`tz` offsets;
+* `sun(pos|height|angle)`;
+* German and Dutch words for sunrise, sunset, dusk, the sun's position, day length and local time.
+
+It also matches `lat`/`lon`/`lng` as whole camel-case words. The self-check uses the same set.
+Tests: `test_p11b_location_state_names_are_matched_by_spelling_and_synonym` (17 names, value table
+and self-check), and `test_p11b_ordinary_state_names_keep_their_values` (`temperature`,
+`solarRadiation`, `isLatched`, `flatRate`, `position`, `longPress` stay).
+Non-vacuous: matching the raw name and dropping the word rule fails 14 of the 17 names.
+
+**MI-4 (owner ruling 2026-12-06).** `_COORDINATE` (a decimal with ≥4 fraction digits, point or
+comma, within ±180) and `_COORDINATE_PAIR` (two dot-decimals with ≥2 fraction digits, latitude
+within ±90 and longitude within ±180) run in `_scrub_segment`, so they apply to every scrubbed string.
+A matching text-table value then fails the measurement rule and becomes `Text …`. `_check_shapes`
+counts `coordinate_shape`. Round values (`0.0000`, `1.0000`) are not coordinates. Long digit runs
+were already handled by `_LONG_DIGITS`.
+* `test_measurements_and_clock_times_are_still_kept` now also keeps `21.5`, `1013 hPa`, `07:50:12`
+  and `0.0000`.
+* The new `test_a_coordinate_written_as_a_measurement_is_not_kept` catches the reviewer's `51.0543`.
+* The new `test_p11b_coordinate_like_text_*` and `test_p11b_numbers_that_cannot_be_a_coordinate_are_not_one`
+  cover the other cases.
+* `test_dates_versions_and_addresses_are_not_phone_numbers` swapped `123,4567` (now a longitude's
+  shape) for `1234,5678`.
+
+Non-vacuous: removing the scrub loop and the `coordinate_shape` count fails 6 tests, including the
+`51.0543` probe.
+**Deviation from the ruling's wording:** a *bare* `1013` is still pseudonymised in a text state. The
+earlier PIN rule keeps a bare integer of four or more digits out (a code, a PIN, a year). I kept that
+rule and used `1013 hPa` in the test. Say so if bare four-digit integers should be kept.
+The weather forecast is unchanged, and the checklist now says the owner accepted it.
+
+**Version.** Outputs changed, so `ANONYMISER_VERSION` is `3` (the pin is in `tests/cli/test_record.py`).
+With the new key, a remapped uuid happens to contain the planted code `4711` as hex digits.
+`test_review_p9_values_the_structure_never_names_do_not_reach_the_disk` now replaces uuid-shaped
+strings with `<uuid>` before it greps the written files; the planted values are unchanged.
+
+## B3. The reviewer's probes, rerun
+
+`probe.py` + `probe2.py` against `61048b9`: **82 of 87 ok** (before this round: 51 of 87). Every
+MA-1, MI-2 and MI-3 leak is gone, and so are the MI-1 known-name keys and the MI-4 `51.0543` text.
+Five lines still print `LEAK`:
+
+| probe | why it stays |
+|---|---|
+| `states`/`globalStates`/`subControls` key `AnnaPieters` (3) | not a known name; see Q1 |
+| `lastModified` timestamp kept | by design (a local timestamp without an offset) |
+| value table: innocent state `32475123456` | value-table numbers are measurements; the ruling covers text |
+
+`overdeny.py`: SAME for the house entry (self-check `{'host': 151, 'serial': 151}`, unchanged, from
+re-anonymising an anonymised file) and for 4 of the 5 fixtures. `edge-cases.json` now reports DIFF,
+on purpose: its invented unknown control type `MysteryBlock` becomes a pseudonym under MI-2.
+`keypaths.py`: unchanged, keys are pseudonymised only under `caller` (4) and `mailer` (1) in the
+house entry.
+
+## B4. Gates (this session, on `61048b9`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+3912 passed in 438.89s (0:07:18)
+
+uv run --frozen python scripts/check_coverage.py
+  96.32 %  src/aioloxone/anonymise.py  (statements 910, missing 23)
+check_coverage: OK - all 62 modules are above 95.00 %.
+
+uv run --frozen mypy
+Success: no issues found in 182 source files
+
+uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+183 files already formatted
+
+uv run --frozen prek run --all-files
+all 18 hooks Passed (mypy --strict, protected files, guard parity, provenance gate,
+pytest fast subset, …); git status empty afterwards
+
+PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml PROVENANCE_TARGETS="src tests" \
+  uv run --frozen --no-sync scripts/provenance/run_gate.sh
+  scan similarity: ran, flagged 0
+  scan citations: ran, flagged 18
+```
+
+The 18 citation hits are the same ones as before this round: `tests/r3/**` and
+`tests/meta/test_guard_budget.py`, files this round does not touch. Similarity flags 0.
+
+## B5. Questions
+
+**Q1 — unknown names as state keys.** MI-1 catches a *known* name in a key. A name the structure never
+defines (`AnnaPieters` as a `states` key) still passes, because nothing in the repository lists the
+protocol state names.
+* (a) Leave it as is. The checklist now tells the owner to read state names. Cost: nothing.
+* (b) Build a state-name vocabulary from `docs/spec/controls/*.md` and pseudonymise every other key.
+  Cost: a large hand-kept table with provenance-gate risk, and every undocumented firmware state
+  name in a recording becomes a pseudonym.
+
+Recommendation: (a). Firmware writes these keys, so a person-typed key is unlikely.
+
+**Q2 — bare four-digit text values.** See MI-4 above. Keep (recommended, PIN rule) or allow?
+
+## B6. What I did not do
+
+* Did not edit `tests/corpus/house-2026-11-11` or anything under `tests/fixtures/recorded/`, and did
+  not touch a protected path. No new owner patch: patch 50 is unchanged.
+* Did not change the weather table. The owner accepted the forecast values.
+* Did not zero value-table numbers under innocent state names (outside the text-only ruling).
+* No LAN, no new traffic. Every `uv` command used `--frozen`.
