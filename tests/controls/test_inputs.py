@@ -585,6 +585,13 @@ def test_info_only_display_pairs_and_format() -> None:
         # category name when both are there.
         ({"text": {"on": "Open", "off": "Closed"}}, "Garage door", DigitalKind.OPENING),
         ({"text": {"on": "Door open", "off": "Door closed"}}, "Windows", DigitalKind.DOOR),
+        # Review m22: a phrase is a whole word (optionally English-plural),
+        # never a substring — three real-world false reads that drove the HA
+        # device class wrongly.
+        ({"text": {"on": "Wetter gut", "off": "Wetter schlecht"}}, None, None),
+        ({"text": {"on": "Gast da", "off": "Gast weg"}}, None, None),
+        ({"text": {"on": "Outdoor lights", "off": "Outdoor lights off"}}, None, None),
+        ({}, "Gastring", None),
         ({}, "something else", None),
         ({}, None, None),
     ],
