@@ -28,6 +28,7 @@ import secrets
 from typing import Final, Literal
 
 from aioloxone.errors import LoxoneProtocolError
+from aioloxone.protocol import ll
 from aioloxone.protocol.crypto import percent_encode_component, strip_salt_prefix
 
 __all__ = [
@@ -449,41 +450,18 @@ def percent_encode_credential(value: str) -> str:
 
 
 def command_word_of_control(control: str) -> str:
-    """Return the lower-case command word a reply's ``control`` echo addresses.
+    """Return the lower-case command word a reply's ``control`` echo addresses (§7.4).
 
-    The single extraction point (§7.4); the transport's correlation key comes
-    from the same reading (:func:`correlation_key`), never from a second parse.
-    Steps, in order:
-
-    1. drop an optional ``salt/{hex}/`` or ``nextSalt/{prev}/{next}/`` envelope
-       — the rotation envelope sits **in place of** the salt one, and routing
-       never depends on either being present (§7.2, T-70);
-    2. accept both ``jdev/`` and ``dev/``: the document states the answer carries
-       ``dev`` where the client sent ``jdev`` [D v16 p. 13], the ``jdev`` echo
-       appears only in a hand-built synthetic corpus entry, so accepting both is
-       this library's tolerance and ``dev/`` is the documented spelling (§6.8)
-       [D + P];
-    3. ``dev/<area>/<word>/…`` (three or more segments) → **segment 3**, so the
-       route prefix is never routing material and ``enablebinstatusupdate`` still
-       answers at segment 3;
-    4. anything else → **segment 1**, which is how the un-prefixed
-       ``authwithtoken/{hash}/{user}`` routes [D v16 p. 31];
-    5. an echo that is empty or nothing but an envelope addresses no command:
-       :class:`~aioloxone.errors.LoxoneProtocolError` with reason
-       ``unroutable-control``, handled as transport §4.2's unsolicited-reply
-       diagnostic and never a silent drop.
-
-    The word is always lower-case — words and routes are case-insensitive while
-    path **arguments** are not [O] — so one constant set serves every spelling,
-    and the comparison is on segment text, never a prefix: ``getkey`` and
-    ``getkey2`` are different commands.
+    A forward of :func:`aioloxone.protocol.ll.command_word_of_control`, the one
+    extraction of §7.4 that §10.5 also gives the reply classifier (§6.9); this
+    module keeps the §7.4a correlation key, built from the same segment reading
+    (:func:`correlation_key`), never from a second parse. An echo that is empty,
+    nothing but envelopes, or nothing but separators addresses no command:
+    :class:`~aioloxone.errors.LoxoneProtocolError` with reason
+    ``unroutable-control``, handled as transport §4.2's unsolicited-reply
+    diagnostic and never a silent drop (step 5).
     """
-    segments = _route_segments(control)
-    if not segments:
-        raise _unroutable()
-    if _is_dev_prefixed(segments):
-        return segments[2].lower()
-    return segments[0].lower()
+    return ll.command_word_of_control(control)
 
 
 def correlation_key(control: str) -> str:
@@ -581,10 +559,12 @@ def _route_segments(control: str) -> list[str]:
     """Return the routing segments of ``control``: envelopes off, ``jdev`` → ``dev``.
 
     An unusable echo collapses to the empty list so both entry points report the
-    same ``unroutable-control`` verdict.
+    same ``unroutable-control`` verdict: §7.4 step 5's "nothing usable" covers an
+    echo of nothing but separators as well as an empty or envelope-only one —
+    segments of no text route on nothing.
     """
     stripped = strip_salt_prefix(control)
-    if not stripped:
+    if not stripped.strip("/"):
         return []
     segments = stripped.split("/")
     if segments[0].lower() == _JDEV_PREFIX:

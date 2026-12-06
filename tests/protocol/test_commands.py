@@ -28,7 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from aioloxone.errors import LoxoneProtocolError
-from aioloxone.protocol import commands
+from aioloxone.protocol import commands, ll
 from aioloxone.protocol.commands import (
     COMMAND_ENCRYPTION_FORM,
     authwithtoken,
@@ -565,6 +565,74 @@ def test_routing_is_case_insensitive_on_words_and_routes_but_not_on_arguments() 
     assert command_word_of_control(f"DEV/SPS/IO/{UUID}/On") == "io"
     assert command_word_of_control("AuthWithToken/HASH/Test-User") == "authwithtoken"
     assert correlation_key(f"DEV/SPS/IO/{UUID}/On") == f"io:{UUID.lower()}"
+
+
+@pytest.mark.parametrize("control", ["", "/", "salt/1a2b", "nextSalt/1a2b/3c4d"])
+def test_an_echo_of_nothing_usable_raises_in_both_readings(control: str) -> None:
+    """§7.4 step 5 and §7.4a: word and key refuse an echo with no route.
+
+    A slash-only echo is as route-less as an empty one; a silent empty word or
+    key would route the reply on nothing instead of the unsolicited-reply
+    diagnostic.
+    """
+    for extractor in (command_word_of_control, correlation_key):
+        with pytest.raises(LoxoneProtocolError) as caught:
+            extractor(control)
+        assert caught.value.reason == "unroutable-control"
+
+
+# ---------------------------------------------------------------- §7.4 one extraction
+
+#: Every documented ``control`` echo and its word: the §7.4 step 3 words with
+#: both ``dev``/``jdev`` spellings, the step 4 un-prefixed route, the step 1
+#: envelopes (alone, stacked, in place of each other), and the step 5 shapes
+#: that address nothing (expectation ``raise:<reason>``).
+DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str], ...]] = (
+    ("dev/sys/getkey2/test-user", "getkey2"),
+    ("jdev/sys/getkey2/test-user", "getkey2"),
+    ("dev/sys/keyexchange/AP9c/v+/fw==", "keyexchange"),
+    ("dev/sys/getkey", "getkey"),
+    ("dev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt"),
+    ("dev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc"),
+    ("dev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc"),
+    (f"dev/sps/io/{UUID}/on", "io"),
+    (f"jdev/sps/io/{UUID}/off", "io"),
+    (f"salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios"),
+    ("dev/sps/enablebinstatusupdate", "enablebinstatusupdate"),
+    ("dev/sps/LoxAPPversion3", "loxappversion3"),
+    ("authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user", "authwithtoken"),
+    ("dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt"),
+    ("salt/4f3a/jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt"),
+    ("nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on", "io"),
+    ("salt/1a2b/nextSalt/1a2b/3c4d/dev/sps/io/u/on", "io"),
+    ("", "raise:unroutable-control"),
+    ("/", "raise:unroutable-control"),
+    ("salt/1a2b", "raise:unroutable-control"),
+    ("nextSalt/1a2b/3c4d", "raise:unroutable-control"),
+)
+
+
+def _extraction_outcome(extractor: Callable[[str], str], control: str) -> str:
+    """Return the word, or ``raise:<reason>``, exactly as the echo extracts."""
+    try:
+        return extractor(control)
+    except LoxoneProtocolError as exc:
+        return f"raise:{exc.reason}"
+
+
+@pytest.mark.parametrize(("control", "expected"), DOCUMENTED_CONTROL_ECHOS)
+def test_both_public_extractions_agree_with_the_spec_on_every_documented_echo(
+    control: str,
+    expected: str,
+) -> None:
+    """§10.5: ``ll``'s extraction is a forward of §7.4's, never a second parse.
+
+    Both public call sites — the transport's (§7.4) and the reply classifier's
+    (§6.9) — must answer one echo with one outcome, and that outcome is the
+    documented word, so agreement is pinned to the spec, not to each other.
+    """
+    assert _extraction_outcome(commands.command_word_of_control, control) == expected
+    assert _extraction_outcome(ll.command_word_of_control, control) == expected
 
 
 # --------------------------------------------------------------- the remaining builders
