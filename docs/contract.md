@@ -74,10 +74,10 @@ callback raised; delivery continues` with `exc_info=True` — so the
 traceback, including whatever the exception's own message says — and
 carries on delivering to the other subscribers. The line is logged **once
 per callback** (the session remembers a failed callback by identity) and
-not again for that callback's later failures. There is **no redaction step on the exception text**: the
-library does not rewrite a third party's message, so a callback must not
-put a token, a password or a device identifier into the exception it
-raises. Callbacks must not mutate what they receive: every object the
+not again for that callback's later failures. There is **no redaction step
+on the exception text**: the library does not rewrite a third party's
+message, so a callback must not put a token, a password or a device
+identifier into the exception it raises. Callbacks must not mutate what they receive: every object the
 contract passes out is a frozen dataclass. Callbacks may be sync or async:
 the implementation calls the callback and awaits whatever it returns only
 when that result is awaitable (`inspect.isawaitable`), so an `async def`
