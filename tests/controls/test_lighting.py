@@ -712,6 +712,25 @@ def test_scene_number_refuses_a_number_the_block_does_not_offer() -> None:
     assert lighting.lightscene_scene_lookup({}) == ((), ())
 
 
+def test_scene_keys_are_normalised_to_whole_numbers() -> None:
+    """Review m23: a mapping key may arrive spelled ``"1.0"`` or ``" 2"``.
+
+    The list is an enumeration of scene *numbers*, so the ids the block
+    offers and the membership check of ``command_scene`` both use the
+    canonical whole-number spelling; a first-wins dedup keeps the id→label
+    pairing when two spellings name the same scene.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1.0": "Warm", " 2": "Cool"}})
+    assert listed.scene_options() == (("1", "2"), ("Warm", "Cool"))
+    assert listed.command_scene(1) == "1"
+    assert listed.command_scene(2) == "2"
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        listed.command_scene(3)
+    assert excinfo.value.reason == "argument_out_of_range"
+    doubled = build("LightsceneRGB", details={"sceneList": {"1": "Warm", "1.0": "Mild"}})
+    assert doubled.scene_options() == (("1",), ("Warm",))
+
+
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     """The bare builder refuses a number no scene numbering produces (README §Arguments out of range).
 

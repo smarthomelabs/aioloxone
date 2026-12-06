@@ -680,14 +680,20 @@ def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     4255-4256]; field deliveries have also carried an id → name mapping, so
     both shapes are accepted and the array is numbered from 1 in list order.
     Entries without a text label contribute nothing to either list.
+
+    Mapping keys are **normalised to the canonical whole-number spelling**
+    (review m23): deliveries have carried ``"1.0"`` and ``" 2"``, and the
+    enumeration check of ``command_scene`` compares whole numbers — a stored
+    ``"1.0"`` refused ``command_scene(1)`` for the scene that was on offer.
+    Two spellings of one number keep the first label.
     """
     if isinstance(scene_list, Mapping):
-        pairs = [
-            (str(key), value)
-            for key, value in scene_list.items()
-            if whole_number(key) is not None and isinstance(value, str)
-        ]
-        return tuple(str(key) for key, _ in pairs), tuple(label for _, label in pairs)
+        kept: dict[str, str] = {}
+        for key, label in scene_list.items():
+            number = whole_number(key)
+            if number is not None and isinstance(label, str):
+                kept.setdefault(str(number), label)
+        return tuple(kept), tuple(kept.values())
     if isinstance(scene_list, list | tuple):
         pairs = [(str(number), label) for number, label in enumerate(scene_list, start=1) if isinstance(label, str)]
         return tuple(str(number) for number, _ in pairs), tuple(label for _, label in pairs)
