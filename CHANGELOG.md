@@ -41,9 +41,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   kept a third parse that treated separators differently: a route like
   `/dev/sps/version` extracted the word `version` but keyed on the empty
   string, and the transport would match such a reply against nothing. There
-  is now one segment reading in `aioloxone.protocol.ll`, used by both word
-  extractions and by the key; a route of nothing but separators stays the
-  `unroutable-control` refusal.
+  is now one segment reading in `aioloxone.protocol.ll` (`command_route`),
+  used by both word extractions and by the key, and it keeps command
+  arguments at their wire positions: an echo with an empty `io` uuid slot
+  (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
+  an outstanding command (L.7c, review findings 1 and 3). A route of nothing
+  but separators stays the `unroutable-control` refusal.
 - The fake Miniserver mints its RSA key pair at most once per seed instead
   of once per instance, and mints it on `start()` on a worker thread instead
   of in the constructor on the event loop (L.7, review items m28 and 1).
@@ -52,7 +55,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   "At most once per seed" is bounded: a session using more than 32 distinct
   seeds can evict and remint one, and two fakes started at the same instant
   on one cold seed may each mint (the same pair, one of them kept). An
-  unseeded fake still mints fresh values every time.
+  unseeded fake still mints fresh values every time. A key read that
+  overlaps a cold `start()` now waits for the one pair the start installs
+  instead of minting a second pair the worker would replace, and an
+  application served straight from `build_app()` prepares the pair off the
+  loop during `AppRunner.setup()` before it can serve (L.7c, review
+  finding 2).
 - Seeded fakes draw their salts and tokens from an earlier position of the
   seeded stream than 0.1.0 did, because key generation no longer consumes
   the instance's own stream. The key pair of a cold seed is unchanged and
