@@ -91,7 +91,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
-- A scene id above 2**53 arrives exactly as it was given. `LightsceneRGB`
+- A scene id above 2**53, given as an integer or as text, arrives exactly
+  as it was given. `LightsceneRGB`
   spelled the id through the general wire-number format, which rounds past
   2**53, so scene 9007199254740993 was sent as its neighbour 9007199254740992
   when the block's own list offers both, and the `activeScene` label join
@@ -99,11 +100,15 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   with the same label. An integer argument is now spelled as itself, and the
   scene read — a `sceneList` key or an `activeScene` value — parses every
   spelling through `Decimal`, so a large id keeps its identity (review round
-  L.5c).
+  L.5c). A state from the binary value table is a binary64 float and holds
+  only what that float holds.
 - A `sceneList` key whose whole-number spelling would explode past the
   interpreter's integer-string limit (`"1e5000"`) is skipped as no scene at
   all, where reading the list used to raise `ValueError` and lose the valid
-  neighbour key with it (review round L.5c).
+  neighbour key with it (review round L.5c). An interpreter with no
+  integer-string limit (`PYTHONINTMAXSTRDIGITS=0`) keeps CPython's default
+  bound instead of refusing every id, and a float scene value reads under a
+  decimal context that traps `FloatOperation`.
 - `aioloxone raw | head` exits on any descriptor number, and a caller's
   stream stays a caller's. The closed-pipe watcher refused a FIFO duplicated
   to a descriptor above `select`'s 1024 cap and the run kept listening after

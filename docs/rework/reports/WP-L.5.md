@@ -402,10 +402,12 @@ This is the run's own transcript, re-run for this correction at the same
   `history=…@HEAD:legacy` — the pre-rewrite corpus the builder brief
   excludes, not a reference corpus. **The "flagged 0" is not a reference
   verdict**: no permitted reference scan ran in this sandbox, and the
-  permitted checks here are the citations scan over `src tests` (the 18
-  pre-existing R.3-harness term hits below, none in an L.5 file) and the
-  `prek` gate's report-only provenance hook. The L.5b similarity finding
-  should be read as unattributed here, not as a clean reference result.
+  permitted check here is the citations scan over `src tests` (the 18
+  pre-existing R.3-harness term hits below, none in an L.5 file). The `prek`
+  all-files provenance hook is no separate permitted check: it invokes the
+  same default gate (`.pre-commit-config.yaml`), which selects the same
+  excluded history corpus. The L.5b similarity finding should be read as
+  unattributed here, not as a clean reference result.
 
 ## Fix round L.5c (review `P.0/reports/L.5b-review.md`, items 1-6)
 
@@ -567,3 +569,21 @@ One ordering note: the `_scene_lists` docstring's sentence about the id
 limit landed in the item-2 commit (`437b267`), one commit before the bound
 itself (`a2ae51a`) — doc-only ordering, the sentence describes the bound the
 next commit adds.
+
+## L.5d — owner ruling after the final review
+
+The final review (`P.0/reports/L.5c-review.md`, FIX FIRST) found six items the
+fix rounds introduced. Owner ruling 2026-12-06: the orchestrator fixes items 1–3
+and trims the wording of items 4–6, then L.5 merges.
+
+| Item | Fix | Test (fails on `2f51840`, passes after) |
+| --- | --- | --- |
+| 1 `sys.get_int_max_str_digits() == 0` refused every id | the bound is read at call time; `0` falls back to CPython's default 4300 | `test_an_unlimited_interpreter_keeps_the_scene_list` (fresh interpreter with `PYTHONINTMAXSTRDIGITS=0`) |
+| 2 `Decimal(1.0)` raised under a trapped `FloatOperation` | floats go through `Decimal.from_float` | `test_a_float_scene_reads_under_a_trapping_decimal_context` |
+| 3 the pipe probes closed the read end twice | one owner (`_ReadEnd`) closes it exactly once | `test_a_read_end_closes_once_and_never_a_reused_number` |
+| 4 exactness past `2**53` claimed for every input | CHANGELOG and both docstrings: integer or text input; a value-table state is a binary64 float | — |
+| 5 "an integer never goes through a float" | docstring: inside the float range; the `math.isfinite` check is named | — |
+| 6 the prek provenance hook listed as a permitted check | removed: it runs the same default gate on the same excluded corpus | — |
+
+Not fixed (backlog L.5e): an integer argument beyond the float range (`1e309`)
+still raises `OverflowError` in the finiteness check, on both revisions.
