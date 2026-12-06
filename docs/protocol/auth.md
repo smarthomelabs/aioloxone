@@ -139,14 +139,24 @@ The form rule (§7.6) for the **auth commands of the socket**: every one
 whose **reply** carries a secret rides `fenc`, every one whose **request**
 carries a secret rides at least `enc`, and within this set only
 `keyexchange` plus the pre-auth token-auth `getkey` travel plain — over
-`ws` and `wss` alike (§7.6a). The table is one constant map
-(`COMMAND_ENCRYPTION_FORM` + `command_encryption_form(word, pre_auth=…)`).
+`ws` and `wss` alike (§7.6a). The pre-auth `getkey` is the map's own
+second case, not an exception to it: the row says `fenc` and
+`command_encryption_form(word, pre_auth=True)` answers `plain`, because
+on a socket that is not authenticated yet there is no session key to
+read an encrypted reply with. The table is one constant map
+(`COMMAND_ENCRYPTION_FORM` + `command_encryption_form`).
 
 Plain is not exclusive to those two commands: the same map carries `io`,
-`enablebinstatusupdate` and `keepalive` as `plain`, and the `?autht=` file
-reads are plain HTTP GETs (transport §5.7). What the rule constrains is
-that no secret-bearing command drops below its row — the transport may
-encrypt an ordinary command the table calls plain, never the reverse.
+`enablebinstatusupdate` and `keepalive` as `plain`, and the `?autht=`
+file reads are GETs with no `enc`/`fenc` wrapper at all, on whichever
+scheme the dial adopted — `http` or `https` (transport §5.7). Nor is the
+map where the transport reads the form: `_request(command, form)` takes
+the form as an argument and `_wire` builds the line from that argument
+alone, so a row is a default, not a floor and not a ceiling. The one
+place the two part company today is `loxappversion3`, `enc` in the map
+([D v16 p. 26]) and sent `plain` by the structure load
+(`session.py:_load_structure` → `_request` → `_wire`). Recorded in
+`docs/rework/reports/WP-L.6.md` under "code vs spec".
 
 `percent_encode_credential` escapes everything outside unreserved
 characters (letters, digits, `-._~`) as UTF-8, so `/`, `?`, `#`, `%` and
