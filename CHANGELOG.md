@@ -21,12 +21,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   addresses or user names — and the redacted payload now refuses the same
   values: the NFC access-history user name, a dial target's host, cloud
   domain and port and an API-key probe's serial are marked there too, and a
-  proves that for every hardened record the payload hides every field its
+  test proves that for every hardened record the payload hides every field its
   repr hides. A held record reaches `%r` log lines and test failure output.
   Each record names the fields it shows; anything else prints as
-  `***` — including a field a subclass adds, because subclasses keep the
-  hiding repr (a test forbids replacing it) and a subclass of a record that
-  refuses serialisation refuses it too.
+  `***` — including a field a library subclass adds, because the library's
+  subclasses keep the hiding repr (a test forbids replacing it); a
+  `@dataclass` subclass of your own generates a fresh repr that prints
+  everything. A subclass of a record that refuses serialisation refuses it
+  too.
 - The message-center and statistic-output display names are now marked as
   project text in redacted payloads — previously a statistic output's name
   leaked when a control was redacted on its own instead of through the whole
