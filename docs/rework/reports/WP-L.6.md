@@ -306,3 +306,100 @@ does carry is that every claimed value was measured here — the PKCS#1
 acceptance, the expiry overwrite and the 0.5 s refresh point, the
 kill ordering, the `hashAlg` readings, and the doc example's `200` and
 `1.0` against the fake.
+
+## L.6c — fix round: review items 1–13
+
+Source: `~/github/wt/P.0/reports/L.6b-review.md` ("FIX FIRST"), read in
+full. Docs only: `docs/protocol/auth.md`,
+`docs/testing/fake-miniserver.md`, `docs/contract.md`, this report. Each
+item was fixed against the code line it cites; where a claim was merely
+too precise, it was removed rather than qualified further. No code
+changed, so there is no regression test to name.
+
+|Item|What changed|Commit|
+|---|---|---|
+|1|`fake-miniserver.md`: the example builds the Basic header with `base64`, because `aiohttp.encode_basic_auth` exists only in the 3.14 line while `pyproject.toml` allows `>=3.11` (checked in the uv cache: 3.13.5 has no such name, 3.14.5 does), and `BasicAuth`/`auth=` is deprecated in 3.14. The setup paragraph now excludes `fake_miniserver_config` — synchronous, any mode — and says the strict-mode refusal and its wording depend on the pytest/pytest-asyncio versions|`6bd7081`|
+|2|`auth.md`: the pre-auth `getkey` is the form function's own second case, not an exception to the table. The "no command drops below its row" claim is gone: `_request(command, form)` takes the form as an argument and `_wire` builds the line from it alone, so `loxappversion3` — `enc` in `COMMAND_ENCRYPTION_FORM` — goes out `plain` on the structure load; the `?autht=` reads are GETs with no `enc`/`fenc` wrapper on whichever scheme the dial adopted|`71acbf7`|
+|3|`fake-miniserver.md`: a new bullet names the routes that never reach `_fire_command_fault` — the HTTP `jdev/sys/getkey` answer in `_http_route`, `keepalive` in `_on_text` — so a fault armed for either is never spent and stays armed (measured). The routed socket-fault limit is restated as agreement with §4.1a ("matches websocket commands only"), and the `HTTP_STATUS` row is scoped to eligible GETs, upgrade included|`899c73c`|
+|4|`auth.md`: any other code or a timeout now splits by command — retryable `token-command-refused` on `authwithtoken`/`checktoken`, one counted failure with `Authenticated` and `AUTHENTICATED` below the limit on `refreshjwt`; a non-fatal close reaches only the states with something outstanding, and in `IDLE`/`FAILED` it records `input-in-wrong-state`. The report's spec-internal list gains §4.7's generic row against §§4.6 and 4.10|`c8e5fe0`|
+|5|`auth.md`: the two walks agree on the **documented** forms only (measured: `dev/sys/getkey2`, `jdev/sys/getkey2`, both salt envelopes); `/dev/sys/getkey2` gives `getkey2` and an empty word, `dev//getkey2` gives `dev` and `getkey2`. Report row 8 carries the measurements|`17cafb3`|
+|6|`auth.md` + report rows 10–11: an explicit JSON `null` takes the missing field's SHA1 branch (measured); `salt-unusable` is for a value that is neither a string nor `null`; an empty object reply never reaches `_store_reply_fields`, so it keeps the stored expiry exactly like a bare string|`a907d73`|
+|7|`fake-miniserver.md`: the file and handler fallbacks are described after the early routes, the basic-credential check and the handler's return value, with the statuses measured here (`401` for the reserved structure route with a handler, `401` unauthenticated on a custom route, `200` with credentials and a handler value, `404` for a `None` return)|`89b2b74`|
+|8|`auth.md` + report row 18: `TokenData`'s own field names (`valid_until`, `hash_alg`, `unsecure_password`, optional `token_rights`/`client_uuid`) against the reply names it is built from, and §4.3's "not logged either" corrected — `command_for_log` keeps the client-uuid slot of `getjwt` in the DEBUG send line (measured)|`4837591`|
+|9|`auth.md`: `MiniserverClient` named for `__init__`, `_whole_fenc_reply` and `_on_auth_event` (`MiniserverSession` is the contract); the decode-error boundary's remaining guards (routed reply, `fenc` request, nonempty string value, session key, code `200`) and the request left outstanding that still times out|`46c4d91`|
+|10|`auth.md` + report rows 19–20: the kill order as the machine builds `[Send, Emit]` and discards while building it, the transport's clear on the event and again after the drive, and the refused preliminary `getkey` that issues no kill; §4.4a's "any token command" qualified to the three that share the §4.7 handler, since that section's own list includes `killtoken`|`090b415`, rewrap `70f0d40`|
+|11|`fake-miniserver.md`: echo reads a switch word in any case and a numeric action only when finite; the two `ll_code_401` start points (construction for the constructor's knob, first reading command for a later assignment — both measured with `count=0`); identifiers 4 and 7 announced header-only under `announce_empty_tables`, value and text the default set; corpus inbound text frames re-framed, binary frames keeping the entry's own bytes|`d404d19`|
+|12|Report: the salt-rotation cite names `encryption_plaintext` where the envelope is replaced, the matcher cite covers the wildcard and login-slot exception above the comparison, the corpus-replay cite reaches the binary branch, and row 12 cites the crypto functions that raise the reason word plus the class that handles it. Rows 21–22 add the form-map and fault-dispatcher differences; the auth page names §4.9's shipped-builder tension; the two prose commit entries become `3916bd4` and `44cf083`|`3d7e916`|
+|13|`docs/contract.md`: the guarantee covers ordinary exceptions — `_invoke` catches `Exception`, so a cancellation propagates out of the delivery|`bdd74d6`, rewrap `a654d1a`|
+
+### Measurements behind these claims
+
+All from this session, against `aioloxone.testing.FakeMiniserver` on
+loopback and against the installed libraries; nothing on a real device.
+
+- The documented example, with the `base64` header: HTTP `200`, state
+  `1.0`, and no `DeprecationWarning` with warnings promoted to errors.
+- Cached `aiohttp` 3.13.5 (in `~/.cache/uv`): no `encode_basic_auth`,
+  no deprecation warning on `BasicAuth`. Installed 3.14.5: both, reversed.
+- `LL_CODE_503` armed with `route="jdev/sys/getkey"` over HTTP: ordinary
+  `LL` `200` carrying a key, fault still armed. The same fault with
+  `route="keepalive"`: the identifier-6 header, fault still armed.
+- Handlers over HTTP: `401` for `data/LoxAPP3.json` with a matching
+  handler, `401` for an unauthenticated custom route, `200` with
+  credentials and the handler's value, `404` for a `None` return.
+- `echo` with `action=None`: `ON` → `1.0`, `Off` → `0.0`, `50` → `50.0`,
+  `nan` and `inf` → no fire.
+- `initial_tables` with identifiers 4 and 7 and `announce_empty_tables`:
+  three groups, the first with header and body, the two others one
+  eight-byte frame each.
+- `ll_code_401` with `count=0, seconds=0.2`: a constructor knob reads
+  "no refusal" after 0.3 s (window started at construction), a knob
+  assigned later answers `401` at its first read after the same delay.
+- `ll.command_word_of_control` against
+  `commands.command_word_of_control`: identical on the documented forms;
+  `/dev/sys/getkey2` → `getkey2` / `""`, `dev//getkey2` → `dev` /
+  `getkey2`.
+- `parse_key_salt`: `hashAlg` missing, `null` or `"  "` → SHA1; `5` →
+  `salt-unusable`; `"sha1"` → `hash-alg-unsupported`.
+- `commands.command_for_log` on a synthetic
+  `jdev/sys/getjwt/{hash}/{user}/4/{uuid}/aioloxone`: the hash becomes
+  `***` and the uuid survives.
+
+### Gates for this round
+
+```
+$ TERM=dumb uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
+```
+
+Not run, and why: `uv run --frozen pytest` on the full suite and
+`scripts/check_coverage.py` — this round changes four Markdown files and
+no Python file, and the brief's gate is the hook run above, which
+includes the fast subset.
+
+### Not done (deliberate)
+
+- No code changed for any row of "code vs spec": items 2, 3, 5, 8 and 10
+  document the difference and cite it, as the earlier rounds did. Rows
+  18–22 are the ones that touch rules a fix round would have to settle.
+- `LIVE-CHECKS.md` is untouched: no item here turns on hardware
+  behaviour, and nothing was measured on a device.
+- `CHANGELOG.md` is untouched: the brief restricts writes to `docs/`,
+  and no user-visible behaviour changed.
