@@ -54,12 +54,15 @@ raw socket command outside the auth set is answered `400` and a
 protected HTTP read needs credentials.
 
 **First, the setup the fixtures need.** Every fixture in
-`aioloxone.testing.pytest_plugin` is an `async def` generator decorated
-with the plain `@pytest.fixture`, so it only runs when an async plugin is
-in **auto** mode. pytest-asyncio's default *strict* mode refuses it with
-`requested an async fixture 'fake_miniserver', with no plugin or hook
-that handled it` — the install alone is not enough. Add pytest-asyncio
-and the ini line this repository's own `pyproject.toml` carries:
+`aioloxone.testing.pytest_plugin` except `fake_miniserver_config` — that
+one is a plain synchronous fixture, so it runs in any mode — is an
+`async def` generator decorated with the plain `@pytest.fixture`, so it
+only runs when an async plugin is in **auto** mode. pytest-asyncio's
+default *strict* mode refuses such a fixture with `requested an async
+fixture 'fake_miniserver', with no plugin or hook that handled it`;
+whether it refuses, and the exact wording, depends on the pytest and
+pytest-asyncio versions in use. Add pytest-asyncio and the ini line this
+repository's own `pyproject.toml` carries:
 
 ```toml
 [tool.pytest.ini_options]
@@ -70,6 +73,8 @@ A minimal honest test, using the synthetic uuids the kit exports (never
 invent one, and never a real device's):
 
 ```python
+import base64
+
 import aiohttp
 
 from aioloxone.testing import SWITCH_ACTION_UUID, SWITCH_STATE_UUID, FakeMiniserver
@@ -78,7 +83,8 @@ from aioloxone.testing import SWITCH_ACTION_UUID, SWITCH_STATE_UUID, FakeMiniser
 async def test_a_switch_turns_on(fake_miniserver: FakeMiniserver) -> None:
     fake_miniserver.echo(SWITCH_ACTION_UUID, "on", SWITCH_STATE_UUID, 1.0)
     config = fake_miniserver.config
-    headers = {"Authorization": aiohttp.encode_basic_auth(config.username, config.credential)}
+    credentials = base64.b64encode(f"{config.username}:{config.credential}".encode()).decode()
+    headers = {"Authorization": f"Basic {credentials}"}
     async with aiohttp.ClientSession() as session:   # your client, not ours
         async with session.get(
             f"{fake_miniserver.url}/jdev/sps/io/{SWITCH_ACTION_UUID}/on",
@@ -88,8 +94,11 @@ async def test_a_switch_turns_on(fake_miniserver: FakeMiniserver) -> None:
     assert fake_miniserver.states[SWITCH_STATE_UUID] == 1.0   # read back
 ```
 
-(`aiohttp.encode_basic_auth` rather than `BasicAuth`/`auth=`: both of the
-latter are deprecated in the 3.x line this library pins.)
+(The header is built by hand on purpose: `aiohttp.encode_basic_auth` only
+exists in the 3.14 line — the locked version here — while
+`pyproject.toml` allows `aiohttp>=3.11`, and `BasicAuth` with `auth=` is
+deprecated in 3.14. Three lines of `base64` run on every allowed
+version.)
 
 The other exported ids (`DIMMER_*`, `TEXT_*`, `SECURED_*`, `INFO_*`,
 `ROOM_UUID`, `CATEGORY_UUID`, `DEFAULT_ICON_UUID`,
