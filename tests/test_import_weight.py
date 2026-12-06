@@ -1,28 +1,55 @@
-"""What importing a module must *not* drag in (review P.0, finding m30).
+"""What importing a module must *not* drag in, and what the kit must keep exposing.
 
-``aioloxone.anonymise`` and ``aioloxone.protocol.encoding`` are two sides of
-the anonymiser's frame rewrite: it decodes a recorded frame with the protocol
-table decoders and encodes the kept records again. Neither is the test kit, so
-neither may import it — before this module existed, ``aioloxone.anonymise``
-imported ``aioloxone.testing.encoding`` and the package's ``__init__`` ran
-first, which built the whole fake Miniserver (aiohttp server module, corpus
-loader, synthetic device) for a tool that only needs bytes in and bytes out
-(review P.0, finding m30).
+Two guarantees live here, both from review P.0 (finding m30, fix round L.10b).
 
-Each check runs in a **fresh interpreter** and reads ``sys.modules`` there: an
-in-process check would see whatever an earlier test already imported and pass
-even when the import path is wrong. The probe runs with ``-E -s`` so neither
-``PYTHONPATH`` nor ``sitecustomize`` decides the answer.
+**Import weight.** ``aioloxone.anonymise`` and ``aioloxone.protocol.encoding``
+are two sides of the anonymiser's frame rewrite: it decodes a recorded frame
+with the protocol table decoders and encodes the kept records again. Neither is
+the test kit, so neither may import it — before this module existed,
+``aioloxone.anonymise`` imported ``aioloxone.testing.encoding`` and the
+package's ``__init__`` ran first, which built the whole fake Miniserver (aiohttp
+server module, corpus loader, synthetic device) for a tool that only needs bytes
+in and bytes out.
+
+**Public surface.** Moving the encoders must not change what
+``import aioloxone.testing as kit`` gives a consumer. On ``main`` that import
+also bound the ``aioloxone.testing.encoding`` submodule (``server.py`` imported
+from it), so ``kit.encoding.encode_header`` worked; after the move it did not
+until the package bound the module itself.
+``tests/fixtures/testing_surface.json`` is the manifest recorded from ``main``
+before the move, and it is the oracle here: its ``all`` list in declared order,
+its ``dirmods``, and its ``encoding`` entry.
+
+**Why every check runs a fresh interpreter.** This module's own process is
+contaminated before a single test runs: the root ``conftest.py`` loads
+``aioloxone.testing.pytest_plugin``, which imports ``aioloxone.testing`` and
+with it ``server``, ``corpus`` and the rest. In-process, every
+``aioloxone.testing`` submodule is already in ``sys.modules`` whatever path a
+test took, so a check for "the kit did not load" could never fail and a check
+for "the surface" could never see a bare import at all — it would read
+``conftest``'s import, not the one under test. Each probe therefore runs
+``sys.executable`` with ``-E -s``: ``-E``
+ignores ``PYTHON*`` environment variables (``PYTHONPATH`` cannot put a module in
+place of the one under test) and ``-s`` drops the user site directory. Neither
+flag is a full isolation — the interpreter can still pick up a system
+``sitecustomize`` or a ``.pth`` file and run site hooks, and the fixtures
+installed beside it are still importable — which is why the import-weight check
+reads ``sys.modules`` rather than trusting the launch, and why the surface
+check compares against a manifest instead of trusting one process on one day.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+MANIFEST_PATH: Final = REPO_ROOT / "tests" / "fixtures" / "testing_surface.json"
+KIT_PREFIX: Final = "aioloxone.testing"
+PROBE_MODULE: Final = "aioloxone.testing._surface_probe"
 
 _PROBE: Final = """
 import sys
@@ -31,30 +58,103 @@ print(" ".join(sorted(name for name in sys.modules if name.startswith("aioloxone
 """
 
 
-def _modules_after_import(module: str) -> set[str]:
-    """Import ``module`` in a fresh interpreter and return the ``aioloxone`` modules it loaded."""
-    result = subprocess.run(
-        [sys.executable, "-E", "-s", "-c", _PROBE.format(module=module)],
+def _run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run *arguments* in a fresh interpreter launched with ``-E -s``; see the module docstring."""
+    return subprocess.run(
+        [sys.executable, "-E", "-s", *arguments],
         capture_output=True,
         text=True,
         check=False,
         cwd=str(REPO_ROOT),
     )
+
+
+def _modules_after_import(module: str) -> set[str]:
+    """Import ``module`` in a fresh interpreter and return the ``aioloxone`` modules it loaded."""
+    result = _run(["-c", _PROBE.format(module=module)])
     assert result.returncode == 0, result.stderr
     return set(result.stdout.split())
 
 
+def _kit_modules_loaded_by(module: str) -> list[str]:
+    """Return the kit modules importing ``module`` loaded; empty when it stayed kit-free."""
+    loaded = _modules_after_import(module)
+    assert module in loaded, "the probe did not import the module it asks about"
+    return sorted(name for name in loaded if name == KIT_PREFIX or name.startswith(f"{KIT_PREFIX}."))
+
+
+def _surface() -> dict[str, Any]:
+    """Return the probe's report from a fresh interpreter, or fail with its stderr."""
+    result = _run(["-m", PROBE_MODULE])
+    assert result.returncode == 0, result.stderr
+    report: dict[str, Any] = json.loads(result.stdout)
+    return report
+
+
+def _manifest() -> dict[str, Any]:
+    """Return the recorded ``main`` surface; the fixture must be readable and well-formed."""
+    document: dict[str, Any] = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    for key in ("all", "dirmods", "encoding", "encode_header", "allowed_additions"):
+        assert key in document, f"{MANIFEST_PATH.name} has no {key!r}"
+    return document
+
+
+def _allowed(manifest: dict[str, Any]) -> list[str]:
+    """Return the names the manifest permits the surface to gain."""
+    return list(manifest.get("allowed_additions", ()))
+
+
 def test_the_anonymiser_never_imports_the_test_kit() -> None:
     """Finding m30: the anonymiser is a tool that needs bytes, not a fake Miniserver."""
-    loaded = _modules_after_import("aioloxone.anonymise")
-    assert "aioloxone.anonymise" in loaded, "the probe did not import the module it asks about"
-    kit = sorted(name for name in loaded if name == "aioloxone.testing" or name.startswith("aioloxone.testing."))
-    assert kit == [], f"importing aioloxone.anonymise loaded the test kit: {kit}"
+    assert _kit_modules_loaded_by("aioloxone.anonymise") == []
 
 
 def test_the_protocol_encoders_never_import_the_test_kit() -> None:
     """The encoders moved to the sans-I/O core (``protocol/``) and stay free of the kit."""
-    loaded = _modules_after_import("aioloxone.protocol.encoding")
-    assert "aioloxone.protocol.encoding" in loaded
-    kit = sorted(name for name in loaded if name == "aioloxone.testing" or name.startswith("aioloxone.testing."))
-    assert kit == [], f"importing aioloxone.protocol.encoding loaded the test kit: {kit}"
+    assert _kit_modules_loaded_by("aioloxone.protocol.encoding") == []
+
+
+def test_a_bare_kit_import_still_exposes_the_encoding_submodule() -> None:
+    """``kit.encoding.encode_header`` worked on ``main`` and must keep working (L.10b item 1)."""
+    report = _surface()
+    assert report["error"] is None, report["error"]
+    assert report["importable"] is True, "`import aioloxone.testing` fails in a fresh interpreter"
+    encoding = report["surface"]["encoding"]
+    assert encoding == "module", f"a bare `import aioloxone.testing as kit` bound kit.encoding to {encoding!r}"
+    assert report["surface"]["encode_header"] == _manifest()["encode_header"]
+
+
+def test_a_bare_kit_import_exposes_every_name_the_package_publishes() -> None:
+    """Every entry of ``__all__`` resolves on the package itself, lazy harness names included."""
+    report = _surface()
+    assert report["error"] is None, report["error"]
+    surface = report["surface"]
+    assert surface["names"] == sorted(surface["dunder_all"]), "a name of __all__ does not resolve on the package"
+
+
+def test_the_kit_surface_is_what_main_exposed() -> None:
+    """The manifest recorded from ``main`` is the oracle: nothing lost, nothing gained unannounced."""
+    manifest = _manifest()
+    report = _surface()
+    assert report["error"] is None, report["error"]
+    surface = report["surface"]
+    assert report["exposed"] == manifest["all"], "`aioloxone.testing.__all__` lost or reordered a name"
+    assert surface["dunder_all"] == manifest["all"]
+    assert surface["names"] == sorted(manifest["all"]), "a name main exposed does not resolve any more"
+    allowed = _allowed(manifest)
+    lost = sorted(set(manifest["dirmods"]) - set(surface["dirmods"]))
+    gained = sorted(set(surface["dirmods"]) - set(manifest["dirmods"]) - set(allowed))
+    assert lost == [], "the bare import exposes fewer names than main did"
+    assert gained == [], "the bare import exposes names main did not"
+
+
+def test_the_kit_still_binds_the_submodules_main_bound() -> None:
+    """``kit.corpus``, ``kit.replay``, ``kit.server``, ``kit.structures`` and ``kit.encoding`` stay bound."""
+    manifest = _manifest()
+    report = _surface()
+    assert report["error"] is None, report["error"]
+    bound = set(report["surface"]["dirmods"])
+    recorded = set(manifest["dirmods"]) - set(manifest["all"])
+    assert recorded, "the manifest lists no submodules; it was recorded wrongly"
+    assert sorted(recorded - bound) == [], "a submodule the bare import used to bind is gone"
+    assert manifest["encoding"] in bound

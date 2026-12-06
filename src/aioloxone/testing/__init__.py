@@ -37,6 +37,7 @@ corpus replay (§6) and the pytest plugin pairing (§7).
 
 from typing import TYPE_CHECKING, Any
 
+from . import encoding  # noqa: F401 - binds kit.encoding, see the comment below
 from .corpus import (
     CommandRecord,
     Corpus,
@@ -82,6 +83,14 @@ from .structures import (
 
 if TYPE_CHECKING:
     from .harness import MiniserverHarness, run_harness
+
+#: ``from . import encoding`` above is not unused: ``import aioloxone.testing as
+#: kit`` must keep binding ``kit.encoding`` (``kit.encoding.encode_header``).
+#: On ``main`` the ``from .encoding import …`` in ``server.py`` bound it; now
+#: that ``server.py`` imports ``aioloxone.protocol.encoding`` directly, this
+#: package binds its compatibility module itself (review P.0 m30, fix round
+#: L.10b item 1). ``tests/test_import_weight.py`` pins the whole surface in a
+#: fresh interpreter against ``tests/fixtures/testing_surface.json``.
 
 #: The two names of :mod:`aioloxone.testing.harness`, re-exported **lazily**:
 #: the harness imports the client, and the device must stay importable without

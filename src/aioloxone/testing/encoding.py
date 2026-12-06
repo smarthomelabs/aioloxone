@@ -10,7 +10,9 @@ docstring is the protocol module's own.
 
 New code imports :mod:`aioloxone.protocol.encoding`; this path stays for what
 already imports it (the kit, the integration's tests) and changes no
-signature.
+signature. The package's ``__init__`` also imports this module, so
+``import aioloxone.testing as kit`` keeps binding ``kit.encoding`` exactly as
+it did when the encoders lived here.
 """
 
 from __future__ import annotations
