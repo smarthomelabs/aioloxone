@@ -155,6 +155,14 @@ be run without I/O, it was run and the measured value is in the row.
 Not code-vs-spec, but they make the normative text contradict itself and
 the docs have to pick a side:
 
+- `docs/spec/auth.md` §4.7's last row — "any other code (`400`, `403`,
+  `420`, …), a timeout or a close … the pass fails as **retryable**" —
+  is written for one command and cannot be: on `refreshjwt` the same
+  code or timeout counts one refresh failure and re-enters
+  `AUTHENTICATED` below the limit (§4.6, §4.10's `refreshing.fail-reply`
+  row), and a non-fatal close in `IDLE` or `FAILED` only records
+  `input-in-wrong-state` (§4.10's `idle.*`/`failed.*` rows). The code
+  follows §4.6 and §4.10; §4.7's row needs the split L.6c 4 writes out.
 - `docs/spec/auth.md` §1's diagram has no `423` row and sends "any other
   code" down the retryable path, while §4.7's table and §4.10's rows
   `token-check.423`/`refreshing.423` carry the fatal row the code

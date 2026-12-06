@@ -283,24 +283,38 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   with reason `user-disabled`, never retried — the same mapping and the
   same class as close `4006`
   (`auth.py:_token_command_failure`, `_CODE_USER_DISABLED`; §4.7 row 3,
-  §4.10 rows `token-check.423`/`refreshing.423`, §8.4). Any other code,
-  a timeout or a *non-fatal* close keeps the token and fails the pass as
-  retryable; the fatal closes `4003`/`4006` are the any-state row above
-  every other one (`auth.py:_close`, `_FATAL_CLOSE_CODES`; §4.10 row
-  `any.close-fatal`), and a close while `REFRESHING` first counts one
-  refresh failure — below the limit it returns to `IDLE`, and the
-  increment that fills the limit ends the attempt in `FAILED` with
-  reason `token-refresh-failed` and the token kept
-  (`auth.py:_close`, `_refresh_exhausted`; §4.10 row
+  §4.10 rows `token-check.423`/`refreshing.423`, §8.4). **Any other
+  code or a timeout keeps the token and ends the command differently on
+  the two sides of the table.** On `authwithtoken`/`checktoken` the pass
+  fails as retryable, `token-command-refused`
+  (`auth.py:_token_check_reply`). On `refreshjwt` the code or the
+  timeout counts one refresh failure and, below the limit, re-enters
+  `AUTHENTICATED` with `Authenticated` emitted — the session is usable
+  again at once — and only the count that fills the limit ends the
+  attempt in `FAILED` with `token-refresh-failed` (`auth.py:_refresh_failed`;
+  §4.6, §4.10 row `refreshing.fail-reply`). The fatal closes
+  `4003`/`4006` are the any-state row above every other one
+  (`auth.py:_close`, `_FATAL_CLOSE_CODES`; §4.10 row `any.close-fatal`),
+  and a *non-fatal* close reaches only the states with something
+  outstanding: while `REFRESHING` it counts one refresh failure —
+  below the limit it returns to `IDLE` and fails the pass
+  `connection-lost`, and the increment that fills the limit ends the
+  attempt in `FAILED` with reason `token-refresh-failed` and the token
+  kept (`auth.py:_close`, `_refresh_exhausted`; §4.10 row
   `refreshing.fail-close` and its `refreshing.failures-exhausted`
-  override). A `401` during a **password** login means wrong
+  override) — while in `IDLE` or `FAILED` it records the
+  `input-in-wrong-state` diagnostic and changes neither the token nor
+  the state. A `401` during a **password** login means wrong
   credentials, not a dead token.
-- **Where this page and the spec's diagram differ:** the diagram of spec
+- **Where this page and the spec differ:** the diagram of spec
   §1 has no `423` row and sends "any other code" down the retryable
   path, while §§4.7 and 4.10 carry the explicit fatal row that the code
   implements. The diagram is the stale copy — §4.7 is the table this
-  page restates. Recorded in
-  `docs/rework/reports/WP-L.6.md` under "code vs spec".
+  page restates. §4.7's own "any other code … the pass fails as
+  **retryable**" row is imprecise on the refresh side in the same way:
+  §4.6 and §4.10's `refreshing.fail-reply` row say a failed refresh
+  below the limit re-enters `AUTHENTICATED`, and the code follows those
+  two. Recorded in `docs/rework/reports/WP-L.6.md`.
 - **Kill policy** (§4.8): `request_kill` is the only door to
   `killtoken`, called **only** when the user removes the integration —
   never on reload, errors or failed refreshes. On an authenticated
