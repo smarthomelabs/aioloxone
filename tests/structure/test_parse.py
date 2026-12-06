@@ -196,6 +196,34 @@ def test_a_document_that_is_not_an_object_is_the_one_fatal_case(document: Any) -
     assert raised.value.reason == "structure file"
 
 
+def test_nesting_deeper_than_the_parser_holds_is_the_typed_error() -> None:
+    """Review m20: a RecursionError from the JSON parse is not the library's answer.
+
+    Depth is past the point the C scanner survives on the floor interpreter;
+    the transport treats ``LoxoneError`` as a rejected document and keeps the
+    pass (session.py ``_parse_matching``), where a ``RecursionError`` would
+    read as a library defect.
+    """
+    with pytest.raises(LoxoneUnsupportedError) as raised:
+        parse_structure("[" * 1_000_000 + "]" * 1_000_000)
+    assert raised.value.reason == "structure file"
+    assert "nesting" in str(raised.value)
+
+
+def test_a_control_key_that_is_not_text_is_the_typed_error() -> None:
+    """Review m20: a non-string control key is refused, not an AttributeError.
+
+    JSON objects only carry string keys; an already-loaded mapping handed in
+    by a caller is the one way a non-text key arrives.  A control address is
+    built by text operations on the key, so the key is checked where the
+    controls section is first read.
+    """
+    with pytest.raises(LoxoneUnsupportedError) as raised:
+        parse_structure({"controls": {7: {"name": "x", "type": "Switch"}}})
+    assert raised.value.reason == "structure file"
+    assert "control key" in str(raised.value)
+
+
 def test_the_input_object_is_never_mutated(house_document: dict[str, Any]) -> None:
     """SR-1.5: the parse is pure — the caller's document comes back unchanged."""
     before = copy.deepcopy(house_document)

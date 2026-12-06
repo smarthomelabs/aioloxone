@@ -163,6 +163,12 @@ def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
     feature = "structure file"
     try:
         loaded = json.loads(check_and_decode_if_needed(data))
+    except RecursionError as error:
+        # Review m20: nesting past the JSON parser's stack is a document the
+        # library refuses, told with the feature's own word — a raw
+        # RecursionError escaping here would read as a library defect.
+        reason = f"{feature}: JSON nesting too deep to parse"
+        raise LoxoneUnsupportedError(feature, reason) from error
     except (json.JSONDecodeError, ValueError) as error:
         reason = f"{feature}: not parsable as JSON ({error})"
         raise LoxoneUnsupportedError(feature, reason) from error
@@ -366,6 +372,15 @@ def _controls(section: Mapping[str, Any], lookup: _Lookup) -> tuple[Mapping[str,
         top-level controls and 84 in total, so the parents alone under-count by
         more than half [O capture 2026-10-18 shapes].
     """
+    for key in section:
+        if not isinstance(key, str):
+            # Review m20: a control's identity is built by text operations on
+            # its key; a non-text key is a document defect the library names
+            # instead of letting an AttributeError out.  JSON objects carry
+            # string keys, so only an already-loaded mapping can deliver one.
+            feature = "structure file"
+            reason = f"{feature}: controls section holds a non-text control key ({type(key).__name__})"
+            raise LoxoneUnsupportedError(feature, reason)
     entries = {key: entry for key, entry in section.items() if isinstance(entry, Mapping)}  # SR-1.4
     children = _flat_children(entries)
     flat_keys = _flat_keys(children)
