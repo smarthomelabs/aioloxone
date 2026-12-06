@@ -405,3 +405,14 @@ includes the fast subset.
   behaviour, and nothing was measured on a device.
 - `CHANGELOG.md` is untouched: the brief restricts writes to `docs/`,
   and no user-visible behaviour changed.
+
+## L.6d — trimmed by the orchestrator (owner ruling: say less rather than something wrong)
+
+The scoped L.6c review found seven new inaccuracies in the more detailed sentences
+(token-command outcomes by state, the plain pre-auth `getkey` reason, the kill-path
+clear order, the `fenc` error guards, the token record's field sources, the DEBUG send
+log's scope, the fake's file/handler precedence). Instead of a fourth round the
+over-precise passages were cut back to short statements that point at the spec section
+and the functions that decide the behaviour (`docs/protocol/auth.md`,
+`docs/testing/fake-miniserver.md`). Where this report's earlier rows (L.6b items) state
+the removed detail, the docs are authoritative.

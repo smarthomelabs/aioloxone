@@ -147,9 +147,8 @@ carries a secret rides at least `enc`, and within this set only
 `keyexchange` plus the pre-auth token-auth `getkey` travel plain — over
 `ws` and `wss` alike (§7.6a). The pre-auth `getkey` is the map's own
 second case, not an exception to it: the row says `fenc` and
-`command_encryption_form(word, pre_auth=True)` answers `plain`, because
-on a socket that is not authenticated yet there is no session key to
-read an encrypted reply with. The table is one constant map
+`command_encryption_form(word, pre_auth=True)` answers `plain` — a
+library policy (§7.6), not a missing session key. The table is one constant map
 (`COMMAND_ENCRYPTION_FORM` + `command_encryption_form`).
 
 Plain is not exclusive to those two commands: the same map carries `io`,
@@ -297,27 +296,11 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   same class as close `4006`
   (`auth.py:_token_command_failure`, `_CODE_USER_DISABLED`; §4.7 row 3,
   §4.10 rows `token-check.423`/`refreshing.423`, §8.4). **Any other
-  code or a timeout keeps the token and ends the command differently on
-  the two sides of the table.** On `authwithtoken`/`checktoken` the pass
-  fails as retryable, `token-command-refused`
-  (`auth.py:_token_check_reply`). On `refreshjwt` the code or the
-  timeout counts one refresh failure and, below the limit, re-enters
-  `AUTHENTICATED` with `Authenticated` emitted — the session is usable
-  again at once — and only the count that fills the limit ends the
-  attempt in `FAILED` with `token-refresh-failed` (`auth.py:_refresh_failed`;
-  §4.6, §4.10 row `refreshing.fail-reply`). The fatal closes
-  `4003`/`4006` are the any-state row above every other one
-  (`auth.py:_close`, `_FATAL_CLOSE_CODES`; §4.10 row `any.close-fatal`),
-  and a *non-fatal* close reaches only the states with something
-  outstanding: while `REFRESHING` it counts one refresh failure —
-  below the limit it returns to `IDLE` and fails the pass
-  `connection-lost`, and the increment that fills the limit ends the
-  attempt in `FAILED` with reason `token-refresh-failed` and the token
-  kept (`auth.py:_close`, `_refresh_exhausted`; §4.10 row
-  `refreshing.fail-close` and its `refreshing.failures-exhausted`
-  override) — while in `IDLE` or `FAILED` it records the
-  `input-in-wrong-state` diagnostic and changes neither the token nor
-  the state. A `401` during a **password** login means wrong
+  code or a timeout keeps the token.** How each command then ends is
+  §4.6 and §4.10's table (`auth.py:_token_check_reply`,
+  `_refresh_failed`). The fatal closes `4003`/`4006` override every other
+  row (`auth.py:_close`; §4.10 row `any.close-fatal`); a non-fatal close
+  follows §4.10's per-state rows. A `401` during a **password** login means wrong
   credentials, not a dead token.
 - **Where this page and the spec differ:** the diagram of spec
   §1 has no `423` row and sends "any other code" down the retryable
@@ -338,15 +321,10 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   token copy while building that list, returning to `IDLE` and clearing
   `_purpose` in the same step (`auth.py:_token_key_reply` →
   `_kill_locally`), so the token is gone from the machine before anything
-  reaches the wire. The transport then sends, clears its token view when
-  it handles that `TokenKilled` event during the drive
-  (`session.py:_on_auth_event`), and clears it once more after the drive
-  whatever happened — a `LoxoneError` from the send is logged once at
-  INFO and swallowed (`session.py:kill_token`) — so a failed send leaves
-  no stored token either. A preliminary `getkey` that is refused never
-  reaches the kill: the machine fails the pass `key-request-rejected` and
-  keeps its token copy, so no `TokenKilled` is emitted
-  (`auth.py:_token_key_reply`). With no socket (`IDLE` or `FAILED` while
+  reaches the wire. The transport then sends the kill and clears its own token view; a
+`LoxoneError` from the send is logged once at INFO and swallowed
+(`session.py:kill_token`). A preliminary `getkey` that is refused never
+reaches the kill (`auth.py:_token_key_reply`). With no socket (`IDLE` or `FAILED` while
   holding a token) it sends nothing, discards the local copy and emits
   `TokenKilled`. Any reply code completes the kill on our side
   (`Code 200` proves nothing [O]); kill is best-effort.
@@ -452,12 +430,7 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
     `_decode_reply`). An **invalid nonempty encrypted success value** on
     this routed path is `fenc-reply-unusable`, never an empty success; a
     non-200 reply whose value does not decrypt is passed through as it
-    arrived, because its code already says what happened. Where that
-    error can be raised is narrow: the reply must have been routed to a
-    waiting command, that command's form must be `fenc`, the value must
-    be a nonempty string, a session key must exist, and the code must be
-    `200` (`session.py:_decode_reply`); every other combination returns
-    the reply untouched. A text the whole-envelope branch cannot read
+    arrived, because its code already says what happened. A text the whole-envelope branch cannot read
     leaves the waiting request outstanding rather than failing it, so the
     caller still times out on it (`session.py:_request`).
   - Spec §7.7 describes the value-only shape only; the whole-envelope
@@ -494,21 +467,15 @@ subscriber callback: passwords, password/visualisation hashes, the
 `ios`/`checkuservisupwd` hash, exchange keys and challenge salts,
 message salts, tokens (`repr` shows `***`), JWT text, the fetched public
 key, and the `getkey2`/`getvisusalt` reply contents (§9.1). The
-persisted token object (`contract.TokenData`) carries `token`,
-`valid_until`, `hash_alg`, `unsecure_password` and — when a reply
-supplied them — `token_rights` and `client_uuid`, and deliberately **no
-password** (§9.2, `contract.py:TokenData`). The wire names are the
-reply's, not the record's: `_store_new_token` and `_store_reply_fields`
-read `validUntil`, `hashAlg`, `unsecurePass` and `tokenRights` off the
-reply and write the fields above. Spec §9.2 still calls `token_rights`
-"not yet carried" (gate item CG-G10-9); the field and `client_uuid` both
-ship today, so the spec's sentence is stale and the field list above is
-the code's. The client identity is not a secret, but §4.3's "not logged
-either" is not what the code does: the transport logs every command it
-sends at DEBUG through `command_for_log`, which masks the `getjwt` hash
-slot and leaves the client-uuid slot behind it in place, so
-`sent jdev/sys/getjwt/***/{user}/{perm}/{clientUuid}/{info}` does reach
-the log. Recorded in `docs/rework/reports/WP-L.6.md` under "code vs
+persisted token object (`contract.TokenData`) carries the token, its
+expiry, the hash algorithm and the related flags, and deliberately **no
+password** (§9.2, `contract.py:TokenData`); where each field's value comes
+from — the challenge, the grant reply or the transport — is in `auth.py`
+and `session.py`. Spec §9.2 still calls `token_rights` "not yet carried"
+(CG-G10-9); the field ships today. §4.3's "not logged either" does not
+hold for one line: the DEBUG send log of `session.py:_request` (through
+`command_for_log`) masks the `getjwt` hash slot but leaves the
+client-uuid slot in place. Recorded in `docs/rework/reports/WP-L.6.md` under "code vs
 spec".
 
 **The one exception is the persistence event, and it is deliberate.**
