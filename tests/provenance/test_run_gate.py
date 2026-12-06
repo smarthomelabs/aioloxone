@@ -398,7 +398,7 @@ def test_a_targets_file_of_only_prose_skips_similarity_with_a_note(
     assert "scan similarity: skipped, flagged -" in result.stdout
 
 
-def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path: Path) -> None:
+def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path: Path, real_cache: Path) -> None:
     """Finding L-5: rebuilt tests are compared with the deleted tests, too.
 
     The target is a byte copy of a committed ``tests/`` file, so the
@@ -430,7 +430,7 @@ def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path:
     env = {
         "PROVENANCE_REFS": "golden=/nonexistent-at-all@HEAD:",
         "PROVENANCE_TARGETS": "",
-        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "PROVENANCE_CACHE_DIR": str(real_cache),
         "PROVENANCE_ALLOW_MISSING_REFS": "1",
     }
     result = _run(["--targets-file", str(targets), "--prerewrite", head], env)
@@ -615,13 +615,13 @@ def test_g11_a_partial_corpus_never_reads_as_a_full_pass(
 
 
 def test_g11_an_unresolvable_default_current_ref_fails_blocking(
-    reference_repository: Path, clean_tree: Path, tmp_path: Path, pin: str
+    reference_repository: Path, clean_tree: Path, tmp_path: Path, real_cache: Path, pin: str
 ) -> None:
     """Pre-fix: the ref was noted and skipped, and blocking continued on half the corpus."""
     env = {
         "PROVENANCE_REFS": "",
         "PROVENANCE_TARGETS": str(clean_tree / "src"),
-        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "PROVENANCE_CACHE_DIR": str(real_cache),
         "AILOXONE_REFERENCE_REPOSITORY": str(reference_repository),
         "AILOXONE_REFERENCE_COMMIT": "HEAD",
         "AILOXONE_REFERENCE_CURRENT": "refs/heads/no-such-branch",
@@ -667,7 +667,9 @@ def test_g11_an_exported_git_dir_cannot_redirect_the_gate(
     assert "blocking mode, exit 0" in result.stdout
 
 
-def test_g11_an_interface_only_rebuild_still_exits_zero(reference_repository: Path, tmp_path: Path, pin: str) -> None:
+def test_g11_an_interface_only_rebuild_still_exits_zero(
+    reference_repository: Path, tmp_path: Path, real_cache: Path, pin: str
+) -> None:
     """L-1 stays fixed under the hardened flags: keeping the interface is not copying a body.
 
     The target is the committed interface of ``aioloxone/protocol/ll.py``
