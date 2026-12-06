@@ -435,6 +435,8 @@ Item → commit:
 
 ### 11.1 The idiom list for the owner's ruling (final, six entries)
 
+Superseded by §12 (owner ruling P.1f: two idioms).
+
 "Removed alone" for `spec-numbers` was measured at `7ea7857`; the other rows
 are the P.1d measurements at `621735d` (no code they cover changed since).
 
@@ -529,3 +531,77 @@ paths-only `git rm -r legacy`.
   decision in `P.1-r4-blocking.md`).
 - "Removed alone" for the five idiom rows other than `spec-numbers` was not
   re-measured this round.
+
+## 12. P.1f owner ruling
+
+The owner ruled on 2026-12-06: the replacement allow-list may mask **only**
+`idiom-exception-class-only-docstring` and
+`idiom-dict-literal-of-attribute-reads`. Commit `34df7e4`:
+
+- `idiom-property-returns-one-attribute`, `idiom-annotated-empty-container`,
+  `idiom-dict-literal-of-spec-numbers` and `idiom-table-of-bare-values`
+  dropped from `allowlist-boilerplate.toml`; `allowlist-final.toml` rebuilt
+  (44 entries: 8 facts + 34 import headers + 2 idioms). Its top comment and
+  the header of `P.1b-allowlist.md` (now rev 5) say the owner allowed exactly
+  these two idioms on 2026-12-06. The embedded copy is byte-equal to the
+  built file.
+- `CHANGELOG.md` and `P.1-r4-blocking.md` ("Why now") reworded to match.
+
+### 12.1 Gate, rev 5 list
+
+Report mode, three refs (`reference@d266d8e`,
+`reference-current@upstream/master`, `history@HEAD:legacy`), targets
+`src tests`, at `2b283a4` (no code changed after it):
+
+```
+scan similarity: ran, flagged 0
+scan citations: ran, flagged 18
+173 files; masked: 41 files shape, 8 exact; excused/inherited/baseline_excused 0
+```
+
+### 12.2 Residual hits — visible on purpose, all under the threshold
+
+Shape threshold 1.00 % per file, exact 0.00 %; every hit is in the shape
+pass, no file is violated.
+
+| file | hits | share | lines | masked before by |
+|---|---|---|---|---|
+| `src/aioloxone/controls/shading.py` | 4 | 0.78 % | 166-181, 728-732 | 166-181: `idiom-dict-literal-of-spec-numbers`; 728-732: visible since P.1d |
+| `src/aioloxone/controls/security.py` | 2 | 0.39 % | 128-148 | visible since P.1e |
+| `src/aioloxone/protocol/auth.py` | 3 | 0.27 % | 560-577 | `idiom-property-returns-one-attribute` |
+| `tests/controls/test_security.py` | 2 | 0.20 % | 454-459, 462-467 | `idiom-dict-literal-of-spec-numbers` |
+| `src/aioloxone/transport/session.py` | 3 | 0.17 % | 381-393 | `idiom-property-returns-one-attribute` |
+| `tests/testing/test_faults.py` | 1 | 0.16 % | 264-269 | `idiom-table-of-bare-values` |
+| `src/aioloxone/testing/server.py` | 1 | 0.04 % | 779-781 | `idiom-annotated-empty-container` |
+
+The hits per file equal the "removed alone" measurements of §10.1/§11.1: the
+four dropped entries masked nothing else. The closest file to the line is
+`controls/shading.py` at 0.78 %.
+
+Also measured with the rev 5 list:
+
+- the eight facts entries removed as well: flagged 0, the same seven files
+  with the same hits, nothing new;
+- `--blocking --prerewrite 7de6aed`: similarity ran, flagged 0; prerewrite
+  ran, flagged 78; citations ran, flagged 18; exit 1 (unchanged from §11.3).
+
+### 12.3 Tests and hooks
+
+```
+uv run --frozen pytest -q -p no:cacheprovider tests/provenance      (worktree, shipped list)
+159 passed in 75.62s (0:01:15)
+pytest -q -p no:cacheprovider --no-cov tests/provenance              (scratch clone at 2b283a4,
+159 passed in 63.60s (0:01:03)                                        rev 5 list installed)
+uv run --frozen prek run --all-files                                 (at 34df7e4)
+exit 0; all 18 hooks Passed
+```
+
+The full suite, coverage, mypy and ruff were not rerun: this round changed
+no Python file (§11.3 is the last full run).
+
+### 12.4 Proposed patches
+
+| file | sha256 | note |
+|---|---|---|
+| `docs/provenance/proposed-patches/P.1b-allowlist.md` | `150dccd3350c9e777acb42c1050a087ccb53304ef00ac3c1d5ecefbb82f1efe0` | rev 5, full replacement of `scripts/provenance/allowlist.toml` |
+| `docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` | `b150577cdbeeb6b5f3c8968842d976c42862b2ef1786e04e99c150165b8ff48c` | unchanged since P.1e |
