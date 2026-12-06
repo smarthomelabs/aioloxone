@@ -45,8 +45,11 @@ sandbox against consumer code written to defeat it. Within that model the
 shareable walk is fail-closed and cheap: a record is published only when its
 exact class is one of the library's registered record classes (by identity,
 never by a module label), any other scalar or container type than the exact
-built-ins is refused before its data is read, a ``to_jsonable`` is looked up
-without running a descriptor, and every refusal names only the class.
+built-ins — a ``@dataclass`` one included — is refused before its data is
+read, so is any mapping key that is not exactly a ``str`` or an ``int``
+before it is formatted, a ``to_jsonable`` is looked up without running a
+descriptor and without falling back to the declared object's fields when it
+is not one, and every refusal names only the class.
 Refusal applies to values the serialiser would otherwise publish; a value
 under an already-marked field or a raw personal section is marked or dropped,
 not refused.

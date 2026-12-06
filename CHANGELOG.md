@@ -102,7 +102,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   read-only dict view and the library's own enums are kept) now raises
   `TypeError` naming only the class, before any of its data is read — a
   `dict`, `list` or `str` subclass, or a `Mapping` of your own, could hand
-  over different values than it shows. A value under a field that is already
+  over different values than it shows. A `@dataclass` subclass of one of
+  those types is refused the same way, including a dataclass mapping passed
+  as a snapshot's states: decorating a class does not make its data part of
+  the contract. A value under a field that is already
   marked, or inside a raw section, is still dropped or marked rather than
   refused. A record now counts as the library's own only when its class is
   the library's class object, whatever module name it carries.
@@ -110,7 +113,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `to_jsonable` while looking for an object's own view, in either mode: only
   a plain method defined on the class is a view. An object whose
   `to_jsonable` is a property is refused as outside the contract, and the
-  refusal names only its class.
+  refusal names only its class — a dataclass one included: the unredacted
+  walk used to fall back to its fields and publish the very values the
+  declared view was there to leave out, while the redacted mode refused it.
+- **Breaking for `redact=True` callers that pass custom mapping keys:** a
+  key the payload will publish is judged by its exact type before it is
+  formatted. A `str` subclass, or an `int` enum with its own `__str__` or
+  `__format__`, used as a key now raises `TypeError` naming only its class,
+  instead of that display form becoming the key of an otherwise marked
+  payload. It holds wherever keys are published: an ordinary mapping, a
+  snapshot's states, a mapping whose values are marked whole (the
+  operating-mode names) and the raw media-server section. Exact `str` and
+  `int` keys are unchanged.
 
 ### Changed
 

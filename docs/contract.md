@@ -395,7 +395,7 @@ recordings, logs and reprs. It is not a sandbox against consumer code
 written to defeat it. Within that model the shareable walk stays
 fail-closed and cheap, as follows.
 
-Fail-closed (fix rounds P.5d and P.5e): under `redact=True` the walk
+Fail-closed (fix rounds P.5d, P.5e and L.8): under `redact=True` the walk
 publishes a record only when `type(obj)` **is** one of this library's own
 registered record classes — registration is by class identity, never by
 the module name or any other label a class carries — field by declared
@@ -409,12 +409,20 @@ never executed by the lookup, in either mode), and any scalar, `Mapping`,
 list or tuple whose type is not exactly a built-in (`dict`, `list`,
 `tuple`, `str`, `int`, `float`, `bool`, `None`, plus an aware `datetime`,
 the parser's read-only dict view and the library's own enums) raise
-`TypeError` naming only the class, before any of its data is read. The
+`TypeError` naming only the class, before any of its data is read. A
+`@dataclass` subclass of one of those types, or a dataclass `Mapping`, is
+refused the same way: the decorator does not make a data type part of the
+contract (fix round L.8). A mapping key the payload will publish is judged
+by that same exact-type rule before it is formatted, so a `str` subclass or
+an `int` enum cannot put its own display text where a key goes; an exact
+`str` or `int` key is unchanged (fix round L.8). The
 refusal applies to every value the serializer would otherwise publish, at
 any depth, so a structure or snapshot holding one is refused whole. A value
 under a field that is already marked, or inside a raw block or a raw
 personal section, is not published at all: it is dropped or marked, not
-refused. The unredacted mode keeps asking lean views first, as above.
+refused. The unredacted mode keeps asking lean views first, as above, and
+refuses an object whose declared `to_jsonable` is not a plain method
+instead of falling back to its fields (fix round L.8).
 
 Inside a typed record, only the maps whose keys are identities or state
 names — the structure's `rooms`, `categories`, `controls`, `all_controls`
