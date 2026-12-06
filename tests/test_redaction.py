@@ -1076,6 +1076,57 @@ def test_a_brand_new_unregistered_dataclass_is_refused_by_default() -> None:
 # ---------------------------------------------------------------------------------
 
 
+def test_a_field_an_allow_listed_record_grows_carries_the_marker() -> None:
+    """An allow-listed owner publishes only what it lists — a new field gets the marker.
+
+    ``Room`` is allow-listed. A subclass resolves to the same owner, so the
+    field it adds is unlisted and must arrive as the marker, while the listed
+    identity next to it stays readable.
+    """
+    from aioloxone.structure.model import Room
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class GrownRoom(Room):
+        note: str = "GROWN-FIELD-SENTINEL"
+
+    grown = GrownRoom(uuid=UUID, name="x")
+    assert owner_of(grown) == "room"
+    payload = redact(grown)
+    assert payload["note"] == REDACTION_MARKER
+    assert payload["uuid"] == UUID
+
+
+#: Names on the never-shown floor that the ``target`` owner's own marks do not
+#: cover; ``target`` publishes by marks, not by an allow-list, so only the
+#: floor stands between these fields and a shareable payload.
+_FLOOR_ONLY_FIELDS: tuple[str, ...] = ("ip", "mac", "message", "name", "snr", "title", "user")
+
+
+def test_the_never_shown_floor_marks_a_field_no_table_marks() -> None:
+    """A floor name on a registered owner is marked though no table lists it."""
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class FloorTarget(Target):
+        ip: str = "FLOOR-ip"
+        mac: str = "FLOOR-mac"
+        message: str = "FLOOR-message"
+        name: str = "FLOOR-name"
+        snr: str = "FLOOR-snr"
+        title: str = "FLOOR-title"
+        user: str = "FLOOR-user"
+        note: str = "not-on-the-floor"
+
+    record = FloorTarget(host="h.invalid", port=1)
+    assert owner_of(record) == "target"
+    for name in _FLOOR_ONLY_FIELDS:
+        assert not is_marked("target", name), name  # no table marks it: only the floor does
+    payload = redact(record)
+    for name in _FLOOR_ONLY_FIELDS:
+        assert payload[name] == REDACTION_MARKER, name
+    # The floor is a list of names, not a blanket: a field off it passes.
+    assert payload["note"] == "not-on-the-floor"
+
+
 def test_the_never_shown_floor_applies_to_dataclass_fields_only() -> None:
     """Plain JSON data keeps the owner-hint rules; the floor does not reach its keys.
 
