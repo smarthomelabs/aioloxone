@@ -223,7 +223,25 @@ async def _drain_until_quiet(read_fd: int, loop: asyncio.AbstractEventLoop) -> N
         os.read(read_fd, 65536)
 
 
-async def _listen_until_reader_closes(listen: asyncio.Task[int], read_fd: int) -> int:
+class _ReadEnd:
+    """The one owner of a pipe's read end: closed exactly once (review L.5c item 3).
+
+    Two cleanups closing the same number let a descriptor the event loop or
+    another task opened in between — and was handed that number — be closed
+    under it; every probe closes the read end through this owner instead.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self._open = True
+
+    def close(self) -> None:
+        if self._open:
+            self._open = False
+            os.close(self.fd)
+
+
+async def _listen_until_reader_closes(listen: asyncio.Task[int], read_end: _ReadEnd) -> int:
     """The ``| head`` choreography, under the caller's single timeout (L.5c item 6).
 
     The first line is awaited beside the listener, so a run that returns
@@ -233,7 +251,7 @@ async def _listen_until_reader_closes(listen: asyncio.Task[int], read_fd: int) -
     """
     loop = asyncio.get_running_loop()
     readable = asyncio.Event()
-    loop.add_reader(read_fd, readable.set)
+    loop.add_reader(read_end.fd, readable.set)
     first_line = asyncio.ensure_future(readable.wait())
     try:
         await asyncio.wait({first_line, listen}, return_when=asyncio.FIRST_COMPLETED)
@@ -241,13 +259,13 @@ async def _listen_until_reader_closes(listen: asyncio.Task[int], read_fd: int) -
             await listen  # a startup error surfaces as itself, not as this probe's timeout
             msg = "run returned before the first line was emitted"
             raise AssertionError(msg)
-        await _drain_until_quiet(read_fd, loop)
+        await _drain_until_quiet(read_end.fd, loop)
     finally:
-        loop.remove_reader(read_fd)
+        loop.remove_reader(read_end.fd)
         first_line.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await first_line
-    os.close(read_fd)  # head exits; the stream stays quiet from here
+    read_end.close()  # head exits; the stream stays quiet from here
     return await listen
 
 
@@ -305,21 +323,21 @@ async def test_the_hangup_watcher_sees_a_high_descriptor() -> None:
     if fds is None:
         pytest.skip("the platform does not allow a descriptor that high")
     read_fd, high_fd = fds
+    read_end = _ReadEnd(read_fd)
     pipe_closed = asyncio.Event()
     watcher = asyncio.create_task(cli._watch_pipe_hangup(high_fd, pipe_closed))  # noqa: SLF001
     try:
         await asyncio.sleep(0.3)
         assert not pipe_closed.is_set()  # the reader is open: no hangup invented
 
-        os.close(read_fd)  # head exits
+        read_end.close()  # head exits
         await asyncio.wait_for(watcher, timeout=5)
     finally:
         if not watcher.done():
             watcher.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await watcher
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
+        read_end.close()
         os.close(high_fd)
     assert pipe_closed.is_set()
 
@@ -340,19 +358,19 @@ async def test_raw_exits_when_the_reader_closes_on_a_high_descriptor(
     if fds is None:
         pytest.skip("the platform does not allow a descriptor that high")
     read_fd, high_fd = fds
+    read_end = _ReadEnd(read_fd)
     writer = os.fdopen(high_fd, "w")
     listen = asyncio.create_task(
         run(cli_args(house_fake, "raw", "--uuid", nfc_state("codeDate")), out=writer, stdin=io.StringIO())
     )
     try:
-        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=5)
+        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_end), timeout=5)
     finally:
         if not listen.done():
             listen.cancel()
         with contextlib.suppress(BrokenPipeError):
             writer.close()
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
+        read_end.close()
     assert status == 0
     commands = [sent.command for sent in house_fake.sent]
     assert commands
@@ -373,12 +391,13 @@ async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: Fa
     from .conftest import nfc_state
 
     read_fd, write_fd = os.pipe()
+    read_end = _ReadEnd(read_fd)
     writer = os.fdopen(write_fd, "w")
     listen = asyncio.create_task(
         run(cli_args(house_fake, "raw", "--uuid", nfc_state("codeDate")), out=writer, stdin=io.StringIO())
     )
     try:
-        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=15)
+        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_end), timeout=15)
     finally:
         if not listen.done():
             listen.cancel()
@@ -387,8 +406,7 @@ async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: Fa
         # library must not have rewritten the descriptor to hide this.
         with contextlib.suppress(BrokenPipeError):
             writer.close()
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
+        read_end.close()
     assert status == 0
     commands = [sent.command for sent in house_fake.sent]
     assert commands
@@ -405,6 +423,7 @@ async def test_the_pipe_probe_fails_fast_when_the_run_returns_early() -> None:
     under its timeout.
     """
     read_fd, write_fd = os.pipe()
+    read_end = _ReadEnd(read_fd)
     loop = asyncio.get_running_loop()
 
     async def early_exit() -> int:
@@ -414,10 +433,9 @@ async def test_the_pipe_probe_fails_fast_when_the_run_returns_early() -> None:
     started = loop.time()
     try:
         with pytest.raises(AssertionError, match="before the first line"):
-            await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=15)
+            await asyncio.wait_for(_listen_until_reader_closes(listen, read_end), timeout=15)
     finally:
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
+        read_end.close()
         os.close(write_fd)
     assert loop.time() - started < 5
 
@@ -488,18 +506,18 @@ def test_the_console_entry_point_silences_only_its_dead_own_stdout(
     reader is still open keeps its descriptor.
     """
     read_fd, write_fd = os.pipe()
+    read_end = _ReadEnd(read_fd)
     writer = os.fdopen(write_fd, "w")
     monkeypatch.setattr(sys, "stdout", writer)
     try:
         cli._silence_dead_stdout()  # noqa: SLF001 - the entry point's own cleanup
         assert stat.S_ISFIFO(os.fstat(write_fd).st_mode)  # the reader is open: nothing rewritten
 
-        os.close(read_fd)  # the reader goes away, as ``| head`` leaves the pipe
+        read_end.close()  # the reader goes away, as ``| head`` leaves the pipe
         cli._silence_dead_stdout()  # noqa: SLF001 - the entry point's own cleanup
         assert stat.S_ISCHR(os.fstat(write_fd).st_mode)  # devnull took over the descriptor
     finally:
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
+        read_end.close()
         with contextlib.suppress(OSError, ValueError):
             writer.close()
 
@@ -634,3 +652,23 @@ def test_nothing_discovered_and_a_usage_error_have_different_codes(monkeypatch: 
 
     assert main(["discover"]) == 3
     assert usage.value.code == 2
+
+
+def test_a_read_end_closes_once_and_never_a_reused_number() -> None:
+    """Review L.5c-final item 3: a second cleanup never closes a reused descriptor.
+
+    POSIX hands out the lowest free number, so a file opened after the first
+    close takes the read end's old number; the owner's second ``close`` must
+    leave it open.
+    """
+    read_fd, write_fd = os.pipe()
+    read_end = _ReadEnd(read_fd)
+    read_end.close()
+    reused = os.open(os.devnull, os.O_RDONLY)
+    try:
+        assert reused == read_fd
+        read_end.close()
+        os.fstat(reused)  # still open: the second close was a no-op
+    finally:
+        os.close(reused)
+        os.close(write_fd)
