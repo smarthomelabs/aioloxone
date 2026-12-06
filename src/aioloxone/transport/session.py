@@ -184,7 +184,7 @@ type _Item = _StateDelivery | SessionEvent | asyncio.Future[None]
 
 @dataclass(eq=False, slots=True)
 class _Subscription:
-    """One registration (transport §4.4.2): its callback, and the queue position it starts after.
+    """One registration (transport §4.4.2): its callback, and the queue position its state values start after.
 
     Identity is the registration, never the callable: the same callable
     registered twice is two subscriptions, and an unsubscribe handle ends
@@ -1885,12 +1885,14 @@ class MiniserverClient:
             if not item.done():
                 item.set_result(None)  # a barrier: everything before it was delivered
             return
+        state = isinstance(item, _StateDelivery)
         payload = item.value if isinstance(item, _StateDelivery) else item
         for subscription in self._targets(item):
             if not self._delivers(generation):
                 return  # stopped: the rest of this item's subscribers are dropped too
-            # Registered before the item was queued, and not unsubscribed since (§4.4.2).
-            if subscription.active and subscription.since < position:
+            # Still registered; for a state value, registered before it was queued: the
+            # snapshot a subscriber seeds from already holds it (§4.4.2).
+            if subscription.active and (not state or subscription.since < position):
                 await self._deliver(subscription.callback, payload)
 
     def _targets(self, item: _StateDelivery | SessionEvent) -> list[_Subscription]:

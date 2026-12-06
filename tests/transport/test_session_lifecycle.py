@@ -1414,3 +1414,29 @@ async def test_r13_a_re_registered_callable_does_not_receive_the_item_in_deliver
         fake.push(SWITCH_STATE_UUID, 2.0)
         await eventually(lambda: 2.0 in got)
         assert got == [2.0]
+
+
+async def test_r12c_an_event_subscriber_still_receives_what_was_queued_before_it(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 12, the other half: events keep FIFO for a late subscriber (§4.4.2).
+
+    Events carry no snapshot to seed from; the integration adds its weather
+    entity on the first table and the entity subscribes after the next
+    table was queued.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = await _connected(fake, http, clients)
+        gate = asyncio.Event()
+
+        async def holding(value: StateValue) -> None:
+            await gate.wait()
+
+        client.subscribe(DIMMER_VALUE_UUID, holding)
+        fake.push(DIMMER_VALUE_UUID, 40.0)
+        fake.push_text(TEXT_STATE_UUID, "queued")
+        await eventually(lambda: _value(client, TEXT_STATE_UUID) == "queued")
+        texts: list[str] = []
+        client.subscribe_events(lambda event: texts.append(event.text) if isinstance(event, TextStateEvent) else None)
+        gate.set()
+        await eventually(lambda: texts == ["queued"])
