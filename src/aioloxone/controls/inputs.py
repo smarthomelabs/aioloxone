@@ -287,7 +287,10 @@ def text_input_command(value: str) -> str:
     rule, and the blanket percent-encoding the audio ``tts`` builder applies is
     the alternative reading].  The result is the final segment: the transport
     inserts it verbatim and never re-escapes (README §Command construction).
-    Nothing is truncated library-side.
+    Nothing is truncated library-side.  The empty text is a value, so clearing
+    the input is the empty segment ``""`` — a sendable action, not "no
+    command" [README §Command construction; I — **LC-A.9-9** confirms the
+    firmware clears the input on the trailing-slash route].
     """
     escaped = value
     for character, replacement in _TEXT_INPUT_ESCAPES:

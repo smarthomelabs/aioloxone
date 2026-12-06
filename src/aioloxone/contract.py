@@ -218,7 +218,14 @@ class Command:
 
     Args:
         uuid: The control's command uuid.
-        action: The action word, built by the typed command builders.
+        action: The action word, built by the typed command builders. The
+            empty string is a legal action: it is the whole action segment of
+            a *cleared* ``TextInput`` — the value itself is the segment, and
+            ``""`` is a sendable segment, not "no command"
+            (`docs/spec/controls/README.md` §Command construction; [I —
+            **LC-A.9-9**] asks firmware to confirm the trailing-slash route).
+            A builder that sends nothing returns no command at all; it never
+            hands ``""`` to this class as a stand-in for one.
         verify: The read-back to perform, or ``None`` for a write whose result
             is honestly ``verified=None``.
     """
@@ -228,12 +235,9 @@ class Command:
     verify: VerifySpec | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an empty uuid or an empty action word."""
+        """Refuse an empty uuid; the empty action is the cleared-text segment."""
         if not self.uuid:
             msg = "Command.uuid must not be empty"
-            raise ValueError(msg)
-        if not self.action:
-            msg = "Command.action must not be empty"
             raise ValueError(msg)
 
 

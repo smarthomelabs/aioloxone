@@ -23,6 +23,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone.contract import Command
 from aioloxone.controls import inputs
 from aioloxone.controls.inputs import (
     DigitalKind,
@@ -529,6 +530,21 @@ def test_text_state_passes_text_and_length_is_not_truncated() -> None:
     assert control.typed_details.max_length == 3
     assert control.typed_details.retain is True
     assert build("TextInput").typed_details.max_length is None
+
+
+def test_clearing_a_text_input_sends_the_empty_segment() -> None:
+    """An empty text is a legitimate value; its command is the empty segment.
+
+    README §Command construction says ``""`` is itself a sendable segment and
+    §Value reading rule 1 says the empty string is a value, so the clear
+    travels as ``Command(action="")`` — a typed ``Command``, never the bare
+    ``ValueError`` the old contract check raised [I — **LC-A.9-9** confirms
+    the firmware accepts the trailing-slash route].
+    """
+    control = build("TextInput")
+    action = control.command_set_text("")
+    assert action == ""
+    assert Command(uuid=control.uuid_action, action=action).action == ""
 
 
 # ---------------------------------------------------------------------------

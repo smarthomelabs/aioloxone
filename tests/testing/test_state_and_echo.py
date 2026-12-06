@@ -124,6 +124,25 @@ async def test_an_echo_with_a_text_value_moves_a_text_state(raw: Connect) -> Non
     )
 
 
+async def test_an_empty_action_segment_clears_a_text_state(raw: Connect) -> None:
+    """The cleared-text wire form: ``jdev/sps/io/{uuid}/`` with an empty segment.
+
+    The empty text value travels as the empty final segment (README §Command
+    construction; [I — **LC-A.9-9**] for firmware acceptance). Proof is the
+    read-back: the text state moves to ``""`` and the push carries it — the
+    ``Code 200`` alone proves nothing (protocol preamble).
+    """
+    client = await _streaming(raw)
+    client.fake.push_text(TEXT_STATE_UUID, "to clear")
+    await client.message()
+    client.fake.echo(TEXT_UUID, "", TEXT_STATE_UUID, "")
+    assert (await client.ll(commands.io(TEXT_UUID, ""))).code == 200
+    assert client.fake.states[TEXT_STATE_UUID] == ""
+    assert await client.message() == messages.TextTable(
+        entries=(tables.TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=DEFAULT_ICON_UUID, text=""),)
+    )
+
+
 async def test_push_picks_the_table_by_type_and_push_text_names_the_icon(raw: Connect) -> None:
     client = await _streaming(raw)
     client.fake.push(INFO_STATE_UUID, 3)
