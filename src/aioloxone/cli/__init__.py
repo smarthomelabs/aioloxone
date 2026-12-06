@@ -331,7 +331,7 @@ async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             _subscribe_formatters(client, structure, selected, args, emit)
             await client.start_updates()
             await _listen_until_closed(args, out, pipe_closed)
-            if pipe_closed.is_set():
+            if pipe_closed.is_set() and out is sys.stdout:
                 _silence_closed_pipe(out)
         finally:
             await record.end_session(client)

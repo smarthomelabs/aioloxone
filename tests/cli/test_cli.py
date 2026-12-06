@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TextIO, cast
 
 import pytest
 
@@ -217,13 +218,62 @@ async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: Fa
     finally:
         if not listen.done():
             listen.cancel()
-        writer.close()
+        # The caller's own cleanup: a line that raced the reader's close sits
+        # unflushed in the buffer, and closing the stream reports it — the
+        # library must not have rewritten the descriptor to hide this.
+        with contextlib.suppress(BrokenPipeError):
+            writer.close()
         with contextlib.suppress(OSError):
             os.close(read_fd)
     assert status == 0
     commands = [sent.command for sent in house_fake.sent]
     assert commands
     assert "killtoken" in commands[-1]
+
+
+async def test_run_never_rewrites_a_caller_stream_descriptor(house_fake: FakeMiniserver, password: None) -> None:
+    """L.5b item 6 (m29): cleanup points only the process's own stdout at devnull.
+
+    A caller's ``run(out=…)`` stream keeps its descriptor: the pipe's write
+    end is the same FIFO after the run, where the old code left a character
+    device behind (``dup2`` over a descriptor this library does not own).
+    """
+    read_fd, write_fd = os.pipe()
+    writer = os.fdopen(write_fd, "w")
+    mode_before = os.fstat(write_fd).st_mode
+
+    class _BreaksAfterFirst:
+        """A caller stream over the pipe's write end; the second write finds no reader."""
+
+        def __init__(self, stream: TextIO) -> None:
+            self._stream = stream
+            self._writes = 0
+
+        def write(self, text: str) -> int:
+            self._writes += 1
+            if self._writes > 1:
+                raise BrokenPipeError(32, "Broken pipe")
+            return self._stream.write(text)
+
+        def flush(self) -> None:
+            self._stream.flush()
+
+        def fileno(self) -> int:
+            return self._stream.fileno()
+
+    status = await asyncio.wait_for(
+        run(cli_args(house_fake, "raw"), out=cast("TextIO", _BreaksAfterFirst(writer)), stdin=io.StringIO()),
+        timeout=15,
+    )
+
+    assert status == 0
+    commands = [sent.command for sent in house_fake.sent]
+    assert commands
+    assert "killtoken" in commands[-1]
+    assert os.fstat(write_fd).st_mode == mode_before  # FIFO stays FIFO, never a devnull char device
+    with contextlib.suppress(BrokenPipeError):
+        writer.close()
+    os.close(read_fd)
 
 
 async def test_web_serves_until_its_duration_ends(house_fake: FakeMiniserver, password: None) -> None:
