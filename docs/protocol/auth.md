@@ -153,11 +153,20 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 - `pwHash` is upper-cased before the HMAC; a lower-case `pwHash` is
   rejected by the server [O]. The HMAC output keeps the case the
   algorithm produces and is never case-changed [D v16 p. 30].
-- `hashAlg` applies to the **whole exchange**: a missing `hashAlg` means
-  SHA1 (Loxone's own client's fallback [X]); any other value fails the
-  attempt with reason `hash-alg-unsupported` — it is never guessed at.
-  It is persisted with the token so a later token command can hash
-  (§3.1a, §9.2).
+- `hashAlg` applies to the **whole exchange** and has exactly two
+  accepted values: **`SHA1`** and **`SHA256`** (`crypto.HashAlg`). A
+  missing **or blank** `hashAlg` means SHA1 — Loxone's own client's
+  fallback [X], and `HashAlg.parse` treats `None` and a whitespace-only
+  string alike; any other **name** fails the attempt with reason
+  `hash-alg-unsupported` and is never guessed at (the comparison is
+  exact, so `sha1` in lower case is refused too). A `hashAlg` that is
+  **not a string at all** fails the challenge with `salt-unusable`
+  instead, because a reply field that is not a name is not a name this
+  code reads (`auth.py:parse_key_salt`). Spec §3.1a names only the
+  missing-field fallback and `hash-alg-unsupported`; the blank and
+  non-string readings are the code's, recorded in
+  `docs/rework/reports/WP-L.6.md`. `hashAlg` is persisted with the token
+  so a later token command can hash (§3.1a, §9.2).
 - Unknown users are never rejected at the challenge: `getkey2` and
   `getvisusalt` fabricate a salt for any name and the failure surfaces
   later as `401`; a salt that *changes* between calls with
@@ -322,16 +331,22 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
 - **Padding: zeros out, tolerant back.** Client cipher uses zero-byte
   padding [D v16 p. 26 "CBC, ZeroBytePadding"]; an aligned plaintext
   gains nothing (PKCS#7 would add a whole block). The plaintext carries
-  **no terminator** — `encrypted_command(..., nul_terminated=False)` is
-  the single named switch and the owner decision keeps the default;
-  LC-R.2d-1 is the live check (§7.2). On the reply side
-  `strip_reply_padding` is the one acceptance point and the encrypt
-  path never calls it: it removes trailing NULs and a well-formed
-  PKCS#7 pad (including PKCS#7 over NUL), at most two strips. The
-  tolerance is [P], not another client's behaviour — Loxone's own
-  client strips zero padding only, and an earlier [X] tag here was an
-  over-claim (corrected by WP-F.7 S-21). Which padding firmware 17
-  really sends is LC-A.4-1 (§7.3).
+  **no terminator** — `crypto.encryption_plaintext(..., nul_terminated=…)`
+  is the single named switch, and `None` (its default) takes
+  `ENCRYPTED_COMMAND_NUL_TERMINATED`, which is `False`; the owner
+  decision keeps that default. Note which helper carries it: the keyword
+  lives on **`crypto.encryption_plaintext`**, and `commands.encrypted_command`
+  has no `nul_terminated` keyword at all, although spec §7.2's example
+  shows `encrypted_command(..., nul_terminated=False)` — the spec names
+  the wrong helper, the one switch is the crypto one
+  (`crypto.py`, `commands.py`). LC-R.2d-1 is the live check (§7.2). On
+  the reply side `strip_reply_padding` is the one acceptance point and
+  the encrypt path never calls it: it removes trailing NULs and a
+  well-formed PKCS#7 pad (including PKCS#7 over NUL), at most two
+  strips. The tolerance is [P], not another client's behaviour —
+  Loxone's own client strips zero padding only, and an earlier [X] tag
+  here was an over-claim (corrected by WP-F.7 S-21). Which padding
+  firmware 17 really sends is LC-A.4-1 (§7.3).
 - **Short final block:** right-pad the ciphertext with zeros to 16 bytes
   before decrypting (§7.3), and again in the `fenc` reply path (§7.7).
 - **Decrypting an `fenc` reply** (§7.7): the session accepts **two
