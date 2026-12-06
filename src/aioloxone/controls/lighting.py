@@ -385,7 +385,10 @@ def percent_to_position(percent: float, min_value: float, max_value: float) -> f
     :func:`number_argument` is that rule, shared with every other scale
     argument of this layer.
     """
-    if percent == 0:
+    if percent == 0 and not isinstance(percent, bool):
+        # The explicit-zero shortcut (N7) must not double as a bool bypass: a
+        # boolean is not a number (README §Value reading rule 2) and reaches
+        # the shared refusal below.
         return 0.0
     if max_value <= min_value:
         return number_argument(percent)
@@ -559,7 +562,7 @@ def _clamp_kelvin(kelvin: int, kelvin_range: tuple[int, int]) -> int:
     on its scale (README §Arguments out of range).
     """
     low, high = kelvin_range
-    return int(number_argument(float(kelvin), minimum=float(low), maximum=float(high)))
+    return int(number_argument(kelvin, minimum=float(low), maximum=float(high)))
 
 
 def hsv_command(hue: float, saturation: float, value: float) -> str:
@@ -591,7 +594,7 @@ def temp_command(brightness: float, kelvin: int) -> str:
     text is the shared shortest decimal.  Same separator note as
     :func:`hsv_command`.
     """
-    argument = number_argument(float(kelvin))
+    argument = number_argument(kelvin)
     return f"temp({format_wire_number(_clamp_percent(brightness))},{format_wire_number(argument)})"
 
 

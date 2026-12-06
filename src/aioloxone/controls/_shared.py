@@ -154,14 +154,20 @@ def _refuse_non_finite(value: float) -> float:
     is not a request the consumer can honour.  A clamp cannot rescue one
     either — ``nan`` compares false against every bound, so clamping hands it
     through unchanged, and ``±inf`` is silently rewritten into whichever bound
-    it happens to hit.  So this refuses with ``LoxoneArgumentError`` and the
-    spec's own word for "this argument is not in the domain",
-    ``argument_out_of_range`` (README §Arguments out of range).
+    it happens to hit.  A boolean is refused on the same ground: README
+    §Value reading rule 2 says a boolean is not a number, and the wire must
+    never see Python's spelling of one (``presence/True``).  So this refuses
+    with ``LoxoneArgumentError`` and the spec's own word for "this argument is
+    not in the domain", ``argument_out_of_range`` (README §Arguments out of
+    range).
 
     This is the only place that refusal is written; :func:`number_argument`
     and :func:`format_wire_number` both call it, so it cannot be bypassed from
     either side.
     """
+    if isinstance(value, bool):
+        msg = f"a boolean is not a command number: {value!r}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     if not math.isfinite(value):
         msg = f"{value!r} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")

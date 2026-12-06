@@ -713,9 +713,9 @@ def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     assert lighting.lightscene_scene_command(12) == "12"
 
 
-@pytest.mark.parametrize("not_a_number", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("not_a_number", [float("nan"), float("inf"), float("-inf"), True, False])
 def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -> None:
-    """No builder spells ``nan`` or ``±inf``: the argument check refuses it first.
+    """No builder spells ``nan``, ``±inf`` or a boolean: the check refuses first.
 
     README §Value reading rule 3 calls a non-finite number *no information* on
     the read side, and §Arguments out of range gives the word
@@ -724,8 +724,10 @@ def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -
     untouched, and ``+inf`` is silently rewritten into whichever bound it hits —
     so the check sits ahead of the clamp, in the shared
     :func:`aioloxone.controls._shared.number_argument`, and every builder here
-    runs its number through it.  Each builder of the layer gets its own line
-    below, because each has its own domain and its own way to go wrong.
+    runs its number through it.  A boolean is refused on rule 2's ground, a
+    boolean is not a number, never ``True`` on the wire (finding L-M13).
+    Each builder of the layer gets its own line below, because each has its
+    own domain and its own way to go wrong.
     """
     picker = build("ColorPickerV2", details={"TWMin": 2700, "TWMax": 6500})
     dimmer = build("Dimmer", states=("position", "min", "max"))
@@ -752,7 +754,12 @@ def test_every_number_argument_is_refused_before_the_wire(not_a_number: float) -
         with pytest.raises(LoxoneArgumentError) as excinfo:
             call()
         assert excinfo.value.reason == "argument_out_of_range", name
-        assert excinfo.value.args[0] == f"{not_a_number!r} is not a finite number", name
+        expected = (
+            f"a boolean is not a command number: {not_a_number!r}"
+            if isinstance(not_a_number, bool)
+            else f"{not_a_number!r} is not a finite number"
+        )
+        assert excinfo.value.args[0] == expected, name
 
 
 @pytest.mark.parametrize("not_kelvin", [float("nan"), float("inf"), float("-inf")])

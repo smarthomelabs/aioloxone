@@ -369,19 +369,20 @@ def test_unknown_bounds_send_the_value_unclamped() -> None:
 
 
 @pytest.mark.parametrize("loxone_type", ["UpDownAnalog", "Slider", "ValueSelector"])
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True, False])
 def test_number_setters_refuse_a_value_that_is_not_a_number(loxone_type: str, value: float) -> None:
-    """``nan`` and ``±inf`` never reach the wire, clamped or not (README §Numbers on the wire).
+    """``nan``, ``±inf`` and booleans never reach the wire, clamped or not.
 
     Two ways this could go wrong, both refused here: the clamp would rewrite
     ``+inf`` into whichever bound it hits and so send a setpoint nobody asked
     for, and ``nan`` compares false against every bound, so it would sail
     through a clamp and be spelled ``nan`` into the action segment.  README
-    §Value reading rule 3 calls a non-finite number *no information*, so the
-    word is ``argument_out_of_range`` (§Arguments out of range), and the
-    refusal is the shared argument check — here with bounds reported, below
-    with none, and in the formatter itself for any builder that skips the
-    clamp.
+    §Value reading rule 3 calls a non-finite number *no information*, and
+    rule 2 says a boolean is not a number — the wire must not see ``True``
+    (finding L-M13).  The word is ``argument_out_of_range``
+    (§Arguments out of range), and the refusal is the shared argument check —
+    here with bounds reported, below with none, and in the formatter itself
+    for any builder that skips the clamp.
     """
     bounded = build(loxone_type, details={"min": 10, "max": 90})
     unbounded = build(loxone_type)
@@ -389,7 +390,12 @@ def test_number_setters_refuse_a_value_that_is_not_a_number(loxone_type: str, va
         with pytest.raises(LoxoneArgumentError) as excinfo:
             control.command_set_value(value)
         assert excinfo.value.reason == "argument_out_of_range"
-        assert excinfo.value.args[0] == f"{value!r} is not a finite number"
+        expected = (
+            f"a boolean is not a command number: {value!r}"
+            if isinstance(value, bool)
+            else f"{value!r} is not a finite number"
+        )
+        assert excinfo.value.args[0] == expected
 
 
 def test_value_selector_range_arrives_as_states() -> None:
