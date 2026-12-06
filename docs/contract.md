@@ -69,9 +69,12 @@ plain callable; calling it twice is allowed and does nothing.
 Every `cb` is a plain callable **run in the event loop**. It must not block.
 Exceptions raised by a callback are logged (redacted) and never kill the
 session. Callbacks must not mutate what they receive: every object the
-contract passes out is a frozen dataclass. Callbacks may be sync or async;
-the implementation checks with `inspect.iscoroutinefunction` and never
-awaits a sync callback (an old-fork bug that flooded the log).
+contract passes out is a frozen dataclass. Callbacks may be sync or async:
+the implementation calls the callback and awaits whatever it returns only
+when that result is awaitable (`inspect.isawaitable`), so an `async def`
+callback is awaited and a sync callback returning a plain value is not.
+(A sync callback that *returns* an awaitable — a coroutine object, a task —
+is awaited too; the test is the returned value, never the function's kind.)
 
 ## Lifecycle
 
