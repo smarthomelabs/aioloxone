@@ -12,7 +12,7 @@ Two shapes exist once in this module and are read everywhere else:
   the one place the ``enc``/``fenc``/plain decision lives;
 * the §7.4 extraction of the command word from a reply's route echo
   (:func:`command_word_of_control`) and the §7.4a correlation key built from
-  the same call (:func:`correlation_key`).
+  the same single reading (:func:`correlation_key`).
 
 **Path arguments are already encoded.** A builder interpolates what it is
 given: encoding a credential is :func:`percent_encode_credential`'s job and
@@ -66,13 +66,9 @@ EncryptionForm = Literal["plain", "enc", "fenc"]
 """How one command travels on the socket: in clear, encrypted, or encrypted
 with its **response value** encrypted too [D v16 p. 27]."""
 
-_DEV_PREFIX: Final[str] = "dev"
 _JDEV_PREFIX: Final[str] = "jdev"
 _SECURED_DETAILS_ACTION: Final[str] = "securedDetails"
 
-#: The shortest route §7.4 step 3 accepts as a ``dev`` echo: ``dev/<area>/<word>``.
-#: Anything shorter is not a control address at all, whatever its first segment says.
-_DEV_ROUTE_MIN_SEGMENTS: Final[int] = 3
 _REDACTED: Final[str] = "***"
 _CLIENT_UUID_BYTES: Final[int] = 16
 
@@ -454,9 +450,10 @@ def command_word_of_control(control: str) -> str:
 
     A forward of :func:`aioloxone.protocol.ll.command_word_of_control`, the one
     extraction of §7.4 that §10.5 also gives the reply classifier (§6.9); this
-    module keeps the §7.4a correlation key, built from the same segment reading
-    (:func:`correlation_key`), never from a second parse. An echo that is empty,
-    nothing but envelopes, or nothing but separators addresses no command:
+    module keeps the §7.4a correlation key, built from the same single
+    :func:`aioloxone.protocol.ll.command_route` reading (:func:`correlation_key`),
+    never from a second parse. An echo that is empty, nothing but envelopes,
+    or nothing but separators addresses no command:
     :class:`~aioloxone.errors.LoxoneProtocolError` with reason
     ``unroutable-control``, handled as transport §4.2's unsolicited-reply
     diagnostic and never a silent drop (step 5).
@@ -467,13 +464,16 @@ def command_word_of_control(control: str) -> str:
 def correlation_key(control: str) -> str:
     """Return the key the transport matches a reply against (§7.4a).
 
-    The word is :func:`ll.command_word_of_control`'s single extraction and the
-    control identity is read from the same segment list
-    (:func:`ll.command_route_segments`) — never a second parse (§10.5).
+    The word, its slot and the argument slots all come out of one
+    :func:`aioloxone.protocol.ll.command_route` call — the same reading
+    :func:`command_word_of_control` answers with, never a second parse (§10.5).
     Routing on the word alone collapses commands that must not collapse, so an
     ``io`` reply keys on ``io:<uuid>`` and a secured ``ios`` reply on
     ``ios:<uuid>`` — where the hash segment of ``ios`` is a **secret** and
     never part of the key, never logged, never returned in an error (§9.1).
+    The uuid slot is positional — ``word_index + 1`` for ``io`` ("uuid =
+    segment 4", §7.4a): an empty or absent slot addresses no control and is
+    refused as ``unroutable-control``, never filled by the segment behind it.
     Every other word keys on itself, including the outer ``enc``/``fenc``
     echo, which names no inner command: the transport resolves that key FIFO
     among the outstanding encrypted commands and classifies it from what it
@@ -483,17 +483,17 @@ def correlation_key(control: str) -> str:
     The uuid is lower-cased, matching :func:`command_word_of_control`'s
     case-insensitive reading of routes.
     """
-    word = ll.command_word_of_control(control)
-    segments = ll.command_route_segments(control)
-    offset = 2 if _is_dev_prefixed(segments) else 0
-    if word == "io":
-        return f"io:{_uuid_segment(segments, offset + 1)}"
-    if word == "ios":
+    route = ll.command_route(control)
+    if route.word is None:
+        raise _unroutable()
+    if route.word == "io":
+        return f"io:{_uuid_segment(route.segments, route.word_index + 1)}"
+    if route.word == "ios":
         # dev/sps/ios/{hash}/{uuid}/{action}: the hash segment is skipped, and
         # it is never named in the error either (§9.1). The slot is then found
         # by shape as well as by position: see :func:`_ios_uuid`.
-        return f"ios:{_ios_uuid(segments, offset + 2)}"
-    return word
+        return f"ios:{_ios_uuid(route.segments, route.word_index + 2)}"
+    return route.word
 
 
 def command_for_log(command: str) -> str:
@@ -555,12 +555,7 @@ def text_input_value(value: str) -> str:
     return value.translate(_TEXT_INPUT_ESCAPES)
 
 
-def _is_dev_prefixed(segments: list[str]) -> bool:
-    """Return whether ``segments`` is a ``dev/<area>/<word>/…`` route (§7.4 step 3)."""
-    return len(segments) >= _DEV_ROUTE_MIN_SEGMENTS and segments[0].lower() == _DEV_PREFIX
-
-
-def _ios_uuid(segments: list[str], position: int) -> str:
+def _ios_uuid(segments: tuple[str, ...], position: int) -> str:
     """Return the control uuid of an ``ios`` echo, by slot first and then by shape.
 
     The documented echo is ``dev/sps/ios/{hash}/{uuid}/{action}`` (§6.1), but a
@@ -593,8 +588,13 @@ def _is_uuid_text(text: str) -> bool:
     return all(char in "0123456789abcdefABCDEF" for char in body)
 
 
-def _uuid_segment(segments: list[str], position: int) -> str:
-    """Return the lower-cased uuid at ``position``, or an ``unroutable-control`` raise."""
+def _uuid_segment(segments: tuple[str, ...], position: int) -> str:
+    """Return the lower-cased uuid at ``position``, or an ``unroutable-control`` raise.
+
+    An empty slot counts as no uuid: §7.4a addresses the argument by slot, so
+    an echo with an empty uuid slot addresses nothing and must not answer with
+    the segment behind it.
+    """
     if position >= len(segments) or not segments[position]:
         raise _unroutable()
     return segments[position].lower()

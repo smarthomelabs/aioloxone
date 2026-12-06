@@ -32,12 +32,13 @@ from aioloxone.protocol.const import LL_AUTH_COMMAND_WORDS
 __all__ = [
     "AUTH_COMMANDS",
     "BareJson",
+    "CommandRoute",
     "Dialect",
     "HtmlError",
     "LLResponse",
     "ParsedReply",
     "ReplyValue",
-    "command_route_segments",
+    "command_route",
     "command_word_of_control",
     "is_auth_response",
     "ll_value_shape",
@@ -66,8 +67,10 @@ _DEV_PATH_MIN_SEGMENTS: Final[int] = 3
 #: The index of the routing word inside a ``dev/`` path: segment 3 (§7.4 step 3).
 _WORD_SEGMENT_INDEX: Final[int] = 2
 
-#: The path prefix whose presence selects the segment-3 rule (§7.4 step 3).
-_DEV_SEGMENT: Final[str] = "dev"
+#: The first segments that mark a ``dev/<area>/<word>/…`` route (§7.4 step 3):
+#: the documented ``dev`` echo and the tolerated ``jdev`` spelling, whose
+#: leading ``j`` step 2 strips before the rule applies [D v16 p. 13, P].
+_DEV_ROUTE_WORDS: Final[frozenset[str]] = frozenset({"dev", "jdev"})
 
 #: Tags that make a body an HTML document rather than an unparsable string: the
 #: unknown-route answers of §6.5 are whole pages, and the recognition must not
@@ -258,30 +261,63 @@ def recognise_html_error(text: str) -> HtmlError | None:
     return HtmlError(code=int(match[1]) if match else 0, text=text)
 
 
-def command_route_segments(control: str) -> list[str]:
-    """Return the routing segments of a ``control`` echo (auth spec §7.4 steps 1 and 2).
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CommandRoute:
+    """One positional reading of a ``control`` echo: the §7.4 word, its slot, every segment.
 
-    The one segment reading of the layer, shared by :func:`_command_word`
-    (which takes the §7.4 word out of it) and the transport's correlation key
-    of §7.4a (``commands.correlation_key``, which takes the control identity
-    out of it) — both from this reading, never a second parse (§10.5). Steps 1
-    and 2 of §7.4, in order: empty segments are dropped (a separator carries
-    no content, so neither a leading separator nor an empty slot is routing
-    material), the optional leading ``salt/<hex>/`` envelope is removed while
-    it leads the path, a leading ``nextsalt`` then goes **with its two hex
-    segments** because the envelope wraps the real command [D v16 p. 9
-    "Update the {salt}", p. 26 step 4], and a leading ``j`` goes because the
-    documented echo carries ``dev`` where the client sent ``jdev`` [D v16
-    p. 13] while routing never depends on which spelling arrives (§6.8).
+    Attributes:
+        word: The lower-cased routing word, or ``None`` when the echo carries
+            no route at all — empty, separators or envelopes only (§7.4 step 5).
+        word_index: The position :attr:`word` holds in :attr:`segments`, so an
+            argument slot is ``word_index + n`` and is never recomputed.
+        segments: Every segment of the echo in its wire position, empty slots
+            included: §7.4a addresses a command argument by slot ("uuid =
+            segment 4"), so an empty slot must not promote the segment behind it.
     """
-    segments = [segment for segment in control.split("/") if segment]
-    while segments and segments[0].lower() == "salt":
-        segments = segments[2:]
-    if segments and segments[0].lower() == "nextsalt":
-        segments = segments[3:]
-    if segments and segments[0].lower() == "jdev":
-        segments = ["dev", *segments[1:]]
-    return segments
+
+    word: str | None
+    word_index: int
+    segments: tuple[str, ...]
+
+
+def command_route(control: str) -> CommandRoute:
+    """Return the one positional reading of a ``control`` echo (auth spec §7.4).
+
+    The single segment reading of the layer: :func:`command_word_of_control`
+    and :func:`is_auth_response` take the §7.4 word out of it, and the
+    transport's §7.4a correlation key (``commands.correlation_key``) takes the
+    word, its slot and the argument slots — all from this one call, never a
+    second parse (§10.5).
+
+    §7.4 steps 1 to 4, in order. Steps 1 and 2 locate the route through a
+    view in which empty segments carry no content (a separator is not routing
+    material, so neither a leading separator nor an empty slot guides the
+    search) and the envelopes are off: a leading ``salt/<hex>/``; a following
+    ``nextsalt`` **with its two hex segments** because the envelope wraps the
+    real command [D v16 p. 9 "Update the {salt}", p. 26 step 4]; and the
+    leading ``j`` of a ``jdev`` echo, since the documented echo carries
+    ``dev`` where the client sent ``jdev`` [D v16 p. 13] while routing never
+    depends on which spelling arrives (§6.8). Step 3 or 4 then picks the word:
+    segment 3 of a ``dev/<area>/…`` route, segment 1 of an un-prefixed
+    command, always lower-cased because words and routes are case-insensitive
+    while path arguments are not [O]. Collapsing empty segments guides the
+    *search* for the word only: :attr:`CommandRoute.segments` keeps the wire
+    positions, because §7.4a addresses arguments by slot and an empty argument
+    slot never promotes the argument behind it.
+    """
+    segments = tuple(control.split("/"))
+    view = [(index, segment) for index, segment in enumerate(segments) if segment]
+    while view and view[0][1].lower() == "salt":
+        view = view[2:]
+    if view and view[0][1].lower() == "nextsalt":
+        view = view[3:]
+    if not view:
+        return CommandRoute(word=None, word_index=0, segments=segments)
+    if len(view) >= _DEV_PATH_MIN_SEGMENTS and view[0][1].lower() in _DEV_ROUTE_WORDS:
+        word_index, word_segment = view[_WORD_SEGMENT_INDEX]
+    else:
+        word_index, word_segment = view[0]
+    return CommandRoute(word=word_segment.lower(), word_index=word_index, segments=segments)
 
 
 def _command_word(control: str) -> str | None:
@@ -289,31 +325,21 @@ def _command_word(control: str) -> str | None:
 
     Shared by :func:`command_word_of_control` (which raises ``unroutable-control``
     when nothing is usable) and :func:`is_auth_response` (which reports ``False``
-    instead), so §10.5's "one extractor" holds for both callers. Steps 1 and 2
-    are :func:`command_route_segments`; steps 3 and 4 pick segment 3 of a
-    ``dev`` route or segment 1 otherwise, always lower-cased because words and
-    routes are case-insensitive while path arguments are not [O].
+    instead), so §10.5's "one extractor" holds for both callers: both read
+    :func:`command_route`'s word and never locate a route themselves.
     """
-    segments = command_route_segments(control)
-    if not segments:
-        return None
-    first = segments[0]
-    if len(segments) >= _DEV_PATH_MIN_SEGMENTS and first.lower() == _DEV_SEGMENT:
-        return segments[_WORD_SEGMENT_INDEX].lower()
-    return first.lower()
+    return command_route(control).word
 
 
 def command_word_of_control(control: str) -> str:
     """Extract the routing command word from a ``control`` echo (auth spec §7.4, §6.8).
 
-    The single extraction point: the transport's correlation key is built from
-    this call rather than parsed a second time (§10.5). Steps, in order —
-    ``salt/<hex>/`` and ``nextSalt/<prev>/<next>/`` envelopes are removed,
-    a leading ``j`` is removed because the documented echo carries ``dev`` where
-    the client sent ``jdev`` [D v16 p. 13] while routing never depends on which
-    spelling arrives (§6.8) — then the word is segment 3 of a ``dev/<area>/…``
-    path, or segment 1 of an un-prefixed command, always lower-cased because
-    words and routes are case-insensitive while path *arguments* are not [O].
+    The single extraction point: the transport's correlation key reads the
+    same :func:`command_route` result rather than parsing a second time
+    (§10.5). Steps 1 and 2 (envelopes off, the ``jdev`` tolerance) and steps 3
+    and 4 (segment 3 of a ``dev/<area>/…`` path, segment 1 of an un-prefixed
+    command, always lower-cased because words and routes are case-insensitive
+    while path *arguments* are not [O]) are :func:`command_route`'s.
 
     Raises:
         LoxoneProtocolError: reason ``unroutable-control`` when the echo carries

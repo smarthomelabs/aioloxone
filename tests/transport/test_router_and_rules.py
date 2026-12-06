@@ -71,6 +71,15 @@ async def test_unroutable_and_unknown_replies_address_nothing() -> None:
     assert router.match(_ll("dev/sps/enablebinstatusupdate")) is None
 
 
+async def test_an_empty_uuid_slot_does_not_answer_a_valid_command() -> None:
+    """§7.4a positional slot: the malformed echo leaves the valid command pending (L.7c)."""
+    router = ReplyRouter()
+    pending = router.expect(f"jdev/sps/io/{UUID_A}/on", "plain")
+    assert router.match(_ll(f"dev/sps/io//{UUID_A}")) is None
+    assert len(router) == 1
+    assert router.match(_ll(f"dev/sps/io/{UUID_A}/on")) is pending
+
+
 async def test_fail_all_fails_every_outstanding_future() -> None:
     router = ReplyRouter()
     entries = [router.expect(f"jdev/sps/io/{UUID_A}/on", "plain") for _ in range(2)]

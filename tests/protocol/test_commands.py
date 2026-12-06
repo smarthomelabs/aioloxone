@@ -591,18 +591,44 @@ def test_an_echo_of_nothing_usable_raises_in_both_readings(control: str) -> None
     ],
 )
 def test_the_correlation_key_reads_the_route_exactly_as_the_word_does(control: str, expected: str) -> None:
-    """§7.4/§7.4a: separators and empty segments are not content for one reading and content for the other.
+    """§7.4/§7.4a: the word search and the argument slots are one reading, not two parsers.
 
-    The single extractor drops empty segments before picking the word, so a
-    leading separator or an empty slot is invisible there; a correlation key
-    that kept them answered the empty string for ``/dev/sps/version`` and
-    ``dev/sps//status`` while the word extraction answered ``version`` and
-    ``status`` — and the transport registers the word and the key separately,
-    so the split misroutes the reply instead of failing loudly.
+    The word is located through a view in which empty segments carry no
+    content, so a leading separator or an empty slot is invisible there: the
+    old second parse kept them and answered the empty string for
+    ``/dev/sps/version`` and ``dev/sps//status`` while the word extraction
+    answered ``version`` and ``status``, and the transport registers the word
+    and the key separately, so the split misroutes the reply instead of
+    failing loudly. Locating the word is the only place separators collapse:
+    command *arguments* are addressed by slot (§7.4a, "uuid = segment 4"), so
+    an empty argument slot is read as empty — see
+    ``test_an_io_echo_with_an_empty_or_missing_uuid_slot_is_unroutable``.
     """
     word = command_word_of_control(control)
     assert correlation_key(control) == expected
     assert expected.split(":", 1)[0] == word
+
+
+def test_the_correlation_key_reads_the_route_once_per_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§10.5: word and identity come out of one segment reading — the spy proves no second pass.
+
+    The L.7b key called ``command_word_of_control`` (one parse) and then
+    ``command_route_segments`` (a second) for a single ``correlation_key``.
+    The key now takes the word, its slot and the argument slots from one
+    :func:`aioloxone.protocol.ll.command_route` call, so the spy must see
+    exactly one read per key.
+    """
+    calls: list[str] = []
+    real = ll.command_route
+
+    def spy(control: str) -> ll.CommandRoute:
+        calls.append(control)
+        return real(control)
+
+    monkeypatch.setattr(ll, "command_route", spy)
+    assert correlation_key("/dev/sps/version") == "version"
+    assert correlation_key(f"dev/sps/io/{UUID}/on") == f"io:{UUID.lower()}"
+    assert calls == ["/dev/sps/version", f"dev/sps/io/{UUID}/on"]
 
 
 # ---------------------------------------------------------------- §7.4 one extraction
@@ -791,20 +817,26 @@ def test_an_ios_echo_with_no_uuid_shape_at_all_is_unroutable() -> None:
             correlation_key(control)
 
 
-def test_an_io_echo_with_nothing_after_the_word_is_unroutable() -> None:
-    """§7.4a: an ``io`` echo whose uuid slot does not exist addresses no control.
+def test_an_io_echo_with_an_empty_or_missing_uuid_slot_is_unroutable() -> None:
+    """§7.4a: ``uuid = segment 4`` is positional — an empty slot addresses no control.
 
-    The shared §7.4 reading drops empty segments (a separator carries no
-    content), so an empty slot before an action is not an empty slot:
-    ``dev/sps/io//on`` reads as ``dev/sps/io/on`` and keys on ``io:on``, which
-    matches a queue only if the client itself sent that route — and it matches
-    the word extraction's verdict, which is the point of the one reading. A
-    slot that does not exist at all addresses nothing.
+    A route echo with an empty ``io`` uuid slot must not promote the segment
+    behind it: the malformed echo ``dev/sps/io//<uuid>`` once keyed as
+    ``io:<uuid>`` and consumed the outstanding ``jdev/sps/io/<uuid>/on``
+    (L.7b finding 1). Locating the command word collapses empty segments;
+    reading an argument slot keeps every separator, so the empty slot is read
+    as empty and the echo is refused as ``unroutable-control`` (step 5) and
+    handled as the transport's unsolicited-reply diagnostic.
     """
-    for control in ("dev/sps/io/", "dev/sps/io//", "jdev/sps/io/"):
+    for control in (
+        "dev/sps/io/",
+        "dev/sps/io//",
+        "jdev/sps/io/",
+        "dev/sps/io//on",
+        f"dev/sps/io//{UUID}",
+    ):
         with pytest.raises(LoxoneProtocolError, match="unroutable-control"):
             correlation_key(control)
-    assert correlation_key("dev/sps/io//on") == "io:on"
 
 
 def test_redaction_cannot_run_past_the_end_of_a_truncated_command() -> None:
