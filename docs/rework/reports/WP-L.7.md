@@ -327,3 +327,8 @@ None.
   material is equal because `Random` ignores the sign) is a pre-existing nit
   outside items 1–6 and was left as is; a seed policy that separates them
   needs its own decision.
+
+Correction after writing: the test-split commit `7e4d4b5` landed after the
+block above; the final tree was then re-run — `3883 passed in 410.91s`,
+coverage OK (62 modules), mypy clean, ruff clean. The quoted 3882 is the
+run before that split added one test.
