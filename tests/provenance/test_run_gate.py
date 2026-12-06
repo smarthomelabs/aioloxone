@@ -398,29 +398,19 @@ def test_a_targets_file_of_only_prose_skips_similarity_with_a_note(
     assert "scan similarity: skipped, flagged -" in result.stdout
 
 
-def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path: Path, real_cache: Path) -> None:
+def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(
+    tmp_path: Path, real_cache: Path, pin: str
+) -> None:
     """Finding L-5: rebuilt tests are compared with the deleted tests, too.
 
-    The target is a byte copy of a committed ``tests/`` file, so the
+    The target is a byte copy of a ``tests/`` file committed at the pin, so the
     ``prerewrite-tests`` corpus must flag it even though the reference-fork
-    corpus sees nothing wrong with it.
+    corpus sees nothing wrong with it. The corpus is the committed pin — the
+    revision blocking mode judges a lane against — rather than ``HEAD``: it is
+    the same claim, and the pin's fingerprint set is the one the blocking rows
+    in this module already need, so the copy costs no extra corpus build.
     """
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH
-        cwd=REPO_ROOT,
-        env=isolated_env(),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    blob = subprocess.run(
-        ["git", "show", "HEAD:tests/provenance/golden/independent_impl.py"],  # noqa: S607
-        cwd=REPO_ROOT,
-        env=isolated_env(),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    blob = _git_ok(["show", f"{pin}:tests/provenance/golden/independent_impl.py"], REPO_ROOT)
     tree = tmp_path / "lane"
     (tree / "src").mkdir(parents=True)
     copied = tree / "src" / "copied_test.py"
@@ -433,7 +423,7 @@ def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(tmp_path:
         "PROVENANCE_CACHE_DIR": str(real_cache),
         "PROVENANCE_ALLOW_MISSING_REFS": "1",
     }
-    result = _run(["--targets-file", str(targets), "--prerewrite", head], env)
+    result = _run(["--targets-file", str(targets), "--prerewrite", pin], env)
     assert result.returncode == 0, "report mode stays report mode"
     assert "scan similarity: skipped, flagged -" in result.stdout
     assert "scan prerewrite: ran, flagged 1" in result.stdout, "the copied test must trip the prerewrite scan"
@@ -687,7 +677,7 @@ def test_g11_an_interface_only_rebuild_still_exits_zero(
     env = {
         "PROVENANCE_REFS": f"golden={reference_repository}@HEAD:reference_impl.py",
         "PROVENANCE_TARGETS": str(lane / "ll.py"),
-        "PROVENANCE_CACHE_DIR": str(tmp_path / "cache"),
+        "PROVENANCE_CACHE_DIR": str(real_cache),
     }
     result = _run(["--blocking", "--prerewrite", pin], env)
     assert result.returncode == 0, result.stdout + result.stderr
