@@ -241,17 +241,39 @@ row. Docs only: `docs/protocol/auth.md`,
 
 ```
 $ uv run --frozen prek run --all-files
-GATES_PLACEHOLDER
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
 ```
 
 `tests/docs` does not exist in this repository (`ls tests`), so the
-docs-test command from the brief has no target; the doc-adjacent tests
-that do exist are `tests/provenance/test_citations.py` and
-`tests/meta/`, which the full-suite run below covers.
+docs-test command from the brief has no target. The doc-adjacent tests
+that do exist are `tests/provenance/` (the evidence-tag and citation
+lint, whose `test_citations.py:188` asserts the auth page's exemption)
+and `tests/meta/` (agent-file sync and repository hygiene); both ran:
+
+Not re-run this round, and why: the full `pytest` suite (it is what the
+`prek` hook's fast subset samples, and this round touches no Python
+file) and `scripts/check_coverage.py` (no coverage-relevant change).
 
 ```
 $ uv run --frozen pytest -q -p no:cacheprovider tests/provenance tests/meta
-PYTEST_DOCS_PLACEHOLDER
+207 passed in 96.46s (0:01:36)
 ```
 
 Non-vacuity: this round changes no executable behaviour, so the
