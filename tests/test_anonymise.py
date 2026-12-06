@@ -1587,7 +1587,7 @@ def test_p11b_ordinary_state_names_keep_their_values(name: str) -> None:
     # The location rule does not misread these names. WP-P.11c: a value is kept only for a
     # documented state, so each name is planted as the documented state of an invented control.
     document = house()
-    document["controls"][PARENT_UUID]["type"] = "Gate" if name == "position" else "InfoOnlyAnalog"
+    document["controls"][PARENT_UUID]["type"] = "Jalousie" if name == "position" else "InfoOnlyAnalog"
     document["controls"][PARENT_UUID]["states"] = {"position" if name == "position" else "value": PLANTED_STATE}
     document["globalStates"][name] = PLANTED_SUB
     anonymiser = Anonymiser(3)

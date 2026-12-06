@@ -104,11 +104,15 @@ async def test_no_credential_record_is_written(house_fake: FakeMiniserver, tmp_p
 
     corpus = load_corpus(out)
     events = to_expected(corpus)
-    redacted_reader = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
-    reader_uuid = next(uuid for uuid, control in redacted_reader.items() if control["type"] == "NfcCodeTouch")
-    credential_uuids = {
-        redacted_reader[reader_uuid]["states"][name].lower() for name in ("lastcode", "lasttag", "events")
-    }
+    # The credential state names are not spec state-table words, so the written structure
+    # carries them under pseudonyms (review P.11c item 1); the uuid mapping is a function of
+    # the seed alone, so the written uuids are recomputed from the originals.
+    mapping = Anonymiser("synthetic-test-seed")
+    credential_uuids = {mapping.uuid(nfc_state(name)).lower() for name in ("lastcode", "lasttag", "events")}
+    written = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
+    reader = next(control for control in written.values() if control["type"] == "NfcCodeTouch")
+    assert credential_uuids <= {str(uuid).lower() for uuid in reader["states"].values()}
+    assert not {"lastcode", "lasttag", "events"} & set(reader["states"])
     assert events
     assert not {event.get("uuid", "").lower() for event in events} & credential_uuids
     assert NFC_UUID not in (out / "frames.jsonl").read_text(encoding="utf-8")
