@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any
 
@@ -17,6 +18,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aioloxone.contract import StateValue
 from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.intercom import (
     BELL_RINGING_THRESHOLD,
@@ -58,6 +60,8 @@ DEMO_UUID = "00000000-0000-0000-0000000000000001"
 DEMO_IP = "192.0.2.10"
 DEMO_SERIAL = "08669876"
 DEMO_DOMAIN = "loxonecloud.cn"
+#: A delivery timestamp; the shape of a live state, never a project fact.
+TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
 def control(
@@ -318,6 +322,22 @@ def test_v2_answers_yield_nothing_for_uuid_only_entries() -> None:
     assert v2_with_answers("") == ()
     assert v2_with_answers([{"uuid": uuid_entry}]) == ()
     assert v2_with_answers(uuid_entry) == (), "a states-map uuid is not an answer payload (L-M15)"
+
+
+def test_v2_answers_take_the_state_value_the_session_delivers() -> None:
+    """The subscriber's argument is a ``StateValue``; its ``value`` is the payload.
+
+    Finding P.11b-9: feeding a real text-table delivery through the session
+    dispatch gave subscribers a ``StateValue``, and passing *that* to
+    ``answers`` returned ``()`` while its ``.value`` decoded both answers — a
+    seam a caller would have to know about. Both spellings now decode the
+    same, so ``subscribe(answers_state_uuid, intercom.answers)`` works.
+    """
+    state = StateValue(value='["Welcome", "Come back later"]', ts=TS, confirmed=True)
+    assert IntercomV2.answers(state) == ("Welcome", "Come back later")
+    assert IntercomV2.answers(state) == IntercomV2.answers(state.value)
+    number = StateValue(value=0.0, ts=TS, confirmed=True)
+    assert IntercomV2.answers(number) == (), "a state that carries no answer text yields nothing"
 
 
 def test_answers_state_uuid_names_the_live_state() -> None:
