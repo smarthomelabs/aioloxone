@@ -47,7 +47,7 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
+from types import FunctionType, MappingProxyType, MethodType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
 from aioloxone.contract import (
@@ -1959,13 +1959,18 @@ class MiniserverClient:
         The exception's text, traceback and chain are never logged: a callback
         that receives a ``TokenChanged`` can raise with the token in its message.
         """
-        if id(callback) not in self._failed_subscribers:
-            self._failed_subscribers.add(id(callback))
-            _LOGGER.warning(
-                "a subscriber callback raised; delivery continues (%s raised %s)",
-                _callback_name(callback),
-                type(error).__qualname__,
-            )
+        if id(callback) in self._failed_subscribers:
+            return
+        self._failed_subscribers.add(id(callback))
+        try:
+            name = _callback_name(callback)
+        except Exception:  # noqa: BLE001 - review P.6b item 1: describing one never skips the others
+            name = _UNNAMED
+        _LOGGER.warning(
+            "a subscriber callback raised; delivery continues (%s raised %s)",
+            name,
+            _type_name(type(error), module=False),
+        )
 
     def _in_dispatch(self) -> bool:
         """Return whether the caller runs in this session's dispatch context (§4.4.6)."""
@@ -2156,14 +2161,50 @@ def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:
         task.uncancel()
 
 
+#: The label of a callback, or of an error type, whose name cannot be read statically (§9).
+_UNNAMED: Final = "<unnamed>"
+#: ``type``'s own name getters: they read the class object without running a
+#: metaclass's ``__getattribute__`` or descriptor, so no consumer code runs.
+_TYPE_MODULE: Final = vars(type)["__module__"]
+_TYPE_QUALNAME: Final = vars(type)["__qualname__"]
+
+
 def _callback_name(callback: _CALLBACK) -> str:
-    """Return a callback's qualified name for a log line: code identifiers only, never its data (§9)."""
-    target: object = callback.func if isinstance(callback, functools.partial) else callback
-    module = getattr(target, "__module__", None)
-    qualname = getattr(target, "__qualname__", None)
-    if not isinstance(qualname, str):
-        module, qualname = type(target).__module__, type(target).__qualname__
-    return f"{module}.{qualname}" if isinstance(module, str) else qualname
+    """Return a callback's qualified name for a log line: code identifiers only, never its data (§4.4.4, §9).
+
+    Read statically: a plain function by its code object, a bound method by
+    its function, a ``functools.partial`` by its function, anything else by
+    its type. Nothing here calls into the callback object — no ``__getattr__``,
+    property or ``__repr__`` of the consumer runs — and a name that cannot be
+    read that way is ``<unnamed>``.
+    """
+    target: object = callback
+    for _ in range(4):  # a partial of a bound method of a partial is as deep as a label goes
+        kind = type(target)
+        if kind is functools.partial:
+            target = cast("functools.partial[Any]", target).func
+        elif kind is MethodType:
+            target = cast("MethodType", target).__func__
+        else:
+            break
+    if type(target) is FunctionType:
+        return _qualified(target.__module__, target.__code__.co_qualname)
+    return _type_name(type(target))
+
+
+def _type_name(kind: type, *, module: bool = True) -> str:
+    """Return a class's ``[module.]qualname`` through ``type``'s own getters (§9); ``<unnamed>`` otherwise."""
+    try:
+        return _qualified(_TYPE_MODULE.__get__(kind, type) if module else None, _TYPE_QUALNAME.__get__(kind, type))
+    except Exception:  # noqa: BLE001 - a label never fails the delivery
+        return _UNNAMED
+
+
+def _qualified(module: object, qualname: object) -> str:
+    """Join exact ``str`` identifiers; a ``str`` subclass could run code when formatted."""
+    if type(qualname) is not str:
+        return _UNNAMED
+    return f"{module}.{qualname}" if type(module) is str else qualname
 
 
 def _remove(listeners: list[_Subscription], subscription: _Subscription) -> None:

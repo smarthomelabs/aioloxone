@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import gc
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -1440,3 +1441,83 @@ async def test_r12c_an_event_subscriber_still_receives_what_was_queued_before_it
         client.subscribe_events(lambda event: texts.append(event.text) if isinstance(event, TextStateEvent) else None)
         gate.set()
         await eventually(lambda: texts == ["queued"])
+
+
+# ---------------------------------------------------------------- P.6c: findings 1-4 of the P.6b review (C-1 … C-4)
+
+
+class _Metaclass(type):
+    """A metaclass whose ``__qualname__`` lookup raises: a type name must not be read through it."""
+
+    secret = ""
+
+    def __getattribute__(cls, name: str) -> Any:
+        if name in {"__qualname__", "__name__", "__module__"}:
+            message = f"marker-type {_Metaclass.secret}"
+            raise RuntimeError(message)
+        return super().__getattribute__(name)
+
+
+class _HostileError(Exception, metaclass=_Metaclass):
+    """A consumer error type whose name lookup raises."""
+
+
+class _HostileCallable:
+    """A callable object whose metadata lookup raises with the token it received."""
+
+    def __init__(self) -> None:
+        self.token = ""
+
+    def __getattr__(self, name: str) -> Any:
+        message = f"marker-meta {self.token}"
+        raise RuntimeError(message)
+
+    def __call__(self, event: SessionEvent) -> None:
+        if isinstance(event, TokenChanged):
+            self.token = event.token.token
+            _Metaclass.secret = event.token.token
+            message = "a consumer bug"
+            raise ValueError(message)  # noqa: TRY004 - a consumer bug, not a type check
+
+
+async def test_c1_describing_a_failing_callback_never_calls_into_it(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """P.6b review 1 (§4.4.4, §9): the log label comes from static metadata, never from the callback.
+
+    The callable's ``__getattr__`` and its error type's metaclass both raise
+    with the token. Neither may run: no logger (the dispatcher's or asyncio's
+    unhandled-task log) sees the marker, and the healthy sibling still gets the
+    ``TokenChanged``.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        hostile = _HostileCallable()
+        sibling: list[SessionEvent] = []
+
+        def raises_a_hostile_type(event: SessionEvent) -> None:
+            if isinstance(event, TokenChanged):
+                raise _HostileError
+
+        client.subscribe_events(hostile)
+        client.subscribe_events(raises_a_hostile_type)
+        client.subscribe_events(sibling.append)
+        with caplog.at_level(logging.DEBUG):
+            await client.connect()
+            await client.start_updates()
+            dispatcher = client._dispatcher
+            fake.push_text(TEXT_STATE_UUID, "later")
+            await eventually(lambda: any(isinstance(event, TextStateEvent) for event in sibling))
+            assert client._dispatcher is dispatcher  # the dispatcher survived the failures
+            await client.close()
+            gc.collect()
+            await settle()
+        assert hostile.token
+        assert any(isinstance(event, TokenChanged) for event in sibling)
+        assert "marker-" not in caplog.text
+        assert hostile.token not in caplog.text
+        failures = [record.getMessage() for record in caplog.records if FAILURE_LOG in record.getMessage()]
+        assert len(failures) == 2
+        assert any("_HostileCallable raised ValueError" in message for message in failures)
+        assert any("raises_a_hostile_type raised _HostileError" in message for message in failures)
