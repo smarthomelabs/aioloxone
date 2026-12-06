@@ -426,7 +426,8 @@ def test_motion_reads_the_two_travel_flags() -> None:
     No readable flag at all is *no direction*, not stopped (review m26;
     shading §Improvements: ``direction`` 0 = idle, missing = unknown): a
     cover whose travel states never streamed must not read as standing
-    still.  One readable false flag is still information.
+    still.  A false flag beside an unreadable peer is no information either
+    (review L.5b item 4): the unreadable flag could still be true.
     """
     assert Jalousie.motion(1, 0) is MotionDirection.OPENING
     assert Jalousie.motion("1", "0") is MotionDirection.OPENING
@@ -434,7 +435,8 @@ def test_motion_reads_the_two_travel_flags() -> None:
     assert Jalousie.motion(0, 0) is MotionDirection.STOPPED
     assert Jalousie.motion(None, None) is MotionDirection.UNKNOWN
     assert Jalousie.motion("junk", "junk") is MotionDirection.UNKNOWN
-    assert Jalousie.motion(0, None) is MotionDirection.STOPPED
+    assert Jalousie.motion(0, None) is MotionDirection.UNKNOWN
+    assert Jalousie.motion(None, 0) is MotionDirection.UNKNOWN
 
 
 def test_automation_and_lock_flags_decode_zero_as_off() -> None:

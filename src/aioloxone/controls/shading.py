@@ -495,11 +495,10 @@ class Jalousie(Control):
     def motion(up: object, down: object) -> MotionDirection:
         """Decode the ``up``/``down`` travel flags [D §Jalousie 3709-3712].
 
-        Both flags readable and false is *stopped* [D]; no readable flag at
-        all is *no information* → :attr:`MotionDirection.UNKNOWN`, not a
-        verdict of standing still (review m26; shading §Improvements
-        ``direction`` 0 = idle, missing = unknown).  One readable false
-        flag is information.
+        Both flags readable and false is *stopped* [D]; a false flag beside
+        an unreadable peer leaves the reading unknown, because the unreadable
+        flag could still be true (review m26; shading §Improvements
+        ``direction`` 0 = idle, missing = unknown).
         """
         up_state = digital_state(up)
         down_state = digital_state(down)
@@ -507,9 +506,9 @@ class Jalousie(Control):
             return MotionDirection.OPENING
         if down_state is True:
             return MotionDirection.CLOSING
-        if up_state is None and down_state is None:
-            return MotionDirection.UNKNOWN
-        return MotionDirection.STOPPED
+        if up_state is False and down_state is False:
+            return MotionDirection.STOPPED
+        return MotionDirection.UNKNOWN
 
     @staticmethod
     def auto_mode(raw: object) -> JalousieAutoMode:
