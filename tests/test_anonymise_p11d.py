@@ -96,6 +96,23 @@ def test_p11d_3_a_whole_angle_and_the_plain_zero_stay(text: str) -> None:
     assert text in written(house(), [text_frame([(DIMMER_POSITION, text)])])
 
 
+# --------------------------------------------------------------------------- item 5
+
+
+@pytest.mark.parametrize("fmt", ["%12345678901s", "%.1f%12345678901d", "%.12345678901f"])
+def test_p11d_5_a_printf_width_cannot_carry_a_digit_run(fmt: str) -> None:
+    document = house()
+    document["weatherServer"]["format"]["temperature"] = fmt
+
+    assert "12345678901" not in written(document)
+
+
+def test_p11d_5_documented_formats_stay() -> None:
+    out = Anonymiser(1).structure(house())
+    assert out["weatherServer"]["format"]["relativeHumidity"] == "%.0f%%"
+    assert out["weatherServer"]["format"]["temperature"] == "%.1f°"
+
+
 # --------------------------------------------------------------------------- item 7
 
 

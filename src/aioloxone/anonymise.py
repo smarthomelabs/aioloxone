@@ -455,7 +455,9 @@ _LABEL_SEPARATORS: Final = re.compile(r"[\s_-]")
 _HEX_COLOR: Final = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 #: The ``lastModified`` timestamp (SR-1.9).
 _TIMESTAMP: Final = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
-_PRINTF: Final = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[diouxXeEfgGs%]")
+#: One printf conversion with bounded flags, width and precision (review P.11c
+#: item 5: an unbounded width carried an eleven-digit run), or the ``%%`` escape.
+_PRINTF: Final = re.compile(r"%%|%[-+ #0]{0,4}\d{0,2}(?:\.\d{1,2})?[diouxXeEfgGs]")
 _UNIT: Final[str] = "(?:" + "|".join(re.escape(unit) for unit in sorted(_UNITS, key=len, reverse=True)) + ")"
 #: A unit, or units joined by ``/`` (``l/m²/h``).
 _UNIT_TEXT: Final = re.compile(rf"\s*{_UNIT}(?:/{_UNIT})*\s*")
@@ -608,8 +610,9 @@ def _whole_words(words: Iterable[str]) -> re.Pattern[str] | None:
 
 def _is_format(text: str) -> bool:
     """Return whether ``text`` is a printf format with at most a unit beside it (``%.1f°C``)."""
-    if _PRINTF.search(text) is None:
-        return False
+    conversions = [found for found in _PRINTF.findall(text) if found != "%%"]
+    if len(conversions) != 1:
+        return False  # exactly one supported conversion; anything else is text
     rest = _PRINTF.sub("", text)
     return not rest.strip() or _UNIT_TEXT.fullmatch(rest) is not None
 
