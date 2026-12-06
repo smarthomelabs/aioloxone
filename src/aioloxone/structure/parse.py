@@ -522,7 +522,7 @@ def _control_class(control_type: str) -> type[Control]:
     An empty type string means *do not visualise* [D Structure File v17 p. 15],
     not "unknown", so it takes the generic shape without a word about it; a
     name the table does not hold is unknown and is noted once per process at
-    debug level (SR-3.9's noise control), naming the type and no project text.
+    debug level (SR-3.9's noise control), by its length only and no project text.
     """
     if not control_type:
         return Control
@@ -536,10 +536,18 @@ def _control_class(control_type: str) -> type[Control]:
 
 
 def _note_unknown_type(control_type: str) -> None:
-    """Log each distinct unknown type string once per process at debug level (SR-3.9)."""
+    """Log each distinct unknown type string once per process at debug level (SR-3.9).
+
+    The type string itself is never logged: an unvalidated string in a raw
+    document can carry anything, an identifier-shaped name included (reviews
+    P.11c item 9 and P.11d item 1). The line names its length only.
+    """
     if control_type not in _LOGGED_TYPES:
         _LOGGED_TYPES.add(control_type)
-        _LOGGER.debug("control type %r has no registered class: generic control", control_type)
+        _LOGGER.debug(
+            "a control type with no registered class (%d characters): generic control",
+            len(control_type),
+        )
 
 
 def _string_map(states: object) -> Mapping[str, str]:

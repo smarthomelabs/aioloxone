@@ -14,6 +14,7 @@ import asyncio
 import base64
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ async def test_a_recording_is_a_valid_recorded_corpus_entry(house_fake: FakeMini
     assert meta["evidence"] == "O"
     assert meta["generation"] == "gen2"
     assert meta["firmware"] == house_fake.config.firmware_version
-    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "1"}
+    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "5"}
     assert "0.3 s" in meta["notes"]
     assert [line["text"] for line in lines if line["dir"] == "out"][:1] == ["jdev/sps/enablebinstatusupdate"]
     assert any(line["kind"] == "binary" for line in lines)
@@ -103,11 +104,15 @@ async def test_no_credential_record_is_written(house_fake: FakeMiniserver, tmp_p
 
     corpus = load_corpus(out)
     events = to_expected(corpus)
-    redacted_reader = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
-    reader_uuid = next(uuid for uuid, control in redacted_reader.items() if control["type"] == "NfcCodeTouch")
-    credential_uuids = {
-        redacted_reader[reader_uuid]["states"][name].lower() for name in ("lastcode", "lasttag", "events")
-    }
+    # The credential state names are not spec state-table words, so the written structure
+    # carries them under pseudonyms (review P.11c item 1); the uuid mapping is a function of
+    # the seed alone, so the written uuids are recomputed from the originals.
+    mapping = Anonymiser("synthetic-test-seed")
+    credential_uuids = {mapping.uuid(nfc_state(name)).lower() for name in ("lastcode", "lasttag", "events")}
+    written = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
+    reader = next(control for control in written.values() if control["type"] == "NfcCodeTouch")
+    assert credential_uuids <= {str(uuid).lower() for uuid in reader["states"].values()}
+    assert not {"lastcode", "lasttag", "events"} & set(reader["states"])
     assert events
     assert not {event.get("uuid", "").lower() for event in events} & credential_uuids
     assert NFC_UUID not in (out / "frames.jsonl").read_text(encoding="utf-8")
@@ -271,9 +276,13 @@ def test_a_recording_never_writes_a_host_filed_under_a_raw_section_key(tmp_path:
     for host in hosts.values():
         assert host.encode() not in written
     controls = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
-    media_server = controls["mediaServer"]
-    assert media_server["host"] == REDACTION_MARKER
-    assert media_server["uuidAction"] == REDACTION_MARKER
+    # Since P.11 the schema-driven anonymiser pseudonymises every non-uuid
+    # control key, so the raw-section-named key may not survive under its own
+    # name at all; where it does, its host and id are marked.
+    media_server = controls.get("mediaServer")
+    if media_server is not None:
+        assert media_server["host"] == REDACTION_MARKER
+        assert media_server["uuidAction"] == REDACTION_MARKER
     assert "raw" not in controls
     assert "details" not in controls
 
@@ -361,8 +370,11 @@ async def test_review_p9_values_the_structure_never_names_do_not_reach_the_disk(
         base64.b64decode(json.loads(line).get("payload_b64", ""))
         for line in (out / "frames.jsonl").read_text(encoding="utf-8").splitlines()
     )
+    # A remapped uuid is hex and may hold four digits of a planted value by
+    # chance (anonymiser version 3 maps one to ``…4711…``): read the text around them.
+    written_text = re.sub(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}", b"<uuid>", written)
     for value in pushed.values():
-        assert value.encode() not in written
+        assert value.encode() not in written_text
         assert value.encode() not in frames
 
 

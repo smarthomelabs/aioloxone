@@ -8,6 +8,100 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Security
+
+- `aioloxone record` no longer gives away where the house is. The sunrise and
+  sunset times in a recording, read beside its date, place a house to a few
+  tens of kilometres; they, the Miniserver's local clock and any other
+  sunrise, sunset, dawn, dusk, sun-position or time-zone state now read `0`
+  (a pseudonym in the text table), and the anonymiser's self-check refuses an
+  entry where one survived. The recording `tests/corpus/house-2026-11-11`,
+  made before this fix, carries those two values and is inside the 0.1.0
+  sdist on PyPI; an owner patch leaves it out of future sdists, and it is
+  retired with 0.1.1 (see below).
+- The anonymiser is now default-deny in the whole structure file, not only in
+  `msInfo`. A key, text or number it does not know as part of the Loxone
+  structure format is replaced (a pseudonym, or `0` for a number) instead of
+  passing through, so a name typed into a free-text field, a host name, a
+  token, a `user=`/`pass=` pair, a street address or a phone number stored as
+  a number no longer reaches a recording. A control's `details` block (where a
+  camera keeps its user and password) is dropped by the anonymiser itself.
+  Known room, category and control names are now found in any case and from
+  two characters on. Recordings made with the new rules say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "3"}`; the
+  anonymised structure keeps fewer fields than before.
+- A number in the structure is kept only where the record that holds it
+  uses that key for a protocol number (a room's or control's rating, a
+  control's restriction bits, a category's colour, the id of a weather
+  field, timer or mode, a statistic's frequency). Every number of `caller`,
+  `mailer`, `mediaServer` and of a section the anonymiser does not know now
+  reads `0`, so a phone number or a coordinate stored under a key called
+  `id`, `color` or `frequency` no longer reaches a recording. (The first
+  version of this entry claimed that already; it was not true for those
+  key names.)
+- A recording no longer keeps text that looks like a coordinate
+  (`51.0543`, `51,0543`, `51.05, 3.72`): it is replaced wherever it is
+  written, and the self-check refuses it. Ordinary measurements (`21.5 °C`,
+  `1013 hPa`) and clock times are kept, and so is the weather forecast.
+- Location states are found in more spellings: `sun_rise`, `dayLength`,
+  `solarNoon`, `localTime`, `gmtOffset`, `lat`/`lon` and the German and
+  Dutch words for sunrise, sunset and dusk now read `0` as well.
+- A state name or sub-control key that holds one of your room, category or
+  control names is replaced; an icon, a control or category type and a
+  weather label are kept only in their documented forms (a surname or a
+  token in those places is replaced, and so is a control type the library
+  does not know or a category type outside the four documented ones).
+- The anonymiser now works from a schema of the structure file instead of
+  rules about key names. Three review rounds showed the old rules leaking:
+  a phone number survived under `frequency` in a room or a nested object,
+  a private word survived as a state name once it was used twice, and an
+  icon field kept any lower-case word. Now a key the structure spec does
+  not describe at that place is removed together with its value, at any
+  depth (unknown sections, `caller`, `mailer`, `mediaServer`, `times`,
+  `modes`, `autopilot`, `roomGroups` included); a number is kept only in
+  its documented range (a rating 0 to 10, restriction bits 0 to 63, a
+  statistic frequency 0 to 12, …); a state name is kept only when the
+  controls spec documents it for that control's type, even if the type
+  occurs once; and an icon only as a custom `Icons/<uuid>.png`. The
+  self-check validates the written structure against the same schema.
+  Value-table numbers and text-table texts of states the spec does not
+  document now read `0` or a pseudonym. Recordings made with these rules
+  say anonymiser version `4`; they keep fewer fields and state names than
+  before, while every control, room and category whose id is schema-valid
+  stays.
+- Coordinates are found in more spellings, the same way when anonymising
+  and when checking: with leading zeros (`0013,1275`), with a degree sign or
+  minutes (`51°3'15"N`), and as a pair even when one half is round
+  (`53.26; 0.00`, `53,26; 13,12`). A reading with an explicit unit such as
+  `21.5432 °C` is a measurement again and is kept (the previous version
+  replaced it).
+- `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
+  `zomertijdOffset` and similar state names count as location states, in
+  the value table and the text table.
+- Recordings of real hardware are no longer part of this project. The
+  test corpus is synthetic only; the real-house recording
+  `tests/corpus/house-2026-11-11` is retired with 0.1.1, and a hand-built
+  entry of the same shape replaces it in the tests. `aioloxone record` stays,
+  as a best-effort local tool for someone who wants to share a recording of
+  their own Miniserver: review its output with
+  `scripts/record-checklist.md` and never commit it. Its documentation now
+  lists what the anonymiser does not catch.
+- Last hardening round of the anonymiser (recordings say version `5`). A
+  state name is kept only when a state table of the controls spec lists it,
+  so a command word (`on`) or a detail field (`maxLength`) no longer keeps
+  its values; a state bound as a list, a credential state and a free-text
+  state never keep their values, whatever other name shares their uuid, and
+  a section the anonymiser removes can no longer change a kept value. A
+  degree written with decimals (`51.00°`) is a coordinate; a reading with a
+  unit (`21.5432 W`) is kept. A format keeps only one bounded conversion, so
+  it cannot carry a long digit run. An IPv4-shaped `swVersion` is kept only
+  when it is the firmware the Miniserver reported. A text reply the
+  Miniserver sends as a binary message is dropped like any other text reply.
+  The self-check now applies exactly the rewrite's rules. A huge integer no
+  longer aborts a recording, and empty location text no longer counts as a
+  leak. An unknown control type string reaches the debug log only when it
+  is shaped like a type name.
+
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
@@ -111,9 +205,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   a plain method defined on the class is a view. An object whose
   `to_jsonable` is a property is refused as outside the contract, and the
   refusal names only its class.
-
 ### Changed
 
+- `Anonymiser` takes an optional `firmware` (the version text the probe
+  reported), and `Anonymiser.self_check` an optional `structure=` (the
+  structure output, always validated from its root). Both are keyword-only
+  additions; existing calls keep working.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a
