@@ -1373,3 +1373,33 @@ def test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record() -> N
             anonymiser.self_check(out)
         assert caught.value.hits == {"unreviewed_number": 1}, key
         record[key] = 0
+
+
+def test_p11b_a_kept_key_that_holds_a_known_name_is_pseudonymised() -> None:
+    document = house()
+    room_uuid = next(iter(document["rooms"]))
+    document["rooms"][room_uuid]["name"] = "Zolder"
+    states = document["controls"][PARENT_UUID]["states"]
+    states["Zolder"] = PLANTED_STATE
+    states["zolderTemp"] = PLANTED_SUB
+    document["globalStates"]["ZOLDER"] = PLANTED_STATE
+    document["weatherServer"]["format"]["zolder_humidity"] = "%.0f%%"
+    document["controls"][PARENT_UUID]["subControls"]["Zolder"] = {"type": "Dimmer", "uuidAction": PLANTED_SUB}
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    assert "zolder" not in text.lower()
+    parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
+    planted = {"Zolder", "zolderTemp"}
+    originals = set(document["controls"][PARENT_UUID]["states"]) - planted
+    assert originals <= set(parent["states"])
+    assert len(set(parent["states"]) - originals) == len(planted)
+    assert "temperature" in out["weatherServer"]["format"]  # a protocol key without a name stays
+    anonymiser.self_check(out)
+
+    parent["states"]["Zolder"] = anonymiser.uuid(PLANTED_STATE)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(out)
+    assert caught.value.hits["unreviewed_key"] == 1

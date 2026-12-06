@@ -471,6 +471,8 @@ _CONTROL_SECTIONS: Final[frozenset[str]] = frozenset({"controls", "subControls"}
 _UUID_REF: Final = re.compile(rf"(?:{_UUID.pattern})(?:/[A-Za-z0-9_]{{1,32}})?")
 #: A decimal id key: operating modes, times, weather codes (SR-3.5's canonical form, at most three digits).
 _ID_KEY: Final = re.compile(r"-?(?:0|[1-9]\d{0,2})")
+#: Where a word key breaks into words: camel case, a letter-digit seam, an underscore.
+_KEY_WORD_BREAK: Final = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])|_")
 #: A protocol identifier: a state name, a control type, a weather label.
 _WORD: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 #: An icon file: ``IconsFilled/lightbulb-3.svg``, ``<uuid>.svg``, ``Icons/house_kitchen``
@@ -512,6 +514,19 @@ _CIPHER_WRAPPERS: Final[tuple[str, ...]] = ("/enc/", "/fenc/")
 _NIL_HEX: Final[str] = "0" * 32
 _PUBLIC_IPS: Final[frozenset[str]] = frozenset({"0.0.0.0", "255.255.255.255"})  # noqa: S104 - matched, never bound
 _LOOPBACK_PREFIX: Final[str] = "127."
+#: The documented ``globalStates`` members (structure SR-3.3 [D]).
+_DOCUMENTED_GLOBAL_STATES: Final[frozenset[str]] = frozenset(
+    {
+        "sunrise",
+        "sunset",
+        "favColorSequences",
+        "favColors",
+        "notifications",
+        "miniserverTime",
+        "liveSearch",
+        "modifications",
+    }
+)
 #: State names whose *values*, read beside the recording date, place the house
 #: (finding L-M10): sunrise and sunset give latitude by day length and
 #: longitude by solar noon; dawn, dusk, the sun's position, the Miniserver's
@@ -659,13 +674,8 @@ def _is_private_ipv6(text: str) -> bool:
     return not (address in _DOCUMENTATION_V6 or address.is_loopback or address.is_unspecified)
 
 
-def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
-    """Return the uuids of every state whose name places the house (:data:`_LOCATION_STATE`).
-
-    Reads ``globalStates`` and every ``states`` map anywhere outside ``msInfo``
-    (controls, sub-controls, unknown sections alike), lower-cased.
-    """
-    found: set[str] = set()
+def _state_maps(document: Mapping[str, Any]) -> Iterator[Mapping[Any, Any]]:
+    """Yield ``globalStates`` and every ``states`` map anywhere outside ``msInfo``."""
     pending: list[tuple[str, object]] = [(key, value) for key, value in document.items() if key != "msInfo"]
     while pending:
         key, node = pending.pop()
@@ -673,13 +683,34 @@ def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
             pending.extend((key, item) for item in node)
         elif isinstance(node, dict):
             if key in {"globalStates", "states"}:
-                found.update(
-                    uuid.lower()
-                    for name, uuid in node.items()
-                    if isinstance(uuid, str) and _LOCATION_STATE.search(str(name)) is not None
-                )
+                yield node
             pending.extend((str(child_key), child) for child_key, child in node.items())
-    return found
+
+
+def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
+    """Return the uuids of every state whose name places the house (:data:`_LOCATION_STATE`).
+
+    Reads ``globalStates`` and every ``states`` map anywhere outside ``msInfo``
+    (controls, sub-controls, unknown sections alike), lower-cased.
+    """
+    return {
+        uuid.lower()
+        for states in _state_maps(document)
+        for name, uuid in states.items()
+        if isinstance(uuid, str) and _LOCATION_STATE.search(str(name)) is not None
+    }
+
+
+def _protocol_state_names(document: Mapping[str, Any]) -> frozenset[str]:
+    """Return the state names the structure itself shows to be protocol names.
+
+    A documented ``globalStates`` member (SR-3.3 [D]) or a name two state maps
+    share: firmware gives every control of a type the same state names, and a
+    name a person typed sits in one place. Such a key stays even when a room
+    is called the same (``position``) [policy, review MI-1 of WP-P.11a].
+    """
+    seen = Counter(str(name) for states in _state_maps(document) for name in states)
+    return _DOCUMENTED_GLOBAL_STATES | {name for name, count in seen.items() if count > 1}
 
 
 def _remap_keys(anonymiser: Anonymiser, text: str) -> str:
@@ -712,10 +743,12 @@ class Anonymiser:
         self._pseudonyms: set[str] = set()
         self._credentials: frozenset[str] = frozenset()
         self._location: frozenset[str] = frozenset()
+        self._protocol_states: frozenset[str] = frozenset()
         self._free_text: frozenset[str] = frozenset()
         self._vocabulary: set[str] = set()
         self._counts: Counter[str] = Counter()
         self._name_pattern: re.Pattern[str] | None = None
+        self._key_name_pattern: re.Pattern[str] | None = None
         self._name_map: dict[str, str] = {}
         #: Original name -> the pseudonym the structure pass chose (its kind is the section's).
         self._structure_names: dict[str, str] = {}
@@ -766,6 +799,7 @@ class Anonymiser:
             if state.lower() in _FREE_TEXT_STATES.get(control.type.lower(), frozenset())
         )
         self._location = frozenset(_location_state_uuids(document))
+        self._protocol_states = _protocol_state_names(document)
         self._collect(document)
         self._compile_names()
         result = self._rewrite_document(document)
@@ -1038,6 +1072,8 @@ class Anonymiser:
         for name in names:
             self._name_map.setdefault(name.casefold(), self._structure_names[name])
         self._name_pattern = _whole_words(names)
+        vocabulary = {state.casefold() for state in self._protocol_states}
+        self._key_name_pattern = _whole_words(name for name in names if name.casefold() not in vocabulary)
 
     # ------------------------------------------------------------------ structure walk
 
@@ -1228,13 +1264,31 @@ class Anonymiser:
         if _UUID_REF.fullmatch(key) is not None or key in self._pseudonyms:
             return True
         if kind == "names":
-            return _WORD.fullmatch(key) is not None
+            return _WORD.fullmatch(key) is not None and not self._key_names_the_house(key)
         if kind == "ids":
             # SR-4.5: a sub-control may be keyed by its suffix alone (``AI2``).
             return _ID_KEY.fullmatch(key) is not None or (
-                holder == "subControls" and _WORD.fullmatch(key) is not None and len(key) <= 32  # noqa: PLR2004
+                holder == "subControls"
+                and _WORD.fullmatch(key) is not None
+                and len(key) <= 32  # noqa: PLR2004
+                and not self._key_names_the_house(key)
             )
         return key in _PROTOCOL_KEYS
+
+    def _key_names_the_house(self, key: str) -> bool:
+        """Return whether a word key carries a known name, read word by word (``zolderTemp``, ``Zolder_2``).
+
+        A state name, a format quantity or a sub-control suffix is shaped as a
+        protocol word, but the shape does not stop a room name (review MI-1 of
+        WP-P.11a); the camel-case and underscore breaks are read as spaces so
+        the whole-word name pattern sees ``zolder Temp``. A state name the
+        structure shows to be a protocol name (:func:`_protocol_state_names`)
+        is never read as a name, and neither is a house name that is itself
+        such a protocol name (a room called ``position``).
+        """
+        if self._key_name_pattern is None or key in self._protocol_states:
+            return False
+        return self._key_name_pattern.search(_KEY_WORD_BREAK.sub(" ", key)) is not None
 
     def _deny_key(self, key: str) -> str:
         """Pseudonymise a key nobody reviewed; scrub it first so its shapes are learned."""
