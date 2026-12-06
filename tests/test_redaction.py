@@ -1069,3 +1069,25 @@ def test_a_brand_new_unregistered_dataclass_is_refused_by_default() -> None:
         redact(BrandNew())
     # The unredacted mode is untouched: only the shareable path refuses.
     assert isinstance(to_jsonable(BrandNew()), dict)
+
+
+# ---------------------------------------------------------------------------------
+# Default-deny, pinned: the allow-list and the never-shown floor (fix round P.5b)
+# ---------------------------------------------------------------------------------
+
+
+def test_the_never_shown_floor_applies_to_dataclass_fields_only() -> None:
+    """Plain JSON data keeps the owner-hint rules; the floor does not reach its keys.
+
+    The integration's unsupported-control snippet publishes a shape-only dict
+    whose values are JSON type names; marking a ``name`` key there hides the
+    one fact the snippet exists to carry (orchestrator ruling (a), P.5b). A
+    control's state named like a floor word holds a state uuid, which stays
+    readable too.
+    """
+    shape = {"detail_shape": {"name": "str", "host": "str", "outputs": {"title": "str"}, "url": "str"}}
+    assert redact(shape) == shape
+    states = {"controls": {UUID: {"uuid": UUID, "states": {"message": UUID, "user": UUID}}}}
+    assert redact(states)["controls"][UUID]["states"] == {"message": UUID, "user": UUID}
+    # SR-7.5's own marks still hold on plain data: the floor is not how they work.
+    assert redact({"rooms": {UUID: {"name": SENTINEL}}})["rooms"][UUID]["name"] == REDACTION_MARKER

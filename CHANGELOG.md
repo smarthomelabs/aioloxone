@@ -37,8 +37,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - The shareable payload is now default-deny: under `redact=True` a record the
   redaction rule set does not know is refused instead of having its fields
   passed through, a registered record that publishes by allow-list emits
-  only its listed fields, and a field name no owner may ever show — a name,
-  title, message, user, ip, mac, host, serial or snr — is marked everywhere.
+  only its listed fields, and a record field named like something no owner
+  may ever show — a name, title, message, user, ip, mac, host, serial or
+  snr — is marked under every owner. Plain JSON data you pass in keeps its
+  keys judged as before: a `name` key in your own dict is not marked just
+  for its spelling.
   The records that used to print personal or project text through their
   debug representation — system information, the config-API probe, message-
   center entries and notifications, ventilation modes and presets, moods,

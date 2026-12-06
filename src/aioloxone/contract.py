@@ -1225,6 +1225,9 @@ def _dataclass_field(node: object, field_: Any, *, owner: str, redact: bool) -> 
         if not redact:
             _refuse_raw(field_.name)
         return _OMIT_FIELD
+    if redact and redaction.is_never_shown_field(field_.name):
+        # The floor is a rule about record fields, never about plain keys.
+        return redaction.REDACTION_MARKER
     if redact and allow_list and not redaction.is_allowed_field(owner, field_.name):
         # Same shape, same names, marker: an unlisted field — including one
         # the record grows later — never carries a value onward.

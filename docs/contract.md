@@ -375,9 +375,13 @@ fields are not known to be free of personal text, so `redacted_payload`
 raises instead of passing them through verbatim. A registered owner whose
 record publishes by allow-list emits only its listed fields; an unlisted
 field — including one the record grows later — carries the marker, so the
-shape is kept and nothing new travels without a registration. And a field
-name on the never-shown floor — `name`, `title`, `message`, `user`, `ip`,
-`mac`, `host`, `serial`, `snr` — is marked under **every** owner.
+shape is kept and nothing new travels without a registration. And a
+dataclass field named on the never-shown floor — `name`, `title`, `message`,
+`user`, `ip`, `mac`, `host`, `serial`, `snr` — is marked under **every**
+owner. The floor is about record fields only: the keys of plain JSON data
+passed in by the caller keep the owner-hint rules above, so a shape-only
+document whose `name` key holds the type name `"str"` passes unchanged
+(orchestrator ruling (a), fix round P.5b).
 
 ## Versioning
 

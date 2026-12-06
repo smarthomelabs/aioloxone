@@ -46,9 +46,11 @@ The behaviour these rules feed:
 * Default-deny (owner ruling 2026-12-06, the anonymiser's principle): under
   ``redact=True`` a dataclass with no registered owner is **refused**, and a
   registered owner that publishes by allow-list emits only its listed
-  fields. A field name on the never-shown floor — a ``name``, ``title``,
-  ``message``, ``user``, ``ip``, ``mac``, ``host``, ``serial``, ``snr`` —
-  is marked under every owner.
+  fields. A dataclass field named on the never-shown floor — a ``name``,
+  ``title``, ``message``, ``user``, ``ip``, ``mac``, ``host``, ``serial``,
+  ``snr`` — is marked under every owner. The floor is about the fields of
+  records; the keys of plain JSON data keep the owner-hint rules
+  (orchestrator ruling (a), fix round P.5b).
 * ``to_jsonable(obj, *, redact=None)`` keeps today's output by default — a
   general caller opts in (CG-3 as accepted 2026-11-01, with the owner's one
   change: the recorder in :mod:`aioloxone.testing` and the integration's
@@ -82,6 +84,7 @@ __all__ = [
     "hidden_repr",
     "is_allowed_field",
     "is_marked",
+    "is_never_shown_field",
     "is_personal_field",
     "is_personal_section",
     "mapping_values_are_marked",
@@ -189,8 +192,11 @@ _OWNERS: Final[frozenset[str]] = frozenset(PERSONAL_FIELDS) | frozenset(_SECRET_
 #: title, message or user is project or personal text wherever it sits, and
 #: an ip/mac/host/serial/snr is a device address or identity. This is a
 #: floor under every owner, not a second field list — an allow-list entry
-#: cannot re-allow one of these names, and a payload key spelled like one is
-#: marked whatever object it came from.
+#: cannot re-allow one of these names. It applies to the **fields of a
+#: dataclass** only: a plain mapping key spelled like one is the caller's own
+#: data, judged by :func:`owner_hint` and the marks like any other key
+#: (orchestrator ruling (a), fix round P.5b — a shape-only snippet's ``name``
+#: key holds a JSON type name, not project text).
 _NEVER_SHOWN_FIELD_NAMES: Final[frozenset[str]] = frozenset(
     {"host", "ip", "mac", "message", "name", "serial", "snr", "title", "user"}
 )
@@ -506,12 +512,31 @@ def _singular(key: str) -> str:
 def is_marked(owner: str, key: str) -> bool:
     """Return whether the value behind ``owner.key`` must carry the marker.
 
-    This is the one question a caller asks. It joins the exported personal
-    field set, the module-private secret table and the never-shown name
-    floor, so no consumer has to know how many tables sit behind it and no
-    second rule set is published.
+    This is the one question a caller asks of a key. It joins the exported
+    personal field set and the module-private secret table, so no consumer
+    has to know how many tables sit behind it and no second rule set is
+    published. A dataclass field also answers to the never-shown floor,
+    :func:`is_never_shown_field`, which plain mapping keys do not.
     """
-    return key in _NEVER_SHOWN_FIELD_NAMES or is_personal_field(owner, key) or _is_secret_field(owner, key)
+    return is_personal_field(owner, key) or _is_secret_field(owner, key)
+
+
+def is_never_shown_field(name: str) -> bool:
+    """Return whether a dataclass field called ``name`` is always marked.
+
+    The floor under every owner (owner ruling 2026-12-06): a record field
+    named like personal text or a device address carries the marker in a
+    shareable payload whatever its owner lists. It is asked for the fields
+    of a dataclass only; plain JSON keys are judged by :func:`is_marked`
+    alone (orchestrator ruling (a), fix round P.5b).
+
+    Args:
+        name: The dataclass field about to be published.
+
+    Returns:
+        True when the field's value must be the marker.
+    """
+    return name in _NEVER_SHOWN_FIELD_NAMES
 
 
 def has_registered_owner(owner: str) -> bool:
