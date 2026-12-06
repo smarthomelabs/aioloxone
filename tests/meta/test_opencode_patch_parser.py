@@ -56,6 +56,10 @@ for await (const line of lines) {
 """
 
 
+class _PluginError(AssertionError):
+    """A failed parser request: the process behind it is closed and evicted."""
+
+
 class _Plugin:
     """The shipped ``patchPaths`` behind one node process, asked one patch at a time.
 
@@ -113,8 +117,23 @@ class _Plugin:
 
 
 def parse_through_plugin(plugin: Path, patch_text: str) -> list[str]:
-    """Run the shipped ``patchPaths`` over *patch_text* and return its names."""
-    return _parser(plugin).names(patch_text)
+    """Run the shipped ``patchPaths`` over *patch_text* and return its names.
+
+    The module keeps one parser process per plugin path, started on first use.
+    A request that fails — a parser that died, a timeout, a reply that is not a
+    list of names — closes that process and drops it from the cache, so the
+    next request starts a fresh one and no later test inherits the failure,
+    whatever order pytest runs them in.
+    """
+    key = plugin.resolve()
+    worker = _parser(key)
+    try:
+        return worker.names(patch_text)
+    except BaseException:
+        worker.close()
+        if _PARSERS.get(key) is worker:
+            del _PARSERS[key]
+        raise
 
 
 #: How long one parse may take before the parser is declared dead rather than hung.
@@ -219,6 +238,45 @@ def test_real_git_rename_diff(patch22_tree: Path, diff_repo: Path) -> None:
     diff = git_diff(diff_repo, "diff", "--cached", "-M", "--find-renames")
     names = parse_through_plugin(patch22_tree / ".opencode/plugins/guard.ts", diff)
     assert {"src/a.py", "src/b.py"} <= set(names)
+
+
+# --- the parser process: a failure evicts it, a stall cannot hold the reply ---
+
+
+def test_a_failed_parser_is_evicted_and_the_next_request_starts_fresh(
+    patch22_tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A parser that dies mid-request is evicted and reaped; the next request starts a new one."""
+    plugin = patch22_tree / ".opencode/plugins/guard.ts"
+    key = plugin.resolve()
+    body = (
+        "*** Begin Patch\n"
+        "*** Move to: scripts/guard/_policy.py\n"
+        "*** Update File: notes/tmp.md\n"
+        "@@\n"
+        "-old\n"
+        "+new\n"
+        "*** End Patch\n"
+    )
+    worker = _parser(key)
+    real_names = _Plugin.names
+
+    def crash(self: _Plugin, patch_text: str) -> list[str]:
+        """Only the first, poisoned worker dies; a fresh one answers for real."""
+        if self is worker:
+            self._proc.kill()
+            self._proc.wait()
+            failure = RuntimeError("synthetic parser failure")
+            raise failure
+        return real_names(self, patch_text)
+
+    monkeypatch.setattr(_Plugin, "names", crash)
+    with pytest.raises(RuntimeError, match="synthetic parser failure"):
+        parse_through_plugin(plugin, body)
+    assert key not in _PARSERS, "the failed worker is evicted, not kept for the next request"
+    assert worker._proc.poll() is not None, "the failed worker is reaped"  # noqa: SLF001 - this module's own process
+    assert set(parse_through_plugin(plugin, body)) == {"scripts/guard/_policy.py", "notes/tmp.md"}
+    assert _PARSERS[key] is not worker, "the next request started a fresh parser"
 
 
 # --- property: whatever the parser claims, it names exactly (hypothesis) ------
