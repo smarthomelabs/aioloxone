@@ -46,11 +46,18 @@ client                                    Miniserver
 ```
 
 - The key exchange travels **plain** — no `enc` wrapper, no salt prefix,
-  base64 interpolated verbatim (§2.4, §2.4a; LC-R.2a-3 observes the plain
-  form accepted on firmware 17). It is not encrypted under any static
+  base64 interpolated verbatim (§2.4, §2.4a). That is the documented
+  form [D v16 p. 9 step 7], and it is **not** encrypted under any static
   AES key: the `"keyExchange"` key appeared in an earlier project in
   this lineage and in no Loxone document, and is not this library's form
-  (§2.4).
+  (§2.4). **Whether firmware 17 accepts the plain form is still open:**
+  spec §2.4 says "**LC-R.2a-3** observes on firmware 17 that a plain
+  `keyexchange` is accepted", but that entry's own record in
+  `LIVE-CHECKS.md` reads "**Result:** open" — no capture of the first
+  command on the socket has been recorded. What is established is the
+  documented form and the code that sends it; the acceptance is
+  unverified until the entry settles. The spec sentence and the record
+  disagree, and the record is the evidence.
 - **`checktoken` is not part of the startup path.** The machine sends it
   only on an already authenticated socket as a deliberate validity probe
   (`AuthMachine.request_check`); before authentication the Miniserver
@@ -469,7 +476,11 @@ the code follows the persistence contract. Recorded in
 `"aioloxone"`; `JSON_WEB_MIN_FIRMWARE` 10.2. `TOKEN_KEY_MAX_AGE` is
 retired and never shipped (§10).
 
-## Open protocol questions (spec §10 list, LIVE-CHECKS.md)
+## Open protocol questions (spec §Improvements "Marked unknowns", LIVE-CHECKS.md)
+
+The auth spec keeps this list under its **Improvements** section, not
+under §10 (which is the constants table). What each id still owes, and
+what is already recorded:
 
 - **F#8** — non-ASCII credential encoding, UTF-8 vs latin-1 (§3.5).
 - **F#12** — whether `killtoken` needs the raw token or the HMAC;
@@ -482,8 +493,15 @@ retired and never shipped (§10).
   on that path (§4.4).
 - **LC-A.5-1** — the undocumented pre-authentication close deadline
   (§1.2).
-- **LC-R.2a-1 / LC-R.2a-3** — `fenc` reply encoding; the plain
-  `keyexchange` form on firmware 17 (§7.7, §2.4).
+- **LC-R.2a-1** — the `fenc` reply encoding. **Recorded 2026-11-11**
+  (owner's Gen 1, firmware 17.3.11.10): the whole `LL` reply arrives as
+  one base64 cipher for `getkey2`, which the session now handles; the
+  value-only shape stays accepted and unobserved. Still open inside the
+  entry: whether the decrypted reply's control field is bare or carries
+  a `salt/<hex>/` envelope — routing works either way (§7.7).
+- **LC-R.2a-3** — the plain `keyexchange` form on firmware 17.
+  **Result: open** in `LIVE-CHECKS.md`, although spec §2.4 cites it as
+  an observation; the code sends the documented plain form (§2.4).
 - **LC-R.2d-1** — the un-terminated aligned plaintext (§7.2).
 - **LC-F.6-1** — the bare-JSON-string `authwithtoken` shape (§4.5).
 - **LC-F.7-1…3** — the one-time key treatment and the first-401 retry;
