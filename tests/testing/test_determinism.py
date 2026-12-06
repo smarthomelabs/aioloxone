@@ -78,15 +78,37 @@ def test_the_rsa_key_pair_is_generated_once_per_seed() -> None:
     assert _rsa_key(_SeededStream(None)) is not _rsa_key(_SeededStream(None))
 
 
-async def test_the_constructor_never_mints_and_start_mints_off_the_loop(
+async def test_the_constructor_never_calls_the_generator_under_a_running_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """L.7b item 1: a cold mint costs tens of milliseconds of CPU — no loop thread pays it.
+    """L.7b item 1, socket-free: constructing a fake calls no key generator, period.
 
-    The spy records the thread that minted. Constructing the fake — the path
-    the async factory and the context manager reach — must not call the
-    generator at all; ``start()`` mints on a worker thread instead. The second
-    same-seed fake proves the per-seed cache still holds on this path (§1.4).
+    Under a running event loop — the situation every async construction path
+    reaches the constructor in — the spy sees no mint at all: the constructor
+    path never calls the generator synchronously (or at all).
+    """
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    FakeMiniserver(FakeMiniserverConfig(seed=20261206))
+    FakeMiniserver(FakeMiniserverConfig(seed=20261207))
+    FakeMiniserver()
+    assert mints == []  # three constructions, zero generator calls, no socket touched
+
+
+async def test_start_mints_the_key_once_per_seed_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cold mint costs tens of milliseconds of CPU — the loop thread never pays it.
+
+    The spy records the thread that minted. ``start()`` mints on a worker
+    thread, exactly once per cold seed; the second same-seed fake proves the
+    per-seed cache still holds on this path (§1.4).
     """
     mints: list[threading.Thread] = []
     real_build = _build_rsa_key
@@ -99,7 +121,6 @@ async def test_the_constructor_never_mints_and_start_mints_off_the_loop(
     loop_thread = threading.current_thread()
     seed = 20261206
     fake = FakeMiniserver(FakeMiniserverConfig(seed=seed))
-    assert mints == []  # the constructor path calls no generator, on any loop or off it
     await fake.start()
     other = FakeMiniserver(FakeMiniserverConfig(seed=seed))
     await other.start()
