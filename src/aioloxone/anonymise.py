@@ -142,6 +142,17 @@ _IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _SEP: Final[str] = r"\s()/.\-\u2010-\u2015"
 _PHONE: Final = re.compile(rf"(?<![\w+])\+\d[\d{_SEP}]{{5,}}\d(?!\w)")
 _LONG_DIGITS: Final = re.compile(r"(?<![\w-])\d{9,}(?![\w-])")
+#: Coordinate-like text (owner ruling 2026-12-06 on review MI-4 of WP-P.11a):
+#: a decimal with four or more fraction digits (point or comma) and a pair of
+#: decimals with two or more, each candidate then held to a latitude/longitude
+#: range by :func:`_is_coordinate`. A long digit run is :data:`_LONG_DIGITS`.
+_COORDINATE: Final = re.compile(r"(?<![\w.,])[-+]?\d{1,3}[.,]\d{4,}(?!\w|[.,]\d)")
+_COORDINATE_PAIR: Final = re.compile(
+    r"(?<![\w.,])(?P<lat>[-+]?\d{1,2}\.\d{2,})\s*[,;/ ]\s*(?P<lon>[-+]?\d{1,3}\.\d{2,})(?!\w|[.,]\d)"
+)
+#: The largest absolute latitude and longitude.
+_MAX_LATITUDE: Final[float] = 90.0
+_MAX_LONGITUDE: Final[float] = 180.0
 #: National phone candidates: digits with space, ``/``, ``.``, ``-`` or
 #: parentheses between them (``0475 12 34 56``, ``(03) 123 45 67``,
 #: ``0475/12.34.56``, ``0032 475 12 34 56``); :func:`_is_national_phone` decides.
@@ -716,6 +727,25 @@ def _safe_state_text(text: str) -> bool:
     return number is not None and (number["int"] is not None or number["frac"] is not None or bool(number["unit"]))
 
 
+def _degrees(text: str, limit: float) -> bool:
+    """Return whether a decimal is a non-round value within ``±limit`` (``0.0000`` places nothing)."""
+    value = float(text.replace(",", "."))
+    return abs(value) <= limit and value != int(value)
+
+
+def _is_coordinate(match: re.Match[str]) -> bool:
+    """Return whether a :data:`_COORDINATE` or :data:`_COORDINATE_PAIR` match is in a coordinate range."""
+    if match.re is _COORDINATE_PAIR:
+        return _degrees(match["lat"], _MAX_LATITUDE) and _degrees(match["lon"], _MAX_LONGITUDE)
+    return _degrees(match[0], _MAX_LONGITUDE)
+
+
+def _coordinates(text: str) -> Iterator[re.Match[str]]:
+    """Yield every coordinate-like match in ``text``, pairs first."""
+    for pattern in (_COORDINATE_PAIR, _COORDINATE):
+        yield from (match for match in pattern.finditer(text) if _is_coordinate(match))
+
+
 def _is_private_ipv4(text: str) -> bool:
     """Return whether an IPv4-shaped string is a real address that is not a documentation one."""
     try:
@@ -1045,7 +1075,7 @@ class Anonymiser:
     # ------------------------------------------------------------------ text scrubbing
 
     def scrub_text(self, text: str, *, version: bool = False) -> str:
-        """Scrub one free-text string: uuids, URLs, e-mails, cloud hosts, MACs, serials, addresses, phones, names.
+        """Scrub one free-text string: uuids, URLs, e-mails, hosts, MACs, serials, phones, coordinates, names.
 
         Uuids are remapped first and every other rule runs only on the text
         between them, so a uuid's hex digits are never read as a MAC, a serial or
@@ -1087,6 +1117,8 @@ class Anonymiser:
             out = _IPV4.sub(lambda m: self._fake_ip(m.group(0)), out)
         out = _PHONE.sub(lambda m: self._fake_number(m.group(0)), out)
         out = _LONG_DIGITS.sub(lambda m: self._fake_number(m.group(0)), out)
+        for pattern in (_COORDINATE_PAIR, _COORDINATE):
+            out = pattern.sub(lambda m: self._fake_number(m[0]) if _is_coordinate(m) else m[0], out)
         for start, end in reversed(_national_phones(out)):
             out = out[:start] + self._fake_number(out[start:end]) + out[end:]
         if self._name_pattern is not None:
@@ -1718,7 +1750,7 @@ class Anonymiser:
             del hits[kind]
 
     def _check_shapes(self, text: str, hits: Counter[str], *, version: bool) -> None:
-        """Flag any address, MAC, serial, phone, e-mail or long digit run that is not a pseudonym.
+        """Flag any address, MAC, serial, phone, e-mail, coordinate or long digit run that is not a pseudonym.
 
         This scan does not depend on what the anonymiser learned: a value the
         structure never named (an intercom's address, a typed phone number) is
@@ -1745,6 +1777,8 @@ class Anonymiser:
         hits["phone_shape"] += sum(
             1 for start, end in _national_phones(text) if text[start:end] not in self._pseudonyms
         )
+        if any(True for _ in _coordinates(text)):
+            hits["coordinate_shape"] += 1
         hits["email_shape"] += sum(
             1 for match in _EMAIL.finditer(text) if not match[0].lower().endswith("@example.invalid")
         )

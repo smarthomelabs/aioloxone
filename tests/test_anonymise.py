@@ -853,7 +853,11 @@ def test_text_states_with_a_national_phone_or_unicode_email_are_pseudonymised(sh
     [
         "4711 W",
         "12:34",
+        "07:50:12",
+        "21.5",
         "21.5 °C",
+        "1013 hPa",
+        "0.0000",
         # Deliberate call: a comma is not a phone separator, because in Belgium it
         # is the decimal mark; "0475,1234" is a measurement and is kept.
         "0475,1234",
@@ -870,7 +874,20 @@ def test_measurements_and_clock_times_are_still_kept(text: str) -> None:
     anonymiser.self_check(out)
 
 
-@pytest.mark.parametrize("text", ["2026-01-01 00:00:00", "11.11.2026", "17.2.8.28", "10.9.8.80", "123,4567"])
+def test_a_coordinate_written_as_a_measurement_is_not_kept() -> None:
+    # The P.11a reviewer's probe (MI-4, owner ruling 2026-12-06): a latitude in
+    # an innocent text state is no measurement.
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(text_frame(PLAIN_STATE, "51.0543"))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+    anonymiser.self_check(out)
+
+
+# "123,4567" left this list in WP-P.11b: it is a longitude's shape (owner ruling on MI-4).
+@pytest.mark.parametrize("text", ["2026-01-01 00:00:00", "11.11.2026", "17.2.8.28", "10.9.8.80", "1234,5678"])
 def test_dates_versions_and_addresses_are_not_phone_numbers(text: str) -> None:
     anonymiser, _ = anonymised_house()
 
@@ -1533,3 +1550,46 @@ def test_p11b_ordinary_state_names_keep_their_values(name: str) -> None:
 
     assert isinstance(out, bytes)
     assert decode_value_table(out[8:])[0].value == 470.5
+
+
+#: Coordinate-like text (owner ruling on review MI-4), invented values.
+COORDINATE_TEXTS = ["51.0543", "51,0543", "-3.71935", "51.0543, 3.7193", "51.05 3.72", "32475123456", "+51.054312"]
+
+
+@pytest.mark.parametrize("text", COORDINATE_TEXTS)
+def test_p11b_coordinate_like_text_is_pseudonymised_in_the_text_table(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(text_frame(PLAIN_STATE, text))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text.startswith("Text ")
+    anonymiser.self_check(out)
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(text_frame(anonymiser.uuid(PLAIN_STATE), text))
+
+
+@pytest.mark.parametrize("text", ["51.0543", "51.0543, 3.7193", "-3.71935"])
+def test_p11b_coordinate_like_text_is_scrubbed_everywhere(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(ll("jdev/sps/io/x/info", f"at {text} now"))
+
+    assert isinstance(out, str)
+    assert text not in out
+    anonymiser.self_check(out)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"at {text} now"})
+    assert caught.value.hits["coordinate_shape"] == 1
+    fresh, _ = anonymised_house()  # never saw the value: the shape alone refuses it
+    with pytest.raises(AnonymiserLeakError) as caught:
+        fresh.self_check({"note": f"at {text} now"})
+    assert caught.value.hits == {"coordinate_shape": 1}
+
+
+@pytest.mark.parametrize("text", ["0.0000", "1.0000", "475.1234", "0475,1234", "1234567,8 €", "21.5", "1013"])
+def test_p11b_numbers_that_cannot_be_a_coordinate_are_not_one(text: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    assert anonymiser.scrub_text(text) == text
+    anonymiser.self_check({"note": text})
