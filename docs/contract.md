@@ -355,8 +355,9 @@ export always redact (CG-3's ruling), each with a test that fails when a
 personal field survives.
 
 Calling it on a part instead of the whole makes the rule visible:
-`to_jsonable(structure)` resolves through the structure's own lean view —
-built without the raw document — and serialises in either mode, while a
+`to_jsonable(structure)` serialises in either mode without the raw document
+— unredacted through the structure's own lean view, redacted by the typed
+walk of its fields described below — while a
 bare `to_jsonable(control)` has no lean view to fall back on, so the walk
 reaches its `details` and the same whole-document rule refuses the call
 unredacted; a single control is serialised with `redact=True`.
@@ -386,6 +387,26 @@ owner. The floor is about record fields only: the keys of plain JSON data
 passed in by the caller keep the owner-hint rules above, so a shape-only
 document whose `name` key holds the type name `"str"` passes unchanged
 (orchestrator ruling (a), fix round P.5b).
+
+Fail-closed (fix round P.5d): under `redact=True` the walk publishes a
+record only when its **exact** class is one of this library's own
+registered record types, field by declared field — the allow-list and the
+floor above decide each field, and the built-in `Structure` is walked
+through its typed sections with its lean view's exclusions (`raw`,
+`index`, a control's `details`). It never asks an object's `to_jsonable()`
+in this mode. A consumer's subclass of any library record, a consumer's
+own dataclass, and any object offering its own `to_jsonable()` raise
+`TypeError` naming only the class — at any depth, so a structure or a
+snapshot holding one is refused whole. The unredacted mode keeps asking
+lean views first, as above. Inside a record, only the maps whose keys are
+identities or state names — the structure's `rooms`, `categories`,
+`controls`, `all_controls` and `message_center`, and the `states` maps of a
+control, the global states, a message-center entry, the weather server and
+a snapshot (`aioloxone.redaction.holds_keyed_entries`) — treat their keys
+as data; their keys are judged before the raw-block and whole-section
+rules, so a control filed under `mediaServer` stays a control. Every
+other mapping field keeps the owner-hint rules. The whole-section rule
+applies to the raw `mediaServer` section reached as a document key.
 
 ## Versioning
 

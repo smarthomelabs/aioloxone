@@ -53,7 +53,7 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   someone registers the fields that may travel. The token, the API-key
   probe result, the dial target, the NFC access record, the session key and
   the salt publish by allow-list too, so a field your own subclass of one of
-  them adds arrives as the marker rather than verbatim. A radio's out-of-range
+  them adds has no payload either (see the fail-closed entry below). A radio's out-of-range
   error names the control by its action uuid instead of its project name.
 - A redacted payload of a whole parsed structure — directly, or inside a
   snapshot — no longer leaks room, category or control names. Two paths did:
@@ -67,9 +67,31 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `title` now keeps its uuid in the redacted payload. In plain JSON data you
   pass in, an entry key under `rooms`, `categories`, `controls`,
   `all_controls` or `message_center` no longer changes how that entry is
-  judged; `aioloxone.redaction.holds_entries` names those sections. A
-  `@dataclass` subclass of a record that publishes by allow-list is now
-  judged by its base's list instead of being refused.
+  judged; `aioloxone.redaction.holds_entries` names those sections.
+- **Breaking for `redact=True` callers that pass their own types:** the
+  shareable payload is now fail-closed. `redacted_payload` and
+  `to_jsonable(..., redact=True)` publish only this library's own record
+  types — the exact classes, each by its declared fields and the fields its
+  allow-list names. A subclass you define of any library record (a room, a
+  control, the structure, a token, a target), a dataclass of your own, and any
+  object with its own `to_jsonable()` now raise `TypeError` naming only the
+  class, at any depth: such a type can add, substitute or drop values, and
+  the library cannot know which. Previously a subclass was judged by its
+  base's rules and a custom `to_jsonable()` view was redacted as plain data,
+  which let a subclass publish values its own view had replaced or left
+  out. Unredacted serialisation is unchanged. Convert your own types to
+  plain JSON data before redacting them; plain data keeps the key rules.
+- Inside a redacted record, only the maps whose keys are identities or
+  Loxone state names — the structure's room, category, control and
+  message-center maps and the `states` maps — treat their keys as data. Any
+  other mapping field keeps the usual key rules, so a key such as
+  `ms_info` or `token_data` inside it still marks what sits beneath it.
+- A control, room or category whose file key is spelled like the raw
+  `mediaServer` section, `raw` or `details` now appears in the redacted
+  structure as its own entry with its name marked and its state uuids
+  intact; before, the entry was dropped or replaced by a single marker
+  (which the Home Assistant integration's device diagnostics then shipped as
+  the control). The raw `mediaServer` section itself is still marked whole.
 
 ### Changed
 

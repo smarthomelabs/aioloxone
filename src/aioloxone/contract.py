@@ -962,18 +962,21 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     """Convert contract objects to plain JSON data (`docs/contract.md` §Serialisation).
 
     Dataclasses become dicts and events gain their ``"type"`` tag; aware
-    datetimes become ISO 8601 UTC strings; an object outside the contract that
-    contributes its own lean ``to_jsonable()`` view is asked for it **before**
-    anything is walked (`structure.md` SR-1.8), so a parsed structure or a
-    control publishes what it says it publishes and never its raw document;
+    datetimes become ISO 8601 UTC strings; unredacted, an object outside the
+    contract that contributes its own lean ``to_jsonable()`` view is asked for
+    it **before** anything is walked (`structure.md` SR-1.8), so a parsed
+    structure publishes what it says it publishes and never its raw document;
+    under ``redact=True`` no view is asked: only the library's own record
+    types, exactly, are published by their declared fields, and a consumer's
+    subclass, dataclass or ``to_jsonable()`` is refused (fix round P.5d);
     anything outside the contract raises :class:`TypeError` rather than
     serialising to garbage. Every output validates against
     `schema/contract-v1.json`, and the field names are the Python field names,
     snake_case.
 
     One asymmetry to know before calling it on a part instead of the whole:
-    ``to_jsonable(structure)`` asks the structure for its own lean view,
-    which is built without the raw document and serialises in either mode;
+    ``to_jsonable(structure)`` leaves the raw document out and serialises in
+    either mode (unredacted through its lean view, redacted by its fields);
     a bare ``to_jsonable(control)`` has no lean view, so the walk reaches
     its ``details`` and refuses the call unredacted — the same refusal the
     whole-document rule makes everywhere (CG-G10-6). Pass ``redact=True``
