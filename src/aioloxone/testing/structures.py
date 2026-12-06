@@ -10,7 +10,7 @@ The ids use the device's own printable shape — 8-4-4-16, lower-case hex, the
 last group without a dash — and none holds a run of four zeros, so a short
 synthetic code such as the default visualisation code ``0000`` can never be
 found inside an id in a log line (``docs/spec/protocol.md`` §4.2) — because the fake
-puts them on the wire through :func:`aioloxone.testing.encoding.uuid_to_bytes_le`
+puts them on the wire through :func:`aioloxone.protocol.encoding.uuid_to_bytes_le`
 and a consumer reads them back through the protocol layer's decoder.
 
 The house is deliberately small: one room, one category and five controls,
