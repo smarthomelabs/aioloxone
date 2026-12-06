@@ -7,6 +7,8 @@ one docstring named by m19 changed. No LAN, no reference projects, no
 
 Findings from `~/github/wt/P.0/reports/aioloxone-review.md` (read in
 full before touching anything): M17, M18, m6, m19.
+Fix round: `~/github/wt/P.0/reports/L.6-review.md` — items 1–16, see
+"L.6b" at the end.
 
 ## Commits
 
@@ -16,7 +18,26 @@ full before touching anything): M17, M18, m6, m19.
 |`26cd70c` docs: regenerate the fake Miniserver page from the code|M18|
 |`8a22510` docs: state the callback rule as session.py implements it|m6|
 |`69f4228` contract: correct the hashability claim in the module docstring|m19|
-|this report|—|
+|`cb712d2` docs: record the L.6 docs-truth round in the report|report|
+|`6b44b81` docs: add the 423 fatal branch to the auth page|L.6b 1|
+|`142705b` docs: describe both fenc reply shapes on the auth page|L.6b 2|
+|`d5fffde` docs: name the TokenChanged persistence exception|L.6b 3|
+|`42ecee0` docs: mark the single-extractor claim as the spec requirement|L.6b 5|
+|`e3446c2` docs: state the key fetch target and the loader's accepted shapes|L.6b 6|
+|`33919cf` docs: state the expiry overwrite for an object reply without validUntil|L.6b 7|
+|`de5b71d` docs: name the accepted hash algorithms and the NUL switch's owner|L.6b 11|
+|`2bf3a43` docs: scope the plain forms, the close paths and the kill order|L.6b 12|
+|`db03a2e` docs: separate the live-check records from the spec's claims|L.6b 10|
+|`dd394ba` docs: state where the fault paths are narrower than testing §4.1a|L.6b 8|
+|`ec39c2e` docs: make the fake's example usable by a consumer|L.6b 9|
+|`f24056d` docs: tighten the fake page's boundaries to what the code does|L.6b 13|
+|`379f38a` docs: record the three stale testing-spec entries|L.6b 14|
+|`adbc535` docs: state the callback logging as _invoke does it|L.6b 16|
+|`docs: rebuild the report's citations and its code-vs-spec list`|L.6b 4, 15|
+|`docs: record the L.6b round in the report`|L.6b mapping|
+
+Every path below is inside this repository. Line numbers are the ones in
+the tree at the commit named, not at `caff962`.
 
 ## M17 — `docs/protocol/auth.md`
 
@@ -27,41 +48,31 @@ with its code line / spec section:
 
 |Old page said|Truth, cited|
 |---|---|
-|`:22-24`, `:60` keyexchange RSA-OAEP, "sent with the static AES key `keyExchange`"|PKCS#1 v1.5 (`crypto.py:253-269`, `padding.PKCS1v15` at `:268`), payload `"{hex(key)}:{hex(iv)}"`, sent **plain**, base64 verbatim (`commands.py:187-200`; spec §2.1, §2.2, §2.4, §2.4a; the static key is named by spec §2.4 as appearing in no Loxone document)|
-|`:26`, `:66` `checktoken` sent at start before `authwithtoken`|Not on the startup path: sent only on an authenticated socket (`auth.py:763-775` `request_check`, `commands.py:253-262`; spec §4.4; startup order `keyexchange → getkey → authwithtoken`, spec §1)|
-|`:61` "salt is a nonce"|The salt is the user's `userSalt`, stable per user; the one-time value is the **key** (`auth.py` `KeySalt` docstring `:276-283`; spec §3.1)|
-|`:68` `getvisusalt` "plain, like `getkey2`"|Both ride `fenc` (`commands.py:95-115` `COMMAND_ENCRYPTION_FORM`, owner decision 2026-11-03; spec §7.6, §3.1, §6.1)|
-|`:65` `refreshtoken` "note the trailing slash"|No trailing slash, and nothing in the library sends it (`commands.py:273-286`; spec §4.9)|
-|`:117` kill runs one `getkey2` first if the key is lost|Every token command rides **its own `getkey`**; the `getkey2` escape hatch is gone (`auth.py:1129-1152` `request_kill`/`_request_key`, `_send("getkey", command_builders.getkey())`); spec §4.4a, §4.8|
-|`:39-49` seven states|Nine states incl. `TOKEN_KEY`, `ACQUIRING` (`auth.py:184-203`; spec §4.10)|
+|`:22-24`, `:60` keyexchange RSA-OAEP, "sent with the static AES key `keyExchange`"|PKCS#1 v1.5 (`protocol/crypto.py:253-269`, `padding.PKCS1v15()` at `:268`), payload `"{hex(key)}:{hex(iv)}"`, sent **plain**, base64 verbatim (`protocol/commands.py:187-200`; spec §2.1, §2.2, §2.4, §2.4a)|
+|`:26`, `:66` `checktoken` sent at start before `authwithtoken`|Not on the startup path: sent only on an authenticated socket (`protocol/auth.py:763` `request_check`, which returns `input-in-wrong-state` off `AUTHENTICATED`, and `:1129` `_request_key` with purpose `check`; `protocol/commands.py:253-262`; spec §4.4; startup order `keyexchange → getkey → authwithtoken`, spec §1)|
+|`:61` "salt is a nonce"|The salt is the user's `userSalt`, stable per user; the one-time value is the **key** (`protocol/auth.py:276` `KeySalt`; spec §3.1)|
+|`:68` `getvisusalt` "plain, like `getkey2`"|Both ride `fenc` (`protocol/commands.py:93-114` `COMMAND_ENCRYPTION_FORM`, owner decision 2026-11-03; spec §7.6, §3.1, §6.1)|
+|`:65` `refreshtoken` "note the trailing slash"|No trailing slash, and nothing in the library sends it (`protocol/commands.py:273-286`; spec §4.9)|
+|`:117` kill runs one `getkey2` first if the key is lost|Every token command rides **its own `getkey`**: `protocol/auth.py:777` `request_kill` → `:1129` `_request_key` (purpose `kill`) → the `getkey` `Send`, whose reply issues the kill at `:841-852`; the `getkey2` escape hatch is gone. Spec §4.4a, §4.8|
+|`:39-49` seven states|Nine states incl. `TOKEN_KEY`, `ACQUIRING` (`protocol/auth.py:184-203`; spec §4.10)|
 |`:53-54` bare-JSON `authwithtoken` reply tagged [O]|[I] variant, never recorded here, LC-F.6-1 (spec §4.5)|
-|`:107-110` 401/477 always drops the token|First 401 → one fresh-key retry, token kept; second 401 or 477 → drop, never kill; 423 fatal `user-disabled`; other codes retryable (`auth.py:144-151`, spec §4.4a, §4.7)|
+|`:107-110` 401/477 always drops the token|First 401 → one fresh-key retry, token kept; second 401 or 477 → drop, never kill; 423 fatal `user-disabled`; other codes retryable (`protocol/auth.py:997-1018` `_token_command_failure`, `:1020` `_drop_token_and_login`; spec §4.4a, §4.7)|
 |`:107` `_TOKEN_DEAD_CODES`|Name no longer exists; the reading lives in the §4.7 table (spec §Improvements "one place per rule")|
 |`:197-201` known-answer vectors pasted from the fork's pycryptodome environment|Replaced by `docs/spec/vectors/*.json` computed with system `openssl` + stdlib only; RSA step randomised, no KAV (spec §2.2, §Improvements "Vectors replace earlier known-answer tests")|
-|refresh section|Delay `min(0.9×remaining, 1 day)`, unknown lifespan → 0.5 s minimum, own `getkey` first, per-session failure counter, never-kill (`auth.py:361-375` `refresh_delay`, `const.py:84,92,88`; spec §4.6)|
+|refresh section|Delay `min(0.9×remaining, 1 day)`, unknown lifespan → 0.5 s minimum, own `getkey` first, per-session failure counter, never-kill (`protocol/auth.py:361-377` `refresh_delay`, `:92` `TOKEN_REFRESH_MIN_DELAY`, `protocol/const.py:84` `MAX_REFRESH_DELAY`, `:88` `TOKEN_REFRESH_MAX_FAILURES`; spec §4.6)|
 
 New page additionally carries the §5 salt rules (rotation **replaces**
-the envelope, `rotate_now`/`Salt.needs_rotation`, `crypto.py:413-464`),
+the envelope, `rotate_now`/`Salt.needs_rotation`, `protocol/crypto.py:464`),
 the §7 encryption forms incl. the [X] over-claim correction (WP-F.7
 S-21), §7.7 `fenc` reply decryption, §9 secrecy and the marked-unknown
 list. Spec section is cited inline for every rule.
 
-### Code-vs-spec disagreements (left in the code, per the brief)
+### m17 states "the single extractor"
 
-1. **`refreshtoken_legacy` still ships.** Spec §4.9 says the pre-JWT
-   `refreshtoken` command "is **removed** from the builders";
-   `commands.py:273-286` still defines it (documented "nothing in this
-   library sends it… survives only as shipped interface", pinned by the
-   interface snapshot) and `COMMAND_ENCRYPTION_FORM` still carries its
-   wire-word alias `refreshtoken` (`commands.py:105-108`). The docs
-   state the §4.9 semantics (no pre-JWT path, nothing sends it) and
-   mention the shipped builder; the wording tension is for the spec
-   owner to settle, the code was not touched.
-2. Checked and **not** a disagreement: `const.CLIENT_UUID`
-   (`const.py:131`) is documented as the shipped default only; the
-   generate path exists (`commands.py:386-401` `new_client_uuid`) and
-   the persistence mechanics are the open gate item CG-G10-10
-   (spec §4.3). The docs say exactly that.
+The §4.10 paragraph and §7.4 both said `command_word_of_control` is the
+only extraction point. It is not — see row 8 of "code vs spec" below.
+`docs/protocol/auth.md` now states it as the spec's requirement and names
+the drift.
 
 ## M18 — `docs/testing/fake-miniserver.md`
 
@@ -70,31 +81,33 @@ and implementation) and `docs/spec/testing.md`. Corrections with cites:
 
 |Old page said|Truth, cited|
 |---|---|
-|auth gate "off by default"|Default is `AuthMode.BASIC` (`server.py:450`; gate enforcement `server.py:1358-1362`, HTTP basic `:1875-1878`; `AuthMode` docstring `:217-228`)|
-|usage example: raw ws `send_str("jdev/sps/io/…/on")` then assert the state|Answered `400` (io is not a pre-auth word, `server.py:207-209`) and changes nothing without an echo rule (`:920-922`). Replaced by a basic-auth HTTP write plus `echo(…)` — the exact path `server.py:1875-1880,1690-1691` executes|
-|route table with `/jdev/cfg/api` XML, `/data/LoxAPP3.json`, `/data/LoxAPPversion3.json`, `/jdev/sps/home`, `/jdev/sps/io/listening`|`build_app()` registers exactly two routes — `/ws/rfc6455` and a catch-all (`server.py:1019-1025`). None of the five has a handler: an over-HTTP structure request is refused `401` (`:1863-1867`), the rest fall through the generic command answer `Code 200 "0"` (`:1451-1452`) or the HTML 404 (`:1370-1371`). New page gives the real dispatch (`_http_route` `:1847-1881`, `_execute` `:1335-1373`)|
-|`REPLY_DELAY` "sleep seconds (default 0.05) before the next reply"|`seconds=` is **required** (`_REQUIRED_PARAMS` `:359-363`) and delays **each** websocket answer while armed; HTTP is answered regardless (`_write` `:1122-1124`)|
-|`REFUSE_CONNECTIONS` "`503` the next `count` websocket upgrades"|Aborts the TCP transport of the next `count` connection attempts, HTTP included (`_refuse` `:1242-1249`)|
-|`AUTH_TIMEOUT` "`420` on the next unauthenticated command, then close"|Forces the auth deadline: after it, `420` and close, **authenticated or not**, held until cleared (`inject` `:1009-1011`, `_arm_deadline`/`_deadline_due` `:1190-1205`, docstring `:292-293`)|
+|auth gate "off by default"|Default is `AuthMode.BASIC` (`testing/server.py:450`; gate enforcement `:1358-1362`, HTTP basic `:1875-1878`; `AuthMode` docstring `:217-228`)|
+|usage example: raw ws `send_str("jdev/sps/io/…/on")` then assert the state|Answered `400` (io is not a pre-auth word, `testing/server.py:207-209`) and changes nothing without an echo rule (`:1675-1693`, `_apply_echo` `:1702-1710`). Replaced by a basic-auth HTTP write plus `echo(…)` — the exact path `:1847-1881,1675-1693,1702-1710` executes|
+|route table with `/jdev/cfg/api` XML, `/data/LoxAPP3.json`, `/data/LoxAPPversion3.json`, `/jdev/sps/home`, `/jdev/sps/io/listening`|`build_app()` registers exactly two routes — `/ws/rfc6455` and a catch-all (`testing/server.py:1019-1027`). None of the five has a handler: an over-HTTP structure request is refused `401` (`:1863-1867`), the rest fall through the generic command answer `Code 200 "0"` (`:1451-1452`) or the HTML 404 (`:1370-1372`). New page gives the real dispatch (`_http_route` `:1847-1881`, `_execute` `:1335-1373`)|
+|`REPLY_DELAY` "sleep seconds (default 0.05) before the next reply"|`seconds=` is **required** (`_REQUIRED_PARAMS` `:359-363`) and delays **each** websocket answer while armed; HTTP is answered regardless (`_write` `:1110-1133`, the delay at `:1122-1124`)|
+|`REFUSE_CONNECTIONS` "`503` the next `count` websocket upgrades"|Aborts the TCP transport of the next `count` connection attempts, HTTP included (`_refuse` `:1242-1249`, called from `_http` `:1822` and `_websocket` `:1210`)|
+|`AUTH_TIMEOUT` "`420` on the next unauthenticated command, then close"|Forces the auth deadline: after it, `420` and close, **authenticated or not** (`inject` `:1009-1011`, `_arm_deadline` `:1190-1195`, `_deadline_due` `:1197-1201`, `_deadline_close` `:1203-1205`; docstring `:292-293`). The earlier "held until cleared" wording is wrong for a socket already holding a deadline — `clear_faults()` only empties `_faults` (`:1013-1015`)|
 |fault table omissions|Adds `OVERSIZED_FRAME` (`:322`, `:1175-1177`), `LL_CODE_423` (`:324`), `HTTP_STATUS` (`:330`, `:1522-1531`)|
-|`LL_CODE_*` "on the next command"|On the next **token or password** command without `route=` (`_TOKEN_WORDS` `:212`, `_fire_command_fault` `:1501-1508`)|
-|`CHANGE_LAST_MODIFIED` "from the next structure request"|Moves the stamp immediately at `inject` (`:998-1001`)|
-|"Encrypted reply carries the `salt/<hex>/` envelope" [O fork]|Replies carry no envelope in the kit; the *requests'* `salt/…`/`nextSalt/…` envelopes are tracked (`_decrypt` `:1270-1306`). Table row corrected|
-|`checkuservisupwd` no-challenge → 401 attributed "item 5" only|Full shape verified: no challenge `401`, wrong `500`, right `200` (`_check_visu` `:1669-1673`)|
-|corpus "commands.jsonl becomes the expectation"|The expectation is the `dir: "out"` **text frames** (`assert_sent_matches_corpus` `:1059-1082`); `commands.jsonl` records command calls (`corpus.py:150`). `{hash}` and the getjwt uuid/info slots `:1945-1957`|
-|"tests/testing/harness.py, not shipped"|The harness ships at `src/aioloxone/testing/harness.py`, is lazily re-exported (`testing/__init__.py:86-100`) and binds a real `MiniserverClient` (`harness.py:1-132`); new page documents it and the `miniserver_harness`/`client_session` fixtures (`pytest_plugin.py:28-35`)|
+|`LL_CODE_*` "on the next command"|On the next **token or password** command without `route=` (`_TOKEN_WORDS` `:212`, `_fire_command_fault` `:1501-1508`); a routed socket fault is websocket-only (`:1509-1511`)|
+|`CHANGE_LAST_MODIFIED` "from the next structure request"|Moves the stamp immediately at `inject` (`testing/server.py:998-1000`); the default is the current stamp with the literal `+1` appended (`:999`)|
+|"Encrypted reply carries the `salt/<hex>/` envelope" [O fork]|Replies carry no envelope in the kit; the *requests'* `salt/…`/`nextSalt/…` envelopes are tracked (`_decrypt` `:1270-1289`, `_use_salt` `:1291-1310`). Table row corrected|
+|`checkuservisupwd` no-challenge → 401 attributed "item 5" only|Full shape verified: no challenge `401`, wrong `500`, right `200` (`_check_visu` `:1669-1674`)|
+|corpus "commands.jsonl becomes the expectation"|The expectation is the `dir: "out"` **text frames** (`assert_sent_matches_corpus` `:1059-1082`); `commands.jsonl` records command calls (`testing/corpus.py:150` region). `{hash}` and the getjwt uuid/info slots `:1956-1957`|
+|"tests/testing/harness.py, not shipped"|The harness ships at `src/aioloxone/testing/harness.py` (`class MiniserverHarness` `:36`, `run_harness` `:92`), is lazily re-exported (`testing/__init__.py:90-100`) and binds a real `MiniserverClient`; new page documents it and the `miniserver_harness`/`client_session` fixtures (`pytest_plugin.py:39,67,85,97`)|
 
 Kept after verification: loopback/synthetic/no-pytest-import rules, the
 seed determinism claim, the `{hash}` matching rule, the fault-parity
-meta test, the plugin/conftest pairing (`conftest.py`, `pyproject.toml`
-`addopts`).
+meta test, the plugin/conftest pairing (`conftest.py`,
+`pyproject.toml` `addopts`).
 
 ## m6 — `docs/contract.md` callback rule
 
-`session.py:1563-1567`: `_invoke` calls the callback and awaits the
+`session.py:1563-1573`: `_invoke` calls the callback and awaits the
 **result** when `inspect.isawaitable(result)` — no `iscoroutinefunction`
-check, and a sync callback returning an awaitable *is* awaited. Prose
-rewritten to that (`docs/contract.md` §Callback rule, commit `8a22510`).
+check, and a sync callback returning an awaitable *is* awaited. The
+same branch (`:1569-1572`) logs a fixed message once per callback id with
+`exc_info=True` and applies no redaction to the exception text; the
+paragraph now says that ("L.6b 16", commit `adbc535`).
 
 ## m19 — `contract.py` hashability docstring
 
@@ -106,6 +119,48 @@ hash fine). Module docstring (`contract.py:19-25`) now states
 immutability, names which objects hash and which raise, and directs
 consumers to key registries by uuid. Docstring only; no behaviour
 change (commit `69f4228`).
+
+## code vs spec — the differences this round documents
+
+The spec stays normatively the source; where the shipped code does
+something else, `docs/protocol/auth.md` and
+`docs/testing/fake-miniserver.md` describe **the code's behaviour and
+name the disagreement**, and this section is the list. Each row was
+opened in the code and in the spec in this session; where a claim could
+be run without I/O, it was run and the measured value is in the row.
+
+|#|Spec says|Code does|Where|
+|---|---|---|---|
+|1|§4.9: the pre-JWT `refreshtoken` command "is **removed** from the builders"|`commands.refreshtoken_legacy` still ships and `COMMAND_ENCRYPTION_FORM` still carries its wire word|`protocol/commands.py:273-286`, `:105-108`|
+|2|§2.4: "**LC-R.2a-3** observes on firmware 17 that a plain `keyexchange` is accepted"|the library sends the documented plain form; the live check's own record reads "**Result:** open" — nothing observed|`LIVE-CHECKS.md` `LC-R.2a-3`; `protocol/commands.py:187-200`|
+|3|§2.6: the public key "is fetched over plain HTTP from the configured host on every bootstrap pass"|fetched on the **adopted dial target**, which can be `https` after a redirect, a CloudDNS answer or a no-choice TLS upgrade|`transport/session.py:837-871` (`_http_phase`, `HttpApi(self._http, dial, …).get_public_key()` at `:871`), `transport/rules.py:173-188` `plan_dial`|
+|4|§2.3: the loader "imports SPKI; it rejects anything that is not SPKI … a PKCS#1 wrapper takes the same door"|`load_der_public_key` also imports a **PKCS#1** `RSAPublicKey`. Measured here with a generated 1024-bit key: SPKI → accepted, PKCS#1 → accepted. The loader's own docstring makes the spec's claim too|`protocol/crypto.py:206-240` (`load_miniserver_public_key`)|
+|5|§9.1: tokens never appear "in a subscriber callback"|the transport forwards the machine's `TokenChanged` — `TokenData` **with the raw token** — to `subscribe_events`, which is what the persistence contract requires|`transport/session.py:1204-1215` (`_on_auth_event`), `docs/contract.md` event table, `contract.py:262-300` `TokenData`|
+|6|§9.2: "The contract's `TokenData` does not yet carry the field: that additive surface is gate item **CG-G10-9**"|`TokenData` ships `token_rights: int \| None` **and** `client_uuid: str \| None` today|`contract.py:262-300`|
+|7|§4.3 + CG-G10-10: the identity is "written once, next to the token record", with the mechanics left to the gate|the session resolves `client_uuid` → `TokenData.client_uuid` → a fresh `new_client_uuid()`, and writes it into every `TokenChanged`; `const.CLIENT_UUID` is only the `AuthMachine` default|`transport/session.py:247-248`, `:1207-1209`; `protocol/auth.py:511`; `protocol/commands.py:386-401`|
+|8|§7.4 + §Improvements: `command_word_of_control` is "the single extraction point", the correlation key "derived from the same call"|two extractors (`ll._command_word`; `commands.command_word_of_control` over `_route_segments`) and one inline re-derivation (`commands.correlation_key`). Both walks agree, so routing is deterministic|`protocol/ll.py:438-456`, `protocol/commands.py:451-487`, `:489-517`; `transport/websocket.py:150-151`|
+|9|§7.2: the terminator switch is "`encrypted_command(..., nul_terminated=False)`"|`commands.encrypted_command(ciphertext_b64, *, form)` takes a ciphertext and has no such keyword; the switch is `crypto.encryption_plaintext(..., nul_terminated=None)` → `ENCRYPTED_COMMAND_NUL_TERMINATED` (`False`)|`protocol/commands.py:350`, `protocol/crypto.py:494-520`|
+|10|§3.1a: a missing `hashAlg` means SHA1; any other value fails with `hash-alg-unsupported`|missing **or blank** → SHA1; a non-string field → `salt-unusable`; an exact-case other name → `hash-alg-unsupported`|`protocol/crypto.py:130-146` `HashAlg.parse`, `protocol/auth.py:380-410` `parse_key_salt`|
+|11|§4.5: the stored expiry is "updated from `validUntil` when the reply carries one"|a nonempty object reply **without** `validUntil` overwrites the expiry with `now` (next refresh = the 0.5 s minimum). Measured: five days left + `{"tokenRights": 4}` → `valid_until == now`, `next_refresh == now + 0.5 s`. The bare/non-object shape keeps the stored expiry (five days → one-day cap)|`protocol/auth.py:1165-1184` `_store_reply_fields`, `:1328-1340` `_loxone_instant`|
+|12|§7.7: an `fenc` reply value is decrypted; a value nothing accepts is `fenc-reply-unusable`|two shapes: the **whole envelope as one cipher** (observed 2026-11-11, which §7.7 does not describe) and the value alone; `fenc-reply-unusable` is raised only for an invalid nonempty **success** value on the routed path, a non-200 value that does not decrypt is passed through, and an undecodable whole reply is discarded as unsolicited|`transport/session.py:1376-1392` `_route_text`, `:1394-1414` `_whole_fenc_reply`, `:1429-1451` `_decode_reply`; `LIVE-CHECKS.md` `LC-R.2a-1`|
+|13|testing §2: the `?autht=` token form is "the **file family only**"|also accepted for `jdev/sys/info` (transport §5.7's `sys_info` row, owner decision 2026-11-20 / LC-L.1-1)|`testing/server.py:1847-1881` `_http_route`, `:1883-1918` `_http_file`|
+|14|testing §3 (`initial_tables`): a daytimer or weather table "carries no entries today … no test can drive a non-empty identifier-4 or identifier-7 event end to end yet"|`push_weather` (`testing/server.py:903-907`) sends a live identifier-7 record and a kit scenario asserts the consumer's `WeatherEvent`; a corpus's `dir: "in"` frames replay any table. Still true: no config knob holds one, so the initial tables carry none|`testing/server.py:903-907` `push_weather`, `:1725-1737` `_table`, `:1761-1770` `_corpus_frames`; `tests/testing/test_kit_scenarios.py:176-215`|
+|15|testing §3 (`ll_code_401`): count and clock run "from the moment the knob is set"|the clock restarts at the first token or password command that observes a newly assigned knob object, so the window can start later, never earlier|`testing/server.py:1473-1490` `_token_refusal`|
+|16|testing §4.1a: `AUTH_TIMEOUT` "holds until `clear_faults()`"|arming schedules one `call_later` per open socket; `clear_faults()` empties the fault map only, so an already-scheduled deadline still answers `420` and closes|`testing/server.py:1009-1011` `inject`, `:1013-1015` `clear_faults`, `:1190-1195` `_arm_deadline`|
+|17|testing §4.1a: `HTTP_STATUS` "answers the next HTTP request whose path starts with `path`"|a non-`GET` request is recorded and answered `501` before the fault is consulted, and `REFUSE_CONNECTIONS` runs before both|`testing/server.py:1820-1831` `_http`|
+
+### Spec-internal inconsistencies found on the way
+
+Not code-vs-spec, but they make the normative text contradict itself and
+the docs have to pick a side:
+
+- `docs/spec/auth.md` §1's diagram has no `423` row and sends "any other
+  code" down the retryable path, while §4.7's table and §4.10's rows
+  `token-check.423`/`refreshing.423` carry the fatal row the code
+  implements. §4.7 is the table; the diagram is the stale copy.
+- `docs/spec/auth.md` §2.3 and `crypto.load_miniserver_public_key`'s own
+  docstring state the SPKI-only rule that row 4 above contradicts; the
+  fix belongs to the code or to both texts together, not to one of them.
 
 ## Gates (run in this session)
 
@@ -119,16 +174,15 @@ $ uv run --frozen pytest -q -p no:cacheprovider
 3824 passed in 468.37s (0:07:48)
 ```
 
-The commit hooks reran the same suite per commit (each `Passed` line in
-the hook output). Docs-specific tests: there is no `tests/docs` and no
-`test_docs*`; the doc-adjacent checks that do exist —
-`tests/provenance/test_citations.py` (evidence-tag lint, which names
-`docs/protocol/auth.md`) and the `tests/meta/` hygiene tests — ran
-inside the full pytest above and passed. Skipped and why: the standalone
+Docs-specific tests: there is no `tests/docs` and no `test_docs*`; the
+doc-adjacent checks that do exist — `tests/provenance/test_citations.py`
+(evidence-tag lint; `:188` asserts `docs/protocol/auth.md` is **exempt**
+from the content scan) and the `tests/meta/` hygiene tests — ran inside
+the full pytest above and passed. Skipped and why: the standalone
 `PROVENANCE_TARGETS=… run_gate.sh` and `scripts/check_coverage.py` are
 not in this brief's gate list; the provenance gate already ran inside
-`prek` (report mode, Passed) and no coverage-relevant code changed
-(one docstring).
+`prek` (report mode, Passed) and no coverage-relevant code changed (one
+docstring).
 
 ## Owner patches
 
@@ -143,9 +197,66 @@ entry.
   has drifted is a separate finding.
 - No `CHANGELOG.md` entry: the brief restricts writes to `docs/` and the
   named docstring, and `CHANGELOG.md` is not under `docs/`.
-- No code changed for the §4.9-vs-`refreshtoken_legacy` tension above
-  (brief: report it instead).
+- No code changed for any row of "code vs spec" above (the brief: report
+  it instead). Rows 3, 4, 5, 8, 9, 11, 12, 13, 15, 16 and 17 are
+  behaviour a fix round would have to touch; rows 2, 6, 7, 10 and 14 are
+  stale spec text.
+- One commit mixes two halves: `e3446c2`'s message names the public-key
+  work, and the client-identity and `TokenData`-field edits landed in the
+  same commit. Only commits may be added on this branch, so the mapping
+  below records both halves against item 6 rather than rewriting it.
 
 ## Questions
 
 None.
+
+## L.6b — fix round: review items 1–16
+
+Source: `~/github/wt/P.0/reports/L.6-review.md` ("FIX FIRST"), read in
+full. Every cited code line and spec section was opened here; every
+claim that can be run without I/O was run, and the measurement is in the
+row. Docs only: `docs/protocol/auth.md`,
+`docs/testing/fake-miniserver.md`, `docs/contract.md`, this report.
+
+|Item|What changed|Commit|
+|---|---|---|
+|1|`auth.md` startup diagram gains the `423` branch (fatal `user-disabled`, token kept); the invalid-token bullet states `423` as a third kind and qualifies the close row (`4003`/`4006` any-state fatal; a close during `REFRESHING` counts a failure and can exhaust into `FAILED`). Names spec §1's diagram as the stale copy|`6b44b81`|
+|2|`fenc` reply section states both shapes: the whole envelope as one cipher (observed 2026-11-11, §7.7 silent about it) and the value alone (accepted, never observed); scopes `fenc-reply-unusable` to an invalid nonempty success value and says an undecodable whole reply is discarded as unsolicited|`142705b`|
+|3|Secrecy section names the persistence exception (`TokenChanged` carries `TokenData` with the raw token to `subscribe_events`), keeps the absolute no-auth-reply rule, and records the §9.1-vs-persistence-contract conflict|`d5fffde`|
+|4|This report's "code vs spec" section: 17 rows, each with the spec sentence, the code's behaviour and the citation; plus the two spec-internal contradictions|`docs: rebuild the report's citations and its code-vs-spec list`|
+|5|The single-extractor claim is labelled as §7.4's requirement, and the two extractors plus the inline re-derivation are named as the existing m7 discrepancy|`42ecee0`|
+|6|Public-key row: fetched on the adopted dial target (may be `https`), not plain HTTP. Loader bullet: PKCS#1 is accepted as well as SPKI (measured). Client identity: three resolution paths and `CLIENT_UUID` as the `AuthMachine` default. Secrecy: `TokenData` ships `token_rights` and `client_uuid`, §9.2's "not yet carried" named as stale|`e3446c2` (both halves)|
+|7|`authwithtoken` success split by reply shape: object without `validUntil` overwrites the expiry with `now` (0.5 s refresh, measured), bare/non-object keeps the stored expiry|`33919cf`|
+|8|Fault timing: `route=` reaches HTTP for `LL_CODE_*` only; `AUTH_TIMEOUT` is a scheduled deadline that survives `clear_faults()`; a non-`GET` gets `501` before `HTTP_STATUS`; `REFUSE_CONNECTIONS` first|`dd394ba`|
+|9|The example gains the consumer setup (`asyncio_mode = "auto"`, why strict mode fails), imports the exported switch uuids, and awaits the response in a context manager. Verified against the fake: `200`, state `1.0`, `DeprecationWarning` promoted to an error and none raised|`ec39c2e`|
+|10|`keyexchange`: the plain form is the documented one and `LC-R.2a-3`'s own record is "open" while §2.4 calls it an observation. `LC-R.2a-1` gets its recorded result and the still-open inner-control question; the unknowns list is §Improvements', not §10's|`db03a2e`|
+|11|`hashAlg`: exactly `SHA1`/`SHA256`, blank → SHA1, non-string → `salt-unusable`, exact-case matching. The NUL switch is `crypto.encryption_plaintext`, not `commands.encrypted_command`|`de5b71d`|
+|12|Plain forms scoped to the auth set (`io`, `enablebinstatusupdate`, `keepalive` are plain too); the first-401 retry named as the three token commands with `killtoken` bypassing it; both close ends stated; the kill order (machine clears and emits before the wire, transport clears after driving or catching)|`2bf3a43`|
+|13|HTML-404 exceptions (registered files, `add_handler`); `fenc_whole_reply` scoped to encrypted successful value replies; the header rule with its deliberate fault exceptions; `on`/`off` in `echo(value=None)`; `CHANGE_LAST_MODIFIED`'s literal `+1`; corpus matching as an ordered subsequence; daytimer/weather tables empty, `push_weather` a live delta, corpus inbound frames|`f24056d`|
+|14|A "Where `docs/spec/testing.md` is behind the kit" section: the `?autht=` file-family row, the weather-empty row, and the `ll_code_401` clock, each with the code that contradicts it|`379f38a`|
+|15|The M17/M18 tables above: `request_kill` at `auth.py:777` with its send/discard at `:841-852` and the 401/423/477 branches at `:997-1018`; `TOKEN_REFRESH_MIN_DELAY` at `auth.py:92` and the delay code through `:377`; the `AUTH_TIMEOUT` row no longer claims "held until cleared" and cites `:1190-1201`; citations added for the file, expiry and reply-shape rules; the gate summary says `test_citations.py:188` verifies the auth page's exemption|`docs: rebuild the report's citations and its code-vs-spec list`|
+|16|[PRE-EXISTING] `docs/contract.md`: the callback rule states the real logging — one fixed line with `exc_info=True`, once per callback id, no redaction of the exception text, and the consequence for a callback that raises|`adbc535`|
+
+### Gates for this round
+
+```
+$ uv run --frozen prek run --all-files
+GATES_PLACEHOLDER
+```
+
+`tests/docs` does not exist in this repository (`ls tests`), so the
+docs-test command from the brief has no target; the doc-adjacent tests
+that do exist are `tests/provenance/test_citations.py` and
+`tests/meta/`, which the full-suite run below covers.
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider tests/provenance tests/meta
+PYTEST_DOCS_PLACEHOLDER
+```
+
+Non-vacuity: this round changes no executable behaviour, so the
+`Non-vacuous: reverting … fails …` line does not apply; the proof it
+does carry is that every claimed value was measured here — the PKCS#1
+acceptance, the expiry overwrite and the 0.5 s refresh point, the
+kill ordering, the `hashAlg` readings, and the doc example's `200` and
+`1.0` against the fake.
