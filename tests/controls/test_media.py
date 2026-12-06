@@ -274,7 +274,7 @@ def test_bluetooth_favourite_and_skip_words() -> None:
     assert bluetooth_command(enabled=True) == "bluetooth/1"
     assert bluetooth_command(enabled=False) == "bluetooth/0"
     assert zone().bluetooth(enabled=True).action == "bluetooth/1"
-    assert favourite_command(0) == "playZoneFav/0"  # id 0 is a legitimate id
+    assert favourite_command(3) == "playZoneFav/3"
     assert zone().play_favourite(3).action == "playZoneFav/3"
     assert zone().previous().action == "prev"
     assert zone().next_track().action == "next"
@@ -298,13 +298,24 @@ def test_tts_volume_is_clamped_and_validated() -> None:
         assert caught.value.reason == "argument_out_of_range"
 
 
-def test_favourite_refuses_a_boolean() -> None:
-    """The id passes through unvalidated, but a boolean is not a number [README §Value reading 2]."""
-    not_a_number: object = True
+@pytest.mark.parametrize("not_an_id", [float("nan"), float("inf"), float("-inf"), 0.5, True, False, 0, -3, "12"])
+def test_a_favourite_id_is_a_positive_whole_number(not_an_id: object) -> None:
+    """The list is project data; the *shape* of an id is not.
+
+    Finding P.11b-3: only a boolean was refused, so the pure builder and
+    ``AudioZoneV2.play_favourite()`` both built ``playZoneFav/nan``,
+    ``playZoneFav/inf`` and ``playZoneFav/0.5``. Both entry points now refuse
+    through the shared whole-number gate, and 0 names no entry of a list the
+    app numbers from 1.
+    """
     with pytest.raises(LoxoneArgumentError) as caught:
-        favourite_command(cast("int", not_a_number))
+        favourite_command(cast("int", not_an_id))
     assert caught.value.reason == "argument_out_of_range"
+    with pytest.raises(LoxoneArgumentError):
+        zone().play_favourite(cast("int", not_an_id))
     assert favourite_command(12) == "playZoneFav/12"
+    assert favourite_command(1) == "playZoneFav/1"
+    assert zone().play_favourite(12).action == "playZoneFav/12"
 
 
 def test_house_zone_reads_its_own_details_and_states() -> None:

@@ -104,10 +104,13 @@ other name set [S].
 
 **Range classes (README §Arguments out of range):** `volume/{v}` takes a
 **continuous scale** — clamp to the block's 0–100 domain before
-formatting; the volume-step, favourite, bluetooth and presence words
-carry no open numeric argument (`playZoneFav/{id}` passes the id
-textually — the favourite list is project data with no state to
-validate against [D 1657 + S]).
+formatting; the volume-step, bluetooth and presence words carry no
+numeric argument. `playZoneFav/{id}` takes a **positive whole id**: which
+ids exist is project data with no state to validate against, so the
+library checks the shape only and refuses zero, a fraction, a boolean,
+`nan`, an infinity and a non-number with `argument_out_of_range` — the
+wire never carries `playZoneFav/nan`, `playZoneFav/0.5` or
+`playZoneFav/True` [D 1657 + S].
 
 ## Presence permission [D 1595-1601, since V15.3]
 

@@ -394,9 +394,16 @@ def test_timer_interval_refuses_a_value_that_is_not_a_number(not_a_span: float) 
     _refusal(lambda: ventilation_timer_command(_wrong(not_a_span), 50, 2, 0))
 
 
-def test_timer_interval_keeps_a_fractional_second() -> None:
-    """The interval is a continuous duration: 90.5 must not become stop-timer 0."""
-    assert ventilation_timer_command(90.5, 50, 2, 0) == "setTimer/90.5/50/2/0"
+def test_timer_interval_is_whole_seconds() -> None:
+    """The interval is a duration in whole seconds, floored at 0.
+
+    Finding P.11b-2: a fractional interval used to reach the wire as
+    `setTimer/90.5/…`, and a tiny positive collapsed onto `setTimer/0` — the
+    documented *stop* form. Both refuse now.
+    """
+    assert ventilation_timer_command(90, 50, 2, 0) == "setTimer/90/50/2/0"
+    for fraction in (90.5, 1e-13):
+        _refusal(lambda value=fraction: ventilation_timer_command(_wrong(value), 50, 2, 0))
 
 
 def test_command_timer_validates_against_the_blocks_own_tables() -> None:

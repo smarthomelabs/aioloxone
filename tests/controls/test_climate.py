@@ -73,6 +73,7 @@ from aioloxone.controls.climate import (
     unpack_custom_temperature,
     ventilation_modes,
     ventilation_presets,
+    ventilation_timer_command,
 )
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control, MsInfo, Structure
@@ -621,6 +622,31 @@ def test_temperature_formatter_shortest_form() -> None:
     _refusal(lambda: format_temperature(_wrong("warm")))
 
 
+@pytest.mark.parametrize(
+    ("not_a_number", "message"),
+    [
+        (float("nan"), "nan is not a finite number"),
+        (float("inf"), "inf is not a finite number"),
+        (float("-inf"), "-inf is not a finite number"),
+        (True, "a boolean is not a command number: True"),
+        (None, "None is not a finite number"),
+        ("warm", "'warm' is not a finite number"),
+    ],
+)
+def test_the_temperature_formatter_validates_through_the_shared_gate(not_a_number: object, message: str) -> None:
+    """One refusal, one set of words — the layer's, not this family's.
+
+    Finding P.11b-8: `format_temperature` carried its own check and its own
+    "temperature is not an accepted value" message, so the family had a second
+    validation path next to `_shared.number_argument`. It now calls that gate,
+    which is why the text is the layer's.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        format_temperature(_wrong(not_a_number))
+    assert caught.value.reason == "argument_out_of_range"
+    assert caught.value.args[0] == message
+
+
 def test_packed_custom_temperature_documented_example() -> None:
     """22.5 °C heating only is the document's own worked example: 57648 [D 2386-2415]."""
     assert packed_custom_temperature(22.5, heating=True, cooling=False) == 57648
@@ -696,6 +722,29 @@ def test_override_command_slots() -> None:
     assert override_command(3, 12345, 21.0) == "override/3/12345/21"
     _refusal(lambda: override_command("Away"))
     _refusal(lambda: override_command(_wrong(None)))
+
+
+def test_absolute_time_slots_are_exact_whole_seconds() -> None:
+    """A `{until}` stamp is a whole epoch second, or the documented 0 / -1 sentinel.
+
+    Finding P.11b-5: the slot went through the float-based integer reader, so
+    `-10` was accepted as an instant and `2**53 + 1` lost its low bit on the
+    way to the wire.
+    """
+    us = _block(ClimateControllerUS)
+    exact = 2**53 + 1
+    assert override_command(3, exact) == f"override/3/{exact}"
+    assert us.command_mode_timer(2, exact, 0) == f"startmodetimer/2/{exact}/0"
+    assert us.command_start_emergency_timer(exact) == f"startEmergencyTimer/{exact}"
+    assert us.command_start_ventilation_timer(0) == "startVentilationTimer/0"
+    assert override_command(3, 0) == "override/3/0", "0 stops a timer [D §ClimateControllerUS 2026-2036]"
+    assert override_command(3, -1) == "override/3/-1", "-1 is the open/endless sentinel"
+    for nothing_documented in (-10, -2):
+        _refusal(lambda value=nothing_documented: override_command(3, value))
+        _refusal(lambda value=nothing_documented: us.command_mode_timer(0, value, 0))
+        _refusal(lambda value=nothing_documented: us.command_start_emergency_timer(value))
+        _refusal(lambda value=nothing_documented: us.command_start_ventilation_timer(value))
+    _refusal(lambda: override_command(3, _wrong(12.5)))
 
 
 def test_schedule_preset_commands() -> None:
@@ -797,6 +846,32 @@ def test_plan_economy_window_writes_floored_offsets() -> None:
     assert set_temperature_plan(no_comfort, target_low=18.0) == ("setComfortModeTemp/18",)
     cool_only = _plan_state(active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None), comfort_temperature=None)
     assert set_temperature_plan(cool_only, target_low=18.0, target_high=27.0) == ("setAbsentMaxTemperature/3",)
+
+
+@pytest.mark.parametrize("not_a_temperature", [float("nan"), float("inf"), float("-inf"), True, False])
+def test_plan_validates_every_target_before_it_computes_an_offset(not_a_temperature: object) -> None:
+    """A supplied target refuses *before* plan selection and offset arithmetic.
+
+    Finding P.11b-6: with comfort 21 °C and an Economy window, `target_low=nan`
+    reached `math.floor` as a bare ``ValueError``, `±inf` reached the offset as
+    an ``OverflowError``, and `True` produced `setAbsentMinTemperature/20` — a
+    command built from 1 °C that nobody asked for. Both the module rule and the
+    control's own method refuse them with the typed argument error.
+    """
+    state = _plan_state(
+        active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None),
+        comfort_temperature=21.0,
+        comfort_temperature_cool=21.0,
+    )
+    with pytest.raises(LoxoneArgumentError) as caught:
+        set_temperature_plan(state, target_low=_wrong(not_a_temperature))
+    assert caught.value.reason == "argument_out_of_range"
+    for kwargs in ({"target_high": not_a_temperature}, {"target": not_a_temperature}):
+        with pytest.raises(LoxoneArgumentError):
+            set_temperature_plan(state, **{key: _wrong(value) for key, value in kwargs.items()})
+    with pytest.raises(LoxoneArgumentError):
+        _block(IRoomControllerV2).command_set_temperature_plan(state, _wrong(not_a_temperature))
+    assert set_temperature_plan(state, target_low=20.0) == ("setAbsentMinTemperature/1",)
 
 
 def test_plan_building_protection_writes_the_eco_plus_limits() -> None:
@@ -1585,13 +1660,40 @@ def test_time_arguments_are_never_silently_retyped(not_a_span: float) -> None:
     _refusal(lambda: irc.command_start_timer(2, _wrong(not_a_span)))
 
 
-def test_fractional_durations_keep_their_fraction() -> None:
-    """A continuous time span passes its fraction through the shared formatter."""
+def test_every_duration_is_whole_seconds() -> None:
+    """A duration argument is seconds, and no firmware fraction is documented.
+
+    Finding P.11b-2: the builders used to keep a fraction (`startpause/30.5`,
+    `setTimer/90.5/…`), and a tiny positive (`1e-13`) collapsed onto the *stop*
+    form on the wire. Each of these refusals is the typed argument error, not a
+    rounded or truncated command.
+    """
     ac = _block(AcControl)
     irc = _block(IRoomController)
-    assert ac.command_start_pause(30.5) == "startpause/30.5"
-    assert ac.command_set_override(90.5) == "setoverride/90.5/0/0/0/0"
-    assert irc.command_start_timer(2, 60.25) == "starttimer/2/60.25"
+    for fraction in (30.5, 90.25, 1e-13):
+        _refusal(lambda value=fraction: ac.command_start_pause(_wrong(value)))
+        _refusal(lambda value=fraction: ac.command_set_override(_wrong(value)))
+        _refusal(lambda value=fraction: irc.command_start_timer(2, _wrong(value)))
+        _refusal(lambda value=fraction: ventilation_timer_command(_wrong(value), 50, 2, 0))
+    assert ac.command_start_pause(30) == "startpause/30"
+    assert ac.command_set_override(90) == "setoverride/90/0/0/0/0"
+    assert irc.command_start_timer(2, 60) == "starttimer/2/60"
+    assert ac.command_start_pause(_wrong(30.0)) == "startpause/30", "a float with no fraction is 30"
+    assert ac.command_start_pause(-5) == "startpause/0", "the documented floor still clamps"
+
+
+def test_a_duration_keeps_every_digit_of_a_large_integer() -> None:
+    """A whole number of seconds is not detoured through ``float``.
+
+    Finding P.11b-2: ``10**400`` used to raise a bare ``OverflowError`` out of
+    the shared formatter, and ``2**53 + 1`` would have lost its low bit to a
+    float read. A duration longer than a float can count exactly is still the
+    seconds the caller asked for.
+    """
+    ac = _block(AcControl)
+    exact = 2**53 + 1
+    assert ac.command_start_pause(exact) == f"startpause/{exact}"
+    assert ac.command_start_pause(10**400) == f"startpause/{10**400}"
 
 
 def test_ac_decode() -> None:

@@ -1,6 +1,6 @@
 """Shared primitives for every controls family.
 
-Three value readers, one argument check and one formatter, each owned here so a
+Three value readers, two argument gates and one formatter, each owned here so a
 family file never re-invents them:
 
 * :func:`raw_number` and :func:`raw_bool` implement
@@ -19,6 +19,10 @@ family file never re-invents them:
   side, so one function does the clamping for the whole layer — into whichever
   bounds the block published — and refuses a value that is not a finite number
   at all.
+* :func:`whole_number_argument` is the counted side: a duration in seconds
+  and a favourite-id slot are whole numbers, refused when they carry a
+  fraction or name no number at all, and clamped only at their documented
+  floor, so nothing is rounded into a value nobody asked for.
 * :func:`format_wire_number` is the single number-formatting site of this
   layer — README §Numbers on the wire: decimal dot, shortest plain decimal,
   no exponent, no trailing ``.0``, no float noise. It is the flip point for
@@ -26,11 +30,15 @@ family file never re-invents them:
   separator inside ``hsv(...)``/``temp(...)`` arguments): one function, one
   edit, every builder in the layer follows.
 
-The refusal of a non-finite argument is written **once**, in
-:func:`_refuse_non_finite`, and both gates a wire-bound number passes through
-call it: :func:`number_argument` on the way in (before a clamp can rewrite
-``inf`` into a domain bound) and :func:`format_wire_number` on the way out (so
-no builder can spell ``nan`` into a command even if it forgets the clamp).
+The refusal of an argument that is not a number is written **once**, in
+:func:`_command_number`, and every gate a wire-bound number passes through
+calls it: :func:`number_argument` on the way in (before a clamp can rewrite
+``inf`` into a domain bound), :func:`format_wire_number` on the way out (so no
+builder can spell ``nan`` into a command even if it forgets the clamp), and
+the families' own temperature and percent formatters, which validate by
+calling :func:`number_argument` rather than by re-writing the check.
+:func:`whole_number_argument` refuses on the same word with its own gate,
+because a whole number of seconds must not detour through ``float`` at all.
 
 Registration is *not* here.  README §Registration wants each family module to
 register its own type names through one shared registry hook rather than edit a
@@ -47,9 +55,7 @@ decoders never depend on another family's list.
 
 from __future__ import annotations
 
-import math
-
-from aioloxone._reading import as_number, as_whole_number
+from aioloxone._reading import as_number, as_whole_number, instant_number
 from aioloxone.errors import LoxoneArgumentError
 
 __all__ = [
@@ -59,6 +65,7 @@ __all__ = [
     "raw_bool",
     "raw_number",
     "whole_number",
+    "whole_number_argument",
 ]
 
 #: Words a digital state may spell instead of a number.  This spelling is
@@ -145,36 +152,57 @@ def bits_of(value: object) -> int | None:
     return whole_number(value)
 
 
-def _refuse_non_finite(value: float) -> float:
-    """Return ``value`` when the wire can carry it, and refuse everything else.
+def _refuse_boolean(value: object) -> None:
+    """Refuse a boolean argument, the one Python value that reads as a number.
 
-    ``nan``, ``inf`` and ``-inf`` are not points on any documented domain:
-    README §Value reading rule 3 already calls a non-finite number *no
-    information* on the read side, and a command argument that is not a number
-    is not a request the consumer can honour.  A clamp cannot rescue one
-    either — ``nan`` compares false against every bound, so clamping hands it
-    through unchanged, and ``±inf`` is silently rewritten into whichever bound
-    it happens to hit.  A boolean is refused on the same ground: README
-    §Value reading rule 2 says a boolean is not a number, and the wire must
-    never see Python's spelling of one (``presence/True``).  So this refuses
-    with ``LoxoneArgumentError`` and the spec's own word for "this argument is
-    not in the domain", ``argument_out_of_range`` (README §Arguments out of
-    range).
-
-    This is the only place that refusal is written; :func:`number_argument`
-    and :func:`format_wire_number` both call it, so it cannot be bypassed from
-    either side.
+    README §Value reading rule 2 says a boolean is not a number, and the wire
+    must never see Python's spelling of one (``presence/True``).  Both command
+    gates — :func:`number_argument` and :func:`whole_seconds_argument` — call
+    this first, so the message and the refusal word are written once.
     """
     if isinstance(value, bool):
         msg = f"a boolean is not a command number: {value!r}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    if not math.isfinite(value):
+
+
+def _command_number(value: object) -> float:
+    """Return one command argument as a finite number, or refuse it.
+
+    This is the single gate a wire-bound number passes on its way *in*, and it
+    answers three questions at once: is this a number at all (a boolean is not
+    one, numeric text is the number it spells — README §Value reading rules 2
+    and 4, the same read the decoders use), can a float hold it (a magnitude
+    beyond the float range names no domain), and is it finite?  ``nan``,
+    ``±inf``, a container, ``None`` and junk text all refuse with
+    ``LoxoneArgumentError`` and the spec's own word for "this argument is not
+    in the domain", ``argument_out_of_range`` (README §Arguments out of
+    range).
+
+    A clamp cannot rescue a non-number — ``nan`` compares false against every
+    bound, so clamping hands it through unchanged, and ``±inf`` is silently
+    rewritten into whichever bound it happens to hit — which is why the check
+    runs before any bound, never inside one.
+    """
+    _refuse_boolean(value)
+    number = as_number(value)
+    if number is None:
         msg = f"{value!r} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    return value
+    return number
 
 
-def number_argument(value: float, *, minimum: float | None = None, maximum: float | None = None) -> float:
+def _refuse_non_finite(value: float) -> float:
+    """Return ``value`` when the wire can carry it, and refuse everything else.
+
+    The refusal itself is written once, in :func:`_command_number`; this is its
+    last-gate form, used by :func:`format_wire_number` so that a builder which
+    skipped :func:`number_argument` still cannot spell ``nan``, ``inf`` or a
+    boolean into a command.
+    """
+    return _command_number(value)
+
+
+def number_argument(value: object, *, minimum: float | None = None, maximum: float | None = None) -> float:
     """Return one continuous-scale command argument, clamped into its domain.
 
     README §Arguments out of range splits command arguments in two and puts a
@@ -189,14 +217,58 @@ def number_argument(value: float, *, minimum: float | None = None, maximum: floa
     block did not report would be a guess about hardware
     (``docs/spec/controls/inputs.md`` §Slider / ValueSelector).  A value that
     is not a finite number never reaches the clamp at all:
-    :func:`_refuse_non_finite` refuses it first.
+    :func:`_command_number` refuses it first.
     """
-    argument = _refuse_non_finite(value)
+    argument = _command_number(value)
     if minimum is not None:
         argument = max(argument, minimum)
     if maximum is not None:
         argument = min(argument, maximum)
     return argument
+
+
+def whole_number_argument(value: object, *, minimum: int | None = None, clamp: bool = False) -> int:
+    """Return one whole-number command argument, clamped into its domain.
+
+    A **duration** in a command path is seconds, and no family document states
+    a fraction for one: the firmwares the live checks ran against take whole
+    seconds, and a builder that rounded or truncated one would send a duration
+    nobody asked for — ``90.5`` becoming ``90``, ``1e-13`` becoming the *stop*
+    form ``0`` (README §Arguments out of range, the duration rule).  A counted
+    slot is the same discipline: a favourite id, a mask or a sequence index has
+    no fraction either, so ``playZoneFav/0.5`` must never be built.
+
+    A value that is not a whole number — a fraction, ``nan``, both infinities,
+    a boolean, text, a container, ``None`` — refuses with
+    ``LoxoneArgumentError`` and ``argument_out_of_range``; nothing is
+    converted silently.
+
+    ``minimum`` is the documented floor, and ``clamp`` says what a value below
+    it does: ``True`` moves it onto the floor, which is the documented
+    behaviour of a duration's sign — a negative span *is* 0, `setTimer/0` is
+    the stop form [D §Ventilation 6106-6107] — and ``False`` refuses, which is
+    what a counted id below its range does: no caller may be handed
+    `playZoneFav/1` when it asked for id 0 [README §Arguments out of range:
+    scales clamp, enumerations refuse].
+
+    An ``int`` is returned as it stands rather than through ``float``: a value
+    larger than a float can count exactly keeps every digit, so ``2**53 + 1``
+    does not lose its low bit on the way to the wire.
+    """
+    _refuse_boolean(value)
+    number = instant_number(value)
+    if number is None or (isinstance(number, float) and not number.is_integer()):
+        msg = f"{value!r} is not a whole number"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    whole = int(number)
+    if minimum is None:
+        return whole
+    if clamp:
+        return max(whole, minimum)
+    if whole < minimum:
+        msg = f"{value!r} is below {minimum}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    return whole
 
 
 def format_wire_number(value: float) -> str:

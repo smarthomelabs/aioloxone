@@ -108,16 +108,23 @@ builder may do both.)
   `argument_out_of_range`. A refused command never reaches the wire:
   an unknown or typo'd id is indistinguishable from success without a
   read-back [O], so the sender must not create needless ones [S].
-* **The one exception to "time spans clamp":** whole-second *watering
-  and service-mode timers* refuse rather than clamp. Irrigation
-  durations ([irrigation](irrigation.md) §Argument classes) and the
-  SmokeAlarm `servicemode/{n}` seconds
-  ([access-security](access-security.md) §SmokeAlarm) reject a negative
-  or non-integral value with `argument_out_of_range`: the unit has no
-  documented fraction, and bending such an argument would silently
-  water or silence for a duration nobody asked for. [P — the older flat
-  "time spans clamp" sentence had no spelling of this; recorded for the
-  owner, with refusal adopted here as the decision.]
+* **Durations are whole seconds, and a fraction refuses.** Every
+  duration argument in a command path — `time/`, `presence/`,
+  `deactivate/`, `setTimer/`, `starttimer/`, `startpause/`,
+  `setoverride/`'s first slot, `startOverride/`, `servicemode/`, the
+  irrigation spans — is an **integral** number of seconds: a fraction,
+  `nan`, either infinity, a boolean and anything that is not a number
+  refuse with `argument_out_of_range`, and nothing is rounded or
+  truncated into the value that happens to fit. A *documented* floor
+  still clamps: a negative span means its own zero (`setTimer/0` is the
+  stop form, `startpause/0` the cleared pause). [P — the older flat
+  "time spans clamp and keep their fraction" sentence had no spelling of
+  an integral requirement, and the two families that did refuse
+  (irrigation, SmokeAlarm) were carried as an exception; the rule is now
+  the layer's, recorded for the owner with refusal adopted as the
+  decision.] Counting ids follow the same shape rule and refuse rather
+  than clamp (`playZoneFav/0` names no favourite of a list the app
+  numbers from 1).
 
 Documented server-side clamping (e.g. the Dimmer position) is no reason
 to relax the client-side check — **except where the server-side clamp

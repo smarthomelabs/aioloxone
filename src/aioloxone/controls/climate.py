@@ -28,12 +28,12 @@ from dataclasses import dataclass, field
 from enum import IntEnum, IntFlag, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
-from aioloxone._reading import as_number, as_whole_number, parse_json_text, text_or_none
+from aioloxone._reading import as_count, as_number, as_whole_number, parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 from aioloxone.structure.units import TemperatureUnit
 
-from ._shared import format_wire_number, number_argument, raw_bool
+from ._shared import format_wire_number, number_argument, raw_bool, whole_number_argument
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
@@ -155,9 +155,15 @@ _MAX_AUTO_MODE: Final[int] = 2
 _MIN_US_MODE: Final[int] = 0
 _MAX_US_MODE: Final[int] = 3
 
-#: A duration below this is not a duration; time spans clamp here rather than
-#: refuse (README §Arguments out of range).
+#: A duration below this is not a duration; a documented duration floor clamps
+#: here rather than refusing (README §Arguments out of range, the duration rule).
 _MIN_DURATION: Final[int] = 0
+
+#: The lowest documented absolute-time slot: `-1` is the "always / open" sentinel
+#: and `0` the "stop" one [D §ClimateControllerUS 2015-2043; `OVERRIDE_UNTIL_OPEN`
+#: carries the same -1 for an override with no end time], so an epoch second is
+#: positive and -10 names no documented instant.
+_MIN_ABSOLUTE_TIME: Final[int] = -1
 
 #: `pauseUntil` sentinel: 0 means no pause [D §ACControl 6675-6677]; -1 means a
 #: constant pause and stays an ordinary integer reading.
@@ -233,6 +239,27 @@ def _refuse(argument: str, value: object, word: str = "argument_out_of_range") -
     """Refuse an argument before it reaches the wire [S README §Refusal words]."""
     msg = f"{argument} is not an accepted value: {value!r}"
     raise LoxoneArgumentError(msg, reason=word)
+
+
+def _absolute_time(value: object, *, argument: str = "until") -> int:
+    """Return one absolute-time slot exactly, refusing one that is not a whole second.
+
+    Every timer in this family writes its end time as a *Loxone epoch second* —
+    seconds since 2009-01-01 — with two documented sentinels, `0` (stop) and `-1`
+    (always / open) [D §ClimateControllerUS 2015-2043; I — **LC-A.11-1** for the
+    override's own -1]. Nothing states a fraction, and a value below -1 names no
+    documented instant, so both refuse with ``argument_out_of_range`` [README
+    §Arguments out of range].
+
+    The read is :func:`aioloxone._reading.as_count`, not the float-based
+    ``as_whole_number``: an ``int`` is kept as it stands, so a stamp past
+    ``2**53`` does not quietly lose its low bit on the way to the wire (finding
+    P.11b-5).
+    """
+    whole = as_count(value)
+    if whole is None or whole < _MIN_ABSOLUTE_TIME:
+        _refuse(argument, value)
+    return whole
 
 
 def _id_segment(value: int | str, *, argument: str) -> str:
@@ -483,10 +510,14 @@ def format_temperature(value: float) -> str:
     wire; `ctl-cl-013`]. Whether every firmware accepts the dot whatever the
     project locale is **LC-R.2c-2**, and this is the layer's one number-format
     helper, so that question stays one function.
+
+    The argument is validated by :func:`_shared.number_argument`, the layer's
+    one command-argument gate, rather than by a check of this function's own: a
+    boolean, ``nan``, an infinity and anything that is not a number refuse with
+    ``argument_out_of_range`` there (README §Arguments out of range; finding
+    P.11b-8).
     """
-    number = as_number(value)
-    if number is None:
-        _refuse("temperature", value)
+    number = number_argument(value)
     rounded = round(number, _NUMBER_PRECISION)
     if rounded == 0:
         # -0.0 and 0.0 are the same wire value, and 0 is what the document prints.
@@ -665,16 +696,14 @@ def override_command(mode_id: int | str, until: int | None = None, temp: float |
     seconds since the 2009 epoch, and `{temp}` carries only a manual target
     [D §IRCv2 3226-3234]. A temperature with no end time fills `{until}` with
     :data:`OVERRIDE_UNTIL_OPEN` so the target cannot slide into the time slot
-    [I — **LC-A.11-1**; `ctl-cl-011`, `ctl-cl-012`].
+    [I — **LC-A.11-1**; `ctl-cl-011`, `ctl-cl-012`]. A supplied `{until}` is an
+    absolute-time slot: a whole epoch second, or the documented `0` stop and
+    `-1` open sentinels, kept exactly and refused otherwise (findings L-M13 and
+    P.11b-5; :func:`_absolute_time`).
     """
     parts = ["override", _id_segment(mode_id, argument="mode_id")]
     if until is not None:
-        until_value = as_whole_number(until)
-        if until_value is None:
-            # A supplied `until` that is not a whole epoch second used to drop
-            # its slot silently; it refuses now (finding L-M13).
-            _refuse("until", until)
-        parts.append(str(until_value))
+        parts.append(str(_absolute_time(until)))
     elif temp is not None:
         parts.append(OVERRIDE_UNTIL_OPEN)
     if temp is not None:
@@ -879,15 +908,25 @@ def set_temperature_plan(
     A lone `target` is "one number": the temporary absolute comfort command, not
     a comfort pair, because the window rows describe a window request
     (`target_low`/`target_high`) [D §IRCv2 3278-3287 + S].
+
+    Every supplied target is validated **before** plan selection and before any
+    offset arithmetic (finding P.11b-6): a boolean, ``nan``, an infinity or a
+    value that is not a number refuses with ``argument_out_of_range`` here,
+    instead of surfacing later as a bare ``ValueError`` out of ``math.floor``,
+    an ``OverflowError`` out of the difference, or — for a boolean — a
+    plausible-looking offset computed from 1 °C.
     """
+    low = None if target_low is None else number_argument(target_low)
+    high = None if target_high is None else number_argument(target_high)
+    target = None if target is None else number_argument(target)
     active = state.active_state
     if active.custom is not None:
-        custom_plan = _custom_override_plan(active, target_low, target)
+        custom_plan = _custom_override_plan(active, low, target)
         return () if custom_plan is None else custom_plan
-    single = target if target is not None else target_low
+    single = target if target is not None else low
     if _is_manual(state):
         return () if single is None else (f"setManualTemperature/{format_temperature(single)}",)
-    window_request = target_low is not None or target_high is not None
+    window_request = low is not None or high is not None
     window = active.mode
     if (
         window_request
@@ -901,7 +940,7 @@ def set_temperature_plan(
         # is no window at all, so `window is None`: the plan falls through to the
         # "anything else with one number" row instead of guessing Comfort
         # [S climate.md §The set-temperature plan row order].
-        planned = _window_plan(state, window, target_low, target_high)
+        planned = _window_plan(state, window, low, high)
         if planned is not None:
             return planned
     if single is None:
@@ -1172,20 +1211,20 @@ def ventilation_mode_name(details: Mapping[str, Any], identifier: object) -> str
     return named_mode_name(ventilation_modes(details), identifier)
 
 
-def ventilation_timer_command(
-    interval_seconds: float, speed_percent: int, mode_id: int | str, profile_index: int
-) -> str:
+def ventilation_timer_command(interval_seconds: int, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
     """Build `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}`.
 
-    Speed and interval are continuous scales and clamp into their domains —
-    0 … 100 and ≥ 0 — before formatting; `{modeId}` and the profile index are
-    enumerations, so this builder at least refuses anything that is not an id and
-    the control validates the id and the index against the block's own tables
-    [D §Ventilation 6098-6105 + S README §Arguments out of range; `ctl-cl-025`,
-    `ctl-cl-027`]. The index :data:`VENTILATION_MANUAL_PROFILE` (-1) is the manual
-    timer the app owns and stays accepted [D §Ventilation 6024-6031].
+    The interval is a duration in **whole seconds** floored at 0 — a fraction
+    refuses rather than rounding into a duration nobody asked for — and the
+    speed is a continuous scale that clamps into 0 … 100 before formatting;
+    `{modeId}` and the profile index are enumerations, so this builder at least
+    refuses anything that is not an id and the control validates the id and the
+    index against the block's own tables [D §Ventilation 6098-6105 + S README
+    §Arguments out of range; `ctl-cl-025`, `ctl-cl-027`; finding P.11b-2]. The
+    index :data:`VENTILATION_MANUAL_PROFILE` (-1) is the manual timer the app
+    owns and stays accepted [D §Ventilation 6024-6031].
     """
-    interval = number_argument(interval_seconds, minimum=_MIN_DURATION)
+    interval = whole_number_argument(interval_seconds, minimum=_MIN_DURATION, clamp=True)
     speed_value = as_number(speed_percent)
     if speed_value is None:
         _refuse("speed_percent", speed_percent)
@@ -1194,7 +1233,7 @@ def ventilation_timer_command(
     index = as_whole_number(profile_index)
     if index is None or index < VENTILATION_MANUAL_PROFILE:
         _refuse("profile_index", profile_index)
-    return f"setTimer/{format_wire_number(interval)}/{speed}/{identifier}/{index}"
+    return f"setTimer/{interval}/{speed}/{identifier}/{index}"
 
 
 def ventilation_auto_command() -> str:
@@ -2106,17 +2145,17 @@ class IRoomController(Control):
             _refuse("service_mode", service_mode)
         return f"service/{value}"
 
-    def command_start_timer(self, temperature_id: int, seconds: float) -> str:
+    def command_start_timer(self, temperature_id: int, seconds: int) -> str:
         """Build `starttimer/{temperature_id}/{seconds}` [D name, I — LC-A.11-4; `ctl-cl-023`].
 
         The id is an enumeration checked against this block's own temperature
-        table; the duration is a time span, so a negative clamps to 0 and a
-        fraction survives — but a value that is not a number refuses through
-        the shared check (finding L-M13) [README §Arguments out of range].
+        table; the duration is a whole number of seconds floored at 0, refused
+        when it carries a fraction, is not finite or is not a number at all
+        (findings L-M13 and P.11b-2) [README §Arguments out of range].
         """
         identifier = self._temperature_id(temperature_id)
-        duration = number_argument(seconds, minimum=_MIN_DURATION)
-        return f"starttimer/{identifier}/{format_wire_number(duration)}"
+        duration = whole_number_argument(seconds, minimum=_MIN_DURATION, clamp=True)
+        return f"starttimer/{identifier}/{duration}"
 
     def command_stop_timer(self) -> str:
         """Build `stoptimer` [D name, I — LC-A.11-4]."""
@@ -2297,11 +2336,11 @@ class ClimateControllerUS(Control):
 
         `until` is a 2009-epoch second: 0 stops the timer and -1 runs endlessly;
         `modeend` is the mode that takes over afterwards [D §ClimateControllerUS
-        2026-2036; `ctl-cl-020`, `ctl-cl-021`].
+        2026-2036; `ctl-cl-020`, `ctl-cl-021`]. It is an absolute-time slot, so
+        it is kept exactly and refused outside that domain (findings L-M13 and
+        P.11b-5; :func:`_absolute_time`).
         """
-        until_value = as_whole_number(until)
-        if until_value is None:
-            _refuse("until", until)
+        until_value = _absolute_time(until)
         return f"startmodetimer/{self._mode_value(mode)}/{until_value}/{self._mode_value(mode_end)}"
 
     def command_ventilation(self, *, active: bool) -> str:
@@ -2310,7 +2349,7 @@ class ClimateControllerUS(Control):
 
     def command_start_ventilation_timer(self, until: int) -> str:
         """Build `startVentilationTimer/{until}` — 0 stops, -1 always [D §ClimateControllerUS 2015-2017]."""
-        return f"startVentilationTimer/{self._until_value(until)}"
+        return f"startVentilationTimer/{_absolute_time(until)}"
 
     def command_use_emergency(self, *, active: bool) -> str:
         """Build `useEmergency/{0,1}` [D §ClimateControllerUS 2037-2054]."""
@@ -2318,7 +2357,7 @@ class ClimateControllerUS(Control):
 
     def command_start_emergency_timer(self, until: int) -> str:
         """Build `startEmergencyTimer/{until}` — 0 stops, -1 always [D §ClimateControllerUS 2040-2043]."""
-        return f"startEmergencyTimer/{self._until_value(until)}"
+        return f"startEmergencyTimer/{_absolute_time(until)}"
 
     def command_minimum_temp_cooling(self, temperature: float) -> str:
         """Build `setMinimumTempCooling/{t}` [D §ClimateControllerUS 2037-2054]."""
@@ -2341,14 +2380,6 @@ class ClimateControllerUS(Control):
         value = as_whole_number(mode)
         if value is None or value < _MIN_US_MODE or value > _MAX_US_MODE:
             _refuse("mode", mode)
-        return value
-
-    @staticmethod
-    def _until_value(until: int) -> int:
-        """Validate a `until` slot: a 2009-epoch second, or the 0 / -1 sentinels."""
-        value = as_whole_number(until)
-        if value is None:
-            _refuse("until", until)
         return value
 
 
@@ -2457,7 +2488,7 @@ class AcControl(Control):
 
     def command_set_override(
         self,
-        duration_seconds: float,
+        duration_seconds: int,
         mode: int = 0,
         fan: int = 0,
         airflow: int = 0,
@@ -2467,11 +2498,13 @@ class AcControl(Control):
 
         0 in any slot after the duration keeps the current setting, and a
         duration of 0 or less builds the documented stop form `setoverride/0`
-        (V15.1+) [D §ACControl 6686-6720]. The duration is a time span, so it
-        clamps rather than refuses; a negative id slot has no documented meaning
-        and is refused.
+        (V15.1+) [D §ACControl 6686-6720]. The duration is a whole number of
+        seconds: a fraction, ``nan``, an infinity, a boolean or a non-number
+        refuses instead of rounding into the stop form or into a duration
+        nobody asked for (findings L-M13 and P.11b-2); a negative id slot has no
+        documented meaning and is refused.
         """
-        duration = number_argument(duration_seconds)
+        duration = whole_number_argument(duration_seconds, minimum=_MIN_DURATION, clamp=True)
         if duration <= _MIN_DURATION:
             return "setoverride/0"
         slots = [format_wire_number(duration)]
@@ -2487,10 +2520,15 @@ class AcControl(Control):
         """Stop a running override — the documented `setoverride/0` (V15.1+)."""
         return "setoverride/0"
 
-    def command_start_pause(self, duration_seconds: float) -> str:
-        """Build `startpause/{seconds}`: an integer or fractional span, floored at 0 [D §ACControl 6686-6720]."""
-        duration = number_argument(duration_seconds, minimum=_MIN_DURATION)
-        return f"startpause/{format_wire_number(duration)}"
+    def command_start_pause(self, duration_seconds: int) -> str:
+        """Build `startpause/{seconds}`: a whole number of seconds floored at 0 [D §ACControl 6686-6720].
+
+        A fraction, ``nan``, an infinity, a boolean or a non-number refuses with
+        ``argument_out_of_range`` rather than reaching the wire as a rounded
+        span (finding P.11b-2) [README §Arguments out of range].
+        """
+        duration = whole_number_argument(duration_seconds, minimum=_MIN_DURATION, clamp=True)
+        return f"startpause/{duration}"
 
     def command_cancel_pause(self) -> str:
         """Build `cancelpause` [D §ACControl 6686-6720]."""
@@ -2583,7 +2621,7 @@ class Ventilation(Control):
         """The block's own airflow modes."""
         return ventilation_modes(self.details)
 
-    def command_timer(self, interval_seconds: float, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
+    def command_timer(self, interval_seconds: int, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
         """Build the timed override that is the only documented speed writer.
 
         The mode id must be one of this block's `details.modes` and the profile

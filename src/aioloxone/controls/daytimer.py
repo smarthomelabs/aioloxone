@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import instant_number
 from aioloxone.contract import DaytimerEntry, DaytimerEvent
+from aioloxone.controls._shared import whole_number_argument
 from aioloxone.controls.climate import (
     CUSTOM_TEMPERATURE_FLAG,
     CustomTemperature,
@@ -79,8 +80,8 @@ DAYTIMER_WEEKDAY_MODE_BASE: Final[int] = 3
 _MIN_ROOM_TEMPERATURE_ID: Final[int] = 0
 _MAX_ROOM_TEMPERATURE_ID: Final[int] = 7
 
-#: A duration below this is not a duration; this family clamps, it does not
-#: refuse (daytimer.md §Commands, README §Arguments out of range).
+#: A duration below this is not a duration; a documented duration floor clamps
+#: here (daytimer.md §Commands, README §Arguments out of range).
 _MIN_DURATION: Final[int] = 0
 
 #: The lowest pool cycle id a pool daytimer entry can select [D §Pool Daytimer
@@ -298,25 +299,19 @@ class DaytimerSchedule:
         return self.active_entry(moment, extra_modes=extra_modes) is not None
 
 
-def _duration(seconds: int) -> int:
-    """Clamp a duration into the documented domain: seconds ≥ 0 [README §Arguments]."""
-    if isinstance(seconds, bool):
-        return _MIN_DURATION
-    try:
-        value = int(seconds)
-    except (TypeError, ValueError):
-        return _MIN_DURATION
-    return max(_MIN_DURATION, value)
-
-
 def start_override_command(value: float, seconds: int) -> str:
     """Build `startOverride/{value}/{howLongInSecs}` [D §Daytimer 2357-2360].
 
     The value is the daytimer's own value — minutes, level percents, mode ids, per
-    unit — so nothing is clamped here; the duration is a time span and clamps to
-    ≥ 0 [daytimer.md §Commands].
+    unit — so nothing is clamped here. The duration is a **whole number of
+    seconds** floored at 0: `90.5` used to become `90` and `nan` became `0`
+    (which is a real duration here, not a stop word), so a fraction, ``nan``,
+    an infinity, a boolean or a non-number now refuses with
+    ``argument_out_of_range`` (finding P.11b-5; README §Arguments out of range,
+    daytimer.md §Commands).
     """
-    return f"startOverride/{format_temperature(value)}/{_duration(seconds)}"
+    duration = whole_number_argument(seconds, minimum=_MIN_DURATION, clamp=True)
+    return f"startOverride/{format_temperature(value)}/{duration}"
 
 
 def stop_override_command() -> str:

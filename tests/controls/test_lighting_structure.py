@@ -93,8 +93,8 @@ def test_the_family_modules_export_a_plain_types_tuple() -> None:
 
 
 def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
-    """The shared module is the value reads, the whole-number read, the argument
-    clamp and the number format — and no more.
+    """The shared module is the value reads, the two argument gates and the
+    number format — and no more.
 
     A family module that grew its own number formatter or its own truthiness
     rule is how ``"0"`` ends up meaning different things in two files, so the
@@ -107,6 +107,7 @@ def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
         "raw_bool",
         "raw_number",
         "whole_number",
+        "whole_number_argument",
     ]
 
 

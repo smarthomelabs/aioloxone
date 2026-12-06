@@ -21,7 +21,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
-from aioloxone.controls._shared import format_wire_number, number_argument
+from aioloxone.controls._shared import whole_number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
@@ -202,22 +202,6 @@ ALARM_MOVEMENT_ENABLE_ARGUMENT: Final[int] = 1
 def _refuse(detail: str) -> LoxoneArgumentError:
     """Build the one refusal this module raises for an out-of-domain argument."""
     return LoxoneArgumentError(detail, reason="argument_out_of_range")
-
-
-def _whole_seconds(value: object) -> int:
-    """Return a whole number of seconds, refusing anything else.
-
-    Durations here have no documented fraction, so a fractional value is
-    refused rather than rounded (README §Arguments out of range, the named
-    time-span exception).
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        msg = "duration must be a whole number of seconds"
-        raise _refuse(msg)
-    if isinstance(value, float) and not value.is_integer():
-        msg = "duration must be a whole number of seconds"
-        raise _refuse(msg)
-    return int(value)
 
 
 def alarm_arm_command(mode: AlarmArmMode | str) -> str:
@@ -593,11 +577,11 @@ class SmokeAlarm(Control):
 
         A negative or fractional duration is **refused** rather than clamped:
         a silent clamp would arm or silence a siren for a time nobody asked
-        for [P — README §Arguments out of range, the named time-span
-        exception; D §SmokeAlarm 5286-5289]. ``1`` is the documented infinite
-        service mode, which streams back as ``timeServiceMode`` 99999.
+        for [P — README §Arguments out of range, the duration rule; D
+        §SmokeAlarm 5286-5289]. ``1`` is the documented infinite service mode,
+        which streams back as ``timeServiceMode`` 99999.
         """
-        value = _whole_seconds(seconds)
+        value = whole_number_argument(seconds)
         if value < 0:
             msg = "service mode seconds cannot be negative"
             raise _refuse(msg)
@@ -623,29 +607,30 @@ class PresenceDetector(Control):
         """Return the uuid of the ``time`` overrun state [D §PresenceDetector 4905-4907]."""
         return self.states.get(_PRESENCE_TIME_STATE) or None
 
-    def overrun_time_command(self, seconds: float) -> str:
+    def overrun_time_command(self, seconds: int) -> str:
         """Build ``time/{s}`` for the overrun time [D §PresenceDetector 4908-4910]."""
         return f"time/{_clamped_span(seconds)}"
 
-    def presence_command(self, seconds: float) -> str:
+    def presence_command(self, seconds: int) -> str:
         """Build ``presence/{s}``: force presence for a duration [D §PresenceDetector 4911-4913]."""
         return f"presence/{_clamped_span(seconds)}"
 
-    def deactivate_command(self, seconds: float) -> str:
+    def deactivate_command(self, seconds: int) -> str:
         """Build ``deactivate/{s}``: suppress presence for a duration [D §PresenceDetector 4920-4921]."""
         return f"deactivate/{_clamped_span(seconds)}"
 
 
-def _clamped_span(seconds: float) -> str:
+def _clamped_span(seconds: object) -> str:
     """Return the wire spelling of a presence time span, floored at zero seconds.
 
-    These three durations are ordinary continuous time spans — unlike the
-    smoke-alarm service mode they clamp rather than refuse
-    [README §Arguments out of range; access-security §PresenceDetector] — but
-    the clamp runs through the shared number check, so ``nan``, an infinity and
-    a boolean refuse instead of reaching the wire (finding L-M13).
+    The three presence durations are whole seconds with a documented floor of
+    0 [README §Arguments out of range, the duration rule; access-security
+    §PresenceDetector]. A negative value clamps to that floor; a fraction,
+    ``nan``, an infinity, a boolean and anything that is not a number at all
+    refuse instead of reaching the wire through the shared duration check
+    (findings L-M13 and P.11b-2).
     """
-    return format_wire_number(number_argument(seconds, minimum=0.0))
+    return str(whole_number_argument(seconds, minimum=0, clamp=True))
 
 
 def _output_number(value: object) -> int | None:
