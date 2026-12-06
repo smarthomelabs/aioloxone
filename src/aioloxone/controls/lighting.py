@@ -1118,18 +1118,28 @@ class Dimmer(Control):
         return "off"
 
     def command_set_position(self, position: float) -> str:
-        """Set a position — and reach 0 through ``off``, never through a bare 0.
+        """Set a position on this block's own scale — and reach 0 through ``off``.
 
-        The documented clamp raises a position under the block's minimum to the
-        minimum [D §Dimmer 2465-2466, the document's own "over min" misprint],
-        so a wire ``0`` on a min-above-zero circuit can come back lit; the
-        documented route to 0 is ``off`` [D §Dimmer 2461-2462].  **An explicit
-        0 % is therefore honoured by the "was it provided" check and then sent
-        as ``off``** (`ctl-lt-009`) [I — **LC-G.14-1** for the write direction;
-        the ``off`` → position 0 effect itself is [D]].  Owner decision N7 keeps
-        its meaning: 0 % never falls through to the last level or a default.
+        The argument is a position, not a percent: the ``position`` scale is
+        the block's own units, the same domain as its ``min``/``max`` states
+        [D §Dimmer 2450-2451; O LC-F.10-3].  The block's bounds are streamed
+        state *values* a string builder cannot see, so no upper bound is
+        invented here — a clamp at 100 rewrote full scale on a 0-255 circuit
+        (review m17); the server clamps out-of-range positions to the block's
+        own max [D §Dimmer 2465-2466] and percent clamping belongs to
+        :func:`percent_to_position`.
+
+        The documented clamp ("if position is over min [sic — the document's
+        own misprint for *under*], min will be set") applies to every bare
+        position [D §Dimmer 2465-2466], so a wire ``0`` on a min-above-zero
+        circuit can come back lit; the documented route to 0 is ``off``
+        [D §Dimmer 2461-2462].  **An explicit 0 is therefore honoured by the
+        "was it provided" check and then sent as ``off``** (``ctl-lt-009``)
+        [I — **LC-G.14-1** for the write direction; the ``off`` → position 0
+        effect itself is [D]].  Owner decision N7 keeps its meaning: 0 never
+        falls through to the last level or a default.
         """
-        clamped = number_argument(position, maximum=100.0)
+        clamped = number_argument(position)
         if clamped <= 0:
             return "off"
         return format_wire_number(clamped)

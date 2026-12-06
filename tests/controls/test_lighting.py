@@ -576,6 +576,19 @@ def test_rescale_passes_through_without_bounds() -> None:
     assert position_to_percent(37.5, 0, 0) == 37.5
 
 
+def test_set_position_is_bounded_by_the_block_not_by_an_invented_hundred() -> None:
+    """Position is on the block's own scale (§Dimmer): a 0-255 circuit gets 255.
+
+    The old clamp at 100 rewrote full scale on such a circuit to 39 %; the
+    documented clamp is the server's own over-max → max on the block scale
+    [D §Dimmer 2465-2466], and percent clamping belongs to
+    :func:`percent_to_position` (review m17).
+    """
+    dimmer = build("Dimmer")
+    assert dimmer.command_set_position(255) == "255"
+    assert dimmer.command_set_position(percent_to_position(100, 0, 255)) == "255"
+
+
 @given(
     percent=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
     low=st.floats(min_value=0.0, max_value=40.0, allow_nan=False, allow_infinity=False),
