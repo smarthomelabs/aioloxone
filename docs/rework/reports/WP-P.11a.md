@@ -483,3 +483,169 @@ Recommendation: (a). Firmware writes these keys, so a person-typed key is unlike
 * Did not change the weather table. The owner accepted the forecast values.
 * Did not zero value-table numbers under innocent state names (outside the text-only ruling).
 * No LAN, no new traffic. Every `uv` command used `--frozen`.
+
+# P.11c — the schema-driven anonymiser (after the P.11b review, FIX FIRST)
+
+Brief: `~/github/wt/opencode/P.11c-prompt.md`; reviews: `P.11b-review.md` (items 1–7) and
+`P.11a-review.md` with its probes, in the orchestrator's reports folder. Design written first:
+`docs/rework/design/P.11c-anonymiser-schema.md`. Branch `wp/P.11a-anonymiser`, only added commits,
+base `be0f124`. Every planted value in the new tests is invented; the private recording
+`tests/corpus/house-2026-11-11` was only read by scripts that print counts.
+
+## C1. Commits
+
+| commit | what |
+|---|---|
+| `e6962ad` | design note `docs/rework/design/P.11c-anonymiser-schema.md` |
+| `7fbcdcc` | `src/aioloxone/_anonymise_schema.py`: the declarative schema; `tests/anonymise_spec_states.py` reads the per-type state words out of `docs/spec/controls/*.md`; `tests/test_anonymise_schema.py` pins the table to the spec |
+| `01236d7` | the walker and the self-check read the schema; undescribed keys dropped; documented number shapes; state names per control type; icon form; event-table values of undocumented states; `ANONYMISER_VERSION` 3 → 4; old tests moved to the new oracle; `tests/test_anonymise_p11c.py` (all P.11a probes, items 1/2/3/5, the property test) |
+| `ef04541` | one coordinate matcher for rewrite and check; explicit units are measurements |
+| `b07a810` | location aliases |
+| `d09d3a8` | CHANGELOG, `docs/cli.md`, `docs/corpus.md`, `scripts/record-checklist.md`, design note touch-up |
+| `c4842a9` | the P.11a weather-label probe added to the regression list |
+| (this commit) | this report section |
+
+## C2. Review items → commits and tests
+
+| P.11b item | fixed in | regression test(s) |
+|---|---|---|
+| 1 [CRITICAL] MA-1: misnested records, list-shaped scalars, fractional colour | `01236d7` | `test_p11c_a_number_reaches_disk_only_at_its_documented_path_and_shape[room-statistic, nested-unknown-statistic, restrictions-list, frequency-off-range, output-id]`, `test_p11c_the_self_check_refuses_a_misplaced_number[…]`, `test_p11c_a_fractional_category_colour_is_dropped_and_refused`, `test_p11b_a_number_is_kept_only_at_a_documented_path_in_its_documented_shape` |
+| 2 [CRITICAL] MI-1: repeated private key, camel-case name, uuid-suffix keys | `01236d7` | `test_p11c_a_private_state_or_suffix_key_never_becomes_vocabulary[repeated-key, caller-state-map, camel-case-name, uuid-suffix-known-name, uuid-suffix-unknown-name]`, `test_p11c_the_self_check_refuses_an_undocumented_state_key` |
+| 3 [CRITICAL] MI-2: `unknownperson`, `invented-lower-pass`, `Icons/invented-lower-pass.png`, `Icons/<uuid>-private.png` in `image`/`icon`/`defaultIcon` | `01236d7` | `test_p11c_an_icon_outside_the_documented_forms_never_reaches_disk` (12 cases), `test_p11c_the_self_check_refuses_an_icon_outside_the_documented_forms`, `test_p11b_icons_types_and_weather_labels_keep_only_their_documented_forms` |
+| 4 [CRITICAL] MI-4: `0013,1275`, `0013,1275°`, `53,26; 13,12`, `53.26; 0.00` in rewrite and check | `ef04541` | `test_p11c_coordinates_in_every_spelling_leave_the_text_table` (7), `test_p11c_the_self_check_refuses_a_coordinate_it_never_saw` (7, fresh anonymiser and reinserted frame) |
+| 5 [PROBLEM] single-control documented state | `01236d7` | `test_p11c_a_single_control_keeps_its_documented_state_beside_a_room_of_that_name` (the brief's regression 1) |
+| 6 [PROBLEM] `21.5432 °C` replaced | `ef04541` | `test_p11c_a_measurement_with_an_explicit_unit_is_kept[21.5432 °C, 21.5432°C, …]` (the brief's regression 2) |
+| 7 [MINOR] aliases `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`, `zomertijdOffset` | `b07a810` | `test_p11c_the_review_aliases_lose_both_table_values` (6 names × global/control, value and text table, reinsertion refused) |
+| CHANGELOG/checklist truthfulness | `d09d3a8` | — |
+| P.11a probes (87, `probe.py` + `probe2.py`) | `01236d7`, `c4842a9` | `test_p11c_every_p11a_probe_stays_off_disk` (85 cases: every probe that plants something; not carried over are the probe with no needle, `uuid-shaped key carrying nothing`, and `lastModified timestamp kept`, kept by design) |
+| brief: random unknown keys/values never reach disk | `01236d7` | `test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk` (hypothesis, 150 examples, self-check passes and no planted key or value is in the output) |
+
+The P.11a review's MA-1 and MI-1…MI-4 are covered by the same tests: the reviewer's own `probe.py`
+and `probe2.py`, rerun unchanged on HEAD from a scratch copy, report 86 of 87 `ok`; the one `LEAK`
+line is `lastModified timestamp kept`, which that review lists as kept by design. The five
+"expected survivors" of the P.11b review's rerun (protocol-shaped keys, the event-table phone number
+under an innocent state) are gone: undocumented state names become `Key …` and their values `0`.
+
+## C3. How the schema answers each brief point
+
+* **Schema** (`_anonymise_schema.DOCUMENT`): a tree of `Record`, `IdMap`, `StateMap`, `NamedMap`,
+  `ArrayOf`, `Either`, `Ref` and `Leaf` nodes derived from SR-3.1…SR-3.10, SR-4.5, SR-5.6, SR-6.1,
+  SR-6.3 and the controls spec. The record type comes from the path (a control is whatever sits at
+  `controls.<key>` or `…subControls.<key>`), the state vocabulary from that record's own `type`.
+* **Dropped, not pseudonymised:** every undescribed key and its value, at any depth, unknown
+  top-level sections included; arrays only where `ArrayOf` is declared. Dropped content is still
+  scrubbed, so its shapes are learned for the self-check.
+* **State-map keys:** kept only if documented for that position (per type, also when the type
+  occurs once); otherwise pseudonymised (`Key …`), the uuid value remapped.
+* **Icons:** SR-3.4 documents no built-in vocabulary, so `_BUILTIN_ICONS` is empty and only
+  `Icons/<uuid>.png` stays (design §5). This is stricter than P.11b: `IconsFilled/lightbulb-3.svg`
+  now becomes a pseudonym.
+* **Tables:** value-table numbers and text-table texts are kept only for documented states;
+  location states and undocumented ones read `0`/`Text …`.
+* **One coordinate matcher** `_coordinates()` for `scrub_text` and `_check_shapes`.
+* **self_check()** walks the output with the same tree (`_walk(…, hits=…)`).
+* **Personal `msInfo` fields** are taken from the redaction rule set at run time
+  (`Record.marked_by`), not listed in the schema: `tests/test_redaction.py`'s CG-G10-6 guards
+  refused a second list, and this keeps one source of truth there too.
+
+## C4. Non-vacuity
+
+On the P.11b code (`be0f124`'s `anonymise.py` swapped in, file restored, `cmp` identical):
+`tests/test_anonymise_p11c.py` → **57 failed, 89 passed**, with failures in every item's tests.
+
+Targeted reverts on HEAD (each applied alone, the file restored afterwards, `git status` clean):
+
+| revert | result |
+|---|---|
+| `_in_shape` keeps any number | 2 failed: `test_p11c_a_number_reaches_disk_only_at_its_documented_path_and_shape` |
+| `_record` passes undescribed keys through | 24 failed: `test_p11c_every_p11a_probe_stays_off_disk`, `test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk` |
+| every state name counts as documented | 3 failed: `test_p11c_a_private_state_or_suffix_key_never_becomes_vocabulary`, `test_p11c_the_self_check_refuses_an_undocumented_state_key` |
+| state vocabulary not read from the control type | 1 failed: `test_p11c_a_single_control_keeps_its_documented_state_beside_a_room_of_that_name` |
+| any sub-control suffix kept | 2 failed: `test_p11c_a_private_state_or_suffix_key_never_becomes_vocabulary` |
+| any icon accepted | 5 failed: `test_p11c_an_icon_outside_the_documented_forms_never_reaches_disk`, `test_p11c_the_self_check_refuses_an_icon_outside_the_documented_forms` |
+| integral part of a coordinate at most three digits (no leading zeros) | 2 failed: `test_p11c_coordinates_in_every_spelling_leave_the_text_table`, `test_p11c_the_self_check_refuses_a_coordinate_it_never_saw` |
+| a round half exempts a pair | 1 failed: `test_p11c_the_self_check_refuses_a_coordinate_it_never_saw` |
+| explicit units not recognised | 4 failed: `test_p11c_a_measurement_with_an_explicit_unit_is_kept` |
+| aliases removed from the location rule | 2 failed: `test_p11c_the_review_aliases_lose_both_table_values` |
+| undocumented states keep their value-table value | 1 failed: `test_p11c_every_p11a_probe_stays_off_disk[value-table-phone]` |
+
+`Non-vacuous: reverting the schema walk (be0f124's anonymise.py) fails 57 tests of tests/test_anonymise_p11c.py.`
+
+## C5. Over-denial (reviewer's `overdeny.py` and `keypaths.py`, unchanged, on HEAD)
+
+```
+DIFF house(recorded): controls 25->25 rooms 23->23 Key-pseudonyms=74 self_check {'host': 150, 'serial': 150}
+DIFF fixtures/structure/edge-cases.json: controls 4->4 rooms 1->0 Key-pseudonyms=4 self_check ok
+DIFF fixtures/structure/flat-subcontrols.json: controls 2->2 rooms 0->0 Key-pseudonyms=2 self_check ok
+SAME fixtures/structure/minimal.json: controls 1->1 rooms 0->0 Key-pseudonyms=0 self_check ok
+SAME fixtures/structure/sections.json: controls 0->0 rooms 0->0 Key-pseudonyms=0 self_check ok
+DIFF fixtures/structure/synthetic-house.json: controls 25->25 rooms 3->3 Key-pseudonyms=6 self_check ok
+keypaths: house 65 × controls/<id>/<Key>, 9 × globalStates/<Key>; edge-cases 4 × controls/<id>/<Key>
+```
+
+Every control, room and category survives, with its type. `DIFF` now means: state names the spec
+does not document for the control's type became `Key …` (the brief's rule). In the house entry that
+is 74 names (65 control states, 9 global states): real firmware sends many states the spec does not
+document, and their event-table values will read `0` in a new recording. `edge-cases.json` loses
+its one room, whose key `r0000000-…` is not a uuid. The house's `{'host': 150, 'serial': 150}` is,
+as before, the self-check of an already-anonymised file re-anonymised (it was 151 before; `caller`
+and `mailer` are no longer in the output).
+
+## C6. Gates (this session, on `c4842a9`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+4066 passed in 526.99s (0:08:46)
+
+uv run --frozen python scripts/check_coverage.py
+ 100.00 %  src/aioloxone/_anonymise_schema.py  (statements 62, missing 0)
+  95.32 %  src/aioloxone/anonymise.py  (statements 1010, missing 32)
+check_coverage: OK - all 63 modules are above 95.00 %.
+
+uv run --frozen mypy
+Success: no issues found in 186 source files
+
+uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+187 files already formatted
+
+uv run --frozen prek run --all-files
+all 18 hooks Passed (ruff, ruff format, gitleaks, mypy --strict, protected files, guard parity,
+agent files, provenance gate, pytest fast subset, …); exit 0; git status empty afterwards
+
+PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml PROVENANCE_TARGETS="src tests" \
+  uv run --frozen --no-sync scripts/provenance/run_gate.sh
+177 file(s) scanned, 0 over threshold (exact > 0.00 %, shape > 1.00 %).
+  scan similarity: ran, flagged 0
+  scan citations: ran, flagged 18
+```
+
+The 18 citation hits are the same as in B4 (`tests/r3/**`, `tests/meta/test_guard_budget.py` and
+package `__init__`/`__main__` docstrings); no file of this round is among them. Coverage of
+`anonymise.py` sits at 95.32 %, close to the line: the 32 missed statements are older text-frame and
+`msInfo` branches plus three defensive returns in the walk.
+
+## C7. Owner decisions and open points
+
+* **Undocumented firmware states.** The house entry has 74 state names the spec does not document
+  (65 on controls, 9 in `globalStates`). A new recording writes them as `Key …` and their event-table
+  values as `0`/`Text …`. That is the brief's rule; it costs replay realism for those states. The
+  remedy is spec work (document the states), not an anonymiser exception.
+* **Built-in icons.** No icon vocabulary is documented, so every room `image` except
+  `Icons/<uuid>.png` becomes a pseudonym. If the owner wants built-in names kept, the list has to be
+  documented in `docs/spec/structure.md` first; `_BUILTIN_ICONS` then takes it.
+* **Number bounds that are policy.** `defaultRating` 0–10, `colorShade` 0–100,
+  `weatherFieldTypes[].id` 0–999, `tempUnit`/`miniserverType` 0–9 and `userRights` 0–2³²−1 are not
+  in the documents; SR-5.6 and SR-6.1 fix the statistic and restriction ranges. A real value outside a
+  policy bound is dropped, not leaked.
+* Still open from P.11a/P.11b: OS-4 (yank or delete the 0.1.0 sdist), patch 50 (unchanged), retiring
+  the recording, Q2 (bare four-digit text values). P.11b's Q1 is answered by this round (option b).
+
+## C8. What I did not do
+
+* Did not edit `tests/corpus/house-2026-11-11` or anything under `tests/fixtures/recorded/`, and did
+  not touch a protected path. No new owner patch.
+* Did not change the weather or daytimer tables (owner ruling 2026-12-06).
+* Did not add per-state value ranges: the spec documents none, so a documented state's value-table
+  number is still kept whatever it is (design §7).
+* No LAN, no traffic recorded, every `uv` command with `--frozen`, no push.
