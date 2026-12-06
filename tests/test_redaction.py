@@ -443,19 +443,24 @@ def test_the_resolved_target_is_never_published_unredacted() -> None:
 
 def test_raw_document_blocks_are_never_copied() -> None:
     """CG-G10-6 rule 3: ``to_jsonable`` refuses them, ``redacted_payload`` leaves them out."""
-    from dataclasses import dataclass
-
-    @dataclass(frozen=True, slots=True, kw_only=True)
-    class Control:  # Owner resolution is by class name, so this stands in for the model's Control.
-        name: str
-        raw: dict[str, object]
-        details: dict[str, object]
+    from aioloxone.structure import model
 
     with pytest.raises(TypeError, match="whole-document payload"):
-        to_jsonable(Control(name="x", raw={"whole": "document"}, details={"d": 1}))
-    payload = redact(Control(name="x", raw={"whole": "document"}, details={"d": SENTINEL}))
+        to_jsonable(model.Control(uuid=UUID, name="x", raw={"whole": "document"}, details={"d": 1}))
+    payload = redact(model.Control(uuid=UUID, name="x", raw={"whole": "document"}, details={"d": SENTINEL}))
     # The blocks are left out; the name sits on the never-shown floor.
-    assert payload == {"name": REDACTION_MARKER}
+    assert "raw" not in payload
+    assert "details" not in payload
+    assert payload["name"] == REDACTION_MARKER
+    assert SENTINEL not in json.dumps(payload)
+    # A stand-in class spelled like the model's is not the model's record: refused.
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class Control:  # Owner resolution by class name alone would take this for the model's.
+        name: str
+
+    with pytest.raises(TypeError, match="no registered redaction owner"):
+        redact(Control(name="x"))
 
 
 @given(
@@ -1076,12 +1081,33 @@ def test_a_brand_new_unregistered_dataclass_is_refused_by_default() -> None:
 # ---------------------------------------------------------------------------------
 
 
-def test_a_field_an_allow_listed_record_grows_carries_the_marker() -> None:
-    """An allow-listed owner publishes only what it lists — a new field gets the marker.
+def test_a_field_an_allow_listed_record_does_not_list_carries_the_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An allow-listed owner publishes only what it lists — anything else gets the marker.
 
-    ``Room`` is allow-listed. A subclass resolves to the same owner, so the
-    field it adds is unlisted and must arrive as the marker, while the listed
-    identity next to it stays readable.
+    The library's own ``Room`` lists ``image``; take it off the list and the
+    same record must publish the marker there, while the listed identity next
+    to it stays readable. This is what a field the record grows later meets.
+    """
+    from aioloxone.structure.model import Room
+
+    room = Room(uuid=UUID, name="x", image="IMAGE-SENTINEL")
+    assert redact(room)["image"] == "IMAGE-SENTINEL"
+    monkeypatch.setitem(
+        cast("dict[str, frozenset[str]]", redaction._ALLOWED_FIELDS),  # noqa: SLF001 - the test edits one rule table to isolate another rule
+        "room",
+        frozenset({"default_rating", "uuid"}),
+    )
+    payload = redact(room)
+    assert payload["image"] == REDACTION_MARKER
+    assert payload["uuid"] == UUID
+
+
+def test_a_consumer_subclass_of_an_allow_listed_record_is_refused() -> None:
+    """Fail-closed (fix round P.5d): only the library's exact record types are published.
+
+    A consumer's subclass resolves to its base's owner, but it can add,
+    substitute or filter any value, so the shareable payload refuses it whole
+    and names only its class. The unredacted opt-out is unchanged.
     """
     from aioloxone.structure.model import Room
 
@@ -1089,11 +1115,21 @@ def test_a_field_an_allow_listed_record_grows_carries_the_marker() -> None:
     class GrownRoom(Room):
         note: str = "GROWN-FIELD-SENTINEL"
 
-    grown = GrownRoom(uuid=UUID, name="x")
+    grown = GrownRoom(uuid=UUID, name=SENTINEL)
     assert owner_of(grown) == "room"
-    payload = redact(grown)
-    assert payload["note"] == REDACTION_MARKER
-    assert payload["uuid"] == UUID
+    _assert_refused_everywhere(grown, "GrownRoom")
+    assert to_jsonable(grown)["note"] == "GROWN-FIELD-SENTINEL"
+
+
+def _assert_refused_everywhere(record: object, name: str) -> None:
+    """Both shareable APIs refuse ``record`` directly and inside dict, list and tuple wrappers."""
+    for wrapped in (record, {"x": record}, [record], (record,)):
+        for shareable in (redacted_payload, lambda obj: to_jsonable(obj, redact=True)):
+            with pytest.raises(TypeError, match=f"{name} has no registered redaction owner") as refused:
+                shareable(wrapped)
+            message = str(refused.value)
+            assert SENTINEL not in message
+            assert "SENTINEL" not in message
 
 
 #: Names on the never-shown floor that the ``target`` owner's own marks do not
@@ -1102,29 +1138,75 @@ def test_a_field_an_allow_listed_record_grows_carries_the_marker() -> None:
 _FLOOR_ONLY_FIELDS: tuple[str, ...] = ("ip", "mac", "message", "name", "snr", "title", "user")
 
 
-def test_the_never_shown_floor_marks_a_field_no_table_marks() -> None:
-    """A floor name on a registered owner is marked though no table lists it."""
+def test_the_never_shown_floor_marks_a_field_no_table_marks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A floor name is marked though no table marks it and the allow-list lists it.
+
+    The floor sits under every owner: take ``room.name`` out of SR-7.5's
+    project names and put ``name`` on the room's allow-list, and the library's
+    own ``Room`` must still publish the marker for its name.
+    """
+    from aioloxone.structure.model import Room
+
+    monkeypatch.setattr(redaction, "_PROJECT_NAMES", redaction._PROJECT_NAMES - {"room.name"})  # noqa: SLF001 - the test edits one rule table to isolate another rule
+    monkeypatch.setitem(
+        cast("dict[str, frozenset[str]]", redaction._ALLOWED_FIELDS),  # noqa: SLF001 - the test edits one rule table to isolate another rule
+        "room",
+        redaction._ALLOWED_FIELDS["room"] | {"name"},  # noqa: SLF001 - the test edits one rule table to isolate another rule
+    )
+    assert not is_marked("room", "name")  # no table marks it: only the floor does
+    assert redaction.is_allowed_field("room", "name")
+    payload = redact(Room(uuid=UUID, name=SENTINEL, image="not-on-the-floor"))
+    assert payload["name"] == REDACTION_MARKER
+    # The floor is a list of names, not a blanket: a field off it passes.
+    assert payload["image"] == "not-on-the-floor"
+
+
+def test_a_consumer_target_subclass_with_a_metadata_dict_is_refused() -> None:
+    """P.5c finding 1's probe: a ``Target`` subclass carrying an ordinary mapping field.
+
+    Its canaries sat under owner-named keys; the P.5c walk published them
+    verbatim. A consumer subclass has no redacted payload at all now.
+    """
 
     @dataclass(frozen=True, slots=True, kw_only=True)
-    class FloorTarget(Target):
-        ip: str = "FLOOR-ip"
-        mac: str = "FLOOR-mac"
-        message: str = "FLOOR-message"
-        name: str = "FLOOR-name"
-        snr: str = "FLOOR-snr"
-        title: str = "FLOOR-title"
-        user: str = "FLOOR-user"
-        note: str = "not-on-the-floor"
+    class MetadataTarget(Target):
+        metadata: dict[str, Any]
 
-    record = FloorTarget(host="h.invalid", port=1)
-    assert owner_of(record) == "target"
-    for name in _FLOOR_ONLY_FIELDS:
-        assert not is_marked("target", name), name  # no table marks it: only the floor does
+    record = MetadataTarget(
+        host="h.invalid",
+        port=1,
+        metadata={
+            "token_data": {"token": SENTINEL},
+            "ms_info": {"project_name": SENTINEL},
+            "current_user": {"name": SENTINEL},
+            "operating_modes": {"0": SENTINEL},
+        },
+    )
+    _assert_refused_everywhere(record, "MetadataTarget")
+    with pytest.raises(TypeError, match="never safe to serialise"):
+        to_jsonable(record)
+
+
+def test_an_ordinary_mapping_field_keeps_the_owner_rules() -> None:
+    """Only keyed-identity fields treat their keys as data (fix round P.5d, item 1).
+
+    ``WeatherServerInfo.formats`` is an ordinary mapping field: a key under it
+    that names an owner still puts that owner's marks in force, exactly as in
+    a caller's plain dict. Its ``states`` field is keyed by state name and
+    keeps its state uuids.
+    """
+    from aioloxone.structure.model import WeatherServerInfo
+
+    record = WeatherServerInfo(
+        formats=cast("Any", {"ms_info": {"project_name": SENTINEL}, "token_data": {"token": SENTINEL}}),
+        states={"name": UUID, "token_data": UUID},
+    )
     payload = redact(record)
-    for name in _FLOOR_ONLY_FIELDS:
-        assert payload[name] == REDACTION_MARKER, name
-    # The floor is a list of names, not a blanket: a field off it passes.
-    assert payload["note"] == "not-on-the-floor"
+    assert payload["formats"]["ms_info"]["project_name"] == REDACTION_MARKER
+    assert payload["formats"]["token_data"]["token"] == REDACTION_MARKER
+    assert payload["states"] == {"name": UUID, "token_data": UUID}
+    assert SENTINEL not in json.dumps(payload)
+    assert payload["formats"] == redact({"formats": record.formats})["formats"]
 
 
 def test_the_never_shown_floor_applies_to_dataclass_fields_only() -> None:
@@ -1168,15 +1250,28 @@ _VISIBLE_FIELDS: dict[str, frozenset[str]] = {
 
 
 @pytest.mark.parametrize("cls", _mark_table_records(), ids=lambda cls: cls.__name__)
-def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(cls: type[object]) -> None:
+def test_a_secret_record_publishes_exactly_its_visible_fields(cls: type[object]) -> None:
     """The six records of :func:`_mark_table_records` publish exactly their visible fields.
 
-    A consumer's ``@dataclass`` subclass regenerates the repr, but it still
-    resolves to the base's owner; the field it adds — a password, a code, an
-    address — must arrive as the marker, not verbatim. The fields that carry
-    a value are exactly the expected visible set: a field dropped from an
-    allow-list fails this as surely as a field added to it. ``Target``
-    publishes by marks, not by an allow-list, and is not covered here.
+    The fields that carry a value are exactly the expected visible set: a
+    field dropped from an allow-list fails this as surely as a field added to
+    it. ``Target`` publishes by marks, not by an allow-list, and is not
+    covered here.
+    """
+    payload = redact(_probe(cls))
+    shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
+    assert shown == _VISIBLE_FIELDS[cls.__name__]
+    # What the record's own repr shows is exactly what its payload shows.
+    assert all(f"PERSONAL-{name}-SENTINEL" in repr(_probe(cls)) for name in shown), shown
+
+
+@pytest.mark.parametrize("cls", _mark_table_records(), ids=lambda cls: cls.__name__)
+def test_a_consumer_subclass_of_a_secret_record_is_refused(cls: type[object]) -> None:
+    """A consumer's ``@dataclass`` subclass regenerates the repr and can add a password field.
+
+    It resolves to its base's owner, yet it is not the library's record, so
+    the shareable payload refuses it whole (fix round P.5d) instead of
+    judging the field it added.
     """
     from dataclasses import field, make_dataclass
 
@@ -1189,12 +1284,7 @@ def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(
     )
     probe = _probe(grown_cls)
     assert owner_of(probe) == owner_of(_probe(cls))
-    payload = redact(probe)
-    assert payload["grown"] == REDACTION_MARKER
-    # What the record's own repr shows is exactly what its payload shows.
-    shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
-    assert shown == _VISIBLE_FIELDS[cls.__name__]
-    assert all(f"PERSONAL-{name}-SENTINEL" in repr(_probe(cls)) for name in shown), shown
+    _assert_refused_everywhere(probe, grown_cls.__name__)
 
 
 def test_the_owner_resolution_helpers_stay_public() -> None:
@@ -1259,29 +1349,94 @@ def _titled_room_structure() -> Any:
     return Structure(rooms={UUID: TitledRoom(uuid=UUID, name=SENTINEL)})
 
 
-def test_a_typed_floor_field_inside_a_structure_carries_the_marker() -> None:
-    """The floor and the allow-list see a room's fields while the room is still a Room.
+def test_a_room_subclass_inside_a_structure_is_refused() -> None:
+    """P.5b's probe: a room subclass that grew ``title``, held by the library's structure.
 
-    Until P.5c the structure handed the serialiser its lean dict, so a field a
-    room subclass grew reached the payload as plain data.
+    Until P.5c the structure's lean dict published the title as plain data;
+    P.5c marked it. A consumer record is not the library's, so the structure
+    holding one has no shareable payload (fix round P.5d).
     """
-    structure = _titled_room_structure()
-    for payload in (redact(structure), cast("dict[str, Any]", to_jsonable(structure, redact=True))):
-        room = payload["rooms"][UUID]
-        assert room["title"] == REDACTION_MARKER
-        assert room["name"] == REDACTION_MARKER
-        assert room["uuid"] == UUID
-        assert SENTINEL not in json.dumps(payload)
+    _assert_refused_everywhere(_titled_room_structure(), "TitledRoom")
 
 
-def test_a_typed_floor_field_inside_a_snapshot_structure_carries_the_marker() -> None:
+def test_a_room_subclass_inside_a_snapshot_structure_is_refused() -> None:
     """The same room, one level further down: a snapshot's structure."""
     from aioloxone.contract import Snapshot
 
-    snapshot = Snapshot(structure=_titled_room_structure(), states={})
-    payload = redact(snapshot)
-    assert payload["structure"]["rooms"][UUID]["title"] == REDACTION_MARKER
-    assert SENTINEL not in json.dumps(payload)
+    _assert_refused_everywhere(Snapshot(structure=_titled_room_structure(), states={}), "TitledRoom")
+
+
+def test_the_library_room_inside_a_structure_and_a_snapshot_is_marked() -> None:
+    """The library's own records publish by their fields at every depth.
+
+    A room in a structure, the same structure in a snapshot and the snapshot's
+    state map: names marked, uuids readable, state uuids kept as keys.
+    """
+    from datetime import UTC, datetime
+
+    from aioloxone.contract import Snapshot, StateValue
+    from aioloxone.structure.model import Room, Structure
+
+    structure = Structure(rooms={UUID: Room(uuid=UUID, name=SENTINEL)}, operating_modes={0: SENTINEL})
+    state = StateValue(value=1.0, ts=datetime(2026, 12, 6, tzinfo=UTC), confirmed=True)
+    snapshot = Snapshot(structure=structure, states={UUID: state})
+    for payload in (
+        redact(structure),
+        redact(snapshot)["structure"],
+        cast("list[Any]", redacted_payload([snapshot]))[0]["structure"],
+    ):
+        assert payload["rooms"][UUID] == {"uuid": UUID, "name": REDACTION_MARKER, "image": None, "default_rating": None}
+        assert payload["operating_modes"] == {"0": REDACTION_MARKER}
+        assert "index" not in payload
+        assert SENTINEL not in json.dumps(payload)
+    assert redact(snapshot)["states"] == {UUID: to_jsonable(state)}
+
+
+def test_a_room_subclass_whose_lean_view_substitutes_a_value_is_refused() -> None:
+    """P.5c finding 2's first probe: a registered record with its own substituted view.
+
+    The P.5c walk used the view's keys to read the original attributes and
+    published the image the view replaced. The shareable payload never asks
+    a consumer's view: it refuses the record.
+    """
+    from aioloxone.structure.model import Room
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class GenericImageRoom(Room):
+        def to_jsonable(self) -> dict[str, Any]:
+            return {"uuid": self.uuid, "image": "generic.svg"}
+
+    room = GenericImageRoom(uuid=UUID, name="x", image=SENTINEL)
+    _assert_refused_everywhere(room, "GenericImageRoom")
+    # The unredacted mode keeps its projection.
+    assert to_jsonable(room) == {"uuid": UUID, "image": "generic.svg"}
+
+
+def test_a_structure_subclass_whose_lean_view_filters_rooms_is_refused() -> None:
+    """P.5c finding 2's second probe: a structure view that deliberately drops its rooms."""
+    from aioloxone.structure.model import Room, Structure
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class RoomlessStructure(Structure):
+        def to_jsonable(self) -> dict[str, Any]:
+            view = Structure.to_jsonable(self)
+            view["rooms"] = {}
+            return view
+
+    structure = RoomlessStructure(rooms={UUID: Room(uuid=UUID, name="x", image=SENTINEL)})
+    _assert_refused_everywhere(structure, "RoomlessStructure")
+    assert to_jsonable(structure)["rooms"] == {}
+
+
+def test_an_object_with_its_own_view_is_refused_under_redact() -> None:
+    """A non-dataclass ``to_jsonable()`` the library does not own has no shareable payload."""
+
+    class OwnView:
+        def to_jsonable(self) -> dict[str, Any]:
+            return {"image": SENTINEL}
+
+    _assert_refused_everywhere(OwnView(), "OwnView")
+    assert to_jsonable(OwnView()) == {"image": SENTINEL}
 
 
 def test_parsed_names_under_a_colliding_key_never_reach_the_payload() -> None:
@@ -1346,26 +1501,21 @@ def test_the_redacted_structure_keeps_the_lean_view_shape() -> None:
     assert payload["rooms"][UUID].keys() == plain["rooms"][UUID].keys()
 
 
-def test_a_structure_subclass_is_judged_by_the_structure_allow_list() -> None:
-    """A consumer subclass of the structure resolves to its base, not to a name of its own.
+def test_a_structure_subclass_is_refused() -> None:
+    """A consumer subclass of the structure resolves to its base's owner, and is refused.
 
-    Resolving to an unregistered name sent it back to the lean dict, where the
-    field it grew and every typed room inside it travelled verbatim.
+    P.5c judged it by the structure's allow-list; a subclass can still filter
+    or substitute what it holds, so fail-closed refuses it (fix round P.5d).
     """
-    from aioloxone.structure.model import Structure
-
-    base = _titled_room_structure()
+    from aioloxone.structure.model import Room, Structure
 
     @dataclass(frozen=True, slots=True, kw_only=True)
     class NotedStructure(Structure):
         note: str = SENTINEL
 
-    structure = NotedStructure(rooms=base.rooms)
+    structure = NotedStructure(rooms={UUID: Room(uuid=UUID, name=SENTINEL)})
     assert owner_of(structure) == "structure"
-    payload = redact(structure)
-    assert payload["note"] == REDACTION_MARKER
-    assert payload["rooms"][UUID]["title"] == REDACTION_MARKER
-    assert SENTINEL not in json.dumps(payload)
+    _assert_refused_everywhere(structure, "NotedStructure")
 
 
 def test_the_entry_sections_are_the_structure_record_maps() -> None:
@@ -1387,3 +1537,63 @@ def test_the_entry_sections_are_the_structure_record_maps() -> None:
         assert redaction.holds_entries(name), name
     for name in ("states", "operating_modes", "ms_info", "global_states", "uuid"):
         assert not redaction.holds_entries(name), name
+
+
+# ---------------------------------------------------------------------------------------
+# Fix round P.5d: entry keys are data, judged before the raw and whole-section rules
+# ---------------------------------------------------------------------------------------
+
+#: File keys spelled like the raw media-server section and the whole-document
+#: blocks; the parser accepts any string entry key.
+_SECTION_SPELLED_KEYS = ("mediaServer", "raw", "details")
+
+
+def _section_keyed_document(key: str) -> dict[str, Any]:
+    """A synthetic document whose room, category and control sit under ``key``."""
+    document = _colliding_document()
+    for section in ("rooms", "cats", "messageCenter"):
+        document[section] = {key: document[section][COLLIDING_KEY]}
+    control = {**document["controls"][COLLIDING_KEY], "uuidAction": key, "room": key, "cat": key}
+    document["controls"] = {key: control}
+    return document
+
+
+@pytest.mark.parametrize("key", _SECTION_SPELLED_KEYS)
+def test_a_control_keyed_like_a_raw_section_stays_a_control(key: str) -> None:
+    """Mirror of the integration's device diagnostics for a control filed under ``mediaServer``.
+
+    ``redacted_payload(structure)["all_controls"][uuid]`` must be the control's
+    dict — names marked, state uuids intact — not one marker and not dropped
+    (P.5c finding 3). The raw media-server section itself stays marked whole.
+    """
+    structure = parse_structure(_section_keyed_document(key))
+    control = structure.all_controls[key]
+    payload = cast("dict[str, Any]", redacted_payload(structure))
+    entry = payload["all_controls"][control.uuid]
+    assert isinstance(entry, dict)
+    assert entry["name"] == REDACTION_MARKER
+    assert entry["room"]["name"] == REDACTION_MARKER
+    assert entry["category"]["name"] == REDACTION_MARKER
+    assert entry["uuid_action"] == key
+    assert entry["states"] == FLOOR_STATES
+    for section in ("rooms", "categories", "controls", "message_center"):
+        assert isinstance(payload[section][key], dict), section
+        assert payload[section][key]["name"] == REDACTION_MARKER, section
+    assert SENTINEL not in json.dumps(payload)
+    # The caller's lean dict of the same structure keeps the entry too. Plain
+    # data has no class, so its state map is judged by key and may mark more
+    # (a state called ``name``) — never less.
+    lean = redact(structure.to_jsonable())
+    assert {k: v for k, v in lean["all_controls"][key].items() if k != "states"} == {
+        k: v for k, v in entry.items() if k != "states"
+    }
+    assert SENTINEL not in json.dumps(lean)
+
+
+def test_the_raw_media_server_section_is_still_marked_whole() -> None:
+    """The whole-section rule keeps applying to the actual raw ``mediaServer`` section."""
+    document = {"mediaServer": {"aa:bb": {"host": SENTINEL, "nested": [SENTINEL, {"x": SENTINEL}]}}}
+    payload = redact(document)
+    assert payload == {
+        "mediaServer": {"aa:bb": {"host": REDACTION_MARKER, "nested": [REDACTION_MARKER, {"x": REDACTION_MARKER}]}}
+    }

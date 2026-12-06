@@ -1047,6 +1047,10 @@ def _convert(node: object, *, redact: bool, owner: str, container: str, entries:
 def _convert_object(node: object, *, redact: bool, owner: str, container: str) -> Any:
     """Convert an object: its own lean view, then its fields, then refuse.
 
+    That order is the unredacted walk. The shareable walk (``redact=True``)
+    never asks a view: :func:`_convert_owned_record` publishes the library's
+    own records by their declared fields and refuses everything else.
+
     An object that says how it is published is asked **first**, before anything
     of it is walked: a parsed structure or a control carries the raw document,
     sets and unparsable details on purpose, and its lean view is the promise
@@ -1067,26 +1071,56 @@ def _convert_object(node: object, *, redact: bool, owner: str, container: str) -
         TypeError: For anything outside the contract's shapes, including a
             ``to_jsonable()`` that returns the object itself.
     """
+    if redact:
+        return _convert_owned_record(node)
     lean = _own_lean_view(node)
     if lean is not None:
         view = lean()
         if view is node:
             _refuse_self_view(type(node).__name__)
-        if (
-            redact
-            and is_dataclass(node)
-            and redaction.has_registered_owner(redaction.owner_of(node))
-            and isinstance(view, Mapping)
-        ):
-            # Fix round P.5c: the lean view is plain dicts, and a plain dict
-            # has lost the classes the floor and the allow-lists judge. Walk
-            # the record itself, limited to the fields its lean view publishes,
-            # so every room, category and control is still a typed record.
-            return _convert_dataclass(node, redact=True, published=frozenset(view))
         return _convert(view, redact=redact, owner=owner, container=container)
     if is_dataclass(node) and not isinstance(node, type):
         return _convert_dataclass(node, redact=redact)
     return _refuse_foreign(node)
+
+
+def _convert_owned_record(node: object) -> Any:
+    """Convert an object for the shareable payload: the library's own records only.
+
+    Fail-closed and schema-driven (fix round P.5d): under ``redact=True`` the
+    walk publishes a record only when its exact class is one of this
+    library's own dataclasses with a registered owner, field by declared
+    field — never through a ``to_jsonable()``, because a view's plain dicts
+    have lost the class the allow-list and the floor judge. A consumer's
+    subclass of a registered record, a dataclass of its own and any object
+    offering its own lean view is refused whole, naming only its class: a
+    subclass can substitute, filter or add any value, and nothing short of
+    the declared fields says which.
+
+    Args:
+        node: The object reached by the redacted walk.
+
+    Returns:
+        The record's redacted payload.
+
+    Raises:
+        TypeError: For anything that is not one of the library's own
+            registered record types.
+    """
+    record = is_dataclass(node) and not isinstance(node, type)
+    if record and _library_owned(type(node)):
+        return _convert_dataclass(node, redact=True)
+    if record and redaction.refuses_serialisation(redaction.owner_of(node)):
+        _refuse_never_serialised(type(node).__name__)
+    if record or _own_lean_view(node) is not None:
+        _refuse_unregistered(type(node).__name__)
+    return _refuse_foreign(node)
+
+
+def _library_owned(cls: type) -> bool:
+    """Return whether ``cls`` is defined by this library, not by a consumer."""
+    module = cls.__module__
+    return module == "aioloxone" or module.startswith("aioloxone.")
 
 
 def _own_lean_view(node: object) -> Callable[[], object] | None:
@@ -1156,6 +1190,13 @@ def _convert_mapping(
     out: dict[str, Any] = {}
     for key, value in node.items():
         name = key if isinstance(key, str) else _json_key(key)
+        if redact and keyed_entries:
+            # An entry key is data — a uuid, a file key, a state name — so it
+            # is judged before the raw-block and whole-section rules, which
+            # are about field names (fix round P.5d: a control filed under
+            # ``mediaServer`` stays a control, not one marker).
+            out[name] = _convert(value, redact=True, owner=owner, container="")
+            continue
         if redaction.is_raw_block(owner, name):
             if not redact:
                 _refuse_raw(key)
@@ -1194,8 +1235,15 @@ def _mark_every_leaf(value: object) -> Any:
 
 _OMIT_FIELD: Final = object()
 
+#: Fields a library record's lean view leaves out that are not whole-document
+#: blocks: the parsed structure's ``index`` (`structure.md` SR-1.8). The
+#: redacted walk reads the record's fields instead of its view, so it keeps
+#: the same exclusions here; ``raw`` and ``details`` are left out everywhere
+#: by :func:`redaction.is_raw_block`.
+_LEAN_OMITTED: Final[Mapping[str, frozenset[str]]] = {"structure": frozenset({"index"})}
 
-def _convert_dataclass(node: object, *, redact: bool, published: frozenset[str] | None = None) -> dict[str, Any]:
+
+def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
     """Convert a contract dataclass (or a model dataclass) to a dict.
 
     Private fields (``_``-prefixed) are not part of the published shape —
@@ -1208,10 +1256,10 @@ def _convert_dataclass(node: object, *, redact: bool, published: frozenset[str] 
     owner that publishes by allow-list emits only its listed fields;
     anything unlisted carries the marker.
 
-    ``published`` limits the walk to the fields a record's own lean view
-    publishes (`structure.md` SR-1.8): a parsed structure's ``index`` and
-    ``raw`` stay out of the redacted payload exactly as they stay out of
-    the lean view (fix round P.5c).
+    Under ``redact=True`` a record's lean-view exclusions hold as well
+    (`structure.md` SR-1.8): a parsed structure's ``index`` stays out of the
+    redacted payload exactly as it stays out of the lean view, and ``raw``
+    and ``details`` are whole-document blocks wherever they sit.
     """
     owner = redaction.owner_of(node)
     if redaction.refuses_serialisation(owner):
@@ -1227,7 +1275,7 @@ def _convert_dataclass(node: object, *, redact: bool, published: frozenset[str] 
         out["type"] = tag
     for field_ in fields(cast("Any", node)):
         # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
-        if published is not None and field_.name not in published:
+        if redact and field_.name in _LEAN_OMITTED.get(owner, frozenset()):
             continue
         value = _dataclass_field(node, field_, owner=owner, redact=redact)
         if value is not _OMIT_FIELD:
@@ -1265,7 +1313,10 @@ def _dataclass_field(node: object, field_: Any, *, owner: str, redact: bool) -> 
         # Same shape, same names, marker: an unlisted field — including one
         # the record grows later — never carries a value onward.
         return redaction.REDACTION_MARKER
-    return _convert(value, redact=redact, owner=owner, container=field_.name, entries=redact)
+    # Only a field that stores keyed identities or state uuids has data keys;
+    # an ordinary mapping field keeps the owner and container rules.
+    keyed = redact and redaction.holds_keyed_entries(owner, field_.name)
+    return _convert(value, redact=redact, owner=owner, container=field_.name, entries=keyed)
 
 
 def _refuse_foreign(node: object) -> Any:
@@ -1308,7 +1359,7 @@ def _refuse_self_view(name: str) -> None:
 
 
 def _refuse_unregistered(name: str) -> None:
-    """Refuse a dataclass the redaction rule set has no owner for.
+    """Refuse a record the redaction rule set does not own.
 
     Raises:
         TypeError: Always — default-deny (owner ruling 2026-12-06, the
@@ -1319,9 +1370,9 @@ def _refuse_unregistered(name: str) -> None:
     """
     msg = (
         f"to_jsonable: a {name} has no registered redaction owner, so it has no redacted"
-        " payload (default-deny, owner ruling 2026-12-06, docs/contract.md §Serialisation);"
-        " pass the plain values you mean, or register the record's owner and shown fields"
-        " in aioloxone.redaction"
+        " payload (default-deny, owner ruling 2026-12-06, docs/contract.md §Serialisation:"
+        " only aioloxone's own record types, exactly, are published, and a subclass or a"
+        " custom to_jsonable() is refused); pass the plain values you mean"
     )
     raise TypeError(msg)
 

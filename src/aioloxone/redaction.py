@@ -83,6 +83,7 @@ __all__ = [
     "has_registered_owner",
     "hidden_repr",
     "holds_entries",
+    "holds_keyed_entries",
     "is_allowed_field",
     "is_marked",
     "is_never_shown_field",
@@ -394,10 +395,11 @@ _NEVER_SERIALISED_OWNERS: Final[frozenset[str]] = frozenset({"secured_details", 
 _REFUSAL_OWNERS: Final[frozenset[str]] = _UNREDACTABLE_OWNERS | _NEVER_SERIALISED_OWNERS
 
 #: What a **class** name is matched against in :func:`owner_of`. The
-#: allow-listed owners join it (fix round P.5c) so a subclass of a record
-#: that publishes by allow-list — a ``Structure`` subclass, say — is judged
-#: by its base's list, and the field it adds carries the marker, instead of
-#: resolving to an unregistered name of its own.
+#: allow-listed owners join it (fix round P.5c) so the library's own
+#: per-type subclasses — every registered control type is a ``Control`` —
+#: are judged by their base's list. A consumer's subclass resolves the same
+#: way, but the redacted walk refuses it before its owner is asked (fix
+#: round P.5d: only the library's own record types are published).
 _CLASS_OWNERS: Final[frozenset[str]] = _OWNERS | _REFUSAL_OWNERS | frozenset(_ALLOWED_FIELDS)
 
 
@@ -562,6 +564,34 @@ def holds_entries(container: str) -> bool:
         True when the mapping's keys name entries rather than fields.
     """
     return container in _ENTRY_CONTAINERS
+
+
+#: The typed record fields whose mapping keys are data — keyed identities
+#: (uuids, file keys) or Loxone state names whose values are state uuids —
+#: by owner (fix round P.5d). Every other mapping-valued field is an ordinary
+#: mapping and keeps the owner and container rules of :func:`owner_hint`.
+_KEYED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+    "structure": _ENTRY_CONTAINERS,
+    "control": frozenset({"states"}),
+    "global_states": frozenset({"states"}),
+    "message_center_entry": frozenset({"states"}),
+    "weather_server_info": frozenset({"states"}),
+    "snapshot": frozenset({"states"}),
+}
+
+
+def holds_keyed_entries(owner: str, field_name: str) -> bool:
+    """Return whether the record field ``owner.field_name`` maps data keys to entries.
+
+    Args:
+        owner: The redaction owner of the record.
+        field_name: The mapping-valued field.
+
+    Returns:
+        True when the field's keys are identities or state names; False for an
+        ordinary mapping field, whose keys keep naming owners.
+    """
+    return field_name in _KEYED_FIELDS.get(owner, frozenset())
 
 
 def _singular(key: str) -> str:
