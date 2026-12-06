@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -186,6 +188,39 @@ async def test_raw_exits_when_the_output_pipe_is_closed(house_fake: FakeMiniserv
     )
     assert status == 0
     # the token is still killed on this exit path (docs/cli.md: success and error alike)
+    commands = [sent.command for sent in house_fake.sent]
+    assert commands
+    assert "killtoken" in commands[-1]
+
+
+async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: FakeMiniserver, password: None) -> None:
+    """L.5b item 1 (m29): the reader going away ends the listen without a next line.
+
+    ``| head`` closes the pipe after its lines and a healthy keepalive
+    produces no event, so the closed pipe must be watched on the descriptor
+    itself; the write-path ``BrokenPipeError`` alone leaves a quiet stream
+    listening forever.
+    """
+    from .conftest import nfc_state
+
+    read_fd, write_fd = os.pipe()
+    writer = os.fdopen(write_fd, "w")
+    loop = asyncio.get_running_loop()
+    listen = asyncio.create_task(
+        run(cli_args(house_fake, "raw", "--uuid", nfc_state("codeDate")), out=writer, stdin=io.StringIO())
+    )
+    try:
+        await loop.run_in_executor(None, os.read, read_fd, 65536)  # the first lines are out
+        await asyncio.sleep(0.3)  # let any still-queued line flush before the reader goes
+        os.close(read_fd)  # head exits; the stream stays quiet from here
+        status = await asyncio.wait_for(listen, timeout=15)
+    finally:
+        if not listen.done():
+            listen.cancel()
+        writer.close()
+        with contextlib.suppress(OSError):
+            os.close(read_fd)
+    assert status == 0
     commands = [sent.command for sent in house_fake.sent]
     assert commands
     assert "killtoken" in commands[-1]

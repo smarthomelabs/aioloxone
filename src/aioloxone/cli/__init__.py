@@ -29,6 +29,8 @@ import getpass
 import json
 import os
 import secrets
+import select
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
@@ -67,6 +69,8 @@ _EXIT_ERROR: Final[int] = 1
 #: ``discover`` found nothing; distinct from argparse's usage error (2).
 _EXIT_NOT_FOUND: Final[int] = 3
 _EXIT_INTERRUPTED: Final[int] = 130
+#: How often the hangup watcher re-checks the output pipe (m29, L.5b item 1).
+_HANGUP_POLL_SECONDS: Final[float] = 0.1
 
 
 def _connection_options(parser: argparse.ArgumentParser) -> None:
@@ -196,12 +200,14 @@ def _state_uuids(structure: Structure, selected: frozenset[str] | None) -> list[
 
 
 def _silence_closed_pipe(stream: TextIO) -> None:
-    """Point the output stream at devnull after its reader closed (m29).
+    """Point the process's own stdout at devnull after its reader closed (m29).
 
     Buffered text would otherwise make the interpreter's shutdown flush fail
     too, and a failed exit-time flush is reported on stderr and changes the
-    exit status.  A stream with no file descriptor (a test ``StringIO``)
-    raises and is left as it is.
+    exit status.  Only a stdout this process owns is redirected: a caller's
+    ``run(out=…)`` stream keeps its descriptor (L.5b item 6) — the call site
+    passes ``out`` through only when it *is* ``sys.stdout``.  A stream with
+    no file descriptor (a test ``StringIO``) raises and is left as it is.
     """
     with contextlib.suppress(OSError, ValueError):
         devnull = os.open(os.devnull, os.O_WRONLY)
@@ -211,20 +217,108 @@ def _silence_closed_pipe(stream: TextIO) -> None:
             os.close(devnull)
 
 
+def _watched_pipe_fd(stream: TextIO) -> int | None:
+    """Return the stream's descriptor when it is a pipe whose hangup is watchable.
+
+    Only a FIFO hangs up when its reader goes away; a regular file is always
+    "readable" to ``select`` and a terminal reports input, so neither is
+    watched.  A stream without a descriptor (a test ``StringIO``) raises and
+    is not watched either.
+    """
+    try:
+        fd = stream.fileno()
+        if stat.S_ISFIFO(os.fstat(fd).st_mode):
+            return fd
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
+
+
+async def _watch_pipe_hangup(fd: int, pipe_closed: asyncio.Event) -> None:
+    """Set ``pipe_closed`` when the output pipe's reader hangs up (m29, L.5b item 1).
+
+    ``| head`` closes the pipe after its lines and a healthy keepalive
+    produces no event, so the closed reader cannot be waited for at the next
+    write — the hangup is watched on the descriptor instead.  POSIX reports
+    it on the write end as read readiness (Linux POLLERR, macOS EV_EOF),
+    which a zero-timeout ``select`` sees without writing anything; a
+    ``select`` error leaves the detection to the write path.
+    """
+    while not pipe_closed.is_set():
+        try:
+            readable, _, _ = select.select([fd], [], [], 0)
+        except (OSError, ValueError):
+            return
+        if readable:
+            pipe_closed.set()
+            return
+        await asyncio.sleep(_HANGUP_POLL_SECONDS)
+
+
+def _subscribe_formatters(
+    client: MiniserverClient,
+    structure: Structure,
+    selected: frozenset[str] | None,
+    args: argparse.Namespace,
+    emit: Callable[[str], None],
+) -> None:
+    """Print every selected state and event, one flushed line each (m29).
+
+    ``| head`` closes the pipe after its lines; the next print then raises
+    ``BrokenPipeError`` inside the subscriber, where the session's callback
+    guard would swallow it and the CLI would listen forever — so the error
+    sets ``pipe_closed`` instead.  A stream that stays quiet after its last
+    line is covered by the hangup watcher (L.5b item 1) — a healthy
+    keepalive produces no event to print.  The flush makes every line
+    visible before the reader goes.
+    """
+
+    def on_state(uuid: str) -> Callable[[StateValue], None]:
+        return lambda state: emit(formatters.state_line(structure, uuid, state, args.format))
+
+    def on_event(event: SessionEvent) -> None:
+        uuid = getattr(event, "uuid", None)
+        if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
+            return
+        emit(formatters.event_line(structure, event, args.format))
+
+    for uuid in _state_uuids(structure, selected):
+        client.subscribe(uuid, on_state(uuid))
+    client.subscribe_events(on_event)
+
+
+async def _listen_until_closed(args: argparse.Namespace, out: TextIO, pipe_closed: asyncio.Event) -> None:
+    """Wait for the duration to end, or for the reader to go (m29, L.5b item 1).
+
+    The hangup watcher runs beside the wait: a quiet stream emits nothing
+    after its last line, so the closed pipe of ``| head`` is detected on the
+    descriptor itself, not at the next write.  The watcher is cancelled on
+    every way out of here.
+    """
+    hangup_fd = _watched_pipe_fd(out)
+    watcher: asyncio.Task[None] | None = None
+    if hangup_fd is not None:
+        watcher = asyncio.create_task(_watch_pipe_hangup(hangup_fd, pipe_closed))
+    try:
+        if args.duration > 0:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(pipe_closed.wait(), args.duration)
+        else:
+            await pipe_closed.wait()
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+
+
 async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     async with _http(args) as http:
         client = _client(http, args, stdin)
         pipe_closed = asyncio.Event()
 
         def emit(line: str) -> None:
-            """Print one line and flush it; a closed reader ends the listen (m29).
-
-            ``| head`` closes the pipe after its lines; the next print then
-            raises ``BrokenPipeError`` inside the subscriber, where the
-            session's callback guard would swallow it and the CLI would
-            listen forever.  The flush makes every line visible before the
-            reader goes.
-            """
+            """Print one line and flush it; a closed reader ends the listen (m29)."""
             try:
                 print(line, file=out, flush=True)
             except BrokenPipeError:
@@ -234,25 +328,9 @@ async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             await client.connect()
             structure = _structure(client)
             selected = formatters.selected_states(structure, args.uuid)
-
-            def on_state(uuid: str) -> Callable[[StateValue], None]:
-                return lambda state: emit(formatters.state_line(structure, uuid, state, args.format))
-
-            def on_event(event: SessionEvent) -> None:
-                uuid = getattr(event, "uuid", None)
-                if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
-                    return
-                emit(formatters.event_line(structure, event, args.format))
-
-            for uuid in _state_uuids(structure, selected):
-                client.subscribe(uuid, on_state(uuid))
-            client.subscribe_events(on_event)
+            _subscribe_formatters(client, structure, selected, args, emit)
             await client.start_updates()
-            if args.duration > 0:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(pipe_closed.wait(), args.duration)
-            else:
-                await pipe_closed.wait()
+            await _listen_until_closed(args, out, pipe_closed)
             if pipe_closed.is_set():
                 _silence_closed_pipe(out)
         finally:
