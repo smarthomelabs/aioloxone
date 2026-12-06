@@ -72,6 +72,8 @@ def test_the_tls_flags_choose_the_scheme_and_the_ssl_argument() -> None:
     assert host() == ("192.0.2.10:80", None)
     assert host("--tls", "--port", "443") == ("https://192.0.2.10:443", None)
     assert host("--no-tls") == ("192.0.2.10:80", False)
+    assert host("--tls") == ("https://192.0.2.10:443", None)  # m29: --tls without --port means 443
+    assert host("--no-tls", "--port", "8080") == ("192.0.2.10:8080", False)
 
 
 def test_the_username_falls_back_to_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,6 +168,27 @@ async def test_raw_honours_the_uuid_filter_and_the_text_format(house_fake: FakeM
     state_lines = [line for line in out.getvalue().splitlines() if " / " in line]
     assert state_lines
     assert all("codeDate" in line for line in state_lines)
+
+
+async def test_raw_exits_when_the_output_pipe_is_closed(house_fake: FakeMiniserver, password: None) -> None:
+    """m29: ``aioloxone raw | head`` must exit once the reader is gone.
+
+    Without the fix the ``BrokenPipeError`` from the print is swallowed by
+    the session's subscriber guard and the CLI listens forever.
+    """
+
+    class _ClosedPipe(io.StringIO):
+        def write(self, text: str) -> int:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    status = await asyncio.wait_for(
+        run(cli_args(house_fake, "raw"), out=_ClosedPipe(), stdin=io.StringIO()), timeout=15
+    )
+    assert status == 0
+    # the token is still killed on this exit path (docs/cli.md: success and error alike)
+    commands = [sent.command for sent in house_fake.sent]
+    assert commands
+    assert "killtoken" in commands[-1]
 
 
 async def test_web_serves_until_its_duration_ends(house_fake: FakeMiniserver, password: None) -> None:

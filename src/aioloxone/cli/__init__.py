@@ -58,6 +58,9 @@ USERNAME_ENV: Final[str] = "LOXONE_USERNAME"
 SEED_ENV: Final[str] = "AIOLOXONE_RECORD_SEED"
 #: The subcommands; every one of them is read-only.
 SUBCOMMANDS: Final[tuple[str, ...]] = ("raw", "pretty", "web", "info", "discover", "record")
+#: The ports a dial takes when ``--port`` is absent: plain HTTP, or HTTPS under ``--tls`` (m29).
+_DEFAULT_PORT: Final[int] = 80
+_DEFAULT_TLS_PORT: Final[int] = 443
 _DEFAULT_RECORD_SECONDS: Final[float] = 600.0
 _DEFAULT_WEB_PORT: Final[int] = 8099
 _EXIT_ERROR: Final[int] = 1
@@ -68,7 +71,7 @@ _EXIT_INTERRUPTED: Final[int] = 130
 
 def _connection_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--host", required=True, help="Miniserver address (name or IP), without scheme")
-    parser.add_argument("--port", type=int, default=80, help="HTTP(S) port (default 80)")
+    parser.add_argument("--port", type=int, default=None, help="HTTP(S) port (default 80, or 443 with --tls)")
     parser.add_argument(
         "--username",
         default=os.environ.get(USERNAME_ENV),
@@ -146,10 +149,17 @@ def _password(stdin: TextIO) -> str:
 
 
 def _host(args: argparse.Namespace) -> tuple[str, bool | None]:
-    """Return the client's ``host`` argument and its ``ssl`` choice for the TLS flags."""
+    """Return the client's ``host`` argument and its ``ssl`` choice for the TLS flags.
+
+    A bare ``--tls`` dials 443, not 80 (review m29); an explicit ``--port``
+    always wins.  Without ``--tls`` the port stays the plain-HTTP 80 and the
+    Miniserver's probe still decides the scheme.
+    """
     if args.tls is True:
-        return f"https://{args.host}:{args.port}", None
-    return f"{args.host}:{args.port}", (False if args.tls is False else None)
+        port = args.port if args.port is not None else _DEFAULT_TLS_PORT
+        return f"https://{args.host}:{port}", None
+    port = args.port if args.port is not None else _DEFAULT_PORT
+    return f"{args.host}:{port}", (False if args.tls is False else None)
 
 
 @contextlib.asynccontextmanager
@@ -185,28 +195,66 @@ def _state_uuids(structure: Structure, selected: frozenset[str] | None) -> list[
     return sorted(uuids if selected is None else uuids & selected)
 
 
+def _silence_closed_pipe(stream: TextIO) -> None:
+    """Point the output stream at devnull after its reader closed (m29).
+
+    Buffered text would otherwise make the interpreter's shutdown flush fail
+    too, and a failed exit-time flush is reported on stderr and changes the
+    exit status.  A stream with no file descriptor (a test ``StringIO``)
+    raises and is left as it is.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
+
+
 async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     async with _http(args) as http:
         client = _client(http, args, stdin)
+        pipe_closed = asyncio.Event()
+
+        def emit(line: str) -> None:
+            """Print one line and flush it; a closed reader ends the listen (m29).
+
+            ``| head`` closes the pipe after its lines; the next print then
+            raises ``BrokenPipeError`` inside the subscriber, where the
+            session's callback guard would swallow it and the CLI would
+            listen forever.  The flush makes every line visible before the
+            reader goes.
+            """
+            try:
+                print(line, file=out, flush=True)
+            except BrokenPipeError:
+                pipe_closed.set()
+
         try:
             await client.connect()
             structure = _structure(client)
             selected = formatters.selected_states(structure, args.uuid)
 
             def on_state(uuid: str) -> Callable[[StateValue], None]:
-                return lambda state: print(formatters.state_line(structure, uuid, state, args.format), file=out)
+                return lambda state: emit(formatters.state_line(structure, uuid, state, args.format))
 
             def on_event(event: SessionEvent) -> None:
                 uuid = getattr(event, "uuid", None)
                 if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
                     return
-                print(formatters.event_line(structure, event, args.format), file=out)
+                emit(formatters.event_line(structure, event, args.format))
 
             for uuid in _state_uuids(structure, selected):
                 client.subscribe(uuid, on_state(uuid))
             client.subscribe_events(on_event)
             await client.start_updates()
-            await _wait(args.duration)
+            if args.duration > 0:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(pipe_closed.wait(), args.duration)
+            else:
+                await pipe_closed.wait()
+            if pipe_closed.is_set():
+                _silence_closed_pipe(out)
         finally:
             await record.end_session(client)
     return 0

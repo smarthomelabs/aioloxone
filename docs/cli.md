@@ -20,7 +20,7 @@ from `--username` or `LOXONE_USERNAME`. Use a read-only Miniserver user.
 | Option | Meaning |
 |---|---|
 | `--host` | Miniserver name or IP, without scheme |
-| `--port` | HTTP(S) port, default 80 |
+| `--port` | HTTP(S) port; default 80, or 443 with `--tls` |
 | `--username` | Miniserver user (default `$LOXONE_USERNAME`) |
 | `--tls` / `--no-tls` | force HTTPS/WSS, or plain; default: the Miniserver's probe decides |
 | `--verify` / `--no-verify` | verify the TLS certificate (default), or accept a self-signed one |
