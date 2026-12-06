@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from aioloxone.anonymise import ANONYMISER_TOOL, ANONYMISER_VERSION, Anonymiser, AnonymiserError, AnonymiserLeakError
+from aioloxone.controls import CONTROL_TYPES
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.tables import (
     DaytimerTableEntry,
@@ -35,6 +36,7 @@ from aioloxone.testing.encoding import (
     encode_weather_table,
     uuid_to_bytes_le,
 )
+from anonymise_spec_states import documented_states as spec_states
 
 HOUSE = Path(__file__).parent / "fixtures" / "structure" / "synthetic-house.json"
 DEVICE_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}$")
@@ -56,6 +58,35 @@ PERSONAL = {
 }
 NFC_UUID = "aa07525c-0d31-908a-2d2e8a7793a22f69"
 PARENT_UUID = "0b0c0d0e-0f10-1112-1314151617181920"
+#: The top-level sections SR-3.10 describes; every other one is dropped (WP-P.11c).
+DOCUMENTED_SECTIONS = frozenset(
+    {
+        "lastModified",
+        "msInfo",
+        "globalStates",
+        "operatingModes",
+        "rooms",
+        "cats",
+        "controls",
+        "messageCenter",
+        "weatherServer",
+    }
+)
+#: The documented globalStates members (SR-3.3).
+DOCUMENTED_GLOBALS = frozenset(
+    {
+        "sunrise",
+        "sunset",
+        "favColorSequences",
+        "favColors",
+        "notifications",
+        "miniserverTime",
+        "liveSearch",
+        "modifications",
+    }
+)
+#: The documented state words per control type, read from the controls spec itself (the test's own oracle).
+SPEC_STATES = spec_states(Path(__file__).resolve().parents[1] / "docs" / "spec" / "controls", CONTROL_TYPES)
 
 
 def house() -> dict[str, Any]:
@@ -402,7 +433,8 @@ def test_a_text_table_drops_nfc_codes_keeps_numbers_and_hides_free_text() -> Non
 @pytest.mark.parametrize("text", ["", "21", "21.5°C", "3 kWh", "12:30", "-4.0 %", "1.013 hPa", "230 V", "1,5 m³/h"])
 def test_short_unit_texts_are_kept(text: str) -> None:
     anonymiser, _ = anonymised_house()
-    body = encode_text_table([TextEntry(uuid=PARENT_UUID, icon_uuid=PARENT_UUID, text=text)])
+    # WP-P.11c: a text is kept only for a documented state (the sub-control Dimmer's ``position``).
+    body = encode_text_table([TextEntry(uuid=PLAIN_STATE, icon_uuid=PARENT_UUID, text=text)])
 
     out = anonymiser.frame(table(MessageType.TEXT_TABLE, body))
 
@@ -573,7 +605,7 @@ def test_bytes_seeds_and_odd_fields_are_handled() -> None:
         {
             "serialNr": "SYNTH-1",  # not MAC-shaped
             "latitude": "51.0",  # a coordinate delivered as text
-            "macAddress": "50-4f-94-c0-ff-ee",  # not a field this code knows: pseudonymised whole
+            "macAddress": "50-4f-94-c0-ff-ee",  # not a field the schema describes: dropped
             "hostname": "http://10.77.0.43/x",
         }
     )
@@ -583,7 +615,7 @@ def test_bytes_seeds_and_odd_fields_are_handled() -> None:
 
     assert re.fullmatch(r"504f94[0-9a-f]{6}", out["msInfo"]["serialNr"].lower())
     assert out["msInfo"]["latitude"] == "0"
-    assert out["msInfo"]["macAddress"].startswith("Value ")
+    assert "macAddress" not in out["msInfo"]  # WP-P.11c: an undescribed key is dropped
     assert out["msInfo"]["hostname"].startswith("http://host-")
     assert out["msInfo"]["currentUser"]["name"] == anonymiser.uuid(MAC_UUID)
     anonymiser.self_check(out, "", [])
@@ -737,11 +769,10 @@ def test_review_p5_unknown_fields_and_sections_are_pseudonymised() -> None:
 
     for original in ("+32 475 12 34 56", "Anna Synthetica", "anna@example.org", "Synth Installers", "0475123456"):
         assert original not in text
-    assert out["msInfo"]["owner"].startswith("Value ")
-    # WP-P.11a: an unknown section's name and keys are pseudonyms too.
-    (installer,) = (value for key, value in out.items() if key.startswith("Key "))
-    (contact,) = (value for value in installer.values() if isinstance(value, dict))
-    assert [value[:6] for value in contact.values()] == ["Value "]
+    # WP-P.11c: fields and sections the schema does not describe are dropped, keys and values.
+    assert {"phone", "owner"}.isdisjoint(out["msInfo"])
+    assert "email" not in out["msInfo"]["currentUser"]
+    assert sorted(out) == sorted(key for key in document if key in DOCUMENTED_SECTIONS)
     anonymiser.self_check(out)
 
 
@@ -763,13 +794,15 @@ def test_a_name_that_equals_a_state_name_leaves_the_keys_alone() -> None:
     document = house()
     room_uuid = next(iter(document["rooms"]))
     document["rooms"][room_uuid]["name"] = "position"
-    anonymiser = Anonymiser(1)
 
-    out = anonymiser.structure(document)
+    named = Anonymiser(1).structure(document)
+    plain = Anonymiser(1).structure(house())
 
-    before = sorted(name for control in document["controls"].values() for name in control.get("states", {}))
-    after = sorted(name for control in out["controls"].values() for name in control.get("states", {}))
-    assert after == before
+    # WP-P.11c: which state keys stay depends on the control's type alone, never on a house name.
+    def keys(out: dict[str, Any]) -> list[str]:
+        return sorted(name for control in out["controls"].values() for name in control.get("states", {}))
+
+    assert keys(named) == keys(plain)
 
 
 # --------------------------------------------------------------------------- WP-A.15b: hardening
@@ -1010,8 +1043,8 @@ def test_a15c_unknown_ms_info_numbers_are_replaced_and_known_codes_kept() -> Non
 
     out = anonymiser.structure(document)
 
-    assert out["msInfo"]["phoneNumber"] == 0
-    assert out["msInfo"]["houseNumber"] == 0
+    # WP-P.11c: an msInfo number the schema does not describe is dropped with its key.
+    assert {"phoneNumber", "houseNumber"}.isdisjoint(out["msInfo"])
     assert out["msInfo"]["miniserverType"] == document["msInfo"]["miniserverType"]
     assert out["msInfo"]["tempUnit"] == document["msInfo"]["tempUnit"]
     assert out["msInfo"]["sortByRating"] == document["msInfo"]["sortByRating"]
@@ -1024,10 +1057,9 @@ def test_a15c_a_firmware_field_is_a_version_not_an_address() -> None:
 
     out = anonymiser.structure(document)
 
-    # WP-P.11a: a control field nobody reviewed is pseudonymised whole (default-deny),
-    # and a version in it is never rewritten into a documentation address.
-    (value,) = (v for k, v in out["controls"][anonymiser.uuid(PARENT_UUID)].items() if k.startswith("Key "))
-    assert value.startswith("Value ")
+    # WP-P.11c: a control field the schema does not describe is dropped,
+    # and a version is never rewritten into a documentation address.
+    assert "firmware" not in out["controls"][anonymiser.uuid(PARENT_UUID)]
     assert "192.0.2." not in json.dumps(out)
     assert anonymiser.scrub_text("firmware 17.2.8.28", version=True) == "firmware 17.2.8.28"
     anonymiser.self_check(out)
@@ -1177,8 +1209,9 @@ def test_p11a_free_text_in_structural_sections_is_pseudonymised(shape: str) -> N
     for fragment in FRAGMENTS[shape]:
         assert fragment not in text, fragment
     parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
-    assert "installerNote" not in parent  # an unknown key is a pseudonym too
-    assert parent["states"]["extra"].startswith("Value ")  # a states value must be a uuid
+    assert "installerNote" not in parent  # WP-P.11c: an undescribed key is dropped
+    assert "extra" not in parent["states"]  # a states value must be a uuid, or the entry goes
+    assert "times" not in out  # an untyped section (SR-3.8) is dropped whole
     anonymiser.self_check(out)
 
 
@@ -1194,7 +1227,7 @@ def test_p11a_the_self_check_refuses_free_text_the_rewrite_would_replace(shape: 
     assert "unreviewed_text" in caught.value.hits
 
 
-def test_p11a_numbers_outside_the_allow_list_become_zero() -> None:
+def test_p11a_numbers_outside_the_schema_are_dropped() -> None:
     document = house()
     room_uuid = next(iter(document["rooms"]))
     document["controls"][PARENT_UUID]["phone"] = 32475123456
@@ -1209,18 +1242,19 @@ def test_p11a_numbers_outside_the_allow_list_become_zero() -> None:
     assert "32475123456" not in text
     assert "51.0543" not in text
     room = out["rooms"][anonymiser.uuid(room_uuid)]
-    assert [value for key, value in room.items() if key.startswith("Key ")] == [0]
-    assert room["defaultRating"] == 3  # a protocol number is kept
+    assert "latitude" not in room  # WP-P.11c: dropped, not zeroed
+    assert "phone" not in out["controls"][anonymiser.uuid(PARENT_UUID)]
+    assert room["defaultRating"] == 3  # a documented number in its shape is kept
     assert out["cats"][anonymiser.uuid(next(iter(document["cats"])))]["color"] == 7
     anonymiser.self_check(out)
 
     out["rooms"][anonymiser.uuid(room_uuid)]["defaultIcon"] = 51.0543
     with pytest.raises(AnonymiserLeakError) as caught:
         anonymiser.self_check(out)
-    assert caught.value.hits == {"unreviewed_number": 1}
+    assert caught.value.hits == {"unreviewed_key": 1}
 
 
-def test_p11a_an_unknown_section_loses_its_keys_and_numbers() -> None:
+def test_p11a_an_unknown_section_is_dropped_whole() -> None:
     document = house()
     document["installer"] = {"Anna Pieters": {"since": 2019, "gsm": 32475123456, "zip": "9999"}}
     anonymiser = Anonymiser(1)
@@ -1229,19 +1263,14 @@ def test_p11a_an_unknown_section_loses_its_keys_and_numbers() -> None:
     text = json.dumps(out)
 
     assert "installer" not in out
-    assert "Anna Pieters" not in text
-    assert "2019" not in text
-    assert "32475123456" not in text
-    assert "since" not in text  # every key of an unknown section is a pseudonym
-    (section,) = (value for key, value in out.items() if key.startswith("Key "))
-    (entry,) = section.values()
-    assert sorted(entry.values(), key=str) == [0, 0, next(v for v in entry.values() if isinstance(v, str))]
+    for original in ("Anna Pieters", "2019", "32475123456", "since"):
+        assert original not in text
+    assert sorted(out) == sorted(key for key in document if key in DOCUMENTED_SECTIONS)
     anonymiser.self_check(out)
 
     with pytest.raises(AnonymiserLeakError) as caught:
         anonymiser.self_check({**out, "installer": {"since": 2019}})
-    assert caught.value.hits["unreviewed_key"] == 2
-    assert caught.value.hits["unreviewed_number"] == 1
+    assert caught.value.hits["unreviewed_key"] == 1
 
 
 @pytest.mark.parametrize("spelling", ["keuken synthetica", "KEUKEN SYNTHETICA", "Keuken synthetica"])
@@ -1317,15 +1346,25 @@ def test_p11a_protocol_keys_and_shapes_survive_the_default_deny() -> None:
     )
     for uuid, control in document["controls"].items():
         kept = out["controls"][anonymiser.uuid(uuid)]
-        assert sorted(kept.get("states", {})) == sorted(control.get("states", {}))
+        # WP-P.11c: a documented state name stays, any other becomes a ``Key`` pseudonym.
+        documented = SPEC_STATES.get(control["type"], frozenset()) | {"jLocked"}
+        assert {name for name in kept.get("states", {}) if not name.startswith("Key ")} == {
+            name for name in control.get("states", {}) if name in documented
+        }
+        assert len(kept.get("states", {})) == len(control.get("states", {}))
         assert kept["defaultRating"] == control["defaultRating"]
         assert kept["isSecured"] == control["isSecured"]
     assert out["weatherServer"]["format"] == document["weatherServer"]["format"]
-    assert sorted(out["globalStates"]) == sorted(document["globalStates"])
+    assert {name for name in out["globalStates"] if not name.startswith("Key ")} == (
+        set(document["globalStates"]) & DOCUMENTED_GLOBALS
+    )
+    assert len(out["globalStates"]) == len(document["globalStates"])
     assert sorted(out["operatingModes"]) == sorted(document["operatingModes"])
     assert out["lastModified"] == document["lastModified"]
     for uuid, room in document["rooms"].items():
-        assert out["rooms"][anonymiser.uuid(uuid)]["image"] == room["image"]
+        # SR-3.4 documents no icon vocabulary, so a built-in icon name becomes a pseudonym (design §5).
+        assert out["rooms"][anonymiser.uuid(uuid)]["image"].startswith("Value ")
+        assert room["image"] not in json.dumps(out)
     anonymiser.self_check(out)
 
 
@@ -1344,7 +1383,7 @@ def statistic_control(document: dict[str, Any]) -> str:
     return next(uuid for uuid, control in controls.items() if "statistic" in control)
 
 
-def test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record() -> None:
+def test_p11b_a_number_is_kept_only_at_a_documented_path_in_its_documented_shape() -> None:
     document = house()
     room_uuid, cat_uuid = next(iter(document["rooms"])), next(iter(document["cats"]))
     metered = statistic_control(document)
@@ -1353,7 +1392,7 @@ def test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record() -> N
     document["controls"][PARENT_UUID]["restrictions"] = 3
     document["cats"][cat_uuid]["color"] = 7
     document["times"] = {"233": {"id": 233}}
-    # Allow-listed key names, but not in the record that owns them (MA-1).
+    # Documented key names, but not at a path the schema gives them (MA-1).
     document["controls"][PARENT_UUID]["id"] = PHONE
     document["rooms"][room_uuid]["frequency"] = LATITUDE
     document["cats"][cat_uuid]["default"] = LONGITUDE
@@ -1368,34 +1407,33 @@ def test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record() -> N
     for planted in (PHONE, LATITUDE, LONGITUDE):
         assert str(planted) not in text, planted
     parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
-    assert (parent["id"], parent["restrictions"]) == (0, 3)
+    assert "id" not in parent
+    assert parent["restrictions"] == 3
     statistic = out["controls"][anonymiser.uuid(metered)]["statistic"]
     assert statistic["frequency"] == 5
     assert [(output["id"], output["visuType"]) for output in statistic["outputs"]] == [(0, 0), (1, 2)]
-    assert (out["cats"][anonymiser.uuid(cat_uuid)]["color"], out["cats"][anonymiser.uuid(cat_uuid)]["default"]) == (
-        7,
-        0,
-    )
-    assert out["rooms"][anonymiser.uuid(room_uuid)]["frequency"] == 0
-    assert out["weatherServer"]["id"] == 0
-    assert out["times"]["233"]["id"] == 233
-    assert out["caller"]["1"]["id"] == 0
-    (installer,) = (value for key, value in out.items() if key.startswith("Key "))
-    (installer_entry,) = installer.values()
-    assert sorted(installer_entry.values()) == [0, 0, 0]
+    cat = out["cats"][anonymiser.uuid(cat_uuid)]
+    assert cat["color"] == 7
+    assert "default" not in cat
+    assert "frequency" not in out["rooms"][anonymiser.uuid(room_uuid)]
+    assert "id" not in out["weatherServer"]
+    assert {"times", "caller", "installer"}.isdisjoint(out)
     anonymiser.self_check(out)
 
-    for record, key in (
-        (out["caller"]["1"], "id"),
-        (parent, "id"),
-        (out["weatherServer"], "id"),
-        (installer_entry, "id"),
-    ):
+    for record, key in ((parent, "id"), (out["weatherServer"], "id"), (cat, "default")):
         record[key] = PHONE
         with pytest.raises(AnonymiserLeakError) as caught:
             anonymiser.self_check(out)
-        assert caught.value.hits == {"unreviewed_number": 1}, key
-        record[key] = 0
+        assert caught.value.hits == {"unreviewed_key": 1}, key
+        del record[key]
+    # A documented key outside its documented shape fails the check too.
+    for value in (PHONE, LATITUDE, -1, True):
+        parent["restrictions"] = value
+        with pytest.raises(AnonymiserLeakError) as caught:
+            anonymiser.self_check(out)
+        assert caught.value.hits == {"unreviewed_value": 1}, value
+    parent["restrictions"] = 3
+    anonymiser.self_check(out)
 
 
 def test_p11b_a_kept_key_that_holds_a_known_name_is_pseudonymised() -> None:
@@ -1434,9 +1472,16 @@ ICON_UUID = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
 @pytest.mark.parametrize(
     ("field", "value", "kept"),
     [
-        ("image", "IconsFilled/lightbulb-3.svg", True),
-        ("image", "Icons/house_kitchen", True),
-        ("image", f"{ICON_UUID}.svg", True),
+        # WP-P.11c (review P.11b item 3): no built-in icon vocabulary is documented, so only
+        # the exact custom form ``Icons/<uuid>.png`` stays.
+        ("image", f"Icons/{ICON_UUID}.png", True),
+        ("image", "IconsFilled/lightbulb-3.svg", False),
+        ("image", "Icons/house_kitchen", False),
+        ("image", f"{ICON_UUID}.svg", False),
+        ("image", f"Icons/{ICON_UUID}-private.png", False),
+        ("image", "unknownperson", False),
+        ("image", "invented-lower-pass", False),
+        ("image", "Icons/invented-lower-pass.png", False),
         ("image", "Gx7-synth-Pw", False),
         ("image", "Pieters", False),
         ("image", "Icons/AnnaPieters/x.svg", False),
@@ -1480,7 +1525,7 @@ def test_p11b_icons_types_and_weather_labels_keep_only_their_documented_forms(
         assert written == value.replace(ICON_UUID, anonymiser.uuid(ICON_UUID))
     else:
         assert written.startswith("Value ")
-        assert value not in json.dumps(out)
+        assert value.replace(ICON_UUID, anonymiser.uuid(ICON_UUID)) not in json.dumps(out)
     anonymiser.self_check(out)
     if not kept:
         record_out = {
@@ -1539,17 +1584,23 @@ def test_p11b_location_state_names_are_matched_by_spelling_and_synonym(name: str
 
 @pytest.mark.parametrize("name", ["temperature", "solarRadiation", "isLatched", "flatRate", "position", "longPress"])
 def test_p11b_ordinary_state_names_keep_their_values(name: str) -> None:
+    # The location rule does not misread these names. WP-P.11c: a value is kept only for a
+    # documented state, so each name is planted as the documented state of an invented control.
     document = house()
-    document["globalStates"][name] = PLANTED_STATE
+    document["controls"][PARENT_UUID]["type"] = "Gate" if name == "position" else "InfoOnlyAnalog"
+    document["controls"][PARENT_UUID]["states"] = {"position" if name == "position" else "value": PLANTED_STATE}
+    document["globalStates"][name] = PLANTED_SUB
     anonymiser = Anonymiser(3)
     anonymiser.structure(document)
 
-    out = anonymiser.frame(
-        table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=PLANTED_STATE, value=470.5)]))
-    )
+    entries = [StateEntry(uuid=PLANTED_STATE, value=470.5), StateEntry(uuid=PLANTED_SUB, value=470.5)]
+    out = anonymiser.frame(table(MessageType.VALUE_TABLE, encode_value_table(entries)))
 
     assert isinstance(out, bytes)
-    assert decode_value_table(out[8:])[0].value == 470.5
+    assert [entry.value for entry in decode_value_table(out[8:])] == [470.5, 0.0]
+    counts = anonymiser.report().as_dict()
+    assert "location_values" not in counts  # the undocumented global state is zeroed as undescribed
+    assert counts["undescribed_values"] == 1
 
 
 #: Coordinate-like text (owner ruling on review MI-4), invented values.
