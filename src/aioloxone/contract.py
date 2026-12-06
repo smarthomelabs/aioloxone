@@ -16,9 +16,13 @@ serialiser, and nothing else: it imports no ``asyncio``, no ``aiohttp``, no
 socket, no clock and no logger, and it never logs (rule 4's discipline,
 enforced for this file by ``tests/test_contract.py``).
 
-Every object that leaves the library through a callback is a frozen dataclass
-with slots, so a consumer cannot mutate what a later callback would read, and
-every one of them is hashable and shareable between threads.
+Every object that leaves the library through a callback or the snapshot is a
+frozen dataclass with slots, so a consumer cannot mutate what a later
+callback would read. Frozen does not mean hashable: the scalar events
+(`StateValue`, `ConnectionChanged`, `StructureChanged`, `AuthRequired`, …)
+hash fine, but `Snapshot`, the applied `Structure` and `Control` carry
+mapping fields, so ``hash()`` raises ``TypeError`` on them — key your own
+registries by the uuid or the event's scalar fields, not by these objects.
 """
 
 from __future__ import annotations
