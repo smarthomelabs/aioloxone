@@ -478,14 +478,22 @@ subscriber callback: passwords, password/visualisation hashes, the
 `ios`/`checkuservisupwd` hash, exchange keys and challenge salts,
 message salts, tokens (`repr` shows `***`), JWT text, the fetched public
 key, and the `getkey2`/`getvisusalt` reply contents (§9.1). The
-persisted token object (`contract.TokenData`) carries token,
-`validUntil`, `hashAlg`, `unsecurePass`, `tokenRights` and
-`client_uuid` — and deliberately **no password** (§9.2,
-`contract.py:TokenData`). Spec §9.2 still calls `token_rights` "not yet
-carried" (gate item CG-G10-9); the field and `client_uuid` both ship
-today, so the spec's sentence is stale and the field list above is the
-code's. The client identity is not a secret but is not logged either
-(§4.3).
+persisted token object (`contract.TokenData`) carries `token`,
+`valid_until`, `hash_alg`, `unsecure_password` and — when a reply
+supplied them — `token_rights` and `client_uuid`, and deliberately **no
+password** (§9.2, `contract.py:TokenData`). The wire names are the
+reply's, not the record's: `_store_new_token` and `_store_reply_fields`
+read `validUntil`, `hashAlg`, `unsecurePass` and `tokenRights` off the
+reply and write the fields above. Spec §9.2 still calls `token_rights`
+"not yet carried" (gate item CG-G10-9); the field and `client_uuid` both
+ship today, so the spec's sentence is stale and the field list above is
+the code's. The client identity is not a secret, but §4.3's "not logged
+either" is not what the code does: the transport logs every command it
+sends at DEBUG through `command_for_log`, which masks the `getjwt` hash
+slot and leaves the client-uuid slot behind it in place, so
+`sent jdev/sys/getjwt/***/{user}/{perm}/{clientUuid}/{info}` does reach
+the log. Recorded in `docs/rework/reports/WP-L.6.md` under "code vs
+spec".
 
 **The one exception is the persistence event, and it is deliberate.**
 `MiniserverSession` forwards the machine's `TokenChanged` to

@@ -149,6 +149,7 @@ be run without I/O, it was run and the measured value is in the row.
 |15|testing §3 (`ll_code_401`): count and clock run "from the moment the knob is set"|the clock restarts at the first token or password command that observes a newly assigned knob object, so the window can start later, never earlier|`testing/server.py:1473-1490` `_token_refusal`|
 |16|testing §4.1a: `AUTH_TIMEOUT` "holds until `clear_faults()`"|arming schedules one `call_later` per open socket; `clear_faults()` empties the fault map only, so an already-scheduled deadline still answers `420` and closes|`testing/server.py:1009-1011` `inject`, `:1013-1015` `clear_faults`, `:1190-1195` `_arm_deadline`|
 |17|testing §4.1a: `HTTP_STATUS` "answers the next HTTP request whose path starts with `path`"|a non-`GET` request is recorded and answered `501` before the fault is consulted, and `REFUSE_CONNECTIONS` runs before both|`testing/server.py:1820-1831` `_http`|
+|18|§4.3: the client identity "is not a secret but is not logged either"|the transport logs every command at DEBUG through `command_for_log`, which masks the `getjwt` hash slot and leaves the client-uuid slot: `sent jdev/sys/getjwt/***/{user}/{perm}/{clientUuid}/{info}` reaches the log (measured)|`transport/session.py:1599-1601` (`_LOGGER.debug("sent %s (%s)", …)`), `protocol/commands.py:521-552` `command_for_log`, `contract.py:262-300` `TokenData`|
 
 ### Spec-internal inconsistencies found on the way
 
