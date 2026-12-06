@@ -104,6 +104,12 @@ _CELSIUS_TOKENS = frozenset(("°C", "C", "℃"))
 # carry; the mapping never reaches the wire (display side only).
 _CONVERSION_ALIASES = str.maketrans({"a": "f", "A": "f", "C": "c", "S": "s", "Z": "d", "n": "d", "p": "s"})
 
+#: The template placeholder :func:`render_value` puts where a slot occurrence
+#: was, so the literal steps run before the formatted text is inserted.  A
+#: NUL never occurs in a Loxone format string, and it is neither a letter nor
+#: a digit, so a ``°`` that is bare against the template stays bare against it.
+_SLOT_MARK: Final[str] = "\x00"
+
 
 class TemperatureUnit(StrEnum):
     """Temperature unit as the model spells it (SR-3.1, §5.3).
@@ -322,6 +328,13 @@ def render_value(
     Every further occurrence of the slot's exact text takes the same
     formatted value, mirroring SR-5.3's remove-every-occurrence rule.
 
+    Both literal steps run over the template's literal text, never over the
+    substituted value, and a ``%%`` escape never hosts the slot (WP-L.5
+    m24, CR-34…CR-37): the format is scanned left to right, an escaped
+    ``%%`` is literal, a slot occurrence is the formatted value, and the
+    ``°`` decision sees the template (slot text is not a letter, so a ``°``
+    before the slot is bare).
+
     Args:
         value: The value to render.  A non-number under a numeric conversion
             renders empty and never raises; the non-finite values keep their
@@ -336,12 +349,25 @@ def render_value(
     specifier, placeholder = _first_slot(lox_format)
     kind = _slot_kind(specifier, placeholder)
     precision = _slot_precision(specifier, placeholder)
-    text = lox_format
     if specifier is not None:
-        text = text.replace(specifier.group(0), _format_number(value, specifier.group(0), kind, precision))
+        slot, formatted = specifier.group(0), _format_number(value, specifier.group(0), kind, precision)
     elif placeholder is not None:
-        text = text.replace(placeholder.group(0), _format_float(value, precision))
-    text = _BARE_DEGREE_RE.sub(temperature_unit, text.replace("%%", "%"))
+        slot, formatted = placeholder.group(0), _format_float(value, precision)
+    else:
+        slot, formatted = "", ""
+    skeleton: list[str] = []
+    index = 0
+    while index < len(lox_format):
+        if lox_format.startswith("%%", index):
+            skeleton.append("%")  # SR-5.1: the escape is literal, never a slot host
+            index += 2
+        elif slot and lox_format.startswith(slot, index):
+            skeleton.append(_SLOT_MARK)  # the ° decision sees the template, not the value
+            index += len(slot)
+        else:
+            skeleton.append(lox_format[index])
+            index += 1
+    text = _BARE_DEGREE_RE.sub(temperature_unit, "".join(skeleton)).replace(_SLOT_MARK, formatted)
     return text if _raw_unit(lox_format) else f"{text}{unit}"
 
 
