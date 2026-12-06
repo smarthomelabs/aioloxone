@@ -34,6 +34,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+- A reply route that carries no command word is now refused the same way by
+  both readings of it (L.7, review item m7). `commands.command_word_of_control`
+  and `ll.command_word_of_control` were two implementations of the one §7.4
+  extraction that disagreed on a route of separators alone: one answered an
+  empty word, the other raised `unroutable-control`. There is now one
+  implementation, in `aioloxone.protocol.ll`; `commands` forwards to it and
+  the correlation key refuses such a route too.
+- The fake Miniserver mints its RSA key pair once per seed instead of once
+  per instance (L.7, review item m28). Building one costs 50-200 ms of CPU
+  on the event loop, and a test session that starts many fakes on a handful
+  of seeds paid for one key per fake. Determinism is unchanged: one seed
+  still yields one key pair, and an unseeded fake still mints fresh values.
 
 ## 0.1.0 - 2026-11-29
 
