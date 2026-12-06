@@ -1,0 +1,6 @@
+{"t": 0.0, "dir": "out", "kind": "text", "text": "jdev/sps/enablebinstatusupdate"}
+{"t": 0.05, "dir": "in", "kind": "binary", "header_b64": "AwIAAJAAAAA=", "payload_b64": "AABVXgAAAECgAAAAAAABAgAAAAAAAElAAABVXgAAAECgAAAAAAACAgAAAAAAgDVAAABVXgAAAECgAAAAAAAEAgAAAAAAANA/AABVXgAAAECgAAAAAAAEAwAAAAAAAAAAAABVXgAAAECgAAAAAAAFAQAAAAAAAAAAAABVXgAAAECgAAAAAAAFAgAAAAAAAAAA"}
+{"t": 0.06, "dir": "in", "kind": "binary", "header_b64": "AwMAADQAAAA=", "payload_b64": "AABVXgAAAECgAAAAAAADAgAAVV4AAABAoAAAAAAABgEOAAAAc3ludGhldGljIHRleHQAAA=="}
+{"t": 1.0, "dir": "in", "kind": "binary", "header_b64": "AwIAABgAAAA=", "payload_b64": "AABVXgAAAECgAAAAAAABAgAAAAAAwFJA"}
+{"t": 2.0, "dir": "out", "kind": "text", "text": "keepalive"}
+{"t": 2.01, "dir": "in", "kind": "binary", "header_b64": "AwYAAAAAAAA="}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "source": "synthetic",
+  "date": "2026-12-06",
+  "evidence": "D",
+  "firmware": null,
+  "generation": null,
+  "redaction": {
+    "tool": "hand-built",
+    "version": "n/a"
+  },
+  "notes": "Synthetic stand-in for the retired recording house-2026-11-11 (owner decision 2026-12-06: synthetic corpus only). The shape of an `aioloxone record` entry: structure.json with the SR-3.10 sections and the controls of the state tables of docs/spec/controls (Dimmer, InfoOnlyAnalog, InfoOnlyText, Jalousie), then the stream after enablebinstatusupdate: value and text tables [D v16.0 p.21-22] of those states, one later update, a keepalive and its header-only answer [D]. Every name, uuid and value is invented."
+}
