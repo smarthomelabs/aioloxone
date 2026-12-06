@@ -2,12 +2,16 @@ WP-L.10 owner patch 53: set pytest-asyncio's default fixture loop scope.
 (review P.0, finding m12).
 
 pytest-asyncio 1.x warns on every run that ``asyncio_default_fixture_loop_scope``
-is unset and that its default will change. The suite runs with
-``asyncio_mode = "auto"`` and a session-scoped event loop comes from the
-plugin's own default; every async test here runs on the function-scoped loop,
-which is what the warning asks the project to say out loud. Setting it to
-``"function"`` silences the warning and pins the behaviour the tests already
-see.
+is unset and that its future default will differ (the suite runs with
+``asyncio_mode = "auto"``). With the option unset, the installed 1.4.1 runs each
+async fixture that names no ``loop_scope=`` on the loop of the fixture's own
+caching scope: a function-scoped fixture on the function loop, a session-scoped
+one on the session loop. Setting the option replaces that per-fixture fallback
+with the same scope for every defaulted async fixture. ``"function"`` agrees
+with every async fixture in this suite, which is function-scoped (none names
+``loop_scope=``): the setting silences the warning and leaves their loop as it
+is, and changes nothing else. That is the option's effect and nothing beyond
+it: it says nothing about a fixture that names a scope of its own.
 
 Until the owner applies this, the warning stays on every pytest run; nothing
 in WP-L.10 changes it. ``pyproject.toml`` is an owner-only path, so the patch is
