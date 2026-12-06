@@ -8,6 +8,28 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Security
+
+- `aioloxone record` no longer gives away where the house is. The sunrise and
+  sunset times in a recording, read beside its date, place a house to a few
+  tens of kilometres; they, the Miniserver's local clock and any other
+  sunrise, sunset, dawn, dusk, sun-position or time-zone state now read `0`
+  (a pseudonym in the text table), and the anonymiser's self-check refuses an
+  entry where one survived. The recording `tests/corpus/house-2026-11-11`,
+  made before this fix, carries those two values and is inside the 0.1.0
+  sdist on PyPI; an owner patch leaves it out of future sdists.
+- The anonymiser is now default-deny in the whole structure file, not only in
+  `msInfo`. A key, text or number it does not know as part of the Loxone
+  structure format is replaced (a pseudonym, or `0` for a number) instead of
+  passing through, so a name typed into a free-text field, a host name, a
+  token, a `user=`/`pass=` pair, a street address or a phone number stored as
+  a number no longer reaches a recording. A control's `details` block (where a
+  camera keeps its user and password) is dropped by the anonymiser itself.
+  Known room, category and control names are now found in any case and from
+  two characters on. Recordings made with the new rules say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "2"}`; the
+  anonymised structure keeps fewer fields than before.
+
 ### Changed
 
 - What the library says about the protocol got checked against the
