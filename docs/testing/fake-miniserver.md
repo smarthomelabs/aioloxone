@@ -149,13 +149,29 @@ modelled area (`sys`, `sps`, `cfg`) then runs as a command — its path
 answers the HTML `<errorcode>404</errorcode>` page with no `LL` key [O].
 
 Two things answer **before** that HTML fallback, and both are how a test
-reaches a route the kit does not model: a file registered through
-`add_file`/`files` is served on the authenticated `?autht=` read even
-outside the modelled areas (`server.py:_http_file`), and an
-`add_handler` handler answers any path in any area — over HTTP too —
-because `_execute` consults the handler before it decides the path is
-unknown (`server.py:_execute`, `_handler_for`; testing §5.4). Everything
-else outside `sys`/`sps`/`cfg` gets the HTML page.
+reaches a route the kit does not model — with the guards the dispatch
+puts in front of them:
+
+- a file registered through `add_file`/`files` is served on the
+  authenticated `?autht=` read even outside the modelled areas
+  (`server.py:_http_file`) — the read needs a token form that verifies
+  (an invalid one is a `401`), and an armed `set_read_refusal(code)`
+  replaces the file body with an `LL` `Code <code>` inside HTTP `200`;
+- an `add_handler` handler answers a path in any area — over HTTP too —
+  because `_execute` consults the handler before it decides the path is
+  unknown (`server.py:_execute`, `_handler_for`; testing §5.4), but only
+  when execution reaches `_execute` and the handler returns a value.
+  Over HTTP that means: `data/LoxAPP3.json` and
+  `jdev/sps/enablebinstatusupdate` are answered `401`/`404` in
+  `_http_route` before `_execute` runs, so a handler registered for
+  either never sees the request, and a path outside the token form needs
+  basic credentials first (`401` without them, measured). A handler that
+  returns `None` falls through: to the `<errorcode>404</errorcode>` page
+  for a path in no modelled area, and to the rest of `_execute`'s
+  dispatch — the structure file, then the command table inside
+  `sys`/`sps`/`cfg` — otherwise.
+
+Everything else outside `sys`/`sps`/`cfg` gets the HTML page.
 
 **Websocket.** Negotiates the `remotecontrol` subprotocol; reads text
 commands only (a binary frame from a client carries no command and is
