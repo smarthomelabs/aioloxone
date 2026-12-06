@@ -557,16 +557,33 @@ _DOCUMENTED_GLOBAL_STATES: Final[frozenset[str]] = frozenset(
 )
 #: State names whose *values*, read beside the recording date, place the house
 #: (finding L-M10): sunrise and sunset give latitude by day length and
-#: longitude by solar noon; dawn, dusk, the sun's position, the Miniserver's
-#: local clock and any time-zone offset do the same. ``globalStates.sunrise``
-#: and ``sunset`` are documented members (structure SR-3.3 [D]); the rest are
-#: a fail-safe name rule [policy]. Matched case-insensitively anywhere in a
-#: state name (``sunAzimuth``, ``sunsetOffset``).
+#: longitude by solar noon; dawn, dusk, the sun's position, the day's length,
+#: noon, the Miniserver's local clock and any time-zone or daylight-saving
+#: offset do the same. ``globalStates.sunrise`` and ``sunset`` are documented
+#: members (structure SR-3.3 [D]); the rest are a fail-safe name rule [policy].
+#: The rule reads the name lower-cased with ``_``, ``-`` and spaces removed
+#: (``sun_rise``, ``sunRiseTime``, ``dayLength``), and knows the German and
+#: Dutch words a project may use for the same states (``sonnenaufgang``,
+#: ``zonsondergang``; review MI-3 of WP-P.11a).
 _LOCATION_STATE: Final = re.compile(
-    r"sunrise|sunset|dawn|dusk|twilight|azimuth|elevation|altitude|latitude|longitude"
-    r"|sun_?(?:position|height|angle)|time_?zone|utc_?offset|tz_?offset|miniservertime",
-    re.IGNORECASE,
+    r"sunrise|sunset|sun(?:pos|height|angle)|dawn|dusk|twilight|azimuth|elevation|altitude|latitude|longitude"
+    r"|noon|daylength|daylight|localtime|timezone|(?:utc|gmt|dst|tz)offset|miniservertime"
+    r"|sonnenaufgang|sonnenuntergang|sonnenstand|dammerung|daemmerung|tageslange|tageslaenge|ortszeit"
+    r"|zonsopgang|zonsondergang|zonnestand|schemering|daglengte|middaguur"
 )
+#: A camel-case word of a state name that is a coordinate by itself (``lat``,
+#: ``geoLat``, ``LON``), read whole so ``isLatched`` or ``longPress`` stay ordinary.
+_LOCATION_WORDS: Final[frozenset[str]] = frozenset({"lat", "lon", "lng"})
+_NAME_SEPARATORS: Final = re.compile(r"[\s_-]")
+
+
+def _is_location_state(name: str) -> bool:
+    """Return whether a state name places the house (:data:`_LOCATION_STATE`, :data:`_LOCATION_WORDS`)."""
+    compact = _NAME_SEPARATORS.sub("", name).casefold().replace("ä", "a")
+    if _LOCATION_STATE.search(compact) is not None:
+        return True
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", _NAME_SEPARATORS.sub(" ", name)).casefold().split()
+    return any(word in _LOCATION_WORDS for word in words)
 
 
 class AnonymiserError(ValueError):
@@ -733,7 +750,7 @@ def _state_maps(document: Mapping[str, Any]) -> Iterator[Mapping[Any, Any]]:
 
 
 def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
-    """Return the uuids of every state whose name places the house (:data:`_LOCATION_STATE`).
+    """Return the uuids of every state whose name places the house (:func:`_is_location_state`).
 
     Reads ``globalStates`` and every ``states`` map anywhere outside ``msInfo``
     (controls, sub-controls, unknown sections alike), lower-cased.
@@ -742,7 +759,7 @@ def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
         uuid.lower()
         for states in _state_maps(document)
         for name, uuid in states.items()
-        if isinstance(uuid, str) and _LOCATION_STATE.search(str(name)) is not None
+        if isinstance(uuid, str) and _is_location_state(str(name))
     }
 
 

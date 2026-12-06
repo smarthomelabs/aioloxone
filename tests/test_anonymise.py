@@ -1476,3 +1476,60 @@ def test_p11b_icons_types_and_weather_labels_keep_only_their_documented_forms(
         with pytest.raises(AnonymiserLeakError) as caught:
             anonymiser.self_check(out)
         assert "unreviewed_text" in caught.value.hits
+
+
+#: Astronomical and local-time state names the first round's rule missed (review MI-3), invented spellings.
+MORE_LOCATION_NAMES = [
+    "sun_rise",
+    "sunRiseTime",
+    "dayLength",
+    "daylength",
+    "solarNoon",
+    "astroNoon",
+    "sunPos",
+    "localTime",
+    "gmtOffset",
+    "dstOffset",
+    "lat",
+    "LON",
+    "geoLat",
+    "sonnenaufgang",
+    "Sonnenuntergang",
+    "zonsopgang",
+    "Zonsondergang",
+]
+
+
+@pytest.mark.parametrize("name", MORE_LOCATION_NAMES)
+def test_p11b_location_state_names_are_matched_by_spelling_and_synonym(name: str) -> None:
+    document = house()
+    document["globalStates"][name] = PLANTED_STATE
+    anonymiser = Anonymiser(3)
+    anonymiser.structure(document)
+    frame = table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=PLANTED_STATE, value=470.5)]))
+
+    out = anonymiser.frame(frame)
+
+    assert isinstance(out, bytes)
+    assert decode_value_table(out[8:]) == [StateEntry(uuid=anonymiser.uuid(PLANTED_STATE), value=0.0)]
+    anonymiser.self_check(out)
+    remapped = anonymiser.uuid(PLANTED_STATE)
+    leak = table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=remapped, value=470.5)]))
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(leak)
+    assert caught.value.hits == {"location": 1}
+
+
+@pytest.mark.parametrize("name", ["temperature", "solarRadiation", "isLatched", "flatRate", "position", "longPress"])
+def test_p11b_ordinary_state_names_keep_their_values(name: str) -> None:
+    document = house()
+    document["globalStates"][name] = PLANTED_STATE
+    anonymiser = Anonymiser(3)
+    anonymiser.structure(document)
+
+    out = anonymiser.frame(
+        table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=PLANTED_STATE, value=470.5)]))
+    )
+
+    assert isinstance(out, bytes)
+    assert decode_value_table(out[8:])[0].value == 470.5
