@@ -125,7 +125,9 @@ line) and `jdev/sys/getcertificate` (a two-certificate chain).
 rides the **authenticated websocket** only (transport §3.4) — and
 `jdev/sps/enablebinstatusupdate` over HTTP is a `404`. Everything else
 either carries the token form `?autht={hash}&user={user}` (the file
-family plus `jdev/sys/info`, owner decision 2026-11-20 / LC-L.1-1) or
+family plus `jdev/sys/info`, owner decision 2026-11-20 / LC-L.1-1 —
+testing §2 still says "the file family only", so read transport §5.7's
+`sys_info` row as the rule the fake follows) or
 needs HTTP basic credentials of a configured user. A `jdev` path in a
 modelled area (`sys`, `sps`, `cfg`) then runs as a command — its path
 *is* the command [D]; a path outside those areas, `data/…` included,
@@ -240,7 +242,10 @@ testing §3. The ones tests reach for: `auth_mode` (default `BASIC`),
 `announce_empty_tables`, `file_identifier` (0 or 1),
 `stale_key_401_after` (0 = every token command rides its own fresh key,
 auth §4.4a), `keyexchange_401`, `ll_code_401` (`LlCode401(count=…,
-seconds=…)` — re-armable, counted from the moment it is set),
+seconds=…)` — re-armable; the clock starts at the first token or
+password command that reads a newly assigned knob, not at the
+assignment: `server.py:_token_refusal` compares the knob object it last
+saw and restarts `_ll401_since` when it differs),
 `unsecure_pass`, `structure_text`, `sys_info_text`, `files`,
 `https_status`, `fenc_whole_reply`, `enforce_salt_registration` (default
 off), `require_visu_challenge` (default on).
@@ -388,6 +393,31 @@ live-check entry, so a hardware answer changes one line.
 | `fenc` whole-reply encryption | [O 2026-11-11] | LC-R.2a-1 |
 | `?autht=` file family + `jdev/sys/info`; refusal inside HTTP 200 | [D + O LC-L.1-1] | – |
 | Corpus `{hash}` matches the hash it stands for | [P] | – (docs/corpus.md) |
+
+## Where `docs/spec/testing.md` is behind the kit
+
+The spec is normative; these three entries no longer describe the shipped
+fake, and each is stated with the code that contradicts it so the next
+reader does not "fix" the code against a stale sentence. All three are
+listed in `docs/rework/reports/WP-L.6.md` under "code vs spec".
+
+- **§2, the HTTP token form.** The row says `?autht={hash}&user={user}`
+  is "the **file family only**". `_http_route` also accepts it for
+  `jdev/sys/info`, which is the transport §5.7 rule (`sys_info`'s row
+  documents the token-form refusal live on LC-L.1-1) plus the owner
+  decision of 2026-11-20. The spec row predates the `sys_info` read.
+- **§3, `initial_tables`.** The row says a daytimer or weather table
+  "carries **no entries** today … so no test can drive a non-empty
+  identifier-4 or identifier-7 event end to end yet". `push_weather`
+  sends a live identifier-7 record and a kit scenario asserts the
+  consumer receives it as a `WeatherEvent`, and a corpus's `dir: "in"`
+  frames replay any table. What is still true: no config knob holds a
+  daytimer or weather table, so the *initial* tables carry none.
+- **§3, `ll_code_401`.** The row says the count and the clock run "from
+  the moment the knob is set". `_token_refusal` notices a newly assigned
+  knob object only when the next token or password command arrives, and
+  restarts `_ll401_since` then — so the window starts later than the
+  assignment, never earlier.
 
 ## Limits
 
