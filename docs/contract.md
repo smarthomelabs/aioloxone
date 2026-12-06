@@ -354,6 +354,13 @@ out: the recorder in `aioloxone.testing` and the integration's diagnostics
 export always redact (CG-3's ruling), each with a test that fails when a
 personal field survives.
 
+Calling it on a part instead of the whole makes the rule visible:
+`to_jsonable(structure)` resolves through the structure's own lean view —
+built without the raw document — and serialises in either mode, while a
+bare `to_jsonable(control)` has no lean view to fall back on, so the walk
+reaches its `details` and the same whole-document rule refuses the call
+unredacted; a single control is serialised with `redact=True`.
+
 Records that carry a stream credential — the parsed `securedDetails`
 result and its channel-pair record — are refused in **both** modes
 (`structure.md` SR-7.4): a redaction of one would still say which

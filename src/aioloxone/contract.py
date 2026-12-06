@@ -971,6 +971,14 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     `schema/contract-v1.json`, and the field names are the Python field names,
     snake_case.
 
+    One asymmetry to know before calling it on a part instead of the whole:
+    ``to_jsonable(structure)`` asks the structure for its own lean view,
+    which is built without the raw document and serialises in either mode;
+    a bare ``to_jsonable(control)`` has no lean view, so the walk reaches
+    its ``details`` and refuses the call unredacted — the same refusal the
+    whole-document rule makes everywhere (CG-G10-6). Pass ``redact=True``
+    for a single control, or take the control out of a structure view.
+
     Args:
         obj: A contract object, an event, a snapshot, a structure, or plain
             JSON data.
