@@ -71,20 +71,23 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   drift; a `Dimmer` position command is bounded by the block's own min and
   max instead of an invented 0–100 ceiling, so a block that counts to 255
   can be driven to its true end; a structure file nested too deep for
-  Python, or carrying a non-text key in `controls`, is refused as a typed
-  `LoxoneUnsupportedError` instead of crashing with `RecursionError` or
-  `AttributeError`; name-and-category kind guessing for digital inputs now
+  Python is refused as a typed `LoxoneUnsupportedError` instead of crashing
+  with `RecursionError`, and a non-text key in `controls` is skipped with a
+  debug log (SR-1.4) where an `AttributeError` was possible; name-and-category kind guessing for digital inputs now
   requires a whole word (a trailing plural is allowed), so a short table
   word buried inside a longer one no longer decides the kind; light-scene
   index keys that differ only in spelling ("1.0", " 1") no longer produce
   duplicate entries; the display renderer keeps `%%` escapes and degree
   signs in the text a value carries instead of re-expanding them, so
-  `100%%` renders as written; `motion()` on a Jalousie, Gate or Window now
-  answers the new `MotionDirection.UNKNOWN` when no travel reading arrived
-  at all rather than claiming the cover stands still; and the command line
-  dials port 443 when given `--tls` without `--port` and stops quietly when
-  its output pipe closes (`aioloxone raw | head` exits instead of listening
-  forever).
+  `100%%` renders as written and literal format text — an escaped NUL
+  included — survives the slot substitution; `motion()` on a Jalousie, Gate
+  or Window now answers the new `MotionDirection.UNKNOWN` when the travel
+  flags carry no direction rather than claiming the cover stands still (a
+  false flag beside an unreadable peer is no direction either); and the
+  command line dials port 443 when given `--tls` without `--port` and stops
+  quietly when its output pipe closes (`aioloxone raw | head` exits instead
+  of listening forever, also when the stream goes quiet after its last
+  line, and a caller's `run(out=...)` stream keeps its descriptor).
 
 ## 0.1.0 - 2026-11-29
 

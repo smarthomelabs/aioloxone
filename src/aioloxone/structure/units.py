@@ -99,16 +99,10 @@ _DEFAULT_PRECISION = 6
 _FAHRENHEIT_TOKENS = frozenset(("°F", "F"))
 _CELSIUS_TOKENS = frozenset(("°C", "C", "℃"))
 
-# SR-5.1/SR-5.5: conversions Python's printf-style operator has no letter for.
+#: SR-5.1/SR-5.5: conversions Python's printf-style operator has no letter for.
 # Each maps to the C letter that behaves alike for the values these formats
 # carry; the mapping never reaches the wire (display side only).
 _CONVERSION_ALIASES = str.maketrans({"a": "f", "A": "f", "C": "c", "S": "s", "Z": "d", "n": "d", "p": "s"})
-
-#: The template placeholder :func:`render_value` puts where a slot occurrence
-#: was, so the literal steps run before the formatted text is inserted.  A
-#: NUL never occurs in a Loxone format string, and it is neither a letter nor
-#: a digit, so a ``°`` that is bare against the template stays bare against it.
-_SLOT_MARK: Final[str] = "\x00"
 
 
 class TemperatureUnit(StrEnum):
@@ -355,19 +349,34 @@ def render_value(
         slot, formatted = placeholder.group(0), _format_float(value, precision)
     else:
         slot, formatted = "", ""
-    skeleton: list[str] = []
+    # SR-5.7 step 3, without an in-band marker (review L.5b item 3, m24): the
+    # scan keeps the literal runs and the formatted value apart as typed
+    # pieces, so the ° decision sees the template — the whole run a ``°``
+    # sits in, never one character of it — and no character of the template,
+    # not even an escaped NUL, can be mistaken for the slot.
+    parts: list[str] = []
+    literal: list[str] = []
+
+    def keep_literal() -> None:
+        """Flush the literal run so the ° decision sees it whole."""
+        if literal:
+            parts.append(_BARE_DEGREE_RE.sub(temperature_unit, "".join(literal)))
+            literal.clear()
+
     index = 0
     while index < len(lox_format):
         if lox_format.startswith("%%", index):
-            skeleton.append("%")  # SR-5.1: the escape is literal, never a slot host
+            literal.append("%")  # SR-5.1: the escape is literal, never a slot host
             index += 2
         elif slot and lox_format.startswith(slot, index):
-            skeleton.append(_SLOT_MARK)  # the ° decision sees the template, not the value
+            keep_literal()
+            parts.append(formatted)  # the ° decision saw the template, never the value
             index += len(slot)
         else:
-            skeleton.append(lox_format[index])
+            literal.append(lox_format[index])
             index += 1
-    text = _BARE_DEGREE_RE.sub(temperature_unit, "".join(skeleton)).replace(_SLOT_MARK, formatted)
+    keep_literal()
+    text = "".join(parts)
     return text if _raw_unit(lox_format) else f"{text}{unit}"
 
 
