@@ -1,237 +1,334 @@
-# Authentication and token protocol (WP-A.4)
+# Authentication and token protocol
 
-Implementation: `src/aioloxone/protocol/crypto.py` (primitives),
-`commands.py` (command builders), `auth.py` (`AuthMachine`,
-`SecuredCommandQueue`), `const.py` (tuning values). Everything here is
-sans-I/O: the machine consumes parsed replies and injected clock values
-and emits `Send`/`Emit`/`Fail` actions; the transport (A.6/A.7) does the
-socket work.
+**This page is a restatement of `docs/spec/auth.md`, which is the
+normative source.** Every rule here carries the spec section it restates;
+where this page and `docs/spec/auth.md` disagree, the spec wins. The
+earlier WP-A.4-era prose on this page contradicted the spec and the code
+(OAEP padding, a static `"keyExchange"` AES key, `checktoken` at startup,
+a nonce salt, a plain `getvisusalt`, a trailing-slash `refreshtoken`) and
+was regenerated on 2026-12-06 to match them.
+
+Implementation: `src/aioloxone/protocol/crypto.py` (primitives, `Salt`),
+`commands.py` (command builders and the §7.6 encryption-form table),
+`auth.py` (`AuthMachine`, `SecuredCommandQueue`), `const.py` (tuning
+values). Everything there is sans-I/O: the machine consumes parsed
+replies and injected clock values and emits `Send`/`Emit`/`Fail`
+actions; the transport does the socket work (spec §4.10, §Improvements).
 
 Evidence tags follow skill `loxone-protocol`: [D] documented, [O]
-observed, [R] reverse-engineered, [X] other implementation, [I]
-inferred. "v16.0 p. n" = *Communicating with the Miniserver*, firmware
-16.0 PDF; "R4 §n" = rework research document 04 (protocol & features);
-"fork" = `PyLoxone@d266d8e`, paths relative to
-`custom_components/loxone/pyloxone_api/` unless noted; "lxcomm" =
-loxone/lxcommunicator [X].
+observed, [R] reverse-engineered, [X] another implementation, [I]
+inferred, [P] this library's policy. "v16 p. n" = *Communicating with
+the Miniserver*.
 
-## Connection sequence
+## Connection sequence (spec §1)
 
 ```
- start()                                Miniserver
-   │  jdev/sys/keyexchange/{b64}  ────▶   (AES key "keyExchange" [D p. 27],
-   │  ◀── Code 200 ──────────────────     RSA-encrypted fresh session key)
-   │  jdev/sys/getkey2/{user}     ────▶   (now encrypted with that key)
-   │  ◀── {key, salt, hashAlg} ───────
-   ├── have stored token ────────────▶   jdev/sys/checktoken/{tokenHash}/{user}
-   │   ├─ Code 200 ──────────────────▶   authwithtoken/{tokenHash}/{user}
-   │   │   └─ ok ("OK" or Code 200)  ══▶ AUTHENTICATED
-   │   └─ 401/477/other → drop token, one fresh password login (below)
-   ├── no token ─────────────────────▶   jdev/sys/getjwt/{hash}/{user}/{perm}/{uuid}/{info}
-   │   ◀── fresh token + JWT ────────  ══▶ AUTHENTICATED  (TokenChanged)
-   ⋮ on_tick at refresh_delay ───────▶   jdev/sys/refreshjwt/{tokenHash}/{user}
+client                                    Miniserver
+  │ jdev/sys/keyexchange/{b64}  ────────▶   (RSA-encrypted key+iv, plain)
+  │ ◀── LL Code 200 ────────────────────    (connection-level ack)
+  │ stored token? ── YES ──
+  │   jdev/sys/getkey           ────────▶   (plain — the one plain getkey,
+  │                                          §7.6; fresh key, this command only)
+  │   authwithtoken/{tokenHash}/{user}      (fenc — request and response value)
+  │     ├─ ok ═══════════════════════▶ AUTHENTICATED (Authenticated)
+  │     ├─ 401, retry unused ────────▶ retry ONCE with a fresh key, token kept
+  │     ├─ 401 again, or 477 ────────▶ drop the token (never kill), one login
+  │     └─ any other code ──▶ token KEPT, pass fails as retryable (§4.7)
+  │ stored token? ── NO (or just dropped) ──
+  │   jdev/sys/getkey2/{user}   ────────▶   (fenc — owner decision, §7.6)
+  │   jdev/sys/getjwt/{loginHash}/{user}/{perm}/{clientUuid}/{info} (fenc)
+  │     ◀── {token, validUntil, tokenRights, unsecurePass, key}
+  │                                   ══▶ AUTHENTICATED (TokenChanged, Authenticated)
+  ⋮ clock reaches the refresh point (§4.6):
+  │   jdev/sys/getkey           ────────▶   (fenc — authenticated socket)
+  │   jdev/sys/refreshjwt/{tokenHash}/{user}   (fenc)
 ```
 
-`getjwt` must be sent **encrypted** — on an HTTP-only Gen 1 a plain one
-is answered `400` [D p. 30, R4 §2.5]. `checktoken` and
-`authwithtoken` ride the already-encrypted socket as well.
+- The key exchange travels **plain** — no `enc` wrapper, no salt prefix,
+  base64 interpolated verbatim (§2.4, §2.4a; LC-R.2a-3 observes the plain
+  form accepted on firmware 17). It is not encrypted under any static
+  AES key: the `"keyExchange"` key appeared in an earlier project in
+  this lineage and in no Loxone document, and is not this library's form
+  (§2.4).
+- **`checktoken` is not part of the startup path.** The machine sends it
+  only on an already authenticated socket as a deliberate validity probe
+  (`AuthMachine.request_check`); before authentication the Miniserver
+  answers any non-authentication command `400` (§4.4, §1.2).
+- Every token-hash command (`checktoken`, `authwithtoken`, `refreshjwt`,
+  `killtoken`) is immediately preceded by **its own `jdev/sys/getkey`**;
+  one key serves exactly one command (§4.4a).
+- `getjwt` **must** be encrypted — a plain one is answered `400`
+  [D v16 p. 30] (§1.1).
+- Before authentication the Miniserver closes unauthenticated sockets
+  after an undocumented number of seconds (`420`); the seconds are [I],
+  a fake-server knob `auth_deadline`, LC-A.5-1 (§1.2).
 
-### States (`AuthState`)
+### States (`AuthState`, spec §4.10)
+
+Nine states (`auth.py:AuthState`):
 
 | State | Entered when |
 |---|---|
-| `IDLE` | start, or socket closed (`on_close`) |
-| `KEY_EXCHANGE` | `start()` sent the finished `keyexchange` command |
-| `TOKEN_CHECK` | keyexchange accepted **and** a stored token is present |
-| `GET_KEY` | password login, or a dead token demoted us to one |
-| `AUTHENTICATED` | `getjwt`/`authwithtoken` succeeded |
-| `REFRESHING` | a `refreshjwt`/`refreshtoken` is in flight |
+| `IDLE` | start, or socket closed |
+| `KEY_EXCHANGE` | `start()` sent the plain `keyexchange` command |
+| `TOKEN_KEY` | the fresh `getkey` of §4.4a is outstanding (purpose recorded) |
+| `TOKEN_CHECK` | a token command (`checktoken` or `authwithtoken`) is in flight |
+| `GET_KEY` | password login: `getkey2` outstanding, or a dead token demoted us to one |
+| `ACQUIRING` | `getjwt` outstanding |
+| `AUTHENTICATED` | `authwithtoken`/`getjwt` succeeded |
+| `REFRESHING` | the `refreshjwt` is in flight |
 | `FAILED` | terminal for this attempt; transport decides retry policy |
 
-Replies are routed by the command word inside the control field (after
-stripping the per-message salt prefix), so one handler never fires on
-another command's answer. `authwithtoken` may answer as a bare JSON
-string instead of an LL envelope [O, `ll.py`]; that counts as success.
+Replies are routed by the command word extracted from the control-field
+path echo; `command_word_of_control` is the single extraction point
+(envelopes stripped, leading `j` optional, word lower-cased) and the
+transport's correlation key is derived from the same call (§7.4, §7.4a).
+`getkey` and `getkey2` are different words, never prefix-matched (§7.4
+step 6). `authwithtoken` may answer as a bare JSON string with no
+envelope; that counts as success, but the shape is an accepted **[I]**
+variant, not an observation — no `authwithtoken` reply has ever been
+recorded here, and LC-F.6-1 settles it (§4.5).
 
-## Commands
+## Commands (builders in `commands.py`; forms per §7.6)
 
-| Command | Builder | Tag | Notes |
+| Command | Builder | Form | Notes |
 |---|---|---|---|
-| `jdev/sys/keyexchange/{b64}` | `keyexchange` | D p. 25–27 | RSA-EncryptOAEP(SPKI pubkey) of the fresh 32-byte session key, base64; sent with the static AES key `"keyExchange"` |
-| `jdev/sys/getkey2/{user}` | `getkey2` | D p. 29 | answers `{key, salt, hashAlg}`; salt is a nonce, `hashAlg` varies per response [O R4 §2.5] |
-| `jdev/sys/getjwt/{hash}/{user}/{perm}/{clientuuid}/{info}` | `getjwt` | D p. 30 | `hash` = the login HMAC, `perm` = 4 (D7); must be encrypted, plain gets `400` [D p. 30] |
-| `authwithtoken/{hash}/{user}` | `authwithtoken` | D p. 31 | **no `jdev/sys/` prefix** [D]; `hash` is the token hash; no `?tokenHash=true` — that flag is for token→token `getjwt`, which we never send |
-| `jdev/sys/refreshjwt/{tokenHash}/{user}` | `refreshjwt` | D p. 31 | fw ≥ 10.2 (`JSON_WEB_MIN_FIRMWARE`) |
-| `jdev/sys/refreshtoken/{tokenHash}/{user}` | `refreshtoken_legacy` | D p. 29/31 | fw < 10.2; note the trailing slash, without it the hash glues onto the command word [O fork `connection.py:1015`] |
-| `jdev/sys/checktoken/{tokenHash}/{user}` | `checktoken` | D p. 31–32 | sent at start before `authwithtoken` (M11, R4 §5); LC-A.4-2 |
-| `jdev/sys/killtoken/{tokenHash}/{user}` | `killtoken` | D p. 31/32 | documented form hashes **HMAC(key, token)**; the fork sent the raw token (fork `connection.py:951`) — F#12 open |
-| `jdev/sys/getvisusalt/{user}` | `getvisusalt` | D p. 34 | plain, like `getkey2` |
-| `jdev/sps/checkuservisupwd/{hash}` | `checkuservisupwd` | D p. 34 | config-flow validation (B.4); the machine itself never sends it |
-| `jdev/sps/ios/{hash}/{uuid}/{action}` | `ios` | D p. 34 | secured state change, must be encrypted |
+| `jdev/sys/keyexchange/{b64}` | `keyexchange` | plain | payload `"{hex(key)}:{hex(iv)}"` RSA-encrypted with **PKCS#1 v1.5** [D v16 p. 26 cipher table "RSA … PKCS1"; X Loxone's own client's RSA path is the same family], base64 NoWrap; fresh AES-256 key + IV per socket; sent verbatim, no percent-encoding (§2.1, §2.2, §2.4a) |
+| `jdev/sys/getPublicKey` (HTTP) | — (transport fetches) | HTTP | the public key is fetched over plain HTTP **before** the socket, not pinned, re-fetched every pass — trust option (a), the shipped default (§2.3, §2.6) |
+| `jdev/sys/getkey` | `getkey` | plain pre-auth token branch; `fenc` once authenticated | answers a key only; one-time value for the single command that uses it (§3.1b, §4.4a, §7.6) |
+| `jdev/sys/getkey2/{user}` | `getkey2` | `fenc` (owner decision) | answers `{key, salt, hashAlg}` in the lowercase `code` object-value dialect [O]; the salt is the user's **`userSalt`, stable per user** across exchanges and sessions — **not** a per-exchange nonce; the one-time value of the exchange is the **key** (§3.1) |
+| `jdev/sys/getjwt/{hash}/{user}/{perm}/{clientUuid}/{info}` | `getjwt` | `fenc` | `hash` = the login HMAC (§3.2), `perm` = 4 (§4.2), `info` = `CLIENT_INFO` = `aioloxone` (§4.1) |
+| `authwithtoken/{hash}/{user}` | `authwithtoken` | `fenc` | **no `jdev/sys/` prefix** [D v16 p. 31]; always the hashed form [P]; no `tokenHash=true` flag (§4.4) |
+| `jdev/sys/checktoken/{hash}/{user}` | `checktoken` | `fenc` | **not** at startup: an authenticated-socket-only probe (§4.4) |
+| `jdev/sys/refreshjwt/{hash}/{user}` | `refreshjwt` | `fenc` | firmware floor 10.2, when JWTs arrived (§4.9) |
+| `jdev/sys/refreshtoken/{hash}/{user}` | `refreshtoken_legacy` | `fenc` | **nothing in this library sends it** — there is no pre-JWT path; the builder is shipped interface only. The shape carries **no** trailing slash; the trailing slash this project once sent was [I] and is gone [X, `vendor/Commands.js` `TOKEN.REFRESH`] (§4.9) |
+| `jdev/sys/killtoken/{hash}/{user}` | `killtoken` | `fenc` | documented form hashes `HMAC(key, token)` [D v16 p. 32]; whether the server also accepts the raw token for JWTs is F#12 (§4.8) |
+| `jdev/sys/getvisusalt/{user}` | `getvisusalt` | `fenc` | **not plain**: only ever sent on an authenticated socket, where the session key exists (§6.1, §7.6) |
+| `jdev/sps/checkuservisupwd/{hash}` | `checkuservisupwd` | `enc` | validates a visu password without acting (fw ≥ 16.0); the machine never sends it — configuration flows do (§6.3) |
+| `jdev/sps/ios/{hash}/{uuid}/{action}` | `ios` | `enc` | secured state change; the hash is a secret, never a log line, key or repr (§6.1, §7.4a, §9.1) |
+| `jdev/sps/io/{uuid}/securedDetails` | `secured_details` | `fenc` | the reply carries stream/SIP credentials — that is why the response value is encrypted too; never logged, serialised or cached (§6.6) |
 
-`percent_encode_credential` quotes a user/password the way the fork
-does (fork `connection.py:218`): percent-encoding with `%2F`, `%3F`,
-`%23` forced. Whether the Miniserver hashes non-ASCII credentials as
-UTF-8 or latin-1 is **F#8 (ported, open)** — we hash the `str` as UTF-8
-and encode URLs as UTF-8.
+The form rule (§7.6): every command whose **reply** carries a secret
+rides `fenc`, every command whose **request** carries a secret rides at
+least `enc`, and only `keyexchange` plus the pre-auth token-auth
+`getkey` travel plain — over `ws` and `wss` alike (§7.6a). The table is
+one constant map (`COMMAND_ENCRYPTION_FORM` +
+`command_encryption_form(word, pre_auth=…)`).
 
-## Password hash and token hash [D R4 §2.5, v16.0 p. 29]
+`percent_encode_credential` escapes everything outside unreserved
+characters (letters, digits, `-._~`) as UTF-8, so `/`, `?`, `#`, `%` and
+spaces are always escaped; whether the Miniserver hashes non-ASCII
+credentials as UTF-8 or latin-1 is **F#8** (open), and this builder plus
+the password-hash input encoding are the two switch points (§3.5).
 
-```
-pwHash   = UPPER(hashAlg("{password}:{salt}"))        # SHA1 or SHA256 per challenge
-hash     = HMAC(hexkey, "{user}:{pwHash}")            # sent as getjwt crypt=
-tokenHash = HMAC(hexkey, token)                       # every token-bound command
-```
-
-`hexkey` is the `key` from `getkey2` used as raw hex bytes. `hashAlg`
-applies to the **whole exchange** once seen (fork `connection.py:2197`)
-— a mid-login algorithm switch would hash with the wrong one. HMAC hex
-keeps the case the algorithm produces; `pwHash` is upper-cased (a
-lower-case `pwHash` is rejected — regression-tested).
-
-## Refresh policy (decision D7)
-
-- Refresh at `refresh_delay = min(0.9 × remaining, 1 day)` [X lxcomm
-  `TokenHandler.js` MAX_REFRESH_DELAY; the fork waited half the
-  lifetime]. `on_tick(now)` fires it; there is no timer in here.
-- Success emits `TokenChanged` (transport persists the new token).
-- A failed refresh **keeps the stored token** and retries on the next
-  tick; after `TOKEN_REFRESH_MAX_FAILURES` (3) the machine emits
-  `Fail(LoxoneTokenError)`. It never sends `killtoken` on failure —
-  "Do not invalidate" [R4 §5 M11, lxcomm only kills on an LL-level
-  token error, never on a connection error].
-- A socket close while `REFRESHING` counts as one failure and returns
-  to `IDLE`; the token is kept and re-checked on the next `start()`
-  (AGENTS.md "never kill after a refresh failed for connection
-  reasons").
-- `checktoken`/`authwithtoken`/`refreshjwt` answered 401 **or 477**
-  (`_TOKEN_DEAD_CODES`): the token is dropped — never killed — and one
-  password login runs. 477 = invalid token [X lxcomm]; whether fw 17
-  ever sends it is LC-A.2-1 (open).
-
-## Kill policy (decision D7)
-
-`request_kill()` is called **only** when the integration removes the
-config entry — not on reload, not on errors. The token persists across
-HA reloads; the transport persists it via the contract callback. If the
-machine lost the key (fresh process), `request_kill` runs one `getkey2`
-first because the documented kill hashes `HMAC(key, token)` [D p. 32].
-Any answer completes the kill on our side (code 200 proves nothing
-[O]); the token copy is discarded and `TokenKilled` is emitted. Kill is
-best-effort: A.7 logs a failure and moves on.
-
-Permission requested is **4** = app permission (weeks), not the fork's
-2 = web permission (hours) [decision D7; fork `const.py:56`]. LC-A.4-1
-observes the resulting refresh behaviour on the house.
-
-## Secured commands (visualisation password) [D p. 34]
-
-State changes for controls with the *secured* flag ride
-`jdev/sps/ios/…` instead of `jdev/sps/io/…`:
+## Password hash and token hash (spec §3.2)
 
 ```
-getvisusalt/{user}  ──▶ {key, salt, hashAlg}
-visuHash = UPPER(hashAlg("{visuPassword}:{salt}"))
-hash     = HMAC(key, visuHash)
-jdev/sps/ios/{hash}/{uuid}/{action}      (encrypted)
+pwHash    = UPPER( hashAlg( "{password}:{salt}" ) )      # hex, upper-cased
+loginHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
+                                 msg = "{user}:{pwHash}" ) )
+tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
+                                 msg = token ) )          # over the raw token
 ```
 
-`SecuredCommandQueue` holds the requests (the salt exists only when the
-reply lands), never half-built commands, and enforces:
+- The HMAC `key` is the hex-decoded bytes, not the hex text [D v16
+  p. 15].
+- `pwHash` is upper-cased before the HMAC; a lower-case `pwHash` is
+  rejected by the server [O]. The HMAC output keeps the case the
+  algorithm produces and is never case-changed [D v16 p. 30].
+- `hashAlg` applies to the **whole exchange**: a missing `hashAlg` means
+  SHA1 (Loxone's own client's fallback [X]); any other value fails the
+  attempt with reason `hash-alg-unsupported` — it is never guessed at.
+  It is persisted with the token so a later token command can hash
+  (§3.1a, §9.2).
+- Unknown users are never rejected at the challenge: `getkey2` and
+  `getvisusalt` fabricate a salt for any name and the failure surfaces
+  later as `401`; a salt that *changes* between calls with
+  `hashAlg = SHA256` marks an unknown or mis-cased user, and the user
+  path segment is case-sensitive [O] (§3.4).
 
-- **One `getvisusalt` round-trip per command, one reply releases one
-  entry.** Draining the queue on a single reply once sent a failed
-  "open gate" as a later "disarm" (fork `connection.py:2250-2255`,
-  upstream fix `a61c502`).
-- **Never send a late command.** An entry older than 30 s
-  (`SECURED_COMMAND_TIMEOUT`) is dropped with `SecuredCommandExpired
-  ("expired")` — a gate must not open long after the user gave up
-  [policy, fork `connection.py:886-905`].
-- A failed or unusable salt reply drops *its own* entry
-  (`"salt-rejected"`/`"salt-unusable"`), nothing else.
-- `Code 500` on `ios` = wrong visualisation password →
-  `LoxoneSecuredCodeError` [D p. 34]. `Code 200` proves nothing [O] —
-  read the state back.
+## Token lifecycle (spec §4)
 
-The visualisation password never appears in a `repr`, log or error.
+- **Permission 4** (app, weeks) is the fixed request value — decision
+  D7 [D v16 p. 30 ties lifetime to permission] (§4.2); LC-A.4-1
+  observes whether permission 4 holds its weeks-long lifetime here.
+- **Client identity**: 128 random bits (`new_client_uuid`), formatted
+  Loxone 8-4-4-16, generated once and persisted beside the token record
+  — a fresh id per start piles up one stored token per restart (§4.3).
+  `const.CLIENT_UUID` is only the shipped default used when no identity
+  is configured (CG-G10-10 owns the persistence mechanics).
+- **Fresh key per command** (§4.4a), and the **first `401` on any token
+  command is not a dead token**: whatever the key's age, the machine
+  issues a fresh `getkey` and retries the same command once, keeping the
+  token. The old age-gated retry (`TOKEN_KEY_MAX_AGE`) is retired — its
+  [X] anchor turned out to be dead code — and `key_issued_at` is stored
+  as diagnostic metadata only, stamped on the key reply (§4.4a).
+- **`authwithtoken` success** is a `Code 200` envelope (object or string
+  value) or the bare-JSON-string [I] variant (§4.5). The stored expiry
+  and rights are refreshed from `validUntil`/`tokenRights` when the
+  reply carries them; `TokenChanged` fires **only when the token text
+  actually changed**, then `Authenticated` always (§4.5).
+- **Refresh policy** (§4.6): delay = `min(0.9 × remaining_lifetime,
+  TOKEN_REFRESH_MAX_DELAY)` (1 day) on injected clock values; a missing,
+  past or non-numeric `validUntil` gives `TOKEN_REFRESH_MIN_DELAY` (0.5
+  s) instead — unknown lifespan refreshes now. Each refresh runs its own
+  `getkey` first. A successful refresh stores the new token, emits
+  `TokenChanged` then `Authenticated`, and resets the failure counter.
+  Failures split: the first `401` is the one retry above; a second `401`
+  or `477` is the dead-token branch; `423` is **fatal** `user-disabled`
+  (like close 4006); everything else (timeout, close, `400`, `420`, …)
+  **keeps the token**, increments a **per-session** counter, and retries
+  at the next point — after `TOKEN_REFRESH_MAX_FAILURES` (3) the attempt
+  fails with the token kept and the transport reports a connection-class
+  failure, never `AUTH_REQUIRED`. A close while `REFRESHING` counts as
+  one failure and returns to `IDLE` with the token kept. **A failed
+  refresh never sends `killtoken`** (AGENTS.md invariant).
+- **Invalid token** (§4.7, one table): second `401` or `477` → the token
+  is **dropped locally, never killed**, and exactly one password login
+  runs in the pass; `477` itself is unverified on firmware 17 —
+  LC-A.2-1, and the table is the single place to extend. Any other code,
+  a timeout or a close keeps the token and fails the pass as retryable.
+  A `401` during a **password** login means wrong credentials, not a
+  dead token.
+- **Kill policy** (§4.8): `request_kill` is the only door to
+  `killtoken`, called **only** when the user removes the integration —
+  never on reload, errors or failed refreshes. On an authenticated
+  socket its own `getkey` precedes it (the old "run one `getkey2`
+  first" escape hatch for a lost key is **gone** — every token command
+  rides a fresh key); with no socket it sends nothing, discards the
+  local copy and emits `TokenKilled`. Any reply code completes the kill
+  on our side (`Code 200` proves nothing [O]); kill is best-effort.
+- **Firmware floor 10.2** (§4.9): token acquisition over this transport
+  exists only as `getjwt`, and the machine has no pre-JWT path; a
+  bootstrap below 10.2 (field `jdev/cfg/apiKey`) is reported
+  **unsupported** before the socket opens.
 
-## Encryption details
+## Message salts (spec §5)
 
-- Commands are AES-256-CBC with the session key and IV negotiated
-  once per socket via `keyexchange`; the wire form is
-  `jdev/sys/enc/{urlenc(b64(cipher))}` (`fenc` also encrypts the
-  reply) — there is **no per-message IV on the wire** [D p. 26-27,
-  step-by-step §9; skill `loxone-protocol` transport-and-auth]. The
-  `{hexkey}:{hexiv}` form is the *RSA keyexchange payload* [D p. 27,
-  step 10a `{key}:{iv}`; fork `connection.py:1906-1907`], not an `enc`
-  body. Encrypted replies echo plain base64 (not percent-encoded) in
-  the control field [O fork `connection.py:749-765`].
-- **Padding: zeros out, tolerant back.** The v16.0 doc specifies
-  `ZeroBytePadding` for the client cipher [D p. 26] and lxcomm's
-  `CryptoAdapter.js` uses `ZeroPadding` [X], so `aes_encrypt` zero-pads.
-  The fork instead PKCS#7-padded its commands and worked because the
-  Miniserver terminates the text at the first NUL byte [X fork], and
-  its reply decoder runs `Padding.unpad` *then* `rstrip(b"\x00")` in
-  production (`connection.py:749-765`, unpad at `:763`) — i.e. replies
-  are expected PKCS#7-over-NUL [X]. `strip_reply_padding` is the one
-  decrypt-side acceptance point for NUL, PKCS#7 or both stacked [R];
-  encryption never uses it. Whether fw 17 really replies PKCS#7-padded
-  is unobserved by this library — LC-A.4-1.
-- Every encrypted text message carries the salt in the *plaintext*:
-  v16.0 step 4 prepends `salt/{salt}/{cmd}` [D p. 26], as the code,
-  the fork (`message.py:143-148`) and the skill all do; rotation uses
-  `nextSalt/{prevSalt}/{nextSalt}/{cmd}` [D p. 9, websocket §"Update
-  the {salt}"]. `Salt` rotates after 100
-  uses or 1 h [O fork `connection.py:767-788`]; **not** on a closed
-  socket — a reconnect always starts from the stored salt counter
-  reset, and rotation is a pure decision (`Salt.needs_rotation`).
-- The public key arrives as base64 SPKI between `CERTIFICATE
-  BEGIN/END` markers [O R4 §2.4]; `load_miniserver_public_key` parses
-  it, rejecting non-SPKI input rather than guessing.
-- `rsa_encrypt_session_key` uses **PKCS#1 v1.5** padding, as the v16.0
-  document describes [D p. 27] and the fork implements; Gen 1 and Gen 2
-  both accept it [O fork].
+Distinct from the §3 challenge salt: a random 4-hex-digit message salt
+prepended as `salt/{salt}/{cmd}` to every encrypted plaintext [D v16
+p. 9 step 8, p. 26 step 4]. Rotation uses
+`nextSalt/{prev}/{next}/{cmd}` and **replaces the salt envelope — the
+two never stack** (§7.2). The decision is pure —
+`rotate_now(salt_age, commands_since_salt, socket_open)` /
+`Salt.needs_rotation(now)` [P]: a closed socket never rotates;
+`SALT_MAX_AGE_SECONDS` (1 h) or `SALT_MAX_USE_COUNT` (100) triggers it;
+a reconnect starts a fresh salt with the fresh key exchange (§5.2). The
+salt never appears in a log, exception or repr (§5.3, §9.1).
 
-## Known-answer evidence
+## Secured commands (visualisation password) (spec §6)
 
-Vectors live in `tests/protocol/test_crypto.py` and are pasted, not
-executed, from two oracles (each stated in a test comment): the fork's
-pycryptodome code (`PyLoxone/.venv`, read-only) for the AES ciphertext,
-and lxcomm-compatible hash/HMAC vectors for both algorithms (ported from
-the fork's `test_hash_credentials_follows_the_loxone_auth_protocol`).
-Non-vacuity proofs for the five named defects are recorded in the commit
-bodies (`git log main..wp/A.4-crypto-and-auth`).
+```
+jdev/sys/getvisusalt/{user}                (fenc; answers {key, salt, hashAlg})
+visuHash = UPPER( hashAlg("{visuPassword}:{salt}") )
+secHash  = hex( HMAC-{hashAlg}(key = bytes.fromhex(key), msg = visuHash) )
+jdev/sps/ios/{secHash}/{uuid}/{action}     (enc)
+```
 
-## Differences from the fork (and why)
+The HMAC message here is the **bare `visuHash`**, not `user:hash` like
+the login chain [D v16 p. 14] (§6.1). `Code 500` on `ios` means the
+visualisation password was wrong — mapped to the secured-password error,
+distinct from a rejected command [D v16 p. 14]; `Code 200` still proves
+nothing about the actuator — read back [O] (§6.2). The *secured* flag
+belongs to the control, the password to the user [R] (§6.4).
 
-| # | Fork | Us | Why |
-|---|---|---|---|
-| 1 | Waits half the token lifetime to refresh | `min(0.9·remaining, 1 day)` | lxcomm's shipped rule [X]; fewer expiring-under-load windows |
-| 2 | Sends `killtoken/{raw token}/{user}` | `killtoken/{HMAC}/{user}` | documented form [D p. 32]; F#12 open whether the raw form was required |
-| 3 | Permission 2 | Permission 4 | owner decision D7 |
-| 4 | PKCS7 padding | Zero padding | [D p. 26 "ZeroBytePadding"] + lxcomm [X]; decrypt accepts PKCS#7 and NUL shapes via `strip_reply_padding` [R] |
-| 5 | Reuses fork client UUID | Fresh fixed v4 `CLIENT_UUID` | a token is bound to the client id [D p. 30]; domain switch must not inherit fork tokens (R8 §1.1) |
-| 6 | `getjwt` emitted with `tokenHash=true` on refresh | never set | the flag's flow (token→token reissue) is unused: we refresh with `refreshjwt` |
-| 7 | Kills the token when auth fails repeatedly | only `request_kill` kills | D7 + M11; a connection failure must not burn a valid token |
-| 8 | Secured queue drains all entries on one `getvisusalt` reply (pre-fix) | one reply, one entry | fork's own upstream fix `a61c502` |
+`SecuredCommandQueue` stores **requests** (uuid, action, password
+handle), never half-built commands, because the hash exists only once
+the salt reply lands; **one `getvisusalt` round-trip per command and one
+reply releases exactly one entry** (draining several entries on one
+reply once replayed a failed "open gate" as a later "disarm"); an entry
+whose age has reached `SECURED_COMMAND_TIMEOUT` (30 s) is dropped
+expired — no late commands; a failed or unusable salt reply fails
+**its own entry only** (`salt-rejected`/`salt-unusable`) (§6.4). The
+visualisation password never appears in a `repr`, log or error.
 
-## Open protocol questions carried by this package
+## Encryption details (spec §7)
 
-- **F#8** (ported to A.4, still open): non-ASCII credential encoding,
-  UTF-8 vs latin-1 — `percent_encode_credential` + `user_password_hash`
-  are the single places to change.
-- **F#12** (ported to A.4, still open): whether `killtoken` needs the
-  raw token (fork) or the HMAC (doc) — `commands.killtoken` is the one
-  call site.
-- **LC-A.4-1** (open): refresh timing and permission 4 on the house,
-  read-only log observation over two days.
-- **LC-A.4-2** (open): first connect after an HA restart really runs
-  `checktoken` then `authwithtoken`.
-- **LC-A.2-1** (open, owned by A.4 mapping): does fw 17 ever answer 477
-  for a stale token; `_TOKEN_DEAD_CODES` is the single place to extend.
+```
+plaintext = "salt/{salt}/{command}"
+cipher    = base64( AES-256-CBC(zeropad(plaintext)) )
+wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
+```
 
-Pre-10.2 firmware has **no documented token acquisition** over the
-text socket (`gettoken` is the legacy app path; the fork never used it
-here either): `AuthMachine` only ever issues `getjwt` for acquisition
-and `refreshtoken_legacy` for refresh. If a real pre-10.2 device shows
-up, that is a new LC entry, not a guess.
+- AES-256-CBC with the session key and IV negotiated once per socket;
+  **no per-message IV on the wire** [D v16 p. 27] (§7.1). `fenc` is
+  identical except the Miniserver also encrypts its response value
+  (§7.2).
+- **Padding: zeros out, tolerant back.** Client cipher uses zero-byte
+  padding [D v16 p. 26 "CBC, ZeroBytePadding"]; an aligned plaintext
+  gains nothing (PKCS#7 would add a whole block). The plaintext carries
+  **no terminator** — `encrypted_command(..., nul_terminated=False)` is
+  the single named switch and the owner decision keeps the default;
+  LC-R.2d-1 is the live check (§7.2). On the reply side
+  `strip_reply_padding` is the one acceptance point and the encrypt
+  path never calls it: it removes trailing NULs and a well-formed
+  PKCS#7 pad (including PKCS#7 over NUL), at most two strips. The
+  tolerance is [P], not another client's behaviour — Loxone's own
+  client strips zero padding only, and an earlier [X] tag here was an
+  over-claim (corrected by WP-F.7 S-21). Which padding firmware 17
+  really sends is LC-A.4-1 (§7.3).
+- **Short final block:** right-pad the ciphertext with zeros to 16 bytes
+  before decrypting (§7.3), and again in the `fenc` reply path (§7.7).
+- **Decrypting an `fenc` reply value** (§7.7): the value arrives as
+  plain base64, not percent-encoded [I — LC-R.2a-1; a percent-encoded
+  value is additionally accepted]; decode, pad, AES-256-CBC decrypt with
+  the session key and IV, `strip_reply_padding`, parse as a clear reply.
+  A value nothing accepts is `fenc-reply-unusable`, never an empty
+  success. A `401` on the request means "could not decrypt" [D v16
+  p. 27 step 14] — which is why the key exchange must be first on the
+  socket.
+- The public key arrives as base64 SPKI between `CERTIFICATE BEGIN/END`
+  markers, on one line with no line breaks on the observed device [O +
+  R]; the loader strips the markers, decodes, imports SPKI and rejects
+  anything that is not SPKI rather than guessing (reason
+  `public-key-not-spki`) (§2.3).
+- Auth-command replies are consumed by the machine and **never**
+  forwarded to subscribers, never logged unredacted; when an encrypted
+  auth command echoes only the outer `enc` route, classification comes
+  from the outstanding request (§7.5).
+
+## Secrecy (spec §9)
+
+Never in a log line, exception message, `repr`, diagnostic payload or
+subscriber callback: passwords, password/visualisation hashes, the
+`ios`/`checkuservisupwd` hash, exchange keys and challenge salts,
+message salts, tokens (`repr` shows `***`), JWT text, the fetched public
+key, and the `getkey2`/`getvisusalt` reply contents (§9.1). The
+persisted token object carries token, `validUntil`, `hashAlg`,
+`unsecurePass` and `tokenRights` — and deliberately **no password**
+(§9.2). The client identity is not a secret but is not logged either
+(§4.3).
+
+## Constants (spec §10, module `const.py`)
+
+`salt/{salt}/{cmd}` rotation: `SALT_MAX_USE_COUNT` 100,
+`SALT_MAX_AGE_SECONDS` 3600; refresh: `MAX_REFRESH_DELAY` 86400 s,
+`TOKEN_REFRESH_MIN_DELAY` 0.5 s, `TOKEN_REFRESH_MAX_FAILURES` 3;
+`SECURED_COMMAND_TIMEOUT` 30 s; `TOKEN_PERMISSION` 4; `CLIENT_INFO`
+`"aioloxone"`; `JSON_WEB_MIN_FIRMWARE` 10.2. `TOKEN_KEY_MAX_AGE` is
+retired and never shipped (§10).
+
+## Open protocol questions (spec §10 list, LIVE-CHECKS.md)
+
+- **F#8** — non-ASCII credential encoding, UTF-8 vs latin-1 (§3.5).
+- **F#12** — whether `killtoken` needs the raw token or the HMAC;
+  `commands.killtoken` is the one call site (§4.8).
+- **LC-A.2-1** — does firmware 17 ever answer 477 (§4.7).
+- **LC-A.4-1** — refresh cadence, permission 4 lifetime, and which
+  reply padding firmware 17 sends on the house (§4.6, §7.3).
+- **LC-A.4-2** — the restarted client really walks
+  `keyexchange` → `getkey` → `authwithtoken`; `checktoken` is **not**
+  on that path (§4.4).
+- **LC-A.5-1** — the undocumented pre-authentication close deadline
+  (§1.2).
+- **LC-R.2a-1 / LC-R.2a-3** — `fenc` reply encoding; the plain
+  `keyexchange` form on firmware 17 (§7.7, §2.4).
+- **LC-R.2d-1** — the un-terminated aligned plaintext (§7.2).
+- **LC-F.6-1** — the bare-JSON-string `authwithtoken` shape (§4.5).
+- **LC-F.7-1…3** — the one-time key treatment and the first-401 retry;
+  the outer-echo correlation fallback; the `getkey` reply shape
+  (§3.1b, §4.4a, §7.4a).
+- **LC-G.11-1** — see LIVE-CHECKS.md.
+
+`LC-R.2a-2` is withdrawn ("path removed"): pre-JWT token acquisition is
+unspecified and the floor stands at 10.2 (§4.9).
