@@ -234,7 +234,16 @@ def test_p11d_9_an_unvalidated_type_string_stays_out_of_the_debug_log(caplog: py
     message = "\n".join(record.getMessage() for record in caplog.records)
     assert "Anna" not in message
     assert "475" not in message
-    assert "not a type name" in message
+    assert "no registered class" in message
+
+
+def test_p11d_review_1_an_identifier_shaped_type_stays_out_of_the_debug_log(caplog: pytest.LogCaptureFixture) -> None:
+    planted = "CedarLedger"  # the original P.11c probe: shaped like a type name, still private text
+    with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
+        parse_structure(one_control(planted, {}))
+    message = "\n".join(record.getMessage() for record in caplog.records)
+    assert planted not in message
+    assert f"({len(planted)} characters)" in message
 
 
 # --------------------------------------------------------------------------- item 10

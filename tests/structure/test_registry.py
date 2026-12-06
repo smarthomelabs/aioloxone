@@ -169,7 +169,8 @@ def test_unknown_type_is_logged_once_per_process(caplog: pytest.LogCaptureFixtur
     with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
         parse.parse_structure(document)
         parse.parse_structure(document)  # a second parse adds nothing: the set is per-process
-    records = [record for record in caplog.records if loxone_type in record.getMessage()]
+    note = f"no registered class ({len(loxone_type)} characters)"
+    records = [record for record in caplog.records if note in record.getMessage()]
     assert len(records) == 1
     assert records[0].levelno == logging.DEBUG
 
@@ -183,12 +184,17 @@ def test_a_registered_type_is_never_logged(caplog: pytest.LogCaptureFixture, mon
 
 
 def test_the_type_note_carries_no_project_text(caplog: pytest.LogCaptureFixture) -> None:
-    """SR-7.5: the debug line names the type, never the control's project-chosen name."""
+    """SR-7.5: the debug line carries neither the control's project-chosen name nor the raw type string.
+
+    The type string of a raw document is unvalidated text (reviews P.11c item 9
+    and P.11d item 1), so the line names its length only.
+    """
     loxone_type = probe_type()
     with caplog.at_level(logging.DEBUG, logger="aioloxone.structure.parse"):
         parse.parse_structure(one_control_document(loxone_type, name="Secret Kitchen Name"))
     message = "\n".join(record.getMessage() for record in caplog.records)
-    assert loxone_type in message
+    assert loxone_type not in message
+    assert f"({len(loxone_type)} characters)" in message
     assert "Secret Kitchen Name" not in message
 
 
