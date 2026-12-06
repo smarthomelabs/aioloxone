@@ -270,3 +270,162 @@ PROVENANCE_TARGETS="src tests" PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/all
 3. The allow-lists contain no personal field by construction: every name
    on the never-shown floor is unreachable through them, and the contract
    shapes match `schema/contract-v1.json` leaf for leaf.
+
+# P.5b — fix round for the re-review (2026-12-06)
+
+Input: `P.5a-review.md` (FIX FIRST), its "Fix list for the round", and the
+orchestrator's ruling (a) on G2. Six commits on `wp/P.5-redaction`, all on
+top of `130a004`.
+
+| Item | Commit | Test(s) |
+|---|---|---|
+| G1 allow-list + floor pinned | `2d08005` | `tests/test_redaction.py::test_a_field_an_allow_listed_record_grows_carries_the_marker`, `::test_the_never_shown_floor_marks_a_field_no_table_marks` |
+| G2 floor scoped to dataclass fields (ruling (a)) | `8816d13` | `tests/test_redaction.py::test_the_never_shown_floor_applies_to_dataclass_fields_only` |
+| G3 radio refusals | `7178adc` | `tests/controls/test_inputs.py::test_radio_refusals_name_the_control_by_uuid_never_by_its_project_name` |
+| G4 allow-lists for the six mark-table owners | `e8f4f71` | `tests/test_redaction.py::test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker[*]` (6 cases) |
+| G5 `is_raw_block` back in `__all__` | `7c87382` | `tests/test_redaction.py::test_the_owner_resolution_helpers_stay_public` |
+| G6 CHANGELOG wording, G7 SI-31 full stop | `0fb7b9d` | (text only) |
+
+## 1. G1 — the allow-list and the floor have tests that fail without them (`2d08005`)
+
+* Allow-list: a `@dataclass` subclass of the allow-listed `Room` adds
+  `note`; `owner_of` resolves it to `room`, and the payload carries the
+  marker for `note` while `uuid` stays readable.
+* Floor: a `@dataclass` subclass of `Target` (a mark-table owner, no
+  allow-list) adds `ip`, `mac`, `message`, `name`, `snr`, `title`, `user`
+  and an off-floor `note`. The test first asserts `is_marked("target", x)`
+  is False for each floor name, so only the floor can mark them; each is
+  the marker, `note` passes.
+* How the mutants were run: each mutant was applied to
+  `src/aioloxone/redaction.py` in the worktree, then
+  `uv run --frozen pytest -q -p no:cacheprovider --no-cov tests/test_redaction.py tests/test_contract.py`
+  ran, and the file was restored from a scratch copy. These modules are
+  part of the full suite, so a red here is a red in the full suite.
+  * **M6** (`is_allowed_field` returns `True`):
+    `FAILED tests/test_redaction.py::test_a_field_an_allow_listed_record_grows_carries_the_marker`,
+    `1 failed, 175 passed`. After G4, M6 also turns the six
+    consumer-subclass cases red (see §4).
+  * **M7** (the floor set emptied to `set[str]()`):
+    `FAILED tests/test_redaction.py::test_the_never_shown_floor_marks_a_field_no_table_marks`,
+    `1 failed, 175 passed`.
+  * Restored: `git diff` empty on `src/`; both tests green.
+
+## 2. G2 — the floor applies to dataclass fields only (`8816d13`)
+
+* Ruling (a). `is_marked` no longer includes the floor: it answers SR-7.5
+  plus the secret table, for keys and fields alike. The new public
+  `is_never_shown_field(name)` is asked in `contract._dataclass_field`
+  only, under `redact=True`, after the raw-block check and before the
+  allow-list check. An allow-list still cannot re-allow a floor name.
+* Plain JSON data keeps the owner-hint rules. Two cases now pass unchanged:
+  `{"detail_shape": {"name": "str", "host": "str", "outputs": {"title": "str"}, "url": "str"}}`
+  and a control's `states` `{"message": <uuid>, "user": <uuid>}`. SR-7.5
+  marks on plain data, such as `rooms.<uuid>.name`, still hold, and the
+  test asserts that too.
+* Non-vacuous: before the code change, the scope test failed with
+  `AssertionError: assert {'detail_shap...'url': 'str'}} == {...}`, and the
+  floor test failed on `assert not is_marked("target", ...)`. After the
+  change, both pass.
+* Docs: `redaction.py` module docstring, the `_NEVER_SHOWN_FIELD_NAMES`
+  comment, the `is_marked` docstring, `docs/contract.md` §Serialisation
+  (default-deny paragraph) and the CHANGELOG default-deny entry now say the
+  floor is about record fields and that plain keys are not marked for their
+  spelling.
+* Integration: `tests/unsupported/test_unsupported.py::test_the_snippet_is_shape_only_and_carries_no_project_text`
+  passes again (full run in §7).
+
+## 3. G3 — both radio refusals carry no project name (`7178adc`)
+
+* A Radio is built through the structure parser with
+  `name="PROJECT-NAME-SENTINEL"`, and `command_select(True)` and
+  `command_select(4)` are both refused. The sentinel is absent from
+  `str(exc)` and from every `exc.args` item; `uuid_action` is present.
+* Non-vacuous: putting `({self.name!r})` back into the boolean message
+  (M10) fails the test, and so does putting it back into the out-of-range
+  message (M11). Each was applied and restored separately.
+
+## 4. G4 — the six mark-table owners publish by allow-list (`e8f4f71`)
+
+* `_ALLOWED_FIELDS` gains `token_data`, `api_key_info`, `dial_target`,
+  `nfc_access_event`, `salt` and `session_key`. Each list is exactly what
+  that record's own repr shows (the review's table). The mark tables stay
+  as they are, because `is_marked` answers from them.
+* Test: for each record, `make_dataclass` builds a consumer subclass with
+  an added `grown` field, and `_probe` fills every field with a sentinel.
+  The test asserts that the owner resolves to the base, that `grown` is the
+  marker, and that every value-carrying field in the payload is one the
+  base repr prints.
+* Non-vacuous: before the change, all 6 cases failed
+  (`'PERSONAL-grown-SENTINEL' == '[redacted]'`). Removing the six entries
+  again gives `6 failed, 110 passed` on `tests/test_redaction.py`.
+  Restored: green.
+* Payload of the unsubclassed records: unchanged. Every field that is not
+  listed was already marked, and the parity test
+  `test_every_field_the_repr_hides_the_payload_hides` stays green.
+* Docs: the `_ALLOWED_FIELDS` comment, `docs/contract.md` §Serialisation
+  and the CHANGELOG say these records publish by allow-list and that the
+  resolved `Target` publishes by marks.
+
+## 5. G5 — `is_raw_block` stays public (`7c87382`)
+
+* Restored in `redaction.__all__`, next to the new `is_never_shown_field`.
+  A test pins the owner-resolution helpers in `__all__`.
+* CHANGELOG: a new `### Added` under `## Unreleased` names the
+  default-deny questions the module exports (`has_registered_owner`,
+  `has_allow_list`, `is_allowed_field`, `is_never_shown_field`) and says
+  `is_raw_block` stays exported. My first attempt put this under 0.1.0's
+  `### Added`. The `protected-files` hook refused it ("released sections
+  changed"), and I moved it under `## Unreleased`.
+
+## 6. G6, G7 — text (`0fb7b9d`)
+
+* `CHANGELOG.md`: "and a / proves" now reads "and a test proves". The
+  subclass sentence now says "a library subclass", and that a consumer's
+  `@dataclass` subclass generates a fresh repr that prints everything.
+* `docs/spec/vectors/structure-index.json` SI-31 `source` gets the full stop
+  before "Owner ruling 2026-12-06 (P.5a)". The text was replaced in place,
+  and the JSON still loads.
+
+## 7. Gates (all `--frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q                 3916 passed in 425.04s (0:07:05), rc 0
+uv run --frozen python scripts/check_coverage.py
+                                          check_coverage: OK - all 62 modules are above 95.00 %., rc 0
+uv run --frozen mypy                      Success: no issues found in 182 source files
+uv run --frozen ruff check .              All checks passed!
+uv run --frozen ruff format --check .     183 files already formatted
+uv run --frozen prek run --all-files      18 hooks Passed, rc 0, git status clean afterwards (head 7c87382)
+PROVENANCE_TARGETS="src tests" PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml \
+  uv run --frozen --no-sync scripts/provenance/run_gate.sh
+                                          scan similarity: ran, flagged 1   (tests/controls/test_weather.py, untouched; as in P.5a)
+                                          scan citations: ran, flagged 18   (unchanged from P.5a)
+                                          report-only, rc 0
+```
+
+The full pytest and coverage run started while the G5 commit was still
+staged, with its CHANGELOG entry briefly in the wrong section. The code and
+tests were byte-identical to `7c87382`, and the prek run at `7c87382`
+(fast tests and protected files included) passed.
+
+Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `5d97aa2`):
+
+* Run from a `git archive` copy in my scratch directory, because that
+  worktree has someone's staged changes and is read-only for me.
+* It used the integration's own `.venv`, with
+  `PYTHONPATH=~/github/wt/P.5/aioloxone/src`.
+* The override took effect: `aioloxone.redaction.__file__` is
+  `.../P.5/aioloxone/src/aioloxone/redaction.py`.
+* Result: `2164 passed, 12 skipped, 7 warnings in 418.58s`, rc 0. The
+  review's `130a004` run had `1 failed`.
+
+## 8. Notes
+
+1. No protected path edited and no owner patch queued. Commits carry no
+   trailers. No amend, rebase or push.
+2. `is_never_shown_field` is a new public name in this unreleased branch,
+   listed in the CHANGELOG. `is_marked` changed meaning within this branch
+   only: the floor was part of it since P.5a, and 0.1.0 never had a floor.
+3. G8 (owner resolution by class name) is pre-existing. The review asked for
+   no action, and none was taken.
+4. Not verified: Python 3.13 (the venv is 3.14).
