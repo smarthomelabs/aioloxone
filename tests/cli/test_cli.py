@@ -199,6 +199,57 @@ async def test_raw_honours_the_uuid_filter_and_the_text_format(house_fake: FakeM
     assert all("codeDate" in line for line in state_lines)
 
 
+#: How long a drained pipe must stay quiet before the reader may close.
+_QUIET_SECONDS = 0.05
+
+
+async def _drain_until_quiet(read_fd: int, loop: asyncio.AbstractEventLoop) -> None:
+    """Read until the stream stays quiet for a moment (L.5c item 6).
+
+    Replaces a fixed sleep: every remaining line is read out, and the reader
+    closes only after the source has gone quiet, so the run's exit comes
+    from the hangup watcher, not from a write error racing the close.
+    """
+    while True:
+        readable = asyncio.Event()
+        loop.add_reader(read_fd, readable.set)
+        try:
+            await asyncio.wait_for(readable.wait(), _QUIET_SECONDS)
+        except TimeoutError:
+            return  # nothing more arrived: the stream is quiet from here
+        finally:
+            loop.remove_reader(read_fd)
+        os.read(read_fd, 65536)
+
+
+async def _listen_until_reader_closes(listen: asyncio.Task[int], read_fd: int) -> int:
+    """The ``| head`` choreography, under the caller's single timeout (L.5c item 6).
+
+    The first line is awaited beside the listener, so a run that returns
+    before emitting (a startup regression) fails here instead of hanging in
+    a blocked read; the rest is drained until the stream stays quiet; then
+    the reader closes and the run's exit status is awaited.
+    """
+    loop = asyncio.get_running_loop()
+    readable = asyncio.Event()
+    loop.add_reader(read_fd, readable.set)
+    first_line = asyncio.ensure_future(readable.wait())
+    try:
+        await asyncio.wait({first_line, listen}, return_when=asyncio.FIRST_COMPLETED)
+        if not first_line.done():
+            await listen  # a startup error surfaces as itself, not as this probe's timeout
+            msg = "run returned before the first line was emitted"
+            raise AssertionError(msg)
+        await _drain_until_quiet(read_fd, loop)
+    finally:
+        loop.remove_reader(read_fd)
+        first_line.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await first_line
+    os.close(read_fd)  # head exits; the stream stays quiet from here
+    return await listen
+
+
 async def test_raw_exits_when_the_output_pipe_is_closed(house_fake: FakeMiniserver, password: None) -> None:
     """m29: ``aioloxone raw | head`` must exit once the reader is gone.
 
@@ -226,21 +277,20 @@ async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: Fa
     ``| head`` closes the pipe after its lines and a healthy keepalive
     produces no event, so the closed pipe must be watched on the descriptor
     itself; the write-path ``BrokenPipeError`` alone leaves a quiet stream
-    listening forever.
+    listening forever.  The whole choreography sits under the one
+    ``wait_for`` from the start (L.5c item 6): the first line is awaited
+    beside the listener, so a run that returns before emitting fails the
+    probe promptly instead of hanging in a blocked read.
     """
     from .conftest import nfc_state
 
     read_fd, write_fd = os.pipe()
     writer = os.fdopen(write_fd, "w")
-    loop = asyncio.get_running_loop()
     listen = asyncio.create_task(
         run(cli_args(house_fake, "raw", "--uuid", nfc_state("codeDate")), out=writer, stdin=io.StringIO())
     )
     try:
-        await loop.run_in_executor(None, os.read, read_fd, 65536)  # the first lines are out
-        await asyncio.sleep(0.3)  # let any still-queued line flush before the reader goes
-        os.close(read_fd)  # head exits; the stream stays quiet from here
-        status = await asyncio.wait_for(listen, timeout=15)
+        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=15)
     finally:
         if not listen.done():
             listen.cancel()
@@ -255,6 +305,33 @@ async def test_raw_exits_when_the_reader_closes_on_a_quiet_stream(house_fake: Fa
     commands = [sent.command for sent in house_fake.sent]
     assert commands
     assert "killtoken" in commands[-1]
+
+
+async def test_the_pipe_probe_fails_fast_when_the_run_returns_early() -> None:
+    """Review L.5c item 6: a startup regression fails the probe at once.
+
+    A ``run`` that returns before emitting a line — a refused connection,
+    say — used to leave the probe blocked in its first read with nothing to
+    read and the timer not started; the choreography waits for the
+    listener's early exit beside the read, so this probe fails here in well
+    under its timeout.
+    """
+    read_fd, write_fd = os.pipe()
+    loop = asyncio.get_running_loop()
+
+    async def early_exit() -> int:
+        return 1
+
+    listen = asyncio.create_task(early_exit())
+    started = loop.time()
+    try:
+        with pytest.raises(AssertionError, match="before the first line"):
+            await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=15)
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(read_fd)
+        os.close(write_fd)
+    assert loop.time() - started < 5
 
 
 async def test_run_never_rewrites_a_caller_stream_descriptor(house_fake: FakeMiniserver, password: None) -> None:
