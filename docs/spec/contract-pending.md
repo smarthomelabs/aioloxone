@@ -1263,7 +1263,9 @@ never older ones.
 **Interim rule (binding today).**
 
 1. Delivery is `transport.md` §4.4: one dispatcher task, one FIFO queue,
-   subscribers resolved when an item is delivered, serial delivery.
+   serial delivery; an event goes to the registrations in place when the
+   dispatcher takes it, a state value only to those made before it was
+   enqueued (§4.4.2, P.6b).
 2. A callback's result is awaited when it is awaitable (`transport.md`
    §4.4.3, the CG-1 ruling).
 3. Exceptions follow `transport.md` §4.4.4.
@@ -1283,3 +1285,17 @@ ruling the code already follows, so no behaviour changes. Narrowing the
 rule to coroutines only would change that ruling. It is owner question Q1
 in the design note, not this item. Items 2 and 3 turn a deadlock, a stall and a swallowed
 cancellation into defined behaviour. They break nothing that worked.
+
+**P.6b addendum (2026-12-06, for the owner's review).** The P.6 review
+(`P.0/reports/P.6-review.md`) led to three sentences in `docs/contract.md`
+beyond the ruled text above, each restating what `transport.md` now pins:
+(a) §"Callback rule": a failing callback is logged "by the callback's name
+and the exception type only" (review item 1: the exception text can carry a
+token); (b) §"Callback rule": a state callback receives the values applied
+after it subscribed, an event callback every event still waiting (review
+item 12: a snapshot-seeded consumer was replayed older values; this is what
+0.1.0's inline delivery did for state values); (c) §Lifecycle: `connect()`
+delivers the login's `TokenChanged` before it returns or raises (review
+item 15: the old sentence said it delivers nothing, which the transport
+spec and owner ruling 2026-11-08 contradict). No public name or signature
+moves.

@@ -29,6 +29,28 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   for it and returns only once the structure is readable, or raises the
   same error the first call raises. Before, it returned at once with no
   structure and reset the shared login-failure ledger.
+- A callback that raises is logged by its name and the exception type
+  only. The exception's message and traceback are no longer logged, so a
+  token a callback put into its error cannot reach the log.
+- A callback that cancels its own task no longer stops delivery for every
+  other subscriber, and a cancelled `close()` no longer lets the remaining
+  subscribers of the event in hand run.
+- A subscriber that reads `snapshot()` and then subscribes no longer
+  receives older values that were still waiting for delivery, so an entity
+  that rebinds after a structure change cannot briefly show a stale value.
+- Concurrent `run()` and `connect()` calls on a first-pass login refusal
+  now behave the same whichever came first: `connect()` applies its retry
+  window once, `run()` keeps retrying with one reconnect loop, and
+  `close()` stops everything. Before, two `run()` calls could leave a
+  reconnect loop running after `close()`.
+- `close()` called in the same moment a reconnect was due no longer lets
+  that reconnect start, and once `state` reads `CLOSED` no task of the
+  session is left. Home Assistant's shutdown, which does not wait for a
+  cancelled `run()`, no longer finds a delivery task behind.
+- A failed first `start_updates()` can be retried after a new `connect()`,
+  and it raises only after the events its pass queued were delivered. A
+  repeated `connect()` or `start_updates()` on a live session returns at
+  once instead of waiting behind unrelated callbacks.
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say

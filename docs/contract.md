@@ -74,11 +74,16 @@ callable. Any other return value is ignored. A callback may await any
 operation of the session it subscribed to: `command()`,
 `secured_command()`, `close()`, and the rest. A slow callback delays later deliveries, never the
 connection. Exceptions raised by a callback are logged (redacted) once per
-callback and never end the session. Callbacks must not mutate what they
-receive: every object the contract passes out is a frozen dataclass. While
-a callback runs, the session's own reads (`state`, `snapshot()`,
-`structure`) may already show newer values than the event it was given,
-never older ones.
+callback, by the callback's name and the exception type only, and never
+end the session. Callbacks must not mutate what they receive: every object
+the contract passes out is a frozen dataclass. While a callback runs, the
+session's own reads (`state`, `snapshot()`, `structure`) may already show
+newer values than the event it was given, never older ones. A state
+callback (`subscribe(uuid, cb)`) receives the values applied after it
+subscribed: a value already applied — and so already in `snapshot()` — is
+not replayed to it, so seeding from `snapshot()` and then subscribing never
+goes backwards. An event callback receives every event still waiting for
+delivery when it subscribes, in order.
 
 ## Lifecycle
 
@@ -100,8 +105,8 @@ never older ones.
   exchange, authentication, the version token and the structure (cached by
   `lastModified`). It raises `LoxoneAuthError` / `LoxoneConnectionError`;
   after a raise nothing keeps running. It sends no
-  `enablebinstatusupdate`, delivers nothing to any subscriber and emits no
-  `ConnectionChanged`.
+  `enablebinstatusupdate` and emits no `ConnectionChanged`; the one thing it
+  delivers is the login's `TokenChanged`, before it returns or raises.
 - `start_updates()` arms the push stream: `enablebinstatusupdate`, then the
   pass's first `ConnectionChanged(CONNECTED)` once the initial tables are in
   (§Ordering guarantees 1). It is idempotent; once called, every later

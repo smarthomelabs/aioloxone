@@ -396,3 +396,26 @@ branches most likely to be missed. T-19 and T-22 cover them.
 - **Q4** Apply CG-P6-1's proposed contract text to `docs/contract.md` as a v1
   correction (no public name moves)? **Recommendation: yes**, in the same
   PR as the build.
+
+## 9. P.6b fix round (2026-12-06)
+
+The P.6 review (`P.0/reports/P.6-review.md`, FIX FIRST) found ownership and
+cancellation gaps in the build. The spec text is updated in
+`docs/spec/transport.md` §1.3, §3.7, §4.4.2-§4.4.4, §4.4.6 and §7.6; this
+section records the design choices behind it. Where it and §2-§5 above
+differ, this section and the spec win.
+
+| Review item | Design choice |
+|---|---|
+| 1 (log leak) | `_log_failure` logs `module.qualname` of the callback and `type(exc).__qualname__`; no `exc_info`, for the `Exception` and the `CancelledError` rows alike. |
+| 2, 11 (shared first pass) | A `_Bootstrap` record replaces the `_connecting` future. It holds the pass's **unjudged** outcome and one barrier marker. `connect()` judges it once per pass (`_Bootstrap.verdict`), `run()` reads it by its own rule; `_grace_first_pass` hands one error object to the supervisor once (`self._graced`). Arrival order no longer matters. |
+| 3 (HA shutdown) | Home Assistant does not wait for a cancelled `run()`. The teardown task becomes the dispatcher for the final events when none is alive, so `CLOSED` is delivered in the teardown's own step and no `aioloxone-*` task outlives the flip. A callback of that final delivery calling `close()` returns at once (it would otherwise wait for the teardown that runs it). The integration stays unchanged. |
+| 4 (latch) | `close()` calls `Supervisor.stop()` synchronously with the session latch; the supervisor checks it after the back-off sleep, and `_pass` refuses before any I/O when the latch is set. |
+| 5 (cleanup race) | `_finish_pass` settles `_ended` before awaiting the socket close; `_first_pass` waits for a pass that failed on its own instead of cancelling it; `_end_pass` cancels only when nobody has yet (`cancelling() == 0`). |
+| 6, 7 (stop vs. callback cancellation) | An awaitable result runs as its own task (`aioloxone-callback`), so a callback's self-cancel stays there; a synchronous call's cancellation request on the delivering task is withdrawn (`uncancel`). Only a rise of the delivering task's `cancelling()` stops delivery, even if the callback absorbed it. A generation counter and the stop latch are checked between subscribers. A dispatcher that ends abnormally resolves every queued marker. |
+| 8 (failure barrier) | Every participant of the shared pass waits for the one marker enqueued when the outcome was published, on failure too. |
+| 9 (failed first arm) | `start_updates()` failure un-latches (`_updates_latched`, `_delivering`), ends the pass and delivers what was queued before raising; a cancelled first call stops delivery without latching it (`_stop_dispatch(latch=False)`: the next enqueue starts a fresh dispatcher). |
+| 10 (repeat calls) | `connect()` on a live session returns without a barrier; `start_updates()` keeps the first call's marker (`self._armed`) and later calls reuse it. |
+| 12, 13 (registrations) | `_Subscription` records replace bare callables; an unsubscribe handle ends its own record. A per-uuid state value goes only to records registered before it was enqueued (the snapshot already holds it); events keep FIFO for every record in place when taken — the integration's weather entity subscribes after the table that created it and must get the next one. |
+| 14 | Not done in this round: T-3/T-4 compatibility guards stay as they are; the per-defect failures of the new tests are in the report. |
+| 15 | `docs/contract.md` §Lifecycle names the login's `TokenChanged`; §1.3 names the teardown and callback tasks. |
