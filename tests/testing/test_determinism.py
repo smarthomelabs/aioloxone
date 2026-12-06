@@ -2,18 +2,23 @@
 
 Every salt, key pair, token and key the fake mints comes from the injectable
 seed, so two runs with one seed (and the fixed clock) produce byte-identical
-frames — asserted against the raw websocket bytes, not decoded values.
+frames — asserted against the raw websocket bytes, not decoded values. The
+async construction paths mint the key pair on a worker thread, never on the
+caller's event loop (L.7b, review item 1).
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Awaitable, Callable
 
 import aiohttp
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from aioloxone.protocol import commands
 from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig
-from aioloxone.testing.server import _rsa_key, _SeededStream
+from aioloxone.testing.server import _build_rsa_key, _rsa_key, _SeededStream
 
 from .conftest import RawClient, fixed_clock
 
@@ -70,3 +75,79 @@ def test_the_rsa_key_pair_is_generated_once_per_seed() -> None:
     assert _rsa_key(_SeededStream(7)) is _rsa_key(_SeededStream(7))
     assert _rsa_key(_SeededStream(7)) is not _rsa_key(_SeededStream(8))
     assert _rsa_key(_SeededStream(None)) is not _rsa_key(_SeededStream(None))
+
+
+async def test_the_constructor_never_mints_and_start_mints_off_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L.7b item 1: a cold mint costs tens of milliseconds of CPU — no loop thread pays it.
+
+    The spy records the thread that minted. Constructing the fake — the path
+    the async factory and the context manager reach — must not call the
+    generator at all; ``start()`` mints on a worker thread instead. The second
+    same-seed fake proves the per-seed cache still holds on this path (§1.4).
+    """
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    seed = 20261206
+    fake = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    assert mints == []  # the constructor path calls no generator, on any loop or off it
+    await fake.start()
+    other = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    await other.start()
+    try:
+        assert len(mints) == 1  # one mint per seed: the second start hit the cache
+        assert mints[0] is not loop_thread  # and it ran off the event loop
+        assert other.public_key_pem == fake.public_key_pem
+    finally:
+        await fake.stop()
+        await other.stop()
+
+
+async def test_an_unseeded_start_still_mints_a_fresh_pair_off_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No seed: fresh key pairs per fake, minted off the loop like any other."""
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    fake = FakeMiniserver()
+    await fake.start()
+    other = FakeMiniserver()
+    await other.start()
+    try:
+        assert len(mints) == 2  # never cached: the whole point of no seed
+        assert all(thread is not loop_thread for thread in mints)
+        assert other.public_key_pem != fake.public_key_pem
+    finally:
+        await fake.stop()
+        await other.stop()
+
+
+async def test_a_key_read_before_start_mints_once_and_start_keeps_the_pair() -> None:
+    """Synchronous kit may read the key of a never-started fake: that mints it once.
+
+    The fallback is the only place a key is minted on the calling thread, and
+    ``start()`` must then keep that pair rather than mint a second one — one
+    instance, one pair (§1.4).
+    """
+    fake = FakeMiniserver(FakeMiniserverConfig(seed=20261208))
+    pem_before_start = fake.public_key_pem
+    await fake.start()
+    try:
+        assert fake.public_key_pem == pem_before_start
+    finally:
+        await fake.stop()

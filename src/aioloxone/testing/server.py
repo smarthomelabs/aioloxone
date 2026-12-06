@@ -798,7 +798,7 @@ class FakeMiniserver:
         self.config = FakeMiniserverConfig() if config is None else config
         self._clock: Callable[[], datetime] = self.config.clock or _now
         self._stream = _SeededStream(self.config.seed)
-        self._private_key = _rsa_key(self._stream)
+        self._key_pair: rsa.RSAPrivateKey | None = None  # minted by start(), off the loop (§1.4)
         self._structure = self.config.resolved_structure()
         self.states: dict[str, float | str] = self.config.resolved_states()
         self._users = self.config.resolved_users()
@@ -843,6 +843,20 @@ class FakeMiniserver:
         entry's own ``structure.json`` is what the fake serves.
         """
         return cls(FakeMiniserverConfig(corpus=load_corpus(path), **overrides))
+
+    @property
+    def _private_key(self) -> rsa.RSAPrivateKey:
+        """The fake's key pair, minted on demand — normally by :meth:`start` off the loop.
+
+        Building a 1024-bit pair costs tens of milliseconds of CPU, so no
+        event loop pays it in the constructor (m28, L.7b): :meth:`start`
+        mints it on a worker thread, and every shipped async construction
+        path goes through ``start``. Reading the key of a never-started fake
+        mints it on the calling thread — the fallback for synchronous kit only.
+        """
+        if self._key_pair is None:
+            self._key_pair = _rsa_key(self._stream)
+        return self._key_pair
 
     # -- read-only views -----------------------------------------------------------------------
 
@@ -1052,12 +1066,18 @@ class FakeMiniserver:
         return app
 
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
-        """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2)."""
+        """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2).
+
+        A cold RSA mint runs here on a worker thread, never on the caller's
+        event loop (testing §1.4, L.7b).
+        """
         if host != "127.0.0.1":
             message = "the fake Miniserver binds 127.0.0.1 only (testing §1.2)"
             raise ValueError(message)
         if self._runner is not None:
             return
+        if self._key_pair is None:  # minted once per instance and seed: a restart keeps the pair
+            self._key_pair = await asyncio.to_thread(_rsa_key, self._stream)
         # access_log=None: an ``?autht=`` URL carries a credential and is never
         # logged (testing §2, transport §5.7).
         runner = web.AppRunner(self.build_app(), handle_signals=False, access_log=None)
