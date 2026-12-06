@@ -89,6 +89,32 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   of listening forever, also when the stream goes quiet after its last
   line, and a caller's `run(out=...)` stream keeps its descriptor).
 
+### Fixed
+
+- A scene id above 2**53 arrives exactly as it was given. `LightsceneRGB`
+  spelled the id through the general wire-number format, which rounds past
+  2**53, so scene 9007199254740993 was sent as its neighbour 9007199254740992
+  when the block's own list offers both, and the `activeScene` label join
+  read the state value through the same float detour, so both ids answered
+  with the same label. An integer argument is now spelled as itself, and the
+  scene read — a `sceneList` key or an `activeScene` value — parses every
+  spelling through `Decimal`, so a large id keeps its identity (review round
+  L.5c).
+- A `sceneList` key whose whole-number spelling would explode past the
+  interpreter's integer-string limit (`"1e5000"`) is skipped as no scene at
+  all, where reading the list used to raise `ValueError` and lose the valid
+  neighbour key with it (review round L.5c).
+- `aioloxone raw | head` exits on any descriptor number, and a caller's
+  stream stays a caller's. The closed-pipe watcher refused a FIFO duplicated
+  to a descriptor above `select`'s 1024 cap and the run kept listening after
+  the reader was gone; the poll is a `selectors` poll now (kqueue, epoll, no
+  descriptor cap). And the exit's stdout silencing moved to the console
+  entry point: `run(out=...)` — including `run(out=sys.stdout)` under
+  `contextlib.redirect_stdout`, where the caller's writer *is* `sys.stdout` —
+  never rewrites the stream's descriptor any more; only the console script
+  points its own stdout at devnull, when its reader is really gone (review
+  round L.5c).
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session

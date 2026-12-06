@@ -310,7 +310,8 @@ ed3a25c structure: skip a non-text control key per SR-1.4 instead of refusing (i
 424f1aa docs: spell out which scene-key inputs are tolerated, not observed  (item 7)
 ```
 
-GATE-OUTPUT-PLACEHOLDER
+(The list above runs oldest first; the review's nit about the label is
+corrected here.)
 
 ```
 $ uv run --frozen pytest -q -p no:cacheprovider
@@ -347,6 +348,174 @@ provenance gate (report-only until WP-R R.3).........Passed
 pytest (fast subset, no network).....................Passed
 
 $ PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+provenance gate (mode: report)
+  targets: src tests
+  reference-current upstream/master does not resolve locally: skipping it
+  skipping reference reference=/Users/alexandergeeraerts/github/wt/opencode-worker/home/github/PyLoxone@d266d8e:custom_components/loxone: repository or revision not readable here
+
+-- scan similarity --
+provenance similarity scan  (window 8, exact k=20, shape k=30)
+  reference history@HEAD:legacy at a21a2c883ded
+  corpus: 11 file(s), 3594 fingerprint(s) (fingerprint sets live in the user cache dir, never in the repository)
+
+173 file(s) scanned, 0 over threshold (exact > 0.00 %, shape > 1.00 %).
+not scannable (too short): 6 - src/aioloxone/__main__.py, src/aioloxone/cli/__main__.py, src/aioloxone/protocol/__init__.py, tests/cli/__init__.py, tests/testing/__init__.py, tests/transport/__init__.py
+
+-- scan citations --
+citations: 18 hit(s) in 4 file(s) under src, tests
+tests/meta/test_guard_budget.py:335: term hit on 'pyloxone'  |  'rg -n "PyLoxone" src/aioloxone/protocol',  # the lane's own audit (G-16)
+tests/r3/r3_support.py:1115: term hit on 'pyloxone'  |  The default corpus location is ``$HOME/github/PyLoxone`` at the pinned
+tests/r3/r3_support.py:1122: term hit on 'pyloxone'  |  repo = root / "home" / "github" / "PyLoxone"
+tests/r3/r3_support.py:1123: term hit on 'custom_components'  |  body = repo / "custom_components" / "loxone"
+tests/r3/test_guard_patch17.py:139: term hit on 'pyloxone'  |  for root in ("~/github/PyLoxone", "~/github/wt", "~/.claude.json"):
+tests/r3/test_guard_patch21_false_positives.py:13: term hit on 'pyloxone'  |  * ``Grep {"pattern":"PyLoxone","path":"docs/spec"}`` denied while bash ``rg`` of the
+tests/r3/test_guard_patch21_false_positives.py:15: term hit on 'pyloxone'  |  * ``cat ~/Library/Caches/pyloxone`` (the documented cache directory, no filename):
+tests/r3/test_guard_patch21_false_positives.py:323: term hit on 'pyloxone'  |  word = {"pattern": "PyLoxone", "path": "docs/spec"}
+tests/r3/test_guard_patch21_false_positives.py:328: term hit on 'pyloxone'  |  assert tool(after, "Glob", {"pattern": "**/pyloxone_api/**"}, lane)[0]
+tests/r3/test_guard_patch21_false_positives.py:329: term hit on 'pyloxone'  |  assert tool(after, "Glob", {"pattern": "**/pyloxone_api/**", "path": "."}, lane)[0]
+tests/r3/test_guard_patch21_false_positives.py:340: term hit on 'pyloxone'  |  #: Library/Caches/pyloxone`` is denied while ``cat ~/Library/Caches/pyloxone`` passes.
+tests/r3/test_guard_patch21_false_positives.py:349: term hit on 'pyloxone'  |  """A-15 in the finding's own spelling, ``cat ~/Library/Caches/pyloxone``: every platform."""
+tests/r3/test_guard_patch21_false_positives.py:351: term hit on 'pyloxone'  |  command = "cat ~/Library/Caches/pyloxone"
+tests/r3/test_guard_patch21_false_positives.py:356: term hit on 'pyloxone'  |  assert bash(after, "cat ~/Library/Caches/pyloxone-api/README.md", lane)[0]
+tests/r3/test_guard_patch21_false_positives.py:357: term hit on 'pyloxone'  |  assert bash(after, "rg -n pyloxone ~/Library/Caches", lane)[0]
+... 3 more hit(s); re-run with --all
+
+provenance gate: summary
+  scan similarity: ran (1 of 3 refs), flagged 0
+  skipped ref reference-current=/Users/alexandergeeraerts/github/wt/opencode-worker/home/github/PyLoxone@upstream/master:custom_components/loxone: not readable here, nothing from it was judged
+  skipped ref reference=/Users/alexandergeeraerts/github/wt/opencode-worker/home/github/PyLoxone@d266d8e:custom_components/loxone: not readable here, nothing from it was judged
+  scan citations: ran, flagged 18
+provenance gate: findings above are expected until WP-R R.3 is merged.
+provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+```
+
+This is the run's own transcript, re-run for this correction at the same
+`a21a2c8` the paste claims. What it records, said plainly:
+
+* The gate configured **three** refs: `reference` (the pinned reference
+  commit, `d266d8e`), `reference-current` (the reference's current main,
+  `upstream/master`), and `history` (this repository at `HEAD:legacy`, which
+  the gate configures itself while a `legacy/` directory exists). Two of the
+  three — the reference pair — are not readable in this sandbox and the gate
+  skipped them itself; nothing from them was judged.
+* The similarity scan's "ran (1 of 3 refs)" is therefore the run against
+  `history=…@HEAD:legacy` — the pre-rewrite corpus the builder brief
+  excludes, not a reference corpus. **The "flagged 0" is not a reference
+  verdict**: no permitted reference scan ran in this sandbox, and the
+  permitted checks here are the citations scan over `src tests` (the 18
+  pre-existing R.3-harness term hits below, none in an L.5 file) and the
+  `prek` gate's report-only provenance hook. The L.5b similarity finding
+  should be read as unattributed here, not as a clean reference result.
+
+## Fix round L.5c (review `P.0/reports/L.5b-review.md`, items 1-6)
+
+The review's six numbered items, one commit each; every fix's test was run
+against the `a21a2c8` source first (the observed failure is quoted per item
+below). The review's nit — the commit-list label and the placeholder marker
+in the L.5b gate section — rode along with the paste corrections of item 5
+(the marker is gone with the real output that replaces it; the label says
+"oldest first" now).
+
+- **Item 2 (blocker)** — a scene id past `2**53` keeps its exact integer
+  through the command and the active-scene label alike. `command_scene` and
+  `command_learn` spelled the id through the general wire-number format,
+  which rounds past `2**53`: scene 9007199254740993 (`2**53 + 1`) was sent
+  as 9007199254740992 — the neighbour the block's own list also offers. The
+  `activeScene` label join read the state value through the same float
+  detour, so both ids answered with the same label. An integer argument is
+  now spelled as itself in the shared wire formatter (the one wire-text
+  writer, so any integer id a family sends — a scene id, an output id — is
+  exact past `2**53`; below it, nothing changes), and the scene read — a
+  `sceneList` key or an `activeScene` value — parses every spelling through
+  `Decimal`, which carries an integer, a whole float and a whole-number text
+  exactly. Committed: `lighting: spell and read scene ids exactly past
+  2**53`. Test:
+  `tests/controls/test_lighting.py::test_a_scene_id_past_2_53_stays_exact_through_the_command_and_the_label`.
+  Non-vacuity (observed on the `a21a2c8` source):
+  `assert '9007199254740992' == '9007199254740993'` failed — the command
+  returned the neighbour and the label join answered both ids with `Low`.
+- **Item 4 (major)** — a `sceneList` key whose whole-number spelling would
+  explode past the interpreter's own integer-string limit is skipped, and
+  its valid neighbour survives it. `"1e5000"` is exactly integral to
+  `Decimal`, but the integer it names cannot be spelled inside the
+  interpreter's integer-string limit (`sys.get_int_max_str_digits`, 4300
+  digits on CPython's default): reading the list raised that `ValueError`
+  and lost scene 1 with it. The expansion is now bounded **before** the
+  conversion, so the oversized key names no scene and scene 1 keeps its
+  label, on the read side and in the command check alike. Committed:
+  `lighting: skip a scene key whose spelling explodes`. Test:
+  `tests/controls/test_lighting.py::test_an_oversized_scene_key_is_skipped_and_its_neighbour_kept`.
+  Non-vacuity (observed on the `a21a2c8` source): `ValueError: Exceeds the
+  limit (4300 digits) for integer string conversion` raised out of both
+  `scene_options()` and `command_scene(1)`.
+- **Item 1 (blocker)** — `run(out=sys.stdout)` never rewrites the caller's
+  stream, and the console entry point is the only stdout rewriter.
+  `redirect_stdout` makes the caller's writer *be* `sys.stdout`; the old
+  `out is sys.stdout` check read that caller-owned stream as the console's
+  own and pointed devnull over its descriptor once the pipe closed (fstat
+  went 4528 FIFO → 8630 character device). The silencing moved out of
+  `run` — no handler rewrites a stream's descriptor any more — into the
+  entry point, which points its own stdout at devnull after the run, when
+  the reader is really gone. Committed: `cli: keep the stdout rewrite at
+  the console entry point`. Tests:
+  `tests/cli/test_cli.py::test_run_with_sys_stdout_keeps_the_descriptor_under_redirect_stdout`
+  (the `redirect_stdout` case, the observed `8630` on the pre-fix source)
+  and the two entry-point guards
+  `test_the_console_entry_point_silences_only_its_dead_own_stdout` /
+  `test_the_console_entry_point_leaves_a_descriptor_less_stdout_alone`.
+- **Item 3 (major)** — the closed-pipe exit works for any descriptor
+  number. The hangup watcher's zero-timeout `select` refused a FIFO
+  duplicated to a descriptor above `FD_SETSIZE` outright
+  (`ValueError: filedescriptor out of range`) and the quiet run stayed
+  listening past the reader's exit; the poll is a `selectors` one now —
+  `kqueue`, `epoll` or `poll`, no descriptor cap — and a poll error still
+  leaves the detection to the write path. Committed: `cli: watch the
+  output pipe on any descriptor number`. Tests:
+  `tests/cli/test_cli.py::test_the_hangup_watcher_sees_a_high_descriptor`
+  (a FIFO duplicated to fd 1100; no hangup while the reader is open, one
+  when it closes) and
+  `test_raw_exits_when_the_reader_closes_on_a_high_descriptor` (the full
+  run, same fd). Non-vacuity (observed on the `a21a2c8` source): the
+  watcher returned with `pipe_closed` unset — `assert False` — and the run
+  was still pending at the `TimeoutError` (5 s).
+- **Item 6 (minor)** — the pipe test's timer covers it from the start. The
+  first line was read outside any timer, so a run that returned before
+  emitting left the probe blocked in a read nothing would wake (still
+  pending after 1.5 s in the reviewer's probe, terminated by hand). The
+  choreography now sits under the caller's single `wait_for`: the first
+  line is awaited beside the listener, so an early exit fails the probe at
+  once, and the stream is drained until it stays quiet instead of a fixed
+  0.3 s sleep. Committed: `tests: run the pipe probe under one timer from
+  the first read`. Test:
+  `tests/cli/test_cli.py::test_the_pipe_probe_fails_fast_when_the_run_returns_early`
+  (an early-returning run fails the probe in well under a second).
+  Non-vacuity (observed on the `a21a2c8` choreography): the first read
+  stayed pending at 2.0 s and would never have returned.
+- **Item 5 (report)** — the L.5b gate evidence above is the run's own
+  transcript, re-run for this correction at the same `a21a2c8` the paste
+  claims, with the ref set it records (the block above). Committed with
+  this section: `docs: paste the L.5b gate evidence as it ran and record
+  the L.5c round`.
+
+### L.5c gates (run at the last code commit; the closing docs commit after it touches only this report and the changelog)
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider
+3874 passed in 430.66s (0:07:10)
+
+$ uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 62 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 182 source files
+
+$ uv run --frozen ruff check
+All checks passed!
+
+$ uv run --frozen ruff format --check
+183 files already formatted
+
+$ PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
 provenance gate: summary
   scan similarity: ran (1 of 3 refs), flagged 0
   skipped ref reference-current=…/PyLoxone@upstream/master:custom_components/loxone: not readable here, nothing from it was judged
@@ -354,10 +523,47 @@ provenance gate: summary
   scan citations: ran, flagged 18
 provenance gate: findings above are expected until WP-R R.3 is merged.
 provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+
+$ uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................Passed
+fix end of files.............................................Passed
+trim trailing whitespace.....................................Passed
+ruff check...................................................Passed
+ruff format..................................................Passed
+Detect hardcoded secrets.....................................Passed
+mypy --strict................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...................Passed
+agent files meta test................................Passed
+provenance gate (report-only until WP-R R.3).........Passed
+pytest (fast subset, no network).....................Passed
 ```
 
-The reference scans were skipped by the gate itself (the reference
-checkouts are not readable in this sandbox — they were not opened). The 18
-citation hits are the pre-existing R.3-harness term hits listed under
-Questions, none in an L.5 file. Every per-commit `prek` run passed without
-`--no-verify` or `SKIP`.
+The same ref-set record as the L.5b run above: the similarity scan's
+"1 of 3 refs" is the excluded `HEAD:legacy` corpus, not a reference verdict;
+the citations hits are the pre-existing R.3-harness term hits, none in an
+L.5 file. The layer's whole-number read was left as it is
+(`aioloxone._reading.as_whole_number` still rounds a large spelling through
+a float) — the review's item 2 is the scene ids' exactness, and a global
+exactness change to every family's id read is out of this round's scope.
+
+Commits of this round (oldest first):
+
+```
+437b267 lighting: spell and read scene ids exactly past 2**53              (item 2)
+a2ae51a lighting: skip a scene key whose spelling explodes                 (item 4)
+3920114 cli: keep the stdout rewrite at the console entry point            (item 1)
+7f49264 tests: run the pipe probe under one timer from the first read      (item 6)
+fd08dd0 cli: watch the output pipe on any descriptor number                (item 3)
+```
+
+One ordering note: the `_scene_lists` docstring's sentence about the id
+limit landed in the item-2 commit (`437b267`), one commit before the bound
+itself (`a2ae51a`) — doc-only ordering, the sentence describes the bound the
+next commit adds.
