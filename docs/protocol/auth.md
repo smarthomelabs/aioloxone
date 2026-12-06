@@ -134,7 +134,7 @@ recorded here, and LC-F.6-1 settles it (§4.5).
 | `authwithtoken/{hash}/{user}` | `authwithtoken` | `fenc` | **no `jdev/sys/` prefix** [D v16 p. 31]; always the hashed form [P]; no `tokenHash=true` flag (§4.4) |
 | `jdev/sys/checktoken/{hash}/{user}` | `checktoken` | `fenc` | **not** at startup: an authenticated-socket-only probe (§4.4) |
 | `jdev/sys/refreshjwt/{hash}/{user}` | `refreshjwt` | `fenc` | firmware floor 10.2, when JWTs arrived (§4.9) |
-| `jdev/sys/refreshtoken/{hash}/{user}` | `refreshtoken_legacy` | `fenc` | **nothing in this library sends it** — there is no pre-JWT path; the builder is shipped interface only. The shape carries **no** trailing slash; the trailing slash this project once sent was [I] and is gone [X, `vendor/Commands.js` `TOKEN.REFRESH`] (§4.9) |
+| `jdev/sys/refreshtoken/{hash}/{user}` | `refreshtoken_legacy` | `fenc` | **nothing in this library sends it** — there is no pre-JWT path; the builder is shipped interface only, while §4.9 says the command is "**removed** from the builders": it is not, which is report row 1. The shape carries **no** trailing slash; the trailing slash this project once sent was [I] and is gone [X, `vendor/Commands.js` `TOKEN.REFRESH`] (§4.9) |
 | `jdev/sys/killtoken/{hash}/{user}` | `killtoken` | `fenc` | documented form hashes `HMAC(key, token)` [D v16 p. 32]; whether the server also accepts the raw token for JWTs is F#12 (§4.8) |
 | `jdev/sys/getvisusalt/{user}` | `getvisusalt` | `fenc` | **not plain**: only ever sent on an authenticated socket, where the session key exists (§6.1, §7.6) |
 | `jdev/sps/checkuservisupwd/{hash}` | `checkuservisupwd` | `enc` | validates a visu password without acting (fw ≥ 16.0); the machine never sends it — configuration flows do (§6.3) |
