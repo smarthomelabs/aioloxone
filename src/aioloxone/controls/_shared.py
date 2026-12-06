@@ -204,13 +204,20 @@ def format_wire_number(value: float) -> str:
 
     Decimal dot, shortest plain decimal: no exponent, no trailing ``.0``
     (``22.0`` → ``22``) and no float noise (``21.500000000000004`` →
-    ``21.5``).  This is the only place this layer turns a number into wire
-    text, so it is the one-line flip for **LC-R.2c-2** — and the last gate a
-    number passes on its way to the wire, which is why it refuses a non-finite
-    argument too: a builder that skipped :func:`number_argument` must still
-    never spell ``nan`` or ``inf`` into a command.
+    ``21.5``).  An integer argument is spelled as itself, never through a
+    float — a scene or output id past ``2**53`` keeps its exact integer on
+    the wire, where the general format would round it into its neighbour
+    (review L.5c item 2).  This is the only place this layer turns a number
+    into wire text, so it is the one-line flip for **LC-R.2c-2** — and the
+    last gate a number passes on its way to the wire, which is why it refuses
+    a non-finite argument too: a builder that skipped :func:`number_argument`
+    must still never spell ``nan`` or ``inf`` into a command.
     """
     number = _refuse_non_finite(value)
+    if isinstance(number, int):
+        # An integer is already exact and finite; the general format below
+        # spells it through a float and rounds the id (L.5c item 2).
+        return str(number)
     if number == 0:
         # A signed zero must not reach the wire as "-0".
         return "0"

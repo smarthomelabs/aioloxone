@@ -674,23 +674,20 @@ def plan_temp_turn_on(
     return temp_command(level, _clamp_kelvin(kelvin, kelvin_range))
 
 
-def _scene_number(key: object) -> int | None:
-    """Read one ``sceneList`` key as a scene number, exactly (review m23).
+def _scene_number(value: object) -> int | None:
+    """Read one ``sceneList`` key or ``activeScene`` value as a scene id, exactly.
 
-    A ``sceneList`` key carries a scene *id* as text (a JSON object's keys
-    are text), so it is parsed with exact integrality: no detour through a
-    float may round a near-miss such as ``"1.0000000000000001"`` into scene
-    1, and a large id keeps its identity past ``2**53``.  A key that is not
-    a whole-number spelling names no scene.
+    A scene id is a whole number, so it is read with exact integrality (review
+    m23, L.5c item 2): no detour through a float may round a near-miss such as
+    ``"1.0000000000000001"`` into scene 1, and a large id keeps its identity
+    past ``2**53`` — every spelling is parsed through :class:`decimal.Decimal`,
+    which carries an integer, a whole float and a whole-number text exactly.
+    A value that is not a whole-number spelling names no scene.
     """
-    if isinstance(key, bool):
-        return None
-    if isinstance(key, int):
-        return key
-    if not isinstance(key, str):
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
     try:
-        decimal = Decimal(key)
+        decimal = Decimal(value)
     except InvalidOperation:
         return None
     if not decimal.is_finite() or decimal != decimal.to_integral_value():
@@ -712,8 +709,9 @@ def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     normalised to the canonical whole-number spelling the enumeration check
     of ``command_scene`` compares; a near-integer spelling such as
     ``"1.0000000000000001"`` is not exactly integral and names no scene, so
-    it can never replace a valid scene's own label.  Two spellings of one
-    number keep the first label.
+    it can never replace a valid scene's own label, and a key whose spelling
+    would exceed the id limit is skipped before the conversion (L.5c item 4).
+    Two spellings of one number keep the first label.
     """
     if isinstance(scene_list, Mapping):
         kept: dict[str, str] = {}
@@ -742,11 +740,14 @@ def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_
     """Return the label of the active scene, or ``None`` when it is not among them.
 
     ``value`` is the decoded ``activeScene`` number, ``options`` and
-    ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.  An
-    active scene the list does not name is *no information* — no label is
-    invented for it.
+    ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.
+    The number is read like a ``sceneList`` key, with exact integrality
+    (review L.5c item 2): an id past ``2**53`` keeps its identity, so the
+    label of scene 9007199254740993 is not the label of the neighbour its
+    float spelling rounds into.  An active scene the list does not name is
+    *no information* — no label is invented for it.
     """
-    number = whole_number(value)
+    number = _scene_number(value)
 
     if number is None:
         return None
@@ -1327,9 +1328,12 @@ class LightsceneRGB(Control):
         The colour grammar matches ColorPickerV2's, and reads tolerate the
         spaced spelling the document's own sample uses [D §LightsceneRGB
         4260-4262].  There is no colour-set command for this type [D absence].
+        ``activeScene`` is read with the scene ids' own exact integrality
+        (review L.5c item 2): a state value past ``2**53`` keeps its
+        integer, so the label join cannot alias it onto its neighbour.
         """
         if state_name == "activeScene":
-            return whole_number(raw)
+            return _scene_number(raw)
         if state_name == "color":
             return parse_color(raw)
 

@@ -747,6 +747,27 @@ def test_scene_keys_keep_the_valid_label_and_the_integer_identity() -> None:
     assert wide.scene_options() == (("9007199254740992", "9007199254740993"), ("Low", "High"))
 
 
+def test_a_scene_id_past_2_53_stays_exact_through_the_command_and_the_label() -> None:
+    """Review L.5c item 2: a scene id above ``2**53`` keeps its exact integer.
+
+    The wire spelling of ``command_scene`` went through the general number
+    format, which rounds past ``2**53``: scene 9007199254740993
+    (``2**53 + 1``) was sent as 9007199254740992 — the neighbour this list
+    also offers — and the ``activeScene`` label join answered both ids with
+    the same label.  The id is now spelled and read exactly, through the
+    shared segment builder of activate and learn alike.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"9007199254740992": "Low", "9007199254740993": "High"}})
+    assert listed.command_scene(9007199254740993) == "9007199254740993"
+    assert listed.command_learn(9007199254740993) == "9007199254740993/learn"
+    numbers, labels = listed.scene_options()
+    assert lighting.lightscene_active_scene_option(9007199254740993, numbers, labels) == "High"
+    assert lighting.lightscene_active_scene_option(9007199254740992, numbers, labels) == "Low"
+    # the decoded state keeps the id exactly, so the consumer's join cannot alias either
+    assert listed.decode("activeScene", 9007199254740993) == 9007199254740993
+    assert listed.decode("activeScene", "9007199254740993") == 9007199254740993
+
+
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     """The bare builder refuses a number no scene numbering produces (README §Arguments out of range).
 
