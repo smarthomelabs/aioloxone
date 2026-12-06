@@ -768,6 +768,24 @@ def test_a_scene_id_past_2_53_stays_exact_through_the_command_and_the_label() ->
     assert listed.decode("activeScene", "9007199254740993") == 9007199254740993
 
 
+def test_an_oversized_scene_key_is_skipped_and_its_neighbour_kept() -> None:
+    """Review L.5c item 4: a key whose spelling explodes is skipped, not fatal.
+
+    ``"1e5000"`` is exactly integral to :class:`decimal.Decimal`, but the
+    integer it names cannot be spelled inside the interpreter's own
+    integer-string limit — reading the list used to raise that ``ValueError``
+    and take the valid neighbour key with it.  The expansion is bounded
+    before the conversion now, so the oversized key names no scene and scene
+    1 stays usable, on the read side and in the command check alike.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1e5000": "Oversized", "1": "Whole"}})
+    assert listed.scene_options() == (("1",), ("Whole",))
+    assert listed.command_scene(1) == "1"
+    numbers, labels = listed.scene_options()
+    assert lighting.lightscene_active_scene_option("1e5000", numbers, labels) is None
+    assert listed.decode("activeScene", "1e5000") is None
+
+
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     """The bare builder refuses a number no scene numbering produces (README §Arguments out of range).
 

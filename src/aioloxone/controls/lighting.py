@@ -24,6 +24,7 @@ Three things hold across the whole file:
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -87,6 +88,16 @@ __all__ = [
     "position_to_percent",
     "temp_command",
 ]
+
+#: The largest scene id a ``sceneList`` key or ``activeScene`` value may
+#: carry, as the length of its canonical whole-number spelling: the
+#: interpreter's own integer-string conversion limit (4300 digits on
+#: CPython's default, :func:`sys.get_int_max_str_digits`).  An id spelled
+#: longer than that is no scene numbering this library addresses, and
+#: spelling it would raise exactly where reading the list must not — so the
+#: expansion is bounded before the conversion, not caught after (review
+#: L.5c item 4).
+_MAX_SCENE_ID_DIGITS: Final[int] = sys.get_int_max_str_digits()
 
 #: The documented off id ``"0"`` [D §LCV2 4161] and the field-known ``"778"``,
 #: each **in both documented spellings** — the numeric text and the ``ID…``
@@ -682,7 +693,10 @@ def _scene_number(value: object) -> int | None:
     ``"1.0000000000000001"`` into scene 1, and a large id keeps its identity
     past ``2**53`` — every spelling is parsed through :class:`decimal.Decimal`,
     which carries an integer, a whole float and a whole-number text exactly.
-    A value that is not a whole-number spelling names no scene.
+    A value that is not a whole-number spelling names no scene, and one whose
+    canonical spelling would exceed the interpreter's own integer-string limit
+    is skipped before the conversion (L.5c item 4): reading the list must
+    never raise on a key, however absurd.
     """
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
@@ -691,6 +705,8 @@ def _scene_number(value: object) -> int | None:
     except InvalidOperation:
         return None
     if not decimal.is_finite() or decimal != decimal.to_integral_value():
+        return None
+    if decimal.adjusted() + 1 > _MAX_SCENE_ID_DIGITS:
         return None
     return int(decimal)
 
