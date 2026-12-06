@@ -6,12 +6,16 @@ round trip is pinned by ``docs/spec/vectors/framing.json`` (headers) and
 ``docs/spec/vectors/tables.json`` (table bodies) — protocol §10.3's
 "for every encoder there is a decoder".
 
-The module lives in the sans-I/O core, not in the test kit: three callers
-need it — the fake Miniserver, which builds every binary frame it sends
+The module lives in the sans-I/O core, not in the test kit, because three
+things use it: the fake Miniserver, which builds every binary frame it sends
 (``docs/spec/testing.md`` §2), the anonymiser, which rewrites a recorded frame
 by decoding its tables and encoding the kept records again, and tests that
-hand-build frames. So importing either caller never imports
-:mod:`aioloxone.testing` (review P.0, finding m30).
+hand-build frames. The kit is the one caller that needs the test kit, so it
+imports these names through :mod:`aioloxone.testing.encoding`, and that runs
+the package's ``__init__`` (the fake, the corpus loader, the synthetic
+device). The other two — ``aioloxone.anonymise`` and this module — reach the
+protocol core directly and load no part of :mod:`aioloxone.testing` (review
+P.0, finding m30).
 ``aioloxone.testing.encoding`` re-exports these six names unchanged.
 
 Layouts, all little-endian and IEEE-754 binary64 [D v16 p. 19-23]:
@@ -78,7 +82,7 @@ def uuid_to_bytes_le(value: str) -> bytes:
     are written little-endian; ``Data4`` is copied raw and never swapped.
 
     Raises:
-        ValueError: ``value`` does not hold exactly 32 hex digits. A kit caller
+        ValueError: ``value`` does not hold exactly 32 hex digits. A caller
             passing a malformed id has a bug; this is not a wire decode, so the
             protocol error type of §10.2 does not apply.
     """
