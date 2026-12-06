@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,31 @@ from .conftest import NFC_CODE, NFC_TAG, PERSONAL, cli_args
 
 #: Words a write subcommand would carry; none may appear as a subcommand.
 WRITE_WORDS = ("io", "ios", "send", "set", "command", "write", "pulse", "on", "off", "shell")
+
+
+class _BreaksAfterFirst:
+    """A caller stream over the pipe's write end; the second write finds no reader.
+
+    The first line goes through, so the run has emitted when the pipe
+    closes; every later write finds no reader, the way ``| head`` leaves the
+    pipe.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._writes = 0
+
+    def write(self, text: str) -> int:
+        self._writes += 1
+        if self._writes > 1:
+            raise BrokenPipeError(32, "Broken pipe")
+        return self._stream.write(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
 
 
 @pytest.fixture
@@ -242,25 +268,6 @@ async def test_run_never_rewrites_a_caller_stream_descriptor(house_fake: FakeMin
     writer = os.fdopen(write_fd, "w")
     mode_before = os.fstat(write_fd).st_mode
 
-    class _BreaksAfterFirst:
-        """A caller stream over the pipe's write end; the second write finds no reader."""
-
-        def __init__(self, stream: TextIO) -> None:
-            self._stream = stream
-            self._writes = 0
-
-        def write(self, text: str) -> int:
-            self._writes += 1
-            if self._writes > 1:
-                raise BrokenPipeError(32, "Broken pipe")
-            return self._stream.write(text)
-
-        def flush(self) -> None:
-            self._stream.flush()
-
-        def fileno(self) -> int:
-            return self._stream.fileno()
-
     status = await asyncio.wait_for(
         run(cli_args(house_fake, "raw"), out=cast("TextIO", _BreaksAfterFirst(writer)), stdin=io.StringIO()),
         timeout=15,
@@ -274,6 +281,74 @@ async def test_run_never_rewrites_a_caller_stream_descriptor(house_fake: FakeMin
     with contextlib.suppress(BrokenPipeError):
         writer.close()
     os.close(read_fd)
+
+
+async def test_run_with_sys_stdout_keeps_the_descriptor_under_redirect_stdout(
+    house_fake: FakeMiniserver, password: None
+) -> None:
+    """Review L.5c item 1: ``run(out=sys.stdout)`` never rewrites the stream either.
+
+    ``redirect_stdout`` makes the caller's writer *be* ``sys.stdout``; the
+    old ``out is sys.stdout`` check read that caller-owned stream as the
+    console's own and pointed devnull over its descriptor once the pipe
+    closed.  Only the console entry point rewrites stdout now, so even this
+    spelling leaves the caller's FIFO a FIFO.
+    """
+    read_fd, write_fd = os.pipe()
+    writer = os.fdopen(write_fd, "w")
+    mode_before = os.fstat(write_fd).st_mode
+
+    with contextlib.redirect_stdout(cast("TextIO", _BreaksAfterFirst(writer))):
+        status = await asyncio.wait_for(
+            run(cli_args(house_fake, "raw"), out=sys.stdout, stdin=io.StringIO()), timeout=15
+        )
+
+    assert status == 0
+    commands = [sent.command for sent in house_fake.sent]
+    assert commands
+    assert "killtoken" in commands[-1]
+    assert os.fstat(write_fd).st_mode == mode_before  # the caller's descriptor, untouched
+    with contextlib.suppress(BrokenPipeError):
+        writer.close()
+    os.close(read_fd)
+
+
+def test_the_console_entry_point_silences_only_its_dead_own_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review L.5c item 1: the stdout rewrite lives at the console entry point.
+
+    m29's protection survives the move out of ``run``: a process stdout
+    whose reader is gone is pointed at devnull here, and a stdout whose
+    reader is still open keeps its descriptor.
+    """
+    read_fd, write_fd = os.pipe()
+    writer = os.fdopen(write_fd, "w")
+    monkeypatch.setattr(sys, "stdout", writer)
+    try:
+        cli._silence_dead_stdout()  # noqa: SLF001 - the entry point's own cleanup
+        assert stat.S_ISFIFO(os.fstat(write_fd).st_mode)  # the reader is open: nothing rewritten
+
+        os.close(read_fd)  # the reader goes away, as ``| head`` leaves the pipe
+        cli._silence_dead_stdout()  # noqa: SLF001 - the entry point's own cleanup
+        assert stat.S_ISCHR(os.fstat(write_fd).st_mode)  # devnull took over the descriptor
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(read_fd)
+        with contextlib.suppress(OSError, ValueError):
+            writer.close()
+
+
+def test_the_console_entry_point_leaves_a_descriptor_less_stdout_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stdout without a descriptor (a test ``StringIO``) is not touched."""
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    cli._silence_dead_stdout()  # noqa: SLF001
+
+    assert stream.getvalue() == ""
 
 
 async def test_web_serves_until_its_duration_ends(house_fake: FakeMiniserver, password: None) -> None:

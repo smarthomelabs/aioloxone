@@ -200,14 +200,16 @@ def _state_uuids(structure: Structure, selected: frozenset[str] | None) -> list[
 
 
 def _silence_closed_pipe(stream: TextIO) -> None:
-    """Point the process's own stdout at devnull after its reader closed (m29).
+    """Point the stream's descriptor at devnull after its reader closed (m29).
 
     Buffered text would otherwise make the interpreter's shutdown flush fail
-    too, and a failed exit-time flush is reported on stderr and changes the
-    exit status.  Only a stdout this process owns is redirected: a caller's
-    ``run(out=…)`` stream keeps its descriptor (L.5b item 6) — the call site
-    passes ``out`` through only when it *is* ``sys.stdout``.  A stream with
-    no file descriptor (a test ``StringIO``) raises and is left as it is.
+    on the closed pipe, and a failed exit-time flush is reported on stderr
+    and changes the exit status.  Only the console entry point calls this,
+    for the process's own stdout (L.5c item 1): the library's ``run`` never
+    rewrites a stream's descriptor, so a caller's ``run(out=…)`` stream —
+    a ``redirect_stdout`` writer included — keeps its descriptor (L.5b
+    item 6).  A stream with no file descriptor (a test ``StringIO``) raises
+    and is left as it is.
     """
     with contextlib.suppress(OSError, ValueError):
         devnull = os.open(os.devnull, os.O_WRONLY)
@@ -232,6 +234,29 @@ def _watched_pipe_fd(stream: TextIO) -> int | None:
     except (OSError, ValueError, AttributeError):
         return None
     return None
+
+
+def _silence_dead_stdout() -> None:
+    """Point the process's own stdout at devnull once its reader is gone.
+
+    Called by the console entry point when the run is over (m29): buffered
+    text would otherwise make the interpreter's shutdown flush fail on the
+    closed pipe, and a failed exit-time flush is reported on stderr and
+    changes the exit status.  Only the process's own stdout is rewritten,
+    and only when its reader is really gone — ``run`` never touches a
+    stream's descriptor, so a caller's ``out=`` stream keeps its own (L.5b
+    item 6, review L.5c item 1).  A stream without a file descriptor (a
+    test ``StringIO``) is left as it is.
+    """
+    fd = _watched_pipe_fd(sys.stdout)
+    if fd is None:
+        return
+    try:
+        readable, _, _ = select.select([fd], [], [], 0)
+    except (OSError, ValueError):
+        return
+    if readable:
+        _silence_closed_pipe(sys.stdout)
 
 
 async def _watch_pipe_hangup(fd: int, pipe_closed: asyncio.Event) -> None:
@@ -331,8 +356,6 @@ async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
             _subscribe_formatters(client, structure, selected, args, emit)
             await client.start_updates()
             await _listen_until_closed(args, out, pipe_closed)
-            if pipe_closed.is_set() and out is sys.stdout:
-                _silence_closed_pipe(out)
         finally:
             await record.end_session(client)
     return 0
@@ -463,8 +486,18 @@ async def run(argv: Sequence[str], *, out: TextIO | None = None, stdin: TextIO |
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the ``aioloxone`` console script (also ``python -m aioloxone``)."""
+    """Run the ``aioloxone`` console script (also ``python -m aioloxone``).
+
+    The process's own stdout is this entry point's to protect: when the run
+    ended with the pipe's reader gone (``| head``), stdout is pointed at
+    devnull here, before the interpreter's shutdown flush would fail on it
+    (m29).  ``run`` itself never rewrites a stream's descriptor, so a
+    library caller's ``out=`` — a ``redirect_stdout`` writer included, even
+    when it *is* ``sys.stdout`` — keeps its descriptor (review L.5c item 1).
+    """
     try:
-        return asyncio.run(run(sys.argv[1:] if argv is None else argv))
+        status = asyncio.run(run(sys.argv[1:] if argv is None else argv))
     except KeyboardInterrupt:
         return _EXIT_INTERRUPTED
+    _silence_dead_stdout()
+    return status
