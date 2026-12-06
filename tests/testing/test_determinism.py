@@ -4,16 +4,19 @@ Every salt, key pair, token and key the fake mints comes from the injectable
 seed, so two runs with one seed (and the fixed clock) produce byte-identical
 frames — asserted against the raw websocket bytes, not decoded values. The
 async construction paths mint the key pair on a worker thread, never on the
-caller's event loop (L.7b, review item 1).
+caller's event loop, and one instance never holds two pairs (L.7b review
+item 1, L.7c review item 2).
 """
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Awaitable, Callable
 
 import aiohttp
 import pytest
+from aiohttp import web
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from aioloxone.protocol import commands
@@ -173,3 +176,73 @@ async def test_a_key_read_before_start_mints_once_and_start_keeps_the_pair() -> 
         assert fake.public_key_pem == pem_before_start
     finally:
         await fake.stop()
+
+
+async def test_a_key_read_overlapping_start_gets_the_pair_start_installs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L.7c item 2, socket-free: a key read during a cold start waits, it mints nothing.
+
+    The worker is held inside the mint (the gate stands in for the tens of
+    milliseconds of prime search) while a synchronous read asks for the key.
+    One unseeded instance must end with one pair, minted once and off the
+    loop: the L.7b ``start`` awaited the worker with ``_key_pair`` unset, so
+    this read minted a second pair on the event loop and the worker result
+    then replaced it.
+    """
+    mints: list[threading.Thread] = []
+    minting = threading.Event()
+    release = threading.Event()
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        minting.set()
+        release.wait(timeout=30)
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    fake = FakeMiniserver()  # unseeded: a second mint could change the key
+    start = asyncio.create_task(fake.start())
+    await asyncio.to_thread(minting.wait, 30.0)
+    threading.Timer(0.05, release.set).start()
+    pem_during_start = fake.public_key_pem  # waits on the key lock for the worker's pair
+    await start
+    try:
+        assert len(mints) == 1  # the read waited for the pair the worker minted
+        assert mints[0] is not loop_thread  # nothing minted on the event loop
+        assert fake.public_key_pem == pem_during_start  # and start keeps that pair
+    finally:
+        await fake.stop()
+
+
+async def test_an_app_served_without_start_prepares_the_key_off_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L.7c item 2, socket-free: an app served through an AppRunner prepares the key during setup.
+
+    ``runner.setup()`` runs the app's startup hooks; the pair must be minted
+    there, on a worker thread, so the first ``getpublickey`` handler never
+    pays the mint on the loop — which is what the L.7b direct-``build_app``
+    path did.
+    """
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    fake = FakeMiniserver()
+    runner = web.AppRunner(fake.build_app(), handle_signals=False, access_log=None)
+    await runner.setup()
+    try:
+        assert len(mints) == 1  # prepared during setup, not by the first handler
+        assert mints[0] is not loop_thread
+        assert fake.public_key_pem  # the first key read takes nothing
+        assert len(mints) == 1
+    finally:
+        await runner.cleanup()

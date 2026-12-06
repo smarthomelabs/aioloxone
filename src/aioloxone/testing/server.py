@@ -114,6 +114,7 @@ import inspect
 import json
 import math
 import random
+import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -810,6 +811,7 @@ class FakeMiniserver:
         self._last_modified = str(self._structure.get("lastModified", DEFAULT_LAST_MODIFIED))
         self._icons: dict[str, str] = {}
         self._echo_rules: list[EchoRule] = []
+        self._key_lock = threading.Lock()  # one pair across start() and key reads (§1.4, L.7c)
         self._handlers: dict[str, CommandHandler] = {}
         self._faults: dict[Fault, _FaultState] = {}
         self._sent: list[SentCommand] = []
@@ -849,19 +851,35 @@ class FakeMiniserver:
         """
         return cls(FakeMiniserverConfig(corpus=load_corpus(path), **overrides))
 
+    def _ensure_key_pair(self) -> rsa.RSAPrivateKey:
+        """Return the fake's one key pair, minting it here if nothing has yet (testing §1.4).
+
+        Every path — :meth:`start`'s worker thread, the application's
+        ``on_startup`` hook and the synchronous fallback in
+        :attr:`_private_key` — goes through one lock, so a key read that
+        overlaps a cold start waits for the pair the worker installs instead
+        of minting a second pair the worker would then replace (L.7c). The
+        lock is held across the mint, which costs tens of milliseconds; the
+        shipped async paths never read the key before it has been prepared,
+        so no event loop waits on it in practice.
+        """
+        with self._key_lock:
+            if self._key_pair is None:
+                self._key_pair = _rsa_key(self._stream)
+            return self._key_pair
+
     @property
     def _private_key(self) -> rsa.RSAPrivateKey:
-        """The fake's key pair, minted on demand — normally by :meth:`start` off the loop.
+        """The fake's key pair, minted on demand — normally by startup, off the loop.
 
         Building a 1024-bit pair costs tens of milliseconds of CPU, so no
-        event loop pays it in the constructor (m28, L.7b): :meth:`start`
-        mints it on a worker thread, and every shipped async construction
-        path goes through ``start``. Reading the key of a never-started fake
-        mints it on the calling thread — the fallback for synchronous kit only.
+        event loop pays it in the constructor (m28, L.7b): :meth:`start` and
+        the application's startup hook mint it on a worker thread. Reading
+        the key of a never-started fake mints it on the calling thread — the
+        fallback for synchronous kit only — under the same lock as startup,
+        so reader and starter never end the overlap with two pairs (L.7c).
         """
-        if self._key_pair is None:
-            self._key_pair = _rsa_key(self._stream)
-        return self._key_pair
+        return self._ensure_key_pair()
 
     # -- read-only views -----------------------------------------------------------------------
 
@@ -1063,18 +1081,31 @@ class FakeMiniserver:
     # -- lifecycle -----------------------------------------------------------------------------
 
     def build_app(self) -> web.Application:
-        """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
+        """Return the aiohttp application: the websocket route and one catch-all HTTP route.
+
+        The ``on_startup`` hook mints the key pair on a worker thread during
+        :meth:`aiohttp.web.AppRunner.setup`, so an application served without
+        :meth:`start` is also prepared off the loop before it can answer its
+        first request (testing §1.4, L.7c).
+        """
         app = web.Application()
+        app.on_startup.append(self._prepare_key)
         router = app.router
         router.add_route("GET", _WEBSOCKET_PATH, self._websocket)
         router.add_route("*", _CATCH_ALL_PATH, self._http)
         return app
 
+    async def _prepare_key(self, _app: web.Application) -> None:
+        """Mint the key pair on a worker thread before the app can serve (L.7c)."""
+        await asyncio.to_thread(self._ensure_key_pair)
+
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
         """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2).
 
         A cold RSA mint runs here on a worker thread, never on the caller's
-        event loop (testing §1.4, L.7b).
+        event loop (testing §1.4, L.7b), under the same lock as every key
+        read, so a read that overlaps the wait cannot install a second pair
+        the worker would replace (L.7c).
         """
         if host != "127.0.0.1":
             message = "the fake Miniserver binds 127.0.0.1 only (testing §1.2)"
@@ -1082,7 +1113,7 @@ class FakeMiniserver:
         if self._runner is not None:
             return
         if self._key_pair is None:  # minted once per instance and seed: a restart keeps the pair
-            self._key_pair = await asyncio.to_thread(_rsa_key, self._stream)
+            await asyncio.to_thread(self._ensure_key_pair)
         # access_log=None: an ``?autht=`` URL carries a credential and is never
         # logged (testing §2, transport §5.7).
         runner = web.AppRunner(self.build_app(), handle_signals=False, access_log=None)
