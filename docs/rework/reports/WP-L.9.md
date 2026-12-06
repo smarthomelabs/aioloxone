@@ -18,6 +18,12 @@ Commits on the branch, oldest first:
 | `53c6929` | tests: share the prerewrite fingerprint cache with the last three blocking rows |
 | `8e76bde` | tests: stop rebuilding the gate corpus and the stub snapshot per test |
 | `ba9dad7` | tests: keep one node parser process for the patch-path module |
+| `5f1e3e1` | tests: evict and reap a failed patch-parser worker |
+| `f55f19c` | tests: bound the whole plugin reply and drain its stderr |
+| `e75d745` | tests: take the synthetic reference path from its helper |
+| `d52184a` | docs: record the L.9 suite speedup in the changelog |
+| `ca0d631` | docs: name the CI events that run the slow dispatch test |
+| `1c1bc61` | docs: correct the citation-count claim in the L.9 report |
 
 `2eba583` and the uncommitted tail of it were inherited from a stopped run. I read
 all of it, ran it, and kept it: the approach matches the fixture pattern the
@@ -245,3 +251,157 @@ the box has no network, so `uv sync` cannot resolve the new dependency and the
 patch's `uv.lock` half cannot be produced. My recommendation is to take it, as a
 separate package, if the fast local loop matters more than keeping the dev group
 at eleven entries.
+
+---
+
+## L.9c — the L.9b review's items 2–6
+
+The L.9b review (Codex, run at `8a46b6c`; its report lives outside this
+repository) confirmed item 1 and left items 2–6 open. The previous agent had
+stopped after item 1 and left an uncommitted edit in
+`tests/meta/test_opencode_patch_parser.py`; this round read it, kept its design,
+and finished it. Every command below ran in this session with `--frozen`; pytest
+always with `-p no:cacheprovider`.
+
+| review item | change | commit |
+|---|---|---|
+| 2 (blocker) | `parse_through_plugin` closes a failed worker and drops it from the cache on any exception, so the next request starts a fresh process; the regression test poisons the first worker, then asks for a valid parse | `5f1e3e1` |
+| 4 (major) | requests written as bytes; one armed deadline per request, spent across the readiness check **and** the byte-wise read of the reply; a thread drains stderr as it comes and keeps its tail for the failure message; `close` kills a child that ignores EOF; tests for a partial reply and a chatty stderr | `f55f19c` |
+| 5 (minor) | `World.attach` takes the synthetic reference path from `r3_support.reference_checkout` instead of re-spelling it | `e75d745` |
+| 3 (blocker) | the L.9 entry added under `## Unreleased` → `### Changed`; the report's stale rationale for omitting it removed (§5) | `d52184a` |
+| 6 (nit) | §2.1 names the events that give CI macOS runners: `v*` tag pushes, the weekly schedule, manual dispatch | `ca0d631` |
+| 5, report half | §4's claim that no touched file carried a citation hit corrected (one did; it is gone) | `1c1bc61` |
+
+### The inherited edit: kept and corrected
+
+Kept from the previous agent's uncommitted work: the stderr drain thread, the
+switch to binary pipes with byte-wise reads, the idea of arming a per-request
+deadline, the `_PluginError` type, and the eviction-on-exception wrapper shape.
+
+Corrected while finishing it:
+
+- The eviction had been put in a second function (`names_through_plugin`) that
+  nothing called — every test goes through `parse_through_plugin`, which still
+  cached the dead worker. The eviction lives there now, and the second function
+  is gone.
+- The edit dropped `text=True` but kept writing `str` into the now binary stdin,
+  which fails every request; the request line is written as bytes.
+- The edit reset the full deadline at every `select`, so a reply trickling one
+  byte at a time still had no bound; the deadline is armed once per request and
+  every wait gets only what is left of it.
+- The edit used `threading` and `time` without importing them.
+- The unused `deadline=` constructor keyword is gone; `_ANSWER_TIMEOUT_SECONDS`
+  is the one knob and the two stall tests set it.
+- The reply is read with `os.read(…, 1)` straight off the descriptor:
+  `BufferedReader.read(1)` reads ahead into its userspace buffer, where
+  `select` cannot see the rest, and turns every reply into a timeout (watched
+  happen: `sent 1 byte(s) of a reply and then nothing within 5 s`).
+
+### Non-vacuity
+
+Item 2 — the new test against the code before the eviction (the dead worker
+stays cached; the second request would have hit its pipe):
+
+```
+>       assert key not in _PARSERS, "the failed worker is evicted, not kept for the next request"
+E       AssertionError: the failed worker is evicted, not kept for the next request
+E       assert PosixPath('.../patch22-parser0/.opencode/plugins/guard.ts') not in {<test_opencode_patch_parser._Plugin object ...>}
+1 failed, 8 deselected in 0.20s
+```
+
+Item 4 — both new tests against the pre-fix reads (select then an unbounded
+`readline`, no stderr drain), replayed after the fix by reverting exactly those
+two behaviours:
+
+```
+E           AssertionError: the deadline bounds the whole read, not the first readiness check (5.1 s)
+E           test_opencode_patch_parser._PluginError: the plugin parser did not answer within 5 s: .../chatty.mjs
+FAILED tests/meta/test_opencode_patch_parser.py::test_a_partial_reply_cannot_hold_the_request_past_the_deadline
+FAILED tests/meta/test_opencode_patch_parser.py::test_a_chatty_parser_cannot_stall_the_reply
+2 failed, 9 deselected in 19.87s
+```
+
+The partial reply's request waited 5.1 s for a completion that was never owed;
+with the fix it fails at the 1 s deadline (`Non-vacuous: reverting the armed
+deadline and the byte-wise bounded read fails
+test_a_partial_reply_cannot_hold_the_request_past_the_deadline; reverting the
+stderr drain fails test_a_chatty_parser_cannot_stall_the_reply; reverting the
+cache eviction fails test_a_failed_parser_is_evicted_and_the_next_request_starts_fresh`).
+
+Item 5 — the citation scan as this round opened (the extra hit is the spelling
+the branch's own fixture refactor had added; `git show main:tests/r3/test_gate_inputs.py
+| grep PyLoxone` reads nothing, so `main`'s count was 18):
+
+```
+tests/r3/test_gate_inputs.py:181: term hit on 'pyloxone'  |  reference_dir = root / "home" / "github" / "PyLoxone"
+```
+
+### Gates, on the final tree
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider              # run 1
+3962 passed in 317.25s (0:05:17)
+$ uv run --frozen pytest -q -p no:cacheprovider              # run 2
+3962 passed in 318.89s (0:05:18)
+
+$ uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 62 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 182 source files
+
+$ uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+183 files already formatted
+
+$ uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
+
+$ uv run --frozen python scripts/provenance/citations.py src tests schema scripts --report-only
+citations: 49 hit(s) in 6 file(s) under src, tests, schema, scripts
+$ uv run --frozen python scripts/provenance/citations.py src tests --report-only
+citations: 18 hit(s) in 4 file(s) under src, tests
+
+$ PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+  scan similarity: ran (1 of 3 refs), flagged 0
+  skipped ref reference-current=…: not readable here, nothing from it was judged
+  skipped ref reference=…: not readable here, nothing from it was judged
+  scan citations: ran, flagged 18
+provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+```
+
+On the count the brief asks for: the four-target scan prints **49** — the six
+files it adds beyond `src tests` (all under `scripts/`) carry 31 pre-existing
+hits nothing here touched. The scan the gate runs (`src tests`) prints **18** —
+`main`'s count, and the number the L.9b review required. The removed hit was the
+one line this branch had added (`tests/r3/test_gate_inputs.py:181`); §4's
+recorded L.9 run correctly still shows `flagged 19` for the tree as it was then.
+
+The suite itself: `3959 → 3962` tests (the three new parser tests), `334.9 s →
+317.3 s` on the same machine, with the parser module at 2.8 s including the new
+stall tests.
+
+### Not done
+
+- The review's "Later" item — the unused fallback at
+  `tests/provenance/test_run_gate.py:84` whose docstring promises a scan the
+  gate script cannot perform — is not among items 2–6, so nothing here touches
+  it; it stays for the owner to schedule.
+- No protected path was touched: `tests/`, `CHANGELOG.md` and this report only.
