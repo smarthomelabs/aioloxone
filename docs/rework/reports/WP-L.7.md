@@ -492,3 +492,15 @@ None.
   implemented for the app `build_app` returns (a startup hook mints
   through the same lock); a hand-served application object built by hand
   outside `build_app` is out of the testing API.
+
+## L.7d — owner ruling after the final review
+
+The scoped final review (L.7c) found one critical item this package introduced: the
+generated `repr` of `CommandRoute` printed every raw segment, a secured command's
+secret argument included (auth §7.4a, §9.1). Fixed by the orchestrator: `segments`
+is `field(repr=False)`, with a regression test that fails without it. The owner ruled
+that the other five items (cold-seed RSA mint shared across fakes, `jdev`
+normalisation of short routes, the per-action table rows, the "socket-free" claim for
+the overlapping-start test, the `ios` UUID-shape scan after an empty slot) go to the
+backlog as low priority; the claims in this report about those points are superseded
+by the L.7c review.

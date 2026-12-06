@@ -273,11 +273,13 @@ class CommandRoute:
         segments: Every segment of the echo in its wire position, empty slots
             included: §7.4a addresses a command argument by slot ("uuid =
             segment 4"), so an empty slot must not promote the segment behind it.
+            Left out of the ``repr``: a secured command's argument is a secret
+            (§7.4a, §9.1), and a route reaches log lines and test output.
     """
 
     word: str | None
     word_index: int
-    segments: tuple[str, ...]
+    segments: tuple[str, ...] = field(repr=False)
 
 
 def command_route(control: str) -> CommandRoute:
