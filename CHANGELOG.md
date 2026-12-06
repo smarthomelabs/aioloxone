@@ -65,6 +65,27 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `discover(socket_factory=…, monotonic=…)` is gone; `target=` and `bind=`
   (used loopback-only by the tests) replace them.
 
+- Eight small review defects in the rebuilt model layer are fixed, each with a
+  test that failed without the fix.  `Climate` temperature readings now use
+  the structure file's own unit rule instead of a private copy that could
+  drift; a `Dimmer` position command is bounded by the block's own min and
+  max instead of an invented 0–100 ceiling, so a block that counts to 255
+  can be driven to its true end; a structure file nested too deep for
+  Python, or carrying a non-text key in `controls`, is refused as a typed
+  `LoxoneUnsupportedError` instead of crashing with `RecursionError` or
+  `AttributeError`; name-and-category kind guessing for digital inputs now
+  requires a whole word (a trailing plural is allowed), so a short table
+  word buried inside a longer one no longer decides the kind; light-scene
+  index keys that differ only in spelling ("1.0", " 1") no longer produce
+  duplicate entries; the display renderer keeps `%%` escapes and degree
+  signs in the text a value carries instead of re-expanding them, so
+  `100%%` renders as written; `motion()` on a Jalousie, Gate or Window now
+  answers the new `MotionDirection.UNKNOWN` when no travel reading arrived
+  at all rather than claiming the cover stands still; and the command line
+  dials port 443 when given `--tls` without `--port` and stops quietly when
+  its output pipe closes (`aioloxone raw | head` exits instead of listening
+  forever).
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session
