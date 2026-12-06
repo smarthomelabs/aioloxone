@@ -13,8 +13,9 @@ import ast
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
+from enum import IntEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 from hypothesis import given
@@ -1891,3 +1892,230 @@ def test_a_foreign_object_and_a_set_keep_their_own_refusals_under_redact() -> No
         with pytest.raises(TypeError, match="Foreign is not part of the contract") as refused:
             shareable([Foreign()])
         assert SENTINEL not in str(refused.value)
+
+
+# Fix round L.8: dataclass data types, uncallable views and mapping keys
+# -----------------------------------------------------------------------
+
+
+@dataclass
+class _DataclassDict(dict[str, Any]):
+    """A ``@dataclass`` subclass of ``dict``: the decorator does not make it data."""
+
+
+@dataclass
+class _DataclassList(list[Any]):
+    """A ``@dataclass`` subclass of ``list``."""
+
+
+@dataclass
+class _DataclassTuple(tuple[Any, ...]):
+    """A ``@dataclass`` subclass of ``tuple``."""
+
+    __slots__ = ()
+
+
+@dataclass
+class _DataclassStr(str):
+    """A ``@dataclass`` subclass of ``str``."""
+
+    __slots__ = ()
+
+
+@dataclass
+class _DataclassStates(Mapping[str, Any]):
+    """A ``@dataclass`` ``Mapping`` whose ``__getitem__`` carries the state text."""
+
+    inner: dict[str, Any]
+    reads: int = 0
+
+    def __getitem__(self, key: str) -> Any:
+        self.reads += 1
+        return self.inner[key]
+
+    def __iter__(self) -> Iterator[str]:
+        self.reads += 1
+        return iter(self.inner)
+
+    def __len__(self) -> int:
+        return len(self.inner)
+
+
+def _dataclass_data_types() -> dict[str, object]:
+    """Build one ``@dataclass`` value per data base, each carrying the private sentinel."""
+    as_dict = _DataclassDict()
+    as_dict["private"] = SENTINEL
+    as_list = _DataclassList()
+    as_list.append(SENTINEL)
+    return {
+        "_DataclassDict": as_dict,
+        "_DataclassList": as_list,
+        "_DataclassTuple": tuple.__new__(_DataclassTuple, (SENTINEL,)),
+        "_DataclassStr": str.__new__(_DataclassStr, SENTINEL),
+    }
+
+
+@pytest.mark.parametrize("name", ["_DataclassDict", "_DataclassList", "_DataclassTuple", "_DataclassStr"])
+def test_a_dataclass_of_a_custom_data_type_is_refused_before_its_data_is_read(name: str) -> None:
+    """L.8 item 1: ``@dataclass`` must not turn a custom container or scalar into data.
+
+    ``is_dataclass`` used to answer before the exact-type check, so a dataclass
+    ``dict``, ``list``, ``tuple`` or ``str`` fell through to the built-in data
+    paths and published the value — in both shareable APIs, at any depth. A
+    dataclass is one of the walk's record shapes only when it is also not a
+    data type: the type check comes first now, whatever the decorator says.
+    """
+    _assert_refused_everywhere(_dataclass_data_types()[name], name)
+
+
+def test_a_dataclass_mapping_inside_a_record_is_refused_before_its_getitem_runs() -> None:
+    """L.8 item 1's second half: a dataclass ``Mapping`` as ``Snapshot.states``.
+
+    The review's probe passed a dataclass with a routine cached state map as a
+    snapshot's states, and the walk read ``__getitem__`` and published the
+    state text. Nested inside a built-in record, the mapping is refused by
+    class before any of its data is read.
+    """
+    from aioloxone.contract import Snapshot
+    from aioloxone.structure.model import Structure
+
+    states = _DataclassStates(inner={UUID: SENTINEL})
+    snapshot = Snapshot(structure=Structure(), states=states)
+    _assert_refused_everywhere(snapshot, "_DataclassStates")
+    assert states.reads == 0
+
+
+#: Views the walk could not call a second time: a property returns a fresh
+#: callable on every read, so the unredacted walk published the dataclass's own
+#: fields instead of the shape the property names (fix round L.8, item 2).
+_VIEW_RUNS: list[str] = []
+
+
+@dataclass(frozen=True)
+class _PropertyViewRecord:
+    """A dataclass whose ``to_jsonable`` is a property, not a plain method."""
+
+    label: str
+
+    @property
+    def to_jsonable(self) -> Any:
+        _VIEW_RUNS.append("property")
+        return lambda: {"shape": "only"}
+
+
+@pytest.mark.parametrize("wrapper", [lambda record: record, lambda record: {"x": record}, lambda record: [record]])
+def test_a_declared_but_uncallable_view_is_refused_in_both_modes(wrapper: Any) -> None:
+    """L.8 item 2: a property-backed view is refused before the dataclass fallback.
+
+    The static lookup correctly never runs the descriptor, but returning "no
+    view" let the unredacted walk treat the object as an ordinary dataclass and
+    publish the field the view exists to keep out; redacted mode refused it.
+    Both modes refuse it now, the property never runs, and the refusal names
+    only the class.
+    """
+    _VIEW_RUNS.clear()
+    record = _PropertyViewRecord(label=SENTINEL)
+    _assert_refused_everywhere(wrapper(record), "_PropertyViewRecord")
+    with pytest.raises(TypeError, match="_PropertyViewRecord is not part of the contract") as refused:
+        to_jsonable(wrapper(record))
+    assert SENTINEL not in str(refused.value)
+    assert SENTINEL not in repr(refused.value.args)
+    assert _VIEW_RUNS == []
+
+
+@dataclass(frozen=True)
+class _NoneViewRecord:
+    """A dataclass that declares ``to_jsonable = None`` explicitly."""
+
+    label: str
+    to_jsonable: ClassVar[None] = None
+
+
+@dataclass(frozen=True)
+class _PlainRecord:
+    """The control: an ordinary dataclass with no ``to_jsonable`` declaration."""
+
+    label: str
+
+
+def test_an_explicit_none_view_is_a_declaration_and_is_refused() -> None:
+    """Review L.8: ``to_jsonable = None`` declares a view that cannot be called.
+
+    The lookup's missing-attribute default used to be ``None`` too, so the
+    explicit declaration took the absent path and the unredacted walk
+    published the dataclass's fields. An ordinary dataclass is still walked.
+    """
+    record = _NoneViewRecord(label=SENTINEL)
+    with pytest.raises(TypeError, match="_NoneViewRecord is not part of the contract") as by_default:
+        to_jsonable(record)
+    with pytest.raises(TypeError, match="_NoneViewRecord is not part of the contract") as unredacted:
+        to_jsonable(record, redact=False)
+    for refused in (by_default, unredacted):
+        assert SENTINEL not in str(refused.value)
+    assert to_jsonable(_PlainRecord(label="shown")) == {"label": "shown"}
+
+
+#: Key display forms that are consumer code: each one records that the walk
+#: asked it, so a leak can be told from a refusal that never formatted the key.
+_KEY_FORMATS: list[str] = []
+
+
+class _KeyStr(str):
+    """A ``str`` subclass key whose display form is the private sentinel."""
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        _KEY_FORMATS.append("str")
+        return SENTINEL
+
+
+class _KeyIntEnum(IntEnum):
+    """An ``int``-valued enum key with its own ``__str__`` and ``__format__``."""
+
+    MODE = 1
+
+    def __str__(self) -> str:
+        _KEY_FORMATS.append("str")
+        return SENTINEL
+
+    def __format__(self, spec: str) -> str:
+        _KEY_FORMATS.append("format")
+        return SENTINEL
+
+
+def test_a_published_mapping_key_takes_the_exact_type_check() -> None:
+    """L.8 item 3: keys that will be published are judged by exact type too.
+
+    A ``str`` subclass key travelled as itself, and an ``int`` enum key was
+    formatted by the consumer's ``__format__`` — publishing a private label as
+    the key of an otherwise marked payload. The same held for a typed record's
+    entries map, for a mapping whose values are marked whole and for the raw
+    personal section, which all format keys. Exact ``str`` and ``int`` keys
+    behave as before.
+    """
+    from aioloxone.contract import Snapshot
+    from aioloxone.structure.model import Structure
+
+    _KEY_FORMATS.clear()
+    keyed: dict[str, object] = {
+        "_KeyStr as a plain key": {_KeyStr(UUID): 1},
+        "_KeyIntEnum as a plain key": {_KeyIntEnum.MODE: SENTINEL},
+        "_KeyStr in a snapshot's states": Snapshot(structure=Structure(), states={_KeyStr(UUID): 1}),  # type: ignore[dict-item]
+        "_KeyIntEnum under operating_modes": {"operating_modes": {_KeyIntEnum.MODE: SENTINEL}},
+        "_KeyStr in the raw personal section": {"mediaServer": {_KeyStr("host"): SENTINEL}},
+    }
+    for label, value in keyed.items():
+        for shareable in (redacted_payload, lambda obj: to_jsonable(obj, redact=True)):
+            with pytest.raises(TypeError, match="has no registered redaction owner") as refused:
+                shareable(value)
+            message = str(refused.value)
+            assert SENTINEL not in message, label
+            assert "_KeyStr" in message or "_KeyIntEnum" in message, label
+    assert _KEY_FORMATS == []
+
+    plain = {"a": 1, 2: [3], "b": {4: "x"}}
+    published = cast("dict[str, Any]", redacted_payload(plain))
+    assert published == {"a": 1, "2": [3], "b": {"4": "x"}}
+    assert all(type(key) is str for key in published)
+    assert redacted_payload({"operating_modes": {3: SENTINEL}}) == {"operating_modes": {"3": REDACTION_MARKER}}

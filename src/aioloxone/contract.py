@@ -1166,16 +1166,17 @@ def _refuse_custom_type(node: object) -> None:
         node: A value the shareable walk is about to publish.
 
     Raises:
-        TypeError: For a subclass of a built-in scalar or container, a foreign
-            ``Mapping``, or an object declaring its own ``to_jsonable`` that
-            is not one of the library's records. A dataclass and anything
-            else unknown fall through to :func:`_convert_owned_record`, which
-            refuses them with the record or contract message.
+        TypeError: For a subclass of a built-in scalar or container — a
+            ``@dataclass`` one too: the decorator is what let a dataclass
+            ``dict``, ``list``, ``tuple``, ``str`` or ``Mapping`` past this
+            check and into the built-in data paths (fix round L.8) — or an
+            object declaring its own ``to_jsonable`` that is not one of the
+            library's records. A dataclass that is neither falls through to
+            :func:`_convert_owned_record`, which refuses it with the record or
+            contract message.
     """
     cls = type(node)
     if cls in _PLAIN_TYPES or cls in _OWN_REFUSAL_TYPES or cls in _library_records() or cls in _library_enums():
-        return
-    if is_dataclass(cls):
         return
     if issubclass(cls, _DATA_BASES) or _declares_lean_view(cls):
         _refuse_unregistered(cls.__name__)
@@ -1278,7 +1279,12 @@ def _declares_lean_view(cls: type) -> bool:
     (fix round P.5e — a descriptor that raised put its message, and the value
     in it, into the refusal).
     """
-    return inspect.getattr_static(cls, "to_jsonable", None) is not None
+    return inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW) is not _NO_LEAN_VIEW
+
+
+#: Marks an absent ``to_jsonable`` for :func:`inspect.getattr_static`, so an
+#: explicit ``to_jsonable = None`` on a class counts as a declaration (review L.8).
+_NO_LEAN_VIEW: Final = object()
 
 
 def _own_lean_view(node: object) -> Callable[[], object] | None:
@@ -1288,7 +1294,9 @@ def _own_lean_view(node: object) -> Callable[[], object] | None:
     running anything (:func:`inspect.getattr_static`): a property or another
     descriptor spelled ``to_jsonable`` is not a view and is never executed by
     the lookup, so the object is refused as outside the contract instead
-    (fix round P.5e).
+    (fix round P.5e). That refusal covers a dataclass too (fix round L.8):
+    answering "no view" let the walk fall back to the dataclass's fields and
+    publish what the declared view exists to keep out, in the unredacted mode.
 
     Args:
         node: The object reached by the walk.
@@ -1299,14 +1307,20 @@ def _own_lean_view(node: object) -> Callable[[], object] | None:
         field names are the schema's field names, so they are walked by
         :func:`_convert_dataclass` and a ``to_jsonable`` added to one of them
         could not bypass the shape `schema/contract-v1.json` pins.
+
+    Raises:
+        TypeError: For an object that declares a ``to_jsonable`` the lookup
+            cannot call, which is not a view and has no payload either.
     """
     cls = type(node)
     if cls in _CONTRACT_RECORDS:
         return None
-    view = inspect.getattr_static(cls, "to_jsonable", None)
-    if not inspect.isfunction(view):
-        return None
-    return cast("Callable[[], object]", partial(view, node))
+    view = inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW)
+    if inspect.isfunction(view):
+        return cast("Callable[[], object]", partial(view, node))
+    if view is not _NO_LEAN_VIEW:
+        _refuse_foreign(node)
+    return None
 
 
 def _convert_scalar(node: object) -> Any:
@@ -1359,11 +1373,11 @@ def _convert_mapping(
     the P.5d shortcut published the private hosts of a raw document).
     """
     if redact and container and redaction.mapping_values_are_marked(container):
-        return {_json_key(key): redaction.REDACTION_MARKER for key in node}
+        return {_json_key(key, redact=True): redaction.REDACTION_MARKER for key in node}
     keyed_entries = entries or redaction.holds_entries(container)
     out: dict[str, Any] = {}
     for key, value in node.items():
-        name = key if isinstance(key, str) else _json_key(key)
+        name = _json_key(key, redact=redact)
         if redact and entries:
             # A typed field's entry key is data — a uuid, a file key, a state
             # name — so it is judged before the raw-block and whole-section
@@ -1397,11 +1411,12 @@ def _mark_every_leaf(value: object) -> Any:
         inside the section is left out rather than copied.
     """
     if isinstance(value, Mapping):
-        return {
-            _json_key(key): _mark_every_leaf(item)
-            for key, item in value.items()
-            if not redaction.is_raw_block("", _json_key(key))
-        }
+        marked: dict[str, Any] = {}
+        for key, item in value.items():
+            name = _json_key(key, redact=True)
+            if not redaction.is_raw_block("", name):
+                marked[name] = _mark_every_leaf(item)
+        return marked
     if isinstance(value, (tuple, list)):
         return [_mark_every_leaf(item) for item in value]
     return redaction.REDACTION_MARKER
@@ -1552,7 +1567,7 @@ def _refuse_unregistered(name: str) -> None:
     raise TypeError(msg)
 
 
-def _json_key(key: Any) -> str:
+def _json_key(key: Any, *, redact: bool = False) -> str:
     """Return a JSON object key for ``key``.
 
     A string key passes through unchanged. An ``int`` key is spelled as the
@@ -1561,17 +1576,30 @@ def _json_key(key: Any) -> str:
     of mode number to text), the rewrite is deterministic, and JSON has no
     other way to say it.
 
+    A key is published like a value, so under ``redact=True`` it takes the
+    shareable walk's exact-type check first (fix round L.8): a ``str`` or
+    ``int`` subclass — including an ``IntEnum`` — is refused by class before
+    it is formatted, because formatting it calls the consumer's own ``__str__``
+    and can put a private label in the key of an otherwise marked payload. The
+    exact built-ins behave as before; the unredacted mode keeps today's rule
+    unchanged.
+
     Args:
         key: A mapping key reached by the walk.
+        redact: Whether the shareable payload is being built.
 
     Returns:
         The key as a string.
 
     Raises:
-        TypeError: For any other key type — a float, a bool or a tuple key
-            would be rewritten in a way the reader cannot undo, which is the
-            "copy that happens to look clean" failure the contract forbids.
+        TypeError: Under ``redact=True`` for a key whose type is not exactly
+            ``str`` or ``int``; in every mode for any other key type — a
+            float, a bool or a tuple key would be rewritten in a way the
+            reader cannot undo, which is the "copy that happens to look clean"
+            failure the contract forbids.
     """
+    if redact and type(key) not in (str, int):
+        _refuse_unregistered(type(key).__name__)
     if isinstance(key, str):
         return key
     if isinstance(key, int) and not isinstance(key, bool):
