@@ -37,6 +37,20 @@ SR-7.5's list field for field, a caller's one question is
 :func:`is_marked`, and the table still lives here and nowhere else so a
 leak hunt has one file to read.
 
+Threat model (orchestrator decision, fix round P.5e; `docs/contract.md`
+§Serialisation): redaction protects against **accidental** exposure of
+Miniserver and account data that flows through the library's own types and
+documented paths — diagnostics, recordings, logs and reprs. It is not a
+sandbox against consumer code written to defeat it. Within that model the
+shareable walk is fail-closed and cheap: a record is published only when its
+exact class is one of the library's registered record classes (by identity,
+never by a module label), any other scalar or container type than the exact
+built-ins is refused before its data is read, a ``to_jsonable`` is looked up
+without running a descriptor, and every refusal names only the class.
+Refusal applies to values the serialiser would otherwise publish; a value
+under an already-marked field or a raw personal section is marked or dropped,
+not refused.
+
 The behaviour these rules feed:
 
 * :func:`redacted_payload` keeps the shapes and field names of
@@ -399,7 +413,8 @@ _REFUSAL_OWNERS: Final[frozenset[str]] = _UNREDACTABLE_OWNERS | _NEVER_SERIALISE
 #: per-type subclasses — every registered control type is a ``Control`` —
 #: are judged by their base's list. A consumer's subclass resolves the same
 #: way, but the redacted walk refuses it before its owner is asked (fix
-#: round P.5d: only the library's own record types are published).
+#: rounds P.5d and P.5e: only the library's own record classes, by identity,
+#: are published).
 _CLASS_OWNERS: Final[frozenset[str]] = _OWNERS | _REFUSAL_OWNERS | frozenset(_ALLOWED_FIELDS)
 
 

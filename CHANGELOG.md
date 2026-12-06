@@ -92,6 +92,25 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   intact; before, the entry was dropped or replaced by a single marker
   (which the Home Assistant integration's device diagnostics then shipped as
   the control). The raw `mediaServer` section itself is still marked whole.
+  This applies to the parsed structure only: in a plain document such as a
+  raw recording, an entry keyed `mediaServer` is still marked whole and an
+  entry keyed `raw` or `details` is still left out, so `aioloxone record`
+  never writes a private host filed under such a key.
+- **Breaking for `redact=True` callers that pass custom containers or
+  scalars:** a value whose type is not exactly `dict`, `list`, `tuple`, `str`,
+  `int`, `float`, `bool` or `None` (an aware `datetime`, the parser's
+  read-only dict view and the library's own enums are kept) now raises
+  `TypeError` naming only the class, before any of its data is read — a
+  `dict`, `list` or `str` subclass, or a `Mapping` of your own, could hand
+  over different values than it shows. A value under a field that is already
+  marked, or inside a raw section, is still dropped or marked rather than
+  refused. A record now counts as the library's own only when its class is
+  the library's class object, whatever module name it carries.
+- `to_jsonable` no longer runs a property or other descriptor named
+  `to_jsonable` while looking for an object's own view, in either mode: only
+  a plain method defined on the class is a view. An object whose
+  `to_jsonable` is a property is refused as outside the contract, and the
+  refusal names only its class.
 
 ### Changed
 
