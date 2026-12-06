@@ -251,7 +251,7 @@ answered `Code 200` with `"0"` [O]. A test therefore asserts on
 | `push(uuid, value)` | set a state and broadcast it: a `str` rides a text table, a number a value table [D v16 p. 21] |
 | `push_text(uuid, text, icon_uuid=…)` | broadcast a text state with the icon its text entry carries |
 | `push_weather(entry)` | broadcast one weather record (identifier-7 event) |
-| `echo(action_uuid, action, state_uuid, value=None)` | teach the fake that this write moves that state — without a rule an `io` write is accepted and changes nothing, exactly like the real trap. `action=None` matches any action; `value=None` takes the action's own number, which means `on` → `1.0`, `off` → `0.0` and a numeric action text (`…/50` → `50.0`), and never fires for any other action |
+| `echo(action_uuid, action, state_uuid, value=None)` | teach the fake that this write moves that state — without a rule an `io` write is accepted and changes nothing, exactly like the real trap. `action=None` matches any action; `value=None` takes the action's own number — `on`/`off` in any case → `1.0`/`0.0`, and a numeric action text (`…/50` → `50.0`) that is **finite**: `nan` and `inf` do not fire — and never fires for any other action |
 | `set_states({...})`, `set_last_modified(stamp)` | update the store without broadcasting / move `lastModified` and the version token with it |
 | `add_handler(prefix, fn)` | answer a command the kit does not model; `fn(command, args, fake)` returns a reply value or `None` (pass on), plain or `async`; the longest matching prefix wins; an armed fault that matches answers **before** any handler |
 | `accept_token(token)` | accept a token captured earlier, maybe from another fake (the persisted-token restart path) |
@@ -273,9 +273,10 @@ testing §3. The ones tests reach for: `auth_mode` (default `BASIC`),
 `announce_empty_tables`, `file_identifier` (0 or 1),
 `stale_key_401_after` (0 = every token command rides its own fresh key,
 auth §4.4a), `keyexchange_401`, `ll_code_401` (`LlCode401(count=…,
-seconds=…)` — re-armable; the clock starts at the first token or
-password command that reads a newly assigned knob, not at the
-assignment: `server.py:_token_refusal` compares the knob object it last
+seconds=…)` — re-armable; a knob the constructor received starts its
+window when the fake is built, while a knob **assigned later** starts it
+at the first token or password command that reads the new object, not at
+the assignment: `server.py:_token_refusal` compares the object it last
 saw and restarts `_ll401_since` when it differs),
 `unsecure_pass`, `structure_text`, `sys_info_text`, `files`,
 `https_status`, `fenc_whole_reply`, `enforce_salt_registration` (default
@@ -365,8 +366,10 @@ or the factory's `create(corpus=…)`) builds a fake from a conformance
 entry (`docs/corpus.md`, schema `schema/corpus-v1.json`): the entry's
 `structure.json` is served when it has one, its `frames.jsonl`
 `dir: "in"` frames go out after `enablebinstatusupdate` in the strict
-wire form (header frame, then payload frame), and its **`dir: "out"`
-text frames** are the expectation
+wire form (header frame, then payload frame): a binary frame keeps the
+entry's own header and payload bytes, while an inbound **text** frame is
+re-framed with a generated text-table header (`server.py:_corpus_frames`,
+`_text_frames`). Its **`dir: "out"` text frames** are the expectation
 `assert_sent_matches_corpus()` checks against the recorded commands.
 `create(config=…, corpus=…)` is refused: a silently ignored config next
 to a corpus is a trap (§6.1).
@@ -456,10 +459,12 @@ listed in `docs/rework/reports/WP-L.6.md` under "code vs spec".
   frames replay any table. What is still true: no config knob holds a
   daytimer or weather table, so the *initial* tables carry none.
 - **§3, `ll_code_401`.** The row says the count and the clock run "from
-  the moment the knob is set". `_token_refusal` notices a newly assigned
-  knob object only when the next token or password command arrives, and
-  restarts `_ll401_since` then — so the window starts later than the
-  assignment, never earlier.
+  the moment the knob is set". That holds for the knob the constructor
+  received, whose window starts when the fake is built; `_token_refusal`
+  notices a knob assigned later only when the next token or password
+  command arrives, and restarts `_ll401_since` then — so for a
+  reassignment the window starts later than the assignment, never
+  earlier.
 
 ## Limits
 
@@ -470,9 +475,11 @@ than the core. No UDP discovery.
 
 The fake keeps **no daytimer or weather data of its own**
 (`server.py:_table`): those tables have no entries, so the initial
-`enablebinstatusupdate` exchange carries a value table and a text table
-and nothing for identifier 4 or 7, and an announced-empty table needs
-`announce_empty_tables`. Weather reaches a consumer two ways, neither of
+`enablebinstatusupdate` exchange carries a value table and a text table —
+`initial_tables` defaults to those two — and nothing for identifier 4 or
+7. Listing 4 or 7 in `initial_tables` with `announce_empty_tables` on
+announces them **header only**, one eight-byte frame and no body
+(`server.py:_table_frames`, measured). Weather reaches a consumer two ways, neither of
 them a stored table: `push_weather(entry)` sends one live identifier-7
 delta, and a corpus built with `dir: "in"` table frames replays those
 frames verbatim after `enablebinstatusupdate` (`_corpus_frames`), so a
