@@ -111,7 +111,7 @@ recorded here, and LC-F.6-1 settles it (§4.5).
 | Command | Builder | Form | Notes |
 |---|---|---|---|
 | `jdev/sys/keyexchange/{b64}` | `keyexchange` | plain | payload `"{hex(key)}:{hex(iv)}"` RSA-encrypted with **PKCS#1 v1.5** [D v16 p. 26 cipher table "RSA … PKCS1"; X Loxone's own client's RSA path is the same family], base64 NoWrap; fresh AES-256 key + IV per socket; sent verbatim, no percent-encoding (§2.1, §2.2, §2.4a) |
-| `jdev/sys/getPublicKey` (HTTP) | — (transport fetches) | HTTP | the public key is fetched over plain HTTP **before** the socket, not pinned, re-fetched every pass — trust option (a), the shipped default (§2.3, §2.6) |
+| `jdev/sys/getPublicKey` | — (transport fetches) | HTTP or HTTPS — whatever the adopted dial target says | the key is fetched **before** the socket on the target `plan_dial` adopted (a redirect, a CloudDNS answer or a no-choice TLS upgrade), not pinned, re-fetched every pass — trust option (a), the shipped default (`session.py:_http_phase`, `rules.py:plan_dial`; §2.6). Spec §2.6 says "over plain HTTP"; the code follows the scheme the dial adopted, so on an `https` target this fetch is a `getPublicKey` over TLS. Recorded in `docs/rework/reports/WP-L.6.md` |
 | `jdev/sys/getkey` | `getkey` | plain pre-auth token branch; `fenc` once authenticated | answers a key only; one-time value for the single command that uses it (§3.1b, §4.4a, §7.6) |
 | `jdev/sys/getkey2/{user}` | `getkey2` | `fenc` (owner decision) | answers `{key, salt, hashAlg}` in the lowercase `code` object-value dialect [O]; the salt is the user's **`userSalt`, stable per user** across exchanges and sessions — **not** a per-exchange nonce; the one-time value of the exchange is the **key** (§3.1) |
 | `jdev/sys/getjwt/{hash}/{user}/{perm}/{clientUuid}/{info}` | `getjwt` | `fenc` | `hash` = the login HMAC (§3.2), `perm` = 4 (§4.2), `info` = `CLIENT_INFO` = `aioloxone` (§4.1) |
@@ -169,11 +169,22 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 - **Permission 4** (app, weeks) is the fixed request value — decision
   D7 [D v16 p. 30 ties lifetime to permission] (§4.2); LC-A.4-1
   observes whether permission 4 holds its weeks-long lifetime here.
-- **Client identity**: 128 random bits (`new_client_uuid`), formatted
-  Loxone 8-4-4-16, generated once and persisted beside the token record
-  — a fresh id per start piles up one stored token per restart (§4.3).
-  `const.CLIENT_UUID` is only the shipped default used when no identity
-  is configured (CG-G10-10 owns the persistence mechanics).
+- **Client identity**, three paths in the shipped code (§4.3): the
+  session takes the caller's `client_uuid` when one was passed; failing
+  that the id stored in the token record (`TokenData.client_uuid`) when a
+  token was passed; failing that it **generates** 128 random bits
+  (`commands.new_client_uuid`, printed Loxone 8-4-4-16) at construction
+  and keeps them for the session
+  (`session.py:MiniserverSession.__init__`, `resolved_uuid or
+  new_client_uuid()`). The id travels into `getjwt` and is written back
+  into every `TokenChanged`
+  (`session.py:_on_auth_event`), which is what makes a restart re-use
+  the stored entry instead of piling up one token per start (§4.3).
+  `const.CLIENT_UUID` is only the `AuthMachine` constructor's own
+  default (`auth.py:511`), used when a machine is built without an id;
+  the session never leaves it at that value. Where the identity lives
+  beside the token record is gate item CG-G10-10 — and the code has
+  decided it: `TokenData.client_uuid`.
 - **Fresh key per command** (§4.4a), and the **first `401` on any token
   command is not a dead token**: whatever the key's age, the machine
   issues a fresh `getkey` and retries the same command once, keeping the
@@ -339,9 +350,18 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
     socket.
 - The public key arrives as base64 SPKI between `CERTIFICATE BEGIN/END`
   markers, on one line with no line breaks on the observed device [O +
-  R]; the loader strips the markers, decodes, imports SPKI and rejects
-  anything that is not SPKI rather than guessing (reason
-  `public-key-not-spki`) (§2.3).
+  R]; the loader strips whatever marker pair is present, decodes,
+  imports and rejects a certificate chain, garbage, or anything that is
+  not an RSA public key (reason `public-key-not-spki`) (§2.3,
+  `crypto.load_miniserver_public_key`). **It is not SPKI-only in the
+  code:** `load_der_public_key` also imports a **PKCS#1** `RSAPublicKey`
+  DER, which I checked here with a locally generated key — both
+  encodings load. Spec §2.3 (and the loader's own docstring) say SPKI
+  only and name "a PKCS#1 wrapper" as taking the rejection door, so the
+  code accepts one shape more than the spec states. The shape the device
+  sends is SPKI and stays the documented one; PKCS#1 acceptance is an
+  artefact of the backend's loader, not a rule of this library.
+  Recorded in `docs/rework/reports/WP-L.6.md`.
 - Auth-command **replies** are consumed by the machine and **never**
   forwarded to subscribers, never logged unredacted; when an encrypted
   auth command echoes only the outer `enc` route, classification comes
@@ -356,9 +376,13 @@ subscriber callback: passwords, password/visualisation hashes, the
 `ios`/`checkuservisupwd` hash, exchange keys and challenge salts,
 message salts, tokens (`repr` shows `***`), JWT text, the fetched public
 key, and the `getkey2`/`getvisusalt` reply contents (§9.1). The
-persisted token object carries token, `validUntil`, `hashAlg`,
-`unsecurePass` and `tokenRights` — and deliberately **no password**
-(§9.2). The client identity is not a secret but is not logged either
+persisted token object (`contract.TokenData`) carries token,
+`validUntil`, `hashAlg`, `unsecurePass`, `tokenRights` and
+`client_uuid` — and deliberately **no password** (§9.2,
+`contract.py:TokenData`). Spec §9.2 still calls `token_rights` "not yet
+carried" (gate item CG-G10-9); the field and `client_uuid` both ship
+today, so the spec's sentence is stale and the field list above is the
+code's. The client identity is not a secret but is not logged either
 (§4.3).
 
 **The one exception is the persistence event, and it is deliberate.**
