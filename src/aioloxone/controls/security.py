@@ -21,6 +21,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
+from aioloxone.controls._shared import format_wire_number, number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
@@ -635,14 +636,16 @@ class PresenceDetector(Control):
         return f"deactivate/{_clamped_span(seconds)}"
 
 
-def _clamped_span(seconds: int) -> int:
-    """Clamp a presence time span to its documented floor of zero seconds.
+def _clamped_span(seconds: float) -> str:
+    """Return the wire spelling of a presence time span, floored at zero seconds.
 
     These three durations are ordinary continuous time spans — unlike the
     smoke-alarm service mode they clamp rather than refuse
-    [README §Arguments out of range; access-security §PresenceDetector].
+    [README §Arguments out of range; access-security §PresenceDetector] — but
+    the clamp runs through the shared number check, so ``nan``, an infinity and
+    a boolean refuse instead of reaching the wire (finding L-M13).
     """
-    return max(seconds, 0)
+    return format_wire_number(number_argument(seconds, minimum=0.0))
 
 
 def _output_number(value: object) -> int | None:
