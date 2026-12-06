@@ -47,6 +47,11 @@ def _pin() -> str:
     return PIN_FILE.read_text(encoding="utf-8").strip()
 
 
+def _resolves(rev: str) -> bool:
+    """Whether *rev* is a commit object this clone can read."""
+    return _git(["rev-parse", "--verify", f"{rev}^{{commit}}"], REPO_ROOT).returncode == 0
+
+
 def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     """Run one git command in *cwd* with hooks off and no enclosing context."""
     return subprocess.run(
@@ -73,10 +78,12 @@ def _run(args: Sequence[str], env: dict[str, str], repo: Path = REPO_ROOT) -> su
     would read refs from the caller's repository instead of the one it is
     scanning, so the gate starts from a scrubbed environment (WP-F.8 review
     round 1, WP-F.5). Pass *repo* to run it inside a scratch clone instead of
-    the checkout under test.
+    the checkout under test; a repository that carries no ``scripts/`` of its
+    own runs this checkout's gate there, so it is the code under test either way.
     """
+    gate = repo / "scripts" / "provenance" / "run_gate.sh"
     return subprocess.run(
-        [BASH, str(repo / "scripts" / "provenance" / "run_gate.sh"), *args],
+        [BASH, str(gate if gate.is_file() else GATE), *args],
         cwd=repo,
         env=isolated_env(**env),
         capture_output=True,
@@ -177,10 +184,34 @@ def pin() -> str:
     before R.4 turns the gate blocking.
     """
     pinned = _pin()
-    probe = _git(["rev-parse", "--verify", f"{pinned}^{{commit}}"], REPO_ROOT)
-    if probe.returncode != 0:
+    if not _resolves(pinned):
         pytest.skip(f"pin {pinned} not present in this clone")
     return pinned
+
+
+@pytest.fixture(scope="module")
+def base_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A lane repository whose commit is the synthetic pre-rewrite baseline.
+
+    It holds this checkout's scripts and ``docs/`` and its committed
+    ``tests/``, one file of which the prerewrite row copies into ``src/``. The
+    gate resolves ``--prerewrite`` inside the repository it judges, so the row
+    reads no history — the pin's object included — that a depth-one PR
+    checkout lacks (L.9b review 1).
+    """
+    repo = tmp_path_factory.mktemp("gate-prerewrite") / "repo"
+    repo.mkdir()
+    shutil.copytree(REPO_ROOT / "scripts" / "provenance", repo / "scripts" / "provenance")
+    shutil.copytree(REPO_ROOT / "docs" / "provenance", repo / "docs" / "provenance")
+    tests = repo / "tests" / "provenance" / "golden"
+    tests.mkdir(parents=True)
+    shutil.copy(GOLDEN / "independent_impl.py", tests / "independent_impl.py")
+    (repo / "src").mkdir()
+    (repo / "src" / "own.py").write_text(_OWN_SOURCE, encoding="utf-8")
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "pre-rewrite baseline"]):
+        result = _git(command, repo)
+        assert result.returncode == 0, result.stdout + result.stderr
+    return repo
 
 
 @pytest.fixture
@@ -398,35 +429,32 @@ def test_a_targets_file_of_only_prose_skips_similarity_with_a_note(
     assert "scan similarity: skipped, flagged -" in result.stdout
 
 
-def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(
-    tmp_path: Path, real_cache: Path, pin: str
-) -> None:
+def test_prerewrite_flags_a_test_file_copied_from_the_pre_rewrite_tree(base_tree: Path, real_cache: Path) -> None:
     """Finding L-5: rebuilt tests are compared with the deleted tests, too.
 
-    The target is a byte copy of a ``tests/`` file committed at the pin, so the
-    ``prerewrite-tests`` corpus must flag it even though the reference-fork
-    corpus sees nothing wrong with it. The corpus is the committed pin — the
-    revision blocking mode judges a lane against — rather than ``HEAD``: it is
-    the same claim, and the pin's fingerprint set is the one the blocking rows
-    in this module already need, so the copy costs no extra corpus build.
+    The target is a byte copy of a ``tests/`` file committed at the baseline,
+    so the ``prerewrite-tests`` corpus must flag it even though the
+    reference-fork corpus sees nothing wrong with it. The baseline is the
+    synthetic repository ``base_tree`` commits, holding this checkout's own
+    committed ``tests/``: the same claim as the pin, at no history the clone
+    does not have. The cache is the one the blocking rows share, and the
+    similarity corpus is absent, which report mode notes rather than fails on.
     """
-    blob = _git_ok(["show", f"{pin}:tests/provenance/golden/independent_impl.py"], REPO_ROOT)
-    tree = tmp_path / "lane"
-    (tree / "src").mkdir(parents=True)
-    copied = tree / "src" / "copied_test.py"
-    copied.write_text(blob, encoding="utf-8")
-    targets = tmp_path / "targets"
+    copied = base_tree / "src" / "copied_test.py"
+    shutil.copy(base_tree / "tests" / "provenance" / "golden" / "independent_impl.py", copied)
+    targets = base_tree / "targets.txt"
     targets.write_text(f"{copied}\n", encoding="utf-8")
     env = {
         "PROVENANCE_REFS": "golden=/nonexistent-at-all@HEAD:",
         "PROVENANCE_TARGETS": "",
         "PROVENANCE_CACHE_DIR": str(real_cache),
-        "PROVENANCE_ALLOW_MISSING_REFS": "1",
     }
-    result = _run(["--targets-file", str(targets), "--prerewrite", pin], env)
+    baseline = _git_ok(["rev-parse", "HEAD"], base_tree).strip()
+    result = _run(["--targets-file", str(targets), "--prerewrite", baseline], env, repo=base_tree)
     assert result.returncode == 0, "report mode stays report mode"
     assert "scan similarity: skipped, flagged -" in result.stdout
     assert "scan prerewrite: ran, flagged 1" in result.stdout, "the copied test must trip the prerewrite scan"
+    assert "flagged: src/copied_test.py" in result.stdout
 
 
 def test_prerewrite_with_an_unreadable_rev_fails_the_blocking_run(reference_repository: Path, tmp_path: Path) -> None:
