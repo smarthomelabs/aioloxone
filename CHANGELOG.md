@@ -25,9 +25,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   one small module, `aioloxone._reading`; enum tables, dispatch tables and
   test fixtures went back to the plain literal form when the cleverer one
   only moved tokens around; and the similarity gate now flags no file and
-  excuses no window over `src/` and `tests/` (one small match is left visible
-  on purpose) with an allow-list that masks nothing but eight protocol facts,
-  this repository's own import headers, and seven narrow language idioms
+  excuses no window over `src/` and `tests/` (two small matches are left
+  visible on purpose) with an allow-list that masks nothing but eight protocol
+  facts, this repository's own import headers, and six narrow language idioms
   (owner ruling pending, see
   `docs/provenance/proposed-patches/P.1b-allowlist.md`).
 - The README's Credits section became Acknowledgements: the library is

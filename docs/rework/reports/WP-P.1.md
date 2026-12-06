@@ -313,6 +313,8 @@ as PARTIAL, eight new findings N1–N8 and three open minors. Item → commit:
 
 ### 10.1 The idiom list for the owner's ruling
 
+Superseded by §11.1 (P.1e dropped `idiom-enum-literal-of-spec-words`).
+
 Seven entries (rev 2 had ten). "Removed alone" is the gate (report mode,
 three refs, `src tests`, at `621735d`) with only that entry taken out.
 
@@ -414,3 +416,116 @@ paths-only `git rm -r legacy`.
   scratch clone.
 - The 78/18 prerewrite and the 18 citation findings are untouched (out of
   this round's scope; owner decision in `P.1-r4-blocking.md`).
+
+## 11. P.1e — the final fix round
+
+The re-review of `081e7ad` (verdict FIX FIRST) found one blocker, three
+minors and one suggestion, and asked for the one-place enum idiom to go.
+Item → commit:
+
+| item | what it was | commit |
+|---|---|---|
+| **B-1** (N2) | patch 49 rev 3 described a named CI corpus, but its `ci.yaml` hunk still set `PROVENANCE_ALLOW_MISSING_REFS` | `54de597` — rev 4. Regenerated in a scratch clone of `main`: rev 3 applied, the six comment lines and the opt-out line removed, `PROVENANCE_REFS: "history=${{ github.workspace }}@e4ecd1f02160f0cd9a4196d3648641304d01b289:legacy"` added, `git diff -U2` (`-U3` for the `run_gate.sh` hunk so it ends on `REF_ARGS=()`, not on a blank line). prek then trimmed the two mid-hunk blank context lines; the committed copy was re-checked: `git apply --check` clean on `main` `e4ecd1f` and on this branch, and the copy embedded in `P.1-r4-blocking.md` is byte-equal to it |
+| **m-1** | `_reading.py` still described the private aliases | `e40ab6f` — clause deleted |
+| **m-2** | the "removed alone" row of `idiom-dict-literal-of-spec-numbers` named only `test_security.py` | `5d97783` (`P.1b-allowlist.md`) and §11.1 — measured again at `7ea7857`: `controls/shading.py` 166-181 (3 hits; the file goes from 0.20 % to 0.78 % with the visible 728-732 hit) and `tests/controls/test_security.py` 454-459, 462-467 (2 hits, 0.20 %); flagged 0 |
+| **m-3** | the weather oracle raised `ValueError` on a digit string over Python's integer-text limit | `7ea7857` — `try`/`except ValueError` around the `int()`, returning `None` (`read_int("9" * 5000)` → `None`, as on `main`) |
+| **S1** | the property test found `"1.0"`/`"1e1"` only by luck | `7ea7857` — `@example("1.0")`, `@example("1e1")` |
+| enum idiom | `idiom-enum-literal-of-spec-words` was one place in one file, spanning two classes | `5d97783` — dropped from `allowlist-boilerplate.toml` and the rebuilt replacement (48 entries: 8 facts + 34 headers + 6 idioms, embedded in `P.1b-allowlist.md`, byte-equal to the built file). `controls/security.py` 128-148 stays visible, 2 shape hits, 0.39 %, flagged 0 |
+| CHANGELOG | "seven idioms", "one small match" | this commit — six idioms, two visible matches |
+
+### 11.1 The idiom list for the owner's ruling (final, six entries)
+
+"Removed alone" for `spec-numbers` was measured at `7ea7857`; the other rows
+are the P.1d measurements at `621735d` (no code they cover changed since).
+
+| id | sequence | fires | removed alone |
+|---|---|---|---|
+| `idiom-property-returns-one-attribute` | `return N . N @ N def N ( N ) ->` | 19× / 6 files | hits in `protocol/auth.py` 560-577 (0.27 %), `transport/session.py` 381-393 (0.17 %); flagged 0 |
+| `idiom-annotated-empty-container` | `N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]` | 3× / `testing/server.py` | hit in `testing/server.py` 779-781 (0.04 %); flagged 0 |
+| `idiom-exception-class-only-docstring` | `class N ( N ) :` ×3 | 11× / `errors.py` + both golden files | **flags `errors.py`** 74-165 (3.06 %) |
+| `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 | 24× / 6 named files only | **flags `transport/rules.py`** 46-52 (1.27 %); hits under threshold in `test_climate.py`, `test_auth.py`, `test_parse.py`, `test_redaction.py`, `test_vectors.py` |
+| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× / 4 files | hits in `controls/shading.py` 166-181 (3 hits, file 0.78 % with the visible window) and `tests/controls/test_security.py` 454-467 (0.20 %); flagged 0. Not needed for flagged 0, but it keeps `shading.py` furthest from the 1.00 % line; in substance a number-to-member protocol table |
+| `idiom-table-of-bare-values` | `N . N : N ,` ×3 | 12× / `tests/testing/test_faults.py`, `anonymise.py` | hit in `tests/testing/test_faults.py` 264-269 (0.16 %); flagged 0 |
+
+Visible on purpose, under the threshold: `controls/shading.py` 728-732
+(0.20 %) and `controls/security.py` 128-148 (0.39 %).
+
+### 11.2 Non-vacuity
+
+- B-1: the step read out of the patched `ci.yaml` and run as written in a
+  scratch clone of `main` with rev 4 applied (`PROVENANCE_ALLOW_MISSING_REFS`
+  unset, `${{ github.workspace }}` = clone root). Real pin: `scan
+  similarity: ran, flagged 0`, `scan prerewrite: ran, flagged 15`, `scan
+  citations: ran, flagged 18`, exit 1. Pin replaced by
+  `0123456789abcdef0123456789abcdef01234567`:
+  `run_gate: blocking mode refuses to run with a configured reference
+  missing:` naming the history ref, no scan, exit 1 — it fails, it does not
+  skip. Re-run on the committed (prek-trimmed) copy: same refusal, exit 1.
+- S1: `WeatherCondition.from_type_id` reading through `as_whole_number`
+  fails the pytest run of
+  `test_any_weather_type_value_decodes_to_a_condition_never_a_guess`
+  ("Failing explicit example: … type_id='1.0'", plus 1 other explicit
+  example); restored after.
+- Enum idiom: removing it leaves the gate at flagged 0 with the 0.39 % window
+  in `security.py` visible (report run below).
+- `tests/provenance/test_similarity.py` in a scratch clone at `7ea7857` with
+  the rev 4 list installed as `scripts/provenance/allowlist.toml`: 61 passed.
+
+### 11.3 Gates at the code tip `5d97783`
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+3824 passed in 430.07s (0:07:10)
+uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 62 modules are above 95.00 %.
+uv run --frozen mypy
+Success: no issues found in 182 source files
+uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+183 files already formatted
+uv run --frozen prek run --all-files
+exit 0; all 18 hooks Passed (check yaml/json/toml, broken symlinks, large
+files, private key, end of files, trailing whitespace, ruff check, ruff
+format, hardcoded secrets, mypy --strict, protected files, guard parity,
+agent files, agent files meta test, provenance gate, pytest fast subset)
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+scan similarity: ran, flagged 0
+scan citations: ran, flagged 18
+```
+
+Gate, report mode, rev 4 replacement list (48 entries), three refs
+(`reference@d266d8e`, `reference-current@upstream/master`,
+`history@HEAD:legacy`), targets `src tests`, at `7ea7857`:
+
+```
+scan similarity: ran, flagged 0
+173 files; nonzero counters only: shape controls/security.py hits=2
+share=0.39% lines 128-148; shape controls/shading.py hits=1 share=0.20%
+lines 728-732; masked: 49 files shape, 8 exact
+```
+
+Gate, `--blocking --prerewrite 7de6aed`, at `7ea7857`, exit 1 both:
+
+| allow-list | similarity | prerewrite | citations |
+|---|---|---|---|
+| shipped | ran, flagged 0 | ran, flagged 18 | ran, flagged 18 |
+| replacement rev 4 | ran, flagged 0 | ran, flagged 78 | ran, flagged 18 |
+
+### 11.4 Proposed patches (never applied here)
+
+| file | sha256 | note |
+|---|---|---|
+| `docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` | `b150577cdbeeb6b5f3c8968842d976c42862b2ef1786e04e99c150165b8ff48c` | rev 4; base `main` `e4ecd1f`; `git apply --check` clean there and on this branch |
+| `docs/provenance/proposed-patches/P.1b-allowlist.md` | `df3c2e3e2baf8f04b86dbd91c98596b75040a80c6316afadd03ab04e77e6bdef` | full replacement of `scripts/provenance/allowlist.toml`, rev 4; supersedes 45 and 46 |
+
+Apply order unchanged: 47, 48, the allow-list replacement, 49, then the
+paths-only `git rm -r legacy`.
+
+### 11.5 Not done
+
+- The CI job itself was not run (no runner); the step was run from the
+  patched `ci.yaml` in a scratch clone.
+- The 78/18 prerewrite and the 18 citation findings are untouched (owner
+  decision in `P.1-r4-blocking.md`).
+- "Removed alone" for the five idiom rows other than `spec-numbers` was not
+  re-measured this round.
