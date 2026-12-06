@@ -131,6 +131,15 @@ modelled area (`sys`, `sps`, `cfg`) then runs as a command — its path
 *is* the command [D]; a path outside those areas, `data/…` included,
 answers the HTML `<errorcode>404</errorcode>` page with no `LL` key [O].
 
+Two things answer **before** that HTML fallback, and both are how a test
+reaches a route the kit does not model: a file registered through
+`add_file`/`files` is served on the authenticated `?autht=` read even
+outside the modelled areas (`server.py:_http_file`), and an
+`add_handler` handler answers any path in any area — over HTTP too —
+because `_execute` consults the handler before it decides the path is
+unknown (`server.py:_execute`, `_handler_for`; testing §5.4). Everything
+else outside `sys`/`sps`/`cfg` gets the HTML page.
+
 **Websocket.** Negotiates the `remotecontrol` subprotocol; reads text
 commands only (a binary frame from a client carries no command and is
 ignored); `keepalive` answers the identifier-6 header with no body.
@@ -166,11 +175,26 @@ commands; object values for the token commands; `authwithtoken` an `LL`
 envelope by default — the bare JSON string is the `auth_with_token_bare`
 knob ([I] → LC-F.6-1). Under `fenc` only the value is encrypted by
 default; `fenc_whole_reply` encrypts the whole envelope as one cipher,
-the shape observed on hardware 2026-11-11 (LC-R.2a-1). Every message is
-preceded by its own exact 8-byte header **as a separate websocket
-message**; a `str` state rides the text table (icon uuid, ceil-4
-padding), a number the value table, a weather record the identifier-7
-table.
+the shape observed on hardware 2026-11-11 (LC-R.2a-1).
+
+Two scopes are worth stating, because both are narrower than "every
+message":
+
+- `fenc_whole_reply` applies to **encrypted successful value replies** —
+  the reply path `server.py:_value_reply` takes for a `200` under
+  `fenc`. Refusals and fault answers travel the plain `_reply` path with
+  their `Code` in clear, and `fenc` values that are not strings are
+  serialised as compact JSON and then encrypted, so the client can parse
+  the plaintext as a reply.
+- every ordinary data message carries its own 8-byte header as a
+  **separate** websocket message (a `str` on the text table with the icon
+  uuid and ceil-4 padding, a number on the value table, a weather record
+  on the identifier-7 table). The faults that exist to break a decoder
+  are the deliberate exceptions: `ESTIMATED_HEADER` sends a header whose
+  replacement never comes, `TRUNCATED_BODY` announces more body than it
+  sends, `GARBAGE_HEADER` sends eight `\xff` bytes, `OVERSIZED_FRAME`
+  sends one frame past the client's bound, and `OUT_OF_SERVICE` is a
+  header with no body at all.
 
 ## Reading what happened
 
@@ -194,7 +218,7 @@ answered `Code 200` with `"0"` [O]. A test therefore asserts on
 | `push(uuid, value)` | set a state and broadcast it: a `str` rides a text table, a number a value table [D v16 p. 21] |
 | `push_text(uuid, text, icon_uuid=…)` | broadcast a text state with the icon its text entry carries |
 | `push_weather(entry)` | broadcast one weather record (identifier-7 event) |
-| `echo(action_uuid, action, state_uuid, value=None)` | teach the fake that this write moves that state — without a rule an `io` write is accepted and changes nothing, exactly like the real trap. `action=None` matches any action; `value=None` takes the action's own number (`…/50` → `50.0`) and never fires for a non-numeric action |
+| `echo(action_uuid, action, state_uuid, value=None)` | teach the fake that this write moves that state — without a rule an `io` write is accepted and changes nothing, exactly like the real trap. `action=None` matches any action; `value=None` takes the action's own number, which means `on` → `1.0`, `off` → `0.0` and a numeric action text (`…/50` → `50.0`), and never fires for any other action |
 | `set_states({...})`, `set_last_modified(stamp)` | update the store without broadcasting / move `lastModified` and the version token with it |
 | `add_handler(prefix, fn)` | answer a command the kit does not model; `fn(command, args, fake)` returns a reply value or `None` (pass on), plain or `async`; the longest matching prefix wins; an armed fault that matches answers **before** any handler |
 | `accept_token(token)` | accept a token captured earlier, maybe from another fake (the persisted-token restart path) |
@@ -279,7 +303,7 @@ limits where the kit is narrower than that section says:
 | `ESTIMATED_HEADER` | push an **estimated** header whose exact replacement never comes, then a body of another length (the decoder's resync branch) |
 | `GARBAGE_HEADER` | push `\xff` × 8: bytes that decode to no header at all |
 | `TRUNCATED_BODY` | announce a body longer than the frame carries |
-| `CHANGE_LAST_MODIFIED` | move `lastModified` and the version token **immediately** (`last_modified=`, default: the current stamp + `1`) |
+| `CHANGE_LAST_MODIFIED` | move `lastModified` and the version token **immediately**. The default stamp is the current one with the literal text `+1` appended (`server.py:inject`), not an incremented number — pass `last_modified=` for a stamp of your own |
 | `OVERSIZED_FRAME` | push one websocket frame over the client's 5 MiB read bound (`size=` to override) |
 | `HTTP_STATUS` | answer the next HTTP request — the `/ws/rfc6455` upgrade included — with `code=`, restricted to paths starting with `path=` if given |
 
@@ -296,17 +320,21 @@ entry (`docs/corpus.md`, schema `schema/corpus-v1.json`): the entry's
 `dir: "in"` frames go out after `enablebinstatusupdate` in the strict
 wire form (header frame, then payload frame), and its **`dir: "out"`
 text frames** are the expectation
-`assert_sent_matches_corpus()` checks against the recorded commands, in
-order. `create(config=…, corpus=…)` is refused: a silently ignored
-config next to a corpus is a trap (§6.1).
+`assert_sent_matches_corpus()` checks against the recorded commands.
+`create(config=…, corpus=…)` is refused: a silently ignored config next
+to a corpus is a trap (§6.1).
 
-Matching is on the decrypted command text. The entry writes the per-run
-hash as `{hash}` (an entry never carries a credential), so that segment
-matches any hash and every other segment must match exactly; the login
-command's client-uuid and info slots (positions 7–8 of
-`jdev/sys/getjwt/…`) are not compared — the user and the permission are.
-`commands.jsonl` records the command calls and their wire forms for the
-recording step; it is not the replay expectation.
+Matching is on the decrypted command text, and it is an **ordered
+subsequence**: `assert_sent_matches_corpus` walks the recorded commands
+forward for each expected line, so extra commands the client sends
+between or after the expected ones are allowed, and a missing or
+out-of-order expected line fails (`server.py:assert_sent_matches_corpus`).
+The entry writes the per-run hash as `{hash}` (an entry never carries a
+credential), so that segment matches any hash and every other segment
+must match exactly; the login command's client-uuid and info slots
+(positions 7–8 of `jdev/sys/getjwt/…`) are not compared — the user and
+the permission are. `commands.jsonl` records the command calls and their
+wire forms for the recording step; it is not the replay expectation.
 
 ## Determinism and teardown
 
@@ -366,5 +394,15 @@ live-check entry, so a hardware answer changes one line.
 Plain HTTP only (no TLS: a self-signed variant would mean an
 `SSLContext`, which library code never builds — AGENTS.md rule 5). No
 statistics or Audioserver endpoints: both extend `add_handler` rather
-than the core. No UDP discovery. The fake keeps no daytimer or weather
-data of its own: those tables are empty unless you `push_weather`.
+than the core. No UDP discovery.
+
+The fake keeps **no daytimer or weather data of its own**
+(`server.py:_table`): those tables have no entries, so the initial
+`enablebinstatusupdate` exchange carries a value table and a text table
+and nothing for identifier 4 or 7, and an announced-empty table needs
+`announce_empty_tables`. Weather reaches a consumer two ways, neither of
+them a stored table: `push_weather(entry)` sends one live identifier-7
+delta, and a corpus built with `dir: "in"` table frames replays those
+frames verbatim after `enablebinstatusupdate` (`_corpus_frames`), so a
+recorded daytimer or weather table can be driven end to end from a
+corpus even though no config knob holds one.
