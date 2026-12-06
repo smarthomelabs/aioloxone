@@ -37,8 +37,11 @@ losing their identity:
   documentation addresses (``192.0.2.0/24``); **URLs**, **hostnames**, cloud
   addresses and **e-mail addresses** become ``example.invalid`` names;
   coordinates become ``0`` in ``msInfo``, and **coordinate-like text** (a
-  decimal with four or more fraction digits within ±180, a latitude/longitude
-  pair) becomes a ``num-`` pseudonym wherever it is written;
+  decimal with four or more fraction digits within ±180 whatever its leading
+  zeros, a decimal with a degree sign, a latitude/longitude pair judged as a
+  pair — one matcher, :func:`_coordinates`, for the rewrite and the check; a
+  number with an explicit non-geographic unit such as ``°C`` is a measurement)
+  becomes a ``num-`` pseudonym wherever it is written;
 * **location values** — the value of every state whose name places the house
   beside the recording date (``globalStates.sunrise``/``sunset``, dawn, dusk,
   the sun's position, day length, noon, ``miniserverTime``, a local clock, a
@@ -174,14 +177,21 @@ _IPV4: Final = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _SEP: Final[str] = r"\s()/.\-\u2010-\u2015"
 _PHONE: Final = re.compile(rf"(?<![\w+])\+\d[\d{_SEP}]{{5,}}\d(?!\w)")
 _LONG_DIGITS: Final = re.compile(r"(?<![\w-])\d{9,}(?![\w-])")
-#: Coordinate-like text (owner ruling 2026-12-06 on review MI-4 of WP-P.11a):
-#: a decimal with four or more fraction digits (point or comma) and a pair of
-#: decimals with two or more, each candidate then held to a latitude/longitude
-#: range by :func:`_is_coordinate`. A long digit run is :data:`_LONG_DIGITS`.
-_COORDINATE: Final = re.compile(r"(?<![\w.,])[-+]?\d{1,3}[.,]\d{4,}(?!\w|[.,]\d)")
-_COORDINATE_PAIR: Final = re.compile(
-    r"(?<![\w.,])(?P<lat>[-+]?\d{1,2}\.\d{2,})\s*[,;/ ]\s*(?P<lon>[-+]?\d{1,3}\.\d{2,})(?!\w|[.,]\d)"
+#: Coordinate-like text (owner ruling 2026-12-06 on review MI-4 of WP-P.11a;
+#: one matcher since WP-P.11c, :func:`_coordinates`): a decimal with four or
+#: more fraction digits, a decimal with a degree sign, and a pair of decimals
+#: with two or more fraction digits each. Leading zeros are read as the number
+#: they spell. Each candidate is then held to a latitude/longitude range.
+_COORDINATE: Final = re.compile(r"(?<![\w.,])(?P<deg>[-+]?\d+[.,]\d{4,})(?:\s?[NSEWnsew])?(?!\w|[.,]\d)")
+_COORDINATE_DEGREES: Final = re.compile(
+    r"(?<![\w.,])(?P<deg>[-+]?\d+(?:[.,]\d+)?)\s*°(?!\s*[CFK])"
+    r"(?P<min>\s*\d{1,2}(?:[.,]\d+)?\s*['\u2032](?:\s*\d{1,2}(?:[.,]\d+)?\s*[\"\u2033])?)?"
+    r"(?:\s*(?P<hemi>[NSEWnsew])(?![A-Za-z]))?"
 )
+_COORDINATE_PAIR: Final = re.compile(
+    r"(?<![\w.,])(?P<lat>[-+]?\d+[.,]\d{2,})(?:\s*[;/]\s*|,\s*|\s+)(?P<lon>[-+]?\d+[.,]\d{2,})(?!\w|[.,]\d)"
+)
+_COORDINATE_FORMS: Final[tuple[re.Pattern[str], ...]] = (_COORDINATE_PAIR, _COORDINATE_DEGREES, _COORDINATE)
 #: The largest absolute latitude and longitude.
 _MAX_LATITUDE: Final[float] = 90.0
 _MAX_LONGITUDE: Final[float] = 180.0
@@ -448,6 +458,13 @@ _PRINTF: Final = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[diouxXeEfgGs%]")
 _UNIT: Final[str] = "(?:" + "|".join(re.escape(unit) for unit in sorted(_UNITS, key=len, reverse=True)) + ")"
 #: A unit, or units joined by ``/`` (``l/m²/h``).
 _UNIT_TEXT: Final = re.compile(rf"\s*{_UNIT}(?:/{_UNIT})*\s*")
+#: An explicit non-geographic unit after a number: the number is a measurement,
+#: not a coordinate (``21.5432 °C``; review P.11b item 6). The bare degree sign is geographic.
+_MEASUREMENT_UNIT: Final = re.compile(
+    r"\s*(?:"
+    + "|".join(re.escape(unit) for unit in sorted(_UNITS, key=len, reverse=True) if unit != "°")
+    + r")(?![A-Za-z])"
+)
 #: Sections whose map *values* are names (``{"0": "Holiday"}``).
 _NAME_MAP_SECTIONS: Final[frozenset[str]] = frozenset({"operatingModes"})
 #: The section a name sits in decides its pseudonym's kind (labels only).
@@ -705,23 +722,47 @@ def _safe_state_text(text: str) -> bool:
     return number is not None and (number["int"] is not None or number["frac"] is not None or bool(number["unit"]))
 
 
-def _degrees(text: str, limit: float) -> bool:
-    """Return whether a decimal is a non-round value within ``±limit`` (``0.0000`` places nothing)."""
-    value = float(text.replace(",", "."))
-    return abs(value) <= limit and value != int(value)
+def _number_value(text: str) -> float:
+    """Read a decimal with a point or a comma and any leading zeros (``0013,1275`` is 13.1275)."""
+    return float(text.replace(",", "."))
 
 
-def _is_coordinate(match: re.Match[str]) -> bool:
-    """Return whether a :data:`_COORDINATE` or :data:`_COORDINATE_PAIR` match is in a coordinate range."""
+def _is_measurement(text: str, end: int) -> bool:
+    """Return whether the number ending at ``end`` carries an explicit non-geographic unit (``°C``, ``%``)."""
+    return _MEASUREMENT_UNIT.match(text, end) is not None
+
+
+def _coordinate_span(match: re.Match[str]) -> bool:
+    """Decide one candidate of :data:`_COORDINATE_FORMS` (the one coordinate rule; WP-P.11c §4)."""
+    text = match.string
     if match.re is _COORDINATE_PAIR:
-        return _degrees(match["lat"], _MAX_LATITUDE) and _degrees(match["lon"], _MAX_LONGITUDE)
-    return _degrees(match[0], _MAX_LONGITUDE)
+        lat, lon = _number_value(match["lat"]), _number_value(match["lon"])
+        if _is_measurement(text, match.end()) or abs(lat) > _MAX_LATITUDE or abs(lon) > _MAX_LONGITUDE:
+            return False
+        return not (lat.is_integer() and lon.is_integer())  # judged as a pair: one round part does not exempt it
+    value = abs(_number_value(match["deg"]))
+    if value > _MAX_LONGITUDE:
+        return False
+    if match.re is _COORDINATE_DEGREES:
+        return not value.is_integer() or bool(match["min"]) or bool(match["hemi"])
+    return not value.is_integer() and not _is_measurement(text, match.end())
 
 
-def _coordinates(text: str) -> Iterator[re.Match[str]]:
-    """Yield every coordinate-like match in ``text``, pairs first."""
-    for pattern in (_COORDINATE_PAIR, _COORDINATE):
-        yield from (match for match in pattern.finditer(text) if _is_coordinate(match))
+def _coordinates(text: str) -> list[tuple[int, int]]:
+    """Return the spans of coordinate-like text: pairs, then degree forms, then long decimals.
+
+    The one matcher the rewrite and the self-check share (review P.11b item 4):
+    any leading zeros, point or comma decimals, degree signs with minutes,
+    seconds or a hemisphere, and a pair judged as a pair; a number with an
+    explicit non-geographic unit is a measurement (review P.11b item 6).
+    """
+    spans: list[tuple[int, int]] = []
+    for pattern in _COORDINATE_FORMS:
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if _coordinate_span(match) and all(end <= left or start >= right for left, right in spans):
+                spans.append((start, end))
+    return sorted(spans)
 
 
 def _is_private_ipv4(text: str) -> bool:
@@ -1087,8 +1128,8 @@ class Anonymiser:
             out = _IPV4.sub(lambda m: self._fake_ip(m.group(0)), out)
         out = _PHONE.sub(lambda m: self._fake_number(m.group(0)), out)
         out = _LONG_DIGITS.sub(lambda m: self._fake_number(m.group(0)), out)
-        for pattern in (_COORDINATE_PAIR, _COORDINATE):
-            out = pattern.sub(lambda m: self._fake_number(m[0]) if _is_coordinate(m) else m[0], out)
+        for start, end in reversed(_coordinates(out)):
+            out = out[:start] + self._fake_number(out[start:end]) + out[end:]
         for start, end in reversed(_national_phones(out)):
             out = out[:start] + self._fake_number(out[start:end]) + out[end:]
         if self._name_pattern is not None:
@@ -1761,7 +1802,7 @@ class Anonymiser:
         hits["phone_shape"] += sum(
             1 for start, end in _national_phones(text) if text[start:end] not in self._pseudonyms
         )
-        if any(True for _ in _coordinates(text)):
+        if _coordinates(text):
             hits["coordinate_shape"] += 1
         hits["email_shape"] += sum(
             1 for match in _EMAIL.finditer(text) if not match[0].lower().endswith("@example.invalid")

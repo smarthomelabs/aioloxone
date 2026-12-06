@@ -415,6 +415,46 @@ def test_p11c_the_self_check_refuses_an_icon_outside_the_documented_forms() -> N
         assert caught.value.hits == {"unreviewed_text": 1}, icon
 
 
+# --------------------------------------------------------------------------- review P.11b items 4 and 6 (MI-4)
+
+COORDINATES = ["0013,1275", "0013,1275°", "53,26; 13,12", "53.26; 0.00", "51°3'15\"N", "51.05° N", "-003.71935"]
+
+
+@pytest.mark.parametrize("text", COORDINATES)
+def test_p11c_coordinates_in_every_spelling_leave_the_text_table(text: str) -> None:
+    document = house()
+    frames = [text_frame([(DIMMER_POSITION, text)])]
+
+    out = written(document, frames)
+
+    assert text not in out
+    assert json.dumps(text)[1:-1] not in out
+
+
+@pytest.mark.parametrize("text", COORDINATES)
+def test_p11c_the_self_check_refuses_a_coordinate_it_never_saw(text: str) -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"at {text} now"})
+    assert caught.value.hits == {"coordinate_shape": 1}
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(text_frame([(anonymiser.uuid(DIMMER_POSITION), text)]))
+
+
+@pytest.mark.parametrize("text", ["21.5432 °C", "21.5432°C", "-3.7193 %", "13.1275 kWh", "21.5", "1013 hPa"])
+def test_p11c_a_measurement_with_an_explicit_unit_is_kept(text: str) -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    out = anonymiser.frame(text_frame([(DIMMER_POSITION, text)]))
+
+    assert isinstance(out, bytes)
+    assert decode_text_table(out[8:])[0].text == text
+    anonymiser.self_check(out, {"note": text})
+
+
 # --------------------------------------------------------------------------- default-deny, as a property
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-./:@"
