@@ -187,16 +187,18 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   algorithm produces and is never case-changed [D v16 p. 30].
 - `hashAlg` applies to the **whole exchange** and has exactly two
   accepted values: **`SHA1`** and **`SHA256`** (`crypto.HashAlg`). A
-  missing **or blank** `hashAlg` means SHA1 — Loxone's own client's
-  fallback [X], and `HashAlg.parse` treats `None` and a whitespace-only
-  string alike; any other **name** fails the attempt with reason
-  `hash-alg-unsupported` and is never guessed at (the comparison is
-  exact, so `sha1` in lower case is refused too). A `hashAlg` that is
-  **not a string at all** fails the challenge with `salt-unusable`
-  instead, because a reply field that is not a name is not a name this
-  code reads (`auth.py:parse_key_salt`). Spec §3.1a names only the
-  missing-field fallback and `hash-alg-unsupported`; the blank and
-  non-string readings are the code's, recorded in
+  missing, `null` **or blank** `hashAlg` means SHA1 — Loxone's own
+  client's fallback [X], and `HashAlg.parse` treats `None` and a
+  whitespace-only string alike, so an explicit JSON `null` takes the
+  missing field's branch (measured); any other **name** fails the
+  attempt with reason `hash-alg-unsupported` and is never guessed at
+  (the comparison is exact, so `sha1` in lower case is refused too). A
+  `hashAlg` that is neither a string nor `null` — a number, an array —
+  fails the challenge with `salt-unusable` instead, because a reply
+  field that is not a name is not a name this code reads
+  (`auth.py:parse_key_salt`). Spec §3.1a names only the
+  missing-field fallback and `hash-alg-unsupported`; the `null`, blank
+  and non-string readings are the code's, recorded in
   `docs/rework/reports/WP-L.6.md`. `hashAlg` is persisted with the token
   so a later token command can hash (§3.1a, §9.2).
 - Unknown users are never rejected at the challenge: `getkey2` and
@@ -256,10 +258,12 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
     `next_refresh == now + 0.5 s`. Spec §4.5 states only that the expiry
     is updated "when the reply carries one", which describes the field
     and not this overwrite.
-  - **A bare-string (or otherwise non-object) value** never reaches
-    `_store_reply_fields`: the stored expiry stands and the next refresh
-    point is computed from it (measured: five days left → the one-day
-    cap). That is exactly §4.5's bare-string bullet.
+  - **A bare-string value, and an empty object `{}`,** never reach
+    `_store_reply_fields` (`if not isinstance(value, Mapping) or not
+    value`): the stored expiry stands and the next refresh point is
+    computed from it (measured: five days left → the one-day cap). That
+    is §4.5's bare-string bullet, widened by the code to the empty
+    object.
   - `TokenChanged` fires **only when the token text actually changed**,
     then `Authenticated` always (§4.5).
 - **Refresh policy** (§4.6): delay = `min(0.9 × remaining_lifetime,
