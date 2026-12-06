@@ -16,7 +16,9 @@ output through it. Skipped when node is absent.
 
 from __future__ import annotations
 
+import atexit
 import json
+import select
 import shutil
 import subprocess
 from pathlib import Path
@@ -44,28 +46,91 @@ def patch22_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 _DRIVER = """
 import { patchPaths } from %s
-let text = ""
-process.stdin.setEncoding("utf8")
-process.stdin.on("data", (chunk) => (text += chunk))
-process.stdin.on("end", () => {
-  process.stdout.write(JSON.stringify(patchPaths("apply_patch", { patchText: text })))
-})
+import { createInterface } from "node:readline"
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+for await (const line of lines) {
+  if (!line.trim()) continue
+  const text = JSON.parse(line).patchText
+  process.stdout.write(JSON.stringify(patchPaths("apply_patch", { patchText: text })) + "\\n")
+}
 """
+
+
+class _Plugin:
+    """The shipped ``patchPaths`` behind one node process, asked one patch at a time.
+
+    Starting node costs an order of magnitude more than the parse it performs —
+    the plugin is a TypeScript module, so node strips types on import — and the
+    property test below asks about forty patches plus one per regression row, so
+    the module keeps one process and pipes each request into it. A request is
+    one JSON line and its answer is one line back, which keeps the pairing
+    obvious and lets a dead parser be reported as a failed test rather than a
+    hang.
+    """
+
+    def __init__(self, plugin: Path) -> None:
+        self.plugin = plugin
+        driver = _DRIVER.replace("%s", json.dumps(plugin.resolve().as_uri()))
+        self._proc = subprocess.Popen(  # the shipped parser is a TypeScript module run by node
+            [NODE_BIN, "--input-type=module", "--no-warnings", "-e", driver],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=isolated_env(),
+        )
+
+    def names(self, patch_text: str) -> list[str]:
+        """Return the destinations ``patchPaths`` names for *patch_text*."""
+        stdin, stdout = self._proc.stdin, self._proc.stdout
+        assert stdin is not None, "the parser process has no stdin"
+        assert stdout is not None, "the parser process has no stdout"
+        stdin.write(json.dumps({"patchText": patch_text}) + "\n")
+        stdin.flush()
+        if not select.select([stdout], [], [], _ANSWER_TIMEOUT_SECONDS)[0]:
+            self.close()
+            msg = f"the plugin parser did not answer within {_ANSWER_TIMEOUT_SECONDS:.0f} s: {self.plugin}"
+            raise AssertionError(msg)
+        line = stdout.readline()
+        if not line:
+            stderr = self._proc.stderr.read() if self._proc.stderr is not None else ""
+            msg = f"the plugin parser exited ({self._proc.wait()}): {stderr[-400:]}"
+            raise AssertionError(msg)
+        result: list[str] = json.loads(line)
+        return result
+
+    def close(self) -> None:
+        """Close the parser's stdin and reap it: the request loop ends."""
+        if self._proc.poll() is not None:
+            return
+        if self._proc.stdin is not None:
+            self._proc.stdin.close()
+        try:
+            self._proc.wait(timeout=_ANSWER_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:  # pragma: no cover - a parser that ignores EOF
+            self._proc.kill()
+            self._proc.wait()
 
 
 def parse_through_plugin(plugin: Path, patch_text: str) -> list[str]:
     """Run the shipped ``patchPaths`` over *patch_text* and return its names."""
-    driver = _DRIVER.replace("%s", json.dumps(plugin.resolve().as_uri()))
-    proc = subprocess.run(
-        [NODE_BIN, "--input-type=module", "--no-warnings", "-e", driver],
-        input=patch_text,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=isolated_env(),
-    )
-    result: list[str] = json.loads(proc.stdout)
-    return result
+    return _parser(plugin).names(patch_text)
+
+
+#: How long one parse may take before the parser is declared dead rather than hung.
+_ANSWER_TIMEOUT_SECONDS = 60.0
+
+#: The parser processes this module has started, one per plugin path.
+_PARSERS: dict[Path, _Plugin] = {}
+
+
+def _parser(plugin: Path) -> _Plugin:
+    """The module's one parser process for *plugin*, started on first use."""
+    key = plugin.resolve()
+    if key not in _PARSERS:
+        _PARSERS[key] = _Plugin(key)
+        atexit.register(_PARSERS[key].close)
+    return _PARSERS[key]
 
 
 def git_diff(tmp_path: Path, *args: str) -> str:
