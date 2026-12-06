@@ -1872,3 +1872,22 @@ def test_the_record_registry_is_every_library_record_with_a_registered_owner() -
                 if redaction.has_registered_owner(owner) and not redaction.refuses_serialisation(owner):
                     found.add(value)
     assert contract._library_records() == found  # noqa: SLF001 - the registry is private on purpose
+
+
+def test_a_foreign_object_and_a_set_keep_their_own_refusals_under_redact() -> None:
+    """The type check passes exact sets and unknown plain objects on to their own refusals.
+
+    A set keeps CG-2's ordering message and an object outside the contract
+    keeps the contract message, at depth too: the exact-type check only
+    changes what it refuses, not those messages.
+    """
+
+    class Foreign:
+        pass
+
+    for shareable in (redacted_payload, lambda obj: to_jsonable(obj, redact=True)):
+        with pytest.raises(TypeError, match="order is not deterministic"):
+            shareable({"x": {SENTINEL}})
+        with pytest.raises(TypeError, match="Foreign is not part of the contract") as refused:
+            shareable([Foreign()])
+        assert SENTINEL not in str(refused.value)
