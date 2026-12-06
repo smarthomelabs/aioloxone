@@ -126,6 +126,10 @@ class MotionDirection(StrEnum):
     """The cover travels towards closed [shading §Jalousie, §Gate]."""
     STOPPED = "stopped"
     """The cover stands still [shading §Jalousie, §Gate]."""
+    UNKNOWN = "unknown"
+    """No readable travel reading — *no direction*, never a verdict of stopped
+    (review m26; shading §Improvements: ``direction`` 0 = idle, missing =
+    unknown, and the WindowMonitor rule "unreadable decodes to unknown")."""
 
 
 class WindowPosition(StrEnum):
@@ -489,11 +493,22 @@ class Jalousie(Control):
 
     @staticmethod
     def motion(up: object, down: object) -> MotionDirection:
-        """Decode the ``up``/``down`` travel flags [D §Jalousie 3709-3712]."""
-        if digital_state(up) is True:
+        """Decode the ``up``/``down`` travel flags [D §Jalousie 3709-3712].
+
+        Both flags readable and false is *stopped* [D]; no readable flag at
+        all is *no information* → :attr:`MotionDirection.UNKNOWN`, not a
+        verdict of standing still (review m26; shading §Improvements
+        ``direction`` 0 = idle, missing = unknown).  One readable false
+        flag is information.
+        """
+        up_state = digital_state(up)
+        down_state = digital_state(down)
+        if up_state is True:
             return MotionDirection.OPENING
-        if digital_state(down) is True:
+        if down_state is True:
             return MotionDirection.CLOSING
+        if up_state is None and down_state is None:
+            return MotionDirection.UNKNOWN
         return MotionDirection.STOPPED
 
     @staticmethod
@@ -606,11 +621,14 @@ class Gate(Control):
     def motion(active: object) -> MotionDirection:
         """Decode ``active``: -1 closing, 0 not moving, 1 opening [D §Gate 2844-2847].
 
-        A missing or unreadable code reports :attr:`MotionDirection.STOPPED`;
-        check the state arrived before asking for a direction.
+        A missing or unreadable code reports :attr:`MotionDirection.UNKNOWN`
+        — no information, not a verdict of standing still (review m26;
+        shading §Improvements ``missing = unknown``).
         """
         code = as_whole_number(active)
-        if code is None or code == 0:
+        if code is None:
+            return MotionDirection.UNKNOWN
+        if code == 0:
             return MotionDirection.STOPPED
         if code > 0:
             return MotionDirection.OPENING
@@ -680,10 +698,14 @@ class Window(Control):
     def motion(direction: object) -> MotionDirection:
         """Decode ``direction``: -1 closing, 0 idle, 1 opening [D §Window 6158-6161].
 
-        A missing or unreadable code reports :attr:`MotionDirection.STOPPED`.
+        A missing or unreadable code reports :attr:`MotionDirection.UNKNOWN`
+        — the spec's own rule, ``direction`` 0 = idle, missing = unknown
+        (shading §Improvements; review m26).
         """
         code = as_whole_number(direction)
-        if code is None or code == 0:
+        if code is None:
+            return MotionDirection.UNKNOWN
+        if code == 0:
             return MotionDirection.STOPPED
         if code > 0:
             return MotionDirection.OPENING
