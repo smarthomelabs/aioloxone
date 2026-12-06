@@ -562,7 +562,7 @@ def test_the_any_name_guard_sees_a_disguised_list() -> None:
 
 
 # ---------------------------------------------------------------------------------------
-# The one hiding repr and the records that are never serialised at all (review L-B1)
+# The one hiding repr and the records that are never serialised at all
 # ---------------------------------------------------------------------------------------
 
 
@@ -609,7 +609,7 @@ def test_private_model_fields_never_reach_a_payload() -> None:
 
 
 # ---------------------------------------------------------------------------------------
-# The two project-name owners the set was missing, and the two paths' parity (review L-M14)
+# The two project-name owners the set was missing, and the two paths' parity
 # ---------------------------------------------------------------------------------------
 
 
@@ -637,7 +637,7 @@ def _marked_names_document() -> dict[str, Any]:
 
 
 def test_the_message_center_name_is_marked_on_both_paths() -> None:
-    """L-M14: the message-center display name is project text — key path and class path."""
+    """The message-center display name is project text — key path and class path."""
     structure = parse_structure(_marked_names_document())
     assert structure.message_center is not None
     through_structure = redact(structure)["message_center"]["1"]
@@ -648,7 +648,7 @@ def test_the_message_center_name_is_marked_on_both_paths() -> None:
 
 
 def test_the_statistic_output_name_is_marked_on_both_paths() -> None:
-    """L-M14: a statistic output's name was marked through the structure but not the control."""
+    """A statistic output's name was marked through the structure but not the control."""
     structure = parse_structure(_marked_names_document())
     control = structure.controls[UUID]
     through_structure = redact(structure)["controls"][UUID]["statistic"]["outputs"][0]
@@ -672,7 +672,7 @@ def test_the_two_serialisation_paths_redact_identically() -> None:
 
 
 # ---------------------------------------------------------------------------------------
-# The debug representation must not print what the payload refuses to (review L-M14)
+# The debug representation must not print what the payload refuses to
 # ---------------------------------------------------------------------------------------
 
 
@@ -760,7 +760,7 @@ def _repr_leaves() -> list[str]:
 
 
 def test_no_personal_text_survives_any_model_repr() -> None:
-    """L-M14: every model object's ``repr`` is as clean as its redacted payload."""
+    """Every model object's ``repr`` is as clean as its redacted payload."""
     structure = parse_structure(_repr_document())
     assert structure.ms_info.current_user is not None
     assert structure.message_center is not None

@@ -118,7 +118,7 @@ class DialTarget:
         return self.scheme in _TLS_SCHEMES
 
     def __repr__(self) -> str:
-        """Print how it dials, not where: host and cloud domain are personal (L-M14)."""
+        """Print how it dials, not where: host and cloud domain are personal (SR-7.5)."""
         return hidden_repr(self, ("scheme", "port"))
 
 

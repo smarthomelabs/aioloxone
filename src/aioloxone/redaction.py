@@ -195,8 +195,7 @@ def hidden_repr(obj: Any, shown: Iterable[str], *, hidden: str = "'***'") -> str
     class hands over the field names it says are safe to print; **every
     other field renders as ``hidden``**, so a field added later is hidden
     until its owner lists it — the safe-by-default rule the per-class
-    literal ``repr``s were asked to keep (AGENTS rule 2, review findings
-    L-B1 and L-M14). A field declared ``repr=False`` stays absent from the
+    literal ``repr``s were asked to keep (AGENTS rule 2). A field declared ``repr=False`` stays absent from the
     text entirely, exactly as the default ``repr`` omits it.
 
     Args:

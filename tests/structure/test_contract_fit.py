@@ -150,7 +150,7 @@ def test_the_defaults_the_snapshot_prints_as_ellipsis_are_the_documented_values(
     ``StatisticInfo`` at ``frequency=0, outputs=()`` and SR-5.6 makes the
     frequency code ``0`` mean "none" rather than "unset"; SR-1.6/SR-1.8 keep
     ``Control.details`` a plain field, so the payload stays in equality — while
-    the debug view of review L-M14 names the field and prints none of it.
+    the debug view names the field and prints none of it.
     """
     assert StatisticInfo() == StatisticInfo(frequency=0, outputs=())
     assert StatisticInfo().frequency == 0  # the code for "none", not a missing default

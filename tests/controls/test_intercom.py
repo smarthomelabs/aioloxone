@@ -614,10 +614,10 @@ def test_only_the_id_shape_is_dropped_from_the_answers() -> None:
 
 
 # ---------------------------------------------------------------------------------
-# L-B1: no serialisation path and no repr prints a secured-details credential
+# No serialisation path and no repr prints a secured-details credential
 # ---------------------------------------------------------------------------------
 
-#: The review L-B1 repro values: the pair also sits in the stream URL userinfo.
+#: Repro values: the pair sits in the channel fields *and* in the stream URL userinfo.
 CAM_USER = "camuser"
 CAM_PASS = "camsecret"  # noqa: S105 - a synthetic stream credential the test hunts for
 SIP_USER = "sipuser"
@@ -626,7 +626,7 @@ CAM_STREAM_URL = f"http://{CAM_USER}:{CAM_PASS}@192.0.2.9/v"
 
 
 def _credential_bearing_reply() -> dict[str, Any]:
-    """A reply of the L-B1 shape: credentials in the pair *and* in the URL."""
+    """A reply with credentials in the pair *and* in the URL."""
     return {
         "videoInfo": {"streamUrl": CAM_STREAM_URL, "user": CAM_USER, "pass": CAM_PASS},
         "audioInfo": {"host": FAKE_SIP_HOST, "user": SIP_USER, "pass": SIP_PASS},

@@ -377,7 +377,7 @@ class NfcAccessEvent:
     It carries **no** text besides the user name: a history ``description``
     may echo a typed code, so the record keeps none [S — access-security
     §Credentials]. The user name is personal text itself (SR-7.5): the
-    :meth:`__repr__` prints the decision, never the name (review L-M14).
+    :meth:`__repr__` prints the decision, never the name.
     """
 
     user: str | None
@@ -386,7 +386,7 @@ class NfcAccessEvent:
     ts: dt.datetime | None
 
     def __repr__(self) -> str:
-        """Print when and whether, never who: the user name stays out (L-M14)."""
+        """Print when and whether, never who: the user name stays out (SR-7.5)."""
         return hidden_repr(self, ("output", "type", "ts"))
 
     @property

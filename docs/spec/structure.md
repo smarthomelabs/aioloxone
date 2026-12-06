@@ -1205,7 +1205,7 @@ data without touching logic (WP-R §5.3).
   project-chosen name (rooms, categories, controls, operating-mode names,
   the message-center display names, the statistic-output display names,
   and the `catTitle`/`roomTitle` section display titles — owner rulings
-  2026-11-26 and 2026-12-05 review L-M14) are project or personal data.
+  2026-11-26 and 2026-12-05) are project or personal data.
   The user name of an NFC access-history entry is personal the same way
   although it is read outside the file (owner ruling 2026-12-06). Nothing
   may put them into fixtures, docs or logs [AGENTS rule 2]; synthetic

@@ -117,7 +117,7 @@ class Room:
     default_rating: int | None = None
 
     def __repr__(self) -> str:
-        """Print identity and settings; the room name is project text (SR-7.5, L-M14)."""
+        """Print identity and settings; the room name is project text (SR-7.5)."""
         return hidden_repr(self, ("uuid", "image", "default_rating"))
 
 
@@ -147,7 +147,7 @@ class Category:
     default_rating: int | None = None
 
     def __repr__(self) -> str:
-        """Print identity and style; the category name is project text (SR-7.5, L-M14)."""
+        """Print identity and style; the category name is project text (SR-7.5)."""
         return hidden_repr(self, ("uuid", "type", "color", "color_shade", "default_rating"))
 
 
@@ -177,7 +177,7 @@ class CurrentUser:
     user_rights: int | tuple[str, ...] = ()
 
     def __repr__(self) -> str:
-        """Print the capability flags; uuid and name identify a person (SR-7.5, L-M14)."""
+        """Print the capability flags; uuid and name identify a person (SR-7.5)."""
         return hidden_repr(self, ("is_admin", "change_password", "user_rights"))
 
 
@@ -237,7 +237,7 @@ class MsInfo:
     language_code: str | None = None
 
     def __repr__(self) -> str:
-        """Print the unit settings only: every other field is personal (SR-7.5, L-M14)."""
+        """Print the unit settings only: every other field is personal (SR-7.5)."""
         return hidden_repr(
             self, ("temp_unit", "square_measure", "generation", "sort_by_rating", "current_user", "language_code")
         )
@@ -296,7 +296,7 @@ class StatisticOutput:
     visu_type: int | None = None
 
     def __repr__(self) -> str:
-        """Print the output wiring; the display name is project text (SR-7.5, L-M14)."""
+        """Print the output wiring; the display name is project text (SR-7.5)."""
         return hidden_repr(self, ("id", "format", "uuid", "visu_type"))
 
 
@@ -361,7 +361,7 @@ class MessageCenterEntry:
     states: Mapping[str, str] = _EMPTY
 
     def __repr__(self) -> str:
-        """Print identity and states; the display name is project text (SR-7.5, L-M14)."""
+        """Print identity and states; the display name is project text (SR-7.5)."""
         return hidden_repr(self, ("uuid", "uuid_action", "states"))
 
 
@@ -397,7 +397,7 @@ class Control:
             (SR-1.6) and never handed out as the serialisable model view
             (SR-1.8); unlike :attr:`raw` it is a plain field, so it counts in
             equality — while the debug representation prints none of it,
-            because project text hides in the payload too (review L-M14).
+            because project text hides in the payload too (SR-7.5).
         sub_controls: The control's sub-controls, nested first then flat
             (SR-4.5), in file order.
         parent: The **parent's file key** for a sub-control, ``None`` for a
@@ -529,7 +529,7 @@ class Structure:
     raw: Mapping[str, JsonValue] = field(default=_EMPTY, repr=False, compare=False)
 
     def __repr__(self) -> str:
-        """Print the document shape; the operating-mode texts are project text (L-M14)."""
+        """Print the document shape; the operating-mode texts are project text (SR-7.5)."""
         return hidden_repr(
             self,
             (

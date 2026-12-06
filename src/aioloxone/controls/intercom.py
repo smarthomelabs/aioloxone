@@ -195,9 +195,11 @@ class SecuredDetails:
     from ``repr`` and equality, so the ``repr``/``str`` of this record is
     safe to log and only :meth:`credential` reaches the values
     (access-security §Credential-bearing fields, AGENTS rule 2). The
-    addresses are hidden from the ``repr`` too: the stream URL can carry a
-    user/password pair in its userinfo [O review L-B1], so no field of this
-    record is printable and the serialiser refuses it outright (SR-7.4).
+    addresses are hidden from the ``repr`` too: URL syntax allows a
+    user/password pair in the userinfo of any URL, so the library treats
+    the stream URL as credential-bearing wherever one may sit — a safe
+    default that needs no live check [I]. No field of this record is
+    printable and the serialiser refuses it outright (SR-7.4).
     """
 
     stream_url: str = ""

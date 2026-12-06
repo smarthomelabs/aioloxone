@@ -608,7 +608,7 @@ class Target:
             ``docs/spec/contract-pending.md``); ``None`` when the pass
             resolved none. Hidden from the ``repr`` — like every member here —
             because a held record reaches ``%r`` logs and pytest assertion
-            diffs, and the serial never may (transport §9.2, reviews F4, L-M14).
+            diffs, and the serial never may (transport §9.2).
         cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
     """
 
@@ -618,7 +618,7 @@ class Target:
     cloud_domain: str | None = None
 
     def __repr__(self) -> str:
-        """Name the four members and print none of them (SR-7.5, review L-M14).
+        """Name the four members and print none of them (SR-7.5).
 
         The record is held, reaches ``%r`` logs and pytest assertion diffs,
         and every member is an address or the serial — so the hiding is
