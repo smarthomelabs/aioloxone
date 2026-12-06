@@ -47,26 +47,28 @@ Search the diff for each of these; every hit is a reason to stop:
 
 ### 3a. The manual pass: what the recorder cannot catch
 
-**What the anonymiser does catch.** Outside `msInfo` it is *default-deny*
-(finding L-M11): a key stays only when it is a protocol key of the structure
-spec (`name`, `type`, `uuidAction`, `room`, `cat`, `image`, `states`,
-`isSecured`, `defaultRating`, `restrictions`, `details`, …), a uuid or an id;
-a state name or sub-control suffix stays only while it holds none of your
-room, category or control names. A string stays only under such a key and in
-that key's documented form: a control `type` the library knows, a category
-`type` of `lights`, `indoortemperature`, `shading` or `media`, a `format` a
-printf format with a unit, an `image` a lower-case icon name (at most under
-`Icons/` or `IconsFilled/`) or `<uuid>.svg`, a weather field label one of the
-documented weather quantities, a `color` `#RRGGBB`, a `states` value a uuid.
-A number stays only under a numeric key **of the record that holds it**: a
-room's `defaultRating` and room `type`; a category's `defaultRating`,
-`color` and `colorShade`; a control's or sub-control's `defaultRating` and
-`restrictions`; a `statistic`'s `frequency` and its outputs' `id` and
-`visuType`; the `id` of a weather field, a `times` entry and a `modes` entry.
-The same key name anywhere else, and every number in `caller`, `mailer`,
-`mediaServer` and any section the anonymiser does not know, reads `0`. Every
-other key reads `Key …`, every other string `Value …` (or
-`Room …`/`Control …`/`Mode …` for a name) and every other number `0`; a
+**What the anonymiser does catch.** It walks the structure by a schema of
+the structure spec (WP-P.11c, `docs/rework/design/P.11c-anonymiser-schema.md`).
+A key the spec does not describe at that place is **removed** with its value,
+at any depth: unknown top-level sections, `caller`, `mailer`, `mediaServer`,
+`times`, `modes`, `autopilot` and `roomGroups`, and any field a room, category,
+control or `msInfo` does not document. A value stays only in its documented
+kind: a uuid (remapped); a control `type` the controls spec or the library
+knows; a category `type` of `lights`, `indoortemperature`, `shading` or
+`media`; a `format` that is a printf format with a unit; a `unit`; a weather
+field label that names a documented weather quantity; a `color` `#RRGGBB` or a
+number up to `0xFFFFFF`; an `image` only as a custom icon `Icons/<uuid>.png`
+(no built-in icon list is documented, so every other icon reads `Value …`).
+A number stays only in its documented range: a `defaultRating` 0 to 10, a
+category `colorShade` 0 to 100, `restrictions` 0 to 63, a `statistic`
+`frequency` 0 to 12 and its outputs' `id` 0 to 6 and `visuType` 0 to 2, a
+weather field `id` 0 to 999; anything else is removed. A state name stays only
+when the controls spec documents it for the control's own `type` (plus
+`jLocked`), or for `globalStates`, the message centre and the weather server
+their documented members; every other state name reads `Key …` and its value
+reads `0` (value table) or `Text …` (text table). A sub-control suffix stays
+as an I/O tag (`AI1`) or a documented state word, otherwise it reads `K…`.
+Names read `Room …`/`Control …`/`Mode …`, other free text `Value …`; a
 control's `details` block is left out. It also replaces every name the
 structure defines (rooms, categories, controls, users, the project, operating
 modes) wherever it appears, in any case and from two characters on (a
@@ -83,27 +85,29 @@ wherever it sits:
   dashes) or `()`, also glued to `tel:`, `GSM:`, `Tel.` or a name and `/`;
   digit runs of 9 or more;
 - **coordinates written as text**: a decimal with four or more fraction
-  digits within ±180 (`51.0543`, `51,0543`) and a latitude/longitude pair
-  (`51.05, 3.72`) become `num-…`, in a text state as anywhere else
-  (owner ruling 2026-12-06); round values such as `0.0000` are kept;
+  digits within ±180, also with leading zeros (`51.0543`, `51,0543`,
+  `0013,1275`), a decimal with a degree sign or minutes (`51.05°`,
+  `51°3'15"N`), and a latitude/longitude pair even when one half is round
+  (`51.05, 3.72`, `53.26; 0.00`, `53,26; 13,12`) become `num-…`, in a text
+  state as anywhere else (owner ruling 2026-12-06); round values such as
+  `0.0000` are kept, and so is a number with an explicit non-geographic unit
+  (`21.5432 °C`, `13.1275 kWh`);
 - **IBANs** (compact `BE71096123456769`, or in groups of four) and the
   **Belgian national register number** (`85.07.30-033.28`);
 - **e-mail addresses**, also with accents (`jörg@müller.de`); URLs, host
   names and `loxonecloud.com` addresses.
 
-**What it does not catch** — look for these yourself. Default-deny means these
-only survive in a value that was *kept* — a protocol word, a format, an icon
-path, a number under a protocol key, a text-table measurement — or in a frame;
-read those:
+**What it does not catch** — look for these yourself. The schema means these
+only survive in a value that was *kept* — a protocol word, a format, a number
+in its documented range, a documented state's value or text-table measurement
+— or in a frame; read those:
 
 - **postal addresses** (`Kerkstraat 12, 9000 Gent`);
 - **licence plates** (`1-ABC-234`);
-- **coordinates in a kept number**: a value-table value whose state name
-  does not say what it is, or a coordinate with fewer than four fraction
-  digits written alone (`51.05`); only the `msInfo` coordinate fields, the
-  location states below and coordinate-shaped text are replaced;
-- **a name the structure never defines used as a state name** (a `states`
-  key `AnnaPieters`): only known names are found inside keys;
+- **coordinates in a kept number**: the value-table value of a *documented*
+  state (the spec gives no range per state), or a coordinate with fewer than
+  four fraction digits written alone (`51.05`); only the `msInfo` coordinate
+  fields, the location states below and coordinate-shaped text are replaced;
 - **e-mail addresses written out** (`jan at telenet dot be`,
   `jan[at]telenet.be`);
 - **names the structure never defines** inside sentences (`Hi Jo, door
@@ -120,8 +124,8 @@ read every string value; anything from the list above, or anything that
 says something about you, your house or the people in it, is a reason to
 delete the entry and stop.
 
-Everything that reads `Key …`, `Value …` or `0` was replaced by the
-default-deny rule; read what is *left*:
+Everything that reads `Key …`, `Value …` or `0` was replaced by the schema,
+and anything the schema does not describe is gone; read what is *left*:
 
 1. [ ] `rooms` → each room: every field other than `name` (already
        replaced) and `uuid` — including `image` and `color`.
@@ -129,10 +133,10 @@ default-deny rule; read what is *left*:
        including `image` and `type` (an undocumented category type already
        reads `Value …`).
 3. [ ] `controls` → each control: every field other than `name`, `uuidAction`,
-       `room`, `cat` and the uuids under `states` — read `type`,
-       `defaultIcon`, `image`, the state *names* under `states`, `statistic`
-       (including its `outputs` formats) and any other field. (`details` is
-       already left out.)
+       `room`, `cat` and the uuids under `states` — read `type`, the state
+       *names* under `states` (documented ones, the rest `Key …`) and
+       `statistic` (including its `outputs` names and formats). (`details`,
+       `image` and every undocumented field are already left out.)
 4. [ ] `controls` → each control's `subControls` → each sub-control: the
        same fields as step 3.
 5. [ ] `messageCenter`: every string value.
@@ -141,13 +145,13 @@ default-deny rule; read what is *left*:
        (`temperature`, `Wind Speed`, …; any other label reads `Value …`).
 7. [ ] `globalStates`: only uuids should be there.
 8. [ ] `operatingModes`: the keys are numbers, the values `Mode …`.
-9. [ ] `times`, `autopilot`, `modes`, `roomGroups`, if present: every
-       string value.
-10. [ ] Any other top-level section: its name and keys should read `Key …`,
-        its strings `Value …` and its numbers `0` (sections the anonymiser
-        does not know are replaced whole); read them anyway.
-11. [ ] `msInfo`: only `languageCode`, `swVersion`, `miniserverType`,
-        `tempUnit`, booleans, `0`s and `[redacted]`/`Value …` values.
+9. [ ] No other top-level section: `times`, `autopilot`, `modes`,
+       `roomGroups`, `caller`, `mailer`, `mediaServer` and unknown sections
+       are removed. If one is there, the entry was not written by anonymiser
+       version 4 or later; delete it and stop.
+10. [ ] `msInfo`: only `languageCode`, `swVersion`, `miniserverType`,
+        `tempUnit`, `squareMeasure`, `sortByRating`, `currentUser`, `0`s and
+        `[redacted]`/`Value …` values.
 
 ## 4. `frames.jsonl`
 
@@ -169,7 +173,8 @@ default-deny rule; read what is *left*:
 
       Every text must be either a `Text …` pseudonym, or a measurement (a
       number with an allowed unit, such as `21.5 °C`, `4711 W`, `0475,1234`)
-      or a clock time (`12:34`). A coordinate-shaped text (`51.0543`) is
+      or a clock time (`12:34`) of a state the controls spec documents; an
+      undocumented state's text and a coordinate-shaped text (`51.0543`) are
       already `Text …`. Check that **no kept number is one you recognise**: a
       code, a PIN, a short latitude or longitude (`51.05`), part of a phone
       number.
@@ -187,8 +192,10 @@ default-deny rule; read what is *left*:
       azimuth, elevation, altitude, latitude, longitude, the sun's position,
       day length, noon, local time, a time-zone, UTC, GMT or daylight-saving
       offset, or the words `lat`, `lon` or `lng` — in any case, with or
-      without `_`, and in German or Dutch (`sonnenaufgang`, `zonsondergang`, …)
-      (finding L-M10, review MI-3). Check it: decode the value table
+      without `_`, and in German or Dutch (`sonnenaufgang`, `zonsondergang`,
+      `zeitzone`, `tijdzone`, `zomertijd`, …), also `midday`, `transit` and
+      the sun's altitude (finding L-M10, reviews MI-3 and P.11b item 7). An
+      undocumented state's value reads `0` as well. Check it: decode the value table
       the same way as the text table above, printing `event["value"]` for
       `event["type"] == "state"`, and
       confirm that the uuids of `globalStates.sunrise`, `sunset` and

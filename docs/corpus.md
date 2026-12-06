@@ -143,19 +143,25 @@ anonymiser (`aioloxone.anonymise.Anonymiser`) and every payload passes the
 one redaction hook (CG-3): personal fields of `structure.json` read
 `[redacted]`, and control `details` blocks are left out — by the anonymiser
 itself and again by the hook, which never serialises a whole-document block.
-The anonymiser is default-deny in the structure: outside the known `msInfo`
-fields only protocol keys, uuids and ids survive, a string only under a
-protocol key and in its documented form, a number only under a numeric key
-of the record that holds it; everything else becomes a pseudonym or `0`, and
-coordinate-shaped text becomes a pseudonym wherever it is written. Location states (`sunrise`,
+The anonymiser walks the structure by a schema of the structure spec
+(`docs/rework/design/P.11c-anonymiser-schema.md`): a key the spec does not
+describe at that place is removed with its value, at any depth; a value is
+kept only in its documented kind (a uuid remapped, a protocol word from its
+documented set, a number in its documented range, a format, a unit, a
+custom icon `Icons/<uuid>.png`), names and free text become pseudonyms, and
+a state name stays only when the controls spec documents it for the
+control's type (any other reads `Key …`). Event-table values of states the
+spec does not document read `0` or a pseudonym, and coordinate-shaped text
+becomes a pseudonym wherever it is written. Location states (`sunrise`,
 `sunset`, `miniserverTime`, …) read `0` in the event tables, because with
 the recording date they place the house. The anonymiser's self-check then
 refuses to write if any original, unreviewed value or location value
 survived. The `redaction.version` in `meta.json` names the anonymiser
 version that wrote the entry; entries written before version 2 predate
-both rules, and entries written before version 3 predate the per-record
+both rules, entries written before version 3 predate the per-record
 number rule, the documented-form checks, the wider location names and the
-coordinate rule (WP-P.11b).
+coordinate rule (WP-P.11b), and entries written before version 4 predate
+the schema (WP-P.11c).
 
 The owner reviews each recording with
 [`scripts/record-checklist.md`](../scripts/record-checklist.md), runs

@@ -50,6 +50,32 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   weather label are kept only in their documented forms (a surname or a
   token in those places is replaced, and so is a control type the library
   does not know or a category type outside the four documented ones).
+- The anonymiser now works from a schema of the structure file instead of
+  rules about key names. Three review rounds showed the old rules leaking:
+  a phone number survived under `frequency` in a room or a nested object,
+  a private word survived as a state name once it was used twice, and an
+  icon field kept any lower-case word. Now a key the structure spec does
+  not describe at that place is removed together with its value, at any
+  depth (unknown sections, `caller`, `mailer`, `mediaServer`, `times`,
+  `modes`, `autopilot`, `roomGroups` included); a number is kept only in
+  its documented range (a rating 0 to 10, restriction bits 0 to 63, a
+  statistic frequency 0 to 12, …); a state name is kept only when the
+  controls spec documents it for that control's type, even if the type
+  occurs once; and an icon only as a custom `Icons/<uuid>.png`. The
+  self-check validates the written structure against the same schema.
+  Value-table numbers and text-table texts of states the spec does not
+  document now read `0` or a pseudonym. Recordings made with these rules
+  say anonymiser version `4`; they keep fewer fields and state names than
+  before, while every control, room and category stays.
+- Coordinates are found in more spellings, the same way when anonymising
+  and when checking: with leading zeros (`0013,1275`), with a degree sign or
+  minutes (`51°3'15"N`), and as a pair even when one half is round
+  (`53.26; 0.00`, `53,26; 13,12`). A reading with an explicit unit such as
+  `21.5432 °C` is a measurement again and is kept (the previous version
+  replaced it).
+- `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
+  `zomertijdOffset` and similar state names count as location states, in
+  the value table and the text table.
 
 ### Changed
 

@@ -56,8 +56,8 @@ label is never consulted on its own, and nothing is counted.
 | `number(integral, low, high)` | a JSON number (not a boolean), integral if asked, inside `[low, high]` | dropped |
 | `bool` | a JSON boolean | dropped |
 | `timestamp` | `YYYY-MM-DD hh:mm:ss` (SR-1.9) | pseudonym |
-| `zero` | never: a coordinate (`msInfo.latitude/longitude/altitude`) becomes `0` | `0` |
-| `serial`, `address`, `language`, `version` | the `msInfo` rules of P.11a (synthetic serial, `example.invalid` host, shaped code) | pseudonym |
+| `personal` | never: an `msInfo` field the redaction rule set marks (SR-7.5) — a number (the coordinates) becomes `0`, the serial a synthetic one, a URL or host an `example.invalid` address, any other text a pseudonym | — |
+| `language`, `version` | `languageCode`, `swVersion` in their own shape | pseudonym |
 
 Numbers carry their documented shape:
 
@@ -120,7 +120,9 @@ the spec. Editing the spec without the table, or the table without the spec, fai
 ```
 root
 ├─ lastModified            timestamp
-├─ msInfo                  Record: SR-3.10 msInfo table (+ swVersion [O]); currentUser Record
+├─ msInfo                  Record: SR-3.10 msInfo table (+ swVersion [O]); currentUser Record;
+│                          its personal fields are those the redaction rule set marks (CG-G10-6:
+│                          the schema keeps no second list of personal fields)
 ├─ globalStates            StateMap(global)
 ├─ operatingModes          IdMap(decimal → name "Mode")
 ├─ rooms                   IdMap(uuid → {uuid, name, image: icon, defaultRating})
