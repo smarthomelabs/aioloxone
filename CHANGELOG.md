@@ -55,6 +55,21 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   the salt publish by allow-list too, so a field your own subclass of one of
   them adds arrives as the marker rather than verbatim. A radio's out-of-range
   error names the control by its action uuid instead of its project name.
+- A redacted payload of a whole parsed structure — directly, or inside a
+  snapshot — no longer leaks room, category or control names. Two paths did:
+  a room or control the project filed under a key spelled like another
+  record (`token_data`, say) lost its name marks, and a field a subclass of
+  a room, control or of the structure itself added travelled verbatim. Under
+  `redact=True` the structure is now walked as typed records, so every room,
+  category and control is judged by its own class; the payload keeps the
+  lean view's shape and still leaves out the raw document and the index.
+  A control's state names are Loxone's own: a state called `name` or
+  `title` now keeps its uuid in the redacted payload. In plain JSON data you
+  pass in, an entry key under `rooms`, `categories`, `controls`,
+  `all_controls` or `message_center` no longer changes how that entry is
+  judged; `aioloxone.redaction.holds_entries` names those sections. A
+  `@dataclass` subclass of a record that publishes by allow-list is now
+  judged by its base's list instead of being refused.
 
 ### Changed
 

@@ -1190,3 +1190,183 @@ def test_the_owner_resolution_helpers_stay_public() -> None:
     for name in ("is_marked", "is_never_shown_field", "is_raw_block", "is_personal_section", "owner_hint", "owner_of"):
         assert name in redaction.__all__, name
         assert callable(getattr(redaction, name)), name
+
+
+# ---------------------------------------------------------------------------------------
+# Fix round P.5c: the structure's typed fields are redacted while their type is known
+# ---------------------------------------------------------------------------------------
+
+#: A file key spelled like a registered owner: the parser accepts any string
+#: entry key, so a project can hand one over for a room and a control.
+COLLIDING_KEY = "token_data"
+
+#: State names spelled like the never-shown floor; each holds a state uuid.
+FLOOR_STATES = {
+    "active": "d0000000-0000-0000-0000000000000001",
+    "name": "d0000000-0000-0000-0000000000000002",
+    "title": "d0000000-0000-0000-0000000000000003",
+    "message": "d0000000-0000-0000-0000000000000004",
+    "user": "d0000000-0000-0000-0000000000000005",
+    "host": "d0000000-0000-0000-0000000000000006",
+}
+
+
+def _colliding_document() -> dict[str, Any]:
+    """A synthetic document whose room and control sit under an owner-named key."""
+    return {
+        "lastModified": "2026-12-06T00:00:00Z",
+        "rooms": {COLLIDING_KEY: {"name": SENTINEL}},
+        "cats": {COLLIDING_KEY: {"name": SENTINEL}},
+        "controls": {
+            COLLIDING_KEY: {
+                "uuidAction": COLLIDING_KEY,
+                "name": SENTINEL,
+                "type": "Switch",
+                "room": COLLIDING_KEY,
+                "cat": COLLIDING_KEY,
+                "states": FLOOR_STATES,
+            }
+        },
+        "messageCenter": {COLLIDING_KEY: {"uuid": UUID, "name": SENTINEL}},
+    }
+
+
+def _titled_room_structure() -> Any:
+    """A structure holding a room subclass that grew a floor-named field."""
+    from aioloxone.structure.model import Room, Structure
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class TitledRoom(Room):
+        title: str = SENTINEL
+
+    return Structure(rooms={UUID: TitledRoom(uuid=UUID, name=SENTINEL)})
+
+
+def test_a_typed_floor_field_inside_a_structure_carries_the_marker() -> None:
+    """The floor and the allow-list see a room's fields while the room is still a Room.
+
+    Until P.5c the structure handed the serialiser its lean dict, so a field a
+    room subclass grew reached the payload as plain data.
+    """
+    structure = _titled_room_structure()
+    for payload in (redact(structure), cast("dict[str, Any]", to_jsonable(structure, redact=True))):
+        room = payload["rooms"][UUID]
+        assert room["title"] == REDACTION_MARKER
+        assert room["name"] == REDACTION_MARKER
+        assert room["uuid"] == UUID
+        assert SENTINEL not in json.dumps(payload)
+
+
+def test_a_typed_floor_field_inside_a_snapshot_structure_carries_the_marker() -> None:
+    """The same room, one level further down: a snapshot's structure."""
+    from aioloxone.contract import Snapshot
+
+    snapshot = Snapshot(structure=_titled_room_structure(), states={})
+    payload = redact(snapshot)
+    assert payload["structure"]["rooms"][UUID]["title"] == REDACTION_MARKER
+    assert SENTINEL not in json.dumps(payload)
+
+
+def test_parsed_names_under_a_colliding_key_never_reach_the_payload() -> None:
+    """A file key that spells an owner cannot take over the entry it keys."""
+    structure = parse_structure(_colliding_document())
+    payload = redact(structure)
+    assert SENTINEL not in json.dumps(payload)
+    assert payload["rooms"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    assert payload["categories"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    assert payload["all_controls"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    assert payload["message_center"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    # The control alone and the control inside its structure agree.
+    assert payload["all_controls"][COLLIDING_KEY] == redact(structure.all_controls[COLLIDING_KEY])
+
+
+def test_a_lean_view_under_a_colliding_key_keeps_its_section_owner() -> None:
+    """Caller dicts keep the owner-hint rules, but an entry key never overrides its section."""
+    structure = parse_structure(_colliding_document())
+    payload = redact(structure.to_jsonable())
+    assert SENTINEL not in json.dumps(payload)
+    assert payload["rooms"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    assert payload["all_controls"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+    assert payload["message_center"][COLLIDING_KEY]["name"] == REDACTION_MARKER
+
+
+def test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text() -> None:
+    """Mirror of the integration's device diagnostics: the control entry of the structure payload.
+
+    ``ha-loxone-miniserver`` takes ``redacted_payload(structure)["all_controls"][uuid]``
+    for one device; that entry must hold no project text and must keep the
+    state uuids, including the ones under floor-spelled state names.
+    """
+    structure = parse_structure(_colliding_document())
+    control = structure.all_controls[COLLIDING_KEY]
+    entry = cast("dict[str, Any]", redacted_payload(structure))["all_controls"][control.uuid]
+    assert SENTINEL not in json.dumps(entry)
+    assert entry["name"] == REDACTION_MARKER
+    assert entry["room"]["name"] == REDACTION_MARKER
+    assert entry["category"]["name"] == REDACTION_MARKER
+    assert entry["uuid_action"] == COLLIDING_KEY
+    assert entry["states"] == FLOOR_STATES
+
+
+def test_real_control_states_publish_their_uuids_under_floor_spelled_names() -> None:
+    """A state map's keys are Loxone state names; their uuid values stay readable."""
+    document = _colliding_document()
+    document["controls"] = {UUID: {**document["controls"][COLLIDING_KEY], "uuidAction": UUID}}
+    structure = parse_structure(document)
+    assert redact(structure)["all_controls"][UUID]["states"] == FLOOR_STATES
+    assert redact(structure.all_controls[UUID])["states"] == FLOOR_STATES
+
+
+def test_the_redacted_structure_keeps_the_lean_view_shape() -> None:
+    """Redacted or not, a structure publishes the lean view's fields and never its index."""
+    structure = parse_structure(_marked_names_document())
+    plain = to_jsonable(structure)
+    payload = redact(structure)
+    assert payload.keys() == plain.keys() == structure.to_jsonable().keys()
+    assert "index" not in payload
+    assert "raw" not in payload
+    assert payload["all_controls"][UUID].keys() == plain["all_controls"][UUID].keys()
+    assert payload["rooms"][UUID].keys() == plain["rooms"][UUID].keys()
+
+
+def test_a_structure_subclass_is_judged_by_the_structure_allow_list() -> None:
+    """A consumer subclass of the structure resolves to its base, not to a name of its own.
+
+    Resolving to an unregistered name sent it back to the lean dict, where the
+    field it grew and every typed room inside it travelled verbatim.
+    """
+    from aioloxone.structure.model import Structure
+
+    base = _titled_room_structure()
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class NotedStructure(Structure):
+        note: str = SENTINEL
+
+    structure = NotedStructure(rooms=base.rooms)
+    assert owner_of(structure) == "structure"
+    payload = redact(structure)
+    assert payload["note"] == REDACTION_MARKER
+    assert payload["rooms"][UUID]["title"] == REDACTION_MARKER
+    assert SENTINEL not in json.dumps(payload)
+
+
+def test_the_entry_sections_are_the_structure_record_maps() -> None:
+    """``holds_entries`` names exactly the structure's ``Mapping[str, <record>]`` fields."""
+    import dataclasses
+    import typing
+
+    from aioloxone.structure.model import Structure
+
+    hints = typing.get_type_hints(Structure)
+    record_maps: set[str] = set()
+    for field_ in fields(Structure):
+        for candidate in (hints[field_.name], *typing.get_args(hints[field_.name])):
+            args = typing.get_args(candidate)
+            if len(args) == 2 and args[0] is str and dataclasses.is_dataclass(args[1]):
+                record_maps.add(field_.name)
+    assert record_maps == {"rooms", "categories", "controls", "all_controls", "message_center"}
+    for name in record_maps:
+        assert redaction.holds_entries(name), name
+    for name in ("states", "operating_modes", "ms_info", "global_states", "uuid"):
+        assert not redaction.holds_entries(name), name

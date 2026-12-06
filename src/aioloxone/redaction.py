@@ -82,6 +82,7 @@ __all__ = [
     "has_allow_list",
     "has_registered_owner",
     "hidden_repr",
+    "holds_entries",
     "is_allowed_field",
     "is_marked",
     "is_never_shown_field",
@@ -259,6 +260,25 @@ _ALLOWED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
         }
     ),
     "weather_event": frozenset({"entries", "last_update", "uuid"}),
+    # The parsed structure itself (fix round P.5c): its lean view's fields
+    # (SR-1.8), walked as typed records under ``redact=True`` so every room,
+    # category and control is judged by its own class. ``raw`` and ``index``
+    # are not listed because the lean view never publishes them.
+    "structure": frozenset(
+        {
+            "all_controls",
+            "categories",
+            "controls",
+            "global_states",
+            "last_modified",
+            "message_center",
+            "ms_info",
+            "operating_modes",
+            "rooms",
+            "weather_server",
+        }
+    ),
+    "global_states": frozenset({"states"}),
     # The structure-model records whose redacted payload the integration's
     # diagnostics read: shown = the record's own wiring view (what its repr
     # shows); the SR-7.5 personal fields keep carrying markers.
@@ -373,8 +393,12 @@ _NEVER_SERIALISED_OWNERS: Final[frozenset[str]] = frozenset({"secured_details", 
 #: refused record, and inheriting the parent's owner is the fail-safe.
 _REFUSAL_OWNERS: Final[frozenset[str]] = _UNREDACTABLE_OWNERS | _NEVER_SERIALISED_OWNERS
 
-#: What a **class** name is matched against in :func:`owner_of`.
-_CLASS_OWNERS: Final[frozenset[str]] = _OWNERS | _REFUSAL_OWNERS
+#: What a **class** name is matched against in :func:`owner_of`. The
+#: allow-listed owners join it (fix round P.5c) so a subclass of a record
+#: that publishes by allow-list — a ``Structure`` subclass, say — is judged
+#: by its base's list, and the field it adds carries the marker, instead of
+#: resolving to an unregistered name of its own.
+_CLASS_OWNERS: Final[frozenset[str]] = _OWNERS | _REFUSAL_OWNERS | frozenset(_ALLOWED_FIELDS)
 
 
 def refuses_unredacted(owner: str) -> bool:
@@ -511,6 +535,33 @@ def owner_hint(key: str, parent_owner: str) -> str:
         if candidate.startswith("all_") and candidate[4:] in _OWNERS:
             return candidate[4:]
     return parent_owner
+
+
+#: The structure sections that hold **entries** keyed by uuid or file key —
+#: the typed ``Mapping[str, <record>]`` fields of the structure model. An
+#: entry key is an identity the project chose, never a field name, so it
+#: cannot switch the owner its section put in force (fix round P.5c: a room
+#: filed under ``token_data`` stayed a room).
+_ENTRY_CONTAINERS: Final[frozenset[str]] = frozenset(
+    {"all_controls", "categories", "controls", "message_center", "rooms"}
+)
+
+
+def holds_entries(container: str) -> bool:
+    """Return whether the mapping behind ``container`` holds keyed entries.
+
+    The keys of such a mapping are identities, not fields: the walk judges
+    every entry under the section's own owner instead of asking
+    :func:`owner_hint` about the key, so a key spelled like another owner
+    cannot drop the section's marks.
+
+    Args:
+        container: The field or key that led to the mapping.
+
+    Returns:
+        True when the mapping's keys name entries rather than fields.
+    """
+    return container in _ENTRY_CONTAINERS
 
 
 def _singular(key: str) -> str:

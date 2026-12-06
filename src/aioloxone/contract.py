@@ -1013,7 +1013,7 @@ class _Unset:
 _NOT_A_SCALAR: Final = _Unset()
 
 
-def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
+def _convert(node: object, *, redact: bool, owner: str, container: str, entries: bool = False) -> Any:
     """Convert one node of the payload; the single walk of :func:`to_jsonable`.
 
     Args:
@@ -1021,6 +1021,8 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
         redact: Whether marked values become the marker.
         owner: The redaction owner in force, from the class or the containing key.
         container: The field or key that led here, used for marked containers.
+        entries: Whether a mapping here is a typed record's mapping field, whose
+            keys are data (state names, uuids) rather than field names.
 
     Returns:
         Plain JSON data.
@@ -1036,7 +1038,7 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
     if scalar is not _NOT_A_SCALAR:
         return scalar
     if isinstance(node, Mapping):
-        return _convert_mapping(node, redact=redact, owner=owner, container=container)
+        return _convert_mapping(node, redact=redact, owner=owner, container=container, entries=entries)
     if isinstance(node, (tuple, list)):
         return [_convert(item, redact=redact, owner=owner, container=container) for item in node]
     return _convert_object(node, redact=redact, owner=owner, container=container)
@@ -1070,6 +1072,17 @@ def _convert_object(node: object, *, redact: bool, owner: str, container: str) -
         view = lean()
         if view is node:
             _refuse_self_view(type(node).__name__)
+        if (
+            redact
+            and is_dataclass(node)
+            and redaction.has_registered_owner(redaction.owner_of(node))
+            and isinstance(view, Mapping)
+        ):
+            # Fix round P.5c: the lean view is plain dicts, and a plain dict
+            # has lost the classes the floor and the allow-lists judge. Walk
+            # the record itself, limited to the fields its lean view publishes,
+            # so every room, category and control is still a typed record.
+            return _convert_dataclass(node, redact=True, published=frozenset(view))
         return _convert(view, redact=redact, owner=owner, container=container)
     if is_dataclass(node) and not isinstance(node, type):
         return _convert_dataclass(node, redact=redact)
@@ -1126,10 +1139,20 @@ def _convert_scalar(node: object) -> Any:
     return _NOT_A_SCALAR
 
 
-def _convert_mapping(node: Mapping[Any, Any], *, redact: bool, owner: str, container: str) -> dict[str, Any]:
-    """Convert a mapping, honouring marked containers and leaving raw blocks out."""
+def _convert_mapping(
+    node: Mapping[Any, Any], *, redact: bool, owner: str, container: str, entries: bool = False
+) -> dict[str, Any]:
+    """Convert a mapping, honouring marked containers and leaving raw blocks out.
+
+    The keys of a typed record's mapping field (``entries``) and of a section
+    that holds keyed entries (:func:`redaction.holds_entries`) are identities,
+    not field names: every value stays under the owner already in force, so a
+    key spelled like another owner cannot drop that owner's marks (fix round
+    P.5c), and a state named like a marked field keeps its uuid.
+    """
     if redact and container and redaction.mapping_values_are_marked(container):
         return {_json_key(key): redaction.REDACTION_MARKER for key in node}
+    keyed_entries = entries or redaction.holds_entries(container)
     out: dict[str, Any] = {}
     for key, value in node.items():
         name = key if isinstance(key, str) else _json_key(key)
@@ -1139,6 +1162,9 @@ def _convert_mapping(node: Mapping[Any, Any], *, redact: bool, owner: str, conta
             continue
         if redact and redaction.is_personal_section(name):
             out[name] = _mark_every_leaf(value)
+            continue
+        if keyed_entries:
+            out[name] = _convert(value, redact=redact, owner=owner, container="")
             continue
         out[name] = _convert(value, redact=redact, owner=redaction.owner_hint(name, owner), container=name)
     return out
@@ -1169,7 +1195,7 @@ def _mark_every_leaf(value: object) -> Any:
 _OMIT_FIELD: Final = object()
 
 
-def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
+def _convert_dataclass(node: object, *, redact: bool, published: frozenset[str] | None = None) -> dict[str, Any]:
     """Convert a contract dataclass (or a model dataclass) to a dict.
 
     Private fields (``_``-prefixed) are not part of the published shape —
@@ -1181,6 +1207,11 @@ def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
     does not know instead of passing its fields through verbatim, and an
     owner that publishes by allow-list emits only its listed fields;
     anything unlisted carries the marker.
+
+    ``published`` limits the walk to the fields a record's own lean view
+    publishes (`structure.md` SR-1.8): a parsed structure's ``index`` and
+    ``raw`` stay out of the redacted payload exactly as they stay out of
+    the lean view (fix round P.5c).
     """
     owner = redaction.owner_of(node)
     if redaction.refuses_serialisation(owner):
@@ -1196,6 +1227,8 @@ def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
         out["type"] = tag
     for field_ in fields(cast("Any", node)):
         # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
+        if published is not None and field_.name not in published:
+            continue
         value = _dataclass_field(node, field_, owner=owner, redact=redact)
         if value is not _OMIT_FIELD:
             out[field_.name] = value
@@ -1232,7 +1265,7 @@ def _dataclass_field(node: object, field_: Any, *, owner: str, redact: bool) -> 
         # Same shape, same names, marker: an unlisted field — including one
         # the record grows later — never carries a value onward.
         return redaction.REDACTION_MARKER
-    return _convert(value, redact=redact, owner=owner, container=field_.name)
+    return _convert(value, redact=redact, owner=owner, container=field_.name, entries=redact)
 
 
 def _refuse_foreign(node: object) -> Any:
