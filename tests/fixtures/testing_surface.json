@@ -8,11 +8,11 @@
   "`dirmods`: the public names `dir(aioloxone.testing)` listed - its own names",
   "  plus the submodules its imports bound on the package, `encoding` among them.",
   "`allowed_additions`: names the surface may gain later; empty today.",
-  "`encoding`: the submodule a bare import must still bind, for `kit.encoding`.",
+  "`encoding`: the kind of object a bare import must bind as `kit.encoding`.",
   "`encode_header`: the `__name__` that encoder must report.",
   "`tests/test_import_weight.py` compares a fresh interpreter against this file."
  ],
- "encoding": "encoding",
+ "encoding": "module",
  "encode_header": "encode_header",
  "allowed_additions": [],
  "base": "main@df2bc7d",

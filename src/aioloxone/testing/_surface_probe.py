@@ -1,99 +1,83 @@
-"""Print what ``import aioloxone.testing as kit`` gives a fresh interpreter.
+"""Print what a bare ``import aioloxone.testing`` gives a fresh interpreter.
 
-Run as a script in a subprocess (``python -E -s -m aioloxone.testing._surface_probe``)
-by ``tests/test_import_weight.py``; it answers the questions the package's own
-tests cannot answer in-process, where earlier tests have already imported the
-kit (see that module):
+``tests/test_import_weight.py`` runs this module as a script
+(``python -E -s -m aioloxone.testing._surface_probe``) because the package's own
+test process cannot answer the question: the root ``conftest.py`` imports
+``aioloxone.testing`` (and with it every kit submodule) before any test runs.
 
-* which top-level ``aioloxone`` modules a bare ``import aioloxone.testing``
-  loads;
-* whether every name in ``aioloxone.testing.__all__`` resolves on the package,
-  and what ``kit.encoding`` is.
+The report is one JSON document:
 
-``tests/fixtures/testing_surface.json`` holds the *manifest*: the names
-``aioloxone.testing`` exposed on ``main`` when WP-L.10 started, recorded there
-before the encoders moved out of the kit. The manifest is the oracle of the
-test; this probe only reports. An unreadable manifest is reported, not treated
-as an empty surface.
+``importable``
+    whether ``aioloxone.testing`` resolves at all;
+``dirmods``
+    every top-level ``aioloxone`` module a bare ``import aioloxone.testing``
+    put in ``sys.modules``;
+``recorded``
+    the manifest ``tests/fixtures/testing_surface.json``: what a fresh
+    interpreter saw on ``main`` before the encoders moved out of the kit;
+``surface``
+    the package after that import: ``__all__`` in declared order, the public
+    names ``dir()`` lists, which ``__all__`` names resolve, what ``kit.encoding``
+    is and what its ``encode_header`` calls itself.
 
-Every value is a ``str``, a ``bool``, ``None`` or a list of those, so one JSON
-document carries the whole answer. The probe imports nothing but the standard
-library and the kit.
+The manifest is the test's oracle; this probe only reports. The probe ships
+inside the package so a consumer can print the same report.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import re
 import sys
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from types import ModuleType
 
-MANIFEST_PATH: Final = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "testing_surface.json"
 
-
-def encode_header_name(module: ModuleType | None) -> str | None:
-    """Return the ``__name__`` of ``module.encode_header``, or ``None`` when it is not exposed."""
-    attribute = getattr(module, "encode_header", None)
-    return attribute.__name__ if attribute is not None else None
-
-
-def surface(kit: ModuleType | None) -> dict[str, Any] | None:
-    """Return the package surface (``__all__``, resolved names, ``dirmods``, ``encoding``)."""
-    if kit is None:
-        return None
+def _encoding_state(kit: ModuleType) -> dict[str, str | None] | None:
+    """Return ``kit.encoding``'s type and its ``encode_header`` ``__name__``; ``None`` when unbound."""
     encoding = getattr(kit, "encoding", None)
+    if encoding is None:
+        return None
+    attribute = getattr(encoding, "encode_header", None)
+    return {"type": type(encoding).__name__, "encode_header": None if attribute is None else attribute.__name__}
+
+
+def _surface(kit: ModuleType) -> dict[str, Any]:
+    """Return ``kit``'s exported names, public ``dir()`` and ``encoding`` state."""
+    exported = list(kit.__all__)
     return {
-        "dunder_all": list(getattr(kit, "__all__", ())),
+        "all": exported,
         "dirmods": sorted(name for name in dir(kit) if not name.startswith("_")),
-        "encode_header": encode_header_name(encoding),
-        "encoding": None if encoding is None else type(encoding).__name__,
-        "names": sorted(name for name in getattr(kit, "__all__", ()) if hasattr(kit, name)),
+        "encoding": _encoding_state(kit),
+        "names": sorted(name for name in exported if hasattr(kit, name)),
     }
 
 
-def manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
-    """Return the recorded ``main`` surface from *path*; ``{"error": …}`` when unreadable."""
+def _manifest() -> Any:
+    """Return the recorded ``main`` surface, or an error string when it is not readable."""
+    from pathlib import Path  # noqa: PLC0415 - only this branch needs the file system
+
+    path = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "testing_surface.json"
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return {"error": f"cannot read {path}: {exc}"}
-    try:
-        document = json.loads(text)
-    except ValueError as exc:
-        return {"error": f"{path} is not JSON: {exc}"}
-    if not isinstance(document, dict) or not isinstance(document.get("all"), list):
-        return {"error": f"{path} has no 'all' list"}
-    return document
-
-
-def kit_module() -> ModuleType:
-    """Import ``aioloxone.testing`` and return it, exactly as a consumer would."""
-    import aioloxone.testing as kit  # noqa: PLC0415 - after answer() asks whether it is importable
-
-    return kit
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"unreadable: {exc}"
 
 
 def report() -> dict[str, Any]:
-    """Return the whole answer: importability, manifest, package surface, loaded modules."""
-    importable = importlib.util.find_spec("aioloxone.testing") is not None
-    kit = kit_module() if importable else None
-    recorded = manifest()
+    """Return the report described in the module docstring."""
+    import aioloxone.testing as kit  # noqa: PLC0415 - the import under test; see the module docstring
+
     return {
-        "dirmods": sorted(name for name in sys.modules if re.match(r"aioloxone", name)),
-        "error": recorded.get("error"),
-        "exposed": recorded.get("all"),
-        "importable": importable,
-        "surface": surface(kit),
+        "dirmods": sorted(name for name in sys.modules if name == "aioloxone" or name.startswith("aioloxone.")),
+        "recorded": _manifest(),
+        "surface": _surface(kit),
     }
 
 
 def main() -> int:
-    """Print the report as one JSON document; see :func:`report`."""
+    """Print :func:`report` as JSON and exit 0."""
     json.dump(report(), sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
     return 0

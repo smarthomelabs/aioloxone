@@ -28,14 +28,14 @@ with it ``server``, ``corpus`` and the rest. In-process, every
 test took, so a check for "the kit did not load" could never fail and a check
 for "the surface" could never see a bare import at all — it would read
 ``conftest``'s import, not the one under test. Each probe therefore runs
-``sys.executable`` with ``-E -s``: ``-E``
-ignores ``PYTHON*`` environment variables (``PYTHONPATH`` cannot put a module in
-place of the one under test) and ``-s`` drops the user site directory. Neither
-flag is a full isolation — the interpreter can still pick up a system
-``sitecustomize`` or a ``.pth`` file and run site hooks, and the fixtures
-installed beside it are still importable — which is why the import-weight check
-reads ``sys.modules`` rather than trusting the launch, and why the surface
-check compares against a manifest instead of trusting one process on one day.
+``sys.executable`` with ``-E -s``: ``-E`` ignores ``PYTHON*`` environment
+variables (``PYTHONPATH`` cannot put another module in place of the one under
+test) and ``-s`` drops the user site directory. Neither flag is full isolation:
+the interpreter can still run a system ``sitecustomize`` or a ``.pth`` file,
+and whatever sits next to the interpreter in site-packages stays importable —
+which is why the import-weight check reads ``sys.modules`` after the import
+rather than trusting the launch, and the surface check compares one process's
+answer against a manifest recorded from another.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ print(" ".join(sorted(name for name in sys.modules if name.startswith("aioloxone
 
 
 def _run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run *arguments* in a fresh interpreter launched with ``-E -s``; see the module docstring."""
+    """Run *arguments* in a fresh ``-E -s`` interpreter; see the module docstring."""
     return subprocess.run(
         [sys.executable, "-E", "-s", *arguments],
         capture_output=True,
@@ -69,22 +69,22 @@ def _run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _modules_after_import(module: str) -> set[str]:
-    """Import ``module`` in a fresh interpreter and return the ``aioloxone`` modules it loaded."""
+def _kit_modules_loaded_by(module: str) -> list[str]:
+    """Import ``module`` in a fresh interpreter and return the kit modules it loaded."""
     result = _run(["-c", _PROBE.format(module=module)])
     assert result.returncode == 0, result.stderr
-    return set(result.stdout.split())
-
-
-def _kit_modules_loaded_by(module: str) -> list[str]:
-    """Return the kit modules importing ``module`` loaded; empty when it stayed kit-free."""
-    loaded = _modules_after_import(module)
+    loaded = set(result.stdout.split())
     assert module in loaded, "the probe did not import the module it asks about"
     return sorted(name for name in loaded if name == KIT_PREFIX or name.startswith(f"{KIT_PREFIX}."))
 
 
 def _surface() -> dict[str, Any]:
-    """Return the probe's report from a fresh interpreter, or fail with its stderr."""
+    """Return the probe's report from a fresh interpreter; fail with its stderr.
+
+    The report carries the manifest the probe read next to the surface it
+    measured, so the caller compares against the same document (see
+    :func:`_recorded`).
+    """
     result = _run(["-m", PROBE_MODULE])
     assert result.returncode == 0, result.stderr
     report: dict[str, Any] = json.loads(result.stdout)
@@ -92,16 +92,20 @@ def _surface() -> dict[str, Any]:
 
 
 def _manifest() -> dict[str, Any]:
-    """Return the recorded ``main`` surface; the fixture must be readable and well-formed."""
+    """Return the recorded ``main`` surface; the fixture must exist and carry the keys used below."""
     document: dict[str, Any] = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     for key in ("all", "dirmods", "encoding", "encode_header", "allowed_additions"):
         assert key in document, f"{MANIFEST_PATH.name} has no {key!r}"
+    assert isinstance(document["allowed_additions"], list), "allowed_additions must be a list"
     return document
 
 
-def _allowed(manifest: dict[str, Any]) -> list[str]:
-    """Return the names the manifest permits the surface to gain."""
-    return list(manifest.get("allowed_additions", ()))
+def _recorded(report: dict[str, Any]) -> dict[str, Any]:
+    """Check the probe read this repository's manifest and return the manifest it read there."""
+    recorded = report["recorded"]
+    assert isinstance(recorded, dict), f"the probe could not read the manifest: {recorded}"
+    assert recorded == _manifest(), "the probe read a different manifest than this test"
+    return recorded
 
 
 def test_the_anonymiser_never_imports_the_test_kit() -> None:
@@ -114,47 +118,43 @@ def test_the_protocol_encoders_never_import_the_test_kit() -> None:
     assert _kit_modules_loaded_by("aioloxone.protocol.encoding") == []
 
 
-def test_a_bare_kit_import_still_exposes_the_encoding_submodule() -> None:
+def test_a_bare_kit_import_binds_the_encoding_submodule() -> None:
     """``kit.encoding.encode_header`` worked on ``main`` and must keep working (L.10b item 1)."""
     report = _surface()
-    assert report["error"] is None, report["error"]
-    assert report["importable"] is True, "`import aioloxone.testing` fails in a fresh interpreter"
+    manifest = _recorded(report)
     encoding = report["surface"]["encoding"]
-    assert encoding == "module", f"a bare `import aioloxone.testing as kit` bound kit.encoding to {encoding!r}"
-    assert report["surface"]["encode_header"] == _manifest()["encode_header"]
+    assert encoding is not None, "a bare `import aioloxone.testing as kit` left kit.encoding unbound"
+    assert encoding["type"] == "module", f"kit.encoding is a {encoding['type']}, not the module main bound"
+    assert encoding["encode_header"] == manifest["encode_header"]
 
 
-def test_a_bare_kit_import_exposes_every_name_the_package_publishes() -> None:
-    """Every entry of ``__all__`` resolves on the package itself, lazy harness names included."""
+def test_a_bare_kit_import_resolves_every_published_name() -> None:
+    """Every entry of ``__all__`` resolves on the package, lazy harness names included."""
     report = _surface()
-    assert report["error"] is None, report["error"]
     surface = report["surface"]
-    assert surface["names"] == sorted(surface["dunder_all"]), "a name of __all__ does not resolve on the package"
+    assert surface["all"] == _recorded(report)["all"]
+    assert surface["names"] == sorted(surface["all"]), "a name of __all__ does not resolve on the package"
 
 
 def test_the_kit_surface_is_what_main_exposed() -> None:
     """The manifest recorded from ``main`` is the oracle: nothing lost, nothing gained unannounced."""
-    manifest = _manifest()
     report = _surface()
-    assert report["error"] is None, report["error"]
+    manifest = _recorded(report)
     surface = report["surface"]
-    assert report["exposed"] == manifest["all"], "`aioloxone.testing.__all__` lost or reordered a name"
-    assert surface["dunder_all"] == manifest["all"]
+    assert surface["all"] == manifest["all"], "`aioloxone.testing.__all__` lost or reordered a name"
     assert surface["names"] == sorted(manifest["all"]), "a name main exposed does not resolve any more"
-    allowed = _allowed(manifest)
     lost = sorted(set(manifest["dirmods"]) - set(surface["dirmods"]))
-    gained = sorted(set(surface["dirmods"]) - set(manifest["dirmods"]) - set(allowed))
+    gained = sorted(set(surface["dirmods"]) - set(manifest["dirmods"]) - set(manifest["allowed_additions"]))
     assert lost == [], "the bare import exposes fewer names than main did"
     assert gained == [], "the bare import exposes names main did not"
 
 
 def test_the_kit_still_binds_the_submodules_main_bound() -> None:
     """``kit.corpus``, ``kit.replay``, ``kit.server``, ``kit.structures`` and ``kit.encoding`` stay bound."""
-    manifest = _manifest()
     report = _surface()
-    assert report["error"] is None, report["error"]
+    manifest = _recorded(report)
     bound = set(report["surface"]["dirmods"])
     recorded = set(manifest["dirmods"]) - set(manifest["all"])
     assert recorded, "the manifest lists no submodules; it was recorded wrongly"
     assert sorted(recorded - bound) == [], "a submodule the bare import used to bind is gone"
-    assert manifest["encoding"] in bound
+    assert "encoding" in bound
