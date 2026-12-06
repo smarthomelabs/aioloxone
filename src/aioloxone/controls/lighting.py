@@ -677,11 +677,11 @@ def plan_temp_turn_on(
 def _scene_number(key: object) -> int | None:
     """Read one ``sceneList`` key as a scene number, exactly (review m23).
 
-    The key is a scene *id* delivered as text, so it is parsed with exact
-    integrality: no detour through a float may round a near-miss such as
-    ``"1.0000000000000001"`` into scene 1, and a large id keeps its identity
-    past ``2**53``.  A key that is not a whole-number spelling names no
-    scene.
+    A ``sceneList`` key carries a scene *id* as text (a JSON object's keys
+    are text), so it is parsed with exact integrality: no detour through a
+    float may round a near-miss such as ``"1.0000000000000001"`` into scene
+    1, and a large id keeps its identity past ``2**53``.  A key that is not
+    a whole-number spelling names no scene.
     """
     if isinstance(key, bool):
         return None
