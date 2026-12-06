@@ -23,11 +23,15 @@ every one of them is hashable and shareable between threads.
 
 from __future__ import annotations
 
+import inspect
 import re
+import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
+from functools import cache, partial
+from types import MappingProxyType
 from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
@@ -967,8 +971,9 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     it **before** anything is walked (`structure.md` SR-1.8), so a parsed
     structure publishes what it says it publishes and never its raw document;
     under ``redact=True`` no view is asked: only the library's own record
-    types, exactly, are published by their declared fields, and a consumer's
-    subclass, dataclass or ``to_jsonable()`` is refused (fix round P.5d);
+    classes, by identity, are published by their declared fields, and a
+    consumer's subclass, dataclass, ``to_jsonable()`` or non-built-in scalar
+    or container is refused (fix rounds P.5d and P.5e);
     anything outside the contract raises :class:`TypeError` rather than
     serialising to garbage. Every output validates against
     `schema/contract-v1.json`, and the field names are the Python field names,
@@ -1037,6 +1042,8 @@ def _convert(node: object, *, redact: bool, owner: str, container: str, entries:
         # One marker for the whole value: a marked field is marked whatever shape
         # it carries, and publishing part of an unexpected shape would leak it.
         return redaction.REDACTION_MARKER
+    if redact:
+        _refuse_custom_type(node)
     scalar = _convert_scalar(node)
     if scalar is not _NOT_A_SCALAR:
         return scalar
@@ -1110,39 +1117,192 @@ def _convert_owned_record(node: object) -> Any:
         TypeError: For anything that is not one of the library's own
             registered record types.
     """
+    cls = type(node)
     record = is_dataclass(node) and not isinstance(node, type)
-    if record and _library_owned(type(node)):
+    if record and cls in _library_records():
         return _convert_dataclass(node, redact=True)
     if record and redaction.refuses_serialisation(redaction.owner_of(node)):
-        _refuse_never_serialised(type(node).__name__)
-    if record or _own_lean_view(node) is not None:
-        _refuse_unregistered(type(node).__name__)
+        _refuse_never_serialised(cls.__name__)
+    if record or _declares_lean_view(cls):
+        _refuse_unregistered(cls.__name__)
     return _refuse_foreign(node)
 
 
-def _library_owned(cls: type) -> bool:
-    """Return whether ``cls`` is defined by this library, not by a consumer."""
-    module = cls.__module__
-    return module == "aioloxone" or module.startswith("aioloxone.")
+#: The exact built-in types the shareable walk publishes as data (fix round
+#: P.5e): JSON's scalars and containers, an aware ``datetime``, and the
+#: read-only dict view the parser hands out. A subclass of any of them —
+#: a ``str`` with a view, a ``dict`` that filters, a foreign ``Mapping`` —
+#: is not on this list and is refused before any of its data is read.
+_PLAIN_TYPES: Final[frozenset[type]] = frozenset(
+    {type(None), bool, int, float, str, dict, list, tuple, MappingProxyType, datetime}
+)
+
+#: Exact built-ins the walk refuses with their own message further down
+#: (CG-2's sets, undecoded bytes); they pass the type check unchanged so
+#: their refusal still says why.
+_OWN_REFUSAL_TYPES: Final[frozenset[type]] = frozenset({bytes, bytearray, memoryview, set, frozenset})
+
+#: The built-in bases whose subclasses the shareable walk would otherwise
+#: publish as plain data.
+_DATA_BASES: Final[tuple[type, ...]] = (str, int, float, datetime, Mapping, list, tuple)
+
+
+def _refuse_custom_type(node: object) -> None:
+    """Refuse, under ``redact=True``, a value whose exact type is not one the walk knows.
+
+    The threat model (`docs/contract.md` §Serialisation): redaction protects
+    against **accidental** exposure of what flows through the library's own
+    types and documented paths; it is not a sandbox against consumer code
+    written to defeat it. Within that, the check is fail-closed and cheap: it
+    reads only ``type(node)``, so no consumer method, property or
+    ``__getitem__`` runs before the refusal, and the refusal names only the
+    class.
+
+    Args:
+        node: A value the shareable walk is about to publish.
+
+    Raises:
+        TypeError: For a subclass of a built-in scalar or container, a foreign
+            ``Mapping``, or an object declaring its own ``to_jsonable`` that
+            is not one of the library's records. A dataclass and anything
+            else unknown fall through to :func:`_convert_owned_record`, which
+            refuses them with the record or contract message.
+    """
+    cls = type(node)
+    if cls in _PLAIN_TYPES or cls in _OWN_REFUSAL_TYPES or cls in _library_records() or cls in _library_enums():
+        return
+    if is_dataclass(cls):
+        return
+    if issubclass(cls, _DATA_BASES) or _declares_lean_view(cls):
+        _refuse_unregistered(cls.__name__)
+
+
+@cache
+def _library_records() -> frozenset[type]:
+    """Return the library's own record classes: the registry, by class identity.
+
+    A record is registered only when ``type(obj)`` **is** one of these class
+    objects (fix round P.5e) — never by its module name or any other label a
+    class can carry. The contract's own dataclasses, the structure model's
+    records, every registered control type with the two control classes
+    outside that table (the central base and the light-controller circuit
+    view), and the address and crypto
+    records whose debug reprs hide fields. The secured-details records are not
+    here: they are refused in every mode by owner.
+
+    Imported on first use because those modules import this one.
+    """
+    from aioloxone.controls import CONTROL_TYPES  # noqa: PLC0415 - controls imports this module
+    from aioloxone.controls.lighting import LightControllerSwitch  # noqa: PLC0415 - see above
+    from aioloxone.controls.security import NfcAccessEvent  # noqa: PLC0415 - see above
+    from aioloxone.controls.shading import Central  # noqa: PLC0415 - see above
+    from aioloxone.controls.system import MessageCenter  # noqa: PLC0415 - see above
+    from aioloxone.protocol.crypto import Salt, SessionKey  # noqa: PLC0415 - protocol imports this module
+    from aioloxone.structure.locks import Restrictions  # noqa: PLC0415 - see above
+    from aioloxone.structure.model import (  # noqa: PLC0415 - see above
+        Category,
+        Control,
+        CurrentUser,
+        GlobalStates,
+        MessageCenterEntry,
+        MsInfo,
+        Room,
+        StatisticInfo,
+        StatisticOutput,
+        Structure,
+        WeatherServerInfo,
+    )
+    from aioloxone.structure.units import FormatInfo  # noqa: PLC0415 - see above
+    from aioloxone.transport.cloud import DialTarget  # noqa: PLC0415 - transport imports this module
+    from aioloxone.transport.http import ApiKeyInfo  # noqa: PLC0415 - see above
+
+    return frozenset(
+        {
+            *_CONTRACT_RECORDS,
+            *CONTROL_TYPES.values(),
+            ApiKeyInfo,
+            Category,
+            Central,
+            Control,
+            CurrentUser,
+            DialTarget,
+            FormatInfo,
+            GlobalStates,
+            LightControllerSwitch,
+            MessageCenter,
+            MessageCenterEntry,
+            MsInfo,
+            NfcAccessEvent,
+            Restrictions,
+            Room,
+            Salt,
+            SessionKey,
+            StatisticInfo,
+            StatisticOutput,
+            Structure,
+            WeatherServerInfo,
+        }
+    )
+
+
+@cache
+def _library_enums() -> frozenset[type]:
+    """Return the enums defined beside the registered records, by class identity.
+
+    A record's field may hold one of the library's enums (a temperature
+    unit, a Miniserver generation, a hash algorithm); its value is fixed in
+    the library's code. The enums are read from the namespaces of the modules
+    that define the registered records, so only the class object defined
+    there counts.
+    """
+    found: set[type] = set()
+    for record in _library_records():
+        module = sys.modules[record.__module__]
+        found.update(
+            value
+            for value in vars(module).values()
+            if isinstance(value, type) and issubclass(value, Enum) and value.__module__ == module.__name__
+        )
+    return frozenset(found)
+
+
+def _declares_lean_view(cls: type) -> bool:
+    """Return whether ``cls`` declares a ``to_jsonable`` of any kind, without running it.
+
+    :func:`inspect.getattr_static` reads the class dictionaries only: a
+    property, a descriptor or a ``__getattr__`` is never executed by asking
+    (fix round P.5e — a descriptor that raised put its message, and the value
+    in it, into the refusal).
+    """
+    return inspect.getattr_static(cls, "to_jsonable", None) is not None
 
 
 def _own_lean_view(node: object) -> Callable[[], object] | None:
     """Return the node's own ``to_jsonable()`` when it contributes one.
+
+    Only a plain function defined on the node's class counts, found without
+    running anything (:func:`inspect.getattr_static`): a property or another
+    descriptor spelled ``to_jsonable`` is not a view and is never executed by
+    the lookup, so the object is refused as outside the contract instead
+    (fix round P.5e).
 
     Args:
         node: The object reached by the walk.
 
     Returns:
         The bound method, or ``None`` when the object has no view of its own.
-        The contract's own shapes are excluded: their field names are the
-        schema's field names, so they are walked by :func:`_convert_dataclass`
-        and a ``to_jsonable`` added to one of them could not bypass the shape
-        `schema/contract-v1.json` pins.
+        The contract's own shapes are excluded, by class identity: their
+        field names are the schema's field names, so they are walked by
+        :func:`_convert_dataclass` and a ``to_jsonable`` added to one of them
+        could not bypass the shape `schema/contract-v1.json` pins.
     """
-    if type(node).__module__ == __name__:
+    cls = type(node)
+    if cls in _CONTRACT_RECORDS:
         return None
-    lean = getattr(node, "to_jsonable", None)
-    return cast("Callable[[], object]", lean) if callable(lean) else None
+    view = inspect.getattr_static(cls, "to_jsonable", None)
+    if not inspect.isfunction(view):
+        return None
+    return cast("Callable[[], object]", partial(view, node))
 
 
 def _convert_scalar(node: object) -> Any:
@@ -1381,8 +1541,9 @@ def _refuse_unregistered(name: str) -> None:
     msg = (
         f"to_jsonable: a {name} has no registered redaction owner, so it has no redacted"
         " payload (default-deny, owner ruling 2026-12-06, docs/contract.md §Serialisation:"
-        " only aioloxone's own record types, exactly, are published, and a subclass or a"
-        " custom to_jsonable() is refused); pass the plain values you mean"
+        " only aioloxone's own record classes, exactly, are published, and a subclass, a"
+        " custom to_jsonable() or a custom container or scalar is refused); pass the plain"
+        " values you mean"
     )
     raise TypeError(msg)
 
@@ -1463,3 +1624,13 @@ def _refuse_never_serialised(name: str) -> None:
         " record's own accessor and never publish it"
     )
     raise TypeError(msg)
+
+
+#: The contract's own dataclasses, as class objects (fix round P.5e): the
+#: classes defined in this module's namespace, so a consumer class that
+#: merely names this module is not one of them.
+_CONTRACT_RECORDS: Final[frozenset[type]] = frozenset(
+    value
+    for value in tuple(globals().values())
+    if isinstance(value, type) and is_dataclass(value) and value.__module__ == __name__
+)

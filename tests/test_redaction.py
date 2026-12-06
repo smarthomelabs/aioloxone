@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import ast
 import json
-from dataclasses import dataclass, fields
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -1161,6 +1162,41 @@ def test_the_never_shown_floor_marks_a_field_no_table_marks(monkeypatch: pytest.
     assert payload["image"] == "not-on-the-floor"
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FloorProbe:
+    """A record with a floor-named field per text name; registered only inside the test."""
+
+    uuid: str = UUID
+    name: str = "PERSONAL-name-SENTINEL"
+    message: str = "PERSONAL-message-SENTINEL"
+    title: str = "PERSONAL-title-SENTINEL"
+
+
+@pytest.mark.parametrize("floor_name", ["name", "message", "title"])
+def test_the_never_shown_floor_marks_each_text_name_on_its_own(
+    floor_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each of ``name``, ``message`` and ``title`` is on the floor in its own right (fix round P.5e).
+
+    The probe record is registered and allow-lists every field, and no table
+    marks any of them, so only the floor stands between each value and the
+    payload: removing any one name from the floor fails its own case.
+    """
+    from aioloxone import contract
+
+    registry = contract._library_records() | {FloorProbe}  # noqa: SLF001 - the test registers one probe record
+    monkeypatch.setattr(contract, "_library_records", lambda: registry)
+    monkeypatch.setitem(
+        cast("dict[str, frozenset[str]]", redaction._ALLOWED_FIELDS),  # noqa: SLF001 - the test edits one rule table to isolate another rule
+        "floor_probe",
+        frozenset({"uuid", "name", "message", "title"}),
+    )
+    assert not is_marked("floor_probe", floor_name)
+    payload = redact(FloorProbe())
+    assert payload[floor_name] == REDACTION_MARKER
+    assert payload["uuid"] == UUID
+
+
 def test_a_consumer_target_subclass_with_a_metadata_dict_is_refused() -> None:
     """P.5c finding 1's probe: a ``Target`` subclass carrying an ordinary mapping field.
 
@@ -1258,7 +1294,11 @@ def test_a_secret_record_publishes_exactly_its_visible_fields(cls: type[object])
     it. ``Target`` publishes by marks, not by an allow-list, and is not
     covered here.
     """
-    payload = redact(_probe(cls))
+    probe = _probe(cls)
+    # The record publishes by allow-list, not by its marks alone: deleting
+    # its list would leave a field it grows later unmarked (fix round P.5e).
+    assert redaction.has_allow_list(owner_of(probe)), cls.__name__
+    payload = redact(probe)
     shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
     assert shown == _VISIBLE_FIELDS[cls.__name__]
     # What the record's own repr shows is exactly what its payload shows.
@@ -1650,3 +1690,185 @@ def test_the_raw_media_server_section_is_still_marked_whole() -> None:
     assert payload == {
         "mediaServer": {"aa:bb": {"host": REDACTION_MARKER, "nested": [REDACTION_MARKER, {"x": REDACTION_MARKER}]}}
     }
+
+
+# ---------------------------------------------------------------------------------------
+# Fix round P.5e: registration by class identity, exact built-ins, no descriptor runs
+# ---------------------------------------------------------------------------------------
+
+
+def test_a_consumer_target_subclass_labelled_with_the_library_module_is_refused() -> None:
+    """P.5d review finding 2: a class's module label does not make it the library's.
+
+    A consumer ``Target`` subclass whose ``__module__`` names the contract
+    module went through as a target in P.5d and published its metadata.
+    Registration is by class identity now.
+    """
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class LabelledTarget(Target):
+        metadata: dict[str, Any]
+
+    LabelledTarget.__module__ = "aioloxone.contract"
+    record = LabelledTarget(host="h.invalid", port=1, metadata={"private": SENTINEL})
+    _assert_refused_everywhere(record, "LabelledTarget")
+
+
+def test_a_consumer_room_labelled_with_the_library_module_is_refused_inside_a_snapshot() -> None:
+    """P.5d review finding 2's second probe: a labelled room in a typed room map, in a snapshot."""
+    from aioloxone.contract import Snapshot
+    from aioloxone.structure.model import Room, Structure
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class LabelledRoom(Room):
+        pass
+
+    LabelledRoom.__module__ = "aioloxone.structure.model"
+    LabelledRoom.__qualname__ = "Room"
+    room = LabelledRoom(uuid=UUID, name="x", image=SENTINEL)
+    snapshot = Snapshot(structure=Structure(rooms={UUID: room}), states={})
+    _assert_refused_everywhere(snapshot, "LabelledRoom")
+
+
+#: Consumer containers and scalars whose own view would leave the private value
+#: out; the shareable walk published the value through the built-in data paths
+#: until fix round P.5e (review finding 3).
+class _ViewDict(dict[str, Any]):
+    def to_jsonable(self) -> dict[str, Any]:
+        return {}
+
+
+class _ViewList(list[Any]):
+    def to_jsonable(self) -> list[Any]:
+        return []
+
+
+class _ViewTuple(tuple[Any, ...]):
+    __slots__ = ()
+
+    def to_jsonable(self) -> list[Any]:
+        return []
+
+
+class _ViewStr(str):
+    __slots__ = ()
+
+    def to_jsonable(self) -> str:
+        return ""
+
+
+class _PlainSubDict(dict[str, Any]):
+    """A dict subclass with no view at all: still not an exact built-in."""
+
+
+class _ForeignMapping(Mapping[str, Any]):
+    """A ``Mapping`` that is not a dict; its ``__getitem__`` must never run."""
+
+    def __init__(self, inner: dict[str, Any]) -> None:
+        self._inner = inner
+        self.reads = 0
+
+    def __getitem__(self, key: str) -> Any:
+        self.reads += 1
+        return self._inner[key]
+
+    def __iter__(self) -> Iterator[str]:
+        self.reads += 1
+        return iter(self._inner)
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+
+def _custom_value(name: str) -> object:
+    """Build the consumer value ``name`` names, each holding the private sentinel."""
+    from aioloxone.structure.model import Room
+
+    values: dict[str, Any] = {
+        "_ViewDict": lambda: _ViewDict(private=SENTINEL),
+        "_ViewList": lambda: _ViewList([SENTINEL]),
+        "_ViewTuple": lambda: _ViewTuple((SENTINEL,)),
+        "_ViewStr": lambda: _ViewStr(SENTINEL),
+        "_PlainSubDict": lambda: _PlainSubDict(private=SENTINEL),
+        "_ForeignMapping": lambda: _ForeignMapping({UUID: Room(uuid=UUID, name=SENTINEL, image=SENTINEL)}),
+    }
+    return values[name]()
+
+
+@pytest.mark.parametrize(
+    "name", ["_ViewDict", "_ViewList", "_ViewTuple", "_ViewStr", "_PlainSubDict", "_ForeignMapping"]
+)
+def test_a_custom_container_or_scalar_is_refused_before_its_data_is_read(name: str) -> None:
+    """P.5d review finding 3: exact built-ins only, refused before any data path."""
+    value = _custom_value(name)
+    _assert_refused_everywhere(value, name)
+    if isinstance(value, _ForeignMapping):
+        assert value.reads == 0
+
+
+def test_the_exact_built_ins_and_the_parsers_read_only_views_still_publish() -> None:
+    """The type check keeps plain wrappers and the model's own representations."""
+    from types import MappingProxyType
+
+    plain = {"a": [1, 2.5, True, None, "x"], "b": (1,), "c": MappingProxyType({"d": "e"})}
+    assert redact(plain) == {"a": [1, 2.5, True, None, "x"], "b": [1], "c": {"d": "e"}}
+    structure = parse_structure(_marked_names_document())
+    assert isinstance(structure.rooms, MappingProxyType)
+    assert SENTINEL not in json.dumps(redact(structure))
+
+
+class _DescriptorView:
+    """``to_jsonable`` behind a descriptor whose evaluation raises with a value in it."""
+
+    runs = 0
+
+    @property
+    def to_jsonable(self) -> Any:
+        type(self).runs += 1
+        raise TypeError(SENTINEL)
+
+
+def test_a_descriptor_backed_view_is_never_executed_and_never_quoted() -> None:
+    """P.5d review finding 4: asking for a lean view runs no consumer descriptor.
+
+    The redacted APIs refuse the class by name at every depth; the unredacted
+    walk does not treat a descriptor as a view and refuses the object as
+    outside the contract. The descriptor never runs, so its message — and
+    the value in it — never reaches the error.
+    """
+    _DescriptorView.runs = 0
+    _assert_refused_everywhere(_DescriptorView(), "_DescriptorView")
+    for wrapped in (_DescriptorView(), {"x": [_DescriptorView()]}):
+        with pytest.raises(TypeError, match="_DescriptorView is not part of the contract") as refused:
+            to_jsonable(wrapped)
+        assert SENTINEL not in str(refused.value)
+        assert SENTINEL not in repr(refused.value.args)
+    assert _DescriptorView.runs == 0
+
+
+def test_the_record_registry_is_every_library_record_with_a_registered_owner() -> None:
+    """The identity registry and the owner tables describe the same records.
+
+    Every dataclass defined in an ``aioloxone`` module whose owner is
+    registered — apart from the two refused in every mode — is in the
+    registry, and the registry holds nothing else.
+    """
+    import importlib
+    import inspect
+
+    import aioloxone
+    from aioloxone import contract
+
+    root = Path(aioloxone.__file__).parent
+    found: set[type] = set()
+    for path in sorted(root.rglob("*.py")):
+        parts = path.relative_to(root.parent).with_suffix("").parts
+        if parts[-1] == "__main__":
+            continue
+        module = importlib.import_module(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+        for value in vars(module).values():
+            if inspect.isclass(value) and value.__module__ == module.__name__ and is_dataclass(value):
+                owner = owner_of(object.__new__(value))
+                if redaction.has_registered_owner(owner) and not redaction.refuses_serialisation(owner):
+                    found.add(value)
+    assert contract._library_records() == found  # noqa: SLF001 - the registry is private on purpose
