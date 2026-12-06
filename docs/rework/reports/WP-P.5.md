@@ -429,3 +429,145 @@ Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `5d97aa2`):
 3. G8 (owner resolution by class name) is pre-existing. The review asked for
    no action, and none was taken.
 4. Not verified: Python 3.13 (the venv is 3.14).
+
+# P.5c — fix round for the P.5b re-review (2026-12-06)
+
+Input: `P.5b-review.md` (FIX FIRST), blocker 1 and minor 2. The review's
+permission-denied failures came from its sandbox (loopback sockets), not from
+the branch; this round's runs had loopback and show none. Two commits on
+`wp/P.5-redaction`, on top of `481f4de`, plus this report.
+
+| Item | Commit | Test(s) |
+|---|---|---|
+| 1 (CRITICAL) structure fields reach shareable payloads | `fc845f8` | `tests/test_redaction.py::test_a_typed_floor_field_inside_a_structure_carries_the_marker`, `::test_a_typed_floor_field_inside_a_snapshot_structure_carries_the_marker`, `::test_parsed_names_under_a_colliding_key_never_reach_the_payload`, `::test_a_lean_view_under_a_colliding_key_keeps_its_section_owner`, `::test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text`, `::test_real_control_states_publish_their_uuids_under_floor_spelled_names`, `::test_a_structure_subclass_is_judged_by_the_structure_allow_list`, `::test_the_entry_sections_are_the_structure_record_maps`, `::test_the_redacted_structure_keeps_the_lean_view_shape` |
+| 2 G4 parity both directions, narrower docstring | `afcd30a` | `tests/test_redaction.py::test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker[*]` (6 cases) |
+
+## 1. Blocker 1 — the structure is redacted as typed records (`fc845f8`)
+
+What changed:
+
+* `contract._convert_object`: under `redact=True`, a dataclass with a lean
+  view **and a registered owner** is walked with `_convert_dataclass`. The
+  walk is limited to the field names its own lean view returns
+  (`published=frozenset(view)`), so the lean-field exclusions (`raw` and
+  `index` on the structure; `raw` and `details` on a control through the
+  existing raw-block rule) are reused, not restated. The unredacted path
+  still returns the lean view, unchanged. A foreign object with a lean view
+  and no registered owner keeps the old path. That is
+  `tests/test_contract.py::test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked`,
+  still green.
+* `redaction._ALLOWED_FIELDS` gains `structure` (the ten lean-view fields)
+  and `global_states` (`states`). These are the two structure-model records
+  that had no owner, because they never reached the dataclass walk before.
+* Mapping fields of a typed record (`entries=redact` from
+  `_dataclass_field`) hold data keys. Each value stays under the record's
+  owner with an empty container, so a state named `name` or `title` keeps
+  its uuid, and a room under `token_data` is still judged as a `Room` by its
+  class.
+* Caller dicts keep the owner-hint rules, with one change. The new public
+  `redaction.holds_entries(container)` names the structure's entry sections
+  (`rooms`, `categories`, `controls`, `all_controls`, `message_center`). An
+  entry key inside one of them no longer overrides the section's owner. The
+  set is pinned against the `Mapping[str, <dataclass>]` fields of
+  `Structure`, found with `typing.get_type_hints`.
+* `redaction._CLASS_OWNERS` includes the allow-listed owners. A
+  `@dataclass` subclass of `Structure`, or of any allow-listed record, now
+  resolves to its base's list. Before this, it resolved to its own
+  unregistered name. For `Structure` that meant the old dict path, and the
+  field it grew plus every typed room inside it leaked (my probe, the same
+  class as finding 1). Other allow-listed records were refused, and their
+  subclasses now publish with markers.
+
+Failing on `481f4de`: all eight item-1 tests above, run with
+`PYTHONPATH=<git archive 481f4de>/src`, gave `8 failed, 118 passed`. The
+shape guard `test_the_redacted_structure_keeps_the_lean_view_shape` passes on
+both, as intended.
+
+Non-vacuous. Each mutant was applied to the worktree, the redaction and
+contract suites were run, and the file was restored:
+
+* `Non-vacuous: reverting the typed walk in _convert_object fails` the two
+  typed-floor tests, `test_parsed_names_under_a_colliding_key_never_reach_the_payload`,
+  `test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text`,
+  `test_real_control_states_publish_their_uuids_under_floor_spelled_names`
+  and `test_a_structure_subclass_is_judged_by_the_structure_allow_list`
+  (6 failed).
+* `Non-vacuous: reverting holds_entries in _convert_mapping fails test_a_lean_view_under_a_colliding_key_keeps_its_section_owner`.
+* `Non-vacuous: reverting entries=redact on typed mapping fields fails test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text and test_real_control_states_publish_their_uuids_under_floor_spelled_names`.
+* `Non-vacuous: reverting the allow-listed owners in _CLASS_OWNERS fails test_a_structure_subclass_is_judged_by_the_structure_allow_list`.
+
+Integration probe (the review's device-diagnostics case):
+
+* Setup: a scratch copy of the integration at `2985a71` with one extra test.
+  It took the real `hass` fixture and the B.16 house, plus a room and a
+  `Switch` under file key `token_data`, both named with a sentinel, and
+  state names `active` and `name`. It called `async_get_device_diagnostics`
+  for that device.
+* With the library at `481f4de`: failed,
+  `assert 'P5C-PROJECT-TEXT-SENTINEL' == '[redacted]'`.
+* With this branch: `1 passed`. The control name and room name were the
+  marker, and the `name` state kept its uuid.
+* The library-side mirror is
+  `test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text`.
+  It does what `diagnostics._redacted_control_payload` does:
+  `redacted_payload(structure)["all_controls"][uuid]`.
+
+G2 stays green. The integration's
+`tests/unsupported/test_unsupported.py::test_the_snippet_is_shape_only_and_carries_no_project_text`
+passed in the full integration run below. Real control state maps keep their
+uuids under floor-spelled names (`name`, `title`, `message`, `user`, `host`)
+on both the structure path and the bare-control path.
+
+## 2. Minor 2 — G4 parity both directions (`afcd30a`)
+
+The test now asserts `shown == _VISIBLE_FIELDS[cls.__name__]`, a per-record
+expected set written in the test (its own oracle, not read from
+`_ALLOWED_FIELDS`). The repr check stays. The docstring now names the six
+records and says `Target` publishes by marks and is not covered.
+
+This is a test-only fix, so the test passes on `481f4de`, whose allow-lists
+are right. The defect was the test's blindness:
+`Non-vacuous: dropping "local" from the api_key_info allow-list fails test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker[ApiKeyInfo]`.
+The review measured that the old test passed this same mutant.
+
+## 3. Gates (head `afcd30a`, all `--frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q                 3925 passed in 421.52s (0:07:01), rc 0
+uv run --frozen python scripts/check_coverage.py
+                                          check_coverage: OK - all 62 modules are above 95.00 %., rc 0
+uv run --frozen mypy                      Success: no issues found in 182 source files
+uv run --frozen ruff check                All checks passed!
+uv run --frozen ruff format --check       183 files already formatted
+uv run --frozen prek run --all-files      18 hooks Passed, rc 0
+PROVENANCE_TARGETS="src tests" PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml \
+  uv run --frozen --no-sync scripts/provenance/run_gate.sh
+                                          scan similarity: ran, flagged 1   (tests/controls/test_weather.py, untouched; as in P.5a/P.5b)
+                                          scan citations: ran, flagged 18   (unchanged)
+                                          report-only, rc 0
+```
+
+Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `2985a71`):
+
+* Setup: run in place, read only, with the integration's `.venv`,
+  `PYTHONPATH=~/github/wt/P.5/aioloxone/src`, `PYTHONDONTWRITEBYTECODE=1`,
+  `-p no:cacheprovider` and `--no-cov`. `git status --short` was identical
+  before and after.
+* The override took effect: `aioloxone.redaction.__file__` resolved to this
+  worktree.
+* Result: `2 failed, 2167 passed, 7 skipped in 409.02s`. Both failures,
+  `tests/parity/test_entity_contract.py::test_the_contract_file_is_current`
+  and `tests/parity/test_parity.py::test_the_snapshot_is_the_generator_output`,
+  launch `scripts/gen_*.py` relative to the working directory. That run's
+  cwd was the P.5 directory: `can't open file '.../wt/P.5/scripts/gen_entity_contract.py'`.
+* Rerun of those two with cwd set to the integration: `2 passed`.
+
+## 4. Notes
+
+1. `holds_entries` is a new public name in this unreleased branch, listed in
+   the CHANGELOG with the behaviour changes. One change could surprise a
+   caller: a subclass of an allow-listed record used to be refused and is
+   now published with markers.
+2. No protected path edited and no owner patch queued. Commits carry no
+   trailers. No amend, rebase or push.
+3. Not verified: Python 3.13 (the venv is 3.14).
