@@ -225,11 +225,6 @@ similarity scan — the one this package could have disturbed — is flagged 0.
 - `tests/testing` (+1.0 s) and `tests/transport` are untouched: the brief names
   the three directories, and drifting outside them would have made the before /
   after table harder to defend.
-- `CHANGELOG.md` is not touched: nothing a user of the library sees changed — no
-  public name, no behaviour, no dependency — and the brief holds this package to
-  `tests/` and test configuration. Hard rule 12's changelog line is about what
-  ships; the honest entry here would be "nothing", and an empty one is noise in
-  every future release diff.
 
 ## Questions
 
