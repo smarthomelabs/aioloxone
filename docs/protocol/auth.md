@@ -33,6 +33,7 @@ client                                    Miniserver
   │     ├─ ok ═══════════════════════▶ AUTHENTICATED (Authenticated)
   │     ├─ 401, retry unused ────────▶ retry ONCE with a fresh key, token kept
   │     ├─ 401 again, or 477 ────────▶ drop the token (never kill), one login
+  │     ├─ 423 ──────────────────────▶ FATAL user-disabled, token KEPT (§4.7)
   │     └─ any other code ──▶ token KEPT, pass fails as retryable (§4.7)
   │ stored token? ── NO (or just dropped) ──
   │   jdev/sys/getkey2/{user}   ────────▶   (fenc — owner decision, §7.6)
@@ -186,10 +187,30 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 - **Invalid token** (§4.7, one table): second `401` or `477` → the token
   is **dropped locally, never killed**, and exactly one password login
   runs in the pass; `477` itself is unverified on firmware 17 —
-  LC-A.2-1, and the table is the single place to extend. Any other code,
-  a timeout or a close keeps the token and fails the pass as retryable.
-  A `401` during a **password** login means wrong credentials, not a
-  dead token.
+  LC-A.2-1, and the table is the single place to extend. **`423` is a
+  third kind**: the requesting *user* is disabled, a user fact and not a
+  token fact, so the token is **kept** and the attempt ends in `FAILED`
+  with reason `user-disabled`, never retried — the same mapping and the
+  same class as close `4006`
+  (`auth.py:_token_command_failure`, `_CODE_USER_DISABLED`; §4.7 row 3,
+  §4.10 rows `token-check.423`/`refreshing.423`, §8.4). Any other code,
+  a timeout or a *non-fatal* close keeps the token and fails the pass as
+  retryable; the fatal closes `4003`/`4006` are the any-state row above
+  every other one (`auth.py:_close`, `_FATAL_CLOSE_CODES`; §4.10 row
+  `any.close-fatal`), and a close while `REFRESHING` first counts one
+  refresh failure — below the limit it returns to `IDLE`, and the
+  increment that fills the limit ends the attempt in `FAILED` with
+  reason `token-refresh-failed` and the token kept
+  (`auth.py:_close`, `_refresh_exhausted`; §4.10 row
+  `refreshing.fail-close` and its `refreshing.failures-exhausted`
+  override). A `401` during a **password** login means wrong
+  credentials, not a dead token.
+- **Where this page and the spec's diagram differ:** the diagram of spec
+  §1 has no `423` row and sends "any other code" down the retryable
+  path, while §§4.7 and 4.10 carry the explicit fatal row that the code
+  implements. The diagram is the stale copy — §4.7 is the table this
+  page restates. Recorded in
+  `docs/rework/reports/WP-L.6.md` under "code vs spec".
 - **Kill policy** (§4.8): `request_kill` is the only door to
   `killtoken`, called **only** when the user removes the integration —
   never on reload, errors or failed refreshes. On an authenticated
