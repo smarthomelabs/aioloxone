@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -67,9 +66,13 @@ from aioloxone.controls.energy import (
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control, JsonValue
 from aioloxone.structure.parse import parse_structure
-from fixtures import load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
 
 MY_VECTOR_PREFIX = "ctl-en-"

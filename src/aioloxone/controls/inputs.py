@@ -22,13 +22,13 @@ cannot read and for a state this family does not model.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
+from aioloxone._reading import parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -182,15 +182,25 @@ class DigitalKind(StrEnum):
     """What an ``InfoOnlyDigital`` block appears to sense (best effort)."""
 
     OPENING = "opening"
+    """The pair's phrase is a bare opening/closing with nothing more specific [I — LC-A.9-6]."""
     DOOR = "door"
+    """The pair's phrase names a door [I — LC-A.9-6]."""
     WINDOW = "window"
+    """The pair's phrase names a window [I — LC-A.9-6]."""
     MOTION = "motion"
+    """The pair's phrase names motion [I — LC-A.9-6]."""
     MOVING = "moving"
+    """The pair's phrase names a moving object [I — LC-A.9-6]."""
     SMOKE = "smoke"
+    """The pair's phrase names smoke [I — LC-A.9-6]."""
     GAS = "gas"
+    """The pair's phrase names gas [I — LC-A.9-6]."""
     MOISTURE = "moisture"
+    """The pair's phrase names moisture [I — LC-A.9-6]."""
     VIBRATION = "vibration"
+    """The pair's phrase names vibration [I — LC-A.9-6]."""
     POWER = "power"
+    """The pair's phrase names power [I — LC-A.9-6]."""
 
 
 #: Classification table for :func:`infer_digital_kind`: most specific first, so
@@ -261,12 +271,7 @@ def text_state_icon_and_color(raw: object) -> Mapping[str, str]:
     mapping** — an unreadable icon descriptor is a display gap, never an error
     and never a fabricated icon.
     """
-    parsed: object = raw
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return MappingProxyType({})
+    parsed = parse_json_text(raw)
     if not isinstance(parsed, Mapping):
         return MappingProxyType({})
     entries = {key: value for key, value in parsed.items() if isinstance(key, str) and isinstance(value, str)}
@@ -617,11 +622,6 @@ class TextStateDetails:
     """No modelled details on ``TextState``."""
 
 
-def _text(value: object) -> str | None:
-    """Read a detail that is text, or ``None`` when it is absent or not text."""
-    return value if isinstance(value, str) else None
-
-
 def _clamped_value(value: float, minimum: float | None, maximum: float | None) -> str:
     """Format a number-valued setter argument (continuous scale).
 
@@ -853,7 +853,7 @@ class UpDownAnalog(Control):
     def typed_details(self) -> UpDownAnalogDetails:
         """``format``, ``min``, ``max``, ``step`` [D §UpDown analog 5855-5862]."""
         return UpDownAnalogDetails(
-            format=_text(self.details.get("format")),
+            format=text_or_none(self.details.get("format")),
             min=raw_number(self.details.get("min")),
             max=raw_number(self.details.get("max")),
             step=raw_number(self.details.get("step")),
@@ -886,7 +886,7 @@ class Slider(Control):
     def typed_details(self) -> SliderDetails:
         """``format``, ``min``, ``max``, ``step``; absent bounds stay ``None``."""
         return SliderDetails(
-            format=_text(self.details.get("format")),
+            format=text_or_none(self.details.get("format")),
             min=raw_number(self.details.get("min")),
             max=raw_number(self.details.get("max")),
             step=raw_number(self.details.get("step")),
@@ -929,7 +929,7 @@ class ValueSelector(Control):
         increase_only = raw_bool(self.details.get("increaseOnly"))
         return ValueSelectorDetails(
             increase_only=bool(increase_only),
-            format=_text(self.details.get("format")),
+            format=text_or_none(self.details.get("format")),
         )
 
     def decode(self, state_name: str, raw: object) -> float | None:
@@ -967,7 +967,7 @@ class Radio(Control):
     @property
     def typed_details(self) -> RadioDetails:
         """The ``allOff`` label and the id → name map with integer ids."""
-        return RadioDetails(all_off=_text(self.details.get("allOff")), outputs=_radio_outputs(self.details))
+        return RadioDetails(all_off=text_or_none(self.details.get("allOff")), outputs=_radio_outputs(self.details))
 
     @property
     def options(self) -> tuple[RadioOption, ...]:
@@ -1061,7 +1061,7 @@ class InfoOnlyAnalog(Control):
     @property
     def typed_details(self) -> InfoOnlyAnalogDetails:
         """The printf-style ``format``; unit and precision are the view."""
-        return InfoOnlyAnalogDetails(format=_text(self.details.get("format")))
+        return InfoOnlyAnalogDetails(format=text_or_none(self.details.get("format")))
 
     def decode(self, state_name: str, raw: object) -> object:
         """Decode ``value`` with the generic analog read — no -1 marker here."""
@@ -1087,8 +1087,8 @@ class InfoOnlyDigital(Control):
         on_text: str | None = None
         off_text: str | None = None
         if isinstance(display, Mapping):
-            on_text = _text(display.get("on"))
-            off_text = _text(display.get("off"))
+            on_text = text_or_none(display.get("on"))
+            off_text = text_or_none(display.get("off"))
         return InfoOnlyDigitalDetails(on_text=on_text, off_text=off_text)
 
     def infer_kind(self, category: str | None = None) -> DigitalKind | None:
@@ -1121,7 +1121,7 @@ class InfoOnlyText(Control):
     @property
     def typed_details(self) -> InfoOnlyTextDetails:
         """The display ``format``."""
-        return InfoOnlyTextDetails(format=_text(self.details.get("format")))
+        return InfoOnlyTextDetails(format=text_or_none(self.details.get("format")))
 
     def decode(self, state_name: str, raw: object) -> str | None:
         """Decode ``text`` — text passes as text, junk is no information."""

@@ -1309,8 +1309,6 @@ class _Check:
         assert not isinstance(self.last_error, LoxoneAuthError), self.case_id
 
 
-#: §4.10's ``actions`` vocabulary, entry kind to handler. A kind with no handler
-#: here fails the case, so a new word in the vector file cannot pass unnoticed.
 _ENTRY_HANDLERS: Final[dict[str, Callable[[_Check, Mapping[str, object]], None]]] = {
     "send": _Check.send,
     "retry_command_once": _Check.retry,

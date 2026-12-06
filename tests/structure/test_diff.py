@@ -50,13 +50,14 @@ def test_diff_vector(case: dict[str, Any]) -> None:
     old = parse_structure(case["given"]["old"])
     new = parse_structure(case["given"]["new"])
     delta = diff(old, new)
-    assert {
-        "added": list(delta.added),
-        "removed": list(delta.removed),
-        "changed": list(delta.changed),
-        "last_modified_changed": delta.last_modified_changed,
-        "has_changes": delta.has_changes,
-    } == case["expect"]
+    observed = dict[str, object](
+        added=list(delta.added),
+        removed=list(delta.removed),
+        changed=list(delta.changed),
+        last_modified_changed=delta.last_modified_changed,
+        has_changes=delta.has_changes,
+    )
+    assert observed == case["expect"]
 
 
 def test_rename_is_a_change_never_a_move(house: Structure, house_document: dict[str, Any]) -> None:

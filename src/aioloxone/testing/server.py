@@ -172,6 +172,10 @@ FAKE_USER: Final[str] = "loxone"  # the generic default name; no real account
 FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
 FAKE_VISU_CODE: Final[str] = "0000"
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
+#: The fake's two routes, named so the upgrade path is spelled in one place.
+_WEBSOCKET_PATH: Final[str] = "/ws/rfc6455"
+_CATCH_ALL_PATH: Final[str] = "/{tail:.*}"
+
 FAKE_SERIAL: Final[str] = "001122334455"
 FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
 
@@ -255,31 +259,76 @@ class Fault(StrEnum):
     """
 
     CLOSE_4003 = "close_4003"
+    """Close 4003: the user is blocked after too many failed logins; fatal, never retried [D auth.md §8.1]."""
     CLOSE_4004 = "close_4004"
+    """Close 4004: some user was changed [D auth.md §8.1]."""
     CLOSE_4005 = "close_4005"
+    """Close 4005: the connected user was changed [D auth.md §8.1]."""
     CLOSE_4006 = "close_4006"
+    """Close 4006: the user was disabled (fatal, no retry)."""
     CLOSE_4007 = "close_4007"
+    """Close 4007: a firmware update is running [D auth.md §8.1]."""
     CLOSE_4008 = "close_4008"
+    """Close 4008: no event slot is free for this session [D auth.md §8.1]."""
     CLOSE_1011 = "close_1011"
+    """Close 1011: an internal server error ended the socket."""
     CLOSE_1000 = "close_1000"
+    """Close 1000: an ordinary server-side close."""
     CLOSE_CODE = "close_code"
+    """Close with the ``code=`` parameter the caller passed."""
     STALL = "stall"
+    """Accept the socket but never answer while armed."""
     DROP_TCP = "drop_tcp"
+    """Cut the TCP connection without a close frame."""
     REFUSE_CONNECTIONS = "refuse_connections"
+    """Refuse the next ``count`` connection attempts outright."""
     NO_REPLIES = "no_replies"
+    """Accept requests and answer none of them.
+
+    The websocket stays silent; pushes and HTTP keep flowing [P testing.md §4.2].
+    """
     REPLY_DELAY = "reply_delay"
+    """Delay each websocket answer by the ``seconds`` parameter: late, but correct [P testing.md §4.2]."""
     AUTH_TIMEOUT = "auth_timeout"
+    """At the auth deadline answer ``420`` and close the socket, authenticated or not [P testing.md §4.2]."""
     LL_CODE_503 = "ll_code_503"
+    """Answer ``LL Code 503`` to the next token or password command.
+
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
+    """
     LL_CODE_901 = "ll_code_901"
+    """Answer ``LL Code 901`` (connection limit) to the next token or password command.
+
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
+    """
     LL_CODE_477 = "ll_code_477"
+    """Answer ``LL Code 477`` (invalid token) to the next token or password command.
+
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
+    """
     OUT_OF_SERVICE = "out_of_service"
+    """Push the identifier-5 out-of-service event."""
     ESTIMATED_HEADER = "estimated_header"
+    """Push a header whose size is estimated and never replace it [P testing.md §4.2]."""
     GARBAGE_HEADER = "garbage_header"
+    """Push bytes that decode to no header at all [P testing.md §4.2]."""
     TRUNCATED_BODY = "truncated_body"
+    """Announce a body longer than the frame carries."""
     CHANGE_LAST_MODIFIED = "change_last_modified"
+    """Move the structure version token at once."""
     OVERSIZED_FRAME = "oversized_frame"
+    """Push a websocket frame over the client's read bound [P testing.md §4.2]."""
     LL_CODE_423 = "ll_code_423"
+    """Answer ``LL Code 423`` (requesting user disabled) to the next token or password command.
+
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
+    """
     HTTP_STATUS = "http_status"
+    """Answer the next HTTP request with the ``code=`` status."""
 
 
 _CLOSE_CODES: Final[dict[Fault, int]] = {
@@ -292,18 +341,15 @@ _CLOSE_CODES: Final[dict[Fault, int]] = {
     Fault.CLOSE_1000: 1000,
     Fault.CLOSE_1011: 1011,
 }
-_SOCKET_FAULTS: Final = frozenset(
-    {
-        *_CLOSE_CODES,
-        Fault.CLOSE_CODE,
-        Fault.DROP_TCP,
-        Fault.OVERSIZED_FRAME,
-        Fault.OUT_OF_SERVICE,
-        Fault.ESTIMATED_HEADER,
-        Fault.GARBAGE_HEADER,
-        Fault.TRUNCATED_BODY,
-    }
-)
+_SOCKET_FAULTS: Final = frozenset(_CLOSE_CODES) | {
+    Fault.CLOSE_CODE,
+    Fault.DROP_TCP,
+    Fault.OVERSIZED_FRAME,
+    Fault.OUT_OF_SERVICE,
+    Fault.ESTIMATED_HEADER,
+    Fault.GARBAGE_HEADER,
+    Fault.TRUNCATED_BODY,
+}
 _LL_CODE_FAULTS: Final[dict[Fault, int]] = {
     Fault.LL_CODE_423: 423,
     Fault.LL_CODE_477: 477,
@@ -973,8 +1019,9 @@ class FakeMiniserver:
     def build_app(self) -> web.Application:
         """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
         app = web.Application()
-        app.router.add_route("GET", "/ws/rfc6455", self._websocket)
-        app.router.add_route("*", "/{tail:.*}", self._http)
+        router = app.router
+        router.add_route("GET", _WEBSOCKET_PATH, self._websocket)
+        router.add_route("*", _CATCH_ALL_PATH, self._http)
         return app
 
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:

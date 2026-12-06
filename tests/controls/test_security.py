@@ -12,7 +12,6 @@ import datetime as dt
 import inspect
 import json
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -57,11 +56,16 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
-from fixtures import load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
 #: The committed vectors, resolved next to this file so the test runs from any
 #: working directory.
-VECTORS = Path(__file__).resolve().parents[2] / "docs/spec/vectors/controls-shading-security-intercom.json"
+VECTORS = REPOSITORY_ROOT / "docs/spec/vectors/controls-shading-security-intercom.json"
 GROUP = json.loads(VECTORS.read_text(encoding="utf-8"))
 CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in GROUP["cases"] if case["id"].startswith("ctl-se-")}
 
@@ -440,19 +444,47 @@ def test_presence_spans_clamp_to_zero(seconds: int, segments: tuple[str, str, st
 
 
 def test_nfc_history_types_are_the_documented_fourteen() -> None:
-    """Codes 0-13, in the document's order [D §NFC 3916-3931]."""
-    assert list(NFC_HISTORY_TYPES) == list(range(14))
-    assert NFC_HISTORY_TYPES[0] is NfcHistoryType.CODE
-    assert NFC_HISTORY_TYPES[7] is NfcHistoryType.DENIED_CODE
-    assert NFC_HISTORY_TYPES[13] is NfcHistoryType.NFC_DISABLED
-    assert set(NFC_HISTORY_TYPES.values()) == set(NfcHistoryType)  # no member is unmapped
-    assert {member.value for member in NfcHistoryType} >= {"code", "nfc", "app", "denied_external"}
+    """The full 14-row code table, pinned row by row as literals [D §NFC 3916-3931].
+
+    The library may derive this table; the test may not — reordering, sorting
+    or inserting an enum member must break here, not silently renumber the
+    permission table.
+    """
+    assert NFC_HISTORY_TYPES == {
+        0: NfcHistoryType.CODE,
+        1: NfcHistoryType.CODE_NAMED,
+        2: NfcHistoryType.CODE_AMBIGUOUS,
+        3: NfcHistoryType.NFC,
+        4: NfcHistoryType.NFC_NAMED,
+        5: NfcHistoryType.NFC_AMBIGUOUS,
+        6: NfcHistoryType.APP,
+        7: NfcHistoryType.DENIED_CODE,
+        8: NfcHistoryType.DENIED_NFC,
+        9: NfcHistoryType.DENIED_APP,
+        10: NfcHistoryType.ALLOWED_EXTERNAL,
+        11: NfcHistoryType.DENIED_EXTERNAL,
+        12: NfcHistoryType.CODE_DISABLED,
+        13: NfcHistoryType.NFC_DISABLED,
+    }
 
 
 def test_allow_set_is_the_documented_split() -> None:
     """0-6 and 10 are allowed; the rest are denials [D §NFC 3916-3931]."""
-    allowed = {code for code, member in NFC_HISTORY_TYPES.items() if member in NFC_ALLOWED_HISTORY_TYPES}
-    assert allowed == {0, 1, 2, 3, 4, 5, 6, 10}
+    assert (
+        frozenset(
+            {
+                NfcHistoryType.CODE,
+                NfcHistoryType.CODE_NAMED,
+                NfcHistoryType.CODE_AMBIGUOUS,
+                NfcHistoryType.NFC,
+                NfcHistoryType.NFC_NAMED,
+                NfcHistoryType.NFC_AMBIGUOUS,
+                NfcHistoryType.APP,
+                NfcHistoryType.ALLOWED_EXTERNAL,
+            }
+        )
+        == NFC_ALLOWED_HISTORY_TYPES
+    )
 
 
 def test_unknown_history_type_is_a_denial() -> None:

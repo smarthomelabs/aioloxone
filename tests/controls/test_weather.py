@@ -15,11 +15,11 @@ identifier-7 layout.  Both are read here, so no value is invented.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from aioloxone.contract import WeatherEntry
@@ -34,9 +34,8 @@ from aioloxone.controls.weather import (
 )
 from aioloxone.protocol.tables import WeatherTableEntry
 from aioloxone.structure.model import WeatherServerInfo
-from fixtures import load_synthetic_house
+from fixtures import REPOSITORY_ROOT, load_synthetic_house
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 VECTOR_FILE = REPOSITORY_ROOT / "docs" / "spec" / "vectors" / "controls-energy-audio-weather-system.json"
 WEATHER_CORPUS = REPOSITORY_ROOT / "tests" / "corpus" / "tables-weather" / "expected.jsonl"
 
@@ -338,6 +337,8 @@ def test_entry_time_is_converted_by_the_protocol_layers_named_helper() -> None:
 @given(
     type_id=st.one_of(st.none(), st.booleans(), st.text(max_size=4), st.integers(-400, 400), st.floats(allow_nan=False))
 )
+@example("1.0")
+@example("1e1")
 def test_any_weather_type_value_decodes_to_a_condition_never_a_guess(type_id: object) -> None:
     """Every value decodes to a member of the frozen table, and only documented ids do."""
     condition = WeatherCondition.from_type_id(type_id)
@@ -350,20 +351,34 @@ def test_any_weather_type_value_decodes_to_a_condition_never_a_guess(type_id: ob
         assert int(condition) == numeric
 
 
+#: An integer as text, after surrounding whitespace: an optional sign, then
+#: decimal digits, with single underscores allowed between digit groups —
+#: Python's integer literal grammar, written out so the oracle owes nothing to
+#: the reader it checks.
+_INTEGER_TEXT = re.compile(r"[+-]?\d+(?:_\d+)*")
+
+
 def read_int(value: object) -> int | None:
-    """Read a value as an int the way README §Value reading rules 2 and 4 allow."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else None
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
+    """Read a value as an int the way README §Value reading rules 2 and 4 allow.
+
+    Independent of the library: ``bool`` and ``None`` are no number, an ``int``
+    is itself, a ``float`` only when it has no fraction, and text only when the
+    whole stripped text is an integer.
+    """
+    match value:
+        case None | bool():
             return None
-    return None
+        case int():
+            return value
+        case float():
+            return int(value) if float.is_integer(value) else None
+        case str() if _INTEGER_TEXT.fullmatch(value.strip()):
+            try:
+                return int(value.strip())
+            except ValueError:  # longer than Python's integer-text limit
+                return None
+        case _:
+            return None
 
 
 @given(offset=st.integers(min_value=0, max_value=96 * 3600))

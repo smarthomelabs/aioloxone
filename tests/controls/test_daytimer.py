@@ -58,9 +58,15 @@ from aioloxone.controls.daytimer import (
 from aioloxone.protocol.tables import DaytimerTableEntry
 from aioloxone.structure.model import Control, Structure
 from aioloxone.structure.parse import parse_structure
-from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    OBJECT_ID_RE,
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = REPOSITORY_ROOT
 _VECTORS = json.loads(
     (_ROOT / "docs/spec/vectors/controls-energy-audio-weather-system.json").read_text(encoding="utf-8")
 )

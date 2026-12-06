@@ -18,11 +18,11 @@ refuse with ``argument_out_of_range`` (README §Arguments out of range).
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -99,37 +99,64 @@ class CoverKind(StrEnum):
     """Device class a shading control drives (shading §Device-class mapping)."""
 
     BLIND = "blind"
+    """Blinds — Jalousie animation 0 [D §Jalousie 3694-3701]."""
     SHUTTER = "shutter"
+    """Shutters — Jalousie animation 1 [D §Jalousie 3694-3701]."""
     CURTAIN = "curtain"
+    """Curtain — Jalousie animations 2, 4 and 5 [D §Jalousie 3694-3701]."""
     AWNING = "awning"
+    """Awning — no document names it for any cover.
+
+    Another client maps animation 6 to it [X; shading §The animation values].
+    """
     GARAGE = "garage"
+    """Garage door — gate animation 0 [D §Gate 2834-2840]."""
     GATE = "gate"
+    """Gate — gate animations 1, 2 and 3 [D §Gate 2834-2840]."""
     DOOR = "door"
+    """Folding door — gate animations 4 and 5 [D §Gate 2834-2840]."""
 
 
 class MotionDirection(StrEnum):
     """Which way a cover is travelling right now (shading §Jalousie, §Gate)."""
 
     OPENING = "opening"
+    """The cover travels towards open [shading §Jalousie, §Gate]."""
     CLOSING = "closing"
+    """The cover travels towards closed [shading §Jalousie, §Gate]."""
     STOPPED = "stopped"
+    """The cover stands still [shading §Jalousie, §Gate]."""
 
 
 class WindowPosition(StrEnum):
     """Contact position decoded from a WindowMonitor bitmask (shading §WindowMonitor)."""
 
     CLOSED = "closed"
+    """The contact reports closed [shading §WindowMonitor; LC-A.10-3]."""
     TILTED = "tilted"
+    """The contact reports tilted [shading §WindowMonitor; LC-A.10-3]."""
     OPEN = "open"
+    """The contact reports fully open [shading §WindowMonitor; LC-A.10-3]."""
     UNKNOWN = "unknown"
+    """The contact reads 0 or nothing: unknown, or the sensor is offline.
+
+    [D §WindowMonitor 6227-6240; shading.md §WindowMonitor].
+    """
 
 
 class JalousieAutoMode(StrEnum):
     """Sun-automation view of a Jalousie (shading §Jalousie auto row)."""
 
     OFF = "off"
+    """Sun automation off [shading §Jalousie auto row]."""
     AUTO = "auto"
+    """Regular automatic shading [shading §Jalousie auto row]."""
     SHADE = "shade"
+    """The one-shot ``shade`` action to the configured shading position [D §Jalousie 3783-3785].
+
+    It has no distinct reported state and is never decoded, only sent
+    [D §Jalousie 3728-3735 + S].
+    """
 
 
 #: Jalousie ``details.animation`` [D §Jalousie 3694-3701]. ``3`` prints
@@ -161,46 +188,6 @@ _PERCENT_SCALE: Final[float] = 100.0
 _NUMBER_PRECISION: Final[int] = 6
 
 
-def _number(value: object) -> float | None:
-    """Read a streamed number without inventing one (README §Value reading).
-
-    Numeric strings are numbers; booleans are not numbers; anything else, and
-    every non-finite result, is *no information*.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        reading = float(value)
-    elif isinstance(value, str):
-        try:
-            reading = float(value.strip())
-        except ValueError:
-            return None
-    else:
-        return None
-    if not math.isfinite(reading):
-        return None
-    return reading
-
-
-def _whole(value: object) -> int | None:
-    """Read an integral code: a numeric string is the number, a fraction is not."""
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
-def _digital(value: object) -> bool | None:
-    """Decode a digital payload: a boolean stays a boolean, 0 is off [S — README rule 2]."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is None:
-        return None
-    return number != 0
-
-
 def _clamp(value: float, low: float, high: float) -> float:
     """Return ``value`` moved inside the closed interval ``low`` … ``high``."""
     return min(max(value, low), high)
@@ -217,7 +204,7 @@ def _decimal(value: float) -> str:
 
 def _scale_to_open_percent(value: object) -> float | None:
     """Read a documented 0 … 1 position scale as open percent, clamped."""
-    raw = _number(value)
+    raw = as_number(value)
     if raw is None:
         return None
     return round(_clamp(raw, 0.0, 1.0) * _PERCENT_SCALE, _NUMBER_PRECISION)
@@ -230,7 +217,7 @@ def _open_percent_argument(value: object) -> float:
     0 %: the caller would otherwise send a movement nobody asked for
     (README §Value reading rule 1, §Arguments out of range).
     """
-    number = _number(value)
+    number = as_number(value)
     if number is None:
         msg = "open percent must be a number between 0 and 100"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
@@ -246,7 +233,7 @@ def cover_kind(animation: object, *, gate: bool = False) -> CoverKind | None:
     rather than a guess (shading §The animation values the document does not
     name).
     """
-    code = _whole(animation)
+    code = as_whole_number(animation)
     if code is None:
         return None
     table = GATE_ANIMATIONS if gate else JALOUSIE_ANIMATIONS
@@ -261,7 +248,7 @@ def jalousie_open_percent(position: object) -> float | None:
     ``100 * (1 - position)`` with the scale clamped; an unreadable value is
     *no information*.
     """
-    raw = _number(position)
+    raw = as_number(position)
     if raw is None:
         return None
     return round((1.0 - _clamp(raw, 0.0, 1.0)) * _PERCENT_SCALE, _NUMBER_PRECISION)
@@ -284,7 +271,7 @@ def _tilt_argument(value: object, *, limit: float = _PERCENT_SCALE) -> float:
     because clamping a value that never had a position would send a movement
     nobody asked for (README §Arguments out of range, rule 1).
     """
-    number = _number(value)
+    number = as_number(value)
     if number is None:
         msg = f"tilt must be a number between 0 and {_decimal(limit)}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
@@ -348,7 +335,7 @@ def _window_states_text(raw: object) -> str | None:
     """
     if isinstance(raw, str):
         return raw.strip()
-    code = _whole(raw)
+    code = as_whole_number(raw)
     return None if code is None else str(code)
 
 
@@ -359,7 +346,7 @@ def _window_state_from_text(field: str) -> int | None:
     unreadable field is ``None`` for that contact, never a guessed 0 [S].
     """
     stripped = field.strip()
-    return 0 if not stripped else _whole(stripped)
+    return 0 if not stripped else as_whole_number(stripped)
 
 
 def parse_window_states(raw: object) -> tuple[int | None, ...] | None:
@@ -383,7 +370,7 @@ def window_position(value: object) -> WindowPosition | None:
     [I — LC-A.10-3 reads a bare 8/16 as a closed lockable door], no bit at all
     → unknown (sensor offline), and an unreadable code is *no information*.
     """
-    code = _whole(value)
+    code = as_whole_number(value)
     if code is None:
         return None
     if code & BIT_OPEN:
@@ -401,7 +388,7 @@ def window_unlocked(value: object) -> bool | None:
     Lock information exists only when bit 8 or bit 16 is set [D §WindowMonitor
     6233-6239].
     """
-    code = _whole(value)
+    code = as_whole_number(value)
     if code is None:
         return None
     if code & BIT_UNLOCKED:
@@ -413,13 +400,8 @@ def window_unlocked(value: object) -> bool | None:
 
 def has_lock_info(value: object) -> bool:
     """Report whether a contact code carries any lock information."""
-    code = _whole(value)
+    code = as_whole_number(value)
     return code is not None and bool(code & (BIT_LOCKED | BIT_UNLOCKED))
-
-
-def _text(value: object) -> str:
-    """Return a detail rendered as text, or the empty string."""
-    return value if isinstance(value, str) else ""
 
 
 def _detail_rows(value: object) -> tuple[object, ...]:
@@ -463,7 +445,7 @@ class Jalousie(Control):
     @property
     def is_automatic(self) -> bool:
         """Report whether this is a Jalousie *with Automatic* [D §Jalousie 3691-3693]."""
-        return _digital(self.details.get("isAutomatic")) is True
+        return digital_state(self.details.get("isAutomatic")) is True
 
     @property
     def position_state_uuid(self) -> str | None:
@@ -508,9 +490,9 @@ class Jalousie(Control):
     @staticmethod
     def motion(up: object, down: object) -> MotionDirection:
         """Decode the ``up``/``down`` travel flags [D §Jalousie 3709-3712]."""
-        if _digital(up) is True:
+        if digital_state(up) is True:
             return MotionDirection.OPENING
-        if _digital(down) is True:
+        if digital_state(down) is True:
             return MotionDirection.CLOSING
         return MotionDirection.STOPPED
 
@@ -524,22 +506,22 @@ class Jalousie(Control):
         row); a missing or unreadable marker reads as *off* because the
         signature carries no *no information* case.
         """
-        return JalousieAutoMode.AUTO if _digital(raw) is True else JalousieAutoMode.OFF
+        return JalousieAutoMode.AUTO if digital_state(raw) is True else JalousieAutoMode.OFF
 
     @staticmethod
     def safety_active(state: object) -> bool | None:
         """Decode ``safetyActive`` — the automatic drives' safety shutdown [D §Jalousie 3728-3729]."""
-        return _digital(state)
+        return digital_state(state)
 
     @staticmethod
     def movement_locked(state: object) -> bool | None:
         """Decode ``locked`` (the QI output), which overrules the safety position [D §Jalousie 3734-3737]."""
-        return _digital(state)
+        return digital_state(state)
 
     @staticmethod
     def device_online(state: object) -> bool | None:
         """Decode ``deviceState``: 0 no device, 1 offline, 2 online [D §Jalousie 3748-3750]."""
-        code = _whole(state)
+        code = as_whole_number(state)
         if code is None:
             return None
         return code == _ONLINE_DEVICE_CODE
@@ -627,7 +609,7 @@ class Gate(Control):
         A missing or unreadable code reports :attr:`MotionDirection.STOPPED`;
         check the state arrived before asking for a direction.
         """
-        code = _whole(active)
+        code = as_whole_number(active)
         if code is None or code == 0:
             return MotionDirection.STOPPED
         if code > 0:
@@ -637,12 +619,12 @@ class Gate(Control):
     @staticmethod
     def prevents_opening(state: object) -> bool | None:
         """Decode ``preventOpen`` [D §Gate 2848-2850]."""
-        return _digital(state)
+        return digital_state(state)
 
     @staticmethod
     def prevents_closing(state: object) -> bool | None:
         """Decode ``preventClose`` [D §Gate 2851-2853]."""
-        return _digital(state)
+        return digital_state(state)
 
     def open_command(self) -> str:
         """Return the open word [D §Gate 2861-2862]."""
@@ -700,7 +682,7 @@ class Window(Control):
 
         A missing or unreadable code reports :attr:`MotionDirection.STOPPED`.
         """
-        code = _whole(direction)
+        code = as_whole_number(direction)
         if code is None or code == 0:
             return MotionDirection.STOPPED
         if code > 0:
@@ -750,9 +732,9 @@ def _window_contact(index: int, entry: object) -> WindowContact | None:
         return None
     return WindowContact(
         uuid=uuid,
-        name=_text(entry.get("name")),
-        room=_text(entry.get("room")),
-        install_place=_text(entry.get("installPlace")),
+        name=text_or_empty(entry.get("name")),
+        room=text_or_empty(entry.get("room")),
+        install_place=text_or_empty(entry.get("installPlace")),
         index=index,
     )
 
@@ -796,7 +778,7 @@ def _central_member(entry: object) -> CentralMember | None:
     if not isinstance(entry, dict):
         return None
     uuid = entry.get("uuid")
-    identifier = _whole(entry.get("id"))
+    identifier = as_whole_number(entry.get("id"))
     if not isinstance(uuid, str) or not uuid or identifier is None:
         return None
     return CentralMember(uuid=uuid, id=identifier)

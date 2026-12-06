@@ -230,19 +230,23 @@ def run_r3(  # noqa: PLR0913 - the script under test is addressed by exactly the
     return proc
 
 
+def _split_assignment(line: str) -> tuple[str, str]:
+    """Return ``(key, value)`` for one dispatch.sh state line, ``("", "")`` otherwise."""
+    if "=" not in line or line.startswith(" "):
+        return "", ""
+    key, _, value = line.partition("=")
+    if not key or not key.replace("_", "").isalnum():
+        return "", ""
+    return key, value
+
+
 def parse_state(stdout: str) -> dict[str, str]:
     """Parse the ``KEY=value`` block dispatch.sh prints on success.
 
     Bash on macOS 3.2 prints no array values, so a missing array yields
     ``None`` and the caller handles it.
     """
-    kv: dict[str, str] = {}
-    for line in stdout.splitlines():
-        if "=" in line and not line.startswith(" "):
-            key, _, value = line.partition("=")
-            if key and key.replace("_", "").isalnum():
-                kv[key] = value
-    return kv
+    return {key: value for key, value in (_split_assignment(line) for line in stdout.splitlines()) if key}
 
 
 def read_lane_json(lane: Path) -> dict[str, object]:

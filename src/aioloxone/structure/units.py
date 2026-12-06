@@ -34,6 +34,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
+from aioloxone._reading import instant_number
+
 if TYPE_CHECKING:  # annotation-only: model imports units, so units must not import model at runtime
     from collections.abc import Mapping
 
@@ -425,10 +427,7 @@ def _as_float(value: object) -> float | None:
     project text under SR-5.7 step 2 and render empty, so a format never
     re-interprets a display string as a quantity.
     """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
-        return _NON_FINITE_VALUES.get(value)
-    return None
+    reading = instant_number(value)
+    if reading is not None:
+        return float(reading)
+    return _NON_FINITE_VALUES.get(value) if isinstance(value, str) else None

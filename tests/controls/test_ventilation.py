@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -41,9 +40,15 @@ from aioloxone.controls.climate import (
 )
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.parse import parse_structure
-from fixtures import OBJECT_ID_RE, load_synthetic_house, make_control, new_object_id
+from fixtures import (
+    OBJECT_ID_RE,
+    REPOSITORY_ROOT,
+    load_synthetic_house,
+    make_control,
+    new_object_id,
+)
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = REPOSITORY_ROOT
 _VECTORS = json.loads((_ROOT / "docs/spec/vectors/controls-climate.json").read_text(encoding="utf-8"))
 _CASES: dict[str, dict[str, Any]] = {case["id"]: case for case in _VECTORS["cases"]}
 _FIXTURE = json.loads((_ROOT / "tests/fixtures/controls/A.11.json").read_text(encoding="utf-8"))

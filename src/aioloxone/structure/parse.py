@@ -18,10 +18,11 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
 
+from aioloxone._reading import text_or_none
 from aioloxone.errors import LoxoneUnsupportedError
 
 from .index import build_index
@@ -150,20 +151,9 @@ def parse_structure(data: bytes | str | Mapping[str, Any]) -> Structure:
 def _with_index(parsed: Structure) -> Structure:
     """Attach the indexes built over the document and its controls (SR-4.2)."""
     index = build_index(parsed.raw, parsed.all_controls.values())
-    return Structure(
-        last_modified=parsed.last_modified,
-        ms_info=parsed.ms_info,
-        global_states=parsed.global_states,
-        rooms=parsed.rooms,
-        categories=parsed.categories,
-        operating_modes=parsed.operating_modes,
-        controls=parsed.controls,
-        all_controls=parsed.all_controls,
-        weather_server=parsed.weather_server,
-        message_center=parsed.message_center,
-        index=index,
-        raw=parsed.raw,
-    )
+    # One field to add, so one field to change: a copy-with keeps the eleven
+    # untouched fields from drifting out of this call the day the model grows.
+    return replace(parsed, index=index)
 
 
 def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
@@ -202,25 +192,25 @@ def _ms_info(section: Mapping[str, Any]) -> MsInfo:
     """Build the ``msInfo`` view (SR-3.1, SR-3.2)."""
     user = section.get("currentUser")
     return MsInfo(
-        serial_nr=_text(section.get("serialNr")),
-        ms_name=_text(section.get("msName")),
-        project_name=_text(section.get("projectName")),
-        local_url=_text(section.get("localUrl")),
-        remote_url=_text(section.get("remoteUrl")),
-        hostname=_text(section.get("hostname")),
+        serial_nr=text_or_none(section.get("serialNr")),
+        ms_name=text_or_none(section.get("msName")),
+        project_name=text_or_none(section.get("projectName")),
+        local_url=text_or_none(section.get("localUrl")),
+        remote_url=text_or_none(section.get("remoteUrl")),
+        hostname=text_or_none(section.get("hostname")),
         temp_unit=_temp_unit(section.get("tempUnit")),
-        currency=_text(section.get("currency")),
+        currency=text_or_none(section.get("currency")),
         square_measure=_square_measure(section),
-        location=_text(section.get("location")),
+        location=text_or_none(section.get("location")),
         latitude=_number(section.get("latitude")),
         longitude=_number(section.get("longitude")),
         altitude=_number(section.get("altitude")),
-        cat_title=_text(section.get("catTitle")),
-        room_title=_text(section.get("roomTitle")),
+        cat_title=text_or_none(section.get("catTitle")),
+        room_title=text_or_none(section.get("roomTitle")),
         generation=MiniserverType.from_code(section.get("miniserverType")),
         sort_by_rating=_flag(section.get("sortByRating")),
         current_user=_current_user(user) if isinstance(user, Mapping) else None,
-        language_code=_text(section.get("languageCode")),
+        language_code=text_or_none(section.get("languageCode")),
     )
 
 
@@ -249,8 +239,8 @@ def _square_measure(section: Mapping[str, Any]) -> str | None:
 def _current_user(entry: Mapping[str, Any]) -> CurrentUser:
     """Build the ``currentUser`` view (SR-3.1)."""
     return CurrentUser(
-        uuid=_text(entry.get("uuid")) or "",
-        name=_text(entry.get("name")) or "",
+        uuid=text_or_none(entry.get("uuid")) or "",
+        name=text_or_none(entry.get("name")) or "",
         is_admin=_flag(entry.get("isAdmin")),
         change_password=_flag(entry.get("changePassword")),
         user_rights=_user_rights(entry.get("userRights")),
@@ -279,9 +269,9 @@ def _rooms(section: Mapping[str, Any]) -> Mapping[str, Room]:
     for key, entry in section.items():
         if isinstance(entry, Mapping):
             rooms[key] = Room(
-                uuid=_text(entry.get("uuid")) or key,
-                name=_text(entry.get("name")) or "",
-                image=_text(entry.get("image")),
+                uuid=text_or_none(entry.get("uuid")) or key,
+                name=text_or_none(entry.get("name")) or "",
+                image=text_or_none(entry.get("image")),
                 default_rating=_whole_number(entry.get("defaultRating")),
             )
     return _read_only(rooms)
@@ -293,9 +283,9 @@ def _categories(section: Mapping[str, Any]) -> Mapping[str, Category]:
     for key, entry in section.items():
         if isinstance(entry, Mapping):
             categories[key] = Category(
-                uuid=_text(entry.get("uuid")) or key,
-                name=_text(entry.get("name")) or "",
-                type=_text(entry.get("type")),
+                uuid=text_or_none(entry.get("uuid")) or key,
+                name=text_or_none(entry.get("name")) or "",
+                type=text_or_none(entry.get("type")),
                 color=_whole_number(entry.get("color")),
                 color_shade=_whole_number(entry.get("colorShade")),
                 default_rating=_whole_number(entry.get("defaultRating")),
@@ -346,9 +336,9 @@ def _message_center(section: object) -> Mapping[str, MessageCenterEntry] | None:
     for key, entry in section.items():
         if isinstance(entry, Mapping):
             entries[key] = MessageCenterEntry(
-                uuid=_text(entry.get("uuid")) or key,
-                name=_text(entry.get("name")) or "",
-                uuid_action=_text(entry.get("uuidAction")) or key,
+                uuid=text_or_none(entry.get("uuid")) or key,
+                name=text_or_none(entry.get("name")) or "",
+                uuid_action=text_or_none(entry.get("uuidAction")) or key,
                 states=_string_map(entry.get("states")),
             )
     return _read_only(entries)
@@ -434,7 +424,7 @@ def _sub_controls(
     stays listed under both (vector ``SP-34``).
     """
     ordered: dict[str, Control] = {}
-    prefix = _text(entry.get("uuidAction")) or parent_key
+    prefix = text_or_none(entry.get("uuidAction")) or parent_key
     nested = entry.get("subControls")
     if isinstance(nested, Mapping):
         for key, sub_entry in nested.items():
@@ -457,12 +447,12 @@ def _control(
     """Build one generic control from its file entry (SR-4.1)."""
     details = entry.get("details")
     details = details if isinstance(details, Mapping) else {}
-    control_type = _text(entry.get("type")) or ""
+    control_type = text_or_none(entry.get("type")) or ""
     control_class = _control_class(control_type)
     return control_class(
         uuid=key,
-        uuid_action=_text(entry.get("uuidAction")) or key,
-        name=_text(entry.get("name")) or "",
+        uuid_action=text_or_none(entry.get("uuidAction")) or key,
+        name=text_or_none(entry.get("name")) or "",
         type=control_type,
         room=_resolve(entry.get("room"), lookup.rooms),
         category=_resolve(entry.get("cat"), lookup.categories),
@@ -511,9 +501,9 @@ def _statistic_output(member: Mapping[str, Any]) -> StatisticOutput:
     """Build one output of a v1 statistic block (SR-5.6)."""
     return StatisticOutput(
         id=_whole_number(member.get("id")) or 0,
-        name=_text(member.get("name")) or "",
-        format=_text(member.get("format")) or "",
-        uuid=_text(member.get("uuid")) or "",
+        name=text_or_none(member.get("name")) or "",
+        format=text_or_none(member.get("format")) or "",
+        uuid=text_or_none(member.get("uuid")) or "",
         visu_type=_whole_number(member.get("visuType")),
     )
 
@@ -563,11 +553,6 @@ def _section(document: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     """Return a section as a mapping; a section of the wrong shape is empty (SR-1.4)."""
     section = document.get(key)
     return section if isinstance(section, Mapping) else {}
-
-
-def _text(value: object) -> str | None:
-    """Return a string field, or ``None`` when it carries the wrong JSON type."""
-    return value if isinstance(value, str) else None
 
 
 def _flag(value: object) -> bool:

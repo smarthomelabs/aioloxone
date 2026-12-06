@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final
 
+from aioloxone._reading import instant_number, non_empty_text, text_or_empty
 from aioloxone.protocol.tables import WeatherEntry, WeatherTableEntry, weather_entry_time
 
 from .energy import _decode_records, _RecordField
@@ -78,33 +79,72 @@ class WeatherCondition(IntEnum):
     """
 
     UNKNOWN = 0
+    """Fallback for any id outside the table.
+
+    Ids 8 and 9, documented "not in use", decode here too
+    [S; weather.md §Condition decoding].
+    """
     CLEAR_SKY = 1
+    """Device text ``Clear Sky`` [O — LC-A.12-8]."""
     CLEAR = 2
+    """Device text ``Clear`` [O — LC-A.12-8]."""
     PARTLY_CLOUDY = 3
+    """Device text ``Partly Cloudy`` [O — LC-A.12-8]."""
     HEAVY_CLOUD_COVER = 4
+    """Device text ``Heavy Cloud Cover``.
+
+    The public knowledge base words this id differently; the device wins
+    [O — LC-A.12-8].
+    """
     CLOUDY = 5
+    """Device text ``Cloudy`` [O — LC-A.12-8]."""
     FOG = 6
+    """Device text ``Fog`` [O — LC-A.12-8]."""
     OVERCAST = 7
+    """Device text ``Overcast``; same wording-conflict note as id 4 [O — LC-A.12-8]."""
     LIGHT_RAIN = 10
+    """Device text ``Light rain``; ids 8 and 9 are documented "not in use" [O — LC-A.12-8]."""
     RAIN = 11
+    """Device text ``Rain`` [O — LC-A.12-8]."""
     HEAVY_RAIN = 12
+    """Device text ``Heavy rain`` [O — LC-A.12-8]."""
     DRIZZLE = 13
+    """Device text ``Drizzle`` [O — LC-A.12-8]."""
     SLEET = 14
+    """Device text ``Sleet`` [O — LC-A.12-8]."""
     HEAVY_FREEZING_RAIN = 15
+    """Device text ``heavy freezing rain``, wording carried by the member name [O — LC-A.12-8]."""
     LIGHT_SHOWER = 16
+    """Device text ``light shower``, wording carried by the member name [O — LC-A.12-8]."""
     HEAVY_RAIN_SHOWERS = 17
+    """Device text ``heavy rain showers``, wording carried by the member name [O — LC-A.12-8]."""
     THUNDERSTORMS = 18
+    """Device text ``Thunderstorms``, verbatim in a field fixture [O — LC-A.12-8]."""
     STRONG_THUNDERSTORMS = 19
+    """Device text ``strong thunderstorms``, wording carried by the member name [O — LC-A.12-8]."""
     LIGHT_SNOW = 20
+    """Device text ``light snow``, wording carried by the member name [O — LC-A.12-8]."""
     SNOW = 21
+    """Device text ``snow``, wording carried by the member name [O — LC-A.12-8]."""
     HEAVY_SNOW = 22
+    """Device text ``heavy snow``, wording carried by the member name [O — LC-A.12-8]."""
     LIGHT_SNOW_SHOWERS = 23
+    """Device text ``light snow showers``, wording carried by the member name [O — LC-A.12-8]."""
     HEAVY_SNOW_SHOWERS = 24
+    """Device text ``heavy snow showers``, wording carried by the member name [O — LC-A.12-8]."""
     LIGHT_SLEET = 25
+    """Device text ``light sleet``, wording carried by the member name [O — LC-A.12-8]."""
     SLEET_WET = 26
+    """Device text ``sleet, wet`` — the one wording the name cannot reconstruct.
+
+    The comma form is [I]; the display text is device-delivered anyway.
+    """
     HEAVY_SLEET = 27
+    """Device text ``heavy sleet``, wording carried by the member name [O — LC-A.12-8]."""
     LIGHT_SLEET_SHOWERS = 28
+    """Device text ``light sleet showers``, wording carried by the member name [O — LC-A.12-8]."""
     HEAVY_SLEET_SHOWERS = 29
+    """Device text ``heavy sleet showers``, wording carried by the member name [O — LC-A.12-8]."""
 
     @classmethod
     def from_type_id(cls, type_id: object) -> WeatherCondition:
@@ -152,27 +192,19 @@ def _whole(value: object) -> int | None:
     return _int_text(value)
 
 
-def _text(value: object) -> str:
-    """Return a value as display text, or the empty string when it is not text."""
-    return value if isinstance(value, str) else ""
-
-
-def _optional_text(value: object) -> str | None:
-    """Return an optional text field, keeping "no value" apart from an empty one."""
-    if isinstance(value, str) and value:
-        return value
-    return None
-
-
 def _flag(value: object) -> bool:
-    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off."""
+    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off.
+
+    A numeric reading counts only when it is finite; the text spellings this
+    stream uses are exactly ``"0"`` and ``"1"``; anything else reads as off
+    [README §Value reading rules 2 and 3].
+    """
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return math.isfinite(float(value)) and float(value) != 0
-    if isinstance(value, str) and value.strip() in ("0", "1"):
+    if isinstance(value, str):
         return value.strip() == "1"
-    return False
+    reading = instant_number(value)
+    return reading is not None and math.isfinite(float(reading)) and float(reading) != 0
 
 
 def _field_id(value: object) -> int | None:
@@ -232,10 +264,10 @@ def _field_types(raw: object) -> tuple[WeatherField, ...]:
 #: unknown-unit, not unitless by declaration.
 _WEATHER_FIELD_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("id", "id", _field_id, required=True),
-    _RecordField("name", "name", _text),
+    _RecordField("name", "name", text_or_empty),
     _RecordField("analog", "analog", _flag),
-    _RecordField("unit", "unit", _optional_text),
-    _RecordField("format", "format", _optional_text),
+    _RecordField("unit", "unit", non_empty_text),
+    _RecordField("format", "format", non_empty_text),
 )
 
 

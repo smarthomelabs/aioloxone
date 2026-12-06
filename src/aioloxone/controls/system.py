@@ -22,15 +22,15 @@ from __future__ import annotations
 
 import ast
 import json
-import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from datetime import time as time_of_day
 from enum import IntEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 from xml.etree import ElementTree as ET
 
+from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 
@@ -156,71 +156,6 @@ _SECONDS_PER_DAY: Final[int] = 24 * 60 * 60
 _TOKEN_SWAPS: Final[Mapping[str, str]] = {"true": "True", "false": "False", "null": "None"}
 
 
-def _number(value: object) -> float | None:
-    """Read a value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2], a numeric string is
-    [rule 4], and an unreadable value is *no information* rather than a guess
-    [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
-def _whole_number(value: object) -> int | None:
-    """Read a value as an integral number, or nothing when it is not one.
-
-    An int is taken as it stands — going through ``float`` would lose the low bits of
-    a large mask or counter, and a bitmask is read bit by bit.
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
-def _flag(value: object) -> bool:
-    """Read a value as a flag, keeping ``false``/``0`` as a read fact."""
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    return False if number is None else number != 0
-
-
-def _text(value: object) -> str:
-    """Return a value as text, or the empty string when it carries none."""
-    if isinstance(value, str):
-        return value
-    if value is None or isinstance(value, bool):
-        return ""
-    if isinstance(value, (int, float)):
-        return str(value)
-    return ""
-
-
-def _optional_text(value: object) -> str | None:
-    """Return an optional text field, keeping "absent" apart from "empty".
-
-    The empty string is not a uid, a serial or a control uuid, so it reads the same way
-    as the missing key [README §Value reading rule 1].
-    """
-    return value if isinstance(value, str) and value else None
-
-
 def _mapping(value: object) -> Mapping[str, object] | None:
     """Return a value as a JSON object, or nothing when it is not one."""
     return value if isinstance(value, Mapping) else None
@@ -235,13 +170,7 @@ def _items(value: object) -> Sequence[object] | None:
 
 def _loaded(payload: JsonValue | str) -> JsonValue:
     """Return the parsed payload; unreadable JSON is *no information* [S]."""
-    if not isinstance(payload, str):
-        return payload
-    try:
-        parsed: JsonValue = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return parsed
+    return cast("JsonValue", parse_json_text(payload))
 
 
 def _unix(seconds: object) -> datetime | None:
@@ -251,7 +180,7 @@ def _unix(seconds: object) -> datetime | None:
     [README §Timestamp bases; the Message Center base is open, **LC-A.12-9**]; an
     out-of-range value decodes to no timestamp and never raises [S].
     """
-    number = _number(seconds)
+    number = as_number(seconds)
     if number is None:
         return None
     try:
@@ -302,7 +231,7 @@ def coerce_severity(value: object) -> int:
     Anything else becomes 0 — the informational class — so a corrupt value cannot
     escalate a summary [S; system.md §Message Center].
     """
-    return _whole_number(value) or 0
+    return as_count(value) or 0
 
 
 def message_center_entry_timestamp(timestamps: object) -> datetime | None:
@@ -362,7 +291,7 @@ def _stamps(value: object) -> tuple[int, ...]:
     """
     stamps: list[int] = []
     for element in _items(value) or ():
-        if (stamp := _whole_number(element)) is None:
+        if (stamp := as_count(element)) is None:
             break
         stamps.append(stamp)
     return tuple(stamps)
@@ -370,22 +299,22 @@ def _stamps(value: object) -> tuple[int, ...]:
 
 def _text_list(value: object) -> tuple[str, ...]:
     """Return the text of a JSON list, dropping the elements that carry none."""
-    return tuple(text for element in _items(value) or () if (text := _text(element)))
+    return tuple(text for element in _items(value) or () if (text := render_text(element)))
 
 
 #: :class:`MessageEntry`: model field → wire key → reader [O shape, system.md §Message
 #: Center].  ``entryUuid`` is the entry's address, so an item without one is skipped and
 #: one corrupt entry never aborts the sync [S, policy; vector ``ctl-sy-008``].
 _MESSAGE_ENTRY_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("entry_uuid", "entryUuid", _optional_text, required=True),
+    _RecordField("entry_uuid", "entryUuid", non_empty_text, required=True),
     _RecordField("severity", "severity", coerce_severity),
-    _RecordField("title", "title", _text),
-    _RecordField("description", "description", _text),
-    _RecordField("affected_name", "affectedName", _text),
+    _RecordField("title", "title", render_text),
+    _RecordField("description", "description", render_text),
+    _RecordField("affected_name", "affectedName", render_text),
     _RecordField("affected_uuids", "affectedUuids", _text_list),
     _RecordField("timestamps", "timestamps", _stamps),
-    _RecordField("is_historic", "isHistoric", _flag),
-    _RecordField("help_link", "helpLink", _optional_text),
+    _RecordField("is_historic", "isHistoric", digital_flag),
+    _RecordField("help_link", "helpLink", non_empty_text),
 )
 
 
@@ -527,7 +456,7 @@ def _notification_level(value: object) -> NotificationLevel | None:
     A level outside the three documented values is **no level** — neither info nor an
     error [S system.md §Push notifications; vector ``ctl-sy-007``].
     """
-    raw = _whole_number(value)
+    raw = as_count(value)
     if raw is None:
         return None
     try:
@@ -542,7 +471,7 @@ def _notification_type(value: object) -> int:
     ``type`` 10 is the only documented type; a missing or non-numeric one reads as 10
     [D §globalStates 322-337 + S].
     """
-    raw = _whole_number(value)
+    raw = as_count(value)
     return NOTIFICATION_TYPE_MESSAGE if raw is None else raw
 
 
@@ -550,12 +479,12 @@ def _notification_type(value: object) -> int:
 #: ``lvl`` and the optional control uuid live inside ``data``, so those two rows are key
 #: paths.
 _NOTIFICATION_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("uid", "uid", _optional_text, required=True),
+    _RecordField("uid", "uid", non_empty_text, required=True),
     _RecordField("timestamp", "ts", _unix),
-    _RecordField("title", "title", _text),
-    _RecordField("message", "message", _text),
+    _RecordField("title", "title", render_text),
+    _RecordField("message", "message", render_text),
     _RecordField("level", ("data", "lvl"), _notification_level),
-    _RecordField("uuid", ("data", "uuid"), _optional_text),
+    _RecordField("uuid", ("data", "uuid"), non_empty_text),
     _RecordField("type", "type", _notification_type),
 )
 
@@ -589,7 +518,7 @@ def _sun_time(raw: float | None, unit_seconds: float) -> time_of_day | None:
     """
     if raw is None:
         return None
-    seconds = _number(raw)
+    seconds = as_number(raw)
     if seconds is None:
         return None
     whole = int(seconds * unit_seconds)
@@ -624,7 +553,7 @@ class SysInfoNode:
 
     def counter(self, attribute: str) -> int | None:
         """Return an integer attribute of this node, or nothing when it carries none."""
-        return _whole_number(self.attributes.get(attribute))
+        return as_count(self.attributes.get(attribute))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -667,7 +596,7 @@ class SysInfo:
         The earlier ``npe_errors_n`` is a typo that must not return [S; vector
         ``ctl-sy-009``].
         """
-        return _whole_number(self.counters(_NTP_ERRORS_TAG).get(_COUNT_ATTRIBUTE))
+        return as_count(self.counters(_NTP_ERRORS_TAG).get(_COUNT_ATTRIBUTE))
 
 
 def _decode_sys_info_text(payload: bytes | str) -> str:
@@ -713,7 +642,7 @@ def parse_sys_info(payload: bytes | str) -> SysInfo:
     children = {
         tag: tuple(node for node in nodes if node.tag == tag) for tag in dict.fromkeys(node.tag for node in nodes)
     }
-    lifted = {key: _optional_text(attributes.get(key)) for key in _SYS_INFO_ROOT_KEYS}
+    lifted = {key: non_empty_text(attributes.get(key)) for key in _SYS_INFO_ROOT_KEYS}
     return SysInfo(
         version=lifted["Version"],
         content_version=lifted["ContentVersion"],
@@ -757,11 +686,11 @@ def _unwrap_ll(entry: Mapping[str, object]) -> Mapping[str, object]:
 #: :class:`CfgApi`: model field → wire key → reader [R live run 2026-10-18 §11].  The
 #: three capability flags are capability bits, so an absent key reads false [S].
 _CFG_API_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("snr", "snr", _optional_text),
-    _RecordField("version", "version", _optional_text),
-    _RecordField("has_event_slots", "hasEventSlots", _flag),
-    _RecordField("is_in_trust", "isInTrust", _flag),
-    _RecordField("local", "local", _flag),
+    _RecordField("snr", "snr", non_empty_text),
+    _RecordField("version", "version", non_empty_text),
+    _RecordField("has_event_slots", "hasEventSlots", digital_flag),
+    _RecordField("is_in_trust", "isInTrust", digital_flag),
+    _RecordField("local", "local", digital_flag),
 )
 
 
@@ -776,7 +705,7 @@ def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     depth, and the three capability flags coerce to booleans with an absent key
     reading false, because they are capability bits [S].
     """
-    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(_text(payload))
+    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(render_text(payload))
     # ``_unwrap_ll`` answers an object on every path here — a text reply that is not one
     # raised ``not_an_object`` above — so the one record of this reply exists.
     return _decode_records(CfgApi, [_unwrap_ll(entry)], _CFG_API_FIELDS)[0]

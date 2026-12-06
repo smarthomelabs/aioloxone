@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
+from aioloxone._reading import instant_number
 from aioloxone.contract import DaytimerEntry, DaytimerEvent
 from aioloxone.controls.climate import (
     CUSTOM_TEMPERATURE_FLAG,
@@ -103,12 +104,19 @@ class DayMode(IntEnum):
     """The weekday mode ids of a daytimer mode list [D §Daytimer 2372-2376; I — LC-A.11-8]."""
 
     MONDAY = 3
+    """Monday — weekday id 3, ``date.isoweekday() + 2`` [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     TUESDAY = 4
+    """Tuesday — weekday id 4 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     WEDNESDAY = 5
+    """Wednesday — weekday id 5 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     THURSDAY = 6
+    """Thursday — weekday id 6 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     FRIDAY = 7
+    """Friday — weekday id 7 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     SATURDAY = 8
+    """Saturday — weekday id 8 [D §Daytimer 2372-2376; I — LC-A.11-8]."""
     SUNDAY = 9
+    """Sunday — weekday id 9, the end of the documented 3-9 run [D §Daytimer 2372-2376; I — LC-A.11-8]."""
 
 
 def daytimer_mode_for_date(day: date) -> DayMode:
@@ -359,15 +367,22 @@ def _state_role(states: Mapping[str, str], name: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+_FLAG_WORDS: Final[frozenset[str]] = frozenset({"1", "true", "on"})
+
+
 def _flag(value: object) -> bool:
-    """Read a details flag whose absence means *not set* [D §Daytimer 2324-2333]."""
+    """Read a details flag whose absence means *not set* [D §Daytimer 2324-2333].
+
+    The structure file spells details flags as booleans, numbers or the words
+    ``1``/``true``/``on``; every other spelling is *not set* [README §Value
+    reading rules 2 and 3].
+    """
+    if isinstance(value, str):
+        return value.strip().lower() in _FLAG_WORDS
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return value != 0
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "on")
-    return False
+    reading = instant_number(value)
+    return reading is not None and reading != 0
 
 
 def _text(details: Mapping[str, object], key: str) -> str | None:

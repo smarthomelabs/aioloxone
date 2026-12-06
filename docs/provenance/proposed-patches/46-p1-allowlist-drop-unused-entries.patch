@@ -1,0 +1,84 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
+# P.1 patch 46 — drop five allow-list entries WP-P.1 made unused (owner patch).
+# SUPERSEDED by P.1b-allowlist.md (rev 2): that patch replaces the whole
+# scripts/provenance/allowlist.toml, so these five deletions are already in it.
+# Do not apply this patch together with the replacement; it is kept only as
+# history of the intermediate step.
+# Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab (branch wp/P.1-provenance-zero, before the patches commit).
+# The five entries excused one window each in commands.py, firmware.py and
+# lighting.py; those regions are restructured in the WP-P.1 commits, and a full
+# gate run over src/ and tests/ with these entries REMOVED reports 0 hits and
+# 0 excused on every file (PROVENANCE_ALLOWLIST=/tmp copy, PROVENANCE_TARGETS
+# "src tests", refs: pinned d266d8e + reference-current + history@HEAD:legacy).
+# Independent of 47, 48, 49; apply in any order.
+
+diff --git a/scripts/provenance/allowlist.toml b/scripts/provenance/allowlist.toml
+index 0b9195c..3c76d5a 100644
+--- a/scripts/provenance/allowlist.toml
++++ b/scripts/provenance/allowlist.toml
+@@ -228,16 +228,6 @@ tokens = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 )
+ shape = "SessionKey ( key = bytes ( range ( 32 ) ) , iv = bytes ( range ( 16 ) ) )"
+ reason = "A fixed, non-secret SessionKey for a test: the 32-byte key and 16-byte IV sizes docs/spec/auth.md §2.1 fixes, in the `key`/`iv` fields crypto.pyi pins, filled with the counting pattern `bytes(range(n))`. Test data, no logic. Exact pass only. Added for tests/protocol/test_crypto.py (R.3 lane auth)."
+
+-[[allow]]
+-id = "three-segment-command-builder"
+-pass = "shape"
+-fingerprint = 3300487303915940571
+-shape = "( N : N , N : N , N : N ) -> N : return S S { N } S { N } S { N }"
+-reason = "One shape window of a three-argument command builder that returns its path as one f-string: commands.ios(hmac_hash, uuid, action) -> f\"jdev/sps/ios/{hmac_hash}/{uuid}/{action}\", signature pinned by commands.pyi, string fixed by docs/spec/auth.md §6.1. One fingerprint, shape pass only; the two sibling builder windows of the same file stay counted. Added for src/aioloxone/protocol/commands.py (R.3 lane auth, reference scan)."
+-
+-# --- R.3 lane `contract` (patch 29): spans the contract fixes, judged FORCED or
+-# boilerplate by the R.3 contract review (§2; round 3 at 5f74021). ---
+-
+ [[allow]]
+ id = "tokendata-masked-repr"
+ snippet = '''
+@@ -295,13 +285,6 @@ reason = "The jsonschema library's documented way to build a format-checking Dra
+ # necessary: dropping any one re-flags a lane file. The DERIVED spans (parse.py
+ # _whole_number, units.py _as_float) are not excused here; they go back to the lane. ---
+
+-[[allow]]
+-id = "structure-version-text-cases"
+-pass = "exact"
+-tokens = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
+-shape = 'if version is None : return "" if isinstance ( version , str ) : return version . strip ( ) if isinstance ( version , ( list , tuple ) ) :'
+-reason = "The first three cases of docs/spec/structure.md SR-2.1 in the spec's own order: None is the empty string, a string is stripped, a list or tuple is joined. structure/firmware.pyi pins the parameter name. Exact pass only. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), which hit the reference helpers.py and the pin firmware.py."
+-
+ [[allow]]
+ id = "structure-diff-visible-fields"
+ snippet = '''
+@@ -517,20 +500,6 @@ fingerprint = 1326477135887361927
+ shape = ": N [ N , N ] ) -> N : return N ( N ) @ N . N ( N = S ) def N ( ) ->"
+ reason = "The last shape window of the same two session-scoped pytest fixtures. One fingerprint. Added for tests/structure/conftest.py (R.3 lane structure, wp/R.3-structure 2be4c25)."
+
+-[[allow]]
+-id = "firmware-version-text-cases-shape-a"
+-pass = "shape"
+-fingerprint = 925300266118514634
+-shape = ": return S if N ( N , N ) : return N . N ( ) if N ( N , ( N , N ) ) : return"
+-reason = "One shape window of the SR-2.1 case list (see structure-version-text-cases). One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan (helpers.py)."
+-
+-[[allow]]
+-id = "firmware-version-text-cases-shape-b"
+-pass = "shape"
+-fingerprint = 3521156632770562563
+-shape = "N ) : return N . N ( ) if N ( N , ( N , N ) ) : return S . N ( N ( N )"
+-reason = "The next shape window of the same SR-2.1 case list, through the list join. One fingerprint, shape pass. Added for src/aioloxone/structure/firmware.py (R.3 lane structure, wp/R.3-structure 2be4c25), reference scan."
+-
+ [[allow]]
+ id = "parametrize-quad-row-number"
+ pass = "shape"
+@@ -1169,13 +1138,6 @@ fingerprint = 681700131117693099
+ shape = "N = N ( N ) if N ( N , N ) : return N . N if N ( N , N ) : return N . N"
+ reason = "The shape window of color-brightness-component (same lines, same reason). One window. Shape pass. Added for src/aioloxone/controls/lighting.py (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
+
+-[[allow]]
+-id = "lcv2-on-state-levels-then-master"
+-pass = "shape"
+-fingerprint = 729169155331340622
+-shape = "in N if N is not None ] if N : return N ( N > # for N in N ) if N is not None : return N"
+-reason = "Steps 2-4 of the on-state decision order in docs/spec/controls/lighting.md §On-state: any known circuit level above 0 is on, all known levels 0 is off, then the master level by the same rule, then no information; over the pinned lcv2_is_on parameters circuit_levels and master_position (lighting.pyi). One window. Shape pass. Added for src/aioloxone/controls/lighting.py lcv2_is_on (R.3 lane controls-lighting, wp/R.3-controls-lighting 2784344), which hit the pin lighting.py."
+-
+ [[allow]]
+ id = "test-digital-decode-table"
+ snippet = '''

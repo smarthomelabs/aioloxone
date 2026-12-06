@@ -173,8 +173,11 @@ class Corpus:
     directory: Path
     meta: CorpusMeta
     frames: tuple[CorpusFrame, ...] = ()
+    """The recorded frames, in arrival order."""
     expected: tuple[ExpectedEvent, ...] = ()
+    """The events a faithful client must surface for these frames."""
     commands: tuple[CommandRecord, ...] = ()
+    """The command calls, each with the wire form it must encode to (docs/corpus.md)."""
     structure: Mapping[str, Any] | None = None
 
     def iter_frames(self) -> Iterator[CorpusFrame]:

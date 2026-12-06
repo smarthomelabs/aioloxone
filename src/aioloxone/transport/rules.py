@@ -42,6 +42,7 @@ TEXT_TABLE_ID: Final[int] = 3
 
 _HTTPS_DEFAULT_PORT: Final[int] = 443
 
+
 _OPERATORS: Final[Mapping[str, Callable[[Any, Any], bool]]] = {
     "==": operator.eq,
     "!=": operator.ne,

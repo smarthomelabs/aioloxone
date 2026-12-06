@@ -29,6 +29,7 @@ Nothing here does I/O, reads a clock or logs.
 
 from __future__ import annotations
 
+from dataclasses import astuple
 from struct import Struct
 from typing import TYPE_CHECKING, Final
 
@@ -147,20 +148,7 @@ def encode_weather_table(entries: Iterable[WeatherTableEntry]) -> bytes:
     for entry in entries:
         seconds = loxone_time_to_2009_epoch(entry.last_update)
         parts.append(uuid_to_bytes_le(entry.uuid) + _WEATHER_HEAD.pack(seconds, len(entry.forecasts)))
-        parts.extend(
-            _WEATHER_ENTRY.pack(
-                forecast.timestamp_raw,
-                forecast.weather_type,
-                forecast.wind_direction,
-                forecast.solar_radiation,
-                forecast.relative_humidity,
-                forecast.temperature,
-                forecast.perceived_temperature,
-                forecast.dew_point,
-                forecast.precipitation,
-                forecast.wind_speed,
-                forecast.barometric_pressure,
-            )
-            for forecast in entry.forecasts
-        )
+        # ``WeatherEntry``'s field order is the wire order; the weather vectors
+        # are what pin that equation, so the encode needs no second list.
+        parts.extend(_WEATHER_ENTRY.pack(*astuple(forecast)) for forecast in entry.forecasts)
     return b"".join(parts)

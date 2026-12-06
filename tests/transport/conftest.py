@@ -243,16 +243,18 @@ def describe(event: SessionEvent) -> tuple[Any, ...] | None:
     return None
 
 
+@dataclass
 class Live:
     """A client started with ``run()`` on a manual clock, and what it emitted since it went live."""
 
-    def __init__(self, client: MiniserverClient, clock: ManualClock, fake: FakeMiniserver) -> None:
-        self.client = client
-        self.clock = clock
-        self.fake = fake
-        self.events: list[SessionEvent] = []
-        self.task: asyncio.Task[None] | None = None
-        client.subscribe_events(self.events.append)
+    client: MiniserverClient
+    clock: ManualClock
+    fake: FakeMiniserver
+    events: list[SessionEvent] = field(default_factory=list)
+    task: asyncio.Task[None] | None = None
+
+    def __post_init__(self) -> None:
+        self.client.subscribe_events(self.events.append)
 
     @property
     def seen(self) -> list[tuple[Any, ...]]:

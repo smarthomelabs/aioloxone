@@ -9,10 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from aioloxone.protocol import commands
-from aioloxone.protocol.messages import TextTable, ValueTable
-from aioloxone.protocol.tables import StateEntry, TextEntry
-from aioloxone.structure.parse import parse_structure
+from aioloxone.protocol import commands, messages, tables
+from aioloxone.structure import parse
 from aioloxone.testing import (
     CATEGORY_UUID,
     DEFAULT_ICON_UUID,
@@ -46,7 +44,7 @@ async def _streaming(raw: Connect, **config: object) -> RawClient:
 
 
 def test_the_default_structure_parses_and_names_every_constant() -> None:
-    structure = parse_structure(default_structure())
+    structure = parse.parse_structure(default_structure())
     assert structure.last_modified == DEFAULT_LAST_MODIFIED
     controls = structure.controls
     assert set(controls) == {SWITCH_UUID, DIMMER_UUID, INFO_UUID, TEXT_UUID, SECURED_UUID}
@@ -95,7 +93,9 @@ async def test_an_echo_rule_moves_the_state_and_pushes_it(raw: Connect) -> None:
     reply = await client.ll(commands.io(SWITCH_ACTION_UUID, "on"))
     assert (reply.code, reply.value) == (200, "1")
     assert client.fake.states[SWITCH_STATE_UUID] == 1.0
-    assert await client.message() == ValueTable(entries=(StateEntry(uuid=SWITCH_STATE_UUID, value=1.0),))
+    assert await client.message() == messages.ValueTable(
+        entries=(tables.StateEntry(uuid=SWITCH_STATE_UUID, value=1.0),)
+    )
     # Another action of the same control does not match the rule.
     assert (await client.ll(commands.io(SWITCH_ACTION_UUID, "off"))).value == "0"
 
@@ -119,18 +119,24 @@ async def test_an_echo_with_a_text_value_moves_a_text_state(raw: Connect) -> Non
     client.fake.echo(TEXT_UUID, "set", TEXT_STATE_UUID, "hello")
     assert (await client.ll(commands.io(TEXT_UUID, "set"))).value == "hello"
     pushed = await client.message()
-    assert pushed == TextTable(entries=(TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=DEFAULT_ICON_UUID, text="hello"),))
+    assert pushed == messages.TextTable(
+        entries=(tables.TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=DEFAULT_ICON_UUID, text="hello"),)
+    )
 
 
 async def test_push_picks_the_table_by_type_and_push_text_names_the_icon(raw: Connect) -> None:
     client = await _streaming(raw)
     client.fake.push(INFO_STATE_UUID, 3)
-    assert await client.message() == ValueTable(entries=(StateEntry(uuid=INFO_STATE_UUID, value=3.0),))
+    assert await client.message() == messages.ValueTable(entries=(tables.StateEntry(uuid=INFO_STATE_UUID, value=3.0),))
     icon = "0f1e0000-0000-00ff-ffff000000000002"
     client.fake.push_text(TEXT_STATE_UUID, "a", icon_uuid=icon)
-    assert await client.message() == TextTable(entries=(TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=icon, text="a"),))
+    assert await client.message() == messages.TextTable(
+        entries=(tables.TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=icon, text="a"),)
+    )
     client.fake.push(TEXT_STATE_UUID, "b")  # a str keeps the icon the state last carried
-    assert await client.message() == TextTable(entries=(TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=icon, text="b"),))
+    assert await client.message() == messages.TextTable(
+        entries=(tables.TextEntry(uuid=TEXT_STATE_UUID, icon_uuid=icon, text="b"),)
+    )
     assert client.fake.states[TEXT_STATE_UUID] == "b"
 
 
@@ -144,7 +150,9 @@ async def test_feed_and_set_states_never_broadcast(raw: Connect) -> None:
     assert client.fake.last_modified == "2026-03-03 03:03:03"
     assert client.fake.states[INFO_STATE_UUID] == 7.0
     assert client.fake.states[SWITCH_STATE_UUID] == 1.0
-    assert not [message for message in client.messages[seen:] if isinstance(message, (ValueTable, TextTable))]
+    assert not [
+        message for message in client.messages[seen:] if isinstance(message, (messages.ValueTable, messages.TextTable))
+    ]
 
 
 async def test_pushes_only_reach_sockets_that_enabled_status_updates(raw: Connect) -> None:
@@ -152,9 +160,9 @@ async def test_pushes_only_reach_sockets_that_enabled_status_updates(raw: Connec
     quiet = await raw(fake=listening.fake)
     await quiet.authenticate()
     listening.fake.push(INFO_STATE_UUID, 1.0)
-    assert isinstance(await listening.message(), ValueTable)
+    assert isinstance(await listening.message(), messages.ValueTable)
     assert (await quiet.ll(commands.loxappversion3())).code == 200
-    assert not [message for message in quiet.messages if isinstance(message, ValueTable)]
+    assert not [message for message in quiet.messages if isinstance(message, messages.ValueTable)]
 
 
 async def test_a_custom_structure_and_states_are_served(raw: Connect) -> None:
@@ -163,8 +171,10 @@ async def test_a_custom_structure_and_states_are_served(raw: Connect) -> None:
     client = await raw(structure=structure, states={"0f1e0000-0000-0099-ffff000000000002": 2.0})
     await client.authenticate()
     assert (await client.ll(commands.loxappversion3())).value == "custom"
-    tables = await client.enable_status()
-    assert tables[1] == ValueTable(entries=(StateEntry(uuid="0f1e0000-0000-0099-ffff000000000002", value=2.0),))
+    status_messages = await client.enable_status()
+    assert status_messages[1] == messages.ValueTable(
+        entries=(tables.StateEntry(uuid="0f1e0000-0000-0099-ffff000000000002", value=2.0),)
+    )
     # A structure without controls: nothing is secured, the write answers the zero.
     assert (await client.ll(commands.io(SECURED_ACTION_UUID, "pulse"))).value == "0"
 

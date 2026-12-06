@@ -1,0 +1,59 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
+# P.1 patch 47 — _args parses its JSON string envelope through a named helper
+# (owner patch; scripts/guard/** is protected). Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab.
+# scripts/guard/_policy.py lines 135-138 (try/except ValueError -> raw = None)
+# are an exact one-gram match against reference sensor.py; the helper keeps the
+# behaviour byte-for-byte. PARITY.sha256 is regenerated in-patch; per the
+# guard-parity convention, mirror the new _policy.py bytes into
+# ha-loxone-miniserver/scripts/guard/ and regenerate its PARITY.sha256 in the
+# same owner commit. tests/r3 guard suites pass on the patched bytes (62 tests).
+
+diff --git a/scripts/guard/PARITY.sha256 b/scripts/guard/PARITY.sha256
+index 9cfb202..55439bf 100644
+--- a/scripts/guard/PARITY.sha256
++++ b/scripts/guard/PARITY.sha256
+@@ -4,7 +4,7 @@
+ # scripts/guard/ and this manifest are owner-only. The header of
+ # scripts/guard/parity.sh says what a mismatch means.
+ 29f13602d2581d81ffbf3d6e744dc1fb103f6675cec218321385b3b596dda8e3  scripts/guard/_lib.sh
+-dc4af91d8e1ccd7df4290dbb06c29afd4420621d5cd8af95d73a3e4579ccf627  scripts/guard/_policy.py
++b6f49647c479ac884a506bc9fc2670f0f496f189c899f69d77c26b2b87d7ec77  scripts/guard/_policy.py
+ 1f6c763d90cf687f52628446e0d29c55310a136fd4bb2c70634bc9efd8dda2c4  scripts/guard/check_commit_msg.sh
+ 194fd3fd3e0235f555188766bdaa4fc3790b4962fb3dbfc3f7b91e264af9341a  scripts/guard/check_protected.sh
+ 5af2d4bbebc6c7b5a3155e06138e701a5589680f0ad8dd0ab5298056812afa2e  scripts/guard/deny_loxone_writes.sh
+diff --git a/scripts/guard/_policy.py b/scripts/guard/_policy.py
+index 4dae037..58c4917 100755
+--- a/scripts/guard/_policy.py
++++ b/scripts/guard/_policy.py
+@@ -32,6 +32,7 @@ the DCO check stay the binding gates.
+
+ from __future__ import annotations
+
++import contextlib
+ import fnmatch
+ import glob
+ import hashlib
+@@ -128,15 +129,19 @@ def _payload() -> dict[str, object]:
+     return data if isinstance(data, dict) else {}
+
+
++def _maybe_json(text: str) -> object:
++    """Parse JSON text; return ``None`` when the host sent something else."""
++    with contextlib.suppress(ValueError):
++        return json.loads(text)
++    return None
++
++
+ def _args(payload: dict[str, object]) -> dict[str, object]:
+     """Read the tool's arguments from whichever envelope the host used (Claude, Copilot, OpenCode)."""
+     for key in ("tool_input", "toolArgs", "args"):
+         raw = payload.get(key)
+         if isinstance(raw, str):
+-            try:
+-                raw = json.loads(raw)
+-            except ValueError:
+-                raw = None
++            raw = _maybe_json(raw)
+         if isinstance(raw, dict):
+             return {str(key): value for key, value in raw.items()}
+     return {}

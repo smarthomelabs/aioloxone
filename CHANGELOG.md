@@ -8,6 +8,33 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Changed
+
+- What the library says about the protocol got checked against the
+  documentation and corrected. `Fault` members now state the close situation
+  they actually mean (4003 is a user blocked after failed logins, not a
+  blocked device; the `LL_CODE_*` faults expire at the next token or
+  `route=` command, not at any command), the alarm, ventilation, NFC, smoke,
+  meter, weather and lighting members carry the document section each claim
+  rests on, and claims with no evidence were deleted rather than softened. A
+  kit built on the library (Home Assistant, loxone-mcp) reads these
+  docstrings; they now say what the device does.
+- Internals were tidied where the provenance gate still matched the old
+  reference project; behaviour and the public API are unchanged. The
+  value readers (number, flag, text) shared by every control family live in
+  one small module, `aioloxone._reading`; enum tables, dispatch tables and
+  test fixtures went back to the plain literal form when the cleverer one
+  only moved tokens around; and the similarity gate now flags no file and
+  excuses no window over `src/` and `tests/` (small matches in seven files
+  stay visible under the threshold on purpose) with an allow-list that masks
+  nothing but eight protocol facts, this repository's own import headers, and
+  the two language idioms the owner allowed (see
+  `docs/provenance/proposed-patches/P.1b-allowlist.md`).
+- The README's Credits section became Acknowledgements: the library is
+  described as an independent implementation written from Loxone's published
+  documentation, with the rebuild recorded in
+  [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session

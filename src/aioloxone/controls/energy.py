@@ -23,14 +23,13 @@ and an unreadable value decodes to no information rather than to a guess.
 
 from __future__ import annotations
 
-import json
-import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from typing import Any, ClassVar, Final
 
+from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.firmware import loxone_timestamp
@@ -129,91 +128,9 @@ _METER_TYPES: Final[frozenset[str]] = frozenset({"Meter"})
 _EMPTY_MAPPING: Mapping[str, JsonValue] = {}
 
 
-def _number(value: object) -> float | None:
-    """Read a pushed or stored value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2]; a numeric string is
-    [rule 4]; an unreadable value is *no information*, never zero [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            number = float(text)
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
-def _flag(value: object) -> bool | None:
-    """Read a value as a flag, keeping ``false``/``0`` as the fact that it is off.
-
-    A real boolean is the fact itself; anything else is a number that is off exactly
-    when it is zero, and a value that is no number at all is no information rather
-    than "off" [README §Value reading rules 2 and 3].
-    """
-    if isinstance(value, bool):
-        return value
-    return (number := _number(value)) is not None and number != 0
-
-
-def _whole_number(value: object) -> int | None:
-    """Read a value as an integral number, or nothing when it is not one.
-
-    An int is taken as it stands — going through ``float`` would lose the low bits of
-    a large mask or counter, and a bitmask is read bit by bit.
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    number = _number(value)
-    if number is None or number != int(number):
-        return None
-    return int(number)
-
-
-def _is_set(value: object) -> bool:
-    """Return :func:`_flag` for a field whose no-information reading is *off*.
-
-    The flag fields of these read models carry no unknown state — a key that never
-    arrived and a value that cannot be read both answer "not on", while ``false``
-    and ``0`` stay the streamed fact that the thing is off [README §Value reading
-    rule 1].
-    """
-    return _flag(value) or False
-
-
 def _whole_or_zero(value: object) -> int:
     """Return an integral number, or ``0`` for a field that carries none."""
-    return _whole_number(value) or 0
-
-
-def _text(value: object) -> str:
-    """Read a value as display text; anything unreadable becomes the empty string."""
-    if isinstance(value, str):
-        return value
-    if value is None or isinstance(value, bool):
-        return ""
-    if isinstance(value, (int, float)):
-        return str(value)
-    return ""
-
-
-def _non_empty_text(value: object) -> str | None:
-    """Read an optional text field, keeping "absent" apart from "empty".
-
-    The empty string is not a uuid, a state name or a user name, so it reads the same
-    way as the missing key [README §Value reading rule 1].
-    """
-    return value if isinstance(value, str) and value else None
+    return as_count(value) or 0
 
 
 def _mapping(value: object) -> Mapping[str, JsonValue] | None:
@@ -230,25 +147,9 @@ def _items(value: object) -> Sequence[JsonValue] | None:
     return None
 
 
-def _loaded(payload: JsonValue | str) -> JsonValue:
-    """Return the parsed payload, reading JSON text only when text was pushed.
-
-    A payload that is not readable JSON is *no information* (``None``), which every
-    parser below turns into its empty result: a corrupt stream never crashes a
-    consumer [S energy.md §EnergyManager2].
-    """
-    if not isinstance(payload, str):
-        return payload
-    try:
-        parsed: JsonValue = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return parsed
-
-
 def _price(value: object) -> float | None:
     """Read a price, turning the 15.1 "no price identifier" sentinel into nothing."""
-    number = _number(value)
+    number = as_number(value)
     if number is None or number == NO_PRICE_SENTINEL:
         return None
     return number
@@ -256,7 +157,7 @@ def _price(value: object) -> float | None:
 
 def _unix(seconds: object) -> datetime | None:
     """Convert Unix seconds to an aware UTC datetime, or nothing when it is not a stamp."""
-    number = _number(seconds)
+    number = as_number(seconds)
     if number is None:
         return None
     try:
@@ -267,7 +168,7 @@ def _unix(seconds: object) -> datetime | None:
 
 def _bits(mask: object) -> int | None:
     """Read a bitmask value as a non-negative integer, or nothing when it is not one."""
-    number = _whole_number(mask)
+    number = as_count(mask)
     if number is None or number < 0:
         return None
     return number
@@ -370,21 +271,31 @@ class EnergyRole(StrEnum):
     """What a Meter register means, independent of the project's state names."""
 
     POWER = "power"
+    """The current power: the ``actual`` register [D §Meter state meanings 4398-4430]."""
     ENERGY_TOTAL = "energy_total"
+    """Cumulative energy: the ``total`` register and the period totals [D §Meter state meanings 4398-4430]."""
     ENERGY_EXPORT = "energy_export"
+    """Energy leaving the house: the feed-in register [D §Meter state meanings 4398-4430 + S]."""
     STORAGE_PERCENT = "storage_percent"
+    """State of charge: raw divided by ``storageMax`` [energy.md §Storage meters]."""
 
 
 class MeterType(StrEnum):
     """``details.type`` of a Meter block, available since 13.01 [D §Meter 4366-4381]."""
 
     UNIDIRECTIONAL = "unidirectional"
+    """One direction of flow — the documented default when the key is missing or empty [D §Meter 4366-4381]."""
     BIDIRECTIONAL = "bidirectional"
+    """Both directions: consumption and feed-in [D §Meter 4366-4381]."""
     STORAGE = "storage"
-    #: The documented label for *old meter objects*.  Any value outside the three
-    #: documented spellings — free-form strings real projects carry, e.g.
-    #: ``Module Meter`` [I — LC-G.14-2, the meter-type census] — classifies like it.
+    """A storage meter; percent divides by ``storageMax`` [D §Meter 4383-4385]."""
     LEGACY = "legacy"
+    """The documented label for *old meter objects*.
+
+    Any value outside the three documented spellings — free-form strings real
+    projects carry, e.g. ``Module Meter`` — classifies like it
+    [I — LC-G.14-2, the meter-type census].
+    """
 
     @classmethod
     def from_details(cls, details: Mapping[str, JsonValue]) -> MeterType:
@@ -422,13 +333,13 @@ def meter_format(details: Mapping[str, JsonValue], state: str) -> str:
     ``storageFormat`` [D §Meter 4360-4387].
     """
     if state.startswith("totalNeg"):
-        return _text(details.get("totalFormatNeg")) or _text(details.get("totalFormat")) or DEFAULT_FORMAT
+        return render_text(details.get("totalFormatNeg")) or render_text(details.get("totalFormat")) or DEFAULT_FORMAT
     if state == "actual":
-        return _text(details.get("actualFormat")) or DEFAULT_FORMAT
+        return render_text(details.get("actualFormat")) or DEFAULT_FORMAT
     if state == "storage":
-        return _text(details.get("storageFormat")) or DEFAULT_FORMAT
+        return render_text(details.get("storageFormat")) or DEFAULT_FORMAT
     if state == "total" or state.startswith("total"):
-        return _text(details.get("totalFormat")) or DEFAULT_FORMAT
+        return render_text(details.get("totalFormat")) or DEFAULT_FORMAT
     return DEFAULT_FORMAT
 
 
@@ -517,7 +428,7 @@ class Meter(Control):
     @property
     def storage_max(self) -> float | None:
         """Return the raw value that equals a full storage, or nothing [D §Meter 4383]."""
-        return _number(self.details.get("storageMax"))
+        return as_number(self.details.get("storageMax"))
 
     def storage_level_percent(self, storage: float | None) -> float | None:
         """Return the fill level in percent for a pushed ``storage`` value."""
@@ -556,18 +467,18 @@ def _open_ended_stamp(value: object) -> datetime | None:
     the falsy stamp is the open-ended reading — read as a timestamp it would invert
     the load view into "expired" [D §EnergyManager 2489-2490; vector ``ctl-en-012``].
     """
-    seconds = _number(value)
+    seconds = as_number(value)
     return None if seconds is None or seconds == 0 else loxone_timestamp(seconds)
 
 
 #: :class:`ManagedLoad`: model field → wire key → reader [D §EnergyManager 2481-2496].
 _MANAGED_LOAD_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("id", "id", _whole_number, required=True),
-    _RecordField("is_active", "isActive", _is_set),
-    _RecordField("is_preparing", "isPreparing", _is_set),
+    _RecordField("id", "id", as_count, required=True),
+    _RecordField("is_active", "isActive", digital_flag),
+    _RecordField("is_preparing", "isPreparing", digital_flag),
     _RecordField("active_until", "activeUntil", _open_ended_stamp),
-    _RecordField("is_waiting_for_activation", "isWaitingforActivation", _is_set),
-    _RecordField("is_permanent_on", "isPermanentOn", _is_set),
+    _RecordField("is_waiting_for_activation", "isWaitingforActivation", digital_flag),
+    _RecordField("is_permanent_on", "isPermanentOn", digital_flag),
 )
 
 
@@ -580,7 +491,7 @@ def parse_energy_manager_loads(payload: JsonValue | str) -> tuple[ManagedLoad, .
     the empty tuple, and one unusable item is skipped without losing the others
     [S].
     """
-    return _decode_records(ManagedLoad, _items(_loaded(payload)) or (), _MANAGED_LOAD_FIELDS)
+    return _decode_records(ManagedLoad, _items(parse_json_text(payload)) or (), _MANAGED_LOAD_FIELDS)
 
 
 def _load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, int] | None:
@@ -590,8 +501,10 @@ def _load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, int] | N
     of 0 means *no trigger*, which is a value and not absence
     [D §EnergyManager 2471-2475].
     """
-    load_id = _whole_number(entry.get("id"))
-    return None if load_id is None else (load_id, _text(entry.get("name")), _whole_or_zero(entry.get("minOnTime")))
+    load_id = as_count(entry.get("id"))
+    return (
+        None if load_id is None else (load_id, render_text(entry.get("name")), _whole_or_zero(entry.get("minOnTime")))
+    )
 
 
 def _configured_loads[DefinitionT](
@@ -644,19 +557,19 @@ class ManagedLoad2:
 #: ``ppwr`` and ``hasActual`` exist only since 15.1, so both read as no information
 #: when an older device leaves them out.
 _MANAGED_LOAD2_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("uuid", "uuid", _non_empty_text, required=True),
+    _RecordField("uuid", "uuid", non_empty_text, required=True),
     _RecordField("id", "id", _whole_or_zero),
     _RecordField("prio", "prio", _whole_or_zero),
-    _RecordField("name", "name", _text),
-    _RecordField("icon", "icon", _text),
-    _RecordField("power", "pwr", _number),
-    _RecordField("provided_power", "ppwr", _number),
-    _RecordField("has_actual", "hasActual", _flag),
-    _RecordField("active", "active", _is_set),
-    _RecordField("activated_manually", "activatedManually", _is_set),
-    _RecordField("deactivated_manually", "deactivatedManually", _is_set),
+    _RecordField("name", "name", render_text),
+    _RecordField("icon", "icon", render_text),
+    _RecordField("power", "pwr", as_number),
+    _RecordField("provided_power", "ppwr", as_number),
+    _RecordField("has_actual", "hasActual", digital_flag),
+    _RecordField("active", "active", digital_flag),
+    _RecordField("activated_manually", "activatedManually", digital_flag),
+    _RecordField("deactivated_manually", "deactivatedManually", digital_flag),
     _RecordField("minimum_active_until", "minimumActiveUntil", loxone_timestamp),
-    _RecordField("active_due_to_daily_runtime", "activeDueToDailyRuntime", _is_set),
+    _RecordField("active_due_to_daily_runtime", "activeDueToDailyRuntime", digital_flag),
 )
 
 
@@ -670,7 +583,7 @@ def parse_energy_manager2_loads(payload: JsonValue | str) -> tuple[ManagedLoad2,
     never crashes a consumer [S].  A load without a ``uuid`` is skipped: it is the
     load's address, not a label [S].
     """
-    return _decode_records(ManagedLoad2, _items(_loaded(payload)) or (), _MANAGED_LOAD2_FIELDS)
+    return _decode_records(ManagedLoad2, _items(parse_json_text(payload)) or (), _MANAGED_LOAD2_FIELDS)
 
 
 class EnergyManager2(Control):
@@ -681,22 +594,22 @@ class EnergyManager2(Control):
     @property
     def min_soc_locked(self) -> bool:
         """Return whether the minimum state of charge must not be offered for writing."""
-        return _flag(self.details.get("MinSocLocked")) or False
+        return digital_flag(self.details.get("MinSocLocked")) or False
 
     @property
     def max_spwr_locked(self) -> bool:
         """Return whether the maximum supplied power must not be offered for writing."""
-        return _flag(self.details.get("MaxSpwrLocked")) or False
+        return digital_flag(self.details.get("MaxSpwrLocked")) or False
 
     @property
     def has_storage_soc(self) -> bool:
         """Return whether this manager has a storage state of charge at all."""
-        return _flag(self.details.get("HasSsoc")) or False
+        return digital_flag(self.details.get("HasSsoc")) or False
 
     @property
     def has_storage_power(self) -> bool:
         """Return whether this manager has a storage power at all."""
-        return _flag(self.details.get("HasSpwr")) or False
+        return digital_flag(self.details.get("HasSpwr")) or False
 
     def load_status(self, payload: JsonValue | str) -> tuple[ManagedLoad2, ...]:
         """Parse this block's ``loads`` text event into typed loads."""
@@ -712,15 +625,31 @@ class PowerUnitFlag(IntEnum):
     """
 
     BACKUP_MODE_ACTIVE = 1
+    """Document bit 1: backup mode active.
+
+    Mask ``0x01`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2].
+    """
     OVERCURRENT = 2
+    """Document bit 2; mask ``0x02`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_MISSING = 3
+    """Document bit 3; mask ``0x04`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_EMPTY = 4
+    """Document bit 4; mask ``0x08`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_ACTIVE = 5
+    """Document bit 5; mask ``0x10`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_FINISHED = 6
+    """Document bit 6; mask ``0x20`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_NEEDS_SERVICE = 7
+    """Document bit 7; mask ``0x40`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_DEFECTIVE = 8
+    """Document bit 8; mask ``0x80`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     BATTERY_TEST_OK = 9
+    """Document bit 9; mask ``0x100`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2]."""
     OVERHEATING = 10
+    """Document bit 10: the device is overheating.
+
+    Mask ``0x200`` by the class derivation [D §PowerUnit 6285-6296; masks I — LC-A.12-2].
+    """
 
 
 def device_info_flags(device_info: int) -> frozenset[PowerUnitFlag]:
@@ -750,7 +679,7 @@ def supply_time_remaining(supply_time: int | None) -> datetime | None:
     where falsiness is a documented sentinel, stated as a value table rather than a
     truthiness test [energy.md §Improvements].
     """
-    seconds = _whole_number(supply_time)
+    seconds = as_count(supply_time)
     if seconds is None or seconds == 0:
         return None
     return _unix(seconds)
@@ -770,12 +699,12 @@ class PowerUnit(Control):
         items = _items(self.details.get("Outputs"))
         if items is None:
             return ()
-        return tuple(_text(item) for item in items)
+        return tuple(render_text(item) for item in items)
 
     @property
     def supply_mode(self) -> int | None:
         """Return the configured supply mode (0 supply+backup, 1 supply only) [D 6266]."""
-        return _whole_number(self.details.get("supplyMode"))
+        return as_count(self.details.get("supplyMode"))
 
     @property
     def meter_refs(self) -> Mapping[str, JsonValue]:
@@ -810,11 +739,11 @@ _WALLBOX_SESSION_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("connect", "connect", _unix),
     _RecordField("disconnect", "disconnect", _unix),
     _RecordField("start", "start", _unix),
-    _RecordField("energy", "energy", _number),
-    _RecordField("power", "power", _number),
-    _RecordField("user", "user", _non_empty_text),
+    _RecordField("energy", "energy", as_number),
+    _RecordField("power", "power", as_number),
+    _RecordField("user", "user", non_empty_text),
     _RecordField("price", "price", _price),
-    _RecordField("ext_authority", "extAuthority", _non_empty_text),
+    _RecordField("ext_authority", "extAuthority", non_empty_text),
 )
 
 
@@ -828,7 +757,7 @@ def parse_wallbox_session(payload: JsonValue | str) -> WallboxSession | None:
     (:data:`NO_PRICE_SENTINEL`).  ``extAuthority`` is optional and since 15.2.  A
     payload that is not the documented object decodes to *no session*.
     """
-    return _decode_record(WallboxSession, _loaded(payload), _WALLBOX_SESSION_FIELDS)
+    return _decode_record(WallboxSession, parse_json_text(payload), _WALLBOX_SESSION_FIELDS)
 
 
 class Wallbox2(Control):
@@ -839,12 +768,12 @@ class Wallbox2(Control):
     @property
     def min_power(self) -> float | None:
         """Return the minimum allowed charging power [D §Wallbox2 6314]."""
-        return _number(self.details.get("min"))
+        return as_number(self.details.get("min"))
 
     @property
     def max_power(self) -> float | None:
         """Return the maximum allowed charging power [D §Wallbox2 6315]."""
-        return _number(self.details.get("max"))
+        return as_number(self.details.get("max"))
 
     @property
     def charge_modes(self) -> tuple[Mapping[str, JsonValue], ...]:
@@ -990,12 +919,12 @@ def parse_energy_flow_nodes(nodes: JsonValue) -> tuple[EnergyFlowNode, ...]:
 #: 2669-2694].  The child list has the same shape as its parent, so that row is this
 #: module's own parser.
 _ENERGY_FLOW_NODE_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("uuid", "uuid", _non_empty_text, required=True),
+    _RecordField("uuid", "uuid", non_empty_text, required=True),
     _RecordField("node_type", "nodeType", _node_type),
-    _RecordField("title", "title", _text),
-    _RecordField("icon", "icon", _text),
-    _RecordField("ctrl_uuid", "ctrlUuid", _non_empty_text),
-    _RecordField("actual_efm_state", "actualEfmState", _non_empty_text),
+    _RecordField("title", "title", render_text),
+    _RecordField("icon", "icon", render_text),
+    _RecordField("ctrl_uuid", "ctrlUuid", non_empty_text),
+    _RecordField("actual_efm_state", "actualEfmState", non_empty_text),
     _RecordField("children", "nodes", parse_energy_flow_nodes),
 )
 
@@ -1080,11 +1009,11 @@ class SpotForecast:
 #: :class:`SpotForecast`: model field → wire key → reader [D §SpotPriceOptimizer
 #: 5379-5391].  ``s`` and ``e`` are Unix UTC seconds, not seconds since 2009.
 _SPOT_FORECAST_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("id", "u", _non_empty_text, required=True),
-    _RecordField("value", "v", _number, required=True),
+    _RecordField("id", "u", non_empty_text, required=True),
+    _RecordField("value", "v", as_number, required=True),
     _RecordField("start", "s", _unix, required=True),
     _RecordField("end", "e", _unix, required=True),
-    _RecordField("planned", "planned", _flag),
+    _RecordField("planned", "planned", digital_flag),
 )
 
 
@@ -1095,7 +1024,7 @@ def parse_spot_forecasts(payload: JsonValue | str) -> tuple[SpotForecast, ...]:
     that is not that shape, and any item without a usable id, value and span,
     decodes to no forecast rather than to a partial guess [S].
     """
-    return _decode_records(SpotForecast, _items(_loaded(payload)) or (), _SPOT_FORECAST_FIELDS)
+    return _decode_records(SpotForecast, _items(parse_json_text(payload)) or (), _SPOT_FORECAST_FIELDS)
 
 
 class SpotPriceOptimizer(Control):
@@ -1137,7 +1066,7 @@ _PV_DAYS: Final[tuple[str, ...]] = ("today", "tomorrow", "after")
 #: 4823-4850].  ``t`` is Unix seconds and ``v`` the predicted kWh.
 _PV_HOUR_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("time", "t", _unix, required=True),
-    _RecordField("energy_kwh", "v", _number, required=True),
+    _RecordField("energy_kwh", "v", as_number, required=True),
 )
 
 
@@ -1155,7 +1084,7 @@ def parse_pv_forecasts(payload: JsonValue | str) -> Mapping[str, tuple[PvForecas
     [S; vector ``ctl-en-009``].  Unknown day keys are ignored and a known day key
     holding anything but a list degrades to that day's empty list [S].
     """
-    entry = _mapping(_loaded(payload))
+    entry = _mapping(parse_json_text(payload))
     if entry is None:
         return {}
     return {day: _decode_records(PvForecastHour, _items(entry.get(day)) or (), _PV_HOUR_FIELDS) for day in _PV_DAYS}
@@ -1204,14 +1133,14 @@ def parse_wallbox_manager_nodes(nodes: JsonValue) -> tuple[WallboxManagerNode, .
 #: live states; the child list has the same shape as its parent, so that row is this
 #: module's own parser.
 _WALLBOX_MANAGER_NODE_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("uuid", "uuid", _non_empty_text, required=True),
-    _RecordField("node_type", "nodeType", _text),
-    _RecordField("title", "title", _text),
-    _RecordField("icon", "icon", _text),
-    _RecordField("fuse_power", "fuse", _number),
-    _RecordField("actual_state", "actualState", _non_empty_text),
-    _RecordField("limited_by_state", "limitedByState", _non_empty_text),
-    _RecordField("ctrl_uuid", "ctrlUuid", _non_empty_text),
+    _RecordField("uuid", "uuid", non_empty_text, required=True),
+    _RecordField("node_type", "nodeType", render_text),
+    _RecordField("title", "title", render_text),
+    _RecordField("icon", "icon", render_text),
+    _RecordField("fuse_power", "fuse", as_number),
+    _RecordField("actual_state", "actualState", non_empty_text),
+    _RecordField("limited_by_state", "limitedByState", non_empty_text),
+    _RecordField("ctrl_uuid", "ctrlUuid", non_empty_text),
     _RecordField("children", "nodes", parse_wallbox_manager_nodes),
 )
 
@@ -1233,11 +1162,16 @@ def _managed_load_definition(entry: Mapping[str, JsonValue]) -> tuple[int, str, 
     ``hasStatus`` gates the ``statusLoads`` mask: the status of a load means nothing
     unless the load reports one [D §LoadManager 4292-4322].
     """
-    load_id = _whole_number(entry.get("id"))
+    load_id = as_count(entry.get("id"))
     return (
         None
         if load_id is None
-        else (load_id, _text(entry.get("name")), _number(entry.get("power")), _is_set(entry.get("hasStatus")))
+        else (
+            load_id,
+            render_text(entry.get("name")),
+            as_number(entry.get("power")),
+            digital_flag(entry.get("hasStatus")),
+        )
     )
 
 
@@ -1249,7 +1183,7 @@ class LoadManager(Control):
     @property
     def mode(self) -> int | None:
         """Return the configured mode (0 overload, 1 peak, 2 peak-overload since 15.3)."""
-        return _whole_number(self.details.get("mode"))
+        return as_count(self.details.get("mode"))
 
     @property
     def load_definitions(self) -> tuple[tuple[int, str, float | None, bool], ...]:

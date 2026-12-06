@@ -197,13 +197,13 @@ def test_marker_text_is_the_documented_marker() -> None:
 @pytest.mark.parametrize(
     ("key", "parent", "expected"),
     [
-        ("rooms", "structure", "room"),
-        ("categories", "structure", "category"),
-        ("controls", "structure", "control"),
-        ("all_controls", "structure", "control"),
-        ("message_center", "structure", "structure"),
-        (UUID, "control", "control"),
-        ("0", "structure", "structure"),
+        pytest.param("rooms", "structure", "room", id="rooms"),
+        pytest.param("categories", "structure", "category", id="categories"),
+        pytest.param("controls", "structure", "control", id="controls"),
+        pytest.param("all_controls", "structure", "control", id="all-controls"),
+        pytest.param("message_center", "structure", "structure", id="message-center"),
+        pytest.param(UUID, "control", "control", id="uuid-key"),
+        pytest.param("0", "structure", "structure", id="numeric-key"),
     ],
 )
 def test_owner_hint_resolves_a_payload_container_to_its_owner(key: str, parent: str, expected: str) -> None:

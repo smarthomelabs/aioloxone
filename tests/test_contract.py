@@ -88,17 +88,11 @@ class DummySession:
     def stats(self) -> SessionStats:
         return SessionStats()
 
-    @property
-    def token_rights(self) -> int | None:
-        return None
-
-    @property
-    def https_status(self) -> int | None:
-        return None
-
-    @property
-    def target(self) -> Target:
-        return Target(host="miniserver.invalid", port=1900)
+    #: The dummy holds no token and never probed: these reads answer the
+    #: contract's "nothing yet" values as plain data, not as behaviour.
+    token_rights: int | None = None
+    https_status: int | None = None
+    target: Target = Target(host="miniserver.invalid", port=1900)
 
     async def connect(self) -> None:
         self._state = ConnectionState.CONNECTED
@@ -322,6 +316,25 @@ def test_token_data_optional_fields_round_trip_and_stay_absent() -> None:
     assert loaded.token_rights is None
     assert loaded.client_uuid is None
     assert loaded.to_mapping() == old
+
+
+def test_token_data_store_key_set_is_pinned() -> None:
+    """The store's key set IS the format: a new dataclass field must show up here.
+
+    ``to_mapping`` renders the dataclass's own fields, so without this pin a
+    field added to ``TokenData`` would silently change the persisted format.
+    """
+    shipped = TokenData(token="t", valid_until=5, hash_alg="sha256")
+    assert set(shipped.to_mapping()) == {"token", "valid_until", "hash_alg", "unsecure_password"}
+    widened = TokenData(token="t", valid_until=5, hash_alg="sha256", token_rights=0x11, client_uuid="u")
+    assert set(widened.to_mapping()) == {
+        "token",
+        "valid_until",
+        "hash_alg",
+        "unsecure_password",
+        "token_rights",
+        "client_uuid",
+    }
 
 
 def test_token_data_is_secret_free_in_repr() -> None:

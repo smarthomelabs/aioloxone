@@ -19,12 +19,12 @@ consumer that asks for one of those words is refused with ``no_such_command``
 
 from __future__ import annotations
 
-import math
+import urllib.parse
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import TYPE_CHECKING, ClassVar, Final
-from urllib.parse import quote
 
+from aioloxone._reading import as_number
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
@@ -107,40 +107,17 @@ _VOLUME_MAX: Final[float] = 100.0
 _DECIMALS: Final[int] = 6
 
 
-def _number(value: object) -> float | None:
-    """Read a pushed value as a number, or nothing when it is not one.
-
-    A boolean is not a number [README §Value reading rule 2], a numeric string is
-    [rule 4], and an unreadable value is *no information* rather than a guess
-    [rule 3].
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-        return number if math.isfinite(number) else None
-    return None
-
-
 def _whole_number(value: object, default: int) -> int:
     """Read a value as an integral number, falling back to ``default``.
 
-    An int is taken as it stands, so a large mask keeps its low bits.
+    A plain ``int`` is taken as it stands, so a large mask keeps its low bits,
+    and a fractional reading is truncated rather than rejected — this is the
+    argument-shaping reader, not a code decoder [README §Value reading].
     """
-    if isinstance(value, bool) or value is None:
-        return default
-    if isinstance(value, int):
+    if isinstance(value, int) and not isinstance(value, bool):
         return value
-    number = _number(value)
-    if number is None:
-        return default
-    return int(number)
+    number = as_number(value)
+    return default if number is None else int(number)
 
 
 def _decimal(value: float) -> str:
@@ -175,7 +152,7 @@ class PlayState(IntEnum):
         [README §Value reading rule 2]), decodes as *unknown*, never as stopped and
         never as a crash [D 1610-1614; vector ``ctl-au-003``].
         """
-        number = _number(value)
+        number = as_number(value)
         if number is None or number != int(number):
             return cls.UNKNOWN  # a fractional or unreadable value names no state [S]
         try:
@@ -252,7 +229,7 @@ class AudioZoneV2(Control):
     @property
     def player_id(self) -> int | None:
         """Return the zone id inside its server; **id 0 is legitimate** [D 1533-1534]."""
-        raw = _number(self.details.get("playerid"))
+        raw = as_number(self.details.get("playerid"))
         return None if raw is None else int(raw)
 
     @property
@@ -387,7 +364,7 @@ def volume_command(value: float) -> str:
     word to a pulse-only zone is the fault
     :func:`accepts_absolute_volume` exists to prevent.
     """
-    number = _number(value)
+    number = as_number(value)
     if number is None:
         msg = "volume needs a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
@@ -419,9 +396,9 @@ def tts_command(text: str, volume: float | None = None) -> str:
     nothing downstream re-escapes it [README §Command construction].  It differs from
     the TextInput escaper on purpose — each has its own rule and its own live check
     (**LC-A.12-4** here, **LC-A.9-5** there).  Whether the firmware accepts exactly
-    this encoding is the open half of **LC-A.12-4**; :func:`quote` is the flip point.
+    this encoding is the open half of **LC-A.12-4**; :func:`urllib.parse.quote` is the flip point.
     """
-    escaped = quote(text, safe="", encoding="utf-8", errors="strict")
+    escaped = urllib.parse.quote(text, safe="", encoding="utf-8", errors="strict")
     if volume is None:
         return f"tts/{escaped}"
     return f"tts/{escaped}/{_decimal(volume)}"

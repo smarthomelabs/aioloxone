@@ -25,10 +25,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Final, Protocol, cast, runtime_checkable
+from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
 
@@ -298,16 +298,11 @@ class TokenData:
             absent, so a store written before CG-G10-9/10 exists is unchanged
             and never gains a guessed value.
         """
-        out: dict[str, object] = {
-            "token": self.token,
-            "valid_until": self.valid_until,
-            "hash_alg": self.hash_alg,
-            "unsecure_password": self.unsecure_password,
-        }
-        if self.token_rights is not None:
-            out["token_rights"] = self.token_rights
-        if self.client_uuid is not None:
-            out["client_uuid"] = self.client_uuid
+        out: dict[str, object] = asdict(self)
+        if self.token_rights is None:
+            del out["token_rights"]
+        if self.client_uuid is None:
+            del out["client_uuid"]
         return out
 
     @classmethod
@@ -920,17 +915,10 @@ def iter_expected_types() -> Iterator[str]:
     return iter(_EVENT_TAGS)
 
 
-_EVENT_TAGS: Final[tuple[str, ...]] = (
-    ConnectionChanged.event_type,
-    StructureChanged.event_type,
-    AuthRequired.event_type,
-    TokenChanged.event_type,
-    TextStateEvent.event_type,
-    DaytimerEvent.event_type,
-    WeatherEvent.event_type,
-    SlotsExhausted.event_type,
-    OutOfService.event_type,
-)
+#: The nine tags in `schema/contract-v1.json` order, read off the
+#: :data:`SessionEvent` union itself: the union is the one place the nine
+#: event classes are listed, so the vocabulary cannot drift from it.
+_EVENT_TAGS: Final[tuple[str, ...]] = tuple(event.event_type for event in get_args(SessionEvent.__value__))
 
 
 def _required(data: Mapping[str, Any], name: str, kind: type) -> Any:

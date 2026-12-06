@@ -19,6 +19,7 @@ The property tests carry the two invariants the vectors state in prose:
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 from struct import Struct
 from typing import Any
@@ -116,16 +117,7 @@ def _as_vector(message: Message) -> dict[str, Any]:
                     {
                         "uuid": record.uuid,
                         "default_value": record.default_value,
-                        "entries": [
-                            {
-                                "mode": timer.mode,
-                                "from_minutes": timer.from_minutes,
-                                "to_minutes": timer.to_minutes,
-                                "need_activate": timer.need_activate,
-                                "value": timer.value,
-                            }
-                            for timer in record.timers
-                        ],
+                        "entries": [asdict(timer) for timer in record.timers],
                     }
                     for record in entries
                 ],
@@ -137,22 +129,7 @@ def _as_vector(message: Message) -> dict[str, Any]:
                     {
                         "uuid": record.uuid,
                         "last_update_seconds_2009_utc": loxone_time_to_2009_epoch(record.last_update),
-                        "entries": [
-                            {
-                                "timestamp_raw": forecast.timestamp_raw,
-                                "weather_type": forecast.weather_type,
-                                "wind_direction": forecast.wind_direction,
-                                "solar_radiation": forecast.solar_radiation,
-                                "relative_humidity": forecast.relative_humidity,
-                                "temperature": forecast.temperature,
-                                "perceived_temperature": forecast.perceived_temperature,
-                                "dew_point": forecast.dew_point,
-                                "precipitation": forecast.precipitation,
-                                "wind_speed": forecast.wind_speed,
-                                "barometric_pressure": forecast.barometric_pressure,
-                            }
-                            for forecast in record.forecasts
-                        ],
+                        "entries": [asdict(forecast) for forecast in record.forecasts],
                     }
                     for record in entries
                 ],

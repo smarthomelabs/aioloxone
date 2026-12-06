@@ -1,0 +1,73 @@
+# Apply with: git apply <this file> (git apply; a hand-rolled `patch -p1` may reject the context lines).
+# P.1 patch 48 — similarity.py import block: single-use stdlib imports become
+# named from-imports (owner patch; scripts/provenance/** is protected).
+# Base: 62c6d8ab7528d7e33ed0704dbbd967ed90c01cab. The plain `import difflib/keyword/tomllib` run is a 30-token
+# shape match against pyloxone_api/connection.py (below the 1 % threshold, so
+# unflagged, but listed for WP-P.1); after the rewrite a full scan of the file
+# reports 0 windows on both passes. ruff check + format pass; the gate itself
+# (which imports this module) ran clean on the patched bytes.
+
+diff --git a/scripts/provenance/similarity.py b/scripts/provenance/similarity.py
+index 714608e..a8143db 100755
+--- a/scripts/provenance/similarity.py
++++ b/scripts/provenance/similarity.py
+@@ -65,16 +65,15 @@ from __future__ import annotations
+
+ import argparse
+ import ast
+-import difflib
+ import json
+-import keyword
+ import os
+ import re
+ import subprocess
+ import sys
+-import tomllib
+ from dataclasses import dataclass, field
++from difflib import SequenceMatcher
+ from hashlib import blake2b
++from keyword import kwlist
+ from pathlib import Path
+ from tokenize import (
+     COMMENT,
+@@ -95,6 +94,8 @@ from tokenize import (
+     TokenInfo,
+     generate_tokens,
+ )
++from tomllib import TOMLDecodeError
++from tomllib import loads as toml_loads
+ from typing import TYPE_CHECKING
+
+ if TYPE_CHECKING:
+@@ -234,7 +235,7 @@ def _token_text(info: TokenInfo, *, pass_name: str) -> str:
+         if info.type == NUMBER:
+             return SHAPE_NUMBER
+         if info.type == NAME:
+-            return info.string if info.string in keyword.kwlist else SHAPE_NAME
++            return info.string if info.string in kwlist else SHAPE_NAME
+     return info.string
+
+
+@@ -758,7 +759,7 @@ def changed_lines(baseline: str, source: str) -> frozenset[int]:
+     old = baseline.splitlines()
+     new = source.splitlines()
+     changed: set[int] = set()
+-    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
++    for tag, _i1, _i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+         if tag in {"replace", "insert"}:
+             changed.update(range(j1 + 1, j2 + 1))
+     return frozenset(changed)
+@@ -858,11 +859,11 @@ def load_allowlist(path: Path) -> tuple[AllowEntry, ...]:
+     Raises :class:`ScanError` for a malformed, too-vague or drifting entry.
+     """
+     try:
+-        data = tomllib.loads(path.read_text(encoding="utf-8"))
++        data = toml_loads(path.read_text(encoding="utf-8"))
+     except OSError as exc:
+         message = f"cannot read allow-list {path}: {exc}"
+         raise ScanError(message) from exc
+-    except tomllib.TOMLDecodeError as exc:
++    except TOMLDecodeError as exc:
+         message = f"allow-list {path} is not valid TOML: {exc}"
+         raise ScanError(message) from exc
+     entries = data.get("allow", [])

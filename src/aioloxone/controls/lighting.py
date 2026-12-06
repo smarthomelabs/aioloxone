@@ -23,7 +23,6 @@ Three things hold across the whole file:
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -31,6 +30,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -195,6 +195,17 @@ def lcv2_mood_is_off(mood_id: object) -> bool:
     return token is not None and token in OFF_MOOD_IDS
 
 
+def _levels_decide(levels: Iterable[float | None]) -> bool | None:
+    """Decide on a brightness list: above zero is on, all-known-zero is off.
+
+    An explicit ``0.0`` decides (README §Value reading rules 1 and 3); this
+    is the shared rule of the circuit-level and master-level steps of
+    :func:`lcv2_is_on`.
+    """
+    known = [level for level in levels if level is not None]
+    return any(level > 0 for level in known) if known else None
+
+
 def lcv2_is_on(
     active_moods: Iterable[object] | None,
     master_position: float | None,
@@ -217,12 +228,10 @@ def lcv2_is_on(
         tokens = [lcv2_mood_id(mood_id) for mood_id in active_moods]
         if tokens and all(token is not None for token in tokens):
             return any(token not in OFF_MOOD_IDS for token in tokens)
-    known_levels = [level for level in circuit_levels if level is not None]
-    if known_levels:
-        return any(level > 0 for level in known_levels)
-    if master_position is not None:
-        return master_position > 0
-    return None
+    decision = _levels_decide(circuit_levels)
+    if decision is None:
+        decision = _levels_decide((master_position,))
+    return decision
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -237,19 +246,6 @@ class Mood:
     id: str
     name: str
     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
-
-
-def _json_value(raw: object) -> object:
-    """Parse a JSON-text state, or pass an already-parsed value through.
-
-    Malformed text is *no information* (``None``), never a partial guess.
-    """
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except ValueError:
-            return None
-    return raw
 
 
 def _mood_token_of(entry: object) -> str | None:
@@ -345,7 +341,7 @@ def parse_mood_list(raw: object) -> tuple[Mood, ...]:
     known, which the plain turn-on rule then answers with the documented
     ``plus`` fallback rather than a guess.
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return ()
@@ -358,7 +354,7 @@ def _mood_ids_of(raw: object) -> tuple[str, ...] | None:
     One element that will not normalise drops the **whole** read: never one
     silently-dropped id, never an id that is not a token (§States and details).
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return None
@@ -979,7 +975,7 @@ class LightControllerV2(Control):
         if state_name == "moodList":
             return parse_mood_list(raw)
         if state_name in ("circuitNames", "daylightConfig"):
-            parsed = _json_value(raw)
+            parsed = parse_json_text(raw)
             return parsed if isinstance(parsed, Mapping) else None
         if state_name == "presence":
             return _presence_allowed(raw)

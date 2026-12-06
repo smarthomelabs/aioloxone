@@ -22,16 +22,18 @@ into the parser's mapping, so no other lane ever edits this file to add a type.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, IntFlag, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
+from aioloxone._reading import as_number, as_whole_number, parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 from aioloxone.structure.units import TemperatureUnit
+
+from ._shared import raw_bool
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
@@ -177,57 +179,6 @@ _SPEED_MIN: Final[int] = 0
 # --- shared private readers -----------------------------------------------
 
 
-def _number(value: object) -> float | None:
-    """Decode a wire value as a number, or *no information*.
-
-    A numeric string is a number, an absent or unparsable value is ``None`` —
-    never a guess and never 0 — and a boolean is not a number
-    [S README §Value reading rules 1-4]. Non-finite numbers carry no information.
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        return None
-    try:
-        number = float(value.strip() if isinstance(value, str) else value)
-    except ValueError:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _integral(value: object) -> int | None:
-    """Decode a wire value that names a code, id or count [S README §Value reading]."""
-    number = _number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
-
-
-def _flag(value: object) -> bool | None:
-    """Decode a digital wire value, row by row, or *no information*.
-
-    The table is `inputs.md` §Digital and nothing else: a bool is itself; a
-    number > 0 is on and a number ≤ 0 is off, so -1 (a real Loxone "not on"
-    reading) is **off** and not on; a string that parses as a number follows the
-    number rule, which makes `"0"` off; only the words `on` and `off` (trimmed,
-    any case) mean anything, because they are this decoder's own contract and no
-    document defines other words [D absence]; every other value — an empty string
-    included — carries no information, so the consumer keeps its previous state
-    [S inputs.md §Digital; the documented 0/1 rows are e.g. §SmokeAlarm
-    5255-5260].
-    """
-    if isinstance(value, bool):
-        return value
-    number = _number(value)
-    if number is not None:
-        return number > 0
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text == "on":
-            return True
-        if text == "off":
-            return False
-    return None
-
-
 #: The text spellings a *details* flag carries in the structure files this lane
 #: reads. States never use them — §Digital admits only `on`/`off` there [O
 #: spelling, `tests/fixtures/controls/A.11.json`
@@ -243,7 +194,7 @@ def _flag_or_false(value: object) -> bool:
     digital state, an unreadable details flag means *not enabled* rather than
     *no information*.
     """
-    flag = _flag(value)
+    flag = raw_bool(value)
     if flag is not None:
         return flag
     if isinstance(value, str):
@@ -251,29 +202,16 @@ def _flag_or_false(value: object) -> bool:
     return False
 
 
-def _text(value: object) -> str | None:
-    """Return a text value unchanged, or ``None`` when the key carries none."""
-    return value if isinstance(value, str) else None
-
-
 def _as_list(value: object) -> list[Any]:
     """Accept a list that arrives as inline JSON text as well as the list [O shape]."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (ValueError, TypeError):
-            return []
-    return list(value) if isinstance(value, list) else []
+    parsed = parse_json_text(value)
+    return list(parsed) if isinstance(parsed, list) else []
 
 
 def _as_mapping(value: object) -> Mapping[str, Any]:
     """Accept an object that arrives as inline JSON text as well as the object [O shape]."""
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (ValueError, TypeError):
-            return {}
-    return value if isinstance(value, Mapping) else {}
+    parsed = parse_json_text(value)
+    return parsed if isinstance(parsed, Mapping) else {}
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -356,7 +294,7 @@ class OperatingMode(IntEnum):
     @classmethod
     def from_code(cls, code: object) -> OperatingMode | None:
         """Return the mode a code names, or ``None`` for a code with no table row."""
-        value = _integral(code)
+        value = as_whole_number(code)
         if value is None:
             return None
         try:
@@ -392,7 +330,7 @@ class ActiveMode(IntEnum):
     @classmethod
     def from_code(cls, code: object) -> ActiveMode | None:
         """Return the mode a code names, or ``None`` — never a guessed label [S]."""
-        value = _integral(code)
+        value = as_whole_number(code)
         if value is None:
             return None
         try:
@@ -449,24 +387,38 @@ class VentilationReason(IntEnum):
     """Ventilation `ventReason` codes 0 … 10 [D §Ventilation 5992-6016]."""
 
     BASIC = 0
+    """``ventReason`` 0: basic ventilation — a fact, not absence [D §Ventilation 5992-6016]."""
     INCREASED = 1
+    """``ventReason`` 1: increased ventilation [D §Ventilation 5992-6016]."""
     RESERVED_2 = 2
+    """``ventReason`` 2: reserved by the document [D §Ventilation 5992-6016]."""
     RESERVED_3 = 3
+    """``ventReason`` 3: reserved by the document [D §Ventilation 5992-6016]."""
     STOP = 4
+    """``ventReason`` 4: stopped through the ``St`` input [D §Ventilation 5992-6016]."""
     WINDOW_OPEN = 5
+    """``ventReason`` 5: window state through the ``Iw`` input [D §Ventilation 5992-6016]."""
     TURBO = 6
+    """``ventReason`` 6: turbo through the ``Tb`` input [D §Ventilation 5992-6016]."""
     MANUAL = 7
+    """``ventReason`` 7: manual (timer) operation [D §Ventilation 5992-6016]."""
     EXHAUST = 8
+    """``ventReason`` 8: exhaust through the ``Ex`` input [D §Ventilation 5992-6016]."""
     FALL_ASLEEP = 9
+    """``ventReason`` 9: fall-asleep through the ``Sl`` input [D §Ventilation 5992-6016]."""
     FROST_PROTECTION = 10
+    """``ventReason`` 10: frost protection, firmware 10.2 and later [D §Ventilation 5992-6016]."""
 
 
 class VentilationTimerState(IntEnum):
     """The negative `activeTimerProfile` readings [D §Ventilation 6024-6031]."""
 
     MANUAL = -1
+    """``-1``: the app's own manual timer, not delivered by the Miniserver [D §Ventilation 6024-6031]."""
     NO_TIMER = -2
+    """``-2``: no timer is active [D §Ventilation 6024-6031]."""
     SOMEONE_CHANGING_SETTINGS = -3
+    """``-3``: someone else is changing the settings [D §Ventilation 6024-6031]."""
 
 
 #: Every automatic code presents as AUTO; heating or cooling right now is the
@@ -532,7 +484,7 @@ def format_temperature(value: float) -> str:
     project locale is **LC-R.2c-2**, and this is the layer's one number-format
     helper, so that question stays one function.
     """
-    number = _number(value)
+    number = as_number(value)
     if number is None:
         _refuse("temperature", value)
     rounded = round(number, _NUMBER_PRECISION)
@@ -568,7 +520,7 @@ def packed_custom_temperature(temperature: float, *, heating: bool, cooling: boo
     int16 so a Fahrenheit project below zero round-trips (`ctl-cl-003`), and 0 is
     a value, not absence (`ctl-cl-004`, N7).
     """
-    scaled = _number(temperature)
+    scaled = as_number(temperature)
     if scaled is None:
         _refuse("temperature", temperature)
     tenths = round(scaled * TEMPERATURE_SCALE)
@@ -586,7 +538,7 @@ def unpack_custom_temperature(mode_id: float) -> CustomTemperature:
     target (`ctl-cl-007`), and the smallest packed value, 16, is 0 °C with no
     permission (`ctl-cl-029`) [D §IRC Daytimer v2 2393-2415].
     """
-    raw_value = _number(mode_id)
+    raw_value = as_number(mode_id)
     if raw_value is None:
         _refuse("mode_id", mode_id)
     raw = int(raw_value)
@@ -631,7 +583,7 @@ def active_state_from_raw(raw: float) -> ActiveState:
     split is deleted: 16, 48 and 80 are 0 °C custom temperatures. Whether
     firmware 17 packs `activeMode` at all stays open (**LC-A.11-1**).
     """
-    value = _number(raw)
+    value = as_number(raw)
     if value is None or value < 0:
         return ActiveState(mode=None, custom=None)
     if int(value) & CUSTOM_TEMPERATURE_FLAG:
@@ -646,7 +598,7 @@ def override_reason(code: object) -> str:
     [I — **LC-A.11-3**]. A newer firmware never fabricates a key, so an unlisted
     code stays ``"unknown"`` instead of borrowing a neighbour's label.
     """
-    value = _integral(code)
+    value = as_whole_number(code)
     if value is None or value < 0 or value > _MAX_REASON:
         return "unknown"
     return _OVERRIDE_REASONS[value]
@@ -686,21 +638,21 @@ def parse_override_entries(raw: object) -> tuple[OverrideEntry, ...]:
         data = _as_mapping(record)
         if not data:
             continue
-        start = _integral(data.get("start"))
-        end = _integral(data.get("end"))
+        start = as_whole_number(data.get("start"))
+        end = as_whole_number(data.get("end"))
         if start is None or end is None:
             continue
-        reason_code = _integral(data.get("reason"))
+        reason_code = as_whole_number(data.get("reason"))
         entries.append(
             OverrideEntry(
                 start=start,
                 end=end,
                 reason=override_reason(data.get("reason")),
                 reason_code=reason_code,
-                level=_integral(data.get("level")),
-                severity=_integral(data.get("severity")),
-                source=_text(data.get("source")),
-                is_timer=_flag(data.get("isTimer")),
+                level=as_whole_number(data.get("level")),
+                severity=as_whole_number(data.get("severity")),
+                source=text_or_none(data.get("source")),
+                is_timer=raw_bool(data.get("isTimer")),
             )
         )
     return tuple(entries)
@@ -716,7 +668,7 @@ def override_command(mode_id: int | str, until: int | None = None, temp: float |
     [I — **LC-A.11-1**; `ctl-cl-011`, `ctl-cl-012`].
     """
     parts = ["override", _id_segment(mode_id, argument="mode_id")]
-    until_value = _integral(until) if until is not None else None
+    until_value = as_whole_number(until) if until is not None else None
     if until_value is not None:
         parts.append(str(until_value))
     elif temp is not None:
@@ -753,7 +705,7 @@ def _capability_bits(bits: object) -> CapabilityBits | None:
     This is the single decode site of the README §Bit bases reading for this
     family, so the 0-based alternative is one line here [I — **LC-A.12-2**].
     """
-    value = _integral(bits)
+    value = as_whole_number(bits)
     if value is None or value < 0:
         return None
     return CapabilityBits(value)
@@ -968,7 +920,7 @@ def step_temperature_command(delta: float) -> str:
     **refused**: the amount is a quantity, and `"warm""` names none — the builder
     does not quietly build nothing for it [S README §Arguments out of range].
     """
-    amount = _number(delta)
+    amount = as_number(delta)
     if amount is None:
         _refuse("delta", delta)
     if amount == 0:
@@ -1058,7 +1010,7 @@ _AC_TO_MODE: Final[Mapping[int, ClimateMode]] = {
 
 def _ac_is_on(status: object) -> bool:
     """Whether an AC power state says *on*; an unreadable reading is not on."""
-    return _flag(status) is True
+    return raw_bool(status) is True
 
 
 def ac_action(status: object, mode: object) -> ClimateAction:
@@ -1070,7 +1022,7 @@ def ac_action(status: object, mode: object) -> ClimateAction:
     """
     if not _ac_is_on(status):
         return ClimateAction.OFF
-    value = _integral(mode)
+    value = as_whole_number(mode)
     if value is None:
         return ClimateAction.IDLE
     return _AC_TO_ACTION.get(value, ClimateAction.IDLE)
@@ -1084,7 +1036,7 @@ def ac_climate_mode(status: object, mode: object) -> ClimateMode:
     """
     if not _ac_is_on(status):
         return ClimateMode.OFF
-    value = _integral(mode)
+    value = as_whole_number(mode)
     if value is None:
         return ClimateMode.OFF
     return _AC_TO_MODE.get(value, ClimateMode.OFF)
@@ -1106,11 +1058,11 @@ def _named_modes(records: object) -> tuple[NamedMode, ...]:
     modes: list[NamedMode] = []
     for record in _as_list(records):
         data = _as_mapping(record)
-        name = _text(data.get("name"))
+        name = text_or_none(data.get("name"))
         if name is None:
             continue
-        numeric = _integral(data.get("id"))
-        identifier = numeric if numeric is not None else _text(data.get("id"))
+        numeric = as_whole_number(data.get("id"))
+        identifier = numeric if numeric is not None else text_or_none(data.get("id"))
         if identifier is None:
             continue
         modes.append(NamedMode(id=identifier, name=name))
@@ -1130,10 +1082,10 @@ def parse_named_modes(raw: object) -> tuple[NamedMode, ...]:
 
 def _id_equal(left: object, right: object) -> bool:
     """Compare two ids: numerically when both are numbers, else exactly."""
-    left_number, right_number = _integral(left), _integral(right)
+    left_number, right_number = as_whole_number(left), as_whole_number(right)
     if left_number is not None and right_number is not None:
         return left_number == right_number
-    left_text, right_text = _text(left), _text(right)
+    left_text, right_text = text_or_none(left), text_or_none(right)
     return left_text is not None and left_text == right_text
 
 
@@ -1193,15 +1145,17 @@ def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, 
         profiles.append(
             VentilationPreset(
                 index=index,
-                name=_text(data.get("name")) or "",
-                interval_seconds=_integral(data.get("interval")) or 0,
-                speed_percent=_integral(speed.get("value")),
+                name=text_or_none(data.get("name")) or "",
+                interval_seconds=as_whole_number(data.get("interval")) or 0,
+                speed_percent=as_whole_number(speed.get("value")),
                 speed_changeable=_flag_or_false(speed.get("enabled")),
                 mode_ids=tuple(
-                    value for value in (_integral(item) for item in _as_list(data.get("modes"))) if value is not None
+                    value
+                    for value in (as_whole_number(item) for item in _as_list(data.get("modes")))
+                    if value is not None
                 ),
-                default_mode=_integral(data.get("defaultMode")),
-                use_case=_text(data.get("useCase")) or "",
+                default_mode=as_whole_number(data.get("defaultMode")),
+                use_case=text_or_none(data.get("useCase")) or "",
             )
         )
     return tuple(profiles)
@@ -1228,15 +1182,15 @@ def ventilation_timer_command(interval_seconds: int, speed_percent: int, mode_id
     `ctl-cl-027`]. The index :data:`VENTILATION_MANUAL_PROFILE` (-1) is the manual
     timer the app owns and stays accepted [D §Ventilation 6024-6031].
     """
-    interval = _integral(interval_seconds)
+    interval = as_whole_number(interval_seconds)
     if interval is None or interval < _MIN_DURATION:
         interval = _MIN_DURATION
-    speed_value = _number(speed_percent)
+    speed_value = as_number(speed_percent)
     if speed_value is None:
         _refuse("speed_percent", speed_percent)
     speed = round(_clamp(speed_value, _SPEED_MIN, VENTILATION_SPEED_MAX))
     identifier = _id_segment(mode_id, argument="mode_id")
-    index = _integral(profile_index)
+    index = as_whole_number(profile_index)
     if index is None or index < VENTILATION_MANUAL_PROFILE:
         _refuse("profile_index", profile_index)
     return f"setTimer/{interval}/{speed}/{identifier}/{index}"
@@ -1253,7 +1207,7 @@ def ventilation_speed(raw: object) -> int | None:
     An unknown speed must never display as off, so it is ``None`` and not 0,
     while a real 0 stays 0 [D §Ventilation 6069-6070 + S].
     """
-    value = _number(raw)
+    value = as_number(raw)
     if value is None:
         return None
     return round(_clamp(value, _SPEED_MIN, VENTILATION_SPEED_MAX))
@@ -1272,10 +1226,10 @@ def _sources(details: Mapping[str, object]) -> tuple[SourceRef, ...]:
     sources: list[SourceRef] = []
     for record in _as_list(details.get("sources")):
         data = _as_mapping(record)
-        uuid = _text(data.get("uuid"))
+        uuid = text_or_none(data.get("uuid"))
         if uuid is None:
             continue
-        sources.append(SourceRef(name=_text(data.get("name")) or "", uuid=uuid))
+        sources.append(SourceRef(name=text_or_none(data.get("name")) or "", uuid=uuid))
     return tuple(sources)
 
 
@@ -1283,12 +1237,12 @@ def _string_tuple(value: object) -> tuple[str, ...]:
     """Read a list of uuid strings that may also arrive as a single string."""
     if isinstance(value, str):
         return (value,)
-    return tuple(text for text in (_text(item) for item in _as_list(value)) if text)
+    return tuple(text for text in (text_or_none(item) for item in _as_list(value)) if text)
 
 
 def _int_tuple(value: object) -> tuple[int, ...]:
     """Read a list of ids, skipping the entries that are not ids."""
-    return tuple(number for number in (_integral(item) for item in _as_list(value)) if number is not None)
+    return tuple(number for number in (as_whole_number(item) for item in _as_list(value)) if number is not None)
 
 
 # --- typed state and detail views -----------------------------------------
@@ -1477,8 +1431,11 @@ class AcControlDetails:
 
     type: str | None = None
     modes: tuple[NamedMode, ...] = ()
+    """The details' ``modes``: selectable operating modes in list order [D §ACControl 6563-6602]."""
     airflow: tuple[NamedMode, ...] = ()
+    """The details' ``airflow``: named airflow settings in list order [D §ACControl 6563-6602]."""
     fanspeed: tuple[NamedMode, ...] = ()
+    """The details' ``fanspeed``: named fan stages in list order [D §ACControl 6563-6602]."""
     connected_inputs: int | None = None
     connected_parameters: int | None = None
     external_controlled: bool = False
@@ -1556,22 +1513,22 @@ def _decode_temperature(raw: object) -> float | None:
     `0` is a reading, not absence [S README §5.4], and a bool is noise rather
     than a temperature.
     """
-    return _number(raw)
+    return as_number(raw)
 
 
 def _decode_int(raw: object) -> int | None:
     """Decode a code, count or id value."""
-    return _integral(raw)
+    return as_whole_number(raw)
 
 
 def _decode_text(raw: object) -> str | None:
     """Pass a text value through unchanged (project text is redaction material)."""
-    return _text(raw)
+    return text_or_none(raw)
 
 
 def _decode_digital(raw: object) -> bool | None:
     """Decode a digital value [D digital value tables]."""
-    return _flag(raw)
+    return raw_bool(raw)
 
 
 def _decode_operating_mode(raw: object) -> OperatingMode | None:
@@ -1596,7 +1553,7 @@ def _decode_capabilities(raw: object) -> CapabilityBits | None:
 
 def _decode_active_state(raw: object) -> ActiveState:
     """Decode `activeMode` (§`activeMode` decoding)."""
-    value = _number(raw)
+    value = as_number(raw)
     return ActiveState(mode=None, custom=None) if value is None else active_state_from_raw(value)
 
 
@@ -1607,7 +1564,7 @@ def _decode_speed(raw: object) -> int | None:
 
 def _decode_pause_until(raw: object) -> int | None:
     """Decode `pauseUntil`: 0 (none) and -1 (constant) are both facts [D §ACControl 6675-6677]."""
-    return _integral(raw)
+    return as_whole_number(raw)
 
 
 def _decode_vent_reason(raw: object) -> object:
@@ -1617,7 +1574,7 @@ def _decode_vent_reason(raw: object) -> object:
     has no row for keeps its raw value instead of borrowing a name
     [D §Ventilation 5992-6016 + S; `ctl-cl-028`].
     """
-    value = _integral(raw)
+    value = as_whole_number(raw)
     if value is None:
         return None
     try:
@@ -1633,7 +1590,7 @@ def _decode_prepare_state(raw: object) -> int | None:
     value is reported, not mapped onto a label the document never names, and any
     other code carries no information [S README §Value reading 3].
     """
-    value = _integral(raw)
+    value = as_whole_number(raw)
     return value if value is not None and -1 <= value <= 1 else None
 
 
@@ -1643,7 +1600,7 @@ def _decode_timer_profile(raw: object) -> object:
     `NO_TIMER` is read by testing -2, never by falsiness, so a legitimate profile
     index 0 stays a profile index [D §Ventilation 6024-6031 + S].
     """
-    value = _integral(raw)
+    value = as_whole_number(raw)
     if value is None:
         return None
     try:
@@ -1664,7 +1621,7 @@ def _decode_comfort_tolerance(raw: object) -> float | None:
     the *command* path clamps — the two directions are deliberate
     [D §IRCv2 3252-3258 + S; `ctl-cl-033`].
     """
-    value = _number(raw)
+    value = as_number(raw)
     if value is None or not _TOLERANCE_MIN <= value <= _TOLERANCE_MAX:
         return None
     return value
@@ -1818,9 +1775,9 @@ class IRoomControllerV2(Control):
             mapping for mapping in (_as_mapping(entry) for entry in _as_list(details.get("linkedFancoils"))) if mapping
         )
         return IRoomControllerV2Details(
-            format=_text(details.get("format")),
+            format=text_or_none(details.get("format")),
             timer_modes=_named_modes(details.get("timerModes")),
-            connected_inputs=_integral(details.get("connectedInputs")),
+            connected_inputs=as_whole_number(details.get("connectedInputs")),
             possible_capabilities=_capability_bits(details.get("possibleCapabilities")),
             single_comfort_temperature=_details_flag(details, "SingleComfortTemperature", "singleComfortTemperature"),
             linked_ac_controls=_string_tuple(details.get("linkedAcControls")),
@@ -1842,10 +1799,10 @@ class IRoomControllerV2(Control):
         [D §IRCv2 3029-3036, 3193-3200].
         """
         configured = self.details.get("possibleCapabilities")
-        if _integral(configured) is not None:
+        if as_whole_number(configured) is not None:
             return configured
         runtime = self.states.get("capabilities")
-        return runtime if _integral(runtime) is not None else None
+        return runtime if as_whole_number(runtime) is not None else None
 
     def temperature_unit(self, ms_info: MsInfo | None = None) -> TemperatureUnit:
         """Return the unit this block's temperatures are in [D §msInfo tempUnit]."""
@@ -1891,7 +1848,7 @@ class IRoomControllerV2(Control):
         becomes 3 [D §IRCv2 3252-3258 + S; `ctl-cl-033`]. The matching *state*
         read validates and reports no information rather than coercing.
         """
-        value = _number(tolerance)
+        value = as_number(tolerance)
         if value is None:
             _refuse("tolerance", tolerance)
         return f"setComfortTolerance/{format_temperature(_clamp(value, _TOLERANCE_MIN, _TOLERANCE_MAX))}"
@@ -2043,15 +2000,15 @@ class IRoomController(Control):
         records = [_as_mapping(record) for record in _as_list(details.get("temperatures"))]
         ids = tuple(
             identifier
-            for identifier in (_integral(record.get("id")) for record in records if record)
+            for identifier in (as_whole_number(record.get("id")) for record in records if record)
             if identifier is not None
         )
         return IRoomControllerDetails(
-            restricted_to_mode=_integral(details.get("restrictedToMode")),
-            heat_period_start=_integral(details.get("heatPeriodStart")),
-            heat_period_end=_integral(details.get("heatPeriodEnd")),
-            cool_period_start=_integral(details.get("coolPeriodStart")),
-            cool_period_end=_integral(details.get("coolPeriodEnd")),
+            restricted_to_mode=as_whole_number(details.get("restrictedToMode")),
+            heat_period_start=as_whole_number(details.get("heatPeriodStart")),
+            heat_period_end=as_whole_number(details.get("heatPeriodEnd")),
+            cool_period_start=as_whole_number(details.get("coolPeriodStart")),
+            cool_period_end=as_whole_number(details.get("coolPeriodEnd")),
             temperature_ids=ids or _int_tuple(details.get("temperatures")),
         )
 
@@ -2081,9 +2038,9 @@ class IRoomController(Control):
         ("currently cooling") — the activity is the action, not the mode; 3 and 5
         read ``HEAT``, 4 and 6 ``COOL`` [S owner ruling 2026-11-11].
         """
-        if _integral(service_mode) == self.SERVICE_OFF:
+        if as_whole_number(service_mode) == self.SERVICE_OFF:
             return ClimateMode.OFF
-        value = _integral(mode)
+        value = as_whole_number(mode)
         if value is None:
             return ClimateMode.OFF
         return self.MODE_TO_CLIMATE.get(value, ClimateMode.OFF)
@@ -2099,7 +2056,7 @@ class IRoomController(Control):
             LegacyRoomMode.AUTOMATIC_HEAT,
             LegacyRoomMode.AUTOMATIC_COOL,
         )
-        restricted = _integral(self.details.get("restrictedToMode"))
+        restricted = as_whole_number(self.details.get("restrictedToMode"))
         if restricted == self.RESTRICTED_COOLING_ONLY:
             offered = (LegacyRoomMode.AUTOMATIC, LegacyRoomMode.AUTOMATIC_COOL)
         elif restricted == self.RESTRICTED_HEATING_ONLY:
@@ -2117,7 +2074,7 @@ class IRoomController(Control):
         Codes 1 and 2 are refused: the document states they are not manually
         selectable [D §IRC v1 3423-3425].
         """
-        value = _integral(mode)
+        value = as_whole_number(mode)
         if value is None or value < 0 or value > _MAX_ROOM_MODE or value in _UNSELECTABLE_ROOM_MODES:
             _refuse("mode", mode)
         return f"mode/{value}"
@@ -2134,7 +2091,7 @@ class IRoomController(Control):
         target = _CLIMATE_TO_ROOM_MODE.get(mode)
         if target is None or target in _UNSELECTABLE_ROOM_MODES:
             _refuse("mode", mode.value, word="no_such_command")
-        restricted = _integral(self.details.get("restrictedToMode"))
+        restricted = as_whole_number(self.details.get("restrictedToMode"))
         if restricted == self.RESTRICTED_COOLING_ONLY and target is LegacyRoomMode.AUTOMATIC_HEAT:
             _refuse("mode", mode.value)
         if restricted == self.RESTRICTED_HEATING_ONLY and target is LegacyRoomMode.AUTOMATIC_COOL:
@@ -2143,7 +2100,7 @@ class IRoomController(Control):
 
     def command_service(self, service_mode: int) -> str:
         """Build `service/{0-4}` [D name, I — LC-A.11-4]."""
-        value = _integral(service_mode)
+        value = as_whole_number(service_mode)
         if value is None or value < 0 or value > _MAX_SERVICE_MODE:
             _refuse("service_mode", service_mode)
         return f"service/{value}"
@@ -2156,7 +2113,7 @@ class IRoomController(Control):
         refusing [README §Arguments out of range].
         """
         identifier = self._temperature_id(temperature_id)
-        duration = _integral(seconds)
+        duration = as_whole_number(seconds)
         if duration is None or duration < _MIN_DURATION:
             duration = _MIN_DURATION
         return f"starttimer/{identifier}/{duration}"
@@ -2176,13 +2133,13 @@ class IRoomController(Control):
         The cooling modes 2, 4 and 6 read `currCoolTempIx`; every other mode reads
         `currHeatTempIx` [D §IRC v1 temperature ids 3340-3359].
         """
-        value = _integral(mode)
+        value = as_whole_number(mode)
         index = cool_index if value is not None and value in self.COOLING_MODES else heat_index
-        return _integral(index)
+        return as_whole_number(index)
 
     def _temperature_id(self, temperature_id: int) -> int:
         """Validate an id against the documented range and the block's own table."""
-        value = _integral(temperature_id)
+        value = as_whole_number(temperature_id)
         if value is None or value < 0 or value > _MAX_ROOM_TEMPERATURE_ID:
             _refuse("temperature_id", temperature_id)
         known = self.typed_details.temperature_ids
@@ -2241,9 +2198,9 @@ class ClimateController(Control):
         """The capability and connected-parameter masks [D §ClimateController 1799-1827]."""
         details = self.details
         return ClimateControllerDetails(
-            capabilities=_integral(details.get("capabilities")),
-            connected_parameters=_integral(details.get("connectedParameters")),
-            connected_inputs=_integral(details.get("connectedInputs")),
+            capabilities=as_whole_number(details.get("capabilities")),
+            connected_parameters=as_whole_number(details.get("connectedParameters")),
+            connected_inputs=as_whole_number(details.get("connectedInputs")),
         )
 
     def command_auto_mode(self, mode: int) -> str:
@@ -2254,14 +2211,14 @@ class ClimateController(Control):
         §ClimateController 1836-1842]. A wrong command still answers `Code 200`
         [O], so nothing unlisted goes out.
         """
-        value = _integral(mode)
+        value = as_whole_number(mode)
         if value is None or value < _MIN_AUTO_MODE or value > _MAX_AUTO_MODE:
             _refuse("mode", mode)
         return f"autoMode/{value}"
 
     def command_service_mode(self, active: int) -> str:
         """Build `setServiceMode/{active}` for the `serviceMode` table 0 … 4."""
-        value = _integral(active)
+        value = as_whole_number(active)
         if value is None or value < 0 or value > _MAX_SERVICE_MODE:
             _refuse("active", active)
         return f"setServiceMode/{value}"
@@ -2319,12 +2276,12 @@ class ClimateControllerUS(Control):
         """The capability and connection masks [D §ClimateControllerUS 1956-2007]."""
         details = self.details
         return ClimateControllerUSDetails(
-            capabilities=_integral(details.get("capabilities")),
-            type=_integral(details.get("type")),
-            ctype=_integral(details.get("ctype")),
-            connected_outputs=_integral(details.get("connectedOutputs")),
-            connected_inputs=_integral(details.get("connectedInputs")),
-            connected_parameters=_integral(details.get("connectedParameters")),
+            capabilities=as_whole_number(details.get("capabilities")),
+            type=as_whole_number(details.get("type")),
+            ctype=as_whole_number(details.get("ctype")),
+            connected_outputs=as_whole_number(details.get("connectedOutputs")),
+            connected_inputs=as_whole_number(details.get("connectedInputs")),
+            connected_parameters=as_whole_number(details.get("connectedParameters")),
         )
 
     def command_mode(self, mode: int) -> str:
@@ -2342,7 +2299,7 @@ class ClimateControllerUS(Control):
         `modeend` is the mode that takes over afterwards [D §ClimateControllerUS
         2026-2036; `ctl-cl-020`, `ctl-cl-021`].
         """
-        until_value = _integral(until)
+        until_value = as_whole_number(until)
         if until_value is None:
             _refuse("until", until)
         return f"startmodetimer/{self._mode_value(mode)}/{until_value}/{self._mode_value(mode_end)}"
@@ -2373,7 +2330,7 @@ class ClimateControllerUS(Control):
 
     def command_service_mode(self, active: int) -> str:
         """Build `setServiceMode/{active}` (15.1+)."""
-        value = _integral(active)
+        value = as_whole_number(active)
         if value is None or value < 0 or value > _MAX_SERVICE_MODE:
             _refuse("active", active)
         return f"setServiceMode/{value}"
@@ -2381,7 +2338,7 @@ class ClimateControllerUS(Control):
     @staticmethod
     def _mode_value(mode: int) -> int:
         """Validate one mode number against the US table (0 … 3)."""
-        value = _integral(mode)
+        value = as_whole_number(mode)
         if value is None or value < _MIN_US_MODE or value > _MAX_US_MODE:
             _refuse("mode", mode)
         return value
@@ -2389,7 +2346,7 @@ class ClimateControllerUS(Control):
     @staticmethod
     def _until_value(until: int) -> int:
         """Validate a `until` slot: a 2009-epoch second, or the 0 / -1 sentinels."""
-        value = _integral(until)
+        value = as_whole_number(until)
         if value is None:
             _refuse("until", until)
         return value
@@ -2433,15 +2390,15 @@ class AcControl(Control):
         """The block's own configured lists and its links (15.1+ fields included)."""
         details = self.details
         return AcControlDetails(
-            type=_text(details.get("type")),
+            type=text_or_none(details.get("type")),
             modes=_named_modes(details.get("modes")),
             airflow=_named_modes(details.get("airflow")),
             fanspeed=_named_modes(details.get("fanspeed")),
-            connected_inputs=_integral(details.get("connectedInputs")),
-            connected_parameters=_integral(details.get("connectedParameters")),
+            connected_inputs=as_whole_number(details.get("connectedInputs")),
+            connected_parameters=as_whole_number(details.get("connectedParameters")),
             external_controlled=_flag_or_false(details.get("externalControlled")),
-            uuid_external=_text(details.get("UuidExternal")),
-            uuid_climate=_text(details.get("UuidClimate")),
+            uuid_external=text_or_none(details.get("UuidExternal")),
+            uuid_climate=text_or_none(details.get("UuidClimate")),
         )
 
     @property
@@ -2485,7 +2442,7 @@ class AcControl(Control):
         and not Loxone's [I — LC-A.11-2]; the *ids of this block's own lists* are
         what `setFan` and `setAirDir` take, not this table.
         """
-        value = _integral(mode)
+        value = as_whole_number(mode)
         if value is None or value < int(AcControlMode.AUTO) or value > int(AcControlMode.FAN):
             _refuse("mode", mode)
         return f"setMode/{value}"
@@ -2514,12 +2471,12 @@ class AcControl(Control):
         clamps rather than refuses; a negative id slot has no documented meaning
         and is refused.
         """
-        duration = _integral(duration_seconds)
+        duration = as_whole_number(duration_seconds)
         if duration is None or duration <= _MIN_DURATION:
             return "setoverride/0"
         slots = [str(duration)]
         for name, value in (("mode", mode), ("fan", fan), ("airflow", airflow)):
-            slot = _integral(value)
+            slot = as_whole_number(value)
             if slot is None or slot < _MIN_DURATION:
                 _refuse(name, value)
             slots.append(str(slot))
@@ -2532,7 +2489,7 @@ class AcControl(Control):
 
     def command_start_pause(self, duration_seconds: int) -> str:
         """Build `startpause/{seconds}`; the duration clamps to ≥ 0 [D §ACControl 6686-6720]."""
-        duration = _integral(duration_seconds)
+        duration = as_whole_number(duration_seconds)
         if duration is None or duration < _MIN_DURATION:
             duration = _MIN_DURATION
         return f"startpause/{duration}"
@@ -2551,7 +2508,7 @@ class AcControl(Control):
         decoder for the v2 and ventilation blocks only.
         """
         if state_name in ("Override", "override"):
-            if _integral(raw) == _PAUSE_NONE or _flag(raw) is False:
+            if as_whole_number(raw) == _PAUSE_NONE or raw_bool(raw) is False:
                 return None
             return _decode_info(raw)
         decoder = _AC_DECODERS.get(state_name)
@@ -2613,7 +2570,7 @@ class Ventilation(Control):
             has_indoor_humidity=_details_flag(details, "hasIndorHumidity", "hasIndoorHumidity"),
             has_air_quality=_details_flag(details, "hasAirQuality"),
             has_heat_exchanger=_details_flag(details, "hasHeatExchanger"),
-            type=_integral(details.get("type")),
+            type=as_whole_number(details.get("type")),
             modes=ventilation_modes(details),
             timer_profiles=ventilation_presets(details),
         )
@@ -2641,7 +2598,7 @@ class Ventilation(Control):
         identifier = _id_segment(mode_id, argument="mode_id")
         if self._mode_index(identifier) is None:
             _refuse("mode_id", mode_id)
-        index = _integral(profile_index)
+        index = as_whole_number(profile_index)
         known = {preset.index for preset in self.presets}
         if index is not None and index != VENTILATION_MANUAL_PROFILE and index not in known:
             _refuse("profile_index", profile_index)
@@ -2670,7 +2627,7 @@ class Ventilation(Control):
             identifier = str(preset.default_mode)
         else:
             identifier = _id_segment(mode_id, argument="mode_id")
-            wanted = _integral(identifier)
+            wanted = as_whole_number(identifier)
             if wanted is None or wanted not in preset.mode_ids:
                 _refuse("mode_id", mode_id)
         if preset.speed_percent is None:
@@ -2715,7 +2672,7 @@ class Ventilation(Control):
 
     def _mode_index(self, identifier: str) -> int | None:
         """Return the position of a mode id in `details.modes`, or ``None``."""
-        wanted = _integral(identifier)
+        wanted = as_whole_number(identifier)
         for position, mode in enumerate(self.modes):
             if _id_equal(mode.id, wanted if wanted is not None else identifier):
                 return position
@@ -2724,7 +2681,7 @@ class Ventilation(Control):
     @staticmethod
     def _intensity(value: int) -> int:
         """Clamp an intensity percentage into 0 … 100 [S README §Arguments out of range]."""
-        number = _number(value)
+        number = as_number(value)
         if number is None:
             _refuse("value", value)
         return round(_clamp(number, _SPEED_MIN, VENTILATION_SPEED_MAX))

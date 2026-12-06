@@ -41,7 +41,7 @@ import json
 import logging
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
@@ -159,6 +159,26 @@ _LL_UNAUTHORISED: Final[int] = 401
 _CALLBACK = Callable[[Any], Any]
 
 
+@dataclass(slots=True)
+class _PassArtifacts:
+    """What one dial-and-login sequence resolves, kept as one unit.
+
+    The dial phase fills in ``dial``, ``probe``, ``target`` and ``public_key``;
+    the auth phase fills in ``session_key`` and rotates ``salt``. A reconnect
+    installs a fresh instance instead of leaving the previous pass's material
+    behind (the probe and target stay readable after the pass ends, which is
+    what :attr:`MiniserverClient.probe` and :attr:`MiniserverClient.target`
+    promise).
+    """
+
+    dial: DialTarget | None = None
+    probe: ApiKeyInfo | None = None
+    target: Target | None = None
+    public_key: RSAPublicKey | None = None
+    session_key: SessionKey | None = None
+    salt: Salt | None = None
+
+
 class MiniserverClient:
     """One Miniserver session, implementing :class:`aioloxone.contract.MiniserverSession` for one pass.
 
@@ -224,9 +244,8 @@ class MiniserverClient:
         # (owner ruling 2026-11-11); the machine may drop that token mid-pass.
         self._stored_token = token is not None
         self._auth_failures = auth_failures if auth_failures is not None else AuthFailureLedger()
-        self._client_uuid = client_uuid or (token.client_uuid if token is not None else None)
-        if not self._client_uuid:
-            self._client_uuid = commands.new_client_uuid()
+        resolved_uuid = client_uuid or (token.client_uuid if token is not None else "")
+        self._client_uuid: str = resolved_uuid or commands.new_client_uuid()
         self._structure_store = structure_store
         self._remote_serial = remote_serial
         self._clock: Clock = clock or SystemClock()
@@ -253,12 +272,7 @@ class MiniserverClient:
         self._channel: WebsocketChannel | None = None
         self._router = ReplyRouter()
         self._decoder = FrameDecoder()
-        self._session_key: SessionKey | None = None
-        self._salt: Salt | None = None
-        self._public_key: RSAPublicKey | None = None
-        self._dial: DialTarget | None = None
-        self._probe: ApiKeyInfo | None = None
-        self._target: Target | None = None
+        self._artifacts = _PassArtifacts()
         self._machine: AuthMachine | None = None
         self._pass_authenticated = False
         self._auth_lock = asyncio.Lock()
@@ -336,12 +350,14 @@ class MiniserverClient:
     @property
     def token_rights(self) -> int | None:
         """Return the current token's raw ``tokenRights`` (CG-G10-9), undecoded."""
-        return self._token_data.token_rights if self._token_data is not None else None
+        token = self.token
+        return token.token_rights if token is not None else None
 
     @property
     def https_status(self) -> int | None:
         """Return the probe's ``httpsStatus`` of the latest pass (transport §5.7)."""
-        return self._probe.https_status if self._probe is not None else None
+        probe = self.probe
+        return probe.https_status if probe is not None else None
 
     @property
     def target(self) -> Target:
@@ -354,15 +370,15 @@ class MiniserverClient:
         Raises:
             LoxoneConnectionError: no pass has resolved a target yet.
         """
-        if self._target is None:
+        if self._artifacts.target is None:
             message = "no target has been resolved yet; await connect() first"
             raise LoxoneConnectionError(message)
-        return self._target
+        return self._artifacts.target
 
     @property
     def probe(self) -> ApiKeyInfo | None:
         """Return the typed API-key probe of the latest pass (transport §2.7)."""
-        return self._probe
+        return self._artifacts.probe
 
     @property
     def token(self) -> TokenData | None:
@@ -372,7 +388,7 @@ class MiniserverClient:
     @property
     def client_uuid(self) -> str:
         """Return the client identity this session authenticates as (CG-G10-10)."""
-        return cast("str", self._client_uuid)
+        return self._client_uuid
 
     async def connect(self) -> None:
         """Run §3.1 up to and including the structure (transport §3.7 step 1).
@@ -740,7 +756,7 @@ class MiniserverClient:
             LoxoneConnectionError: no pass has adopted a target yet, so there is
                 no base to address (transport §2.5, §5.7).
         """
-        dial = self._dial
+        dial = self._artifacts.dial
         if dial is None:
             message = "no target has been resolved yet; await connect() first"
             raise LoxoneConnectionError(message)
@@ -853,16 +869,18 @@ class MiniserverClient:
         if dial != probed:
             _LOGGER.debug("the probe adopted another dial target")
         key_text = await HttpApi(self._http, dial, ssl=self._aiohttp_ssl(), sleep=self._clock.sleep).get_public_key()
-        self._public_key = load_miniserver_public_key(key_text)
-        self._probe = probe
-        self._dial = dial
-        self._target = Target(host=dial.host, port=dial.port, serial=probe.serial, cloud_domain=dial.cloud_domain)
+        self._artifacts = _PassArtifacts(
+            dial=dial,
+            probe=probe,
+            target=Target(host=dial.host, port=dial.port, serial=probe.serial, cloud_domain=dial.cloud_domain),
+            public_key=load_miniserver_public_key(key_text),
+        )
         if self._machine is None:
             self._machine = AuthMachine(
                 user=self._user,
                 password=self._password,
                 firmware_version=parse_firmware_version(probe.version),
-                client_uuid=cast("str", self._client_uuid),
+                client_uuid=self._client_uuid,
             )
 
     # ------------------------------------------------------------- the pass
@@ -944,7 +962,7 @@ class MiniserverClient:
         defect: BaseException | None = None
         try:
             await self._http_phase()
-            dial = cast("DialTarget", self._dial)
+            dial = cast("DialTarget", self._artifacts.dial)
             self._channel = await WebsocketChannel.open(
                 self._http, ws_url(dial.scheme, dial.host, dial.port), ssl=self._aiohttp_ssl(), clock=self._clock
             )
@@ -1127,9 +1145,11 @@ class MiniserverClient:
     async def _authenticate(self) -> None:
         """Key exchange as the first act on the socket, then the auth machine (transport §3.1-§3.2)."""
         machine = cast("AuthMachine", self._machine)
-        self._session_key = SessionKey.generate()
-        self._salt = Salt.generate(self._clock.now())
-        encrypted_key = rsa_encrypt_session_key(cast("RSAPublicKey", self._public_key), self._session_key)
+        self._artifacts.session_key = SessionKey.generate()
+        self._artifacts.salt = Salt.generate(self._clock.now())
+        encrypted_key = rsa_encrypt_session_key(
+            cast("RSAPublicKey", self._artifacts.public_key), self._artifacts.session_key
+        )
         token = None
         if self._initial_token is not None and machine.token is None:
             # The constructor's token is adopted once. From then on the machine
@@ -1381,10 +1401,10 @@ class MiniserverClient:
         :meth:`_decode_reply`. ``None`` when no ``fenc`` command waits, there is
         no session key, or the text is no cipher of an LL reply.
         """
-        if self._session_key is None or not self._router.awaits_fenc():
+        if self._artifacts.session_key is None or not self._router.awaits_fenc():
             return None
         try:
-            return parse_ll(decrypt_control(self._session_key, text.strip()))
+            return parse_ll(decrypt_control(self._artifacts.session_key, text.strip()))
         except LoxoneProtocolError:
             return None
 
@@ -1418,10 +1438,10 @@ class MiniserverClient:
             return reply
         if not isinstance(reply, LLResponse) or entry.form != "fenc":
             return reply
-        if not isinstance(reply.value, str) or not reply.value or self._session_key is None:
+        if not isinstance(reply.value, str) or not reply.value or self._artifacts.session_key is None:
             return reply
         try:
-            text = decrypt_control(self._session_key, reply.value)
+            text = decrypt_control(self._artifacts.session_key, reply.value)
         except LoxoneProtocolError:
             if reply.code == _CODE_OK:
                 raise
@@ -1565,15 +1585,15 @@ class MiniserverClient:
         """Return the wire line: plain, or the salted ``enc``/``fenc`` cipher (auth §7.2, transport §5.5)."""
         if form == "plain":
             return command
-        session_key = cast("SessionKey", self._session_key)
-        salt = cast("Salt", self._salt)
+        session_key = cast("SessionKey", self._artifacts.session_key)
+        salt = cast("Salt", self._artifacts.salt)
         now = self._clock.now()
         if salt.needs_rotation(now):
             fresh = Salt.generate(now)
             line = encrypt_command(command, salt, session_key, rotate_to=fresh, fenc=form == "fenc")
-            self._salt = fresh
+            self._artifacts.salt = fresh
             return line
-        self._salt = salt.record_use()
+        self._artifacts.salt = salt.record_use()
         return encrypt_command(command, salt, session_key, fenc=form == "fenc")
 
     async def _request(self, command: str, form: Form) -> ParsedReply:

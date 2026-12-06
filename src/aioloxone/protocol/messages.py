@@ -14,7 +14,7 @@ clock (§1.4), and it never logs (§10.1).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -260,14 +260,8 @@ def _line_daytimer(entry: DaytimerTableEntry) -> dict[str, Any]:
 
 
 def _line_timer(timer: DaytimerEntry) -> dict[str, Any]:
-    """Render one daytimer timer entry (§5.3) with the contract's key names."""
-    return {
-        "mode": timer.mode,
-        "from_minutes": timer.from_minutes,
-        "to_minutes": timer.to_minutes,
-        "need_activate": timer.need_activate,
-        "value": timer.value,
-    }
+    """Render one daytimer timer entry (§5.3): the field names are the key names."""
+    return asdict(timer)
 
 
 def _line_weather(entry: WeatherTableEntry) -> dict[str, Any]:
@@ -286,17 +280,9 @@ def _line_out_of_service() -> dict[str, Any]:
 
 
 def _line_forecast(forecast: WeatherEntry) -> dict[str, Any]:
-    """Render one forecast entry, keeping ``timestamp_raw`` uninterpreted (§5.5)."""
-    return {
-        "timestamp_raw": forecast.timestamp_raw,
-        "weather_type": forecast.weather_type,
-        "wind_direction": forecast.wind_direction,
-        "solar_radiation": forecast.solar_radiation,
-        "relative_humidity": forecast.relative_humidity,
-        "temperature": forecast.temperature,
-        "perceived_temperature": forecast.perceived_temperature,
-        "dew_point": forecast.dew_point,
-        "precipitation": forecast.precipitation,
-        "wind_speed": forecast.wind_speed,
-        "barometric_pressure": forecast.barometric_pressure,
-    }
+    """Render one forecast entry (§5.5).
+
+    The field names are the key names, and ``timestamp_raw`` stays exactly as
+    it arrived.
+    """
+    return asdict(forecast)

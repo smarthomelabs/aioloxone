@@ -21,13 +21,11 @@ import aiohttp
 import pytest
 from jsonschema import Draft202012Validator
 
+from aioloxone import contract, structure
 from aioloxone.anonymise import Anonymiser, AnonymiserError, AnonymiserLeakError
 from aioloxone.cli import PASSWORD_ENV, SEED_ENV, record, run
-from aioloxone.contract import StateValue
 from aioloxone.redaction import REDACTION_MARKER
-from aioloxone.structure import MiniserverType
-from aioloxone.testing import FakeMiniserver, load_corpus, to_expected
-from aioloxone.testing.server import FAKE_PASSWORD
+from aioloxone.testing import FakeMiniserver, load_corpus, server, to_expected
 from aioloxone.transport import MiniserverClient
 
 from .conftest import NFC_UUID, cli_args, house, nfc_state, personal_strings
@@ -37,7 +35,7 @@ SCHEMA = json.loads((Path(__file__).parents[2] / "schema" / "corpus-v1.json").re
 
 @pytest.fixture(autouse=True)
 def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(PASSWORD_ENV, FAKE_PASSWORD)
+    monkeypatch.setenv(PASSWORD_ENV, server.FAKE_PASSWORD)
     monkeypatch.setenv(SEED_ENV, "synthetic-test-seed")
 
 
@@ -125,7 +123,7 @@ async def test_the_recording_replays_in_the_fake_and_decodes_to_the_same_events(
 
     replay = FakeMiniserver.from_corpus(out, seed=3)
     await replay.start()
-    received: list[StateValue] = []
+    received: list[contract.StateValue] = []
     try:
         async with aiohttp.ClientSession() as http:
             client = MiniserverClient(
@@ -183,7 +181,7 @@ def test_build_entry_keeps_tables_and_plain_commands_and_counts_the_rest() -> No
         frames=entry_frames(),
         seed=1,
         firmware="17.0.0.0",
-        generation=MiniserverType.GEN2,
+        generation=structure.MiniserverType.GEN2,
         duration=1.0,
         today="2026-11-11",
     )
@@ -201,7 +199,7 @@ def test_build_entry_refuses_an_unknown_generation() -> None:
             frames=[],
             seed=1,
             firmware="",
-            generation=MiniserverType.UNKNOWN,
+            generation=structure.MiniserverType.UNKNOWN,
             duration=1.0,
             today="2026-11-11",
         )
@@ -223,7 +221,7 @@ def test_build_entry_fails_loudly_when_an_original_would_be_written(monkeypatch:
             frames=[],
             seed=1,
             firmware="",
-            generation=MiniserverType.GEN2,
+            generation=structure.MiniserverType.GEN2,
             duration=1.0,
             today="2026-11-11",
         )

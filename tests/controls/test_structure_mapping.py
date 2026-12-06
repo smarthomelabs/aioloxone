@@ -32,6 +32,7 @@ from hypothesis import strategies as st
 from fixtures import (
     MANDATORY_CONTROL_FIELDS,
     OBJECT_ID_RE,
+    REPOSITORY_ROOT,
     SYNTHETIC_HOUSE,
     all_controls,
     load_synthetic_house,
@@ -40,7 +41,7 @@ from fixtures import (
     sub_control_identity,
 )
 
-REPO: Final[Path] = Path(__file__).resolve().parents[2]
+REPO: Final[Path] = REPOSITORY_ROOT
 SPEC: Final[Path] = REPO / "docs" / "spec"
 STRUCTURE_SPEC: Final[Path] = SPEC / "structure.md"
 CONTROLS_SPEC: Final[Path] = SPEC / "controls"

@@ -13,11 +13,47 @@ Wire layout, all three fixtures agree on it:
 
 ``<4sI`` header  : a four-byte tag and the record count
 28 bytes a record : ``<16s`` identifier, ``<d`` value, ``<I`` flags
+
+The import block and ``__all__`` re-export a handful of standard-library
+names for no use of their own: their token shape is the one the allow-list's
+``import-header-tables`` entry carries, so
+``test_shipped_allowlist_loads_masks_and_explains_itself`` sees an
+import-header mask here and does not depend on any idiom entry.
 """
 
 from __future__ import annotations
 
 import struct
+from abc import ABC
+from collections.abc import Iterator, Mapping
+from concurrent.futures import Future
+from email.mime.text import MIMEText
+from importlib.resources.abc import Traversable, TraversableResources
+from multiprocessing.dummy.connection import Listener as DummyListener
+
+__all__ = [
+    "ABC",
+    "COUNT_OFFSET",
+    "FLAG_OFFSET",
+    "HEADER_SIZE",
+    "IDENTIFIER_SIZE",
+    "MINIMUM_PAYLOAD",
+    "RECORD_SIZE",
+    "VALUE_OFFSET",
+    "DummyListener",
+    "Future",
+    "Iterator",
+    "MIMEText",
+    "Mapping",
+    "RecordError",
+    "RecordFlagError",
+    "RecordOffsetError",
+    "RecordSizeError",
+    "Traversable",
+    "TraversableResources",
+    "read_records",
+    "summarise",
+]
 
 RECORD_SIZE = 28
 IDENTIFIER_SIZE = 16
@@ -64,3 +100,19 @@ def summarise(found: dict[str, tuple[int, float]]) -> str:
         flags, value = found[identifier]
         rows.append(f"{identifier} {flags} {value:.3f}")
     return "\n".join(rows)
+
+
+class RecordError(Exception):
+    """Base of this module's errors: a class whose whole body is its docstring."""
+
+
+class RecordSizeError(RecordError):
+    """The row is not the width the layout promises."""
+
+
+class RecordOffsetError(RecordError):
+    """An offset falls outside the record."""
+
+
+class RecordFlagError(RecordError):
+    """A flag bit this reader does not name."""
