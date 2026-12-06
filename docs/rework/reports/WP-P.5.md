@@ -723,3 +723,170 @@ read only, integration `.venv`, `PYTHONPATH=<P.5 worktree>/src:<integration>`,
    run reported no failure.
 4. No protected path edited, no owner patch queued. Commits carry no
    trailers. No amend, rebase or push. Python 3.13 not verified (venv 3.14).
+
+# P.5e — fix round for the P.5d re-review (2026-12-06)
+
+Brief: `~/github/wt/opencode/P.5e-prompt.md`. Review: `P.5d-review.md` (FIX FIRST,
+items 1–6). Base `9e92c4b`, head `4cff3cd` before this report. Threat model as
+the orchestrator decided it: redaction protects against **accidental** exposure
+through the library's own types and documented paths (diagnostics, recordings,
+logs, reprs); it is not a sandbox against consumer code written to defeat it.
+It is written into `docs/contract.md` §Serialisation and the
+`aioloxone.redaction` module docstring.
+
+## 1. Item 1 (CRITICAL): plain documents keep the P.5c rules (`1e42941`)
+
+`_convert_mapping` takes the "entry key is data, judge it before the raw-block
+and whole-section rules" branch only for a **typed** record's mapping field
+(`entries=True`, from `holds_keyed_entries`). A plain document under
+`holds_entries(container)` goes back to the P.5c order: an entry keyed
+`mediaServer` is marked whole, `raw`/`details` entries are left out, and the
+other keys still keep the section's owner.
+
+* `tests/test_redaction.py::test_a_plain_document_keeps_the_raw_section_rules_under_entry_keys`:
+  the review's probe (controls keyed `mediaServer`/`raw`/`details`, each with a
+  private `host`, plus a top-level `mediaServer`), through both serializers.
+* `tests/cli/test_record.py::test_a_recording_never_writes_a_host_filed_under_a_raw_section_key`:
+  `build_entry` then `write_entry` on `house()` plus the three entries, reading
+  every written file back. No host is written, `controls.mediaServer` is fully marked, and `raw`/`details` are absent.
+* `test_a_control_keyed_like_a_raw_section_stays_a_control[×3]`: the typed
+  half is unchanged. Its plain lean-dict half pinned P.5d's behaviour, so it now
+  pins the restored rule: marked whole for `mediaServer`, dropped for the other two.
+
+## 2. Items 2–5 (`bdf9e2f`, `4cff3cd`)
+
+* Item 2, registration by class identity: `_library_records()` (cached, lazy
+  imports because those modules import `contract`) is the registry. It holds the contract's
+  own dataclasses (`_CONTRACT_RECORDS`, read from this module's namespace), every
+  `CONTROL_TYPES` value, `Control`, the two control classes that are not in that table
+  (`shading.Central`, `lighting.LightControllerSwitch`), the structure-model records,
+  `Restrictions`, `FormatInfo`, `MessageCenter`, `NfcAccessEvent`, `Salt`,
+  `SessionKey`, `DialTarget` and `ApiKeyInfo`. `_convert_owned_record` publishes a record only when
+  `type(node) in _library_records()`. `_library_owned` (module-label check) is
+  gone. The unredacted lean-view exclusion of contract shapes is identity-based too.
+  `test_the_record_registry_is_every_library_record_with_a_registered_owner` scans
+  every `aioloxone` module. The registry must equal the set of library dataclasses whose owner is registered and not
+  refused in every mode. That test found the two control classes missing from the first draft.
+* Item 3, exact built-ins: `_refuse_custom_type` runs under `redact=True` after
+  the marked-field check and before any data path. It reads only `type(node)`. Types that pass:
+  `NoneType bool int float str dict list tuple`, plus `MappingProxyType` (the
+  parser's read-only views), `datetime` (naive is still refused by the scalar
+  path), the registered records and the enums defined in the registered records'
+  modules (`_library_enums`, by identity from those namespaces). Exact
+  `bytes/bytearray/memoryview/set/frozenset` pass through to their existing messages. Any other subclass of
+  `str int float datetime Mapping list tuple`, or a class declaring
+  `to_jsonable`, raises the unregistered-record `TypeError` with only the class name.
+* Item 4, no descriptor runs: `_declares_lean_view` and `_own_lean_view` use
+  `inspect.getattr_static` on the class. Only a plain function counts as a view
+  (bound with `functools.partial`). A property is never executed in either mode.
+  Unredacted, such an object is refused as outside the contract.
+* Item 5: `test_the_never_shown_floor_marks_each_text_name_on_its_own[name|message|title]`
+  registers a test-only `FloorProbe` record through the monkeypatched registry. It allow-lists all of
+  its fields and no table marks them, so only the floor marks them.
+  `test_a_secret_record_publishes_exactly_its_visible_fields[×6]` now also asserts
+  `has_allow_list(owner_of(record))`.
+
+| Review probe | Test |
+|---|---|
+| 2: consumer `Target` subclass labelled `aioloxone.contract`, direct and in dict/list/tuple, both APIs | `test_a_consumer_target_subclass_labelled_with_the_library_module_is_refused` |
+| 2: consumer `Room` labelled `aioloxone.structure.model` in a typed room map in a snapshot | `test_a_consumer_room_labelled_with_the_library_module_is_refused_inside_a_snapshot` |
+| 3: dict/list/tuple/str subclasses with lean views, a plain dict subclass, a foreign `Mapping` holding a `Room` (its `__getitem__`/`__iter__` never run) | `test_a_custom_container_or_scalar_is_refused_before_its_data_is_read[×6]` |
+| 3: plain wrappers, `MappingProxyType`, a parsed structure still publish | `test_the_exact_built_ins_and_the_parsers_read_only_views_still_publish` |
+| 4: property `to_jsonable` raising `TypeError(<sentinel>)`, both modes, at depth; never executed | `test_a_descriptor_backed_view_is_never_executed_and_never_quoted` |
+| set / foreign object keep their own messages under redact | `test_a_foreign_object_and_a_set_keep_their_own_refusals_under_redact` |
+
+Every new or changed test fails on `9e92c4b`. Setup: a scratch copy of `src/`
+with `contract.py` from `git cat-file -p 9e92c4b:src/aioloxone/contract.py`,
+`PYTHONPATH=<copy>`, `tests/test_redaction.py tests/cli/test_record.py`. The
+worktree was not touched. Result: `18 failed, 164 passed`. The failures were
+the 3 floor cases, the 3 typed/plain `…stays_a_control` cases, the plain-document
+probe, both labelled-class tests, the 6 custom-type cases, the descriptor test,
+the registry test and the recorder test. The floor cases fail there only because
+the registry does not exist. Their real proof is M5a–c below.
+
+Mutation runs on the current code. Each ran in a scratch copy of `src/` via
+`PYTHONPATH`, with the worktree untouched:
+
+```
+M1  typed-only entry shortcut -> every keyed section   5 failed  …stays_a_control[mediaServer|raw|details], test_a_plain_document_keeps_the_raw_section_rules_under_entry_keys, cli/test_record.py::test_a_recording_never_writes_a_host_filed_under_a_raw_section_key
+M2  registry also accepts an aioloxone.* module label   2 failed  test_a_consumer_target_subclass_labelled_…, test_a_consumer_room_labelled_…_inside_a_snapshot
+M3  _refuse_custom_type call removed                    6 failed  test_a_custom_container_or_scalar_is_refused_before_its_data_is_read[×6]
+M4  lean view looked up with getattr again              2 failed  test_an_object_with_its_own_view_is_refused_under_redact, test_a_descriptor_backed_view_is_never_executed_and_never_quoted
+M5a floor without "name"                                2 failed  test_the_never_shown_floor_marks_a_field_no_table_marks, …each_text_name_on_its_own[name]
+M5b floor without "message"                             1 failed  …each_text_name_on_its_own[message]
+M5c floor without "title"                               1 failed  …each_text_name_on_its_own[title]
+M5d all six G4 allow-lists deleted                      6 failed  test_a_secret_record_publishes_exactly_its_visible_fields[×6]
+```
+
+Non-vacuous: reverting the typed-only shortcut fails
+`tests/cli/test_record.py::test_a_recording_never_writes_a_host_filed_under_a_raw_section_key`.
+Accepting a module label fails
+`tests/test_redaction.py::test_a_consumer_target_subclass_labelled_with_the_library_module_is_refused`.
+Removing the type check fails `test_a_custom_container_or_scalar_is_refused_before_its_data_is_read`.
+Restoring `getattr` fails `test_a_descriptor_backed_view_is_never_executed_and_never_quoted`.
+Each floor name and the G4 lists are pinned by M5a–d.
+
+## 3. Item 6 and the threat model: docs (`bbb7ef9`)
+
+`docs/contract.md` §Serialisation gains the threat-model paragraph. The
+fail-closed paragraph now covers class identity, the exact built-ins, the
+no-descriptor lookup, and the statement that refusal applies to values the
+serializer would otherwise publish (values under marked fields, raw blocks or raw personal
+sections are dropped or marked, not refused). It also says plain documents keep the
+whole-section and raw-block rules under every key. The `aioloxone.redaction`
+module docstring states the same threat model. `CHANGELOG.md` `## Unreleased`
+records the plain-document rule for recordings. It flags the refusal of custom
+containers and scalars as **breaking** for `redact=True` callers, and it records
+that a `to_jsonable` property is no longer run in either mode.
+
+## 4. Gates (head `4cff3cd`, all `--frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider                3959 passed in 505.41s (0:08:25)
+uv run --frozen python scripts/check_coverage.py             check_coverage: OK - all 62 modules are above 95.00 %.
+                                                             contract.py 99 % (missing 1441: the unregistered refusal
+                                                             inside _convert_dataclass, now reached first by the registry)
+uv run --frozen mypy                                         Success: no issues found in 182 source files
+uv run --frozen ruff check                                   All checks passed!
+uv run --frozen ruff format --check                          183 files already formatted
+uv run --frozen prek run --all-files                         rc 0, 18 hooks Passed, none failed
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+                                                             scan similarity: ran, flagged 0
+                                                             scan citations: ran, flagged 18 (pre-existing, all under
+                                                             tests/meta and tests/r3; none in a file this round touched)
+                                                             report-only, rc 0
+```
+
+Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `2985a71`, read only,
+integration `.venv`, `PYTHONPATH=<P.5 worktree>/src:<integration>`,
+`PYTHONDONTWRITEBYTECODE=1`, `uv --directory <integration> run --frozen --no-sync`,
+`-p no:cacheprovider --no-cov`). It ran at `bbb7ef9`; `4cff3cd` adds one library test only:
+
+```
+aioloxone loaded from <P.5 worktree>/src/aioloxone/__init__.py (registry present: True)
+472 snapshots passed.
+2169 passed, 7 skipped, 7 warnings in 523.39s (0:08:43)
+```
+
+`git -C <integration> status --short` was empty afterwards.
+
+## 5. Notes
+
+1. Behaviour changes for callers. Under `redact=True`, custom scalar and
+   container types are refused (breaking, in the changelog). In both modes, a
+   `to_jsonable` that is not a plain method on the class is no longer called,
+   and an instance attribute named `to_jsonable` no longer counts as a view.
+   Library enums that live outside the registered records' modules (for
+   example `structure.index.CommandTarget`, the fake server's enums) would be
+   refused under `redact=True`. None of them reach a registered record's
+   fields today.
+2. The orchestrator's spot check that the round regressed the plain path
+   (P.5d review item 1) was right. The P.5d plain-lean-dict assertion in
+   `test_a_control_keyed_like_a_raw_section_stays_a_control` encoded the leak and is reversed.
+3. An attempt to swap `contract.py` in place for the 9e92c4b comparison was
+   refused by the session's permission classifier. The comparison and all
+   mutations were then run on scratch copies of `src/` instead, so the worktree
+   was never modified for them.
+4. No protected path edited, no owner patch queued, no new dependency, no new
+   public name. Commits carry no trailers. No amend, rebase or push. Python 3.13
+   not verified (venv 3.14).
