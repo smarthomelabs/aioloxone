@@ -231,10 +231,13 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
 - **Fresh key per command** (§4.4a), and the **first `401` on any token
   command is not a dead token**: whatever the key's age, the machine
   issues a fresh `getkey` and retries the same command once, keeping the
-  token. "Any token command" is the three that share the §4.7 handler —
-  `authwithtoken`, `checktoken` and `refreshjwt`
-  (`auth.py:_token_command_failure`, reached from `_token_check_reply`
-  and `_refresh_reply`). **`killtoken` is deliberately not one of them:**
+  token. §4.4a's own list of token-hash commands is `checktoken`,
+  `authwithtoken`, `refreshjwt` **and `killtoken`**, so the spec's "any
+  token command" reads wider than the code: the retry belongs to the
+  three that share the §4.7 handler — `authwithtoken`, `checktoken` and
+  `refreshjwt` (`auth.py:_token_command_failure`, reached from
+  `_token_check_reply` and `_refresh_reply`). **`killtoken` is
+  deliberately not one of them:**
   the kill transition leaves `TOKEN_KEY` for `IDLE` when the key reply
   lands, so the kill's own reply is dropped with `reply-in-wrong-state`
   (`auth.py:_token_key_reply`, `on_reply`) and a `401` on a kill never
@@ -330,15 +333,21 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   never on reload, errors or failed refreshes. On an authenticated
   socket its own `getkey` precedes it (the old "run one `getkey2`
   first" escape hatch for a lost key is **gone** — every token command
-  rides a fresh key). **The order is part of the rule:** when the key
-  reply lands, the machine clears its own token copy, emits
-  `TokenKilled` and returns to `IDLE` in the same action list that
-  carries the `killtoken` `Send` (`auth.py:_token_key_reply` →
-  `_kill_locally`), so the token is gone locally before the command
-  reaches the wire; the transport drops its persisted view after it has
-  driven those actions, or after catching their error
-  (`session.py:kill_token`), so a failed send leaves no stored token
-  either. With no socket (`IDLE` or `FAILED` while holding a token) it
+  rides a fresh key). **The order is part of the rule:** the machine
+  builds `[Send(killtoken), Emit(TokenKilled)]` and discards its own
+  token copy while building that list, returning to `IDLE` and clearing
+  `_purpose` in the same step (`auth.py:_token_key_reply` →
+  `_kill_locally`), so the token is gone from the machine before anything
+  reaches the wire. The transport then sends, clears its token view when
+  it handles that `TokenKilled` event during the drive
+  (`session.py:_on_auth_event`), and clears it once more after the drive
+  whatever happened — a `LoxoneError` from the send is logged once at
+  INFO and swallowed (`session.py:kill_token`) — so a failed send leaves
+  no stored token
+  either. A preliminary `getkey` that is refused never reaches the kill:
+  the machine fails the pass `key-request-rejected` and keeps its token
+  copy, so no `TokenKilled` is emitted (`auth.py:_token_key_reply`).
+  With no socket (`IDLE` or `FAILED` while holding a token) it
   sends nothing, discards the local copy and emits `TokenKilled`. Any
   reply code completes the kill on our side (`Code 200` proves nothing
   [O]); kill is best-effort.
