@@ -38,7 +38,8 @@ from aioloxone.contract import (
     TokenChanged,
     VerifySpec,
 )
-from aioloxone.errors import LoxoneConnectionError, LoxoneError, LoxoneUserDisabledError
+from aioloxone.errors import LoxoneConnectionError, LoxoneError, LoxoneTimeoutError, LoxoneUserDisabledError
+from aioloxone.protocol.framing import MessageType
 from aioloxone.testing import (
     CATEGORY_UUID,
     DIMMER_VALUE_UUID,
@@ -338,7 +339,7 @@ class Blocked:
         self.started = asyncio.Event()
         self.seen: list[str] = []
 
-    async def __call__(self, value: StateValue) -> None:
+    async def __call__(self, value: object) -> None:
         self.started.set()
         try:
             await self.gate.wait()
@@ -859,19 +860,32 @@ async def test_t26_connect_and_start_updates_from_a_callback_return(
         await eventually(lambda: done == ["returned"])
 
 
+async def _arm_behind_a_held_flip(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> tuple[MiniserverClient, Blocked, asyncio.Task[None]]:
+    """A first ``start_updates()`` whose own barrier waits behind a held ``CONNECTED`` callback."""
+    client = make_client(fake, http)
+    clients.append(client)
+    await client.connect()
+    blocked = Blocked()
+    client.subscribe_connection(blocked)
+    arming = asyncio.create_task(client.start_updates())
+    await blocked.started.wait()
+    await settle()
+    assert not arming.done()  # a genuine first-operation marker, queued behind the held flip
+    return client, blocked, arming
+
+
 async def test_t27_a_cancelled_close_releases_a_waiting_barrier(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """A ``start_updates()`` waiting behind a stuck callback returns once a cancelled close() drops the queue."""
+    """A first ``start_updates()`` waiting behind a stuck callback returns once a cancelled close() drops the queue."""
     async with asyncio.timeout(LIMIT):
-        client, _, _ = await _blocked_client(fake, http, clients)
-        waiter = asyncio.create_task(client.start_updates())
-        await settle()
-        assert not waiter.done()  # its barrier is queued behind the blocked callback
+        client, _, arming = await _arm_behind_a_held_flip(fake, http, clients)
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(0.2):
                 await client.close()
-        await waiter
+        await arming
 
 
 async def test_t28_a_cancelled_barrier_waiter_does_not_break_delivery(
@@ -879,15 +893,13 @@ async def test_t28_a_cancelled_barrier_waiter_does_not_break_delivery(
 ) -> None:
     """The dispatcher skips a barrier whose waiter was cancelled; later values still arrive."""
     async with asyncio.timeout(LIMIT):
-        client, blocked, _ = await _blocked_client(fake, http, clients)
-        waiter = asyncio.create_task(client.start_updates())
-        await settle()
-        waiter.cancel()
+        client, blocked, arming = await _arm_behind_a_held_flip(fake, http, clients)
+        arming.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await waiter
+            await arming
         received: list[float | str] = []
         client.subscribe(DIMMER_VALUE_UUID, lambda value: received.append(value.value))
-        fake.push(DIMMER_VALUE_UUID, 40.0)  # queued behind the cancelled barrier marker
+        fake.push(DIMMER_VALUE_UUID, 40.0)  # queued behind the cancelled caller's marker
         await eventually(lambda: _value(client, DIMMER_VALUE_UUID) == 40.0)
         blocked.gate.set()
         await eventually(lambda: received == [40.0])
@@ -965,6 +977,166 @@ async def test_r1_a_failing_callback_is_logged_without_its_text(
         assert "raises_with_the_token raised ValueError" in messages
 
 
+def _session_tasks() -> set[str]:
+    """The names of the session's own tasks still running (``aioloxone-*``)."""
+    return {
+        task.get_name() for task in asyncio.all_tasks() if task.get_name().startswith("aioloxone-") and not task.done()
+    }
+
+
+def _wake_due(clock: ManualClock, seconds: float) -> None:
+    """Move ``clock`` and wake its due sleepers **without yielding**: the same tick as the next statement."""
+    clock._t += seconds
+    for deadline, future in list(clock._sleepers):
+        if deadline <= clock._t and not future.done():
+            future.set_result(None)
+
+
+def _backing_off(clock: ManualClock) -> bool:
+    return any(not future.done() for _, future in clock._sleepers)
+
+
+async def _stored_token(fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]) -> Any:
+    seed = make_client(fake, http)
+    clients.append(seed)
+    await seed.connect()
+    token = seed.token
+    await seed.close()
+    return token
+
+
+async def test_r2_concurrent_runs_share_one_first_pass_grace(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 2 (§3.7, §7.5): two ``run()`` calls on a first-pass 401 hand it to **one** supervisor."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        fake.config.ll_code_401 = LlCode401(count=1000)
+        clock = ManualClock()
+        client = make_client(fake, http, clock=clock, rng=FixedRng())
+        clients.append(client)
+        runs = [asyncio.create_task(client.run()), asyncio.create_task(client.run())]
+        await eventually(lambda: _backing_off(clock))
+        await settle()
+        assert sum(1 for task in asyncio.all_tasks() if task.get_name() == "aioloxone-session") == 1
+        assert client.state is ConnectionState.CONNECTING
+        await client.close()
+        await asyncio.gather(*runs)
+        await settle()
+        assert _aioloxone_tasks(before) == set()
+
+
+async def test_r3_once_state_reads_closed_no_session_task_is_left(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 3 (§7.6 rule 1): with no delivery running, the teardown delivers ``CLOSED`` itself.
+
+    The Home Assistant shutdown cancels ``run()`` and does not wait for it, so
+    the session's tasks must be gone by the time ``state`` reads ``CLOSED``,
+    not one loop tick later.
+    """
+    async with asyncio.timeout(LIMIT):
+        live = await start_live(fake, http, clients)
+        flips: list[ConnectionState] = []
+        live.client.subscribe_connection(lambda event: flips.append(event.state))
+        assert live.task is not None
+        live.task.cancel()
+        while live.client.state is not ConnectionState.CLOSED:  # noqa: ASYNC110 - checked in the flip's own tick
+            await asyncio.sleep(0)
+        assert _session_tasks() == set()
+        assert flips == [ConnectionState.CLOSED]
+        with pytest.raises(asyncio.CancelledError):
+            await live.task
+
+
+async def test_r3b_a_close_cancelled_during_the_teardowns_own_delivery(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """§7.6 rules 1 and 4: the teardown delivering ``CLOSED`` itself is stopped like the dispatcher."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        client = await _connected(fake, http, clients)
+        blocked = Blocked()
+        client.subscribe_connection(blocked)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.2):
+                await client.close()
+        assert blocked.started.is_set()
+        await settle()
+        assert blocked.seen == ["cancelled"]
+        await client.close()  # the teardown ended normally: a later close() returns quietly
+        await settle()
+        assert _aioloxone_tasks(before) == set()
+
+
+async def test_r4_no_reconnect_starts_after_the_close_latch(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 4 (§7.6): a back-off that ends in the tick ``close()`` is called starts no pass."""
+    async with asyncio.timeout(LIMIT):
+        live = await start_live(fake, http, clients)
+        phases: list[bool] = []
+        real = live.client._http_phase
+
+        async def recording() -> None:
+            phases.append(live.client._closed)
+            await real()
+
+        monkeypatch.setattr(live.client, "_http_phase", recording)
+        await live.end_pass_with(Fault.CLOSE_1011)
+        await eventually(lambda: live.sleeping(1 * FACTOR))
+        _wake_due(live.clock, 1 * FACTOR)
+        await live.client.close()
+        assert live.task is not None
+        await live.task
+        await settle()
+        assert phases == []
+
+
+async def test_r5_competing_cleanup_cancels_a_pass_once_and_settles_its_ending(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 5 (§7.6): close() during the bootstrap, two connect() callers, a slow socket close."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        client = make_client(fake, http)
+        clients.append(client)
+
+        async def held_login() -> None:
+            await asyncio.Event().wait()  # the pass sits in its bootstrap, the socket open
+
+        monkeypatch.setattr(client, "_authenticate", held_login)
+        callers = [asyncio.create_task(client.connect()), asyncio.create_task(client.connect())]
+        await eventually(lambda: client._channel is not None)
+        channel = client._channel
+        assert channel is not None
+        gate = asyncio.Event()
+        seen: list[str] = []
+        real_close = channel.close
+
+        async def slow_close(*args: Any, **kwargs: Any) -> None:
+            try:
+                await gate.wait()
+            except asyncio.CancelledError:
+                seen.append("cancelled")
+                raise
+            await real_close(*args, **kwargs)
+
+        channel.close = slow_close  # type: ignore[method-assign]
+        closing = asyncio.create_task(client.close())
+        await eventually(lambda: client._ended is not None and client._ended.done())
+        await settle()
+        ending = await client.wait_ended()  # settled while the socket is still closing
+        assert isinstance(ending, LoxoneError)
+        gate.set()
+        results = await asyncio.gather(*callers, return_exceptions=True)
+        assert all(isinstance(result, LoxoneConnectionError) for result in results)
+        await closing
+        assert seen == []
+        await settle()
+        assert _aioloxone_tasks(before) == set()
+
+
 async def test_r6_a_stopped_delivery_starts_no_further_subscriber_of_the_same_item(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
@@ -1019,6 +1191,143 @@ async def test_r7_a_callback_cancelling_its_own_task_fails_alone(
         assert sibling == [1.0, 2.0]
         assert caplog.text.count(FAILURE_LOG) == 1
         assert client.state is ConnectionState.CONNECTED
+
+
+async def test_r8_a_connect_waiter_passes_the_failure_barrier_too(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 8 (§3.7): every participant raises only after the login's ``TokenChanged`` was delivered."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        client = make_client(fake, http)
+        clients.append(client)
+        gate = asyncio.Event()
+        held = asyncio.Event()
+
+        async def holds_the_token(event: SessionEvent) -> None:
+            if isinstance(event, TokenChanged):
+                held.set()
+                await gate.wait()
+
+        client.subscribe_events(holds_the_token)
+        fake.inject(Fault.LL_CODE_503, route="jdev/sps/LoxAPPversion3")  # fails after the login
+        callers = [asyncio.create_task(client.connect()), asyncio.create_task(client.connect())]
+        await held.wait()
+        await eventually(lambda: client._main is not None and client._main.done())
+        await settle()
+        assert [caller.done() for caller in callers] == [False, False]
+        gate.set()
+        results = await asyncio.gather(*callers, return_exceptions=True)
+        assert isinstance(results[0], LoxoneConnectionError)
+        assert results[1] is results[0]
+        await settle()
+        assert _aioloxone_tasks(before) == set()
+
+
+def _without_text_table(fake: FakeMiniserver) -> None:
+    fake.config.initial_tables = (MessageType.VALUE_TABLE,)  # §3.5's predicate never holds
+
+
+async def _held_arm(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> tuple[MiniserverClient, Blocked, asyncio.Task[None]]:
+    """A first ``start_updates()`` whose initial value is held by a subscriber, and whose text table never comes."""
+    client = make_client(fake, http, initial_tables_window=0.3)
+    clients.append(client)
+    await client.connect()
+    blocked = Blocked()
+    client.subscribe(SWITCH_STATE_UUID, blocked)
+    _without_text_table(fake)
+    arming = asyncio.create_task(client.start_updates())
+    await blocked.started.wait()
+    return client, blocked, arming
+
+
+async def _retry_works(fake: FakeMiniserver, client: MiniserverClient) -> None:
+    fake.config.initial_tables = (MessageType.VALUE_TABLE, MessageType.TEXT_TABLE)
+    await client.connect()
+    await client.start_updates()
+    assert client.state is ConnectionState.CONNECTED
+
+
+async def test_r9a_a_failed_first_arm_delivers_its_values_before_it_raises(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 9 (§3.7): the failed pass's queued values reach subscribers, then the call raises, nothing runs."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        client, blocked, arming = await _held_arm(fake, http, clients)
+        await eventually(lambda: client._main is not None and client._main.done())
+        await settle()
+        assert not arming.done()  # the held initial value is still being delivered
+        blocked.gate.set()
+        with pytest.raises(LoxoneTimeoutError):
+            await arming
+        assert blocked.seen == ["returned"]
+        await settle()
+        assert _aioloxone_tasks(before) == set()
+        await _retry_works(fake, client)
+
+
+async def test_r9b_a_cancelled_first_arm_cancels_the_running_callback(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 9 (§3.7): the caller asked to stop now — the callback is cancelled, the queue dropped, retry works."""
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        client, blocked, arming = await _held_arm(fake, http, clients)
+        arming.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await arming
+        await settle()
+        assert blocked.seen == ["cancelled"]
+        assert _aioloxone_tasks(before) == set()
+        blocked.gate.set()  # it stays subscribed: let it pass the retry's initial value
+        await _retry_works(fake, client)
+
+
+async def test_r10_repeat_connect_and_start_updates_return_at_once(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 10 (§3.7): their events were delivered already; no new barrier behind a held callback."""
+    async with asyncio.timeout(LIMIT):
+        client, blocked, _ = await _blocked_client(fake, http, clients)
+        async with asyncio.timeout(0.5):
+            await client.connect()
+            await client.start_updates()
+        assert blocked.seen == []
+        blocked.gate.set()
+
+
+@pytest.mark.parametrize("first", ["run", "connect"])
+async def test_r11_connect_and_run_judge_one_401_by_their_own_rule(
+    first: str, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """Review 11 (§3.7, §7.5): whichever call comes first, connect() judges, run() enters its window."""
+    async with asyncio.timeout(LIMIT):
+        token = await _stored_token(fake, http, clients)
+        fake.config.ll_code_401 = LlCode401(count=1000)
+        clock = ManualClock()
+        ledger = AuthFailureLedger()
+        client = make_client(fake, http, token=token, auth_failures=ledger, clock=clock, rng=FixedRng())
+        clients.append(client)
+        if first == "run":
+            running = asyncio.create_task(client.run())
+            await asyncio.sleep(0)
+            connecting = asyncio.create_task(client.connect())
+        else:
+            connecting = asyncio.create_task(client.connect())
+            await asyncio.sleep(0)
+            running = asyncio.create_task(client.run())
+        with pytest.raises(LoxoneConnectionError) as caught:
+            await connecting
+        assert caught.value.code == 401
+        assert ledger.failures == 1
+        await eventually(lambda: _backing_off(clock))
+        assert not running.done()  # in the supervisor's §7.5 window
+        assert client.state is ConnectionState.CONNECTING
+        await client.close()
+        await running
 
 
 async def test_r12_a_seeded_subscriber_never_receives_a_value_older_than_its_seed(
