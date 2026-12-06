@@ -19,7 +19,7 @@ from aioloxone._anonymise_schema import documented_states
 from aioloxone.anonymise import Anonymiser, AnonymiserLeakError
 from aioloxone.cli.record import FrameTap, build_entry, write_entry
 from aioloxone.protocol.framing import MessageType
-from aioloxone.protocol.tables import decode_value_table
+from aioloxone.protocol.tables import decode_text_table, decode_value_table
 from aioloxone.structure import MiniserverType, parse_structure
 from aioloxone.testing.encoding import encode_header
 from test_anonymise import PARENT_UUID, house
@@ -151,6 +151,43 @@ def test_p11d_5_documented_formats_stay() -> None:
     assert out["weatherServer"]["format"]["temperature"] == "%.1f°"
 
 
+# --------------------------------------------------------------------------- item 6
+
+
+def test_p11d_6_an_unknown_only_structure_is_refused() -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(structure={"mysterySection": {"x": "y"}})
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(structure=json.dumps({"mysterySection": 1}))
+
+
+@pytest.mark.parametrize(("field", "value"), [("isSecured", "[redacted]"), ("image", "0")])
+def test_p11d_6_the_marker_and_zero_stand_only_where_the_rewrite_writes_them(field: str, value: str) -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+    target = (
+        out["controls"][anonymiser.uuid(PARENT_UUID)] if field == "isSecured" else next(iter(out["rooms"].values()))
+    )
+    target[field] = value
+
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(structure=out)
+
+
+@pytest.mark.parametrize(
+    ("control_type", "state", "text"), [("Dimmer", "position", "arbitrary words"), ("TextInput", "text", CLOCK)]
+)
+def test_p11d_6_the_check_applies_the_rewrites_event_text_rule(control_type: str, state: str, text: str) -> None:
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(one_control(control_type, {state: S1}))
+
+    with pytest.raises(AnonymiserLeakError):
+        anonymiser.self_check(text_frame([(anonymiser.uuid(S1), text)]))
+
+
 # --------------------------------------------------------------------------- item 7
 
 
@@ -211,3 +248,21 @@ def test_p11d_10_a_huge_integer_is_dropped_without_overflow() -> None:
 
     assert "restrictions" not in next(iter(c for c in out["controls"].values() if c["type"] == "LightControllerV2"))
     assert "1" + "0" * 30 not in written(document)
+
+
+# --------------------------------------------------------------------------- item 11 (first half)
+
+
+def test_p11d_11_empty_location_text_does_not_abort_a_recording() -> None:
+    document = house()
+    sunrise = document["globalStates"]["sunrise"]
+
+    out = written(document, [text_frame([(sunrise, "")])])
+
+    assert out  # the self-check passed
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(document)
+    frame = anonymiser.frame(text_frame([(sunrise, "")]))
+    assert isinstance(frame, bytes)
+    assert decode_text_table(frame[8:])[0].text == ""
+    anonymiser.self_check(frame)

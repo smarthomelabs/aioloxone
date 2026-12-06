@@ -363,7 +363,7 @@ def build_entry(  # noqa: PLR0913 - one argument per meta.json field the session
             "notes": notes,
         }
     )
-    anonymiser.self_check(document, meta, *raw_frames)
+    anonymiser.self_check(meta, *raw_frames, structure=document)
     return Recording(meta=meta, structure=document, frames=lines, report=report, dropped=dropped)
 
 

@@ -696,6 +696,8 @@ _ALWAYS: Final[Mapping[str, str]] = {
     "serial": "serial",
     "address": "address",
 }
+#: Leaf kinds where the redaction hook writes its marker: names, marked personal fields, the user uuid.
+_MARKED: Final[frozenset[str]] = frozenset({"name", "personal", "text", "serial", "address", "uuid"})
 #: Leaf kinds kept when the string has its own shape; anything else is pseudonymised.
 _SHAPES: Final[Mapping[str, Callable[[str], bool]]] = {
     "format": _is_format,
@@ -941,7 +943,7 @@ class Anonymiser:
         counts["uuids"] = len(self._uuids)
         return MappingReport(counts={kind: count for kind, count in counts.items() if count})
 
-    def self_check(self, *outputs: object) -> None:
+    def self_check(self, *outputs: object, structure: Mapping[str, Any] | str | None = None) -> None:
         """Scan outputs for any original this anonymiser saw; raise when one survived.
 
         Accepted outputs: JSON-like data (mappings, lists, strings, numbers), a
@@ -958,16 +960,31 @@ class Anonymiser:
         and so is a location state's value, or an undocumented state's, other
         than ``0`` or a pseudonym.
 
+        Args:
+            *outputs: Every other output (frames, ``meta.json``, any JSON data).
+            structure: The structure output, as data or as its JSON text. It is
+                always validated against the schema from its decoded root,
+                whatever sections it carries (review P.11c item 6): an object
+                with no documented section at all is a leak, not a pass.
+
         Raises:
             AnonymiserLeakError: at least one original survived; the message
                 carries kinds and counts only.
         """
         hits: Counter[str] = Counter()
         vocabulary = set(self._vocabulary)
-        for output in outputs:
+        root: object = json.loads(structure) if isinstance(structure, str) else structure
+        everything = (*outputs, root) if structure is not None else outputs
+        for output in everything:
             self._learn_vocabulary(output, into=vocabulary)
         for output in outputs:
             self._check_output(output, hits, vocabulary)
+        if structure is not None:
+            self._check_json(root, hits, vocabulary, key="")
+            if isinstance(root, dict):
+                self._walk(DOCUMENT, root, control_type="", hits=hits)
+            else:
+                hits["unreviewed_value"] += 1
         if hits:
             raise AnonymiserLeakError(hits)
 
@@ -1241,9 +1258,9 @@ class Anonymiser:
         rules: whatever the rewrite would drop or change is counted, and
         ``value`` is returned unchanged.
         """
-        if hits is not None and value == REDACTION_MARKER:
-            return True, value  # the redaction hook's own marker (cli.record.redact_for_disk)
         resolved = _resolve(node, value)
+        if hits is not None and value == REDACTION_MARKER and isinstance(resolved, Leaf) and resolved.kind in _MARKED:
+            return True, value  # the redaction hook's own marker, where it writes one (cli.record.redact_for_disk)
         if resolved is None:
             return self._dropped(value, hits)
         if isinstance(resolved, Leaf):
@@ -1410,8 +1427,12 @@ class Anonymiser:
         return True, self._apply(node, verdict, value)
 
     def _settled(self, verdict: str, value: object) -> bool:
-        """Return whether an output value is what the rewrite leaves at a leaf with this verdict."""
-        if verdict in {"keep", "uuid"} or value in (0, "0"):
+        """Return whether an output value is what the rewrite leaves at a leaf with this verdict.
+
+        ``0`` stands only where the rewrite writes it: in place of a marked
+        coordinate (review P.11c item 6).
+        """
+        if verdict in {"keep", "uuid"} or (verdict == "zero" and value in (0, "0")):
             return True
         return isinstance(value, str) and (not value.strip() or value in self._pseudonyms)
 
@@ -1720,10 +1741,20 @@ class Anonymiser:
         lowered = uuid.lower()
         if lowered in self._location:
             self._counts["location_values"] += 1
-        elif self._is_reading(lowered) and scrubbed == text and _safe_state_text(text):
+        elif self._text_kept(lowered, text) and scrubbed == text:
             return text
         self._counts["texts"] += 1
         return self._keep(f"Text {self._digest('text', text)[:6]}")
+
+    def _text_kept(self, uuid: str, text: str) -> bool:
+        """Return whether a text-table value may stand as it is: the one rule of rewrite and check.
+
+        A documented reading that is not free text, not a location state, and
+        whose text is a measurement or a clock time (:func:`_safe_state_text`).
+        The check adds the shape scan on top, which finds what scrubbing would
+        have changed.
+        """
+        return uuid not in self._location and self._is_reading(uuid) and _safe_state_text(text)
 
     def _is_reading(self, uuid: str) -> bool:
         """Return whether a state's text may be kept: a documented state that is not free text."""
@@ -1890,15 +1921,6 @@ class Anonymiser:
                 cleaned = cleaned.replace(pseudonym, "\x00").replace(pseudonym.lower(), "\x00")
         return original not in cleaned and original.lower() not in cleaned
 
-    def _undescribed_survived(self, original: str, entry: object) -> bool:
-        """Return whether an event-table record of a state the schema does not document kept its value."""
-        if original in self._readings or original in self._credentials:
-            return False
-        text = getattr(entry, "text", None)
-        if isinstance(text, str):
-            return bool(text) and text not in self._pseudonyms
-        return bool(getattr(entry, "value", 0.0))
-
     def _check_binary(self, frame: bytes, hits: Counter[str], vocabulary: set[str]) -> None:
         for original in self._originals["uuid"]:
             hex_digits = original.replace("-", "")
@@ -1927,11 +1949,16 @@ class Anonymiser:
         if original in self._credentials:
             hits["credential"] += 1
         text = getattr(entry, "text", None)
-        if original in self._location and (
-            getattr(entry, "value", 0.0) != 0.0 or (isinstance(text, str) and text not in self._pseudonyms)
-        ):
-            hits["location"] += 1
-        elif identifier in _EVENT_TABLES and self._undescribed_survived(original, entry):
-            hits["undescribed_value"] += 1
+        value = getattr(entry, "value", 0.0)
+        replaced = not text or text in self._pseudonyms if isinstance(text, str) else value == 0.0
+        if original in self._location:
+            if not replaced:
+                hits["location"] += 1
+        elif identifier in _EVENT_TABLES and not replaced and original not in self._credentials:
+            if isinstance(text, str):
+                if not self._text_kept(original, text):
+                    hits["unreviewed_text" if original in self._readings else "undescribed_value"] += 1
+            elif original not in self._readings:
+                hits["undescribed_value"] += 1
         if isinstance(text, str):
             self._check_string(text, hits, vocabulary)
