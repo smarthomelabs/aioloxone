@@ -1521,3 +1521,50 @@ async def test_c1_describing_a_failing_callback_never_calls_into_it(
         assert len(failures) == 2
         assert any("_HostileCallable raised ValueError" in message for message in failures)
         assert any("raises_a_hostile_type raised _HostileError" in message for message in failures)
+
+
+async def test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P.6b review 2 (§3.7): a ``connect()`` scheduled when ``run()``'s first-pass 401 is published.
+
+    It must join that bootstrap and report its outcome — never start a second
+    first pass that ``run()``'s grace handoff then overwrites.
+    """
+    async with asyncio.timeout(LIMIT):
+        before = asyncio.all_tasks()
+        fake.config.ll_code_401 = LlCode401(count=1000)
+        clock = ManualClock()
+        client = make_client(fake, http, clock=clock, rng=FixedRng())
+        clients.append(client)
+        phases: list[int] = []
+        held = asyncio.Event()
+        real_phase = client._http_phase
+
+        async def gated_phase() -> None:
+            phases.append(len(phases))
+            if len(phases) > 1:
+                await held.wait()  # a second bootstrap would sit here
+            await real_phase()
+
+        monkeypatch.setattr(client, "_http_phase", gated_phase)
+        third: list[asyncio.Task[None]] = []
+        real_settle = client._settle_boot
+
+        def settle_and_schedule(boot: Any, failure: BaseException | None) -> None:
+            real_settle(boot, failure)
+            third.append(asyncio.create_task(client.connect()))  # runs at the outcome's publication
+
+        monkeypatch.setattr(client, "_settle_boot", settle_and_schedule)
+        running = asyncio.create_task(client.run())
+        await eventually(lambda: bool(third) and third[0].done())
+        await eventually(lambda: _backing_off(clock))
+        with pytest.raises(LoxoneError):
+            third[0].result()
+        assert phases == [0]
+        assert sum(1 for task in asyncio.all_tasks() if task.get_name() == "aioloxone-session") == 1
+        assert client.state is ConnectionState.CONNECTING
+        await client.close()
+        await running
+        await settle()
+        assert _aioloxone_tasks(before) == set()

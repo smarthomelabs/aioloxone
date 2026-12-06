@@ -207,6 +207,10 @@ class _Bootstrap:
         cancelled: The caller running the pass was cancelled.
         judged: ``connect()``'s §7.5 judgement already ran for this pass.
         verdict: What every ``connect()`` participant raises, once judged.
+        runners: The ``run()`` calls taking part. While one does, a 401
+            outcome keeps the bootstrap published until ``run()`` has handed
+            it to the supervisor, so a ``connect()`` arriving in between joins
+            it instead of starting a second first pass (review P.6b item 2).
     """
 
     outcome: asyncio.Future[None]
@@ -214,6 +218,7 @@ class _Bootstrap:
     cancelled: bool = False
     judged: bool = False
     verdict: BaseException | None = None
+    runners: int = 0
 
 
 @dataclass(slots=True)
@@ -511,8 +516,12 @@ class MiniserverClient:
         finally:
             await self._await_marker(boot.delivered)
 
-    async def _first_pass_outcome(self) -> _Bootstrap | None:
+    async def _first_pass_outcome(self, *, runner: bool = False) -> _Bootstrap | None:
         """Run the first pass, or join the one in progress, and return it once its outcome is settled.
+
+        Args:
+            runner: The caller is :meth:`run`; it releases a 401 bootstrap
+                with :meth:`_release_boot` once its grace handoff is published.
 
         Returns:
             The shared first pass (its outcome may be an error, never raised
@@ -526,12 +535,17 @@ class MiniserverClient:
         """
         boot = self._boot
         if boot is not None:
-            # asyncio.wait never cancels the shared future for a cancelled waiter.
-            await asyncio.wait({boot.outcome})
+            boot.runners += runner
+            try:
+                # asyncio.wait never cancels the shared future for a cancelled waiter.
+                await asyncio.wait({boot.outcome})
+            except asyncio.CancelledError:
+                boot.runners -= runner
+                raise
             return boot
         if not self._may_start_pass():
             return None
-        boot = _Bootstrap(outcome=asyncio.get_running_loop().create_future())
+        boot = _Bootstrap(outcome=asyncio.get_running_loop().create_future(), runners=int(runner))
         self._boot = boot
         try:
             await self._first_pass()
@@ -545,14 +559,26 @@ class MiniserverClient:
         return boot
 
     def _settle_boot(self, boot: _Bootstrap, failure: BaseException | None) -> None:
-        """Publish a first pass's outcome, with the one delivery barrier every participant waits for."""
-        self._boot = None
+        """Publish a first pass's outcome, with the one delivery barrier every participant waits for.
+
+        A credentials rejection that a :meth:`run` participant hands to the
+        supervisor stays published until :meth:`_release_boot`: the boot has
+        one owner through the handoff (review P.6b item 2).
+        """
+        handoff = boot.runners > 0 and isinstance(failure, LoxoneInvalidCredentialsError) and not self._closed
+        if not handoff:
+            self._boot = None
         boot.delivered = self._mark()
         if failure is None:
             boot.outcome.set_result(None)
         else:
             boot.outcome.set_exception(failure)
             boot.outcome.exception()  # retrieved: every participant reads it from the bootstrap
+
+    def _release_boot(self, boot: _Bootstrap | None) -> None:
+        """Unpublish ``boot`` once :meth:`run` has handed its 401 to the supervisor (or left); idempotent."""
+        if boot is not None and self._boot is boot:
+            self._boot = None
 
     def _raise_connect_verdict(self, boot: _Bootstrap) -> None:
         """Raise what :meth:`connect` reports for ``boot``; the §7.5 judgement runs once per pass.
@@ -723,8 +749,8 @@ class MiniserverClient:
             Exception: a defect in this library, unchanged (§7.2).
         """
         try:
+            boot = await self._first_pass_outcome(runner=True)
             try:
-                boot = await self._first_pass_outcome()
                 if boot is not None:
                     try:
                         boot.outcome.result()
@@ -735,6 +761,8 @@ class MiniserverClient:
                 if self._closed:
                     raise
                 self._grace_first_pass(exc)
+            finally:
+                self._release_boot(boot)  # the successor is published: a new connect() may start
             try:
                 await asyncio.shield(cast("asyncio.Future[None]", self._done))
             except Exception:
