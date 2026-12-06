@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import importlib
 import io
 import json
@@ -266,6 +267,93 @@ async def test_raw_exits_when_the_output_pipe_is_closed(house_fake: FakeMiniserv
     )
     assert status == 0
     # the token is still killed on this exit path (docs/cli.md: success and error alike)
+    commands = [sent.command for sent in house_fake.sent]
+    assert commands
+    assert "killtoken" in commands[-1]
+
+
+#: The descriptor a FIFO is duplicated to, past ``select``'s own cap.
+_HIGH_FD = 1100
+
+
+def _high_fd_pipe() -> tuple[int, int] | None:
+    """Return ``(read_fd, high_fd)`` with the write end duplicated above the cap.
+
+    ``None`` when the platform does not allow a descriptor that high; the
+    caller skips, the way the review's "where the platform allows" puts it.
+    """
+    read_fd, write_fd = os.pipe()
+    try:
+        high_fd = fcntl.fcntl(write_fd, fcntl.F_DUPFD, _HIGH_FD)
+    except OSError:
+        os.close(read_fd)
+        os.close(write_fd)
+        return None
+    os.close(write_fd)
+    return read_fd, high_fd
+
+
+async def test_the_hangup_watcher_sees_a_high_descriptor() -> None:
+    """Review L.5c item 3: the readiness poll carries no ``select`` descriptor cap.
+
+    A FIFO duplicated above ``FD_SETSIZE`` hung the watcher's ``select`` —
+    the run kept listening past the reader's exit.  The poll is
+    ``selectors``-based now: no hangup while the reader is open, one when it
+    closes.  Skipped where the platform cannot raise that many descriptors.
+    """
+    fds = _high_fd_pipe()
+    if fds is None:
+        pytest.skip("the platform does not allow a descriptor that high")
+    read_fd, high_fd = fds
+    pipe_closed = asyncio.Event()
+    watcher = asyncio.create_task(cli._watch_pipe_hangup(high_fd, pipe_closed))  # noqa: SLF001
+    try:
+        await asyncio.sleep(0.3)
+        assert not pipe_closed.is_set()  # the reader is open: no hangup invented
+
+        os.close(read_fd)  # head exits
+        await asyncio.wait_for(watcher, timeout=5)
+    finally:
+        if not watcher.done():
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+        with contextlib.suppress(OSError):
+            os.close(read_fd)
+        os.close(high_fd)
+    assert pipe_closed.is_set()
+
+
+async def test_raw_exits_when_the_reader_closes_on_a_high_descriptor(
+    house_fake: FakeMiniserver, password: None
+) -> None:
+    """Review L.5c item 3: the closed-pipe exit works for any descriptor number.
+
+    The quiet-stream choreography of the test above, with the write end
+    duplicated to a descriptor ``select`` cannot watch: the run used to stay
+    pending past the reader's exit, and the ``ValueError`` the ``select``
+    raised silenced the watcher for good.
+    """
+    from .conftest import nfc_state
+
+    fds = _high_fd_pipe()
+    if fds is None:
+        pytest.skip("the platform does not allow a descriptor that high")
+    read_fd, high_fd = fds
+    writer = os.fdopen(high_fd, "w")
+    listen = asyncio.create_task(
+        run(cli_args(house_fake, "raw", "--uuid", nfc_state("codeDate")), out=writer, stdin=io.StringIO())
+    )
+    try:
+        status = await asyncio.wait_for(_listen_until_reader_closes(listen, read_fd), timeout=5)
+    finally:
+        if not listen.done():
+            listen.cancel()
+        with contextlib.suppress(BrokenPipeError):
+            writer.close()
+        with contextlib.suppress(OSError):
+            os.close(read_fd)
+    assert status == 0
     commands = [sent.command for sent in house_fake.sent]
     assert commands
     assert "killtoken" in commands[-1]

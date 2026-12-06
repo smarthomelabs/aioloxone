@@ -29,7 +29,7 @@ import getpass
 import json
 import os
 import secrets
-import select
+import selectors
 import stat
 import sys
 from pathlib import Path
@@ -223,9 +223,9 @@ def _watched_pipe_fd(stream: TextIO) -> int | None:
     """Return the stream's descriptor when it is a pipe whose hangup is watchable.
 
     Only a FIFO hangs up when its reader goes away; a regular file is always
-    "readable" to ``select`` and a terminal reports input, so neither is
-    watched.  A stream without a descriptor (a test ``StringIO``) raises and
-    is not watched either.
+    "readable" to a readiness poll and a terminal reports input, so neither
+    is watched.  A stream without a descriptor (a test ``StringIO``) raises
+    and is not watched either.
     """
     try:
         fd = stream.fileno()
@@ -249,14 +249,26 @@ def _silence_dead_stdout() -> None:
     test ``StringIO``) is left as it is.
     """
     fd = _watched_pipe_fd(sys.stdout)
-    if fd is None:
-        return
-    try:
-        readable, _, _ = select.select([fd], [], [], 0)
-    except (OSError, ValueError):
-        return
-    if readable:
+    if fd is not None and _pipe_reader_gone(fd):
         _silence_closed_pipe(sys.stdout)
+
+
+def _pipe_reader_gone(fd: int) -> bool:
+    """Return whether the pipe's read end has hung up on ``fd`` right now.
+
+    POSIX reports the hangup on the write end as read readiness (Linux
+    POLLERR, macOS EV_EOF), which a zero-timeout poll sees without writing
+    anything.  The poll is a ``selectors`` one, not a ``select`` call:
+    ``kqueue`` and ``epoll`` carry no ``FD_SETSIZE`` cap, so a FIFO
+    duplicated to any descriptor number is watched (review L.5c item 3).
+    An error reads as no hangup: the detection falls to the write path.
+    """
+    try:
+        with selectors.DefaultSelector() as watcher:
+            watcher.register(fd, selectors.EVENT_READ)
+            return bool(watcher.select(0))
+    except (OSError, ValueError):
+        return False
 
 
 async def _watch_pipe_hangup(fd: int, pipe_closed: asyncio.Event) -> None:
@@ -264,17 +276,11 @@ async def _watch_pipe_hangup(fd: int, pipe_closed: asyncio.Event) -> None:
 
     ``| head`` closes the pipe after its lines and a healthy keepalive
     produces no event, so the closed reader cannot be waited for at the next
-    write — the hangup is watched on the descriptor instead.  POSIX reports
-    it on the write end as read readiness (Linux POLLERR, macOS EV_EOF),
-    which a zero-timeout ``select`` sees without writing anything; a
-    ``select`` error leaves the detection to the write path.
+    write — the hangup is watched on the descriptor instead, a zero-timeout
+    poll every :data:`_HANGUP_POLL_SECONDS` until it reports.
     """
     while not pipe_closed.is_set():
-        try:
-            readable, _, _ = select.select([fd], [], [], 0)
-        except (OSError, ValueError):
-            return
-        if readable:
+        if _pipe_reader_gone(fd):
             pipe_closed.set()
             return
         await asyncio.sleep(_HANGUP_POLL_SECONDS)
