@@ -207,6 +207,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   refusal names only its class.
 ### Changed
 
+- Importing `aioloxone.anonymise` no longer loads the test kit. The six
+  server-side frame encoders it uses (`encode_header`, the four table
+  encoders and `uuid_to_bytes_le`) moved to `aioloxone.protocol.encoding`, so
+  the anonymiser no longer pulls in the fake Miniserver, its corpus loader
+  and its synthetic device. `aioloxone.testing.encoding` still exposes the
+  same six names with the same signatures and behaviour; only the
+  recommended import path changed.
 - `Anonymiser` takes an optional `firmware` (the version text the probe
   reported), and `Anonymiser.self_check` an optional `structure=` (the
   structure output, always validated from its root). Both are keyword-only

@@ -1,0 +1,26 @@
+WP-L.10 owner patch 53: set pytest-asyncio's default fixture loop scope.
+(review P.0, finding m12).
+
+pytest-asyncio 1.x warns on every run that ``asyncio_default_fixture_loop_scope``
+is unset and that its default will change. The suite runs with
+``asyncio_mode = "auto"`` and a session-scoped event loop comes from the
+plugin's own default; every async test here runs on the function-scoped loop,
+which is what the warning asks the project to say out loud. Setting it to
+``"function"`` silences the warning and pins the behaviour the tests already
+see.
+
+Until the owner applies this, the warning stays on every pytest run; nothing
+in WP-L.10 changes it. ``pyproject.toml`` is an owner-only path, so the patch is
+delivered here and never applied by an agent. Base: ``main`` ``df2bc7d``.
+
+diff --git a/pyproject.toml b/pyproject.toml
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -180,6 +180,7 @@ exclude = ["^legacy/"]
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+ asyncio_mode = "auto"
++asyncio_default_fixture_loop_scope = "function"
+ # ``-p no:aioloxone``: this suite loads the shipped fixtures through the root
+ # conftest instead of the pytest11 entry point, because an entry-point plugin
+ # is imported before pytest-cov starts measuring (see conftest.py).
