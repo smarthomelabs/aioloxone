@@ -55,8 +55,7 @@
         "uuid": { "type": "string", "minLength": 1 },
         "action": {
           "type": "string",
-          "minLength": 1,
-          "description": "Loxone command word with slash-joined arguments, e.g. 'changeTo/0' [D]."
+          "description": "Loxone command word with slash-joined arguments, e.g. 'changeTo/0' [D]. The empty string is legal: it is the whole action segment of a cleared TextInput, not 'no command' (LC-A.9-9 keeps firmware acceptance open)."
         },
         "verify": { "oneOf": [{ "$ref": "#/$defs/VerifySpec" }, { "type": "null" }] }
       }

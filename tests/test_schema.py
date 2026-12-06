@@ -56,6 +56,7 @@ def sample_objects() -> list[Any]:
         StateValue(value=23.5, ts=TS_DT, confirmed=True),
         StateValue(value="auto", ts=TS_DT),
         Command(uuid=UUID, action="dim/50/1"),
+        Command(uuid=UUID, action=""),  # the cleared-text segment (P.11b-4)
         Command(uuid=UUID, action="on", verify=VerifySpec(state_uuid=UUID, predicate='== "auto"')),
         CommandResult(code=200, value="1", verified=None),
         CommandResult(code=200, value="1", verified=True),

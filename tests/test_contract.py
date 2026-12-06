@@ -50,6 +50,7 @@ from aioloxone.contract import (
     iter_expected_types,
     to_jsonable,
 )
+from aioloxone.errors import LoxoneArgumentError
 
 TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 UUID = "c0ffee00-0001-0002-030405060708090a"
@@ -246,9 +247,25 @@ def test_an_empty_action_is_a_sendable_segment() -> None:
 
     README §Command construction: ``""`` is itself a sendable segment — the
     empty text value is carried by the empty segment, not refused as "no
-    command" [I — **LC-A.9-9**].
+    command" [I — **LC-A.9-9**]. The JSON Schema mirror agrees: its ``action``
+    carries no ``minLength`` any more (finding P.11b-4).
     """
     assert Command(uuid=UUID, action="").action == ""
+
+
+@pytest.mark.parametrize("not_text", [None, False, True, 0, 1.5, b"on"])
+def test_command_refuses_an_action_that_is_not_text(not_text: object) -> None:
+    """Only a string segment may travel; a bare type error later is not a refusal.
+
+    Finding P.11b-4: nothing checked the action's type, so ``None``, ``False``
+    and ``0`` got past the constructor and failed inside the command builder
+    with a ``TypeError``. An empty *string* stays legal — only the shape is
+    refused.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        Command(uuid=UUID, action=cast("str", not_text))
+    assert caught.value.reason == "argument_out_of_range"
+    assert isinstance(caught.value, ValueError), "a caller guarding on ValueError keeps working"
 
 
 def test_contract_dataclasses_are_frozen_and_hashable() -> None:

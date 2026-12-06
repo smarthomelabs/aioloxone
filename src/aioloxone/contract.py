@@ -31,6 +31,7 @@ from enum import StrEnum
 from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
+from aioloxone.errors import LoxoneArgumentError
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -235,10 +236,19 @@ class Command:
     verify: VerifySpec | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an empty uuid; the empty action is the cleared-text segment."""
+        """Refuse an empty uuid and an action that is not text.
+
+        The action is a *string segment*: the empty one is legal (a cleared
+        TextInput travels exactly that way), ``None``, a boolean and a number
+        are not, and letting them through would fail much later inside the
+        command builder with a bare ``TypeError`` (finding P.11b-4).
+        """
         if not self.uuid:
             msg = "Command.uuid must not be empty"
             raise ValueError(msg)
+        if not isinstance(self.action, str):
+            msg = f"Command.action must be text, got {self.action!r}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
