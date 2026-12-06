@@ -13,7 +13,7 @@ drive those assertions.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
 
 import pytest
@@ -280,6 +280,31 @@ def test_bluetooth_favourite_and_skip_words() -> None:
     assert zone().next_track().action == "next"
     assert zone().speak("hello world").action == "tts/hello%20world"
     assert zone().speak("hi", 30).action == "tts/hi/30"
+
+
+def test_tts_volume_is_clamped_and_validated() -> None:
+    """The ``tts`` volume is the same continuous 0-100 scale as ``volume/{v}``.
+
+    Finding L-M13: it used to take ``nan`` and ``250`` verbatim onto the wire.
+    [audio.md §Range classes; D 1652-1656]
+    """
+    assert tts_command("hi", 250) == "tts/hi/100"
+    assert tts_command("hi", -5) == "tts/hi/0"
+    assert tts_command("hi", 30.0) == "tts/hi/30"
+    assert tts_command("hi", 21.5) == "tts/hi/21.5"
+    for unreadable in (float("nan"), float("inf"), float("-inf"), True):
+        with pytest.raises(LoxoneArgumentError) as caught:
+            tts_command("hi", unreadable)
+        assert caught.value.reason == "argument_out_of_range"
+
+
+def test_favourite_refuses_a_boolean() -> None:
+    """The id passes through unvalidated, but a boolean is not a number [README §Value reading 2]."""
+    not_a_number: object = True
+    with pytest.raises(LoxoneArgumentError) as caught:
+        favourite_command(cast("int", not_a_number))
+    assert caught.value.reason == "argument_out_of_range"
+    assert favourite_command(12) == "playZoneFav/12"
 
 
 def test_house_zone_reads_its_own_details_and_states() -> None:
