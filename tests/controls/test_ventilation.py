@@ -388,6 +388,17 @@ def test_timer_command_clamps_the_scales_and_keeps_the_ids() -> None:
     _refusal(lambda: ventilation_timer_command(300, 50, 2, _wrong(None)))
 
 
+@pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])
+def test_timer_interval_refuses_a_value_that_is_not_a_number(not_a_span: float) -> None:
+    """The clamp cannot place nan or True on the interval slot (finding L-M13)."""
+    _refusal(lambda: ventilation_timer_command(_wrong(not_a_span), 50, 2, 0))
+
+
+def test_timer_interval_keeps_a_fractional_second() -> None:
+    """The interval is a continuous duration: 90.5 must not become stop-timer 0."""
+    assert ventilation_timer_command(90.5, 50, 2, 0) == "setTimer/90.5/50/2/0"
+
+
 def test_command_timer_validates_against_the_blocks_own_tables() -> None:
     """A mode id or profile index the block does not list is refused [D 6098-6105 + S]."""
     block = _fixture_block("A11 Ventilation")

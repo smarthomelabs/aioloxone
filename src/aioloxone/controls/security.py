@@ -623,15 +623,15 @@ class PresenceDetector(Control):
         """Return the uuid of the ``time`` overrun state [D §PresenceDetector 4905-4907]."""
         return self.states.get(_PRESENCE_TIME_STATE) or None
 
-    def overrun_time_command(self, seconds: int) -> str:
+    def overrun_time_command(self, seconds: float) -> str:
         """Build ``time/{s}`` for the overrun time [D §PresenceDetector 4908-4910]."""
         return f"time/{_clamped_span(seconds)}"
 
-    def presence_command(self, seconds: int) -> str:
+    def presence_command(self, seconds: float) -> str:
         """Build ``presence/{s}``: force presence for a duration [D §PresenceDetector 4911-4913]."""
         return f"presence/{_clamped_span(seconds)}"
 
-    def deactivate_command(self, seconds: int) -> str:
+    def deactivate_command(self, seconds: float) -> str:
         """Build ``deactivate/{s}``: suppress presence for a duration [D §PresenceDetector 4920-4921]."""
         return f"deactivate/{_clamped_span(seconds)}"
 

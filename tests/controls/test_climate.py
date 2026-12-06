@@ -459,14 +459,16 @@ def _format_case(case: dict[str, Any]) -> None:
 
 
 def _step_case(case: dict[str, Any]) -> None:
-    action = step_temperature_command(case["given"]["delta"])
     expected = case["expect"]["action"]
     if expected is None:
-        # No command: the builder's "nothing to send" result is never a segment.
-        assert action == ""
-        assert action != "increasetemperature/0"
+        # `ctl-cl-016`'s null means "no command is sent". An empty action is a
+        # sendable segment since L-M12, so the typed way to express "nothing to
+        # send" is the builder refusing the zero delta, not returning "".
+        with pytest.raises(LoxoneArgumentError) as refused:
+            step_temperature_command(case["given"]["delta"])
+        assert refused.value.reason == "argument_out_of_range"
     else:
-        assert action == expected
+        assert step_temperature_command(case["given"]["delta"]) == expected
 
 
 def _comfort_temperature_case(case: dict[str, Any]) -> None:
@@ -901,13 +903,13 @@ def test_ac_status_minus_one_reads_off() -> None:
 def test_step_command_spells_the_amount() -> None:
     assert step_temperature_command(0.5) == "increasetemperature/0.5"
     assert step_temperature_command(-1) == "decreasetemperature/1"
-    # `ctl-cl-016` expects *no command* for a zero delta; the frozen interface
-    # types this builder ``-> str``, so the library's no-command value here is
-    # "" and the case is reported as a BLOCKED interface/spec conflict rather
-    # than papered over. An argument that is not a number is a different thing:
-    # it is refused, not silently turned into no command [README §Arguments out
-    # of range].
-    assert step_temperature_command(0) == ""
+    # `ctl-cl-016` expects *no command* for a zero delta. An empty action is a
+    # sendable segment since finding L-M12, so the builder refuses a zero delta
+    # with the typed argument error instead of handing out "" as a "no command"
+    # sentinel that a caller could put on the wire (review M12/M13 ruling).
+    with pytest.raises(LoxoneArgumentError) as refused:
+        step_temperature_command(0)
+    assert refused.value.reason == "argument_out_of_range"
     with pytest.raises(LoxoneArgumentError) as refused:
         step_temperature_command(_wrong("still"))
     assert refused.value.reason == "argument_out_of_range"
@@ -1566,6 +1568,30 @@ def test_ac_setoverride_slots() -> None:
     _refusal(lambda: block.command_set_mode(_wrong("cool")))
     _refusal(lambda: block.command_set_override(300, mode=-1))
     _refusal(lambda: block.command_set_override(300, fan=_wrong("fast")))
+
+
+@pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])
+def test_time_arguments_are_never_silently_retyped(not_a_span: float) -> None:
+    """An `until` stamp or AC duration that is not a number refuses.
+
+    Finding L-M13: `override/3/nan` dropped the slot, `starttimer/2/nan`
+    became 0 and `setoverride/nan/...` became the stop form.
+    """
+    ac = _block(AcControl)
+    irc = _block(IRoomController)
+    _refusal(lambda: override_command(3, _wrong(not_a_span)))
+    _refusal(lambda: ac.command_start_pause(_wrong(not_a_span)))
+    _refusal(lambda: ac.command_set_override(_wrong(not_a_span)))
+    _refusal(lambda: irc.command_start_timer(2, _wrong(not_a_span)))
+
+
+def test_fractional_durations_keep_their_fraction() -> None:
+    """A continuous time span passes its fraction through the shared formatter."""
+    ac = _block(AcControl)
+    irc = _block(IRoomController)
+    assert ac.command_start_pause(30.5) == "startpause/30.5"
+    assert ac.command_set_override(90.5) == "setoverride/90.5/0/0/0/0"
+    assert irc.command_start_timer(2, 60.25) == "starttimer/2/60.25"
 
 
 def test_ac_decode() -> None:

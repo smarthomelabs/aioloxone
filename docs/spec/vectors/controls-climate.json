@@ -210,7 +210,7 @@
     },
     {
       "id": "ctl-cl-016",
-      "source": "[S README §Command construction] a zero delta builds *no command* — null, never an empty action segment, which is itself sendable",
+      "source": "[S README §Arguments out of range] a zero delta builds *no command* — null; an empty action is itself sendable (L-M12), so the typed library spells it by refusing the zero argument",
       "given": {
         "op": "command_step_temperature",
         "delta": 0
