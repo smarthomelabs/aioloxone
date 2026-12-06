@@ -210,18 +210,12 @@ def test_nesting_deeper_than_the_parser_holds_is_the_typed_error() -> None:
     assert "nesting" in str(raised.value)
 
 
-def test_a_control_key_that_is_not_text_is_the_typed_error() -> None:
-    """Review m20: a non-string control key is refused, not an AttributeError.
-
-    JSON objects only carry string keys; an already-loaded mapping handed in
-    by a caller is the one way a non-text key arrives.  A control address is
-    built by text operations on the key, so the key is checked where the
-    controls section is first read.
-    """
-    with pytest.raises(LoxoneUnsupportedError) as raised:
-        parse_structure({"controls": {7: {"name": "x", "type": "Switch"}}})
-    assert raised.value.reason == "structure file"
-    assert "control key" in str(raised.value)
+def test_a_control_key_that_is_not_text_is_skipped() -> None:
+    """SR-1.4: a malformed entry is skipped; its text-keyed neighbours survive."""
+    parsed = parse_structure(
+        {"controls": {7: {"name": "x", "type": "Switch"}, "switch": {"name": "y", "type": "Switch"}}}
+    )
+    assert set(parsed.all_controls) == {"switch"}
 
 
 def test_the_input_object_is_never_mutated(house_document: dict[str, Any]) -> None:

@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
@@ -673,6 +674,30 @@ def plan_temp_turn_on(
     return temp_command(level, _clamp_kelvin(kelvin, kelvin_range))
 
 
+def _scene_number(key: object) -> int | None:
+    """Read one ``sceneList`` key as a scene number, exactly (review m23).
+
+    The key is a scene *id* delivered as text, so it is parsed with exact
+    integrality: no detour through a float may round a near-miss such as
+    ``"1.0000000000000001"`` into scene 1, and a large id keeps its identity
+    past ``2**53``.  A key that is not a whole-number spelling names no
+    scene.
+    """
+    if isinstance(key, bool):
+        return None
+    if isinstance(key, int):
+        return key
+    if not isinstance(key, str):
+        return None
+    try:
+        decimal = Decimal(key)
+    except InvalidOperation:
+        return None
+    if not decimal.is_finite() or decimal != decimal.to_integral_value():
+        return None
+    return int(decimal)
+
+
 def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split a ``sceneList`` into (ids, labels), order preserved.
 
@@ -681,16 +706,19 @@ def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     both shapes are accepted and the array is numbered from 1 in list order.
     Entries without a text label contribute nothing to either list.
 
-    Mapping keys are **normalised to the canonical whole-number spelling**
-    (review m23): deliveries have carried ``"1.0"`` and ``" 2"``, and the
-    enumeration check of ``command_scene`` compares whole numbers — a stored
-    ``"1.0"`` refused ``command_scene(1)`` for the scene that was on offer.
-    Two spellings of one number keep the first label.
+    Mapping keys are read **with exact integrality** (review m23, L.5b
+    item 2): a key that spells a whole number — ``"1.0"``, ``" 2"`` — is a
+    tolerated spelling, not a delivery this library has observed, and is
+    normalised to the canonical whole-number spelling the enumeration check
+    of ``command_scene`` compares; a near-integer spelling such as
+    ``"1.0000000000000001"`` is not exactly integral and names no scene, so
+    it can never replace a valid scene's own label.  Two spellings of one
+    number keep the first label.
     """
     if isinstance(scene_list, Mapping):
         kept: dict[str, str] = {}
         for key, label in scene_list.items():
-            number = whole_number(key)
+            number = _scene_number(key)
             if number is not None and isinstance(label, str):
                 kept.setdefault(str(number), label)
         return tuple(kept), tuple(kept.values())
