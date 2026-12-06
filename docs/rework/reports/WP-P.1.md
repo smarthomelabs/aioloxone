@@ -1,7 +1,7 @@
 # WP-P.1 — provenance zero
 
 * Branch `wp/P.1-provenance-zero`, base `main` at `e4ecd1f`.
-* Goal (prompt `~/github/wt/opencode/P.1-prompt.md`): the similarity scan reports
+* Goal (the orchestrator's P.1 brief, kept outside the repository): the similarity scan reports
   **0 hits and 0 excused/inherited** over `src/` and `tests/`; flagged regions in
   protected paths become owner patches; README, CHANGELOG and this report.
 * Outcome: **achieved**. Final run (`prov-final/similarity.json`, 172 files):
@@ -73,7 +73,7 @@ counter zero. The removal is delivered as owner patch 46 (§5).
 
 All four apply clean (`git apply --check`) on the branch at base
 `62c6d8ab7528d7e33ed0704dbbd967ed90c01cab`; each was additionally applied for
-real in a scratch checkout (`/tmp/p1scratch`), where the patched
+real in a scratch checkout of this branch, where the patched
 `_policy.py` + `similarity.py` were re-scanned (`flagged 0`, no window at all)
 and the guard suites ran green (62 passed).
 
@@ -214,13 +214,13 @@ pushed; the branch is the deliverable.
 | **B2** | the weather property test's `read_int` oracle was *the library's own function*, so it could not catch the library (it already disagreed on `'1.0'`, `'1e1'`, `'2.'`) | `64aa513` — the independent exact oracle restored; import of `as_count` removed |
 | **B3** | patch 49 claimed a green blocking wall, its hook never passed `--prerewrite`, and the history pin was a branch-only commit | `9917268` — rev 2: hook passes `--prerewrite 7de6aed`; pin is `e4ecd1f02160f0cd9a4196d3648641304d01b289` (ancestor of `main`, tree contains `legacy/`); measured numbers replace the claim |
 | **B4** | replacing the allow-list breaks `test_shipped_allowlist_loads_masks_and_explains_itself` (`masked > 0`) | `3e5bed7` + `9917268` — both golden fixtures carry a four-class exception ladder masked by old and new lists alike; the patch doc ships them together and says so |
-| **M1** | the number reader existed five times with three different bool/str semantics | `8073cde` — one `aioloxone._reading` implementation (`bool` rejected, `str` stripped, `OverflowError` caught, no `type: ignore`); `flag`/`digital`/`integral`/`text` copies merged |
+| **M1** | the number reader existed five times with three different bool/str semantics | `8073cde` — one `aioloxone._reading` implementation (`bool` rejected, `str` stripped, `OverflowError` caught, no `type: ignore`); `flag`/`digital`/`integral`/`text` copies merged — not all of them: three more same-rule copies were merged in P.1d and the readers that stay separate are different rules (§10, m4) |
 | **M2** | ~30 shape-only rewrites that read **worse** than what they replaced (one-line getters hidden behind helpers, dict literals → comprehension maps, `__slots__ = ()` that did nothing, walrus-guarded contact reader, `match` dispatch replacing the operator table, test rows via `getattr`, `_marked_repr` hiding new-secret escape) | `884df4f` (library) + `64aa513` (tests) — every one reverted to the clear form; the restored forms are what part 3 of the replacement allow-list masks |
 | **M3** | NFC wire codes and the allowed-type set were derived from enum declaration order — a reorder would silently renumber a permission table | `64aa513` — the derivation stays (the document's table *is* the order) but is now pinned by full 14-row and 8-member literal tests |
 | **m1** | `or not uuid` guard had no test row | `64aa513` — empty-uuid row added (index counts, contact does not) |
 | **m2** | `TokenData.to_mapping` key set (the persisted format) unpinned | `64aa513` — `test_token_data_store_key_set_is_pinned` |
 | **m3** | `_marked_repr` shared helper | `884df4f` — per-class reprs restored |
-| **m4** | nine-name import alias stacks per module | `8073cde` — one merged import each |
+| **m4** | nine-name import alias stacks per module | `8073cde` — **not** achieved: the stacks stayed and grew (review N4); fixed in P.1d `9945cd2`, §10 |
 | **m5** | fake's public route constants | `884df4f` — `_WEBSOCKET_PATH`, `_CATCH_ALL_PATH` |
 | **m6** | CHANGELOG was commit-log prose with a wrong attribution (NFC types → fake Miniserver) | `9917268` — user impact first; NFC types are `controls/security.py`; `_reading` named |
 | **m7** | patch-doc staleness (45/46 superseded, two-facts-entries claim stale) | `9917268` |
@@ -245,10 +245,13 @@ with its firing sites in `docs/provenance/proposed-patches/P.1b-allowlist.md`):
 
 Measured after the round: removing any **facts** entry — or all eight — leaves
 flagged 0 (they became doubly covered); removing an **import-header** entry
-re-flags that file's header window (`import-header-test-ll` →
+brings that file's header window back as a hit (`import-header-test-ll` →
 `tests/protocol/test_ll.py` 24-35); removing `idiom-property-returns-one-attribute`
-re-flags the accessor runs in `protocol/auth.py` and `transport/session.py`.
-The list is minimal in that every entry demonstrably masks something.
+brings back hits in the accessor runs of `protocol/auth.py` and
+`transport/session.py`, **under** the threshold (corrected in P.1d, review N7:
+it does not re-flag them). The claim that every entry masks something was
+wrong: `idiom-table-of-check-factories` masked no hit at all, and only
+three idioms prevented a flag. §10 has the measured list.
 
 ### 9.2 Measurements at the round's tip
 
@@ -285,3 +288,320 @@ The list is minimal in that every entry demonstrably masks something.
   a scratch checkout: 1 failed); with it, 159/159 pass on both lists.
 - `884df4f`/`8073cde`: full suite green on the reverted forms; the weather
   property test plus the 3824-test run are the behaviour-preserving proof.
+
+
+## 10. P.1d — the re-review fix round
+
+The re-review of `dd5a6fc` (verdict FIX FIRST) listed four first-review items
+as PARTIAL, eight new findings N1–N8 and three open minors. Item → commit:
+
+| item | what it was | commit |
+|---|---|---|
+| **N1** (B1) | new wrong citations in the P.1c docstrings | `c1c4695` — each checked against `docs/spec` and corrected as the review's table says: `WindowPosition.UNKNOWN` → `[D §WindowMonitor 6227-6240; shading.md §WindowMonitor]`; `JalousieAutoMode.SHADE` → "the configured shading position [D §Jalousie 3783-3785] … [D 3728-3735 + S]"; the ten `Fault` members → `[P testing.md §4.2]`; `LL_CODE_*` → "without `route=` it never answers `getkey2` …", 901 named as the connection limit (`auth.md` §8, line 1097-1098); the eight NFC members → `access-security.md §NfcCodeTouch`; `AlarmAction.ARM` → 1102-1113 (and the same range in `alarm_arm_command`, which carried 1109-1113 from `main`); `Corpus.commands` → "each with the wire form it must encode to (docs/corpus.md)" |
+| **N2** (B3) | patch 49's CI opt-out excused every ref, the text said only two | `c732a27` — rev 3: the CI step passes `PROVENANCE_REFS="history=${{ github.workspace }}@<pin>:legacy"` and no opt-out; text corrected. Measured in a scratch clone (table in `P.1-r4-blocking.md`): good pin scans, a dead pin is refused before any scan, exit 1 |
+| **N3** (B4) | the shipped-list test passed with the replacement only through an idiom entry | `b7ee67e` — both golden files open with an import block + `__all__` of the `import-header-tables` shape (different names in the renamed copy, so the exact pass stays at 0). Measured: header entries only → test passes (`masked 79`); without `import-header-tables` → fails (`masked 0`) |
+| **N4** (M2) | single-name `_reading` import stacks, grown in P.1c | `9945cd2` — one `from aioloxone._reading import …` per module. Ruff's isort (`combine-as-imports` off; `pyproject.toml` is protected) splits any multi-name `as` import back into one statement per name, so the aliases went instead (the brief's "no alias where not needed": none was needed, no name clash). Call sites use the shared names; module ASTs identical apart from the names (checked) |
+| idioms | drop 3, narrow 2, keep the rest | `9ff10f0` (weather oracle rewritten, so `idiom-strict-integer-parse` masks nothing), `621735d` (list rev 3). `controls/shading.py` 728-732 left visible, code unchanged from `main`: a `match` rewrite would only dodge the gate and would accept non-dict mappings |
+| **m4** | remaining same-rule readers | `760861b` — merged: `climate._flag` (a one-line `raw_bool` wrapper) → `raw_bool`; `_shared.whole_number` → delegates to `as_whole_number` (6031-value battery: identical); `structure/parse._text` → `text_or_none` (verbatim the same). Different rules on purpose, kept: `weather._flag` (text only exactly `"1"`, finite numbers), `daytimer._flag` (structure-file words `1`/`true`/`on`, any nonzero number), `weather._whole` (keeps an `int` exactly, text only as a strict integer literal — `"1.0"` is no id), `parse._flag`/`_number`/`_whole_number` (JSON-typed structure fields: only JSON `true`, no text parsing, `3.0` is not an integer field, SR-1.4), `system._loaded` (a typed `cast` over `parse_json_text`, not a second reader) |
+| **m7** | the TOML's own top comment contradicted its content | `621735d` — the replacement's top comment states the facts / import-header / idiom rule |
+| **m10** | out-of-repo paths in this report | this commit — §0 and §5 no longer cite them |
+| **N5** | three orphaned `_…_REPR_MARKS` comments | `07184b6` |
+| **N6** | patches 20–25, 22i, 45 changed bytes | `08ce206` — back to `main`'s blobs (e.g. patch 21 is `c0c7641f…` again, as `WP-H.4.md` records); the supersession of 45 is stated in `P.1b-allowlist.md` |
+| **N7** | §9.1 wording did not match measurements | this commit — §9.1 and the m4/M1 rows corrected in place; measured list below |
+| **N8** | wrong reason texts | `621735d` — every idiom reason now names every file the sequence fires in |
+| B2 leftover | stale "library's own reader" comment | `9ff10f0` |
+
+### 10.1 The idiom list for the owner's ruling
+
+Superseded by §11.1 (P.1e dropped `idiom-enum-literal-of-spec-words`).
+
+Seven entries (rev 2 had ten). "Removed alone" is the gate (report mode,
+three refs, `src tests`, at `621735d`) with only that entry taken out.
+
+| id | sequence | fires | removed alone |
+|---|---|---|---|
+| `idiom-property-returns-one-attribute` | `return N . N @ N def N ( N ) ->` | 19× / 6 files | hits in `protocol/auth.py` 560-577 (0.27 %), `transport/session.py` 381-393 (0.17 %); flagged 0 |
+| `idiom-annotated-empty-container` | `N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]` | 3× / `testing/server.py` | hit in `testing/server.py` 779-781 (0.04 %); flagged 0 |
+| `idiom-exception-class-only-docstring` | `class N ( N ) :` ×3 | 11× / `errors.py` + both golden files | **flags `errors.py`** 74-165 (3.06 %) |
+| `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 (was ×3) | 24× / 6 named files only | **flags `transport/rules.py`** 46-52 (1.27 %); hits under threshold in `test_climate.py`, `test_auth.py`, `test_parse.py`, `test_redaction.py`, `test_vectors.py` |
+| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× / 4 files | hits in `tests/controls/test_security.py` 454-467 (0.20 %); flagged 0 |
+| `idiom-enum-literal-of-spec-words` | `class N ( N ) : N = S` ×4 `class N ( N ) :` (was `N = S` ×5, 30× / 10 files) | 1× / `controls/security.py` | hits in `controls/security.py` 128-148 (0.39 %); flagged 0 |
+| `idiom-table-of-bare-values` | `N . N : N ,` ×3 | 12× / `tests/testing/test_faults.py`, `anonymise.py` | hit in `tests/testing/test_faults.py` 264-269 (0.16 %); flagged 0 |
+
+Dropped: `idiom-table-of-check-factories` (masked nothing),
+`idiom-type-guarded-row-reader` (not an idiom; its one hit stays visible,
+0.20 %), `idiom-strict-integer-parse` (the oracle no longer matches).
+All seven removed: flagged 2 (`errors.py`, `transport/rules.py`). All eight
+facts removed: flagged 0, no new hit. Four import-header entries were added
+for the merged headers (`climate`, `energy`, `media`, `shading`: each was one
+hit under the threshold without its entry). Final list: 8 facts + 34 headers
++ 7 idioms = 49 entries, embedded in `P.1b-allowlist.md`.
+
+### 10.2 Non-vacuity
+
+- `9ff10f0`: the new oracle agrees with `main`'s on 50 edge values and 20 000
+  hypothesis values (Unicode digits, underscores, whitespace, inf/nan,
+  subclasses, bytes). Making `WeatherCondition.from_type_id` read text through
+  `as_whole_number` fails
+  `test_any_weather_type_value_decodes_to_a_condition_never_a_guess` on
+  `"1.0"` and `"1e1"` (run on the inner test; restored after).
+- `b7ee67e`: removing `import-header-tables` from a header-only list fails
+  `test_shipped_allowlist_loads_masks_and_explains_itself` (masked 0).
+- `9945cd2`, `760861b`: pure renames/merges, AST-equal per module; the full
+  suite is the behaviour proof.
+- Idiom entries: the "removed alone" column above.
+
+### 10.3 Gates at the round's tip
+
+All run in this session at the code tip `621735d` (this report commit
+changes only this file and `CHANGELOG.md`):
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+3824 passed in 427.72s (0:07:07)
+uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 62 modules are above 95.00 %.
+uv run --frozen mypy
+Success: no issues found in 182 source files
+uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+183 files already formatted
+uv run --frozen prek run --all-files
+exit 0; every hook Passed (ruff, ruff-format, gitleaks, mypy --strict,
+protected files, guard parity, agent files, agent files meta test,
+provenance gate, pytest fast subset, the pre-commit-hooks set)
+```
+
+Gate, report mode, replacement list (`allowlist-final.toml`, 49 entries),
+three refs (`reference@d266d8e`, `reference-current@upstream/master`,
+`history@HEAD:legacy`), targets `src tests`:
+
+```
+scan similarity: ran, flagged 0
+scan citations: ran, flagged 18
+173 files; the only nonzero counter: shape src/aioloxone/controls/shading.py
+hits=1 share=0.20% lines 728-732 (left visible, §10.1); masked: 50 files
+shape, 8 exact
+```
+
+Gate, `--blocking --prerewrite 7de6aed`, exit 1 both:
+
+| allow-list | similarity | prerewrite | citations |
+|---|---|---|---|
+| shipped | ran, flagged 0 | ran, flagged 18 (16 at `dd5a6fc`) | ran, flagged 18 |
+| replacement | ran, flagged 0 | ran, flagged 78 (78 at `dd5a6fc`, same files) | ran, flagged 18 |
+
+The two new shipped-list prerewrite files are `controls/shading.py` (0.99 %
+→ 1.04 % shape: the merged import header shrank its gram count) and
+`structure/parse.py` (its new `_reading` import matches the pre-rewrite
+tree: 5 exact grams, lines 26-40). R.4 is still not green; see
+`P.1-r4-blocking.md`.
+
+Scratch checkout with the replacement list plus patches 47 and 48 applied:
+`pytest tests/provenance tests/r3 tests/meta` → 366 passed in 910.26s.
+
+### 10.4 Proposed patches (base `08ce206`; never applied here)
+
+| file | sha256 | note |
+|---|---|---|
+| `docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` | `bfbdc7e93690bda5a3527ad06d6d7587bc72df135c29b60269ec0e05694b442a` | rev 3; `git apply --check` clean on `08ce206` and on `main` `e4ecd1f` |
+| `docs/provenance/proposed-patches/P.1b-allowlist.md` | `3dd6db57b98493823c563731dbbbc29ef9c97770bd58a64ade1cecfdfe902fe8` | full replacement of `scripts/provenance/allowlist.toml` (rev 3); supersedes 45 and 46 |
+
+Apply order unchanged: 47, 48, the allow-list replacement, 49, then the
+paths-only `git rm -r legacy`.
+
+### 10.5 Not done
+
+- The CI job itself was not run (no runner); the step was simulated in a
+  scratch clone.
+- The 78/18 prerewrite and the 18 citation findings are untouched (out of
+  this round's scope; owner decision in `P.1-r4-blocking.md`).
+
+## 11. P.1e — the final fix round
+
+The re-review of `081e7ad` (verdict FIX FIRST) found one blocker, three
+minors and one suggestion, and asked for the one-place enum idiom to go.
+Item → commit:
+
+| item | what it was | commit |
+|---|---|---|
+| **B-1** (N2) | patch 49 rev 3 described a named CI corpus, but its `ci.yaml` hunk still set `PROVENANCE_ALLOW_MISSING_REFS` | `54de597` — rev 4. Regenerated in a scratch clone of `main`: rev 3 applied, the six comment lines and the opt-out line removed, `PROVENANCE_REFS: "history=${{ github.workspace }}@e4ecd1f02160f0cd9a4196d3648641304d01b289:legacy"` added, `git diff -U2` (`-U3` for the `run_gate.sh` hunk so it ends on `REF_ARGS=()`, not on a blank line). prek then trimmed the two mid-hunk blank context lines; the committed copy was re-checked: `git apply --check` clean on `main` `e4ecd1f` and on this branch, and the copy embedded in `P.1-r4-blocking.md` is byte-equal to it |
+| **m-1** | `_reading.py` still described the private aliases | `e40ab6f` — clause deleted |
+| **m-2** | the "removed alone" row of `idiom-dict-literal-of-spec-numbers` named only `test_security.py` | `5d97783` (`P.1b-allowlist.md`) and §11.1 — measured again at `7ea7857`: `controls/shading.py` 166-181 (3 hits; the file goes from 0.20 % to 0.78 % with the visible 728-732 hit) and `tests/controls/test_security.py` 454-459, 462-467 (2 hits, 0.20 %); flagged 0 |
+| **m-3** | the weather oracle raised `ValueError` on a digit string over Python's integer-text limit | `7ea7857` — `try`/`except ValueError` around the `int()`, returning `None` (`read_int("9" * 5000)` → `None`, as on `main`) |
+| **S1** | the property test found `"1.0"`/`"1e1"` only by luck | `7ea7857` — `@example("1.0")`, `@example("1e1")` |
+| enum idiom | `idiom-enum-literal-of-spec-words` was one place in one file, spanning two classes | `5d97783` — dropped from `allowlist-boilerplate.toml` and the rebuilt replacement (48 entries: 8 facts + 34 headers + 6 idioms, embedded in `P.1b-allowlist.md`, byte-equal to the built file). `controls/security.py` 128-148 stays visible, 2 shape hits, 0.39 %, flagged 0 |
+| CHANGELOG | "seven idioms", "one small match" | this commit — six idioms, two visible matches |
+
+### 11.1 The idiom list for the owner's ruling (final, six entries)
+
+Superseded by §12 (owner ruling P.1f: two idioms).
+
+"Removed alone" for `spec-numbers` was measured at `7ea7857`; the other rows
+are the P.1d measurements at `621735d` (no code they cover changed since).
+
+| id | sequence | fires | removed alone |
+|---|---|---|---|
+| `idiom-property-returns-one-attribute` | `return N . N @ N def N ( N ) ->` | 19× / 6 files | hits in `protocol/auth.py` 560-577 (0.27 %), `transport/session.py` 381-393 (0.17 %); flagged 0 |
+| `idiom-annotated-empty-container` | `N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]` | 3× / `testing/server.py` | hit in `testing/server.py` 779-781 (0.04 %); flagged 0 |
+| `idiom-exception-class-only-docstring` | `class N ( N ) :` ×3 | 11× / `errors.py` + both golden files | **flags `errors.py`** 74-165 (3.06 %) |
+| `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 | 24× / 6 named files only | **flags `transport/rules.py`** 46-52 (1.27 %); hits under threshold in `test_climate.py`, `test_auth.py`, `test_parse.py`, `test_redaction.py`, `test_vectors.py` |
+| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× / 4 files | hits in `controls/shading.py` 166-181 (3 hits, file 0.78 % with the visible window) and `tests/controls/test_security.py` 454-467 (0.20 %); flagged 0. Not needed for flagged 0, but it keeps `shading.py` furthest from the 1.00 % line; in substance a number-to-member protocol table |
+| `idiom-table-of-bare-values` | `N . N : N ,` ×3 | 12× / `tests/testing/test_faults.py`, `anonymise.py` | hit in `tests/testing/test_faults.py` 264-269 (0.16 %); flagged 0 |
+
+Visible on purpose, under the threshold: `controls/shading.py` 728-732
+(0.20 %) and `controls/security.py` 128-148 (0.39 %).
+
+### 11.2 Non-vacuity
+
+- B-1: the step read out of the patched `ci.yaml` and run as written in a
+  scratch clone of `main` with rev 4 applied (`PROVENANCE_ALLOW_MISSING_REFS`
+  unset, `${{ github.workspace }}` = clone root). Real pin: `scan
+  similarity: ran, flagged 0`, `scan prerewrite: ran, flagged 15`, `scan
+  citations: ran, flagged 18`, exit 1. Pin replaced by
+  `0123456789abcdef0123456789abcdef01234567`:
+  `run_gate: blocking mode refuses to run with a configured reference
+  missing:` naming the history ref, no scan, exit 1 — it fails, it does not
+  skip. Re-run on the committed (prek-trimmed) copy: same refusal, exit 1.
+- S1: `WeatherCondition.from_type_id` reading through `as_whole_number`
+  fails the pytest run of
+  `test_any_weather_type_value_decodes_to_a_condition_never_a_guess`
+  ("Failing explicit example: … type_id='1.0'", plus 1 other explicit
+  example); restored after.
+- Enum idiom: removing it leaves the gate at flagged 0 with the 0.39 % window
+  in `security.py` visible (report run below).
+- `tests/provenance/test_similarity.py` in a scratch clone at `7ea7857` with
+  the rev 4 list installed as `scripts/provenance/allowlist.toml`: 61 passed.
+
+### 11.3 Gates at the code tip `5d97783`
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+3824 passed in 430.07s (0:07:10)
+uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 62 modules are above 95.00 %.
+uv run --frozen mypy
+Success: no issues found in 182 source files
+uv run --frozen ruff check && uv run --frozen ruff format --check
+All checks passed!
+183 files already formatted
+uv run --frozen prek run --all-files
+exit 0; all 18 hooks Passed (check yaml/json/toml, broken symlinks, large
+files, private key, end of files, trailing whitespace, ruff check, ruff
+format, hardcoded secrets, mypy --strict, protected files, guard parity,
+agent files, agent files meta test, provenance gate, pytest fast subset)
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+scan similarity: ran, flagged 0
+scan citations: ran, flagged 18
+```
+
+Gate, report mode, rev 4 replacement list (48 entries), three refs
+(`reference@d266d8e`, `reference-current@upstream/master`,
+`history@HEAD:legacy`), targets `src tests`, at `7ea7857`:
+
+```
+scan similarity: ran, flagged 0
+173 files; nonzero counters only: shape controls/security.py hits=2
+share=0.39% lines 128-148; shape controls/shading.py hits=1 share=0.20%
+lines 728-732; masked: 49 files shape, 8 exact
+```
+
+Gate, `--blocking --prerewrite 7de6aed`, at `7ea7857`, exit 1 both:
+
+| allow-list | similarity | prerewrite | citations |
+|---|---|---|---|
+| shipped | ran, flagged 0 | ran, flagged 18 | ran, flagged 18 |
+| replacement rev 4 | ran, flagged 0 | ran, flagged 78 | ran, flagged 18 |
+
+### 11.4 Proposed patches (never applied here)
+
+| file | sha256 | note |
+|---|---|---|
+| `docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` | `b150577cdbeeb6b5f3c8968842d976c42862b2ef1786e04e99c150165b8ff48c` | rev 4; base `main` `e4ecd1f`; `git apply --check` clean there and on this branch |
+| `docs/provenance/proposed-patches/P.1b-allowlist.md` | `df3c2e3e2baf8f04b86dbd91c98596b75040a80c6316afadd03ab04e77e6bdef` | full replacement of `scripts/provenance/allowlist.toml`, rev 4; supersedes 45 and 46 |
+
+Apply order unchanged: 47, 48, the allow-list replacement, 49, then the
+paths-only `git rm -r legacy`.
+
+### 11.5 Not done
+
+- The CI job itself was not run (no runner); the step was run from the
+  patched `ci.yaml` in a scratch clone.
+- The 78/18 prerewrite and the 18 citation findings are untouched (owner
+  decision in `P.1-r4-blocking.md`).
+- "Removed alone" for the five idiom rows other than `spec-numbers` was not
+  re-measured this round.
+
+## 12. P.1f owner ruling
+
+The owner ruled on 2026-12-06: the replacement allow-list may mask **only**
+`idiom-exception-class-only-docstring` and
+`idiom-dict-literal-of-attribute-reads`. Commit `34df7e4`:
+
+- `idiom-property-returns-one-attribute`, `idiom-annotated-empty-container`,
+  `idiom-dict-literal-of-spec-numbers` and `idiom-table-of-bare-values`
+  dropped from `allowlist-boilerplate.toml`; `allowlist-final.toml` rebuilt
+  (44 entries: 8 facts + 34 import headers + 2 idioms). Its top comment and
+  the header of `P.1b-allowlist.md` (now rev 5) say the owner allowed exactly
+  these two idioms on 2026-12-06. The embedded copy is byte-equal to the
+  built file.
+- `CHANGELOG.md` and `P.1-r4-blocking.md` ("Why now") reworded to match.
+
+### 12.1 Gate, rev 5 list
+
+Report mode, three refs (`reference@d266d8e`,
+`reference-current@upstream/master`, `history@HEAD:legacy`), targets
+`src tests`, at `2b283a4` (no code changed after it):
+
+```
+scan similarity: ran, flagged 0
+scan citations: ran, flagged 18
+173 files; masked: 41 files shape, 8 exact; excused/inherited/baseline_excused 0
+```
+
+### 12.2 Residual hits — visible on purpose, all under the threshold
+
+Shape threshold 1.00 % per file, exact 0.00 %; every hit is in the shape
+pass, no file is violated.
+
+| file | hits | share | lines | masked before by |
+|---|---|---|---|---|
+| `src/aioloxone/controls/shading.py` | 4 | 0.78 % | 166-181, 728-732 | 166-181: `idiom-dict-literal-of-spec-numbers`; 728-732: visible since P.1d |
+| `src/aioloxone/controls/security.py` | 2 | 0.39 % | 128-148 | visible since P.1e |
+| `src/aioloxone/protocol/auth.py` | 3 | 0.27 % | 560-577 | `idiom-property-returns-one-attribute` |
+| `tests/controls/test_security.py` | 2 | 0.20 % | 454-459, 462-467 | `idiom-dict-literal-of-spec-numbers` |
+| `src/aioloxone/transport/session.py` | 3 | 0.17 % | 381-393 | `idiom-property-returns-one-attribute` |
+| `tests/testing/test_faults.py` | 1 | 0.16 % | 264-269 | `idiom-table-of-bare-values` |
+| `src/aioloxone/testing/server.py` | 1 | 0.04 % | 779-781 | `idiom-annotated-empty-container` |
+
+The hits per file equal the "removed alone" measurements of §10.1/§11.1: the
+four dropped entries masked nothing else. The closest file to the line is
+`controls/shading.py` at 0.78 %.
+
+Also measured with the rev 5 list:
+
+- the eight facts entries removed as well: flagged 0, the same seven files
+  with the same hits, nothing new;
+- `--blocking --prerewrite 7de6aed`: similarity ran, flagged 0; prerewrite
+  ran, flagged 78; citations ran, flagged 18; exit 1 (unchanged from §11.3).
+
+### 12.3 Tests and hooks
+
+```
+uv run --frozen pytest -q -p no:cacheprovider tests/provenance      (worktree, shipped list)
+159 passed in 75.62s (0:01:15)
+pytest -q -p no:cacheprovider --no-cov tests/provenance              (scratch clone at 2b283a4,
+159 passed in 63.60s (0:01:03)                                        rev 5 list installed)
+uv run --frozen prek run --all-files                                 (at 34df7e4)
+exit 0; all 18 hooks Passed
+```
+
+The full suite, coverage, mypy and ruff were not rerun: this round changed
+no Python file (§11.3 is the last full run).
+
+### 12.4 Proposed patches
+
+| file | sha256 | note |
+|---|---|---|
+| `docs/provenance/proposed-patches/P.1b-allowlist.md` | `150dccd3350c9e777acb42c1050a087ccb53304ef00ac3c1d5ecefbb82f1efe0` | rev 5, full replacement of `scripts/provenance/allowlist.toml` |
+| `docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` | `b150577cdbeeb6b5f3c8968842d976c42862b2ef1786e04e99c150165b8ff48c` | unchanged since P.1e |

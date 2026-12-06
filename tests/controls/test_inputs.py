@@ -728,3 +728,22 @@ def test_number_and_text_decoders_agree_on_a_shared_reading() -> None:
         assert shared is not None
         assert build("UpDownAnalog").decode("value", raw) is not None
     assert isinstance(build("TextInput").decode("text", "21.5"), str)
+
+
+def test_radio_refusals_name_the_control_by_uuid_never_by_its_project_name() -> None:
+    """Neither refusal message carries the project-chosen control name.
+
+    A ``LoxoneArgumentError`` ends up in logs and issue reports; the control
+    name is SR-7.5 project text, so both branches of ``command_select`` name
+    the control by its ``uuid_action`` instead.
+    """
+    project_name = "PROJECT-NAME-SENTINEL"
+    entry = make_control("Radio", name=project_name, details={"outputs": {"1": "a", "2": "b"}})
+    control: Any = parse_structure({"controls": {"c1": entry}}).controls["c1"]
+    assert control.name == project_name  # the sentinel really is the control's name
+    for refused in (True, 4):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            control.command_select(refused)
+        assert project_name not in str(excinfo.value), refused
+        assert all(project_name not in str(arg) for arg in excinfo.value.args), refused
+        assert control.uuid_action in str(excinfo.value), refused

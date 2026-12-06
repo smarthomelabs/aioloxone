@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import math
 
-from aioloxone._reading import as_number
+from aioloxone._reading import as_number, as_whole_number
 from aioloxone.errors import LoxoneArgumentError
 
 __all__ = [
@@ -128,11 +128,10 @@ def whole_number(value: object) -> int | None:
     than a truncation (README §Value reading rule 3).  A negative integer is
     kept as sent — some states use ``-1`` as their own documented reading, and
     reinterpreting it here would delete that fact.
+
+    The rule itself is implemented once, in :func:`aioloxone._reading.as_whole_number`.
     """
-    number = raw_number(value)
-    if number is None or not number.is_integer():
-        return None
-    return int(number)
+    return as_whole_number(value)
 
 
 def bits_of(value: object) -> int | None:

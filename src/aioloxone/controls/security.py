@@ -20,16 +20,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
-from aioloxone._reading import (
-    as_number as _number,
-)
-from aioloxone._reading import (
-    as_whole_number as _whole,
-)
-from aioloxone._reading import (
-    digital_state as _digital,
-)
+from aioloxone._reading import as_number, as_whole_number, digital_state
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
 
@@ -121,7 +114,7 @@ class AlarmAction(StrEnum):
     ARM = "arm"
     """Arm the area through the exit delay: ``delayedon/0`` (home), ``delayedon/1`` (away).
 
-    A plain ``on`` is never sent [D §Alarm 1109-1113 + O LC-F.10-1].
+    A plain ``on`` is never sent [D §Alarm 1102-1113 + O LC-F.10-1].
     """
     DISARM = "disarm"
     """Disarm: ``off`` [D §Alarm 1120-1121]."""
@@ -158,21 +151,21 @@ class NfcHistoryType(StrEnum):
     NFC_NAMED = "nfc_named"
     NFC_AMBIGUOUS = "nfc_ambiguous"
     APP = "app"
-    """A use via the app [D §NFC 3916-3931; access-security.md §History types]."""
+    """A use via the app [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_CODE = "denied_code"
-    """A denied code [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied code [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_NFC = "denied_nfc"
-    """A denied nfc use [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied nfc use [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_APP = "denied_app"
-    """A denied app use [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied app use [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     ALLOWED_EXTERNAL = "allowed_external"
-    """An allowed external trigger [D §NFC 3916-3931; access-security.md §History types]."""
+    """An allowed external trigger [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     DENIED_EXTERNAL = "denied_external"
-    """A denied external trigger [D §NFC 3916-3931; access-security.md §History types]."""
+    """A denied external trigger [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     CODE_DISABLED = "code_disabled"
-    """A disabled keycode [D §NFC 3916-3931; access-security.md §History types]."""
+    """A disabled keycode [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
     NFC_DISABLED = "nfc_disabled"
-    """A disabled nfc [D §NFC 3916-3931; access-security.md §History types]."""
+    """A disabled nfc [D §NFC 3916-3931; access-security.md §NfcCodeTouch]."""
 
 
 #: Wire ``type`` -> history type [D §NFC 3916-3931]: the document numbers the
@@ -231,7 +224,7 @@ def alarm_arm_command(mode: AlarmArmMode | str) -> str:
     """Build the delayed arm command for a mode: ``delayedon/0`` or ``delayedon/1``.
 
     The argument of ``delayedon`` is the *movement* flag, 0 = without movement
-    and 1 = with movement [D §Alarm 1109-1113], and the owner's 2026-09-13
+    and 1 = with movement [D §Alarm 1102-1113], and the owner's 2026-09-13
     read-back run settled which mode each spelling reaches (LC-F.10-1):
     ``delayedon/0`` arms home, ``delayedon/1`` arms away.
     """
@@ -322,7 +315,7 @@ def alarm_mode_from_states(armed: object, disabled_move: object) -> AlarmMode | 
     (LC-F.10-1)]. A pair the table does not carry — because a state is missing —
     has no mode; the lookup answers ``None`` and no mode is invented.
     """
-    return ALARM_MODE_BY_STATES.get((_digital(armed), _digital(disabled_move)))
+    return ALARM_MODE_BY_STATES.get((digital_state(armed), digital_state(disabled_move)))
 
 
 def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
@@ -335,7 +328,7 @@ def unix_timestamp(value: object, *, unit: str = "s") -> dt.datetime | None:
     stamp format has never been captured unredacted [I — LC-A.10-4 / F#21];
     this function's ``unit`` argument is the flip point for LC-A.10-4.
     """
-    number = _number(value)
+    number = as_number(value)
     if number is not None:
         if not number:
             return None
@@ -375,13 +368,18 @@ class NfcAccessEvent:
 
     It carries **no** text besides the user name: a history ``description``
     may echo a typed code, so the record keeps none [S — access-security
-    §Credentials]. The generated ``repr`` is therefore safe to log.
+    §Credentials]. The user name is personal text itself (SR-7.5): the
+    :meth:`__repr__` prints the decision, never the name.
     """
 
     user: str | None
     output: int | None
     type: NfcHistoryType | None
     ts: dt.datetime | None
+
+    def __repr__(self) -> str:
+        """Print when and whether, never who: the user name stays out (SR-7.5)."""
+        return hidden_repr(self, ("output", "type", "ts"))
 
     @property
     def allowed(self) -> bool:
@@ -395,7 +393,7 @@ class NfcAccessEvent:
 
 def _history_type(value: object) -> NfcHistoryType | None:
     """Map an entry ``type`` code; a code the table does not name is nothing."""
-    code = _whole(value)
+    code = as_whole_number(value)
     if code is None:
         return None
     return NFC_HISTORY_TYPES.get(code)
@@ -442,7 +440,7 @@ def _access_event(entry: object) -> NfcAccessEvent | None:
         return None
     return NfcAccessEvent(
         user=_entry_user(entry),
-        output=_whole(entry.get("output")),
+        output=as_whole_number(entry.get("output")),
         type=_history_type(entry.get("type")),
         ts=unix_timestamp(entry.get("ts")),
     )
@@ -459,7 +457,7 @@ def smoke_causes(bits: object) -> frozenset[SmokeCause]:
     An unreadable value claims **no** cause, never a guess [D §SmokeAlarm
     5261-5266, 5228-5233].
     """
-    code = _whole(bits)
+    code = as_whole_number(bits)
     if code is None:
         return frozenset()
     return frozenset(cause for cause, bit in SMOKE_CAUSE_BITS.items() if code & bit)
@@ -580,7 +578,7 @@ class SmokeAlarm(Control):
     @property
     def has_acoustic_alarm(self) -> bool:
         """Report whether a Qh device is wired, from ``details.hasAcousticAlarm`` [D §SmokeAlarm 5220-5227]."""
-        return _digital(self.details.get(_SMOKE_ACOUSTIC_DETAIL)) is True
+        return digital_state(self.details.get(_SMOKE_ACOUSTIC_DETAIL)) is True
 
     @staticmethod
     def causes(alarm_cause: object) -> frozenset[SmokeCause]:

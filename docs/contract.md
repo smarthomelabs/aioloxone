@@ -336,9 +336,16 @@ shareable payload, and `redact=` opts a general caller in — the default keeps
 today's output. `PERSONAL_FIELDS` **is** the set of `structure.md` SR-7.5, in
 one place: the serial number, Miniserver name, project name, local and remote
 URLs, hostname, location, latitude/longitude/altitude, currency, the current
-user's name and uuid, media-server MAC addresses and hosts, and every
-project-chosen name (rooms, categories, controls, operating-mode names). The
-whole-document payload (`Structure.raw`, and each control's `details`) is
+user's name and uuid, media-server MAC addresses and hosts, every
+project-chosen name (rooms, categories, controls, operating-mode names,
+the message-center and statistic-output display names), and the user name
+of an NFC access-history entry (personal the same way although it is read
+outside the file — owner ruling 2026-12-06). The module's private secret
+table marks the remaining credentials and device identities: the token
+value, the members of the resolved target and dial records, the serial the
+API-key probe reports, the session key and the visusalt hash.
+
+The whole-document payload (`Structure.raw`, and each control's `details`) is
 **never** serialised: `to_jsonable` refuses it rather than emitting a copy
 that happens to look clean. The output of `redacted_payload` keeps these
 shapes and field names, so a schema-validating consumer sees one document
@@ -346,6 +353,81 @@ whether redacted or not. Two consumers never opt in, because they never opt
 out: the recorder in `aioloxone.testing` and the integration's diagnostics
 export always redact (CG-3's ruling), each with a test that fails when a
 personal field survives.
+
+Calling it on a part instead of the whole makes the rule visible:
+`to_jsonable(structure)` serialises in either mode without the raw document
+— unredacted through the structure's own lean view, redacted by the typed
+walk of its fields described below — while a
+bare `to_jsonable(control)` has no lean view to fall back on, so the walk
+reaches its `details` and the same whole-document rule refuses the call
+unredacted; a single control is serialised with `redact=True`.
+
+Records that carry a stream credential — the parsed `securedDetails`
+result and its channel-pair record — are refused in **both** modes
+(`structure.md` SR-7.4): a redaction of one would still say which
+channel holds a usable pair, so no payload of them exists. For every
+record whose debug `repr` hides fields, a test pins the parity: the
+payload marks each hidden field, leaves it out, or refuses the record —
+the two paths never disagree in the direction that prints (2026-12-06).
+
+Default-deny (owner ruling 2026-12-06, the same principle as the anonymiser):
+under `redact=True` a dataclass with no registered owner is **refused** — its
+fields are not known to be free of personal text, so `redacted_payload`
+raises instead of passing them through verbatim. A registered owner whose
+record publishes by allow-list emits only its listed fields; an unlisted
+field — including one the record grows later — carries the marker, so the
+shape is kept and nothing new travels without a registration. The
+credential and address records — `TokenData`, the API-key probe result, the
+dial target, the NFC access record, the session key and the salt — publish
+by allow-list too, each listing exactly what its debug `repr` shows (fix
+round P.5b); the resolved `Target` publishes by its marks. And a
+dataclass field named on the never-shown floor — `name`, `title`, `message`,
+`user`, `ip`, `mac`, `host`, `serial`, `snr` — is marked under **every**
+owner. The floor is about record fields only: the keys of plain JSON data
+passed in by the caller keep the owner-hint rules above, so a shape-only
+document whose `name` key holds the type name `"str"` passes unchanged
+(orchestrator ruling (a), fix round P.5b).
+
+Threat model (orchestrator decision, fix round P.5e): redaction protects
+against **accidental** exposure of Miniserver and account data that flows
+through the library's own types and documented paths — diagnostics,
+recordings, logs and reprs. It is not a sandbox against consumer code
+written to defeat it. Within that model the shareable walk stays
+fail-closed and cheap, as follows.
+
+Fail-closed (fix rounds P.5d and P.5e): under `redact=True` the walk
+publishes a record only when `type(obj)` **is** one of this library's own
+registered record classes — registration is by class identity, never by
+the module name or any other label a class carries — field by declared
+field: the allow-list and the floor above decide each field, and the
+built-in `Structure` is walked through its typed sections with its lean
+view's exclusions (`raw`, `index`, a control's `details`). It never asks an
+object's `to_jsonable()` in this mode. A consumer's subclass of any library
+record, a consumer's own dataclass, any object declaring its own
+`to_jsonable` (found without running it: a property or other descriptor is
+never executed by the lookup, in either mode), and any scalar, `Mapping`,
+list or tuple whose type is not exactly a built-in (`dict`, `list`,
+`tuple`, `str`, `int`, `float`, `bool`, `None`, plus an aware `datetime`,
+the parser's read-only dict view and the library's own enums) raise
+`TypeError` naming only the class, before any of its data is read. The
+refusal applies to every value the serializer would otherwise publish, at
+any depth, so a structure or snapshot holding one is refused whole. A value
+under a field that is already marked, or inside a raw block or a raw
+personal section, is not published at all: it is dropped or marked, not
+refused. The unredacted mode keeps asking lean views first, as above.
+
+Inside a typed record, only the maps whose keys are identities or state
+names — the structure's `rooms`, `categories`, `controls`, `all_controls`
+and `message_center`, and the `states` maps of a control, the global
+states, a message-center entry, the weather server and a snapshot
+(`aioloxone.redaction.holds_keyed_entries`) — treat their keys as data;
+their keys are judged before the raw-block and whole-section rules, so a
+parsed control filed under `mediaServer` stays a control. Every other
+mapping field keeps the owner-hint rules. A plain document — a raw
+recording, a caller's dict — has no class to say what an entry is, so it
+keeps the whole-section and raw-block rules under every key: an entry
+keyed `mediaServer` is marked whole and one keyed `raw` or `details` is
+left out (fix round P.5e).
 
 ## Versioning
 

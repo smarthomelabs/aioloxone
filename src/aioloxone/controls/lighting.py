@@ -30,10 +30,9 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
 
-from aioloxone._reading import (
-    parse_json_text as _json_value,
-)
+from aioloxone._reading import parse_json_text
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
 from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number
@@ -249,6 +248,10 @@ class Mood:
     name: str
     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
 
+    def __repr__(self) -> str:
+        """Print the id; the name is project text and raw is a whole-document block."""
+        return hidden_repr(self, ("id",))
+
 
 def _mood_token_of(entry: object) -> str | None:
     """Return the id token of a mood list entry, a raw ``moodList`` mapping or a bare id."""
@@ -343,7 +346,7 @@ def parse_mood_list(raw: object) -> tuple[Mood, ...]:
     known, which the plain turn-on rule then answers with the documented
     ``plus`` fallback rather than a guess.
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return ()
@@ -356,7 +359,7 @@ def _mood_ids_of(raw: object) -> tuple[str, ...] | None:
     One element that will not normalise drops the **whole** read: never one
     silently-dropped id, never an id that is not a token (§States and details).
     """
-    entries = _json_value(raw)
+    entries = parse_json_text(raw)
 
     if not isinstance(entries, list):
         return None
@@ -855,6 +858,10 @@ class LightsceneRGBDetails:
 
     scene_list: Mapping[str, object] | tuple[object, ...] = MappingProxyType({})
 
+    def __repr__(self) -> str:
+        """Print nothing: the scene list carries project-chosen scene names."""
+        return hidden_repr(self, ())
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CentralControlRef:
@@ -977,7 +984,7 @@ class LightControllerV2(Control):
         if state_name == "moodList":
             return parse_mood_list(raw)
         if state_name in ("circuitNames", "daylightConfig"):
-            parsed = _json_value(raw)
+            parsed = parse_json_text(raw)
             return parsed if isinstance(parsed, Mapping) else None
         if state_name == "presence":
             return _presence_allowed(raw)

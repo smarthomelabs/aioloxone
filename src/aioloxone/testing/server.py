@@ -285,47 +285,47 @@ class Fault(StrEnum):
     NO_REPLIES = "no_replies"
     """Accept requests and answer none of them.
 
-    The websocket stays silent; pushes and HTTP keep flowing [D testing.md §4].
+    The websocket stays silent; pushes and HTTP keep flowing [P testing.md §4.2].
     """
     REPLY_DELAY = "reply_delay"
-    """Delay each websocket answer by the ``seconds`` parameter: late, but correct [D testing.md §4]."""
+    """Delay each websocket answer by the ``seconds`` parameter: late, but correct [P testing.md §4.2]."""
     AUTH_TIMEOUT = "auth_timeout"
-    """At the auth deadline answer ``420`` and close the socket, authenticated or not [D testing.md §4]."""
+    """At the auth deadline answer ``420`` and close the socket, authenticated or not [P testing.md §4.2]."""
     LL_CODE_503 = "ll_code_503"
     """Answer ``LL Code 503`` to the next token or password command.
 
-    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
-    [D testing.md §4].
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
     """
     LL_CODE_901 = "ll_code_901"
-    """Answer ``LL Code 901`` (slots exhausted) to the next token or password command.
+    """Answer ``LL Code 901`` (connection limit) to the next token or password command.
 
-    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
-    [D testing.md §4].
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
     """
     LL_CODE_477 = "ll_code_477"
     """Answer ``LL Code 477`` (invalid token) to the next token or password command.
 
-    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
-    [D testing.md §4].
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
     """
     OUT_OF_SERVICE = "out_of_service"
     """Push the identifier-5 out-of-service event."""
     ESTIMATED_HEADER = "estimated_header"
-    """Push a header whose size is estimated and never replace it [D testing.md §4]."""
+    """Push a header whose size is estimated and never replace it [P testing.md §4.2]."""
     GARBAGE_HEADER = "garbage_header"
-    """Push bytes that decode to no header at all [D testing.md §4]."""
+    """Push bytes that decode to no header at all [P testing.md §4.2]."""
     TRUNCATED_BODY = "truncated_body"
     """Announce a body longer than the frame carries."""
     CHANGE_LAST_MODIFIED = "change_last_modified"
     """Move the structure version token at once."""
     OVERSIZED_FRAME = "oversized_frame"
-    """Push a websocket frame over the client's read bound [D testing.md §4]."""
+    """Push a websocket frame over the client's read bound [P testing.md §4.2]."""
     LL_CODE_423 = "ll_code_423"
     """Answer ``LL Code 423`` (requesting user disabled) to the next token or password command.
 
-    Or to the ``route=`` command; never to ``getkey2`` or the key exchange
-    [D testing.md §4].
+    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
+    or the key exchange [P testing.md §4.2, §4.1a].
     """
     HTTP_STATUS = "http_status"
     """Answer the next HTTP request with the ``code=`` status."""

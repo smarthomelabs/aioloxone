@@ -30,26 +30,10 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Final, cast
 from xml.etree import ElementTree as ET
 
-from aioloxone._reading import (
-    as_count as _whole_number,
-)
-from aioloxone._reading import (
-    as_number as _number,
-)
-from aioloxone._reading import (
-    digital_flag as _flag,
-)
-from aioloxone._reading import (
-    non_empty_text as _optional_text,
-)
-from aioloxone._reading import (
-    parse_json_text,
-)
-from aioloxone._reading import (
-    render_text as _text,
-)
+from aioloxone._reading import as_count, as_number, digital_flag, non_empty_text, parse_json_text, render_text
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.redaction import hidden_repr
 
 from .energy import _decode_record, _decode_records, _RecordField
 
@@ -197,7 +181,7 @@ def _unix(seconds: object) -> datetime | None:
     [README §Timestamp bases; the Message Center base is open, **LC-A.12-9**]; an
     out-of-range value decodes to no timestamp and never raises [S].
     """
-    number = _number(seconds)
+    number = as_number(seconds)
     if number is None:
         return None
     try:
@@ -248,7 +232,7 @@ def coerce_severity(value: object) -> int:
     Anything else becomes 0 — the informational class — so a corrupt value cannot
     escalate a summary [S; system.md §Message Center].
     """
-    return _whole_number(value) or 0
+    return as_count(value) or 0
 
 
 def message_center_entry_timestamp(timestamps: object) -> datetime | None:
@@ -289,6 +273,10 @@ class MessageEntry:
         """Return the bucket this entry's raw severity falls into."""
         return Severity.from_entry_value(self.severity)
 
+    def __repr__(self) -> str:
+        """Print ids, severity and time; title, description and affected name are user text."""
+        return hidden_repr(self, ("entry_uuid", "severity", "timestamps", "is_historic", "affected_uuids", "help_link"))
+
     @property
     def occurred_at(self) -> datetime | None:
         """Return when this entry appeared, or nothing when that is not decodable."""
@@ -308,7 +296,7 @@ def _stamps(value: object) -> tuple[int, ...]:
     """
     stamps: list[int] = []
     for element in _items(value) or ():
-        if (stamp := _whole_number(element)) is None:
+        if (stamp := as_count(element)) is None:
             break
         stamps.append(stamp)
     return tuple(stamps)
@@ -316,22 +304,22 @@ def _stamps(value: object) -> tuple[int, ...]:
 
 def _text_list(value: object) -> tuple[str, ...]:
     """Return the text of a JSON list, dropping the elements that carry none."""
-    return tuple(text for element in _items(value) or () if (text := _text(element)))
+    return tuple(text for element in _items(value) or () if (text := render_text(element)))
 
 
 #: :class:`MessageEntry`: model field → wire key → reader [O shape, system.md §Message
 #: Center].  ``entryUuid`` is the entry's address, so an item without one is skipped and
 #: one corrupt entry never aborts the sync [S, policy; vector ``ctl-sy-008``].
 _MESSAGE_ENTRY_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("entry_uuid", "entryUuid", _optional_text, required=True),
+    _RecordField("entry_uuid", "entryUuid", non_empty_text, required=True),
     _RecordField("severity", "severity", coerce_severity),
-    _RecordField("title", "title", _text),
-    _RecordField("description", "description", _text),
-    _RecordField("affected_name", "affectedName", _text),
+    _RecordField("title", "title", render_text),
+    _RecordField("description", "description", render_text),
+    _RecordField("affected_name", "affectedName", render_text),
     _RecordField("affected_uuids", "affectedUuids", _text_list),
     _RecordField("timestamps", "timestamps", _stamps),
-    _RecordField("is_historic", "isHistoric", _flag),
-    _RecordField("help_link", "helpLink", _optional_text),
+    _RecordField("is_historic", "isHistoric", digital_flag),
+    _RecordField("help_link", "helpLink", non_empty_text),
 )
 
 
@@ -466,6 +454,10 @@ class Notification:
     uuid: str | None = None
     type: int = NOTIFICATION_TYPE_MESSAGE
 
+    def __repr__(self) -> str:
+        """Print id, time and routing numbers; title and message are user text (never shown)."""
+        return hidden_repr(self, ("uid", "timestamp", "level", "uuid", "type"))
+
 
 def _notification_level(value: object) -> NotificationLevel | None:
     """Return the ``data.lvl`` of a push notification, or nothing outside 1/2/3.
@@ -473,7 +465,7 @@ def _notification_level(value: object) -> NotificationLevel | None:
     A level outside the three documented values is **no level** — neither info nor an
     error [S system.md §Push notifications; vector ``ctl-sy-007``].
     """
-    raw = _whole_number(value)
+    raw = as_count(value)
     if raw is None:
         return None
     try:
@@ -488,7 +480,7 @@ def _notification_type(value: object) -> int:
     ``type`` 10 is the only documented type; a missing or non-numeric one reads as 10
     [D §globalStates 322-337 + S].
     """
-    raw = _whole_number(value)
+    raw = as_count(value)
     return NOTIFICATION_TYPE_MESSAGE if raw is None else raw
 
 
@@ -496,12 +488,12 @@ def _notification_type(value: object) -> int:
 #: ``lvl`` and the optional control uuid live inside ``data``, so those two rows are key
 #: paths.
 _NOTIFICATION_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("uid", "uid", _optional_text, required=True),
+    _RecordField("uid", "uid", non_empty_text, required=True),
     _RecordField("timestamp", "ts", _unix),
-    _RecordField("title", "title", _text),
-    _RecordField("message", "message", _text),
+    _RecordField("title", "title", render_text),
+    _RecordField("message", "message", render_text),
     _RecordField("level", ("data", "lvl"), _notification_level),
-    _RecordField("uuid", ("data", "uuid"), _optional_text),
+    _RecordField("uuid", ("data", "uuid"), non_empty_text),
     _RecordField("type", "type", _notification_type),
 )
 
@@ -535,7 +527,7 @@ def _sun_time(raw: float | None, unit_seconds: float) -> time_of_day | None:
     """
     if raw is None:
         return None
-    seconds = _number(raw)
+    seconds = as_number(raw)
     if seconds is None:
         return None
     whole = int(seconds * unit_seconds)
@@ -568,9 +560,13 @@ class SysInfoNode:
     attributes: Mapping[str, str]
     text: str
 
+    def __repr__(self) -> str:
+        """Print the tag only: attributes and text are free-form device text."""
+        return hidden_repr(self, ("tag",))
+
     def counter(self, attribute: str) -> int | None:
         """Return an integer attribute of this node, or nothing when it carries none."""
-        return _whole_number(self.attributes.get(attribute))
+        return as_count(self.attributes.get(attribute))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -596,6 +592,13 @@ class SysInfo:
         """Return the children whose names are known for this firmware [LC-A.12-6]."""
         return {tag: nodes for tag, nodes in self.children.items() if tag in KNOWN_SYS_INFO_CHILDREN}
 
+    def __repr__(self) -> str:
+        """Print the build facts; name and ip are on the never-shown floor.
+
+        The attribute and children trees are free text.
+        """
+        return hidden_repr(self, ("version", "content_version", "boot", "load"))
+
     @property
     def unknown_children(self) -> Mapping[str, tuple[SysInfoNode, ...]]:
         """Return the children this build has never seen — **kept, never dropped**."""
@@ -613,7 +616,7 @@ class SysInfo:
         The earlier ``npe_errors_n`` is a typo that must not return [S; vector
         ``ctl-sy-009``].
         """
-        return _whole_number(self.counters(_NTP_ERRORS_TAG).get(_COUNT_ATTRIBUTE))
+        return as_count(self.counters(_NTP_ERRORS_TAG).get(_COUNT_ATTRIBUTE))
 
 
 def _decode_sys_info_text(payload: bytes | str) -> str:
@@ -659,7 +662,7 @@ def parse_sys_info(payload: bytes | str) -> SysInfo:
     children = {
         tag: tuple(node for node in nodes if node.tag == tag) for tag in dict.fromkeys(node.tag for node in nodes)
     }
-    lifted = {key: _optional_text(attributes.get(key)) for key in _SYS_INFO_ROOT_KEYS}
+    lifted = {key: non_empty_text(attributes.get(key)) for key in _SYS_INFO_ROOT_KEYS}
     return SysInfo(
         version=lifted["Version"],
         content_version=lifted["ContentVersion"],
@@ -686,6 +689,10 @@ class CfgApi:
     is_in_trust: bool = False
     local: bool = False
 
+    def __repr__(self) -> str:
+        """Print what the config API can do; the snr is the unit serial (never shown)."""
+        return hidden_repr(self, ("version", "has_event_slots", "is_in_trust", "local"))
+
 
 def _unwrap_ll(entry: Mapping[str, object]) -> Mapping[str, object]:
     """Unwrap the ``{"LL": {"value": …}}`` envelope at either depth [O + S]."""
@@ -703,11 +710,11 @@ def _unwrap_ll(entry: Mapping[str, object]) -> Mapping[str, object]:
 #: :class:`CfgApi`: model field → wire key → reader [R live run 2026-10-18 §11].  The
 #: three capability flags are capability bits, so an absent key reads false [S].
 _CFG_API_FIELDS: Final[tuple[_RecordField, ...]] = (
-    _RecordField("snr", "snr", _optional_text),
-    _RecordField("version", "version", _optional_text),
-    _RecordField("has_event_slots", "hasEventSlots", _flag),
-    _RecordField("is_in_trust", "isInTrust", _flag),
-    _RecordField("local", "local", _flag),
+    _RecordField("snr", "snr", non_empty_text),
+    _RecordField("version", "version", non_empty_text),
+    _RecordField("has_event_slots", "hasEventSlots", digital_flag),
+    _RecordField("is_in_trust", "isInTrust", digital_flag),
+    _RecordField("local", "local", digital_flag),
 )
 
 
@@ -722,7 +729,7 @@ def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     depth, and the three capability flags coerce to booleans with an absent key
     reading false, because they are capability bits [S].
     """
-    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(_text(payload))
+    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(render_text(payload))
     # ``_unwrap_ll`` answers an object on every path here — a text reply that is not one
     # raised ``not_an_object`` above — so the one record of this reply exists.
     return _decode_records(CfgApi, [_unwrap_ll(entry)], _CFG_API_FIELDS)[0]

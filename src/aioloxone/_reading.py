@@ -4,8 +4,7 @@ Control families, the structure model and the format layer all read the same
 kinds of wire and structure values. README §Value reading fixes the rules for
 them; this module is that section as code, so a rule has exactly one
 implementation instead of one per module. Every function here is private to
-the library: the pinned public interfaces do not gain anything, and callers
-import these names under the private alias the module already used.
+the library: the pinned public interfaces do not gain anything.
 
 Two families of rule live here:
 
