@@ -109,6 +109,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import functools
 import inspect
 import json
 import math
@@ -186,6 +187,9 @@ _TOKEN_RIGHTS: Final[int] = 4
 #: The permission the client requests; any other value is accepted too.
 _RSA_BITS: Final[int] = 1024
 _RSA_EXPONENT: Final[int] = 65537
+#: How many seeds keep one minted key pair (§1.4): a test session uses a
+#: handful of seeds; evicting one only costs a re-mint, never a different key.
+_RSA_KEY_CACHE_SIZE: Final[int] = 32
 _KEY_HEX_CHARS: Final[int] = 40
 _SALT_HEX_CHARS: Final[int] = 32
 _DEFAULT_TOKEN_TTL: Final = timedelta(days=7)
@@ -681,12 +685,35 @@ def _prime(bits: int, stream: _SeededStream) -> int:
             return candidate
 
 
+@functools.lru_cache(maxsize=_RSA_KEY_CACHE_SIZE)
+def _cached_rsa_key(seed: int) -> rsa.RSAPrivateKey:
+    """Return the RSA key pair minted for ``seed``, built at most once per seed.
+
+    Building a 1024-bit pair means searching two 512-bit primes, which costs
+    tens of milliseconds of CPU on whichever event loop asks first. Caching by
+    seed keeps §1.4's rule — one seed yields one key pair — while paying that
+    cost once per seed for the whole session instead of once per fake. An
+    unseeded config is not routed here: :func:`_rsa_key` mints a fresh pair for
+    it every time, since the whole point of no seed is fresh values.
+    """
+    return _build_rsa_key(_SeededStream(seed))
+
+
 def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
     """Return the fake's RSA key pair, drawn from the seeded stream (testing §1.4).
 
     1024 bits, the size observed on a device (auth §2.3). The primes come from
-    the stream so one seed yields one key pair, and so byte-identical frames.
+    the stream so one seed yields one key pair, and so byte-identical frames;
+    a seeded stream reads through :func:`_cached_rsa_key` so each seed is
+    minted once per session.
     """
+    if stream.seed is None:
+        return _build_rsa_key(stream)
+    return _cached_rsa_key(stream.seed)
+
+
+def _build_rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
+    """Mint one 1024-bit key pair from ``stream``'s draws (testing §1.4)."""
     half = _RSA_BITS // 2
     first = _prime(half, stream)
     second = _prime(half, stream)

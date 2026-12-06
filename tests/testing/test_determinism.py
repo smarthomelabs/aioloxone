@@ -13,6 +13,7 @@ import aiohttp
 
 from aioloxone.protocol import commands
 from aioloxone.testing import FakeMiniserver, FakeMiniserverConfig
+from aioloxone.testing.server import _rsa_key, _SeededStream
 
 from .conftest import RawClient, fixed_clock
 
@@ -57,3 +58,15 @@ async def test_another_seed_mints_other_values(client_session: aiohttp.ClientSes
 async def test_without_a_seed_two_fakes_differ(make_fake: Callable[..., Awaitable[FakeMiniserver]]) -> None:
     one, two = await make_fake(seed=None), await make_fake(seed=None)
     assert one.public_key_pem != two.public_key_pem
+
+
+def test_the_rsa_key_pair_is_generated_once_per_seed() -> None:
+    """§1.4 stays a pure function of the seed, but the mint is cached (m28).
+
+    One seed yields one key pair — so one seed pays the 50-200 ms generation
+    once per process, not once per fake; no seed is never cached, because
+    §1.4's point is that an unseeded fake mints fresh values every time.
+    """
+    assert _rsa_key(_SeededStream(7)) is _rsa_key(_SeededStream(7))
+    assert _rsa_key(_SeededStream(7)) is not _rsa_key(_SeededStream(8))
+    assert _rsa_key(_SeededStream(None)) is not _rsa_key(_SeededStream(None))
