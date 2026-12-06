@@ -111,7 +111,7 @@ from aioloxone.protocol.tables import (
     decode_weather_records,
 )
 from aioloxone.redaction import REDACTION_MARKER, is_personal_field
-from aioloxone.structure import parse_structure
+from aioloxone.structure import CREDENTIAL_STATE_RULES, parse_structure
 from aioloxone.testing.encoding import (
     encode_daytimer_table,
     encode_header,
@@ -787,32 +787,10 @@ def _is_private_ipv6(text: str) -> bool:
     return not (address in _DOCUMENTATION_V6 or address.is_loopback or address.is_unspecified)
 
 
-def _state_maps(document: Mapping[str, Any]) -> Iterator[Mapping[Any, Any]]:
-    """Yield ``globalStates`` and every ``states`` map anywhere outside ``msInfo``."""
-    pending: list[tuple[str, object]] = [(key, value) for key, value in document.items() if key != "msInfo"]
-    while pending:
-        key, node = pending.pop()
-        if isinstance(node, list):
-            pending.extend((key, item) for item in node)
-        elif isinstance(node, dict):
-            if key in {"globalStates", "states"}:
-                yield node
-            pending.extend((str(child_key), child) for child_key, child in node.items())
-
-
-def _location_state_uuids(document: Mapping[str, Any]) -> set[str]:
-    """Return the uuids of every state whose name places the house (:func:`_is_location_state`).
-
-    Reads ``globalStates`` and every ``states`` map anywhere outside ``msInfo``
-    (controls, sub-controls, unknown sections alike), lower-cased.
-    """
-    return {
-        uuid.lower()
-        for states in _state_maps(document)
-        for name, uuids in states.items()
-        for uuid in (uuids if isinstance(uuids, list) else [uuids])
-        if isinstance(uuid, str) and _is_location_state(str(name))
-    }
+def _role_names(rules: Mapping[str, frozenset[str]], control_type: str) -> frozenset[str]:
+    """Return the lower-cased state names a per-type rule set lists for ``control_type`` (any case)."""
+    lowered = control_type.lower()
+    return frozenset(name.lower() for kind, names in rules.items() if kind.lower() == lowered for name in names)
 
 
 def _remap_keys(anonymiser: Anonymiser, text: str) -> str:
@@ -843,11 +821,17 @@ class Anonymiser:
             kind: set() for kind in ("name", "serial", "mac", "ip", "url", "email", "host", "uuid", "number")
         }
         self._pseudonyms: set[str] = set()
-        self._credentials: frozenset[str] = frozenset()
-        self._location: frozenset[str] = frozenset()
+        #: The state roles of the original uuids, classified on the paths the schema
+        #: accepts (review P.11c items 2 and 8). A uuid bound under several names takes
+        #: the most restrictive role: credential (dropped), location (zeroed), free
+        #: text or list-bound (never kept), and only then documented reading (kept).
+        self._credentials: set[str] = set()
+        self._location: set[str] = set()
         #: Original uuids of documented states (WP-P.11c §3): their event-table values are kept.
         self._readings: set[str] = set()
-        self._free_text: frozenset[str] = frozenset()
+        self._free_text: set[str] = set()
+        #: Uuids reached through a tolerated list reference (SR-1.2): never a reading.
+        self._listed: set[str] = set()
         self._vocabulary: set[str] = set()
         self._counts: Counter[str] = Counter()
         self._name_pattern: re.Pattern[str] | None = None
@@ -896,14 +880,13 @@ class Anonymiser:
             out.
         """
         index = parse_structure(document).index
-        self._credentials = frozenset(uuid.lower() for uuid in index.credential_state_uuids)
-        self._free_text = frozenset(
+        self._credentials = {uuid.lower() for uuid in index.credential_state_uuids}
+        self._free_text = {
             uuid.lower()
             for uuid, (control, state) in index.state_owners.items()
             if state.lower() in _FREE_TEXT_STATES.get(control.type.lower(), frozenset())
-        )
-        self._location = frozenset(_location_state_uuids(document))
-        self._readings = set()
+        }
+        self._location, self._readings, self._listed = set(), set(), set()
         self._collect(document)
         self._compile_names()
         result = self._rewrite_document(document)
@@ -926,6 +909,7 @@ class Anonymiser:
 
         Raises:
             AnonymiserError: the frame is a file, a truncated or malformed
+        self._readings -= self._credentials | self._free_text | self._listed | self._location
                 table, or not a Loxone binary frame — nothing that cannot be
                 rewritten record by record is ever passed through.
         """
@@ -1368,8 +1352,13 @@ class Anonymiser:
                 if not documented and key not in self._pseudonyms:
                     hits["unreviewed_key"] += 1
                 continue
-            if documented:
-                self._readings.update(str(uuid).lower() for uuid in uuids)
+            self._classify(
+                str(key),
+                [str(uuid).lower() for uuid in uuids],
+                control_type=control_type,
+                documented=documented,
+                listed=isinstance(child, list),
+            )
             new_key = key if documented else self._deny_key(str(key))
             mapped = [self._map_uuid(str(uuid)) for uuid in uuids]
             out[new_key] = mapped if isinstance(child, list) else mapped[0]
@@ -1408,6 +1397,29 @@ class Anonymiser:
         if verdict in {"keep", "uuid"} or value in (0, "0"):
             return True
         return isinstance(value, str) and (not value.strip() or value in self._pseudonyms)
+
+    def _classify(self, key: str, uuids: list[str], *, control_type: str, documented: bool, listed: bool) -> None:
+        """Give the uuids of one accepted state binding their role (review P.11c items 2 and 8).
+
+        Every role is read from the binding's own name on a path the schema
+        accepts — never from a subtree the rewrite drops: a credential state
+        of the control's type (:data:`aioloxone.structure.CREDENTIAL_STATE_RULES`)
+        is dropped, a location name zeroed, a free-text state never kept, and
+        a list reference (tolerated for ownership only, SR-1.2) never kept
+        either, whichever name it carries; only a scalar documented binding
+        is a reading.
+        """
+        lowered = key.lower()
+        if lowered in _role_names(CREDENTIAL_STATE_RULES, control_type):
+            self._credentials.update(uuids)
+        if _is_location_state(key):
+            self._location.update(uuids)
+        if lowered in _role_names(_FREE_TEXT_STATES, control_type):
+            self._free_text.update(uuids)
+        if listed:
+            self._listed.update(uuids)
+        elif documented:
+            self._readings.update(uuids)
 
     def _apply(self, node: Leaf, verdict: str, value: object) -> object:  # noqa: PLR0911 - one return per verdict
         """Apply a leaf verdict to ``value``."""

@@ -11,8 +11,10 @@ from __future__ import annotations
 from typing import Any
 
 from aioloxone._anonymise_schema import documented_states
+from aioloxone.anonymise import Anonymiser
+from aioloxone.protocol.tables import decode_value_table
 from test_anonymise import PARENT_UUID, house
-from test_anonymise_p11c import PHONE, S1, S2, text_frame, value_frame, written
+from test_anonymise_p11c import DIMMER_POSITION, PHONE, S1, S2, text_frame, value_frame, written
 
 CLOCK = "07:50:12"
 
@@ -46,3 +48,38 @@ def test_p11d_1_command_and_detail_words_are_not_states() -> None:
     assert str(PHONE) not in out
     assert '"on"' not in out
     assert "21.5" not in out  # an undocumented state's text is a pseudonym
+
+
+# --------------------------------------------------------------------------- item 2
+
+
+def test_p11d_2_a_listed_credential_alias_keeps_its_records_off_disk() -> None:
+    document = one_control("NfcCodeTouch", {"lastcode": [S1], "jLocked": S1})
+
+    out = written(document, [value_frame([(S1, float(PHONE))]), text_frame([(S1, CLOCK)])])
+
+    assert str(PHONE) not in out
+    assert CLOCK not in out
+
+
+def test_p11d_2_a_listed_free_text_binding_is_never_a_reading() -> None:
+    document = one_control("InfoOnlyText", {"text": [S1]})  # `text` is a documented state of this type
+
+    assert CLOCK not in written(document, [text_frame([(S1, CLOCK)])])
+    scalar = one_control("InfoOnlyText", {"text": S1})
+    assert CLOCK in written(scalar, [text_frame([(S1, CLOCK)])])  # the scalar binding is a reading
+
+
+# --------------------------------------------------------------------------- item 8
+
+
+def test_p11d_8_a_dropped_subtree_cannot_change_a_kept_reading() -> None:
+    document = house()
+    document["mysteryRoot"] = {"deep": {"states": {"solarMidday": DIMMER_POSITION}}}
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(document)
+
+    out = anonymiser.frame(value_frame([(DIMMER_POSITION, 470.5)]))
+
+    assert isinstance(out, bytes)
+    assert [entry.value for entry in decode_value_table(out[8:])] == [470.5]
