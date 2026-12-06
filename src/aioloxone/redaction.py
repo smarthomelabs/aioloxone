@@ -87,6 +87,7 @@ __all__ = [
     "is_never_shown_field",
     "is_personal_field",
     "is_personal_section",
+    "is_raw_block",
     "mapping_values_are_marked",
     "owner_hint",
     "owner_of",

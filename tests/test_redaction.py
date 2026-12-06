@@ -1178,3 +1178,15 @@ def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(
     # What the record's own repr shows is exactly what its payload shows.
     shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
     assert all(f"PERSONAL-{name}-SENTINEL" in repr(_probe(cls)) for name in shown), shown
+
+
+def test_the_owner_resolution_helpers_stay_public() -> None:
+    """The helpers the contract report lists as public stay in ``__all__``.
+
+    P.5a dropped ``is_raw_block`` from the exports without a changelog line;
+    the serialiser asks it for dataclass fields and plain keys alike, so it
+    is part of the one rule set's public questions (fix round P.5b, G5).
+    """
+    for name in ("is_marked", "is_never_shown_field", "is_raw_block", "is_personal_section", "owner_hint", "owner_of"):
+        assert name in redaction.__all__, name
+        assert callable(getattr(redaction, name)), name

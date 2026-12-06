@@ -82,6 +82,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
 
+### Added
+
+- `aioloxone.redaction` answers the default-deny questions in public:
+  `has_registered_owner`, `has_allow_list`, `is_allowed_field` and
+  `is_never_shown_field` (whether a record field is always marked).
+  `is_raw_block` stays exported next to them.
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session
