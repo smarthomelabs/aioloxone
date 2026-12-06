@@ -135,3 +135,138 @@ code (5 failed with the leak list in the message, e.g. `Structure prints
    carry no attribution trailers (hook-verified).
 4. Skipped: nothing. Out of scope, flagged above: `controls/inputs.py`
    exception-message names; the m18 unredacted-raw-block refusal.
+
+---
+
+# P.5a — fix round for the independent review (2026-12-06)
+
+Fixes F1–F8 of `~/github/wt/P.0/reports/P.5-review.md` on top of the P.5
+tip (`fa0ff68`); base `dd5a6fc` unchanged. Head at report time: `67d5776`.
+
+## 1. F1 — refusals hold across the hierarchy (`957ee0c`)
+
+`owner_of` now matches the class name and the whole MRO against
+`_CLASS_OWNERS` (owners plus the refused sets), so a decorated subclass of
+`Target` or of a never-serialised record refuses too, and a subclass cannot
+replace the hiding `__repr__` with the generated one: a package-walking
+guard (`_hiding_repr_records`) asserts every `aioloxone.*` subclass of a
+hardened record keeps a repr built on `hidden_repr`, and hardening the base
+record itself hides a field added to it. The `Control.__repr__` docstring
+and the CHANGELOG sentence corrected to match ("a subclass keeps…", not
+"only the listed records").
+
+* Non-vacuity: before the fix `refuses_serialisation(owner_of(GrownSecuredDetails()))`
+  returned False — the new refusal test failed red on the old code; the
+  guard flagged the decorated `_GrownTarget` and a regenerated `_BodyRow`
+  during development before each was fixed.
+
+## 2. F2 — marks, spec text, and repr↔payload parity (`8f6d138`)
+
+`nfc_access_event.user` joins `PERSONAL_FIELDS` (vector SI-31 and SR-7.5
+text updated with the owner ruling); `dial_target` gains `host`,
+`cloud_domain` and `port`, `api_key_info` gains `serial`, and the session
+key and salt members move into the secret table. Payload tests pin each
+mark, and `test_every_field_the_repr_hides_the_payload_hides` scans every
+record with a hiding repr: a sentinel in every field, and every field the
+`repr` hides must be marked, left out, or refused by `redacted_payload` —
+the two paths can no longer disagree toward printing.
+
+* Non-vacuity: removing the three new marks turns six tests red (three
+  payload pins + the parity test for `DialTarget`, `ApiKeyInfo`,
+  `NfcAccessEvent`); restored, green.
+
+## 3. F3 + F7 — reasons without review ids (`34aa63b`)
+
+The `securedDetails` userinfo sentence retagged `[O]`→`[I]` with a
+standalone reason (URL syntax allows a userinfo pair; nothing observed
+shows the device sending one; hiding it needs no live check). All ~30
+L-B1/L-M14/L-m18 citations in `src/`, `docs/` (including the vector note)
+and `tests/` replaced by the reason itself or the spec reference;
+`git grep` shows none left outside `docs/rework/`.
+
+## 4. F4 + F8 — default-deny payloads (owner ruling 2026-12-06) (`45263db`)
+
+Under `redact=True` a dataclass with no registered owner now **raises**
+(`no registered redaction owner`, naming the class, never a value) instead
+of passing fields through — the anonymiser's principle. Registered owners
+that publish by allow-list (contract event shapes pinned to
+`schema/contract-v1.json`, and the structure records the diagnostics
+export consumes) emit only listed fields; an unlisted field — including one
+a record grows later — carries the marker, shapes kept. A never-shown
+field-name floor (`name`, `title`, `message`, `user`, `ip`, `mac`, `host`,
+`serial`, `snr`) marks under every owner. The 19 records on the review's
+leak list (SysInfo, CfgApi, MessageEntry, Notification, SysInfoNode,
+NamedMode, VentilationPreset, IRoomControllerV2Details, VentilationDetails,
+SourceRef, Mood, LightsceneRGBDetails, WallboxSession, RadioDetails,
+RadioOption, IntercomOutput, StreamAddressParts, ParsedUrl,
+DiscoveredMiniserver) got the shared hiding repr and are not registered —
+they print identities/numbers only and have no payload at all until
+someone registers what may travel. F8: the radio out-of-range errors name
+the control by `uuid_action`; the project name is gone from the exception
+text. `docs/contract.md` §Serialisation and the CHANGELOG carry the rule.
+
+* Non-vacuity: `has_registered_owner`→True + `is_allowed_field`→True (two
+  temp lines) turns all 20 parametrised leak-list/new-class tests red;
+  restored, 20 green. Full suite with default-deny active: 3895 passed
+  (only the direct-`.venv/bin` stubgen artifacts, see §7.2).
+* Judgement calls: `VentilationPreset.use_case` and `WallboxSession.ext_authority`
+  treated as text (hidden); `VentilationDetails` hides `modes` and
+  `timer_profiles` outright although the nested records hide their names —
+  a raw string in a probe must not survive either; the raw-block test's
+  local `Leaky` became a local `Control` stand-in because an unregistered
+  probe class is now refused before the raw-block rule is reached.
+
+## 5. F5 — the part-versus-whole asymmetry (`e648a8a`)
+
+`to_jsonable`'s docstring and contract §Serialisation now state it: a
+structure resolves through its own lean view and serialises in either
+mode; a bare control has no lean view, so the walk reaches `details` and
+the whole-document rule refuses it unredacted — pass `redact=True`.
+Docstrings only, no behaviour change (both behaviours were already tested).
+
+## 6. F6 — the dial target's port (`67d5776`)
+
+`DialTarget.__repr__` shows only the scheme: the port pins a service on a
+personal host, matching what the resolved `Target` already hides and what
+the payload already marks (the parity test covers the mark automatically).
+`test_dial_target_repr_hides_the_address` asserts `1900` stays out.
+
+* Non-vacuity: restoring `("scheme", "port")` turns that assertion red;
+  restored, green.
+
+## 7. Gates (head `67d5776`, all `--frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q                 3905 passed in 406.19s
+uv run --frozen python scripts/check_coverage.py
+                                          check_coverage: OK - all 62 modules are above 95.00 %
+uv run --frozen mypy                      Success: no issues found in 182 source files
+uv run --frozen ruff check                All checks passed!
+uv run --frozen ruff format --check       183 files already formatted
+uv run --frozen prek run --all-files      18 hooks, all Passed
+PROVENANCE_TARGETS="src tests" PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml \
+  uv run --frozen --no-sync scripts/provenance/run_gate.sh
+                                          scan similarity: ran, flagged 1   (tests/controls/test_weather.py, untouched here — expected per the review)
+                                          scan citations: ran, flagged 18   (all 'pyloxone' spelling hits in tests/r3/*, untouched here)
+                                          gate is report-only until WP-R R.3
+```
+
+1. 1. Non-vacuity summary: F1 refusal + guard red pre-fix; F2 six tests red
+       with the marks removed; F4 twenty tests red with registration stubbed;
+       F6 red with the port shown. All restored and green before the gates.
+2. The ten `tests/provenance/test_interface_check.py` failures seen in
+   intermediate runs were `stubgen` missing from `PATH` when calling
+   `.venv/bin/python` directly (the brief's `uv run python` note); under
+   `uv run --frozen pytest` they pass, as the 3905 above show.
+
+## 8. Notes
+
+1. No protected path edited; no owner patch queued; commits carry no
+   attribution trailers; no rebase/amend/push — six new commits on
+   `wp/P.5-redaction`.
+2. `docs/contract.md` and `docs/spec/*` are not protected
+   (`scripts/guard/protected-paths.txt` checked); the vector note in
+   `structure-index.json` was text-replaced in place, not re-dumped.
+3. The allow-lists contain no personal field by construction: every name
+   on the never-shown floor is unreachable through them, and the contract
+   shapes match `schema/contract-v1.json` leaf for leaf.
