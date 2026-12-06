@@ -455,6 +455,33 @@ def test_p11c_a_measurement_with_an_explicit_unit_is_kept(text: str) -> None:
     anonymiser.self_check(out, {"note": text})
 
 
+# --------------------------------------------------------------------------- review P.11b item 7 (MI-3)
+
+ALIASES = ["solarMidday", "sunTransit", "sunAlt", "zeitzone", "tijdzone", "zomertijdOffset"]
+
+
+@pytest.mark.parametrize("name", ALIASES)
+@pytest.mark.parametrize("where", ["global", "ctl"])
+def test_p11c_the_review_aliases_lose_both_table_values(name: str, where: str) -> None:
+    document = house()
+    frames = state_frame(where, name, value_frame([(S1, 470.5)]))(document)
+    frames.append(text_frame([(S1, "12:34")]))
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(document)
+
+    out_value, out_text = (anonymiser.frame(frame) for frame in frames)
+
+    assert isinstance(out_value, bytes)
+    assert isinstance(out_text, bytes)
+    assert decode_value_table(out_value[8:])[0].value == 0.0
+    assert decode_text_table(out_text[8:])[0].text.startswith("Text ")
+    assert anonymiser.report().as_dict()["location_values"] == 2
+    leak = value_frame([(anonymiser.uuid(S1), 470.5)])
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(leak)
+    assert caught.value.hits == {"location": 1}
+
+
 # --------------------------------------------------------------------------- default-deny, as a property
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-./:@"

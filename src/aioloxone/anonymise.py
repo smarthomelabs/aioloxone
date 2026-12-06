@@ -503,12 +503,14 @@ _LOOPBACK_PREFIX: Final[str] = "127."
 #: The rule reads the name lower-cased with ``_``, ``-`` and spaces removed
 #: (``sun_rise``, ``sunRiseTime``, ``dayLength``), and knows the German and
 #: Dutch words a project may use for the same states (``sonnenaufgang``,
-#: ``zonsondergang``; review MI-3 of WP-P.11a).
+#: ``zonsondergang``, ``zeitzone``, ``tijdzone``, ``zomertijd``; reviews MI-3
+#: of WP-P.11a and item 7 of P.11b: ``solarMidday``, ``sunTransit``, ``sunAlt``).
 _LOCATION_STATE: Final = re.compile(
-    r"sunrise|sunset|sun(?:pos|height|angle)|dawn|dusk|twilight|azimuth|elevation|altitude|latitude|longitude"
-    r"|noon|daylength|daylight|localtime|timezone|(?:utc|gmt|dst|tz)offset|miniservertime"
-    r"|sonnenaufgang|sonnenuntergang|sonnenstand|dammerung|daemmerung|tageslange|tageslaenge|ortszeit"
-    r"|zonsopgang|zonsondergang|zonnestand|schemering|daglengte|middaguur"
+    r"sunrise|sunset|sun(?:pos|height|angle|alt|transit)|dawn|dusk|twilight|azimuth|elevation|altitude|latitude"
+    r"|longitude|noon|midday|transit|daylength|daylight|localtime|timezone|(?:utc|gmt|dst|tz)offset|miniservertime"
+    r"|sonnenaufgang|sonnenuntergang|sonnenstand|dammerung|daemmerung|tageslange|tageslaenge|ortszeit|zeitzone"
+    r"|sommerzeit|winterzeit|zeitverschiebung|mittag"
+    r"|zonsopgang|zonsondergang|zonnestand|schemering|daglengte|middaguur|tijdzone|zomertijd|wintertijd"
 )
 #: A camel-case word of a state name that is a coordinate by itself (``lat``,
 #: ``geoLat``, ``LON``), read whole so ``isLatched`` or ``longPress`` stay ordinary.
