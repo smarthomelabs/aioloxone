@@ -19,8 +19,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   category, a message-center entry, a statistic output, a resolved target, a
   dial target and an NFC access record no longer prints project names,
   addresses or user names — and the redacted payload now refuses the same
-  values: the NFC access-history user name, a dial target's host and cloud
-  domain and an API-key probe's serial are marked there too, and a test
+  values: the NFC access-history user name, a dial target's host, cloud
+  domain and port and an API-key probe's serial are marked there too, and a
   proves that for every hardened record the payload hides every field its
   repr hides. A held record reaches `%r` log lines and test failure output.
   Each record names the fields it shows; anything else prints as

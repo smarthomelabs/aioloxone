@@ -204,8 +204,9 @@ def test_parse_url_reads_a_bare_ipv6_literal_as_a_host() -> None:
 
 
 def test_dial_target_repr_hides_the_address() -> None:
-    """The record reaches logs through ``%r``: host and cloud domain stay out (SR-7.5)."""
+    """The record reaches logs through ``%r``: host, domain and port stay out (SR-7.5)."""
     target = DialTarget(scheme="https", host="PERSONAL-host.invalid", port=1900, cloud_domain="PERSONAL-domain")
     text = repr(target)
     assert "PERSONAL" not in text
+    assert "1900" not in text  # the port pins a service on a personal host: hidden, like Target's
     assert "https" in text  # the scheme is not personal: a reader still sees how it dials
