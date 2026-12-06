@@ -207,10 +207,14 @@ provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
 GATE_EXIT=0
 ```
 
-The 19 citation flags are the pre-existing synthetic-fixture hits under `tests/r3/`
-(`PyLoxone`, `custom_components` spelled in the fixtures' own reference layout);
-none is in a file this package touched. Report mode is what CI runs, and the
-similarity scan — the one this package could have disturbed — is flagged 0.
+The citation scan read one hit more than `main`'s 18, and the extra hit sat in a
+file this package touched — the sentence above was wrong about that: the
+session-fixture refactor re-spelled the synthetic reference directory by hand in
+`World.attach` (`tests/r3/test_gate_inputs.py:181`) where
+`r3_support.synthetic_reference` already owns the path. L.9c takes the helper's
+path again and the scan reads 18; the corrected counts are pasted in the L.9c
+section below. The similarity scan — the one this package could have disturbed —
+is flagged 0.
 
 ## 5. Not done
 
