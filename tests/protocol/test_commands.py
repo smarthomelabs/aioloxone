@@ -633,78 +633,103 @@ def test_the_correlation_key_reads_the_route_once_per_key(monkeypatch: pytest.Mo
 
 # ---------------------------------------------------------------- §7.4 one extraction
 
-#: Every documented ``control`` echo and its word: every §6.9 auth word and
-#: every §7.4 step 3 word in both accepted ``dev``/``jdev`` spellings (step 2:
-#: accepting the ``jdev`` echo is this library's tolerance [P — the documented
-#: echo carries ``dev``, D v16 p. 13], so every ``jdev`` row below is [P]), the
-#: control families on the ``io``/``ios`` route with their documented action
-#: segments (§controls README: the route is the family-independent
+#: Every documented ``control`` echo with its §7.4 word and its §7.4a
+#: correlation key: every §6.9 auth word and every §7.4 step 3 word in both
+#: accepted ``dev``/``jdev`` spellings (step 2: accepting the ``jdev`` echo
+#: is this library's tolerance [P — the documented echo carries ``dev``,
+#: D v16 p. 13], so every ``jdev`` row below is [P]), the control families
+#: on the ``io``/``ios`` route with one row per action their control specs
+#: document (§controls README: the route is the family-independent
 #: ``<uuidAction>`` form, so the family is invisible to extraction beyond the
 #: action slot), the step 4 un-prefixed route, the step 1 envelopes (alone,
-#: stacked, in place of each other), and the step 5 shapes that address
-#: nothing (expectation ``raise:<reason>``). The oracle is literal data: the
-#: expected word is never computed by the code under test.
-DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str], ...]] = (
-    # The §7.4 step 3 words, both spellings.
-    ("dev/sys/getkey2/test-user", "getkey2"),
-    ("jdev/sys/getkey2/test-user", "getkey2"),
-    ("dev/sys/keyexchange/AP9c/v+/fw==", "keyexchange"),
-    ("jdev/sys/keyexchange/AP9c/v+/fw==", "keyexchange"),
-    ("dev/sys/getkey", "getkey"),
-    ("jdev/sys/getkey", "getkey"),
-    ("dev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt"),
-    ("jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt"),
-    ("dev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc"),
-    ("jdev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc"),
-    ("dev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc"),
-    ("jdev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc"),
-    ("dev/sps/enablebinstatusupdate", "enablebinstatusupdate"),
-    ("jdev/sps/enablebinstatusupdate", "enablebinstatusupdate"),
-    ("dev/sps/LoxAPPversion3", "loxappversion3"),
-    ("jdev/sps/LoxAPPversion3", "loxappversion3"),
+#: stacked, in place of each other), an echo whose uuid slot is empty (the
+#: word stands, the key refuses — §7.4a slots are positional, L.7c), and the
+#: step 5 shapes that address nothing (expectation ``raise:<reason>``). The
+#: oracle is literal data: word and key are never computed by the code under
+#: test.
+DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
+    # The §7.4 step 3 words, both spellings; the key of a non-io/ios echo is
+    # the word itself (§7.4a's last row).
+    ("dev/sys/getkey2/test-user", "getkey2", "getkey2"),
+    ("jdev/sys/getkey2/test-user", "getkey2", "getkey2"),
+    ("dev/sys/keyexchange/AP9c/v+/fw==", "keyexchange", "keyexchange"),
+    ("jdev/sys/keyexchange/AP9c/v+/fw==", "keyexchange", "keyexchange"),
+    ("dev/sys/getkey", "getkey", "getkey"),
+    ("jdev/sys/getkey", "getkey", "getkey"),
+    ("dev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    ("jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    ("dev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc", "enc"),
+    ("jdev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc", "enc"),
+    ("dev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc", "fenc"),
+    ("jdev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc", "fenc"),
+    ("dev/sps/enablebinstatusupdate", "enablebinstatusupdate", "enablebinstatusupdate"),
+    ("jdev/sps/enablebinstatusupdate", "enablebinstatusupdate", "enablebinstatusupdate"),
+    ("dev/sps/LoxAPPversion3", "loxappversion3", "loxappversion3"),
+    ("jdev/sps/LoxAPPversion3", "loxappversion3", "loxappversion3"),
     # The §6.9 auth words step 3's example list does not name, both spellings.
-    ("dev/sys/getvisusalt/test-user", "getvisusalt"),
-    ("jdev/sys/getvisusalt/test-user", "getvisusalt"),
-    ("dev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken"),
-    ("jdev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken"),
-    ("dev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken"),
-    ("jdev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken"),
-    ("dev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken"),
-    ("jdev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken"),
-    ("dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt"),
-    ("jdev/sys/refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt"),
+    ("dev/sys/getvisusalt/test-user", "getvisusalt", "getvisusalt"),
+    ("jdev/sys/getvisusalt/test-user", "getvisusalt", "getvisusalt"),
+    ("dev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken", "checktoken"),
+    ("jdev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken", "checktoken"),
+    ("dev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken", "refreshtoken"),
+    ("jdev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken", "refreshtoken"),
+    ("dev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken", "killtoken"),
+    ("jdev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken", "killtoken"),
+    ("dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt", "refreshjwt"),
+    ("jdev/sys/refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt", "refreshjwt"),
     # A §6.9 word with no documented route at all: gettoken acquisition is
     # unspecified (§4.9), so this is the classifier's word on a synthetic
     # step 4 shape [P] — present so the word set stays enumerated.
-    ("gettoken/TOKEN-HASH-PLACEHOLDER/test-user", "gettoken"),
+    ("gettoken/TOKEN-HASH-PLACEHOLDER/test-user", "gettoken", "gettoken"),
     # The step 4 un-prefixed route [D v16 p. 31]: it is literally sent without
     # a prefix, so no prefixed spelling of it is a documented shape.
-    ("authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user", "authwithtoken"),
+    ("authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user", "authwithtoken", "authwithtoken"),
     # Control families on the io route: the word is io whatever the family,
     # because the route is family-independent (§controls README); the action
-    # slot is what the family documents. Read-only families (LevelSensor, a
-    # weather field) own no command route: they are absent here by rule, not
-    # by omission — no action is ever echoed for them.
-    (f"dev/sps/io/{UUID}/on", "io"),  # Switch
-    (f"jdev/sps/io/{UUID}/off", "io"),  # Switch
-    (f"dev/sps/io/{UUID}/up", "io"),  # Jalousie
-    (f"dev/sps/io/{UUID}/stop", "io"),  # Jalousie, ventilation, irrigation
-    (f"dev/sps/io/{UUID}/setBrightness/50", "io"),  # Dimmer
-    (f"dev/sps/io/{UUID}/temp(100,2700)", "io"),  # Dimmer colour temperature
-    (f"dev/sps/io/{UUID}/getEntries/2", "io"),  # energy meter read [D vector]
-    (f"dev/sps/io/{UUID}/securedDetails", "io"),  # intercom secured read [D]
-    (f"dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios"),  # secured command [P shape of §6.1]
-    (f"jdev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios"),
-    (f"salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios"),
-    # Step 1 envelopes in place and stacked.
-    ("salt/4f3a/jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt"),
-    ("nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on", "io"),
-    ("salt/1a2b/nextSalt/1a2b/3c4d/dev/sps/io/u/on", "io"),
+    # slot is what each family's spec documents, one row per documented
+    # action below, and the key carries the control identity (§7.4a).
+    # Read-only families (`LevelSensor`, `InfoOnlyAnalog`, `InfoOnlyDigital`,
+    # `InfoOnlyText`, a weather field) own no command route: no action is
+    # ever echoed for them, so they are absent here by rule, not by omission.
+    (f"dev/sps/io/{UUID}/on", "io", f"io:{UUID.lower()}"),  # Switch
+    (f"jdev/sps/io/{UUID}/off", "io", f"io:{UUID.lower()}"),  # Switch
+    (f"dev/sps/io/{UUID}/up", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/stop", "io", f"io:{UUID.lower()}"),  # Jalousie, ventilation, irrigation
+    (f"dev/sps/io/{UUID}/75.5", "io", f"io:{UUID.lower()}"),  # Dimmer set position [D §Dimmer 2463-2464]
+    (f"jdev/sps/io/{UUID}/changeTo/ID12", "io", f"io:{UUID.lower()}"),  # LCV2 mood [D §LCV2 4159-4160]
+    # ColorPickerV2: colour (the documented sample), temperature, brightness.
+    (f"dev/sps/io/{UUID}/hsv(200,100,100)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2208, 2261-2262]
+    (f"dev/sps/io/{UUID}/temp(100,2700)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2263-2264]
+    (f"dev/sps/io/{UUID}/setBrightness/50", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2259-2260]
+    # TextInput: the raw value is the action segment [D §TextInput 5765-5773; escaping I — LC-A.9-5]
+    (f"dev/sps/io/{UUID}/SET(Ap;Fav;4)", "io", f"io:{UUID.lower()}"),
+    # Message Center entries fetch [X vector literal; the meaning of /2 is open under LC-A.12-9 [I]]
+    (f"dev/sps/io/{UUID}/getEntries/2", "io", f"io:{UUID.lower()}"),
+    (f"dev/sps/io/{UUID}/securedDetails", "io", f"io:{UUID.lower()}"),  # intercom secured read [D]
+    # The secured io route: the hash slot is a secret and never the key (§9.1).
+    (f"dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),  # [P shape of §6.1]
+    (f"jdev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
+    (f"salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
+    # Step 1 envelopes in place and stacked: one path wrapped by both the
+    # ``salt`` and the ``nextSalt`` envelope is this library's tolerance
+    # [P — the documented shapes carry one envelope alone (D v16 p. 9 and
+    # p. 26) and §7.4 step 1 makes even that optional].
+    ("salt/4f3a/jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    (
+        "nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on",
+        "io",
+        "io:11223344-5566-7788-99aabbccddee0011",
+    ),
+    ("salt/1a2b/nextSalt/1a2b/3c4d/dev/sps/io/u/on", "io", "io:u"),
+    # An empty uuid slot: the word stands (the classifier reads io), the key
+    # refuses because §7.4a slots are positional and an empty slot promotes
+    # nothing (L.7c).
+    (f"dev/sps/io//{UUID}", "io", "raise:unroutable-control"),
     # Step 5: shapes that address nothing.
-    ("", "raise:unroutable-control"),
-    ("/", "raise:unroutable-control"),
-    ("salt/1a2b", "raise:unroutable-control"),
-    ("nextSalt/1a2b/3c4d", "raise:unroutable-control"),
+    ("", "raise:unroutable-control", "raise:unroutable-control"),
+    ("/", "raise:unroutable-control", "raise:unroutable-control"),
+    ("salt/1a2b", "raise:unroutable-control", "raise:unroutable-control"),
+    ("nextSalt/1a2b/3c4d", "raise:unroutable-control", "raise:unroutable-control"),
 )
 
 
@@ -716,28 +741,26 @@ def _extraction_outcome(extractor: Callable[[str], str], control: str) -> str:
         return f"raise:{exc.reason}"
 
 
-@pytest.mark.parametrize(("control", "expected"), DOCUMENTED_CONTROL_ECHOS)
+@pytest.mark.parametrize(("control", "word", "key"), DOCUMENTED_CONTROL_ECHOS)
 def test_both_public_extractions_agree_with_the_spec_on_every_documented_echo(
     control: str,
-    expected: str,
+    word: str,
+    key: str,
 ) -> None:
     """§10.5: ``commands``' §7.4 word is a forward of ``ll``'s single extraction and the
     §7.4a correlation key is built from the same segment reading — never a second parse.
 
     Both public call sites — the transport's (§7.4, §7.4a) and the reply
-    classifier's (§6.9) — must answer one echo with one outcome, and that
-    outcome is the documented word, so agreement is pinned to the spec, not to
-    each other. The key of a non-``io``/``ios`` echo IS the word; the key of an
-    ``io``/``ios`` echo starts with it and carries the control identity
-    (§7.4a), so the pinned prefix covers every row.
+    classifier's (§6.9) — must answer one echo with the documented outcomes,
+    so agreement is pinned to the spec, not to each other. The key of a
+    non-``io``/``ios`` echo IS the word; the key of an ``io``/``ios`` echo is
+    ``io:<uuid>``/``ios:<uuid>`` with the identity read positionally (§7.4a),
+    and an echo with an empty uuid slot is refused — one literal expectation
+    per extractor per row.
     """
-    assert _extraction_outcome(commands.command_word_of_control, control) == expected
-    assert _extraction_outcome(ll.command_word_of_control, control) == expected
-    key = _extraction_outcome(commands.correlation_key, control)
-    if expected.startswith("raise:"):
-        assert key == expected
-    else:
-        assert key.split(":", 1)[0] == expected
+    assert _extraction_outcome(commands.command_word_of_control, control) == word
+    assert _extraction_outcome(ll.command_word_of_control, control) == word
+    assert _extraction_outcome(commands.correlation_key, control) == key
 
 
 # --------------------------------------------------------------- the remaining builders
