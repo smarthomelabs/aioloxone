@@ -274,8 +274,8 @@ one. Re-arming replaces; counts never add up. A fault answers before any
 (**required** for `REPLY_DELAY`), `count=` (default 1), `route=`,
 `path=`, `size=`, `last_modified=`.
 
-When a fault fires (testing §4.1a) — and, listed with them, the three
-limits where the kit is narrower than that section says:
+When a fault fires (testing §4.1a) — and, listed with them, the limits
+where the kit is narrower than that section says:
 
 - a socket fault without `route=` acts on **every open socket at the
   moment of `inject`**, or with no socket open on the next `count`
@@ -284,12 +284,23 @@ limits where the kit is narrower than that section says:
   command** (`getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`,
   `checktoken`) — never `getkey2` or the key exchange;
 - `route=` fires on the first command whose decrypted text starts with
-  it. **Over HTTP that holds for `LL_CODE_*` faults only:** a routed
+  it. Over HTTP that reaches it for `LL_CODE_*` faults only; a routed
   *socket* fault matches websocket commands alone
-  (`server.py:_fire_command_fault` requires `transport == "ws"`), so a
-  `CLOSE_4004` armed with `route="data/LoxAPP3.json"` waits for a
+  (`server.py:_fire_command_fault` requires `transport == "ws"`), which
+  is what testing §4.1a says too ("matches websocket commands only"), so
+  a `CLOSE_4004` armed with `route="data/LoxAPP3.json"` waits for a
   websocket command while the HTTP request for that path is answered
   normally;
+- **the dispatcher is not on every route.** `_fire_command_fault` runs
+  inside `_execute`, so a command answered before `_execute` never sees
+  an armed fault and leaves it armed: over HTTP the `jdev/sys/getkey`
+  answer is built in `_http_route` before `_execute` is reached
+  (`server.py:_http_route`) — an `LL_CODE_503` armed for it answers the
+  ordinary `LL` `Code 200` with a key and stays armed, measured — and on
+  the socket `keepalive` is answered in `_on_text` (`server.py:_on_text`)
+  with the identifier-6 header while the fault stays armed. That is the
+  exception to §4.1a's "an HTTP `jdev/…`/`data/…` request matches too",
+  recorded in `docs/rework/reports/WP-L.6.md`;
 - `STALL`, `NO_REPLIES` and `REPLY_DELAY` hold until cleared, and
   `CHANGE_LAST_MODIFIED` moves the version token at once;
 - **`AUTH_TIMEOUT` schedules a deadline; it is not a held flag.** Arming
@@ -325,7 +336,7 @@ limits where the kit is narrower than that section says:
 | `TRUNCATED_BODY` | announce a body longer than the frame carries |
 | `CHANGE_LAST_MODIFIED` | move `lastModified` and the version token **immediately**. The default stamp is the current one with the literal text `+1` appended (`server.py:inject`), not an incremented number — pass `last_modified=` for a stamp of your own |
 | `OVERSIZED_FRAME` | push one websocket frame over the client's 5 MiB read bound (`size=` to override) |
-| `HTTP_STATUS` | answer the next HTTP request — the `/ws/rfc6455` upgrade included — with `code=`, restricted to paths starting with `path=` if given |
+| `HTTP_STATUS` | answer the next eligible GET — the `/ws/rfc6455` upgrade included, since the check runs before `prepare` — with `code=`, restricted to paths starting with `path=` if given. A non-`GET` is answered the `501` first and `REFUSE_CONNECTIONS` runs before both |
 
 `Fault` carries every member, so a test that lists `Fault` and injects
 each one cannot silently skip a fault added later
