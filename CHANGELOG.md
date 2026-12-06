@@ -17,7 +17,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (a pseudonym in the text table), and the anonymiser's self-check refuses an
   entry where one survived. The recording `tests/corpus/house-2026-11-11`,
   made before this fix, carries those two values and is inside the 0.1.0
-  sdist on PyPI; an owner patch leaves it out of future sdists.
+  sdist on PyPI; an owner patch leaves it out of future sdists, and it is
+  retired with 0.1.1 (see below).
 - The anonymiser is now default-deny in the whole structure file, not only in
   `msInfo`. A key, text or number it does not know as part of the Loxone
   structure format is replaced (a pseudonym, or `0` for a number) instead of
@@ -66,7 +67,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   Value-table numbers and text-table texts of states the spec does not
   document now read `0` or a pseudonym. Recordings made with these rules
   say anonymiser version `4`; they keep fewer fields and state names than
-  before, while every control, room and category stays.
+  before, while every control, room and category whose id is schema-valid
+  stays.
 - Coordinates are found in more spellings, the same way when anonymising
   and when checking: with leading zeros (`0013,1275`), with a degree sign or
   minutes (`51°3'15"N`), and as a pair even when one half is round
@@ -76,9 +78,36 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
   `zomertijdOffset` and similar state names count as location states, in
   the value table and the text table.
+- Recordings of real hardware are no longer part of this project. The
+  test corpus is synthetic only; the real-house recording
+  `tests/corpus/house-2026-11-11` is retired with 0.1.1, and a hand-built
+  entry of the same shape replaces it in the tests. `aioloxone record` stays,
+  as a best-effort local tool for someone who wants to share a recording of
+  their own Miniserver: review its output with
+  `scripts/record-checklist.md` and never commit it. Its documentation now
+  lists what the anonymiser does not catch.
+- Last hardening round of the anonymiser (recordings say version `5`). A
+  state name is kept only when a state table of the controls spec lists it,
+  so a command word (`on`) or a detail field (`maxLength`) no longer keeps
+  its values; a state bound as a list, a credential state and a free-text
+  state never keep their values, whatever other name shares their uuid, and
+  a section the anonymiser removes can no longer change a kept value. A
+  degree written with decimals (`51.00°`) is a coordinate; a reading with a
+  unit (`21.5432 W`) is kept. A format keeps only one bounded conversion, so
+  it cannot carry a long digit run. An IPv4-shaped `swVersion` is kept only
+  when it is the firmware the Miniserver reported. A text reply the
+  Miniserver sends as a binary message is dropped like any other text reply.
+  The self-check now applies exactly the rewrite's rules. A huge integer no
+  longer aborts a recording, and empty location text no longer counts as a
+  leak. An unknown control type string reaches the debug log only when it
+  is shaped like a type name.
 
 ### Changed
 
+- `Anonymiser` takes an optional `firmware` (the version text the probe
+  reported), and `Anonymiser.self_check` an optional `structure=` (the
+  structure output, always validated from its root). Both are keyword-only
+  additions; existing calls keep working.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a

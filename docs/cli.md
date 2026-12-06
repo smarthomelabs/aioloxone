@@ -109,10 +109,13 @@ The recorder connects read-only, keeps the event stream from
    that every location state and every undocumented state reads `0`, and
    refuses to write when anything survived.
 
-Text replies from the Miniserver, encrypted or hashed commands and files are
+Text replies from the Miniserver (every identifier-0 message, whatever
+websocket type carried its body), encrypted or hashed commands and files are
 not recorded; their counts go into `meta.json`'s notes. The anonymiser seed
 is drawn at random unless `AIOLOXONE_RECORD_SEED` sets it (keep it secret:
 it keys every pseudonym).
 
-Review the entry with [`scripts/record-checklist.md`](../scripts/record-checklist.md)
-before committing it.
+The anonymiser is a best-effort local tool: review the entry with
+[`scripts/record-checklist.md`](../scripts/record-checklist.md) before you
+share it, and never commit it — the corpus of this repository is synthetic
+only (owner decision 2026-12-06).
