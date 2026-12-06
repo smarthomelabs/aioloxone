@@ -49,11 +49,18 @@ ruled unreleased, so its meaning changes are v1 corrections; the opt-in
 `structure_check_interval` (CG-G10-11) stays on hold. Applying the texts to
 `docs/contract.md` and the interface snapshot is WP-H.1.
 
-## Open item from work package P.6 (2026-12-05)
+## Item from work package P.6 (2026-12-05), ruled 2026-12-06
 
-`docs/spec/contract-pending.md` §CG-P6-1 proposes three things. It replaces
+`docs/spec/contract-pending.md` §CG-P6-1 proposed three things. It replaces
 the contract's §"Callback rule" so that the sentence matches the CG-1
 ruling above, and states that a callback may await its own session. It
 also states what `close()` does from a callback and under cancellation.
-No name or signature moves. The owner decides. Until then its *Interim
-rule* binds (`docs/spec/README.md` P-2).
+No name or signature moves.
+
+**Owner ruling, 2026-12-06:** Q1 keep CG-1 (sync and async callbacks; any
+awaitable a callback returns is awaited; a failing callback is logged and
+never ends the session). Q2 a cancelled `close()` drops the undelivered
+events, the final `CLOSED` included, and re-raises the cancellation. Q3 an
+unbounded subscriber queue, no new `SessionStats` field. Q4 apply the
+proposed text to `docs/contract.md` as a v1 correction: done in the P.6
+build.

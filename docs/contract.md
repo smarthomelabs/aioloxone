@@ -66,12 +66,19 @@ plain callable; calling it twice is allowed and does nothing.
 
 ### Callback rule
 
-Every `cb` is a plain callable **run in the event loop**. It must not block.
-Exceptions raised by a callback are logged (redacted) and never kill the
-session. Callbacks must not mutate what they receive: every object the
-contract passes out is a frozen dataclass. Callbacks may be sync or async;
-the implementation checks with `inspect.iscoroutinefunction` and never
-awaits a sync callback (an old-fork bug that flooded the log).
+Every `cb` is a plain callable run in the event loop, by one delivery task
+per session, in the order the events happened. A callback may be sync or
+async. If calling it returns an awaitable, the awaitable is awaited before
+the next delivery. The check is on what the call returns, not on the
+callable. Any other return value is ignored. A callback may await any
+operation of the session it subscribed to: `command()`,
+`secured_command()`, `close()`, and the rest. A slow callback delays later deliveries, never the
+connection. Exceptions raised by a callback are logged (redacted) once per
+callback and never end the session. Callbacks must not mutate what they
+receive: every object the contract passes out is a frozen dataclass. While
+a callback runs, the session's own reads (`state`, `snapshot()`,
+`structure`) may already show newer values than the event it was given,
+never older ones.
 
 ## Lifecycle
 
@@ -116,6 +123,12 @@ awaits a sync callback (an old-fork bug that flooded the log).
   see a raw socket error; they see `RECONNECTING` and later `CONNECTED`
   again.
 - `close()` is idempotent and latches: a closed session stays closed.
+- `close()` never swallows its caller's cancellation. When it returns
+  normally, `ConnectionChanged(CLOSED)` has been delivered. Called from
+  inside a callback, it returns once the connection is closed, and
+  `ConnectionChanged(CLOSED)` follows after that callback returns. A
+  `close()` that is cancelled still finishes closing the connection, but
+  the events not yet delivered, `CLOSED` included, are dropped.
 - `AUTH_REQUIRED` means stored credentials or the token can no longer
   work; an `AuthRequired` event names the machine-readable reason.
   The consumer's job is a reauthentication flow, not a retry.

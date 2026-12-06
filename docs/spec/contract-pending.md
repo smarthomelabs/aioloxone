@@ -11,10 +11,9 @@ paragraphs below no longer bind: the contract states the ruling, and
 `docs/spec/README.md` P-2 again defers to `docs/contract.md`.** This file
 stays as the record of what conflicted and how it was decided.
 
-**Open again since 2026-12-05 (work package P.6):** one item,
-**CG-P6-1**, the last section of this file. It is not yet ruled. Its
-*Interim rule* binds over `docs/contract.md` (`docs/spec/README.md` P-2)
-until the owner rules. Every CG-G10 item stays applied.
+**CG-P6-1 (work package P.6, 2026-12-05)** was ruled by the owner on
+2026-12-06 and its text is applied to `docs/contract.md`; like every CG-G10
+item it no longer binds from here.
 
 Original status: **normative interim rules** (WP-G.10, gate list for the
 owner). This
@@ -1205,8 +1204,11 @@ expected.
 
 ## CG-P6-1 — where callbacks run, what is awaited, and `close()` from a callback
 
-**Open** (work package P.6, 2026-12-05). Its *Interim rule* binds until the
-owner rules (`docs/spec/README.md` P-2).
+**Ruled** 2026-12-06 and applied to `docs/contract.md` in the P.6 build
+(owner answers Q1–Q4 of `docs/rework/design/P.6-session-lifecycle.md` §8:
+keep CG-1; a cancelled `close()` drops the undelivered events, `CLOSED`
+included, and re-raises; an unbounded queue with no new stats field; apply
+the text). Opened by work package P.6, 2026-12-05.
 
 **From** review findings L-M1, L-M2, L-M3 and L-m6 (aioloxone review of
 `main` @ `e4ecd1f`, 2026-12-05). **Spec owner:** `transport.md` §1.3, §3.7,

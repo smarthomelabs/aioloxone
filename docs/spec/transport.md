@@ -1229,7 +1229,7 @@ source or pinned by a test (WP-R §5.3):
 
 ## Improvements (this layer, WP-R §5)
 
-* **CG-1 callback contract** (§4.4): coroutines awaited, exceptions
+* **CG-1 callback contract** (§4.4): awaitables awaited, exceptions
   contained, delivery never starved. Since P.6, one dispatcher task
   delivers, so a callback can await the session it subscribed to
   (CG-P6-1) [P].
