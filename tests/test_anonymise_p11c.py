@@ -129,6 +129,14 @@ def weather_types(document: dict[str, Any]) -> list[dict[str, Any]]:
     return types
 
 
+def add_weather_type(entry: dict[str, Any]) -> Callable[..., list[bytes]]:
+    def mutate(document: dict[str, Any]) -> list[bytes]:
+        weather_types(document).append(entry)
+        return []
+
+    return mutate
+
+
 def both(*mutations: Callable[..., list[bytes]]) -> Callable[..., list[bytes]]:
     def mutate(document: dict[str, Any]) -> list[bytes]:
         frames: list[bytes] = []
@@ -181,6 +189,11 @@ P11A_PROBES: list[tuple[str, Callable[..., list[bytes]], list[str]]] = [
     (
         "statistic-output-name",
         put(ctl, "statistic", {"frequency": 1, "outputs": [{"id": 0, "name": "Pieters", "uuid": S2}]}),
+        ["Pieters"],
+    ),
+    (
+        "weather-label-person",
+        add_weather_type({"id": 99, "name": "Pieters", "analog": True, "format": "%.1f"}),
         ["Pieters"],
     ),
     ("format-name-tail", put(ctl, "format", "%.1f Pieters"), ["Pieters"]),
