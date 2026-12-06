@@ -30,13 +30,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
 from aioloxone._reading import as_number, as_whole_number, parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import units as structure_units
 from aioloxone.structure.model import Control
-from aioloxone.structure.units import TemperatureUnit
 
 from ._shared import format_wire_number, number_argument, raw_bool
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
+    from aioloxone.structure.units import TemperatureUnit
 
 __all__ = [
     "COOLING_ALLOWED_FLAG",
@@ -932,44 +933,18 @@ def step_temperature_command(delta: float) -> str:
     return f"decreasetemperature/{magnitude}"
 
 
-def _unit_token(lox_format: str | None) -> TemperatureUnit | None:
-    """Read the unit out of a whole unit token, never out of a substring.
-
-    ``%.1f°F`` is Fahrenheit and ``%.1f°C Fußboden`` is Celsius; a substring test
-    for the letter F mis-reads every label that contains one [X]. ``%.1f°``,
-    ``%.1f`` and an empty format carry no unit token [D format semantics].
-    """
-    if not lox_format or "°" not in lox_format:
-        return None
-    tail = lox_format.split("°", 1)[1].split()
-    if not tail:
-        return None
-    letter = tail[0][:1].upper()
-    if letter == "F":
-        return TemperatureUnit.FAHRENHEIT
-    if letter == "C":
-        return TemperatureUnit.CELSIUS
-    return None
-
-
-def _project_unit(ms_info: MsInfo | None) -> TemperatureUnit:
-    """Fall back to the project unit; an absent `msInfo` is Celsius [D §msInfo tempUnit]."""
-    if ms_info is None:
-        return TemperatureUnit.CELSIUS
-    return ms_info.temp_unit
-
-
 def temperature_unit(lox_format: str | None, ms_info: MsInfo | None) -> TemperatureUnit:
     """Decide the unit of a temperature value: a whole unit token, else the project.
 
     A control's own `format` wins; without a unit token the project unit from
-    `msInfo` decides [D §msInfo tempUnit + D format semantics].
-    `aioloxone.structure.units.temperature_unit` is the library-wide owner of
-    the same rule; it takes the two inputs in the other order and the
-    `structure` lane owns it, so this module keeps the reading of a *block's*
-    format here and returns the shared enum member.
+    `msInfo` decides [D §msInfo tempUnit + D Structure File v17 p. 9].  The
+    rule itself belongs to `aioloxone.structure.units.temperature_unit`
+    (§5.3) and this is that function under the argument order a *block's*
+    caller expects — one implementation, so the two entry points can never
+    disagree again (review m16: a second reading here mis-read the label
+    word in `%.1f° Fußboden` as Fahrenheit).
     """
-    return _unit_token(lox_format) or _project_unit(ms_info)
+    return structure_units.temperature_unit(ms_info, lox_format)
 
 
 # --- AcControl mode vocabularies ------------------------------------------

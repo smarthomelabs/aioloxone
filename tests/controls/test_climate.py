@@ -938,6 +938,20 @@ def test_temperature_unit_falls_back_to_the_project_unit() -> None:
     assert temperature_unit(None, MsInfo()) is TemperatureUnit.CELSIUS
 
 
+def test_temperature_unit_is_the_structure_rule_itself() -> None:
+    """One source of truth: a bare `°` before a label is no unit token (§5.3).
+
+    `%.1f° Fußboden` carries no `F` token — the label's initial letter must
+    not flip the unit the way the deleted climate-side reading did; the
+    project unit decides (structure.md §5.3, vector T53-01 family).
+    """
+    assert temperature_unit("%.1f° Fußboden", None) is TemperatureUnit.CELSIUS
+    assert temperature_unit("%.1f° Fußboden", MsInfo(temp_unit=TemperatureUnit.CELSIUS)) is TemperatureUnit.CELSIUS
+    assert (
+        temperature_unit("%.1f° Fußboden", MsInfo(temp_unit=TemperatureUnit.FAHRENHEIT)) is TemperatureUnit.FAHRENHEIT
+    )
+
+
 # --- IRoomControllerV2 -----------------------------------------------------
 
 
