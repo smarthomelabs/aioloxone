@@ -81,11 +81,27 @@ Nine states (`auth.py:AuthState`):
 | `FAILED` | terminal for this attempt; transport decides retry policy |
 
 Replies are routed by the command word extracted from the control-field
-path echo; `command_word_of_control` is the single extraction point
-(envelopes stripped, leading `j` optional, word lower-cased) and the
-transport's correlation key is derived from the same call (§7.4, §7.4a).
-`getkey` and `getkey2` are different words, never prefix-matched (§7.4
-step 6). `authwithtoken` may answer as a bare JSON string with no
+path echo: envelopes stripped, a leading `j` optional, the word
+lower-cased (§7.4). `getkey` and `getkey2` are different words, never
+prefix-matched (§7.4 step 6).
+
+Spec §7.4 — and §Improvements, "one place per rule" — requires
+`command_word_of_control` to be the **single extraction point**, with the
+transport's correlation key derived from that same call. **The code has
+two extractors and one inline re-reading**, which is the known m7
+discrepancy and not what the spec asks for:
+`ll.command_word_of_control` walks the segments itself in
+`_command_word` (`is_auth_response` calls it); `commands.command_word_of_control`
+walks them a second time over the shared `_route_segments` /
+`_is_dev_prefixed` helpers (the auth machine's `_classify_reply` and the
+transport's outstanding-command registration call that one); and
+`commands.correlation_key` re-derives the word inline before keying it
+(§7.4a) instead of asking the extractor — `transport/websocket.py` calls
+both, one line apart. The two walks agree today, so routing is
+deterministic — the rule, not the behaviour, is what drifted. Recorded in
+`docs/rework/reports/WP-L.6.md` under "code vs spec".
+
+`authwithtoken` may answer as a bare JSON string with no
 envelope; that counts as success, but the shape is an accepted **[I]**
 variant, not an observation — no `authwithtoken` reply has ever been
 recorded here, and LC-F.6-1 settles it (§4.5).
