@@ -1154,13 +1154,29 @@ def _mark_table_records() -> list[type[object]]:
     return [TokenData, ApiKeyInfo, DialTarget, NfcAccessEvent, Salt, SessionKey]
 
 
+#: What each of the six records may show in a shareable payload: the fields
+#: its own debug repr prints, written out here rather than read back from the
+#: allow-list under test (fix round P.5c, minor 2).
+_VISIBLE_FIELDS: dict[str, frozenset[str]] = {
+    "TokenData": frozenset({"client_uuid", "hash_alg", "token_rights", "unsecure_password", "valid_until"}),
+    "ApiKeyInfo": frozenset({"https_status", "is_in_trust", "local", "version"}),
+    "DialTarget": frozenset({"scheme"}),
+    "NfcAccessEvent": frozenset({"output", "ts", "type"}),
+    "Salt": frozenset({"created", "uses"}),
+    "SessionKey": frozenset(),
+}
+
+
 @pytest.mark.parametrize("cls", _mark_table_records(), ids=lambda cls: cls.__name__)
 def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(cls: type[object]) -> None:
-    """Every registered record with credentials or addresses publishes by allow-list.
+    """The six records of :func:`_mark_table_records` publish exactly their visible fields.
 
     A consumer's ``@dataclass`` subclass regenerates the repr, but it still
     resolves to the base's owner; the field it adds — a password, a code, an
-    address — must arrive as the marker, not verbatim.
+    address — must arrive as the marker, not verbatim. The fields that carry
+    a value are exactly the expected visible set: a field dropped from an
+    allow-list fails this as surely as a field added to it. ``Target``
+    publishes by marks, not by an allow-list, and is not covered here.
     """
     from dataclasses import field, make_dataclass
 
@@ -1177,6 +1193,7 @@ def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(
     assert payload["grown"] == REDACTION_MARKER
     # What the record's own repr shows is exactly what its payload shows.
     shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
+    assert shown == _VISIBLE_FIELDS[cls.__name__]
     assert all(f"PERSONAL-{name}-SENTINEL" in repr(_probe(cls)) for name in shown), shown
 
 
