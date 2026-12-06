@@ -89,15 +89,26 @@ __all__ = [
     "temp_command",
 ]
 
-#: The largest scene id a ``sceneList`` key or ``activeScene`` value may
-#: carry, as the length of its canonical whole-number spelling: the
-#: interpreter's own integer-string conversion limit (4300 digits on
-#: CPython's default, :func:`sys.get_int_max_str_digits`).  An id spelled
-#: longer than that is no scene numbering this library addresses, and
-#: spelling it would raise exactly where reading the list must not — so the
-#: expansion is bounded before the conversion, not caught after (review
-#: L.5c item 4).
-_MAX_SCENE_ID_DIGITS: Final[int] = sys.get_int_max_str_digits()
+#: The bound on a scene id's canonical spelling when the interpreter sets no
+#: integer-string limit of its own (``sys.get_int_max_str_digits() == 0``,
+#: e.g. ``PYTHONINTMAXSTRDIGITS=0``): CPython's default limit, so an absurd
+#: key is still skipped before its expansion (review L.5c-final item 1).
+_UNLIMITED_SCENE_ID_DIGITS: Final[int] = 4300
+
+
+def _scene_id_digit_limit() -> int:
+    """Return the largest scene id spelling, in digits, read at call time.
+
+    The interpreter's own integer-string conversion limit
+    (:func:`sys.get_int_max_str_digits`, changeable at run time): an id
+    spelled longer is no scene numbering this library addresses, and spelling
+    it would raise exactly where reading the list must not — so the expansion
+    is bounded before the conversion, not caught after (review L.5c item 4).
+    ``0`` means the interpreter sets no limit; the bound then stays CPython's
+    default instead of refusing every id.
+    """
+    return sys.get_int_max_str_digits() or _UNLIMITED_SCENE_ID_DIGITS
+
 
 #: The documented off id ``"0"`` [D §LCV2 4161] and the field-known ``"778"``,
 #: each **in both documented spellings** — the numeric text and the ``ID…``
@@ -701,12 +712,15 @@ def _scene_number(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int | float | str):
         return None
     try:
-        decimal = Decimal(value)
+        # ``from_float`` is the intentional exact conversion: the constructor
+        # signals ``FloatOperation`` and raises where a caller's decimal
+        # context traps it (review L.5c-final item 2).
+        decimal = Decimal.from_float(value) if isinstance(value, float) else Decimal(value)
     except InvalidOperation:
         return None
     if not decimal.is_finite() or decimal != decimal.to_integral_value():
         return None
-    if decimal.adjusted() + 1 > _MAX_SCENE_ID_DIGITS:
+    if decimal.adjusted() + 1 > _scene_id_digit_limit():
         return None
     return int(decimal)
 
@@ -758,9 +772,10 @@ def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_
     ``value`` is the decoded ``activeScene`` number, ``options`` and
     ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.
     The number is read like a ``sceneList`` key, with exact integrality
-    (review L.5c item 2): an id past ``2**53`` keeps its identity, so the
-    label of scene 9007199254740993 is not the label of the neighbour its
-    float spelling rounds into.  An active scene the list does not name is
+    (review L.5c item 2): an id given as an integer or as text keeps its
+    identity past ``2**53``, so the label of scene 9007199254740993 is not
+    the label of the neighbour its float spelling rounds into.  A float
+    input — a value-table state is one — carries only what the float holds.  An active scene the list does not name is
     *no information* — no label is invented for it.
     """
     number = _scene_number(value)
@@ -1345,8 +1360,10 @@ class LightsceneRGB(Control):
         spaced spelling the document's own sample uses [D §LightsceneRGB
         4260-4262].  There is no colour-set command for this type [D absence].
         ``activeScene`` is read with the scene ids' own exact integrality
-        (review L.5c item 2): a state value past ``2**53`` keeps its
-        integer, so the label join cannot alias it onto its neighbour.
+        (review L.5c item 2): a state value given as an integer or as text
+        keeps its integer past ``2**53``, so the label join cannot alias it
+        onto its neighbour.  A value-table state arrives as a binary64 float
+        and carries only what that float holds.
         """
         if state_name == "activeScene":
             return _scene_number(raw)

@@ -15,9 +15,13 @@ Spec: ``docs/spec/controls/lighting.md`` (§Mood ids are text tokens,
 
 from __future__ import annotations
 
+import decimal
 import inspect
 import json
 import math
+import os
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
@@ -784,6 +788,41 @@ def test_an_oversized_scene_key_is_skipped_and_its_neighbour_kept() -> None:
     numbers, labels = listed.scene_options()
     assert lighting.lightscene_active_scene_option("1e5000", numbers, labels) is None
     assert listed.decode("activeScene", "1e5000") is None
+
+
+def test_an_unlimited_interpreter_keeps_the_scene_list() -> None:
+    """Review L.5c-final item 1: ``sys.get_int_max_str_digits() == 0`` means *no limit*.
+
+    An interpreter started with ``PYTHONINTMAXSTRDIGITS=0`` read as a bound of
+    zero digits refused every id, so the whole list — the valid neighbour of
+    an oversized key included — read as empty.  The bound now falls back to
+    CPython's default; a fresh interpreter, since the setting is read at start.
+    """
+    probe = (
+        "from aioloxone.controls import lighting\n"
+        "lookup = lighting.lightscene_scene_lookup({'sceneList': {'1e5000': 'Oversized', '1': 'Whole'}})\n"
+        "assert lookup == (('1',), ('Whole',)), lookup\n"
+        "assert lighting.lightscene_active_scene_option(1, *lookup) is not None\n"
+    )
+    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+    completed = subprocess.run(
+        [sys.executable, "-c", probe], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_a_float_scene_reads_under_a_trapping_decimal_context() -> None:
+    """Review L.5c-final item 2: the exact float conversion is intentional.
+
+    ``Decimal(1.0)`` signals ``FloatOperation``, and a caller whose decimal
+    context traps it saw ``decode("activeScene", 1.0)`` raise; the reader
+    converts a float with ``Decimal.from_float`` now.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1": "Whole"}})
+    with decimal.localcontext() as context:
+        context.traps[decimal.FloatOperation] = True
+        assert listed.decode("activeScene", 1.0) == 1
+        assert listed.decode("activeScene", 1.5) is None
 
 
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:
