@@ -218,7 +218,7 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   token was passed; failing that it **generates** 128 random bits
   (`commands.new_client_uuid`, printed Loxone 8-4-4-16) at construction
   and keeps them for the session
-  (`session.py:MiniserverSession.__init__`, `resolved_uuid or
+  (`session.py:MiniserverClient.__init__`, `resolved_uuid or
   new_client_uuid()`). The id travels into `getjwt` and is written back
   into every `TokenChanged`
   (`session.py:_on_auth_event`), which is what makes a restart re-use
@@ -426,10 +426,11 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
     364-byte text that is not JSON: base64 of 17 AES blocks, so the
     whole `LL` reply was encrypted with the session key, not only its
     value (`LIVE-CHECKS.md` `LC-R.2a-1`, result "Fail — a third shape,
-    fixed"). `MiniserverSession._whole_fenc_reply` decrypts such a text only
-    while an `fenc` command is outstanding, and routes the plaintext
-    reply. A text that still does not parse — or that arrives with no
-    `fenc` command waiting or no session key — is discarded as
+    fixed"). `MiniserverClient._whole_fenc_reply` — the concrete class;
+    `MiniserverSession` is the contract it implements — decrypts such a
+    text only while an `fenc` command is outstanding, and routes the
+    plaintext reply. A text that still does not parse — or that arrives
+    with no `fenc` command waiting or no session key — is discarded as
     unsolicited (`session.py:_route_text`), never turned into a
     failure.
   - **The value alone — §7.7's accepted reading, not an observation
@@ -443,7 +444,14 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
     `_decode_reply`). An **invalid nonempty encrypted success value** on
     this routed path is `fenc-reply-unusable`, never an empty success; a
     non-200 reply whose value does not decrypt is passed through as it
-    arrived, because its code already says what happened.
+    arrived, because its code already says what happened. Where that
+    error can be raised is narrow: the reply must have been routed to a
+    waiting command, that command's form must be `fenc`, the value must
+    be a nonempty string, a session key must exist, and the code must be
+    `200` (`session.py:_decode_reply`); every other combination returns
+    the reply untouched. A text the whole-envelope branch cannot read
+    leaves the waiting request outstanding rather than failing it, so the
+    caller still times out on it (`session.py:_request`).
   - Spec §7.7 describes the value-only shape only; the whole-envelope
     shape the code also handles is missing there. Recorded in
     `docs/rework/reports/WP-L.6.md` under "code vs spec".
@@ -496,7 +504,7 @@ the log. Recorded in `docs/rework/reports/WP-L.6.md` under "code vs
 spec".
 
 **The one exception is the persistence event, and it is deliberate.**
-`MiniserverSession` forwards the machine's `TokenChanged` to
+`MiniserverClient` forwards the machine's `TokenChanged` to
 `subscribe_events`, with the transport's own client id filled in
 (`session.py:_on_auth_event`), so that event's `TokenData.token` **is the
 raw token text** and does reach an event subscriber. That is the
