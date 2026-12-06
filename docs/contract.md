@@ -375,7 +375,11 @@ fields are not known to be free of personal text, so `redacted_payload`
 raises instead of passing them through verbatim. A registered owner whose
 record publishes by allow-list emits only its listed fields; an unlisted
 field — including one the record grows later — carries the marker, so the
-shape is kept and nothing new travels without a registration. And a
+shape is kept and nothing new travels without a registration. The
+credential and address records — `TokenData`, the API-key probe result, the
+dial target, the NFC access record, the session key and the salt — publish
+by allow-list too, each listing exactly what its debug `repr` shows (fix
+round P.5b); the resolved `Target` publishes by its marks. And a
 dataclass field named on the never-shown floor — `name`, `title`, `message`,
 `user`, `ip`, `mac`, `host`, `serial`, `snr` — is marked under **every**
 owner. The floor is about record fields only: the keys of plain JSON data

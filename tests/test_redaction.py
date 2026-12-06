@@ -1142,3 +1142,39 @@ def test_the_never_shown_floor_applies_to_dataclass_fields_only() -> None:
     assert redact(states)["controls"][UUID]["states"] == {"message": UUID, "user": UUID}
     # SR-7.5's own marks still hold on plain data: the floor is not how they work.
     assert redact({"rooms": {UUID: {"name": SENTINEL}}})["rooms"][UUID]["name"] == REDACTION_MARKER
+
+
+def _mark_table_records() -> list[type[object]]:
+    """The six records that published by hide-list until fix round P.5b (G4)."""
+    from aioloxone.controls.security import NfcAccessEvent
+    from aioloxone.protocol.crypto import Salt, SessionKey
+    from aioloxone.transport.cloud import DialTarget
+    from aioloxone.transport.http import ApiKeyInfo
+
+    return [TokenData, ApiKeyInfo, DialTarget, NfcAccessEvent, Salt, SessionKey]
+
+
+@pytest.mark.parametrize("cls", _mark_table_records(), ids=lambda cls: cls.__name__)
+def test_a_field_a_consumer_subclass_adds_to_a_secret_record_carries_the_marker(cls: type[object]) -> None:
+    """Every registered record with credentials or addresses publishes by allow-list.
+
+    A consumer's ``@dataclass`` subclass regenerates the repr, but it still
+    resolves to the base's owner; the field it adds — a password, a code, an
+    address — must arrive as the marker, not verbatim.
+    """
+    from dataclasses import field, make_dataclass
+
+    params = cast("Any", cls).__dataclass_params__
+    grown_cls = make_dataclass(
+        f"Grown{cls.__name__}",
+        [("grown", str, field(default="GROWN-SENTINEL"))],
+        bases=(cls,),
+        frozen=params.frozen,
+    )
+    probe = _probe(grown_cls)
+    assert owner_of(probe) == owner_of(_probe(cls))
+    payload = redact(probe)
+    assert payload["grown"] == REDACTION_MARKER
+    # What the record's own repr shows is exactly what its payload shows.
+    shown = {name for name, value in payload.items() if value != REDACTION_MARKER}
+    assert all(f"PERSONAL-{name}-SENTINEL" in repr(_probe(cls)) for name in shown), shown

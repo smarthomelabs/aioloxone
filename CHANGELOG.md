@@ -48,7 +48,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   RGB light scenes, wallbox sessions, radio details and options, intercom
   outputs, stream addresses, parsed URLs, discovered Miniservers among them
   — now print a hiding representation and have no payload at all until
-  someone registers the fields that may travel. A radio's out-of-range
+  someone registers the fields that may travel. The token, the API-key
+  probe result, the dial target, the NFC access record, the session key and
+  the salt publish by allow-list too, so a field your own subclass of one of
+  them adds arrives as the marker rather than verbatim. A radio's out-of-range
   error names the control by its action uuid instead of its project name.
 
 ### Changed

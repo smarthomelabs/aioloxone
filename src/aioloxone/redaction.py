@@ -206,10 +206,11 @@ _NEVER_SHOWN_FIELD_NAMES: Final[frozenset[str]] = frozenset(
 #: registered owner is **refused** outright, and a record whose owner is
 #: allow-listed here emits **only what is listed** — anything else carries
 #: the marker, so a field added later is hidden until its owner lists it.
-#: The owners listed here are exactly the records the recorder
+#: The owners listed here are the records the recorder
 #: (:mod:`aioloxone.testing`) and the integration's diagnostics export
-#: consume; everything else has no payload until someone registers one and
-#: a reviewer says which of its fields may travel. Marked fields of a
+#: consume, plus the credential and address records of `_SECRET_FIELDS`
+#: and the NFC access record; everything else has no payload until someone
+#: registers one and a reviewer says which of its fields may travel. Marked fields of a
 #: listed owner still print as the marker (``control.name`` stays marked
 #: although ``control`` lists what it shows).
 _ALLOWED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
@@ -291,6 +292,17 @@ _ALLOWED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "restrictions": frozenset({"bits"}),
     "format_info": frozenset({"kind", "precision", "unit"}),
     "weather_server_info": frozenset({"formats", "states"}),
+    # The records whose secrets and addresses `_SECRET_FIELDS` and the NFC
+    # group mark (fix round P.5b, G4): each lists exactly what its own debug
+    # repr shows, so a field a subclass adds — a password, a code, an
+    # address — carries the marker instead of travelling verbatim. The marks
+    # stay: they are how `is_marked` answers for these owners.
+    "token_data": frozenset({"client_uuid", "hash_alg", "token_rights", "unsecure_password", "valid_until"}),
+    "api_key_info": frozenset({"https_status", "is_in_trust", "local", "version"}),
+    "dial_target": frozenset({"scheme"}),
+    "nfc_access_event": frozenset({"output", "ts", "type"}),
+    "salt": frozenset({"created", "uses"}),
+    "session_key": frozenset(),
 }
 
 
