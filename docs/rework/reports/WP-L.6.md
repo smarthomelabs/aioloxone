@@ -8,7 +8,9 @@ one docstring named by m19 changed. No LAN, no reference projects, no
 Findings from `~/github/wt/P.0/reports/aioloxone-review.md` (read in
 full before touching anything): M17, M18, m6, m19.
 Fix round: `~/github/wt/P.0/reports/L.6-review.md` — items 1–16, see
-"L.6b" at the end.
+"L.6b" at the end. Second fix round:
+`~/github/wt/P.0/reports/L.6b-review.md` — items 1–13, see "L.6c" at the
+end.
 
 ## Commits
 
