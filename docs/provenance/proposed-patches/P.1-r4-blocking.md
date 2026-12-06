@@ -2,11 +2,11 @@
 
 Text-only proposal (WP-P.1, owner decision). Nothing here is applied by the
 package. The exact diff is
-`docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` — **rev 3**,
-superseding revs 1 and 2 — and is reproduced below. Apply it with
+`docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch` — **rev 4**,
+superseding revs 1 to 3 — and is reproduced below. Apply it with
 `git apply` (a hand-rolled `patch -p1` may reject the context lines). Base:
-branch `wp/P.1-provenance-zero` at `08ce206`; the three files it touches are
-byte-identical on `main` `e4ecd1f`, and it applies there too.
+`main` `e4ecd1f`; the three files it touches are byte-identical on branch
+`wp/P.1-provenance-zero`, and it applies there too.
 
 Rev 2 fixed three defects of rev 1: the hook never passed `--prerewrite`; the
 history corpus was pinned to a branch-only commit (now
@@ -16,8 +16,10 @@ defect the P.1c review found in rev 2 (N2): the CI step set
 `PROVENANCE_ALLOW_MISSING_REFS`, and the text said that opt-out could only
 excuse the two external refs. It excuses **every** unreadable ref: with a dead
 history pin the history ref was skipped as well and the similarity summary
-read `skipped`. The CI step now names its corpus explicitly and sets no
-opt-out.
+read `skipped`. Rev 3 described the fix but its `ci.yaml` hunk still
+carried the rev 2 opt-out (P.1d review, B-1). Rev 4 is the fix in the diff
+itself: the CI step names its corpus explicitly with `PROVENANCE_REFS` and
+sets no opt-out.
 
 ## Why now
 
@@ -66,20 +68,23 @@ in the protected scan scripts. R.4 turns the gate from information into a wall.
    blocking run; only `PROVENANCE_ALLOW_MISSING_REFS`, which excuses every
    unreadable ref and prints that it did, turns it into a skip.
 
-## The CI step, measured (scratch clone, patch applied)
+## The CI step, measured (scratch clone of `main`, rev 4 applied)
 
-Command as the step runs it, from the clone root, no reference checkout
-(`AILOXONE_REFERENCE_REPOSITORY` pointing nowhere), no opt-out in the
-environment, `PROVENANCE_GATE=blocking`:
+The step was read out of the patched `ci.yaml` and run as written: its `env`
+block (`PROVENANCE_JSON_DIR`, `PROVENANCE_GATE`, `PROVENANCE_REFS` with
+`${{ github.workspace }}` replaced by the clone root) and its `run` line,
+with `PROVENANCE_ALLOW_MISSING_REFS` unset. For the dead-pin row only the
+pin inside `PROVENANCE_REFS` was replaced:
 
-| `PROVENANCE_REFS` | result |
+| pin in `PROVENANCE_REFS` | result |
 |---|---|
-| `history=<clone>@e4ecd1f…:legacy` | `reference history@e4ecd1f…:legacy` read; `scan similarity: ran, flagged 0`; `scan prerewrite: ran, flagged 18`; `scan citations: ran, flagged 18`; exit 1 |
-| `history=<clone>@0123456…:legacy` (a pin that does not exist) | `run_gate: blocking mode refuses to run with a configured reference missing:` naming the history ref; no scan runs; exit 1 |
+| `e4ecd1f…` (as written) | `scan similarity: ran, flagged 0`; `scan prerewrite: ran, flagged 15`; `scan citations: ran, flagged 18`; `provenance gate: blocking mode, exit 1` (prerewrite and citations as on `main` with its own list) |
+| `0123456789abcdef0123456789abcdef01234567` (not in the repository) | `run_gate: blocking mode refuses to run with a configured reference missing:` naming the history ref; no scan runs; exit 1 — it **fails**, it does not skip |
 
 ## State of blocking mode at delivery — not green
 
-Measured on this branch at `08ce206` (`--blocking --prerewrite 7de6aed`,
+Measured on this branch at `08ce206` and again at `7ea7857` with the rev 4
+list, same numbers (`--blocking --prerewrite 7de6aed`,
 targets `src tests`, all three refs readable, exit code 1 in both runs):
 
 | allow-list | similarity | prerewrite | citations |
@@ -109,19 +114,24 @@ entries ruled on by the owner.
 ## Exact diff — 49-p1-r4-blocking-gate.patch
 
 ```diff
-# P.1 patch 49 (rev 3) — make the provenance gate blocking (R.4).
+# P.1 patch 49 (rev 4) — make the provenance gate blocking (R.4).
 # Apply with: git apply docs/provenance/proposed-patches/49-p1-r4-blocking-gate.patch
 # (git apply; a hand-rolled `patch -p1` may reject the context lines).
-# Base: branch wp/P.1-provenance-zero at 08ce206; the three files it touches are
-# byte-identical on main e4ecd1f, and it applies there too.
+# Base: main e4ecd1f; the three files it touches are byte-identical on branch
+# wp/P.1-provenance-zero, and it applies there too. Context: two lines, three
+# in the run_gate.sh hunk so that every hunk ends on a non-blank line.
 #
-# Rev 3 changes one thing against rev 2 (P.1c review, N2): rev 2 set
-# PROVENANCE_ALLOW_MISSING_REFS on the CI step and said the opt-out could only
-# excuse the two external refs. It excuses every unreadable ref: with a dead
-# history pin the history ref was skipped too and the similarity scan read
-# "skipped". The CI step now names its corpus explicitly instead —
-# PROVENANCE_REFS="history=<workspace>@<pin>:legacy" — and sets no opt-out, so
-# an unreadable pin fails the step before any scan runs.
+# Rev 2 set PROVENANCE_ALLOW_MISSING_REFS on the CI step and said the opt-out
+# could only excuse the two external refs. It excuses every unreadable ref:
+# with a dead history pin the history ref was skipped too and the similarity
+# scan read "skipped" (P.1c review, N2). Rev 3 described the fix in this header
+# but still carried the rev 2 ci.yaml hunk (P.1d review, B-1). Rev 4 is the
+# fix: the CI step names its corpus explicitly —
+# PROVENANCE_REFS="history=${{ github.workspace }}@<pin>:legacy" — and sets no
+# opt-out, so an unreadable pin fails the step before any scan runs. Measured
+# by running the step as this patch writes it, on main with the patch applied:
+# real pin "scan similarity: ran, flagged 0"; unreadable pin "blocking mode
+# refuses to run with a configured reference missing", exit 1.
 #
 # What the patch does:
 #   * prek hook: PROVENANCE_GATE=blocking, --prerewrite 7de6aed (hook args do
@@ -159,11 +169,10 @@ entries ruled on by the owner.
 # findings visible in the scan output or after they are worked off.
 
 diff --git a/.github/workflows/ci.yaml b/.github/workflows/ci.yaml
-index 97e6502..38f4f37 100644
+index 97e6502..0478bae 100644
 --- a/.github/workflows/ci.yaml
 +++ b/.github/workflows/ci.yaml
-@@ -151,10 +151,18 @@ jobs:
-         with:
+@@ -152,8 +152,10 @@ jobs:
            python-version: ${{ env.DEFAULT_PYTHON }}
        - run: uv sync --group dev
 -      - name: Provenance gate (report-only)
@@ -172,23 +181,15 @@ index 97e6502..38f4f37 100644
            PROVENANCE_JSON_DIR: provenance
 -        run: uv run --no-sync scripts/provenance/run_gate.sh
 +          PROVENANCE_GATE: blocking
-+          # This runner has no PyLoxone checkout, so exactly the two external
-+          # refs (reference, reference-current) can be missing here; the
-+          # history ref resolves from the fetched objects (fetch-depth: 0) and
-+          # the pre-rewrite scan reads the pin from this repository. The opt-out
-+          # therefore only ever excuses those two refs, and run_gate.sh prints
-+          # that the variable was set and names every ref it skipped.
-+          PROVENANCE_ALLOW_MISSING_REFS: "1"
++          PROVENANCE_REFS: "history=${{ github.workspace }}@e4ecd1f02160f0cd9a4196d3648641304d01b289:legacy"
 +        run: uv run --no-sync scripts/provenance/run_gate.sh --prerewrite "$(cat docs/provenance/prerewrite-rev)"
        - uses: actions/upload-artifact@v5
          if: always()
-         with:
 diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
 index b4f93a6..05006fa 100644
 --- a/.pre-commit-config.yaml
 +++ b/.pre-commit-config.yaml
-@@ -91,12 +91,18 @@ repos:
-         pass_filenames: false
+@@ -92,10 +92,16 @@ repos:
          files: ^(AGENTS\.md|.*/AGENTS\.md|CLAUDE\.md|\.github/|\.agents/|\.claude/|opencode\.json|\.gemini/|\.gitignore|tests/meta/)
 
 +      # The --prerewrite value must equal docs/provenance/prerewrite-rev; hook
@@ -206,7 +207,6 @@ index b4f93a6..05006fa 100644
 +          PROVENANCE_GATE: blocking
 
        - id: pytest-fast
-         name: pytest (fast subset, no network)
 diff --git a/scripts/provenance/run_gate.sh b/scripts/provenance/run_gate.sh
 index 1738c33..9c1a204 100755
 --- a/scripts/provenance/run_gate.sh
