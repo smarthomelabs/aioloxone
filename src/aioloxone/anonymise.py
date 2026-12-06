@@ -1,11 +1,18 @@
-"""Deterministic anonymiser for structure files and recorded wire frames.
+"""Deterministic, best-effort anonymiser for structure files and recorded wire frames.
 
-A real-house capture can only become a corpus entry (``docs/corpus.md``) once
-nothing in it identifies the house: ``AGENTS.md`` rule 2 lists what may never
-be committed — names, rooms, users, serials, MACs, IPs, hostnames, NFC codes.
+**A best-effort local tool.** It exists for one person who wants to share a
+recording of their own Miniserver by their own choice — with a maintainer,
+in a bug report. It lowers what such a recording gives away; it does not
+prove that nothing identifying is left, and its output is reviewed by that
+person (``scripts/record-checklist.md``) before it leaves their machine.
+**A recording of real hardware is never committed to this repository**, not
+even anonymised: the corpus is synthetic only (owner decision 2026-12-06).
+The known limits are listed at the end of this docstring.
+
 :class:`Anonymiser` rewrites a structure document and the frames recorded
 next to it so they keep their *shape* and their internal consistency while
-losing their identity:
+losing their identity (``AGENTS.md`` rule 2 lists what must not leak —
+names, rooms, users, serials, MACs, IPs, hostnames, NFC codes):
 
 * **uuids** are remapped through a keyed hash of the seed: one original always
   maps to one replacement, the Loxone ``8-4-4-16`` shape (and the RFC
@@ -27,9 +34,12 @@ losing their identity:
   ``type``, a category ``type``), a number of its documented shape (integral,
   in range: a rating 0 to 10, restriction bits 0 to 63, a statistic frequency 0 to 12,
   …), a printf format, a unit, a custom icon ``Icons/<uuid>.png``; a name or
-  free text becomes a pseudonym. A state-map key stays only when the spec
-  documents it for that position — for a control, for the control's own
-  ``type`` — and any other state name becomes a pseudonym. A control's
+  free text becomes a pseudonym. A state-map key stays only when a state
+  table of the controls spec lists it for the control's own ``type`` (never
+  a command word or a detail field, review P.11c item 1), and any other
+  state name becomes a pseudonym. Each accepted binding gets its role from
+  its own name on an accepted path; a uuid bound under several names keeps
+  the most restrictive one, and a list binding never keeps its values. A control's
   ``details`` block is left out whole (camera and intercom details carry
   ``user``/``pass``);
 * **serial and MAC** become a synthetic ``504F94…`` value (the serial is the
@@ -66,6 +76,23 @@ alone, so two recordings of one house anonymise consistently.
 validates a structure output against the same schema the rewrite used, and
 raises :class:`AnonymiserLeakError` — naming only the *kinds* and counts,
 never an original. :meth:`Anonymiser.report` gives the same shape of counts.
+
+Known limits (what the review of a recording must still look for):
+
+* a value-table number of a *documented* state is kept as it is — the spec
+  gives no range per state, so a coordinate or a code stored in such a state
+  survives; only location states by name are zeroed;
+* a text that is a short number with an allowed unit or a clock time is kept
+  for a documented state — ``51.05`` or a four-digit code with a unit is not
+  told apart from a measurement;
+* a longitude written with a ``W`` (or ``s``) hemisphere letter and no degree
+  sign reads as watts (seconds) and is kept;
+* names the structure never defines, postal addresses, licence plates,
+  spelled-out e-mail addresses, tokens and base64 blobs inside text that is
+  kept (a frame's text, a documented reading) are not recognised;
+* the weather table's forecast is kept (owner ruling 2026-12-06);
+* the self-check scans for the shapes this module knows and the originals it
+  saw; it cannot find what neither describes.
 
 This module is pure: no I/O, no clock, no logging.
 """
@@ -136,7 +163,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "4"
+ANONYMISER_VERSION: Final[str] = "5"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
