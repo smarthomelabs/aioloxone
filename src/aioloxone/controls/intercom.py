@@ -424,10 +424,23 @@ class IntercomV2(Control):
         """Return the pushbutton outputs (ids 0-N) [D §IntercomV2 3624-3625]."""
         return _outputs(self)
 
+    @staticmethod
+    def answers(raw: object) -> tuple[str, ...]:
+        """Decode the live ``answers`` state payload (see :func:`_answer_texts`).
+
+        Finding L-M15: this used to be a property reading ``self.states``,
+        which the parser only ever fills with ``name → uuid`` text
+        (structure §SR-4.1), so the decoder never saw a payload and the
+        property always returned ``()``.  The push API hands the subscribed
+        state value straight to this decoder; :attr:`answers_state_uuid`
+        names the state to subscribe to.
+        """
+        return _answer_texts(raw)
+
     @property
-    def answers(self) -> tuple[str, ...]:
-        """Return the answer texts (see :func:`_answer_texts`)."""
-        return _answer_texts(self.states.get(_ANSWERS_STATE))
+    def answers_state_uuid(self) -> str | None:
+        """Return the uuid of the ``answers`` state [D §IntercomV2 3581-3582]."""
+        return self.states.get(_ANSWERS_STATE) or None
 
     @property
     def address_state_uuid(self) -> str | None:

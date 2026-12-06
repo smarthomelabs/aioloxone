@@ -2583,7 +2583,7 @@ class Ventilation(Control):
         """The block's own airflow modes."""
         return ventilation_modes(self.details)
 
-    def command_timer(self, interval_seconds: int, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
+    def command_timer(self, interval_seconds: float, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
         """Build the timed override that is the only documented speed writer.
 
         The mode id must be one of this block's `details.modes` and the profile

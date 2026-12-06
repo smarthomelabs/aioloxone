@@ -10,9 +10,8 @@ from __future__ import annotations
 
 import inspect
 import json
-from dataclasses import replace
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -37,7 +36,7 @@ from aioloxone.controls.intercom import (
 )
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.structure import parse_structure
-from aioloxone.structure.model import Control, JsonValue
+from aioloxone.structure.model import Control
 from fixtures import (
     REPOSITORY_ROOT,
     load_synthetic_house,
@@ -94,17 +93,14 @@ def pushbutton(action: str, *, name: str = "Demo Output", active: str | None = "
     )
 
 
-def v2_with_answers(payload: object) -> IntercomV2:
-    """Return an ``IntercomV2`` whose ``answers`` state carries ``payload``.
+def v2_with_answers(payload: object) -> tuple[str, ...]:
+    """Decode ``payload`` the way the push API hands the ``answers`` state.
 
-    The answer array is a live payload: the structure file keeps ``name → uuid``
-    text in ``states`` (structure §SR-4.1 reads only those), so the shapes the
-    decoder tolerates cannot arrive through :func:`make_control`. The control
-    still comes from the fixture and the parse; only the state value is the one
-    the push API would hand the property.
+    ``answers`` is a static decoder (finding L-M15): it used to be a property
+    reading the structure-file ``states`` map, which only ever holds
+    ``name → uuid`` (structure §SR-4.1), so it could never see a payload.
     """
-    live = replace(control("IntercomV2"), states={"answers": cast("JsonValue", payload)})
-    return cast("IntercomV2", live)
+    return IntercomV2.answers(payload)
 
 
 def dyndns_host(ip: str, serial: str, cloud_domain: str) -> str:
@@ -309,19 +305,28 @@ def test_v2_address_state_and_direct_stream() -> None:
 )
 def test_v2_answers_accept_the_documented_and_tolerated_shapes(payload: object) -> None:
     """Every delivered shape yields the same two texts [I — LC-A.10-6]."""
-    assert v2_with_answers(payload).answers == ("Welcome", "Come back later")
+    assert v2_with_answers(payload) == ("Welcome", "Come back later")
 
 
 def test_v2_answers_yield_nothing_for_uuid_only_entries() -> None:
     """A uuid-only entry carries no text; a plain string is one answer."""
     uuid_entry = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
-    assert v2_with_answers([uuid_entry, "Hello"]).answers == ("Hello",)
-    assert v2_with_answers("Hello there").answers == ("Hello there",)
-    assert v2_with_answers("[broken").answers == ("[broken",)
-    assert v2_with_answers({"value": "Only"}).answers == ("Only",)
-    assert control("IntercomV2", states={"answers": ""}).answers == ()
-    assert v2_with_answers([{"uuid": uuid_entry}]).answers == ()
-    assert control("IntercomV2").answers == ()
+    assert v2_with_answers([uuid_entry, "Hello"]) == ("Hello",)
+    assert v2_with_answers("Hello there") == ("Hello there",)
+    assert v2_with_answers("[broken") == ("[broken",)
+    assert v2_with_answers({"value": "Only"}) == ("Only",)
+    assert v2_with_answers("") == ()
+    assert v2_with_answers([{"uuid": uuid_entry}]) == ()
+    assert v2_with_answers(uuid_entry) == (), "a states-map uuid is not an answer payload (L-M15)"
+
+
+def test_answers_state_uuid_names_the_live_state() -> None:
+    """The control exposes the uuid of the answers state, not a payload
+    (finding L-M15; [D §IntercomV2 3581-3582])."""
+    uuid_value = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    assert control("IntercomV2", states={"answers": uuid_value}).answers_state_uuid == uuid_value
+    assert control("IntercomV2", states={"answers": ""}).answers_state_uuid is None
+    assert control("IntercomV2").answers_state_uuid is None
 
 
 # -------------------------------------------------------------------------------------------
@@ -595,17 +600,17 @@ def test_a_video_section_wins_over_a_top_level_stream_url() -> None:
 
 def test_an_object_delivered_as_text_is_parsed() -> None:
     """Answer text that arrives as a JSON object string is parsed, not echoed."""
-    assert v2_with_answers('{"answer": "Hi"}').answers == ("Hi",)
-    assert v2_with_answers("{not json").answers == ("{not json",)
+    assert v2_with_answers('{"answer": "Hi"}') == ("Hi",)
+    assert v2_with_answers("{not json") == ("{not json",)
 
 
 def test_an_answer_text_must_be_text() -> None:
     """A non-text answer field carries no text and is skipped, not coerced."""
-    assert v2_with_answers([{"answer": 5}, "ok"]).answers == ("ok",)
+    assert v2_with_answers([{"answer": 5}, "ok"]) == ("ok",)
 
 
 def test_only_the_id_shape_is_dropped_from_the_answers() -> None:
     """An entry is an id only when every group is hex of the documented width [structure §SR-4.3]."""
     hex_id = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
     wrong_shape = "zzzzzzzz-1234-5678-9012345678901234"
-    assert v2_with_answers([hex_id, wrong_shape]).answers == (wrong_shape,)
+    assert v2_with_answers([hex_id, wrong_shape]) == (wrong_shape,)
