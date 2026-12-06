@@ -554,3 +554,15 @@ def test_a_non_string_control_still_yields_an_empty_control_field() -> None:
     assert isinstance(reply, LLResponse)
     assert reply.control == ""
     assert reply.code == 200
+
+
+def test_a_command_route_repr_never_shows_the_raw_segments() -> None:
+    """L.7c review item 1: a secured command's argument is a secret (auth §7.4a, §9.1).
+
+    A route reaches log lines and test failure output through its ``repr``,
+    so the raw segments stay out of it; the segments themselves stay readable.
+    """
+    planted = "PLANTED0VISUHASH0ABCDEF"
+    route = ll_module.command_route(f"jdev/sps/ios/{planted}/0b734138-037d-034e-ffff403fb0c34b9e/pulse")
+    assert planted not in repr(route)
+    assert planted in route.segments

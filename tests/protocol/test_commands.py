@@ -28,7 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from aioloxone.errors import LoxoneProtocolError
-from aioloxone.protocol import commands
+from aioloxone.protocol import commands, ll
 from aioloxone.protocol.commands import (
     COMMAND_ENCRYPTION_FORM,
     authwithtoken,
@@ -567,6 +567,202 @@ def test_routing_is_case_insensitive_on_words_and_routes_but_not_on_arguments() 
     assert correlation_key(f"DEV/SPS/IO/{UUID}/On") == f"io:{UUID.lower()}"
 
 
+@pytest.mark.parametrize("control", ["", "/", "salt/1a2b", "nextSalt/1a2b/3c4d"])
+def test_an_echo_of_nothing_usable_raises_in_both_readings(control: str) -> None:
+    """§7.4 step 5 and §7.4a: word and key refuse an echo with no route.
+
+    A slash-only echo is as route-less as an empty one; a silent empty word or
+    key would route the reply on nothing instead of the unsolicited-reply
+    diagnostic.
+    """
+    for extractor in (command_word_of_control, correlation_key):
+        with pytest.raises(LoxoneProtocolError) as caught:
+            extractor(control)
+        assert caught.value.reason == "unroutable-control"
+
+
+@pytest.mark.parametrize(
+    ("control", "expected"),
+    [
+        ("/dev/sps/version", "version"),
+        ("dev/sps//status", "status"),
+        (f"//jdev/sps/io/{UUID}/on", f"io:{UUID.lower()}"),
+        (f"salt/4f3a//nextSalt/77aa/99bb//dev/sps/io/{UUID}/on", f"io:{UUID.lower()}"),
+    ],
+)
+def test_the_correlation_key_reads_the_route_exactly_as_the_word_does(control: str, expected: str) -> None:
+    """§7.4/§7.4a: the word search and the argument slots are one reading, not two parsers.
+
+    The word is located through a view in which empty segments carry no
+    content, so a leading separator or an empty slot is invisible there: the
+    old second parse kept them and answered the empty string for
+    ``/dev/sps/version`` and ``dev/sps//status`` while the word extraction
+    answered ``version`` and ``status``, and the transport registers the word
+    and the key separately, so the split misroutes the reply instead of
+    failing loudly. Locating the word is the only place separators collapse:
+    command *arguments* are addressed by slot (§7.4a, "uuid = segment 4"), so
+    an empty argument slot is read as empty — see
+    ``test_an_io_echo_with_an_empty_or_missing_uuid_slot_is_unroutable``.
+    """
+    word = command_word_of_control(control)
+    assert correlation_key(control) == expected
+    assert expected.split(":", 1)[0] == word
+
+
+def test_the_correlation_key_reads_the_route_once_per_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§10.5: word and identity come out of one segment reading — the spy proves no second pass.
+
+    The L.7b key called ``command_word_of_control`` (one parse) and then
+    ``command_route_segments`` (a second) for a single ``correlation_key``.
+    The key now takes the word, its slot and the argument slots from one
+    :func:`aioloxone.protocol.ll.command_route` call, so the spy must see
+    exactly one read per key.
+    """
+    calls: list[str] = []
+    real = ll.command_route
+
+    def spy(control: str) -> ll.CommandRoute:
+        calls.append(control)
+        return real(control)
+
+    monkeypatch.setattr(ll, "command_route", spy)
+    assert correlation_key("/dev/sps/version") == "version"
+    assert correlation_key(f"dev/sps/io/{UUID}/on") == f"io:{UUID.lower()}"
+    assert calls == ["/dev/sps/version", f"dev/sps/io/{UUID}/on"]
+
+
+# ---------------------------------------------------------------- §7.4 one extraction
+
+#: Every documented ``control`` echo with its §7.4 word and its §7.4a
+#: correlation key: every §6.9 auth word and every §7.4 step 3 word in both
+#: accepted ``dev``/``jdev`` spellings (step 2: accepting the ``jdev`` echo
+#: is this library's tolerance [P — the documented echo carries ``dev``,
+#: D v16 p. 13], so every ``jdev`` row below is [P]), the control families
+#: on the ``io``/``ios`` route with one row per action their control specs
+#: document (§controls README: the route is the family-independent
+#: ``<uuidAction>`` form, so the family is invisible to extraction beyond the
+#: action slot), the step 4 un-prefixed route, the step 1 envelopes (alone,
+#: stacked, in place of each other), an echo whose uuid slot is empty (the
+#: word stands, the key refuses — §7.4a slots are positional, L.7c), and the
+#: step 5 shapes that address nothing (expectation ``raise:<reason>``). The
+#: oracle is literal data: word and key are never computed by the code under
+#: test.
+DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
+    # The §7.4 step 3 words, both spellings; the key of a non-io/ios echo is
+    # the word itself (§7.4a's last row).
+    ("dev/sys/getkey2/test-user", "getkey2", "getkey2"),
+    ("jdev/sys/getkey2/test-user", "getkey2", "getkey2"),
+    ("dev/sys/keyexchange/AP9c/v+/fw==", "keyexchange", "keyexchange"),
+    ("jdev/sys/keyexchange/AP9c/v+/fw==", "keyexchange", "keyexchange"),
+    ("dev/sys/getkey", "getkey", "getkey"),
+    ("jdev/sys/getkey", "getkey", "getkey"),
+    ("dev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    ("jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    ("dev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc", "enc"),
+    ("jdev/sys/enc/+o7yNmz7L2jkZooiaDndlXmPZ2rH8PsPk%2BfVtR%2FU2YU%3D", "enc", "enc"),
+    ("dev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc", "fenc"),
+    ("jdev/sys/fenc/UkVQTEFDRU1FTlQ=", "fenc", "fenc"),
+    ("dev/sps/enablebinstatusupdate", "enablebinstatusupdate", "enablebinstatusupdate"),
+    ("jdev/sps/enablebinstatusupdate", "enablebinstatusupdate", "enablebinstatusupdate"),
+    ("dev/sps/LoxAPPversion3", "loxappversion3", "loxappversion3"),
+    ("jdev/sps/LoxAPPversion3", "loxappversion3", "loxappversion3"),
+    # The §6.9 auth words step 3's example list does not name, both spellings.
+    ("dev/sys/getvisusalt/test-user", "getvisusalt", "getvisusalt"),
+    ("jdev/sys/getvisusalt/test-user", "getvisusalt", "getvisusalt"),
+    ("dev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken", "checktoken"),
+    ("jdev/sys/checktoken/TOKEN-HASH-PLACEHOLDER/test-user", "checktoken", "checktoken"),
+    ("dev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken", "refreshtoken"),
+    ("jdev/sys/refreshtoken/TOKEN-HASH-PLACEHOLDER/test-user", "refreshtoken", "refreshtoken"),
+    ("dev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken", "killtoken"),
+    ("jdev/sys/killtoken/TOKEN-HASH-PLACEHOLDER/test-user", "killtoken", "killtoken"),
+    ("dev/SYS/Refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt", "refreshjwt"),
+    ("jdev/sys/refreshjwt/TOKEN-HASH-PLACEHOLDER/test-user", "refreshjwt", "refreshjwt"),
+    # A §6.9 word with no documented route at all: gettoken acquisition is
+    # unspecified (§4.9), so this is the classifier's word on a synthetic
+    # step 4 shape [P] — present so the word set stays enumerated.
+    ("gettoken/TOKEN-HASH-PLACEHOLDER/test-user", "gettoken", "gettoken"),
+    # The step 4 un-prefixed route [D v16 p. 31]: it is literally sent without
+    # a prefix, so no prefixed spelling of it is a documented shape.
+    ("authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user", "authwithtoken", "authwithtoken"),
+    # Control families on the io route: the word is io whatever the family,
+    # because the route is family-independent (§controls README); the action
+    # slot is what each family's spec documents, one row per documented
+    # action below, and the key carries the control identity (§7.4a).
+    # Read-only families (`LevelSensor`, `InfoOnlyAnalog`, `InfoOnlyDigital`,
+    # `InfoOnlyText`, a weather field) own no command route: no action is
+    # ever echoed for them, so they are absent here by rule, not by omission.
+    (f"dev/sps/io/{UUID}/on", "io", f"io:{UUID.lower()}"),  # Switch
+    (f"jdev/sps/io/{UUID}/off", "io", f"io:{UUID.lower()}"),  # Switch
+    (f"dev/sps/io/{UUID}/up", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/stop", "io", f"io:{UUID.lower()}"),  # Jalousie, ventilation, irrigation
+    (f"dev/sps/io/{UUID}/75.5", "io", f"io:{UUID.lower()}"),  # Dimmer set position [D §Dimmer 2463-2464]
+    (f"jdev/sps/io/{UUID}/changeTo/ID12", "io", f"io:{UUID.lower()}"),  # LCV2 mood [D §LCV2 4159-4160]
+    # ColorPickerV2: colour (the documented sample), temperature, brightness.
+    (f"dev/sps/io/{UUID}/hsv(200,100,100)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2208, 2261-2262]
+    (f"dev/sps/io/{UUID}/temp(100,2700)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2263-2264]
+    (f"dev/sps/io/{UUID}/setBrightness/50", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2259-2260]
+    # TextInput: the raw value is the action segment [D §TextInput 5765-5773; escaping I — LC-A.9-5]
+    (f"dev/sps/io/{UUID}/SET(Ap;Fav;4)", "io", f"io:{UUID.lower()}"),
+    # Message Center entries fetch [X vector literal; the meaning of /2 is open under LC-A.12-9 [I]]
+    (f"dev/sps/io/{UUID}/getEntries/2", "io", f"io:{UUID.lower()}"),
+    (f"dev/sps/io/{UUID}/securedDetails", "io", f"io:{UUID.lower()}"),  # intercom secured read [D]
+    # The secured io route: the hash slot is a secret and never the key (§9.1).
+    (f"dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),  # [P shape of §6.1]
+    (f"jdev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
+    (f"salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
+    # Step 1 envelopes in place and stacked: one path wrapped by both the
+    # ``salt`` and the ``nextSalt`` envelope is this library's tolerance
+    # [P — the documented shapes carry one envelope alone (D v16 p. 9 and
+    # p. 26) and §7.4 step 1 makes even that optional].
+    ("salt/4f3a/jdev/sys/getjwt/LOGIN-HASH-PLACEHOLDER/test-user/4/uuid/aioloxone", "getjwt", "getjwt"),
+    (
+        "nextSalt/77aa/99bb/jdev/sps/io/11223344-5566-7788-99aabbccddee0011/on",
+        "io",
+        "io:11223344-5566-7788-99aabbccddee0011",
+    ),
+    ("salt/1a2b/nextSalt/1a2b/3c4d/dev/sps/io/u/on", "io", "io:u"),
+    # An empty uuid slot: the word stands (the classifier reads io), the key
+    # refuses because §7.4a slots are positional and an empty slot promotes
+    # nothing (L.7c).
+    (f"dev/sps/io//{UUID}", "io", "raise:unroutable-control"),
+    # Step 5: shapes that address nothing.
+    ("", "raise:unroutable-control", "raise:unroutable-control"),
+    ("/", "raise:unroutable-control", "raise:unroutable-control"),
+    ("salt/1a2b", "raise:unroutable-control", "raise:unroutable-control"),
+    ("nextSalt/1a2b/3c4d", "raise:unroutable-control", "raise:unroutable-control"),
+)
+
+
+def _extraction_outcome(extractor: Callable[[str], str], control: str) -> str:
+    """Return the word, or ``raise:<reason>``, exactly as the echo extracts."""
+    try:
+        return extractor(control)
+    except LoxoneProtocolError as exc:
+        return f"raise:{exc.reason}"
+
+
+@pytest.mark.parametrize(("control", "word", "key"), DOCUMENTED_CONTROL_ECHOS)
+def test_both_public_extractions_agree_with_the_spec_on_every_documented_echo(
+    control: str,
+    word: str,
+    key: str,
+) -> None:
+    """§10.5: ``commands``' §7.4 word is a forward of ``ll``'s single extraction and the
+    §7.4a correlation key is built from the same segment reading — never a second parse.
+
+    Both public call sites — the transport's (§7.4, §7.4a) and the reply
+    classifier's (§6.9) — must answer one echo with the documented outcomes,
+    so agreement is pinned to the spec, not to each other. The key of a
+    non-``io``/``ios`` echo IS the word; the key of an ``io``/``ios`` echo is
+    ``io:<uuid>``/``ios:<uuid>`` with the identity read positionally (§7.4a),
+    and an echo with an empty uuid slot is refused — one literal expectation
+    per extractor per row.
+    """
+    assert _extraction_outcome(commands.command_word_of_control, control) == word
+    assert _extraction_outcome(ll.command_word_of_control, control) == word
+    assert _extraction_outcome(commands.correlation_key, control) == key
+
+
 # --------------------------------------------------------------- the remaining builders
 
 
@@ -644,9 +840,24 @@ def test_an_ios_echo_with_no_uuid_shape_at_all_is_unroutable() -> None:
             correlation_key(control)
 
 
-def test_an_empty_uuid_slot_is_unroutable_in_every_prefixed_shape() -> None:
-    """§7.4 step 3: the uuid is read by position, and an empty slot is no position."""
-    for control in ("dev/sps/io//on", "dev/sps/io/"):
+def test_an_io_echo_with_an_empty_or_missing_uuid_slot_is_unroutable() -> None:
+    """§7.4a: ``uuid = segment 4`` is positional — an empty slot addresses no control.
+
+    A route echo with an empty ``io`` uuid slot must not promote the segment
+    behind it: the malformed echo ``dev/sps/io//<uuid>`` once keyed as
+    ``io:<uuid>`` and consumed the outstanding ``jdev/sps/io/<uuid>/on``
+    (L.7b finding 1). Locating the command word collapses empty segments;
+    reading an argument slot keeps every separator, so the empty slot is read
+    as empty and the echo is refused as ``unroutable-control`` (step 5) and
+    handled as the transport's unsolicited-reply diagnostic.
+    """
+    for control in (
+        "dev/sps/io/",
+        "dev/sps/io//",
+        "jdev/sps/io/",
+        "dev/sps/io//on",
+        f"dev/sps/io//{UUID}",
+    ):
         with pytest.raises(LoxoneProtocolError, match="unroutable-control"):
             correlation_key(control)
 
