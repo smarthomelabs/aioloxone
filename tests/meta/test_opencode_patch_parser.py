@@ -18,10 +18,15 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import select
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
+from typing import IO
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -55,6 +60,27 @@ for await (const line of lines) {
 }
 """
 
+#: A parser that sends half a reply, stalls past any deadline, and only then finishes it.
+_STRANGLED_PLUGIN = """\
+import { writeSync } from "node:fs"
+export function patchPaths() {
+  writeSync(1, '["src/a.py')
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000)
+  return []
+}
+"""
+
+#: A parser that will not answer until what it wrote to stderr has been read away.
+_CHATTY_PLUGIN = """\
+import { writeSync } from "node:fs"
+export function patchPaths() {
+  const noise = Buffer.from("noise line\\n".repeat(95000) + "chatty marker\\n")
+  let written = 0
+  while (written < noise.length) written += writeSync(2, noise, written)
+  return ["src/a.py"]
+}
+"""
+
 
 class _PluginError(AssertionError):
     """A failed parser request: the process behind it is closed and evicted."""
@@ -67,53 +93,121 @@ class _Plugin:
     the plugin is a TypeScript module, so node strips types on import — and the
     property test below asks about forty patches plus one per regression row, so
     the module keeps one process and pipes each request into it. A request is
-    one JSON line and its answer is one line back, which keeps the pairing
-    obvious and lets a dead parser be reported as a failed test rather than a
-    hang.
+    one JSON line and its answer is one line back.
+
+    The process is alive or it is gone, never half-used: a failed request closes
+    it, and :func:`parse_through_plugin` drops it from the cache, so the next
+    request starts a fresh one whatever order the tests run in. Every wait on
+    the child answers to one deadline per request — the readiness check, the
+    read of the reply line, and the reap at the end — so a parser that sends
+    half a reply and stalls is a failed test, not a hang and not a half answer
+    silently completed by a later one. A thread drains stderr as it comes, so a
+    chatty child cannot fill its pipe and stall waiting for a reader, and what
+    it said is kept for the failure message.
     """
 
     def __init__(self, plugin: Path) -> None:
         self.plugin = plugin
+        self.deadline = _ANSWER_TIMEOUT_SECONDS
+        self._deadline_at = 0.0
+        self._stderr = bytearray()
+        self._stderr_reader: threading.Thread | None = None
         driver = _DRIVER.replace("%s", json.dumps(plugin.resolve().as_uri()))
         self._proc = subprocess.Popen(  # the shipped parser is a TypeScript module run by node
             [NODE_BIN, "--input-type=module", "--no-warnings", "-e", driver],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
             env=isolated_env(),
         )
+        if self._proc.stderr is not None:
+            self._stderr_reader = threading.Thread(target=self._drain_stderr, daemon=True)
+            self._stderr_reader.start()
+
+    def _drain_stderr(self) -> None:
+        """Copy the child's stderr into ``_stderr`` until the child closes it."""
+        reader = self._proc.stderr
+        assert reader is not None, "the drain thread is only started for a child with stderr"
+        while chunk := os.read(reader.fileno(), 65536):
+            self._stderr.extend(chunk)
+
+    def _stderr_text(self) -> str:
+        """The tail of what the child wrote to stderr, for a failure message."""
+        return self._stderr.decode("utf-8", "replace")[-400:]
+
+    def _wait_readable(self, stdout: IO[bytes]) -> bool:
+        """Wait for *stdout* to hold a byte, within the request's deadline as a whole."""
+        remaining = self._deadline_at - time.monotonic()
+        if remaining <= 0:
+            return False
+        return bool(select.select([stdout], [], [], remaining)[0])
 
     def names(self, patch_text: str) -> list[str]:
         """Return the destinations ``patchPaths`` names for *patch_text*."""
         stdin, stdout = self._proc.stdin, self._proc.stdout
         assert stdin is not None, "the parser process has no stdin"
         assert stdout is not None, "the parser process has no stdout"
-        stdin.write(json.dumps({"patchText": patch_text}) + "\n")
-        stdin.flush()
-        if not select.select([stdout], [], [], _ANSWER_TIMEOUT_SECONDS)[0]:
+        try:
+            stdin.write((json.dumps({"patchText": patch_text}) + "\n").encode())
+            stdin.flush()
+        except OSError as exc:
             self.close()
-            msg = f"the plugin parser did not answer within {_ANSWER_TIMEOUT_SECONDS:.0f} s: {self.plugin}"
-            raise AssertionError(msg)
-        line = stdout.readline()
-        if not line:
-            stderr = self._proc.stderr.read() if self._proc.stderr is not None else ""
-            msg = f"the plugin parser exited ({self._proc.wait()}): {stderr[-400:]}"
-            raise AssertionError(msg)
-        result: list[str] = json.loads(line)
+            msg = f"the plugin parser is not running ({self._proc.returncode}): {self._stderr_text()}"
+            raise _PluginError(msg) from exc
+        self._deadline_at = time.monotonic() + self.deadline  # one budget: readiness and the reply
+        if not self._wait_readable(stdout):
+            self.close()
+            msg = f"the plugin parser did not answer within {self.deadline:.0f} s: {self.plugin}"
+            raise _PluginError(msg)
+        reply = self._readline(stdout)
+        try:
+            result: list[str] = json.loads(reply)
+        except json.JSONDecodeError as exc:
+            self.close()
+            msg = f"the plugin parser answered with something that is not a list of names: {reply[:200]!r}"
+            raise _PluginError(msg) from exc
         return result
+
+    def _readline(self, stdout: IO[bytes]) -> str:
+        """Read one complete reply line, within the request's deadline as a whole.
+
+        The line is assembled one byte at a time straight from the file
+        descriptor, so a byte that never arrives is a timeout like any other
+        and no buffered read ahead can strand bytes where ``select`` cannot see
+        them. EOF, and a partial line that stalls past the deadline, both end
+        the request: the answer can never be completed, so the child is killed
+        rather than left for a later request to pair its reply with.
+        """
+        reply = bytearray()
+        while True:
+            if not self._wait_readable(stdout):
+                self.close()
+                msg = (
+                    f"the plugin parser sent {len(reply)} byte(s) of a reply and then "
+                    f"nothing within {self.deadline:.0f} s: {self.plugin}"
+                )
+                raise _PluginError(msg)
+            byte = os.read(stdout.fileno(), 1)
+            if not byte:
+                self.close()
+                msg = f"the plugin parser exited ({self._proc.returncode}): {self._stderr_text()}"
+                raise _PluginError(msg)
+            if byte == b"\n":
+                return reply.decode()
+            reply.extend(byte)
 
     def close(self) -> None:
         """Close the parser's stdin and reap it: the request loop ends."""
-        if self._proc.poll() is not None:
-            return
-        if self._proc.stdin is not None:
-            self._proc.stdin.close()
-        try:
-            self._proc.wait(timeout=_ANSWER_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:  # pragma: no cover - a parser that ignores EOF
-            self._proc.kill()
-            self._proc.wait()
+        if self._proc.poll() is None:
+            if self._proc.stdin is not None:
+                self._proc.stdin.close()
+            try:
+                self._proc.wait(timeout=self.deadline)
+            except subprocess.TimeoutExpired:  # a parser that ignores EOF is killed, not waited for
+                self._proc.kill()
+                self._proc.wait()
+        if self._stderr_reader is not None:
+            self._stderr_reader.join(timeout=self.deadline)
 
 
 def parse_through_plugin(plugin: Path, patch_text: str) -> list[str]:
@@ -277,6 +371,38 @@ def test_a_failed_parser_is_evicted_and_the_next_request_starts_fresh(
     assert worker._proc.poll() is not None, "the failed worker is reaped"  # noqa: SLF001 - this module's own process
     assert set(parse_through_plugin(plugin, body)) == {"scripts/guard/_policy.py", "notes/tmp.md"}
     assert _PARSERS[key] is not worker, "the next request started a fresh parser"
+
+
+def test_a_partial_reply_cannot_hold_the_request_past_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply that starts and then stalls fails within the deadline; it is never waited for."""
+    monkeypatch.setattr(sys.modules[__name__], "_ANSWER_TIMEOUT_SECONDS", 1.0)
+    plugin = tmp_path / "strangled.mjs"
+    plugin.write_text(_STRANGLED_PLUGIN, encoding="utf-8")
+    worker = _Plugin(plugin)
+    try:
+        started = time.monotonic()
+        with pytest.raises(_PluginError, match="the plugin parser"):
+            worker.names("*** Update File: src/a.py\n@@\n+x\n")
+        elapsed = time.monotonic() - started
+        assert elapsed < 3.5, f"the deadline bounds the whole read, not the first readiness check ({elapsed:.1f} s)"
+    finally:
+        worker.close()
+    assert worker._proc.poll() is not None, "the stalled worker is reaped, not left for a later request"  # noqa: SLF001
+
+
+def test_a_chatty_parser_cannot_stall_the_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A parser that will not answer until its stderr is read away still answers: stderr is drained."""
+    monkeypatch.setattr(sys.modules[__name__], "_ANSWER_TIMEOUT_SECONDS", 5.0)
+    plugin = tmp_path / "chatty.mjs"
+    plugin.write_text(_CHATTY_PLUGIN, encoding="utf-8")
+    worker = _Plugin(plugin)
+    try:
+        assert worker.names("*** Update File: src/a.py\n@@\n+x\n") == ["src/a.py"]
+    finally:
+        worker.close()
+    assert "chatty marker" in worker._stderr_text(), "the drained stderr is kept for the failure message"  # noqa: SLF001
 
 
 # --- property: whatever the parser claims, it names exactly (hypothesis) ------
