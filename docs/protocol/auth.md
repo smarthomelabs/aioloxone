@@ -343,14 +343,13 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   (`session.py:_on_auth_event`), and clears it once more after the drive
   whatever happened — a `LoxoneError` from the send is logged once at
   INFO and swallowed (`session.py:kill_token`) — so a failed send leaves
-  no stored token
-  either. A preliminary `getkey` that is refused never reaches the kill:
-  the machine fails the pass `key-request-rejected` and keeps its token
-  copy, so no `TokenKilled` is emitted (`auth.py:_token_key_reply`).
-  With no socket (`IDLE` or `FAILED` while holding a token) it
-  sends nothing, discards the local copy and emits `TokenKilled`. Any
-  reply code completes the kill on our side (`Code 200` proves nothing
-  [O]); kill is best-effort.
+  no stored token either. A preliminary `getkey` that is refused never
+  reaches the kill: the machine fails the pass `key-request-rejected` and
+  keeps its token copy, so no `TokenKilled` is emitted
+  (`auth.py:_token_key_reply`). With no socket (`IDLE` or `FAILED` while
+  holding a token) it sends nothing, discards the local copy and emits
+  `TokenKilled`. Any reply code completes the kill on our side
+  (`Code 200` proves nothing [O]); kill is best-effort.
 - **Firmware floor 10.2** (§4.9): token acquisition over this transport
   exists only as `getjwt`, and the machine has no pre-JWT path; a
   bootstrap below 10.2 (field `jdev/cfg/apiKey`) is reported
