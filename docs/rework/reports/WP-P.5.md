@@ -571,3 +571,155 @@ Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `2985a71`):
 2. No protected path edited and no owner patch queued. Commits carry no
    trailers. No amend, rebase or push.
 3. Not verified: Python 3.13 (the venv is 3.14).
+
+# P.5d — fix round for the P.5c re-review (2026-12-06)
+
+Brief: `~/github/wt/opencode/P.5d-prompt.md`. Review: `P.5c-review.md`
+(FIX FIRST, items 1–3). Orchestrator design decision: redaction under
+`redact=True` is fail-closed and schema-driven — no more special cases.
+
+## 1. The fail-closed rule (`12322a1`)
+
+`src/aioloxone/contract.py`:
+
+* `_convert_object` under `redact=True` goes to the new
+  `_convert_owned_record`: a dataclass whose **exact** class is defined in
+  the `aioloxone` package (`_library_owned`) is walked by its declared fields
+  (`_convert_dataclass`, which still refuses unregistered owners and applies
+  the allow-list and the floor). Anything else — a consumer subclass of any
+  library record, a consumer dataclass, any object with its own
+  `to_jsonable()` — raises the existing `TypeError` ("… has no registered
+  redaction owner …", the class name only); a consumer subclass of a
+  never-serialised record keeps the "never serialised" refusal. A
+  `to_jsonable()` is never asked under `redact=True`. The P.5c
+  `published=frozenset(view)` path is gone; the structure's lean-view
+  exclusion of `index` is the fixed table `_LEAN_OMITTED`, and `raw` and
+  `details` stay whole-document blocks. Unredacted serialisation is
+  unchanged (lean view first, then fields).
+* Item 1: `_dataclass_field` passes `entries=True` only for fields
+  `redaction.holds_keyed_entries(owner, field)` names (new public helper,
+  table `_KEYED_FIELDS`: the structure's five record maps and the `states`
+  maps of control, global states, message-center entry, weather server and
+  snapshot). Ordinary mapping fields keep `owner_hint` and container rules.
+* Item 3: in `_convert_mapping` under `redact=True`, keyed-entry keys are
+  data and are walked before the raw-block and whole-personal-section
+  checks. The whole-section rule now only meets a `mediaServer` reached as
+  a document key (the raw section).
+
+Tests (`tests/test_redaction.py` unless noted). Tests that pinned P.5c's
+"subclass judged by its base's list" behaviour were rewritten to pin the
+refusal; the allow-list and floor pins now use the library's own `Room`
+with a monkeypatched rule table instead of a consumer subclass.
+
+| Probe (review) | Test |
+|---|---|
+| P.5c 1: `Target` subclass + `metadata` dict, direct and in dict/list/tuple, both APIs | `test_a_consumer_target_subclass_with_a_metadata_dict_is_refused` |
+| P.5c 1: ordinary mapping field keeps owner rules; `states` keeps uuids | `test_an_ordinary_mapping_field_keeps_the_owner_rules` |
+| P.5c 2: `Room` subclass with substituted `image` view → refused; unredacted keeps projection | `test_a_room_subclass_whose_lean_view_substitutes_a_value_is_refused` |
+| P.5c 2: `Structure` subclass whose view filters rooms → refused | `test_a_structure_subclass_whose_lean_view_filters_rooms_is_refused` |
+| Foreign non-dataclass `to_jsonable()` | `test_an_object_with_its_own_view_is_refused_under_redact`; `tests/test_contract.py::test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked`, `::test_snapshot_structure_uses_the_lean_view_only` |
+| P.5c 3: control/room/category/message-center keyed `mediaServer`, `raw`, `details` | `test_a_control_keyed_like_a_raw_section_stays_a_control[mediaServer|raw|details]` |
+| Raw `mediaServer` section still marked whole | `test_the_raw_media_server_section_is_still_marked_whole` |
+| P.5b 1: room subclass with `title` in a structure / in a snapshot | `test_a_room_subclass_inside_a_structure_is_refused`, `test_a_room_subclass_inside_a_snapshot_structure_is_refused` |
+| Library room in structure, snapshot, list-wrapped snapshot; snapshot state map | `test_the_library_room_inside_a_structure_and_a_snapshot_is_marked` |
+| Structure subclass | `test_a_structure_subclass_is_refused` |
+| Colliding keys (`token_data`) | `test_parsed_names_under_a_colliding_key_never_reach_the_payload`, `test_a_lean_view_under_a_colliding_key_keeps_its_section_owner`, `test_the_integration_device_entry_of_a_colliding_control_carries_no_project_text` (unchanged, pass) |
+| State uuids under floor-spelled names | `test_real_control_states_publish_their_uuids_under_floor_spelled_names` (unchanged, pass) |
+| G2 shape-only snippet | `test_the_never_shown_floor_applies_to_dataclass_fields_only` (unchanged); integration `tests/unsupported/test_unsupported.py::test_the_snippet_is_shape_only_and_carries_no_project_text` (in the full run below) |
+| Consumer subclasses of the six secret records | `test_a_consumer_subclass_of_a_secret_record_is_refused[×6]` |
+| G4 both directions on the exact records | `test_a_secret_record_publishes_exactly_its_visible_fields[×6]` |
+| Allow-list / floor (M6, M7) | `test_a_field_an_allow_listed_record_does_not_list_carries_the_marker`, `test_the_never_shown_floor_marks_a_field_no_table_marks` |
+| Stand-in class spelled `Control` | `test_raw_document_blocks_are_never_copied` (now uses the model's `Control`, and pins that the stand-in is refused) |
+
+Non-vacuity (each mutation applied in place, `tests/test_redaction.py tests/test_contract.py --no-cov`, then restored with `git checkout`):
+
+```
+Ma  entry-keys-first branch disabled          3 failed, 206 passed  test_a_control_keyed_like_a_raw_section_stays_a_control[mediaServer|raw|details]
+Mb  entries=redact (the P.5c defect)          1 failed, 208 passed  test_an_ordinary_mapping_field_keeps_the_owner_rules
+Mc  _library_owned -> True                    12+ failed            every *_is_refused subclass test, test_raw_document_blocks_are_never_copied
+Md  foreign to_jsonable() not refused         2 failed, 207 passed  test_an_object_with_its_own_view_is_refused_under_redact, test_contract::test_snapshot_structure_uses_the_lean_view_only
+M6  is_allowed_field -> True                  1 failed, 208 passed  test_a_field_an_allow_listed_record_does_not_list_carries_the_marker
+M7  is_never_shown_field -> False             1 failed, 208 passed  test_the_never_shown_floor_marks_a_field_no_table_marks
+G4  drop "local" from api_key_info            1 failed, 142 passed  test_a_secret_record_publishes_exactly_its_visible_fields[ApiKeyInfo]
+```
+
+Non-vacuous: reverting `entries=keyed` to `entries=redact` fails
+`tests/test_redaction.py::test_an_ordinary_mapping_field_keeps_the_owner_rules`;
+removing the entry-keys-first branch fails
+`tests/test_redaction.py::test_a_control_keyed_like_a_raw_section_stays_a_control`;
+accepting non-library types fails
+`tests/test_redaction.py::test_a_consumer_target_subclass_with_a_metadata_dict_is_refused`.
+
+## 2. Docs (`9885602`)
+
+`CHANGELOG.md` `## Unreleased`: the P.5c sentence "a subclass … is now
+judged by its base's list" and the P.5b "a field your own subclass … adds
+arrives as the marker" were false under the new rule and are replaced; new
+entries state the fail-closed rule (flagged **breaking** for `redact=True`
+callers passing their own types), the keyed-map rule and the
+`mediaServer`-keyed entry fix. `docs/contract.md` §Serialisation gains the
+fail-closed paragraph; the `to_jsonable` docstring says the view is asked
+only unredacted.
+
+## 3. Integration device diagnostics probe
+
+Read-only against `~/github/wt/P.2/ha-loxone-miniserver` at `2985a71`. The
+probe test lives outside both repositories (session scratchpad), runs with
+the integration's `.venv`, the real `hass` fixture, `PYTHONPATH=<P.5 worktree>/src:<integration>`,
+and calls `custom_components.loxone_miniserver.diagnostics.async_get_device_diagnostics`
+with a synthetic parsed structure whose control is filed under the key.
+It asserts the library path is this worktree, `payload["control"]` is a
+dict, the control/room/category names are `[redacted]`, `states` equals the
+synthetic state-uuid map (including `name`/`title`), and the sentinel is
+absent. It is mirrored in the library as
+`test_a_control_keyed_like_a_raw_section_stays_a_control`.
+
+```
+library at 9885602 (tip):   3 passed in 0.38s            (path check, mediaServer, token_data)
+library at f5930da (P.5c):  1 failed, 2 passed in 0.45s  FAILED ...[mediaServer]: isinstance('[redacted]', dict) is False
+```
+
+## 4. Gates (head `9885602`, all `--frozen`, pytest `-p no:cacheprovider`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider                3942 passed in 451.49s (0:07:31)
+uv run --frozen python scripts/check_coverage.py             check_coverage: OK - all 62 modules are above 95.00 %.
+                                                             contract.py 99.60 %, redaction.py 100.00 %, structure/model.py 100.00 %
+uv run --frozen mypy                                         Success: no issues found in 182 source files
+uv run --frozen ruff check                                   All checks passed!
+uv run --frozen ruff format --check                          183 files already formatted
+uv run --frozen prek run --all-files                         every hook Passed (incl. mypy --strict, protected files,
+                                                             guard parity, agent files, provenance gate, pytest fast subset)
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+                                                             scan similarity: ran, flagged 0
+                                                             scan citations: ran, flagged 18 (pre-existing; this round's
+                                                             changed files' hits are all in CHANGELOG lines >= 473, untouched)
+                                                             report-only, rc 0
+```
+
+Integration suite (`~/github/wt/P.2/ha-loxone-miniserver` at `2985a71`,
+read only, integration `.venv`, `PYTHONPATH=<P.5 worktree>/src:<integration>`,
+`uv --directory <integration>`, `-p no:cacheprovider --no-cov`):
+
+```
+472 snapshots passed.
+2169 passed, 7 skipped, 7 warnings in 435.17s (0:07:15)
+```
+
+`git -C <integration> status --short` was empty afterwards.
+
+## 5. Notes
+
+1. Behaviour change for callers: under `redact=True`, consumer subclasses
+   and custom `to_jsonable()` objects are now refused (P.5c published a
+   subclass with markers; P.5b–P.5c redacted a foreign view as plain data).
+   Plain JSON data is unaffected. In a caller's plain lean dict a control's
+   state named `name` is still marked (plain data has no class, so keys are
+   judged by spelling); the typed walk keeps it. That is over-redaction in
+   the plain path, pre-existing, not changed here.
+2. New public name: `aioloxone.redaction.holds_keyed_entries`.
+3. While the full library suite ran in the background, the G4 mutation was
+   applied to `redaction.py` for about two seconds and restored; the full
+   run reported no failure.
+4. No protected path edited, no owner patch queued. Commits carry no
+   trailers. No amend, rebase or push. Python 3.13 not verified (venv 3.14).
