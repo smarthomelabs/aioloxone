@@ -111,6 +111,7 @@ def test_marked_names_are_real_model_fields() -> None:
     redacting a field.
     """
     from aioloxone import structure
+    from aioloxone.controls.security import NfcAccessEvent
 
     model = _structure_model()
     holders = {
@@ -122,6 +123,7 @@ def test_marked_names_are_real_model_fields() -> None:
         "message_center": model.MessageCenterEntry,
         "message_center_entry": model.MessageCenterEntry,
         "statistic_output": model.StatisticOutput,
+        "nfc_access_event": NfcAccessEvent,
     }
     for path in sorted(flat_marks()):
         holder_name, field_name = path.split(".", 1)
@@ -894,3 +896,93 @@ def test_a_hardened_record_hides_a_field_added_to_the_record_itself() -> None:
     rendered = hidden_repr(grown, ())
     assert "extra-secret" not in rendered
     assert "extra='***'" in rendered
+
+
+# ---------------------------------------------------------------------------------
+# The repr and the payload hide the same fields (fix round P.5a, F2)
+# ---------------------------------------------------------------------------------
+
+
+def test_the_nfc_user_is_marked_in_the_payload() -> None:
+    """The user name the repr hides is marked in the shareable payload too."""
+    from aioloxone.controls.security import NfcAccessEvent, NfcHistoryType
+
+    event = NfcAccessEvent(user=_leaf("nfcuser"), output=1, type=NfcHistoryType.CODE, ts=None)
+    assert redact(event)["user"] == REDACTION_MARKER
+
+
+def test_the_dial_target_addresses_are_marked_in_the_payload() -> None:
+    """The dial record hides its host in the repr — the payload must not print it."""
+    from aioloxone.transport.cloud import DialTarget
+
+    payload = redact(DialTarget(scheme="https", host=_leaf("dialhost"), port=1234, cloud_domain=_leaf("dialdomain")))
+    assert payload["host"] == REDACTION_MARKER
+    assert payload["cloud_domain"] == REDACTION_MARKER
+    assert payload["scheme"] == "https"
+
+
+def test_the_api_key_serial_is_marked_in_the_payload() -> None:
+    """The serial the API-key probe reports is personal: marked in both paths."""
+    from aioloxone.transport.http import ApiKeyInfo
+
+    payload = redact(
+        ApiKeyInfo(serial=_leaf("keyserial"), version="17.0.0", https_status=False, local=True, is_in_trust=False)
+    )
+    assert payload["serial"] == REDACTION_MARKER
+    assert payload["version"] == "17.0.0"
+
+
+def _probe(cls: type[object]) -> Any:
+    """An instance of ``cls`` whose every field carries its own unique sentinel.
+
+    The instance is built without ``__init__`` so records with validating
+    constructors (``SessionKey``) and frozen slots still answer to ``repr``
+    and to the serialiser walk over plain sentinel strings.
+    """
+    obj = object.__new__(cls)
+    for field_ in fields(cast("Any", cls)):
+        sentinel = f"PERSONAL-{field_.name}-SENTINEL"
+        annotation = field_.type if isinstance(field_.type, str) else getattr(field_.type, "__name__", "")
+        value = {0: sentinel} if "Mapping" in annotation or "dict" in annotation else sentinel
+        object.__setattr__(obj, field_.name, value)
+    return obj
+
+
+def _fully_marked(value: object) -> bool:
+    """Whether a payload value is the marker, or a shape whose every leaf is."""
+    if value == REDACTION_MARKER:
+        return True
+    if isinstance(value, dict):
+        return bool(value) and all(_fully_marked(item) for item in value.values())
+    if isinstance(value, list):
+        return bool(value) and all(_fully_marked(item) for item in value)
+    return False
+
+
+@pytest.mark.parametrize("cls", _hiding_repr_records(), ids=lambda cls: cls.__name__)
+def test_every_field_the_repr_hides_the_payload_hides(cls: type[object]) -> None:
+    """One parity pin for every hardened record: the payload is never looser.
+
+    Every field the class's own ``repr`` hides must be marked, left out, or
+    refused with the whole record by ``redacted_payload`` — the debug view
+    and the shareable path may disagree about the shown fields, but what the
+    debug view refuses to print may never reach the payload.
+    """
+    probe = _probe(cls)
+    rendered = repr(probe)
+    try:
+        payload: Any = redacted_payload(probe)
+    except TypeError:
+        payload = None  # refused outright: every field is hidden with it
+    for field_ in fields(cast("Any", cls)):
+        if field_.name.startswith("_"):
+            continue  # private views never reach a payload (pinned separately)
+        if f"PERSONAL-{field_.name}-SENTINEL" in rendered:
+            continue  # the repr prints the field's value: no parity obligation on it
+        if payload is None:
+            continue
+        assert isinstance(payload, dict), cls
+        if field_.name in ("raw", "details", "index"):
+            assert field_.name not in payload, f"{cls.__name__}.{field_.name}"
+            continue
+        assert _fully_marked(payload.get(field_.name)), f"{cls.__name__}.{field_.name}"

@@ -18,9 +18,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - The debug representation of a parsed structure, a control, a room, a
   category, a message-center entry, a statistic output, a resolved target, a
   dial target and an NFC access record no longer prints project names,
-  addresses or user names: those are the same values the redacted payload
-  already refuses, and a held record reaches `%r` log lines and test failure
-  output. Each record names the fields it shows; anything else prints as
+  addresses or user names — and the redacted payload now refuses the same
+  values: the NFC access-history user name, a dial target's host and cloud
+  domain and an API-key probe's serial are marked there too, and a test
+  proves that for every hardened record the payload hides every field its
+  repr hides. A held record reaches `%r` log lines and test failure output.
+  Each record names the fields it shows; anything else prints as
   `***` — including a field a subclass adds, because subclasses keep the
   hiding repr (a test forbids replacing it) and a subclass of a record that
   refuses serialisation refuses it too.

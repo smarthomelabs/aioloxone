@@ -336,10 +336,16 @@ shareable payload, and `redact=` opts a general caller in — the default keeps
 today's output. `PERSONAL_FIELDS` **is** the set of `structure.md` SR-7.5, in
 one place: the serial number, Miniserver name, project name, local and remote
 URLs, hostname, location, latitude/longitude/altitude, currency, the current
-user's name and uuid, media-server MAC addresses and hosts, and every
+user's name and uuid, media-server MAC addresses and hosts, every
 project-chosen name (rooms, categories, controls, operating-mode names,
-the message-center and statistic-output display names). The
-whole-document payload (`Structure.raw`, and each control's `details`) is
+the message-center and statistic-output display names), and the user name
+of an NFC access-history entry (personal the same way although it is read
+outside the file — owner ruling 2026-12-06). The module's private secret
+table marks the remaining credentials and device identities: the token
+value, the members of the resolved target and dial records, the serial the
+API-key probe reports, the session key and the visusalt hash.
+
+The whole-document payload (`Structure.raw`, and each control's `details`) is
 **never** serialised: `to_jsonable` refuses it rather than emitting a copy
 that happens to look clean. The output of `redacted_payload` keeps these
 shapes and field names, so a schema-validating consumer sees one document
@@ -351,7 +357,10 @@ personal field survives.
 Records that carry a stream credential — the parsed `securedDetails`
 result and its channel-pair record — are refused in **both** modes
 (`structure.md` SR-7.4): a redaction of one would still say which
-channel holds a usable pair, so no payload of them exists.
+channel holds a usable pair, so no payload of them exists. For every
+record whose debug `repr` hides fields, a test pins the parity: the
+payload marks each hidden field, leaves it out, or refuses the record —
+the two paths never disagree in the direction that prints (2026-12-06).
 
 ## Versioning
 

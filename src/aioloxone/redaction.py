@@ -14,23 +14,28 @@ Two sets, deliberately different in meaning:
     name, local and remote URLs, hostname, location address,
     latitude/longitude/altitude, currency, the current user's name and uuid,
     media-server MAC/hosts, and every project-chosen name (rooms,
-    categories, controls, operating-mode names). This set **is** SR-7.5's
-    list, and it is the only rule set this module exports (CG-G10-6 rule 1,
-    T-45: exactly one such set exists library-wide); the structure-model view
-    of it is pinned for the whole library by vector
+    categories, controls, operating-mode names) — plus the user name of an
+    NFC access-history entry, read outside the file and personal the same
+    way (owner ruling 2026-12-06). This set **is** SR-7.5's list, and it is
+    the only rule set this module exports (CG-G10-6 rule 1, T-45: exactly
+    one such set exists library-wide); the structure-model view of it is
+    pinned for the whole library by vector
     ``SI-31-personal-field-marks-pinned`` of
     `docs/spec/vectors/structure-index.json`, and ``tests/test_redaction.py``
     loads that vector rather than restating its values.
 
 The secret values are held in the module-private ``_SECRET_FIELDS`` table:
 the persisted token value (`docs/contract.md` §TokenData — "The token value
-is a secret ... it never enters a log line") and every member of the
+is a secret ... it never enters a log line"), the address members of the
 resolved target record (`docs/contract.md` §Target — "Its members are
-personal data ... never safe to log or serialise unredacted"). That table is
-not a second rule set and is deliberately not exported:
-``PERSONAL_FIELDS`` stays SR-7.5's list field for field, a caller's one
-question is :func:`is_marked`, and the table still lives here and nowhere
-else so a leak hunt has one file to read.
+personal data ... never safe to log or serialise unredacted") and of the
+transport's dial record, the session key and the visusalt hash, and the
+serial the API-key probe reports (owner ruling 2026-12-06: the payload may
+not print what a record's debug repr hides). That table is not a second
+rule set and is deliberately not exported: ``PERSONAL_FIELDS`` stays
+SR-7.5's list field for field, a caller's one question is
+:func:`is_marked`, and the table still lives here and nowhere else so a
+leak hunt has one file to read.
 
 The behaviour these rules feed:
 
@@ -115,25 +120,39 @@ PERSONAL_FIELDS: Final[Mapping[str, frozenset[str]]] = {
             "control.name",
             "message_center.name",
             # The message-center entry is the same text as seen through the
-            # MessageCenterEntry class instead of the section key; L-M14.
+            # MessageCenterEntry class instead of the section key.
             "message_center_entry.name",
             "operating_mode.text",
             "room.name",
             # The statistic block's display name is project text too; the key
             # path reaches it through the control, the class path through
-            # StatisticOutput (L-M14's second missing owner).
+            # StatisticOutput.
             "statistic_output.name",
         }
     ),
+    # The NFC access-history user name: read outside the structure file, but
+    # the same kind of personal text as `current_user.name` (owner ruling
+    # 2026-12-06). Its debug repr hides it too; the payload must not be the
+    # looser of the two paths.
+    "nfc_access_event": frozenset({"user"}),
     "raw_personal_sections": frozenset({"mediaServer"}),
 }
 
-#: Credentials and device addresses: the private half of this module's marks,
-#: not a second exported rule set (see the module docstring and CG-G10-6 rule
-#: 1). The token value, and the address members of the resolved target record.
+#: Credentials, crypto material and device addresses: the private half of
+#: this module's marks, not a second exported rule set (see the module
+#: docstring and CG-G10-6 rule 1). The token value; the address members of
+#: the resolved target and of the transport's dial record (owner ruling
+#: 2026-12-06: the debug reprs of `DialTarget` and `ApiKeyInfo` hide these,
+#: and the shareable payload may not print what the debug view refuses to);
+#: the session key and the visusalt hash; and the serial the API-key probe
+#: reports.
 _SECRET_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     "token_data": frozenset({"token"}),
     "target": frozenset({"cloud_domain", "host", "port", "serial"}),
+    "dial_target": frozenset({"cloud_domain", "host", "port"}),
+    "api_key_info": frozenset({"serial"}),
+    "session_key": frozenset({"iv", "key"}),
+    "salt": frozenset({"hex"}),
 }
 
 #: Field names that hold a whole-document payload — never serialised
