@@ -82,20 +82,27 @@ The recorder connects read-only, keeps the event stream from
 `frames.jsonl` (`docs/corpus.md`). Nothing raw touches the disk:
 
 1. the structure and every kept frame pass the anonymiser
-   (`aioloxone.anonymise`): uuids remapped in their Loxone shape, names,
-   serial, MAC, IPs, URLs, hosts, phone numbers and e-mail addresses
-   replaced, any `msInfo` field or section it does not know replaced
-   whole, text states kept only when they are a measurement (a number
-   with an allowed unit, or a clock time), NFC credential records dropped
-   and the NFC reader's codes and history and an intercom's address always
-   replaced;
+   (`aioloxone.anonymise`): uuids remapped in their Loxone shape, names
+   (in any case, from two characters), serial, MAC, IPs, URLs, hosts,
+   phone numbers and e-mail addresses replaced; the structure is
+   *default-deny* — outside the known `msInfo` fields only protocol keys,
+   uuids and ids are kept, a string only under a protocol key and in its
+   shape, a number only under a numeric protocol key, everything else
+   becomes a pseudonym or `0`, and control `details` blocks are left out;
+   text states are kept only when they are a measurement (a number with an
+   allowed unit, or a clock time); location states (`sunrise`, `sunset`,
+   `miniserverTime`, the sun's position, a time-zone offset) read `0`; NFC
+   credential records are dropped and the NFC reader's codes and history
+   and an intercom's address always replaced;
 2. every payload then passes the one redaction hook (CG-3, owner ruling
    2026-11-01): personal fields read `[redacted]` and control `details`
    blocks are left out — there is no flag that turns either step off;
 3. the anonymiser's self-check scans everything for any original value,
    and for anything *shaped* like an address, a MAC, a serial, a phone
    number, an e-mail address or a long digit run that is not a
-   pseudonym, and refuses to write when one survived.
+   pseudonym, re-judges the structure with the default-deny rule and
+   checks that every location state reads `0`, and refuses to write when
+   anything survived.
 
 Text replies from the Miniserver, encrypted or hashed commands and files are
 not recorded; their counts go into `meta.json`'s notes. The anonymiser seed

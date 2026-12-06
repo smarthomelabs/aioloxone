@@ -14,12 +14,27 @@ losing their identity:
   is replaced by a synthetic one. A sub-control key ``<uuid>/AI1`` keeps its
   suffix, so it stays attached to its remapped parent;
 * **names** (rooms, categories, controls, operating modes, the project, the
-  Miniserver, users, locations) become ``<Kind> <hash>`` pseudonyms;
+  Miniserver, users, locations) become ``<Kind> <hash>`` pseudonyms, and a
+  known name is found in any free text in any case, from two characters on;
+* **default-deny everywhere outside** ``msInfo`` (finding L-M11): a key is kept
+  only when it is a protocol key of the structure spec (``type``, ``image``,
+  ``uuidAction``, ``states``, ``isSecured``, …), a uuid or an id; a string only
+  under a protocol key and in that key's own shape (a ``type`` is an
+  identifier, a ``format`` a printf format with a unit, an ``image`` an icon
+  path); a number only under a numeric protocol key (``defaultRating``,
+  ``restrictions``, ``id``, …). Every other key and string becomes a
+  pseudonym, every other number ``0``; a control's ``details`` block is left
+  out whole (camera and intercom details carry ``user``/``pass``). An
+  ``msInfo`` field nobody marked or kept is pseudonymised the same way;
 * **serial and MAC** become a synthetic ``504F94…`` value (the serial is the
   MAC without colons, R4 §2.2 [O], so both map alike); **IPs** become
   documentation addresses (``192.0.2.0/24``); **URLs**, **hostnames**, cloud
   addresses and **e-mail addresses** become ``example.invalid`` names;
   coordinates become ``0``;
+* **location values** — the value of every state whose name places the house
+  beside the recording date (``globalStates.sunrise``/``sunset``, dawn, dusk,
+  the sun's position, ``miniserverTime``, a time-zone offset; finding L-M10) —
+  become ``0`` in the value table and a pseudonym in the text table;
 * **credential states** — the NFC reader's ``lastcode``/``lasttag``/``events``
   and the rest of the one rule set in
   :data:`aioloxone.structure.CREDENTIAL_STATE_RULES` — are *dropped* from
@@ -31,7 +46,8 @@ The output is deterministic for a seed: the same input and seed produce
 byte-identical output, and every replacement is a function of the original
 alone, so two recordings of one house anonymise consistently.
 
-:meth:`Anonymiser.self_check` scans an output for every original it saw and
+:meth:`Anonymiser.self_check` scans an output for every original it saw,
+re-judges a structure output with the same default-deny verdicts, and
 raises :class:`AnonymiserLeakError` — naming only the *kinds* and counts,
 never an original. :meth:`Anonymiser.report` gives the same shape of counts.
 
@@ -238,9 +254,10 @@ def _camel(snake: str) -> str:
 # What is personal comes from ONE place, the redaction rule set (T-45,
 # CG-G10-6): the anonymiser holds no copy of it and asks
 # ``redaction.is_personal_field`` / ``is_personal_section`` at each field. It
-# adds only *structural* rules: which sections hold names, which values are
-# protocol words, which shape a marked field has, and that a field nobody
-# marked or kept is pseudonymised rather than passed through.
+# adds only *structural* rules: which sections hold names, which keys and
+# values are protocol words, which shape a kept field has, and that a key,
+# string or number nobody marked or kept is replaced rather than passed through
+# — in ``msInfo`` and, since finding L-M11, in every other section too.
 
 #: The rule-set owner a structural section's objects are judged under: a
 #: room's, a category's or a control's ``name`` is a project-chosen name
@@ -335,9 +352,9 @@ _MS_INFO_KEPT: Final[Mapping[str, re.Pattern[str]]] = {"languageCode": _LANGUAGE
 #: (generation, temperature unit) and are kept; every other number of
 #: ``msInfo`` becomes ``0`` — an unknown numeric field is never passed through.
 _MS_INFO_KEPT_NUMBERS: Final[frozenset[str]] = frozenset({"miniserverType", "tempUnit"})
-#: The document sections whose layout is known: names sit in their ``name``
-#: fields, other strings are scrubbed. Every string of any other top-level
-#: section is pseudonymised whole (unknown metadata is never passed through).
+#: The document sections whose layout is known: their protocol keys and
+#: shaped values are kept, everything else is replaced (default-deny). Any other
+#: top-level section is read as opaque: every string in it is pseudonymised.
 _STRUCTURAL_SECTIONS: Final[frozenset[str]] = frozenset(
     {
         "controls",
@@ -770,11 +787,15 @@ class Anonymiser:
         Accepted outputs: JSON-like data (mappings, lists, strings, numbers), a
         text frame (``str``) and a logical binary frame (``bytes``). A JSON
         value under a name key must be a pseudonym, the redaction marker, a
-        uuid or empty; every other string is searched for original names,
-        serials, MACs, IPs, URLs, hostnames, e-mail addresses and uuids. A
-        binary frame is decoded record by record, its uuids checked in both
-        printable and wire byte order, and a credential state's record is a
-        leak by itself.
+        uuid or empty; every other string is searched for original names (in
+        any case), serials, MACs, IPs, URLs, hostnames, e-mail addresses and
+        uuids. A mapping that carries a known top-level section is re-judged
+        as a structure with the rewrite's own default-deny verdicts: an
+        unreviewed key, string or non-zero number, or a control's ``details``
+        block, is a leak. A binary frame is decoded record by record, its
+        uuids checked in both printable and wire byte order; a credential
+        state's record is a leak by itself, and so is a location state's value
+        other than ``0`` or a pseudonym.
 
         Raises:
             AnonymiserLeakError: at least one original survived; the message

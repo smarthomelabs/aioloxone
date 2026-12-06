@@ -39,16 +39,28 @@ Search the diff for each of these; every hit is a reason to stop:
 - [ ] coordinates other than `0`;
 - [ ] `msInfo` fields `serialNr`, `projectName`, `msName`, `location`,
       `localUrl`, `remoteUrl` and `currentUser.name`: each is `[redacted]`.
-- [ ] Controls carry no `details` block (the redaction hook leaves it out).
+- [ ] Controls carry no `details` block (the anonymiser leaves it out, and
+      the redaction hook does again).
 - [ ] The uuids are remapped: compare one uuid you know from Loxone Config —
       it must not appear. The last block of a remapped uuid may start
       `ffff504f94…`; the six digits after that must not be your MAC's.
 
 ### 3a. The manual pass: what the recorder cannot catch
 
-**What the anonymiser does catch.** It replaces every name the structure
-defines (rooms, categories, controls, users, the project, operating modes),
-and every string in these *shapes*, wherever it sits:
+**What the anonymiser does catch.** Outside `msInfo` it is *default-deny*
+(finding L-M11): a key stays only when it is a protocol key of the structure
+spec (`name`, `type`, `uuidAction`, `room`, `cat`, `image`, `states`,
+`isSecured`, `defaultRating`, `restrictions`, `details`, …), a uuid or an id;
+a string stays only under such a key and in that key's shape (a `type` is one
+word, a `format` a printf format with a unit, an `image` an icon path, a
+`color` `#RRGGBB`, a `states` value a uuid); a number stays only under a
+numeric protocol key. Every other key reads `Key …`, every other string
+`Value …` (or `Room …`/`Control …`/`Mode …` for a name) and every other number
+`0`; a control's `details` block is left out. It also replaces every name the
+structure defines (rooms, categories, controls, users, the project, operating
+modes) wherever it appears, in any case and from two characters on (a
+one-character name only as a whole value), and every string in these *shapes*,
+wherever it sits:
 
 - **IP addresses** (IPv4 and IPv6; also an IPv4 followed by a full stop) —
   network addresses, *not* postal addresses;
@@ -64,17 +76,22 @@ and every string in these *shapes*, wherever it sits:
 - **e-mail addresses**, also with accents (`jörg@müller.de`); URLs, host
   names and `loxonecloud.com` addresses.
 
-**What it does not catch** — look for these yourself:
+**What it does not catch** — look for these yourself. Default-deny means these
+only survive in a value that was *kept* — a protocol word, a format, an icon
+path, a number under a protocol key, a text-table measurement — or in a frame;
+read those:
 
 - **postal addresses** (`Kerkstraat 12, 9000 Gent`);
 - **licence plates** (`1-ABC-234`);
-- **coordinates written in text** (`51.05432, 3.71234`, or degrees,
-  minutes and seconds) — only the `latitude`/`longitude`/`altitude` fields
-  are set to `0`;
+- **coordinates in a kept number**: a text-table measurement such as
+  `51.0543` or a value-table value whose state name does not say what it is;
+  only the `msInfo` coordinate fields and the location states above are set
+  to `0`;
 - **e-mail addresses written out** (`jan at telenet dot be`,
   `jan[at]telenet.be`);
-- **names inside sentences** (`Hi Jo, door open`, `Opa Jef zijn kamer`):
-  nothing tells a short name apart from an ordinary word;
+- **names the structure never defines** inside sentences (`Hi Jo, door
+  open`, `Opa Jef zijn kamer`): only names the structure file defines are
+  known; nothing tells any other name apart from an ordinary word;
 - a phone written with **commas** (`0475,12,34,56`): a comma is the
   Belgian decimal mark, so `0475,1234` is read as a number;
 - **tokens and base64 blobs**;
@@ -86,14 +103,18 @@ read every string value; anything from the list above, or anything that
 says something about you, your house or the people in it, is a reason to
 delete the entry and stop.
 
+Everything that reads `Key …`, `Value …` or `0` was replaced by the
+default-deny rule; read what is *left*:
+
 1. [ ] `rooms` → each room: every field other than `name` (already
-       replaced) and `uuid` — including `image`.
+       replaced) and `uuid` — including `image` and `color`.
 2. [ ] `cats` → each category: every field other than `name` and `uuid` —
-       including `image`.
-3. [ ] `controls` → each control: every field other than `name`, `type`,
-       `uuidAction`, `room`, `cat` and the uuids under `states` — read
-       `defaultIcon`, `image`, `statistic` (including its `outputs`) and any
-       other field. (`details` is already left out.)
+       including `image` and `type`.
+3. [ ] `controls` → each control: every field other than `name`, `uuidAction`,
+       `room`, `cat` and the uuids under `states` — read `type`,
+       `defaultIcon`, `image`, the state *names* under `states`, `statistic`
+       (including its `outputs` formats) and any other field. (`details` is
+       already left out.)
 4. [ ] `controls` → each control's `subControls` → each sub-control: the
        same fields as step 3.
 5. [ ] `messageCenter`: every string value.
@@ -103,9 +124,9 @@ delete the entry and stop.
 8. [ ] `operatingModes`: the keys are numbers, the values `Mode …`.
 9. [ ] `times`, `autopilot`, `modes`, `roomGroups`, if present: every
        string value.
-10. [ ] Any other top-level section: its strings should all read `Value …`
-        (sections the anonymiser does not know are replaced whole); read
-        them anyway.
+10. [ ] Any other top-level section: its name and keys should read `Key …`,
+        its strings `Value …` and its numbers `0` (sections the anonymiser
+        does not know are replaced whole); read them anyway.
 11. [ ] `msInfo`: only `languageCode`, `swVersion`, `miniserverType`,
         `tempUnit`, booleans, `0`s and `[redacted]`/`Value …` values.
 
@@ -137,7 +158,25 @@ delete the entry and stop.
       and a `TextInput` are always `Text …`. In the decoded list above, the
       reader's state uuids (look them up under the `NfcCodeTouch` control in
       `structure.json` → `states`) must not appear with any other text.
-- [ ] Value, daytimer and weather tables carry numbers only; nothing to read.
+- [ ] Value, daytimer and weather tables carry numbers only, but **numbers
+      can place the house**. The anonymiser sets every *location state* to
+      `0` in the value table (and to `Text …` in the text table):
+      `globalStates.sunrise`/`sunset` (with the recording date they give
+      latitude and longitude to a few tens of kilometres), `miniserverTime`,
+      and any state whose name holds sunrise, sunset, dawn, dusk, twilight,
+      azimuth, elevation, altitude, latitude, longitude, the sun's position or
+      a time-zone/UTC offset (finding L-M10). Check it: decode the value table
+      the same way as the text table above, printing `event["value"]` for
+      `event["type"] == "state"`, and
+      confirm that the uuids of `globalStates.sunrise`, `sunset` and
+      `miniserverTime` in `structure.json` read `0.0`. Then look for any other
+      state whose value you would recognise as a place or a local time (an
+      astronomical clock, a weather station's position): it is not covered
+      by name, so delete the entry and stop.
+- [ ] The weather table holds the house's local forecast; with the recording
+      date it hints at the region (more coarsely than sunrise and sunset).
+      The anonymiser does not change it. Decide whether that is acceptable
+      before you commit; if not, delete the entry.
 
 ## 5. Validation and commit
 
