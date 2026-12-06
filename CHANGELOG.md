@@ -34,18 +34,30 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
-- A reply route that carries no command word is now refused the same way by
-  both readings of it (L.7, review item m7). `commands.command_word_of_control`
-  and `ll.command_word_of_control` were two implementations of the one §7.4
-  extraction that disagreed on a route of separators alone: one answered an
-  empty word, the other raised `unroutable-control`. There is now one
-  implementation, in `aioloxone.protocol.ll`; `commands` forwards to it and
-  the correlation key refuses such a route too.
-- The fake Miniserver mints its RSA key pair once per seed instead of once
-  per instance (L.7, review item m28). Building one costs 50-200 ms of CPU
-  on the event loop, and a test session that starts many fakes on a handful
-  of seeds paid for one key per fake. Determinism is unchanged: one seed
-  still yields one key pair, and an unseeded fake still mints fresh values.
+- A reply route is now read the same way by every part of the library
+  (L.7, review items m7 and 2). `commands.command_word_of_control` and
+  `ll.command_word_of_control` were two implementations of the one §7.4
+  extraction that disagreed on empty routes, and the §7.4a correlation key
+  kept a third parse that treated separators differently: a route like
+  `/dev/sps/version` extracted the word `version` but keyed on the empty
+  string, and the transport would match such a reply against nothing. There
+  is now one segment reading in `aioloxone.protocol.ll`, used by both word
+  extractions and by the key; a route of nothing but separators stays the
+  `unroutable-control` refusal.
+- The fake Miniserver mints its RSA key pair at most once per seed instead
+  of once per instance, and mints it on `start()` on a worker thread instead
+  of in the constructor on the event loop (L.7, review items m28 and 1).
+  Building one costs 50-200 ms of CPU, and a test session that starts many
+  fakes on a handful of seeds paid for one key per fake, on the loop.
+  "At most once per seed" is bounded: a session using more than 32 distinct
+  seeds can evict and remint one, and two fakes started at the same instant
+  on one cold seed may each mint (the same pair, one of them kept). An
+  unseeded fake still mints fresh values every time.
+- Seeded fakes draw their salts and tokens from an earlier position of the
+  seeded stream than 0.1.0 did, because key generation no longer consumes
+  the instance's own stream. The key pair of a cold seed is unchanged and
+  every value stays a pure function of the seed, but absolute minted values
+  differ from 0.1.0; compare runs within one version, not across it.
 
 ## 0.1.0 - 2026-11-29
 

@@ -687,14 +687,19 @@ def _prime(bits: int, stream: _SeededStream) -> int:
 
 @functools.lru_cache(maxsize=_RSA_KEY_CACHE_SIZE)
 def _cached_rsa_key(seed: int) -> rsa.RSAPrivateKey:
-    """Return the RSA key pair minted for ``seed``, built at most once per seed.
+    """Return the RSA key pair minted for ``seed`` — once per seed while the cache holds it.
 
     Building a 1024-bit pair means searching two 512-bit primes, which costs
-    tens of milliseconds of CPU on whichever event loop asks first. Caching by
+    tens of milliseconds of CPU on whichever thread asks first. Caching by
     seed keeps §1.4's rule — one seed yields one key pair — while paying that
-    cost once per seed for the whole session instead of once per fake. An
-    unseeded config is not routed here: :func:`_rsa_key` mints a fresh pair for
-    it every time, since the whole point of no seed is fresh values.
+    cost once per seed for the whole session instead of once per fake. The
+    promise is bounded in two ways: the cache holds ``_RSA_KEY_CACHE_SIZE``
+    seeds, so a seed evicted by a long session is minted again, and
+    :func:`functools.lru_cache` does not coalesce simultaneous misses, so
+    two fakes started at one instant on a cold seed may each mint — the same
+    pair either way, and one of those objects keeps the cache slot. An
+    unseeded config is not routed here: :func:`_rsa_key` mints a fresh pair
+    for it every time, since the whole point of no seed is fresh values.
     """
     return _build_rsa_key(_SeededStream(seed))
 
@@ -705,7 +710,7 @@ def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
     1024 bits, the size observed on a device (auth §2.3). The primes come from
     the stream so one seed yields one key pair, and so byte-identical frames;
     a seeded stream reads through :func:`_cached_rsa_key` so each seed is
-    minted once per session.
+    minted at most once per session, within the bounds stated there.
     """
     if stream.seed is None:
         return _build_rsa_key(stream)
