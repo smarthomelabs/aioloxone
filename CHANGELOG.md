@@ -20,8 +20,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   dial target and an NFC access record no longer prints project names,
   addresses or user names: those are the same values the redacted payload
   already refuses, and a held record reaches `%r` log lines and test failure
-  output. Each record names the fields it shows; anything else, including
-  fields added later, prints as `***`.
+  output. Each record names the fields it shows; anything else prints as
+  `***` — including a field a subclass adds, because subclasses keep the
+  hiding repr (a test forbids replacing it) and a subclass of a record that
+  refuses serialisation refuses it too.
 - The message-center and statistic-output display names are now marked as
   project text in redacted payloads — previously a statistic output's name
   leaked when a control was redacted on its own instead of through the whole

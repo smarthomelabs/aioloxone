@@ -216,6 +216,18 @@ _UNREDACTABLE_OWNERS: Final[frozenset[str]] = frozenset({"target"})
 #: names — including the doubled underscore of the private pair class.
 _NEVER_SERIALISED_OWNERS: Final[frozenset[str]] = frozenset({"secured_details", "__channel_credentials"})
 
+#: Both refusal sets. Their names join :func:`owner_of`'s **class** lookup so
+#: a ``@dataclass`` subclass of a refused record resolves to the refused
+#: ancestor's owner instead of its own class name: the decorator hands the
+#: subclass a fresh name, and judging it by that name would answer with a
+#: full payload of what its base exists to hide. They deliberately do **not**
+#: join :func:`owner_hint`'s key lookup — a plain document key names no
+#: refused record, and inheriting the parent's owner is the fail-safe.
+_REFUSAL_OWNERS: Final[frozenset[str]] = _UNREDACTABLE_OWNERS | _NEVER_SERIALISED_OWNERS
+
+#: What a **class** name is matched against in :func:`owner_of`.
+_CLASS_OWNERS: Final[frozenset[str]] = _OWNERS | _REFUSAL_OWNERS
+
 
 def refuses_unredacted(owner: str) -> bool:
     """Return whether an object of ``owner`` may not be serialised unredacted.
@@ -258,8 +270,10 @@ def owner_of(node: object) -> str:
     subclass of ``Control`` and carries the *same* ``name`` field, so
     SR-7.5's ``control.name`` mark applies to it — judging it by its own
     class name would let a real control's name reach a shareable payload.
-    This mirrors `structure/model.py`'s ``_serialisable_field``, which
-    already matches ``raw``/``details`` across the whole hierarchy.
+    The refused owners are part of this lookup too, so a subclass of a
+    refused record inherits its refusal. This mirrors `structure/model.py`'s
+    ``_serialisable_field``, which already matches ``raw``/``details``
+    across the whole hierarchy.
 
     Args:
         node: Any value being serialised.
@@ -274,11 +288,11 @@ def owner_of(node: object) -> str:
     if not (is_dataclass(node) and not isinstance(node, type)):
         return ""
     leaf = _snake(type(node).__name__)
-    if leaf in _OWNERS:
+    if leaf in _CLASS_OWNERS:
         return leaf
     for base in type(node).__mro__[1:]:
         owner = _snake(base.__name__)
-        if owner in _OWNERS:
+        if owner in _CLASS_OWNERS:
             return owner
     return leaf
 

@@ -450,10 +450,13 @@ class Control:
     _rating: int | None = field(default=None, repr=False, compare=False)
 
     def __repr__(self) -> str:
-        """Print the wiring, never the name or the raw payload (SR-7.5, L-M14).
+        """Print the wiring, never the name or the raw payload (SR-7.5).
 
-        Subclasses inherit this: the type name is theirs, and every field a
-        subclass adds is hidden until it lists the field as shown.
+        Subclasses inherit this repr — the suite pins that no library
+        subclass of a hardened record replaces it, because a regenerated
+        ``@dataclass`` repr prints everything — so the subclass prints under
+        its own type name and every field it adds renders as ``***``:
+        nothing a subclass grows is shown until the owner lists it here.
         """
         return hidden_repr(
             self,
