@@ -326,10 +326,12 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
   R]; the loader strips the markers, decodes, imports SPKI and rejects
   anything that is not SPKI rather than guessing (reason
   `public-key-not-spki`) (§2.3).
-- Auth-command replies are consumed by the machine and **never**
+- Auth-command **replies** are consumed by the machine and **never**
   forwarded to subscribers, never logged unredacted; when an encrypted
   auth command echoes only the outer `enc` route, classification comes
-  from the outstanding request (§7.5).
+  from the outstanding request (§7.5). The one auth-path value that does
+  leave the session is the machine's own `TokenChanged` event — the
+  persistence exception stated under "Secrecy" below.
 
 ## Secrecy (spec §9)
 
@@ -342,6 +344,23 @@ persisted token object carries token, `validUntil`, `hashAlg`,
 `unsecurePass` and `tokenRights` — and deliberately **no password**
 (§9.2). The client identity is not a secret but is not logged either
 (§4.3).
+
+**The one exception is the persistence event, and it is deliberate.**
+`MiniserverSession` forwards the machine's `TokenChanged` to
+`subscribe_events`, with the transport's own client id filled in
+(`session.py:_on_auth_event`), so that event's `TokenData.token` **is the
+raw token text** and does reach an event subscriber. That is the
+contract's persistence rule rather than a leak: `docs/contract.md`'s event
+table reads "a fresh token was issued or refreshed — persist it now", and
+`TokenData` is the record the token store writes, with `repr` showing
+`***`. What this page's rule still means, absolutely, is that no
+**auth reply** reaches a subscriber: no `getkey2`/`getkey` key, no
+salt, no login or token hash, no `getvisusalt` reply content, and no
+bare reply body. Spec §9.1 lists "tokens" among the values that never
+appear "in a subscriber callback" without naming this exception, so §9.1
+and the persistence contract contradict each other at exactly this point;
+the code follows the persistence contract. Recorded in
+`docs/rework/reports/WP-L.6.md` under "code vs spec".
 
 ## Constants (spec §10, module `const.py`)
 
