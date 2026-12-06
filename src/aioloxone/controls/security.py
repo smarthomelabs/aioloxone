@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
 from aioloxone.structure.model import Control
 
@@ -367,13 +368,18 @@ class NfcAccessEvent:
 
     It carries **no** text besides the user name: a history ``description``
     may echo a typed code, so the record keeps none [S — access-security
-    §Credentials]. The generated ``repr`` is therefore safe to log.
+    §Credentials]. The user name is personal text itself (SR-7.5): the
+    :meth:`__repr__` prints the decision, never the name.
     """
 
     user: str | None
     output: int | None
     type: NfcHistoryType | None
     ts: dt.datetime | None
+
+    def __repr__(self) -> str:
+        """Print when and whether, never who: the user name stays out (SR-7.5)."""
+        return hidden_repr(self, ("output", "type", "ts"))
 
     @property
     def allowed(self) -> bool:

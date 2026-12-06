@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from aioloxone.errors import LoxoneConnectionError
+from aioloxone.redaction import hidden_repr
 
 if TYPE_CHECKING:
     import ssl as _ssl
@@ -91,6 +92,10 @@ class ParsedUrl:
     path: str = ""
     scheme_given: bool = False
 
+    def __repr__(self) -> str:
+        """Print how the url was written; the host identifies the Miniserver (SR-7.5)."""
+        return hidden_repr(self, ("scheme", "port", "path", "scheme_given"))
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DialTarget:
@@ -115,6 +120,14 @@ class DialTarget:
     def tls(self) -> bool:
         """Whether this target is dialled over TLS."""
         return self.scheme in _TLS_SCHEMES
+
+    def __repr__(self) -> str:
+        """Print how it dials, not where: host, cloud domain and port stay out.
+
+        The port pins a service on a personal host — the same call the
+        resolved target makes (SR-7.5, `docs/contract.md` §Target).
+        """
+        return hidden_repr(self, ("scheme",))
 
 
 def _configuration(message: str, *, reason: str) -> LoxoneConnectionError:

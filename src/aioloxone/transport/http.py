@@ -38,6 +38,7 @@ from aioloxone.errors import (
     LoxoneUserDisabledError,
 )
 from aioloxone.protocol.ll import HtmlError, LLResponse, parse_ll, recognise_html_error
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure import meets_minimum_firmware
 from aioloxone.transport import tuning
 from aioloxone.transport.cloud import DialTarget, http_url
@@ -109,6 +110,10 @@ def http_error(status: int, *, html_404: bool = False) -> LoxoneError:
     return kind(message, code=status)
 
 
+#: What :class:`ApiKeyInfo` shows in its ``repr``: every field except the serial.
+_API_KEY_INFO_REPR_SHOWN: Final[frozenset[str]] = frozenset({"version", "https_status", "local", "is_in_trust"})
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ApiKeyInfo:
     """The typed ``jdev/cfg/apiKey`` probe result (transport §2.7) [R + O + P].
@@ -133,10 +138,7 @@ class ApiKeyInfo:
 
     def __repr__(self) -> str:
         """Hide the serial: it is personal data (transport §9.2)."""
-        return (
-            f"ApiKeyInfo(serial='***', version={self.version!r}, https_status={self.https_status!r}, "
-            f"local={self.local!r}, is_in_trust={self.is_in_trust!r})"
-        )
+        return hidden_repr(self, _API_KEY_INFO_REPR_SHOWN)
 
 
 def _probe_unparsable() -> LoxoneConnectionError:

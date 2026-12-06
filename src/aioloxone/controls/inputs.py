@@ -30,6 +30,7 @@ from typing import ClassVar, Final
 
 from aioloxone._reading import parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
 from ._shared import format_wire_number, number_argument, raw_bool, raw_number, whole_number
@@ -302,6 +303,10 @@ class RadioOption:
     number: int
     label: str
 
+    def __repr__(self) -> str:
+        """Print the number; the label is project text (never shown)."""
+        return hidden_repr(self, ("number",))
+
 
 def radio_options(details: Mapping[str, object]) -> tuple[RadioOption, ...]:
     """Build the selectable list of a ``Radio`` block from its details.
@@ -549,6 +554,10 @@ class RadioDetails:
 
     all_off: str | None = None
     outputs: Mapping[int, str] = MappingProxyType({})
+
+    def __repr__(self) -> str:
+        """Print nothing: all_off is a label and outputs maps numbers to option names."""
+        return hidden_repr(self, ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -993,13 +1002,13 @@ class Radio(Control):
         select, or reset, on a value that is not an id at all.
         """
         if isinstance(output_id, bool):
-            msg = f"radio {self.name!r} cannot select the boolean {output_id!r}"
+            msg = f"radio control {self.uuid_action} cannot select the boolean {output_id!r}"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         if output_id == 0:
             return "reset"
         if output_id in self.typed_details.outputs:
             return format_wire_number(output_id)
-        msg = f"radio {self.name!r} has no output {output_id}"
+        msg = f"radio control {self.uuid_action} has no output {output_id}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
     def command_reset(self) -> str:

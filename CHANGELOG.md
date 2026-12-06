@@ -8,6 +8,110 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Fixed
+
+- The record built from a `securedDetails` reply — and the per-channel pair
+  inside it — can no longer be serialised at all, redacted or not: it holds
+  stream user names and passwords, and even a marker-shaped copy would say
+  which channel holds a usable pair. Asking for one now raises, and its
+  debug representation prints every field name with no value behind it.
+- The debug representation of a parsed structure, a control, a room, a
+  category, a message-center entry, a statistic output, a resolved target, a
+  dial target and an NFC access record no longer prints project names,
+  addresses or user names — and the redacted payload now refuses the same
+  values: the NFC access-history user name, a dial target's host, cloud
+  domain and port and an API-key probe's serial are marked there too, and a
+  test proves that for every hardened record the payload hides every field its
+  repr hides. A held record reaches `%r` log lines and test failure output.
+  Each record names the fields it shows; anything else prints as
+  `***` — including a field a library subclass adds, because the library's
+  subclasses keep the hiding repr (a test forbids replacing it); a
+  `@dataclass` subclass of your own generates a fresh repr that prints
+  everything. A subclass of a record that refuses serialisation refuses it
+  too.
+- The message-center and statistic-output display names are now marked as
+  project text in redacted payloads — previously a statistic output's name
+  leaked when a control was redacted on its own instead of through the whole
+  structure — and the two serialisation paths now answer identically.
+- `to_jsonable` no longer emits a model's private internal fields (the
+  control rating view among them); they were never part of the published
+  shape.
+- The shareable payload is now default-deny: under `redact=True` a record the
+  redaction rule set does not know is refused instead of having its fields
+  passed through, a registered record that publishes by allow-list emits
+  only its listed fields, and a record field named like something no owner
+  may ever show — a name, title, message, user, ip, mac, host, serial or
+  snr — is marked under every owner. Plain JSON data you pass in keeps its
+  keys judged as before: a `name` key in your own dict is not marked just
+  for its spelling.
+  The records that used to print personal or project text through their
+  debug representation — system information, the config-API probe, message-
+  center entries and notifications, ventilation modes and presets, moods,
+  RGB light scenes, wallbox sessions, radio details and options, intercom
+  outputs, stream addresses, parsed URLs, discovered Miniservers among them
+  — now print a hiding representation and have no payload at all until
+  someone registers the fields that may travel. The token, the API-key
+  probe result, the dial target, the NFC access record, the session key and
+  the salt publish by allow-list too, so a field your own subclass of one of
+  them adds has no payload either (see the fail-closed entry below). A radio's out-of-range
+  error names the control by its action uuid instead of its project name.
+- A redacted payload of a whole parsed structure — directly, or inside a
+  snapshot — no longer leaks room, category or control names. Two paths did:
+  a room or control the project filed under a key spelled like another
+  record (`token_data`, say) lost its name marks, and a field a subclass of
+  a room, control or of the structure itself added travelled verbatim. Under
+  `redact=True` the structure is now walked as typed records, so every room,
+  category and control is judged by its own class; the payload keeps the
+  lean view's shape and still leaves out the raw document and the index.
+  A control's state names are Loxone's own: a state called `name` or
+  `title` now keeps its uuid in the redacted payload. In plain JSON data you
+  pass in, an entry key under `rooms`, `categories`, `controls`,
+  `all_controls` or `message_center` no longer changes how that entry is
+  judged; `aioloxone.redaction.holds_entries` names those sections.
+- **Breaking for `redact=True` callers that pass their own types:** the
+  shareable payload is now fail-closed. `redacted_payload` and
+  `to_jsonable(..., redact=True)` publish only this library's own record
+  types — the exact classes, each by its declared fields and the fields its
+  allow-list names. A subclass you define of any library record (a room, a
+  control, the structure, a token, a target), a dataclass of your own, and any
+  object with its own `to_jsonable()` now raise `TypeError` naming only the
+  class, at any depth: such a type can add, substitute or drop values, and
+  the library cannot know which. Previously a subclass was judged by its
+  base's rules and a custom `to_jsonable()` view was redacted as plain data,
+  which let a subclass publish values its own view had replaced or left
+  out. Unredacted serialisation is unchanged. Convert your own types to
+  plain JSON data before redacting them; plain data keeps the key rules.
+- Inside a redacted record, only the maps whose keys are identities or
+  Loxone state names — the structure's room, category, control and
+  message-center maps and the `states` maps — treat their keys as data. Any
+  other mapping field keeps the usual key rules, so a key such as
+  `ms_info` or `token_data` inside it still marks what sits beneath it.
+- A control, room or category whose file key is spelled like the raw
+  `mediaServer` section, `raw` or `details` now appears in the redacted
+  structure as its own entry with its name marked and its state uuids
+  intact; before, the entry was dropped or replaced by a single marker
+  (which the Home Assistant integration's device diagnostics then shipped as
+  the control). The raw `mediaServer` section itself is still marked whole.
+  This applies to the parsed structure only: in a plain document such as a
+  raw recording, an entry keyed `mediaServer` is still marked whole and an
+  entry keyed `raw` or `details` is still left out, so `aioloxone record`
+  never writes a private host filed under such a key.
+- **Breaking for `redact=True` callers that pass custom containers or
+  scalars:** a value whose type is not exactly `dict`, `list`, `tuple`, `str`,
+  `int`, `float`, `bool` or `None` (an aware `datetime`, the parser's
+  read-only dict view and the library's own enums are kept) now raises
+  `TypeError` naming only the class, before any of its data is read — a
+  `dict`, `list` or `str` subclass, or a `Mapping` of your own, could hand
+  over different values than it shows. A value under a field that is already
+  marked, or inside a raw section, is still dropped or marked rather than
+  refused. A record now counts as the library's own only when its class is
+  the library's class object, whatever module name it carries.
+- `to_jsonable` no longer runs a property or other descriptor named
+  `to_jsonable` while looking for an object's own view, in either mode: only
+  a plain method defined on the class is a view. An object whose
+  `to_jsonable` is a property is refused as outside the contract, and the
+  refusal names only its class.
+
 ### Changed
 
 - What the library says about the protocol got checked against the
@@ -34,6 +138,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+
+### Added
+
+- `aioloxone.redaction` answers the default-deny questions in public:
+  `has_registered_owner`, `has_allow_list`, `is_allowed_field` and
+  `is_never_shown_field` (whether a record field is always marked).
+  `is_raw_block` stays exported next to them.
 
 ## 0.1.0 - 2026-11-29
 

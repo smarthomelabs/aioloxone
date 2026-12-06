@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
 from aioloxone._reading import as_number, as_whole_number, parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 from aioloxone.structure.units import TemperatureUnit
 
@@ -1052,6 +1053,10 @@ class NamedMode:
     id: int | str
     name: str
 
+    def __repr__(self) -> str:
+        """Print the id; the mode name is project text (never shown)."""
+        return hidden_repr(self, ("id",))
+
 
 def _named_modes(records: object) -> tuple[NamedMode, ...]:
     """Decode a `[{name, id}]` list, skipping records that carry no name."""
@@ -1129,6 +1134,13 @@ class VentilationPreset:
     mode_ids: tuple[int, ...]
     default_mode: int | None
     use_case: str
+
+    def __repr__(self) -> str:
+        """Print the preset's numbers; the name is project text (never shown)."""
+        return hidden_repr(
+            self,
+            ("index", "interval_seconds", "speed_percent", "speed_changeable", "mode_ids", "default_mode"),
+        )
 
 
 def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, ...]:
@@ -1220,6 +1232,10 @@ class SourceRef:
     name: str
     uuid: str
 
+    def __repr__(self) -> str:
+        """Print the uuid; the source name is project text (never shown)."""
+        return hidden_repr(self, ("uuid",))
+
 
 def _sources(details: Mapping[str, object]) -> tuple[SourceRef, ...]:
     """Decode `details.sources`, skipping records without a uuid."""
@@ -1302,6 +1318,15 @@ class IRoomControllerV2Details:
     linked_ac_controls: tuple[str, ...] = ()
     linked_fancoils: tuple[Mapping[str, Any], ...] = ()
     sources: tuple[SourceRef, ...] = ()
+
+    def __repr__(self) -> str:
+        """Print the wiring and limits; timer modes, sources and fancoils carry names.
+
+        A source name is project text (never shown).
+        """
+        return hidden_repr(
+            self, ("formatconnected_inputspossible_capabilitiessingle_comfort_temperaturelinked_ac_controls",)
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1494,6 +1519,27 @@ class VentilationDetails:
     type: int | None = None
     modes: tuple[NamedMode, ...] = ()
     timer_profiles: tuple[VentilationPreset, ...] = ()
+
+    def __repr__(self) -> str:
+        """Print capability flags and the type; modes and timer profiles are left out.
+
+        The nested mode and preset records carry project-chosen names.
+        """
+        return hidden_repr(
+            self,
+            (
+                "has_presence",
+                "has_absence_min",
+                "has_absence_max",
+                "has_presence_min",
+                "has_presence_max",
+                "has_humidity_max",
+                "has_indoor_humidity",
+                "has_air_quality",
+                "has_heat_exchanger",
+                "type",
+            ),
+        )
 
 
 def _state_role(states: Mapping[str, str], name: str) -> str | None:

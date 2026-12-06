@@ -39,6 +39,8 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, unquote
 
+from aioloxone.redaction import hidden_repr
+
 if TYPE_CHECKING:
     # Both are annotation-only here: this module never reads a clock and never
     # constructs a generator, it accepts one (§5.1, hard rule 4).
@@ -325,11 +327,11 @@ class SessionKey:
         """Return a ``repr`` naming both fields and carrying neither value (§9.1).
 
         The interface pins ``key`` and ``iv`` as plain fields, so the hiding is
-        this method's job rather than a per-field flag: writing it here keeps the
-        pinned field list byte-for-byte and still keeps a secret out of a log line
-        that formats the whole object.
+        this method's job rather than a per-field flag; the shared
+        :func:`~aioloxone.redaction.hidden_repr` renders it and hides any
+        field this record grows later unless it is listed as shown.
         """
-        return f"SessionKey(key={_HIDDEN_MARK}, iv={_HIDDEN_MARK})"
+        return hidden_repr(self, (), hidden=_HIDDEN_MARK)
 
     def __post_init__(self) -> None:
         """Reject a key or IV of a size this protocol cannot use (§2.1).
@@ -429,7 +431,7 @@ class Salt:
 
     def __repr__(self) -> str:
         """Return a ``repr`` that hides the salt and keeps the schedulable fields (§5.3)."""
-        return f"Salt(hex={_HIDDEN_MARK}, created={self.created!r}, uses={self.uses!r})"
+        return hidden_repr(self, ("created", "uses"), hidden=_HIDDEN_MARK)
 
     @classmethod
     def generate(cls, now: datetime, *, rng: random.Random | None = None) -> Salt:
