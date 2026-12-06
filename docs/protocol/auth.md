@@ -107,8 +107,14 @@ walks them a second time over the shared `_route_segments` /
 transport's outstanding-command registration call that one); and
 `commands.correlation_key` re-derives the word inline before keying it
 (§7.4a) instead of asking the extractor — `transport/websocket.py` calls
-both, one line apart. The two walks agree today, so routing is
-deterministic — the rule, not the behaviour, is what drifted. Recorded in
+both, one line apart. The two walks agree on every **documented** form —
+`dev/<area>/<word>/…`, the `jdev` spelling, and either salt envelope,
+measured — so routing of a well-formed echo is deterministic, and the
+rule rather than the behaviour is what drifted. A malformed echo can
+still split them, because `_command_word` drops empty segments and
+`_route_segments` keeps them: measured, `/dev/sys/getkey2` gives
+`getkey2` from the LL helper and an empty word from the commands helper,
+and `dev//getkey2` gives `dev` and `getkey2`. Recorded in
 `docs/rework/reports/WP-L.6.md` under "code vs spec".
 
 `authwithtoken` may answer as a bare JSON string with no
