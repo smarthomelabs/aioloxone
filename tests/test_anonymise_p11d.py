@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from aioloxone._anonymise_schema import documented_states
-from aioloxone.anonymise import Anonymiser
+from aioloxone.anonymise import Anonymiser, AnonymiserLeakError
 from aioloxone.protocol.tables import decode_value_table
 from test_anonymise import PARENT_UUID, house
 from test_anonymise_p11c import DIMMER_POSITION, PHONE, S1, S2, text_frame, value_frame, written
@@ -74,6 +76,35 @@ def test_p11d_2_a_uuid_keeps_its_most_restrictive_role_across_aliases() -> None:
     document = one_control("InfoOnlyText", {"text": S1, "mirror": [S1]})  # one uuid, a scalar and a list alias
 
     assert CLOCK not in written(document, [text_frame([(S1, CLOCK)])])
+
+
+# --------------------------------------------------------------------------- item 3
+
+
+@pytest.mark.parametrize("text", ["51.00°", "51,00°", "51.0 °"])
+def test_p11d_3_a_whole_decimal_degree_is_a_coordinate(text: str) -> None:
+    assert text not in written(house(), [text_frame([(DIMMER_POSITION, text)])])
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(text_frame([(anonymiser.uuid(DIMMER_POSITION), text)]))
+    assert "coordinate_shape" in caught.value.hits
+
+
+@pytest.mark.parametrize("text", ["45°", "0.0000"])
+def test_p11d_3_a_whole_angle_and_the_plain_zero_stay(text: str) -> None:
+    assert text in written(house(), [text_frame([(DIMMER_POSITION, text)])])
+
+
+# --------------------------------------------------------------------------- item 7
+
+
+@pytest.mark.parametrize("text", ["21.5432 W", "21.5432W", "21.5432 s", "21.5432 °C", "21.5432 %", "21.5432 kWh"])
+def test_p11d_7_a_unit_tagged_reading_is_kept(text: str) -> None:
+    assert text in written(house(), [text_frame([(DIMMER_POSITION, text)])])
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(house())
+    anonymiser.self_check(text_frame([(anonymiser.uuid(DIMMER_POSITION), text)]))
 
 
 # --------------------------------------------------------------------------- item 8

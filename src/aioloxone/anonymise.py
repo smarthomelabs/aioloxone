@@ -192,6 +192,7 @@ _COORDINATE_PAIR: Final = re.compile(
     r"(?<![\w.,])(?P<lat>[-+]?\d+[.,]\d{2,})(?:\s*[;/]\s*|,\s*|\s+)(?P<lon>[-+]?\d+[.,]\d{2,})(?!\w|[.,]\d)"
 )
 _COORDINATE_FORMS: Final[tuple[re.Pattern[str], ...]] = (_COORDINATE_PAIR, _COORDINATE_DEGREES, _COORDINATE)
+_DECIMAL_MARK: Final = re.compile(r"[.,]")
 #: The largest absolute latitude and longitude.
 _MAX_LATITUDE: Final[float] = 90.0
 _MAX_LONGITUDE: Final[float] = 180.0
@@ -746,8 +747,13 @@ def _coordinate_span(match: re.Match[str]) -> bool:
     if value > _MAX_LONGITUDE:
         return False
     if match.re is _COORDINATE_DEGREES:
-        return not value.is_integer() or bool(match["min"]) or bool(match["hemi"])
-    return not value.is_integer() and not _is_measurement(text, match.end())
+        # The written token decides (review P.11c item 3): ``51.00°`` is a decimal
+        # degree although its value is whole; only a bare whole ``45°`` is an angle.
+        written = _DECIMAL_MARK.search(match["deg"]) is not None
+        return written or not value.is_integer() or bool(match["min"]) or bool(match["hemi"])
+    # A unit right after the digits wins over a hemisphere letter (review P.11c
+    # item 7): ``21.5432 W`` is watts, ``21.5432 s`` seconds.
+    return not value.is_integer() and not _is_measurement(text, match.end("deg"))
 
 
 def _coordinates(text: str) -> list[tuple[int, int]]:
