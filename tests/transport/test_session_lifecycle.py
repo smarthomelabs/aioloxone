@@ -916,3 +916,49 @@ async def test_t29_a_close_cancelled_inside_a_callback_leaves_delivery_alone(
         await eventually(lambda: flips == [ConnectionState.CLOSED])
         assert outcome == ["cancelled"]
         assert client.state is ConnectionState.CLOSED
+
+
+# ---------------------------------------------------------------- P.6b: findings of the P.6 review (R-1 … R-15)
+
+
+async def test_r1_a_failing_callback_is_logged_without_its_text(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 (§4.4.4, §9): name and type only, never the message, the traceback or the chain.
+
+    A ``TokenChanged`` subscriber can put the token into what it raises; both
+    the ``CancelledError`` row and the ``Exception`` row must keep it out of the log.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        secrets: list[str] = []
+
+        async def cancels_with_the_token(event: SessionEvent) -> None:
+            if isinstance(event, TokenChanged):
+                secrets.append(event.token.token)
+                await asyncio.sleep(0)
+                message = f"marker-cancelled {event.token.token}"
+                raise asyncio.CancelledError(message)
+
+        def raises_with_the_token(event: SessionEvent) -> None:
+            if isinstance(event, TokenChanged):
+                cause = RuntimeError(f"marker-cause {event.token.token}")
+                message = f"marker-raised {event.token.token}"
+                raise ValueError(message) from cause  # noqa: TRY004 - a consumer bug, not a type check
+
+        client.subscribe_events(cancels_with_the_token)
+        client.subscribe_events(raises_with_the_token)
+        with caplog.at_level(logging.DEBUG):
+            await client.connect()
+        assert secrets
+        failures = [record for record in caplog.records if FAILURE_LOG in record.getMessage()]
+        assert len(failures) == 2
+        for record in failures:
+            assert record.levelno == logging.WARNING
+            assert record.exc_info is None
+        assert "marker-" not in caplog.text
+        assert secrets[0] not in caplog.text
+        messages = " ".join(record.getMessage() for record in failures)
+        assert "cancels_with_the_token raised CancelledError" in messages
+        assert "raises_with_the_token raised ValueError" in messages

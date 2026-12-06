@@ -1743,10 +1743,18 @@ class MiniserverClient:
             _DISPATCHING.reset(token)
 
     def _log_failure(self, callback: _CALLBACK, error: BaseException) -> None:
-        """Log a raising callback once per callback object, at WARNING (§4.4.4)."""
+        """Log a raising callback once per callback object, at WARNING, by name and type only (§4.4.4, §9).
+
+        The exception's text, traceback and chain are never logged: a callback
+        that receives a ``TokenChanged`` can raise with the token in its message.
+        """
         if id(callback) not in self._failed_subscribers:
             self._failed_subscribers.add(id(callback))
-            _LOGGER.warning("a subscriber callback raised; delivery continues", exc_info=error)
+            _LOGGER.warning(
+                "a subscriber callback raised; delivery continues (%s raised %s)",
+                _callback_name(callback),
+                type(error).__qualname__,
+            )
 
     def _in_dispatch(self) -> bool:
         """Return whether the caller runs in this session's dispatch context (§4.4.6)."""
@@ -1897,6 +1905,16 @@ async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
     except LoxoneError:
         return None
     return structure if structure.last_modified == marker else None
+
+
+def _callback_name(callback: _CALLBACK) -> str:
+    """Return a callback's qualified name for a log line: code identifiers only, never its data (§9)."""
+    target: object = callback.func if isinstance(callback, functools.partial) else callback
+    module = getattr(target, "__module__", None)
+    qualname = getattr(target, "__qualname__", None)
+    if not isinstance(qualname, str):
+        module, qualname = type(target).__module__, type(target).__qualname__
+    return f"{module}.{qualname}" if isinstance(module, str) else qualname
 
 
 def _remove(listeners: list[_CALLBACK], callback: _CALLBACK) -> None:
