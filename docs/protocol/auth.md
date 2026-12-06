@@ -1,11 +1,14 @@
 # Authentication and token protocol
 
 **This page is a restatement of `docs/spec/auth.md`, which is the
-normative source.** Every rule here carries the spec section it restates;
-where this page and `docs/spec/auth.md` disagree, the spec wins. The
-earlier WP-A.4-era prose on this page contradicted the spec and the code
-(OAEP padding, a static `"keyExchange"` AES key, `checktoken` at startup,
-a nonce salt, a plain `getvisusalt`, a trailing-slash `refreshtoken`) and
+normative source.** Every rule here carries the spec section it restates.
+Where the **code and the spec** differ, this page describes what the code
+does and names the disagreement, and `docs/rework/reports/WP-L.6.md`'s
+"code vs spec" section is the list of them; where this page's own prose
+and the spec differ with no such note, the spec wins. The earlier
+WP-A.4-era prose on this page contradicted the spec and the code (OAEP
+padding, a static `"keyExchange"` AES key, `checktoken` at startup, a
+nonce salt, a plain `getvisusalt`, a trailing-slash `refreshtoken`) and
 was regenerated on 2026-12-06 to match them.
 
 Implementation: `src/aioloxone/protocol/crypto.py` (primitives, `Salt`),
@@ -232,8 +235,8 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
     (`auth.py:_loxone_instant`). So an object reply **without**
     `validUntil` does not keep the stored expiry: the expiry becomes the
     instant of the reply and the next refresh point becomes the 0.5 s
-    minimum. Measured: an object `{"tokenRights": 4}` on a token stored
-    with five days left left `valid_until == now` and
+    minimum. Measured: an object `{"tokenRights": 4}` against a token
+    with five days remaining set `valid_until == now` and
     `next_refresh == now + 0.5 s`. Spec §4.5 states only that the expiry
     is updated "when the reply carries one", which describes the field
     and not this overwrite.
@@ -389,7 +392,7 @@ wire      = "jdev/sys/" + ("enc" | "fenc") + "/" + percent_encode(cipher)
     364-byte text that is not JSON: base64 of 17 AES blocks, so the
     whole `LL` reply was encrypted with the session key, not only its
     value (`LIVE-CHECKS.md` `LC-R.2a-1`, result "Fail — a third shape,
-    fixed"). `Session._whole_fenc_reply` decrypts such a text only
+    fixed"). `MiniserverSession._whole_fenc_reply` decrypts such a text only
     while an `fenc` command is outstanding, and routes the plaintext
     reply. A text that still does not parse — or that arrives with no
     `fenc` command waiting or no session key — is discarded as

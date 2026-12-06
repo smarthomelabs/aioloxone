@@ -1,8 +1,12 @@
 # The fake Miniserver (`aioloxone.testing`)
 
 **This page restates `src/aioloxone/testing/server.py`'s docstring and
-`docs/spec/testing.md` (the normative source; where they disagree, the
-spec wins).** It was regenerated on 2026-12-06: the earlier version
+`docs/spec/testing.md` (the normative source). Where the two disagree this
+page describes what the code does and names the disagreement: the stale
+§2/§3 entries are collected under "Where `docs/spec/testing.md` is behind
+the kit" below, and the two §4.1a limits the code is narrower on are
+stated with the faults.** It was regenerated on 2026-12-06: the earlier
+version
 described a different fake — an HTTP gate that is off by default (the
 default is `AuthMode.BASIC`), a router table of endpoints that do not
 exist, wrong fault semantics, and a `tests/testing/harness.py` that is
@@ -95,6 +99,8 @@ uuids the default device knows.
 Without pytest:
 
 ```python
+from aioloxone.testing import FakeMiniserverConfig, FakeMiniserverFactory, run_fake_miniserver
+
 async with run_fake_miniserver(FakeMiniserverConfig(seed=7)) as fake:
     ...                      # fake.url, fake.ws_url
 factory = FakeMiniserverFactory()
