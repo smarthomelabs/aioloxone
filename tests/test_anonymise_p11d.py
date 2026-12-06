@@ -137,3 +137,16 @@ def test_p11d_8_a_dropped_subtree_cannot_change_a_kept_reading() -> None:
 
     assert isinstance(out, bytes)
     assert [entry.value for entry in decode_value_table(out[8:])] == [470.5]
+
+
+# --------------------------------------------------------------------------- item 10
+
+
+def test_p11d_10_a_huge_integer_is_dropped_without_overflow() -> None:
+    document = house()
+    document["controls"][PARENT_UUID]["restrictions"] = 10**400
+
+    out = Anonymiser(1).structure(document)
+
+    assert "restrictions" not in next(iter(c for c in out["controls"].values() if c["type"] == "LightControllerV2"))
+    assert "1" + "0" * 30 not in written(document)

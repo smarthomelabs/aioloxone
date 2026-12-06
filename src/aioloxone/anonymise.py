@@ -644,9 +644,9 @@ def _in_shape(node: Leaf, value: object) -> bool:
     """Return whether ``value`` is a JSON number of the leaf's documented shape (integral, in range)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
-    if node.integral and not float(value).is_integer():
+    if not node.low <= value <= node.high:  # a NaN is in no range; a huge int never meets a float
         return False
-    return node.low <= value <= node.high  # a NaN is in no range
+    return not node.integral or isinstance(value, int) or value.is_integer()
 
 
 def _personal_verdict(key: str, value: object) -> str:
