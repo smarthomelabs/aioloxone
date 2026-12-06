@@ -69,7 +69,11 @@ watchdog, keepalive, token refresh, a live structure re-check); the
 **dispatcher task** of §4.4 (`aioloxone-dispatch`), which is a sibling of
 the session task and never a member of a pass's group; while an awaitable a
 callback returned is awaited, one **callback task** (`aioloxone-callback`,
-§4.4.3); and the one **teardown task** of §7.6 (`aioloxone-close`).
+§4.4.3); and the one **teardown task** of §7.6 (`aioloxone-close`). A
+dispatcher stopped by a cancelled first `start_updates()` (§3.7) is still
+the session's until its cancelled callback has unwound: the next dispatcher
+starts delivering only after it has ended, and it never touches the queue
+again (§4.4.2) [P — P.6b review item 4].
 `close()` ends all of them and leaves no task or socket behind (§7.6) [P —
 contract: `close()` is idempotent and latches; review findings L-M1/L-M2: a
 callback run inside the pass's group deadlocks a `close()` and stalls the
@@ -1125,9 +1129,10 @@ findings L-M1, L-M3; contract pending gate item CG-P6-1 — see
    When no dispatcher is alive at the flip, the teardown **is** the
    dispatcher for the final events: it delivers `CLOSED` itself, so once
    `state` reads `CLOSED` no task of the session is left unless a callback
-   is still running. A consumer that cancels `run()` and does not wait for
-   it (Home Assistant's shutdown) therefore finds nothing behind [P — P.6
-   review items 3, 4, 5].
+   is still running [P — P.6 review items 3, 4, 5]. Cancelling `run()` is
+   not a shutdown a host can rely on when it does not await the cancelled
+   task: the teardown may still be waiting for the pass to end. Rule 6
+   names the call a host awaits [P — P.6b review item 3].
 2. **Outside dispatch context**, `close()` then runs its barrier
    (§4.4.6). It returns once `ConnectionChanged(CLOSED)` has been
    delivered and the dispatcher has returned. A second or concurrent call
@@ -1154,6 +1159,17 @@ findings L-M1, L-M3; contract pending gate item CG-P6-1 — see
    absorb the caller's cancellation.
 5. Cancelling `run()` closes the session through rule 2, because `run()`'s
    own handler consumed the cancellation, and `run()` then re-raises it.
+6. **The awaited shutdown.** `await close()` from outside dispatch
+   context is the one call a host awaits to shut a session down. It
+   returns only when the teardown has ended, the session task (pass,
+   supervisor, socket close included) has ended, `CLOSED` has been
+   delivered and every dispatcher has returned, including one still
+   unwinding a callback a cancelled first `start_updates()` stopped
+   (§1.3); a `run()` running in another task returns at the next loop
+   turn. A host whose shutdown cancels background tasks without awaiting
+   them (Home Assistant) awaits `close()` in its own stop hook, before
+   that cancellation, rather than relying on `run()`'s cancellation [P —
+   P.6b review item 3].
 
 7.7 The structure file is re-checked on every reconnect pass: the
 version token (§3.4) compared with the cached `lastModified`. On a

@@ -1570,6 +1570,83 @@ async def test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap(
         assert _aioloxone_tasks(before) == set()
 
 
+async def test_c3_an_awaited_close_is_the_shutdown_owner(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """P.6b review 3 (§7.6 rule 2, contract §Lifecycle): a host's stop hook awaits ``close()``.
+
+    With the pass's socket close held, ``close()`` stays pending; once it
+    returns, ``state`` reads ``CLOSED``, no session task is left and the
+    background ``run()`` has ended — nothing is left for a host that does not
+    await cancelled tasks.
+    """
+    async with asyncio.timeout(LIMIT):
+        live = await start_live(fake, http, clients)
+        channel = live.client._channel
+        assert channel is not None
+        gate = asyncio.Event()
+        real_close = channel.close
+
+        async def held_close(*args: Any, **kwargs: Any) -> None:
+            await gate.wait()
+            await real_close(*args, **kwargs)
+
+        channel.close = held_close  # type: ignore[method-assign]
+        stopping = asyncio.create_task(live.client.close())  # the host's awaited stop job
+        await settle()
+        assert not stopping.done()
+        assert live.client.state is not ConnectionState.CLOSED
+        gate.set()
+        await stopping
+        after: ConnectionState = live.client.state
+        assert after is ConnectionState.CLOSED
+        assert _session_tasks() == set()
+        assert live.task is not None
+        assert live.task.done()
+
+
+async def test_c3b_close_awaits_a_stopped_dispatcher_still_unwinding(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """P.6b review 3 (§1.3, §7.6 rule 2): the awaited ``close()`` also outlasts a cancelled first arm's dispatcher.
+
+    The first ``start_updates()`` is cancelled while its callback is held in
+    its cancellation cleanup; a host's stop job then awaits ``close()``. It
+    must not return while that dispatcher still runs.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http, initial_tables_window=0.3)
+        clients.append(client)
+        await client.connect()
+        started = asyncio.Event()
+        cleanup = asyncio.Event()
+
+        async def unwinds_slowly(value: StateValue) -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await cleanup.wait()
+                raise
+
+        client.subscribe(SWITCH_STATE_UUID, unwinds_slowly)
+        _without_text_table(fake)
+        arming = asyncio.create_task(client.start_updates())
+        await started.wait()
+        arming.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await arming
+        stopping = asyncio.create_task(client.close())
+        await settle()
+        try:
+            assert not stopping.done()  # the stopped dispatcher is still unwinding
+        finally:
+            cleanup.set()
+        await stopping
+        assert client.state is ConnectionState.CLOSED
+        assert _session_tasks() == set()
+
+
 async def test_c4_a_stopped_dispatcher_unwinds_before_the_retry_delivers(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:

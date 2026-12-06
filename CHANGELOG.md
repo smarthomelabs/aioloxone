@@ -45,8 +45,23 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   reconnect loop running after `close()`.
 - `close()` called in the same moment a reconnect was due no longer lets
   that reconnect start, and once `state` reads `CLOSED` no task of the
-  session is left. Home Assistant's shutdown, which does not wait for a
-  cancelled `run()`, no longer finds a delivery task behind.
+  session is left unless a callback is still running.
+- `close()` is now documented as the awaited shutdown: awaited outside a
+  callback, it returns only after every task the session started has
+  ended. A host that cancels `run()` at shutdown without awaiting it, as
+  Home Assistant does, must await `close()` in its own stop hook.
+- A callback whose name cannot be read safely no longer stops delivery.
+  The log line names a failing callback from its code or its type only and
+  never calls into the callback object, so a callable whose attribute
+  lookup raises can no longer skip other subscribers or put its text into
+  asyncio's error log.
+- A `connect()` called just as a `run()` first pass was refused with 401
+  now reports that refusal instead of starting a second first pass that
+  `run()`'s retry loop would orphan.
+- After a cancelled first `start_updates()`, the retry delivers its events
+  only once the cancelled callback has finished its cleanup, and that
+  callback can no longer let the retry's `connect()` or `start_updates()`
+  return before their events were delivered.
 - A failed first `start_updates()` can be retried after a new `connect()`,
   and it raises only after the events its pass queued were delivered. A
   repeated `connect()` or `start_updates()` on a live session returns at

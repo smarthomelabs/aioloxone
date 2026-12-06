@@ -1299,3 +1299,14 @@ delivers the login's `TokenChanged` before it returns or raises (review
 item 15: the old sentence said it delivers nothing, which the transport
 spec and owner ruling 2026-11-08 contradict). No public name or signature
 moves.
+
+**P.6c addendum (2026-12-07, for the owner's review).** The P.6b review
+(`P.0/reports/P.6b-review.md`, item 3) found that Home Assistant's
+shutdown can return while the session's teardown still runs: it cancels
+`run()` and does not await it. One sentence group is added to
+`docs/contract.md` §Lifecycle, restating transport §7.6 rule 6: `close()`
+awaited outside a callback is the awaited shutdown and returns only after
+every task the session started has ended; a host that does not await
+cancelled tasks awaits `close()` in its own stop hook. This is what
+`close()` already did; the sentence makes it the contract a host can own.
+No public name or signature moves.

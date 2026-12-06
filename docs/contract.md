@@ -134,6 +134,11 @@ delivery when it subscribes, in order.
   `ConnectionChanged(CLOSED)` follows after that callback returns. A
   `close()` that is cancelled still finishes closing the connection, but
   the events not yet delivered, `CLOSED` included, are dropped.
+- `close()` is the awaited shutdown. Awaited outside a callback, it
+  returns only after every task the session started has ended. A host
+  that shuts down by cancelling background tasks without awaiting them
+  awaits `close()` in its own stop hook; cancelling `run()` alone is not
+  an awaited shutdown.
 - `AUTH_REQUIRED` means stored credentials or the token can no longer
   work; an `AuthRequired` event names the machine-readable reason.
   The consumer's job is a reauthentication flow, not a retry.

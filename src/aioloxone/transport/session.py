@@ -837,6 +837,11 @@ class MiniserverClient:
         * It never swallows its caller's cancellation: the teardown still
           finishes, but the running callback is cancelled and every event not
           yet delivered, ``CLOSED`` included, is dropped.
+        * It is the awaited shutdown (§7.6 rule 6): awaited outside a callback,
+          it returns only after every task the session started has ended. A
+          host whose shutdown cancels background tasks without awaiting them
+          awaits this in its own stop hook; cancelling :meth:`run` is not an
+          awaited shutdown.
         """
         teardown = self._teardown
         if teardown is None:
