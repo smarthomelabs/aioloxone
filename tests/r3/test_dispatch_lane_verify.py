@@ -392,7 +392,7 @@ def test_the_allow_list_in_both_scripts_stays_identical(patched: Path) -> None:
     sys.platform != "darwin",
     reason="A-8's parser is the macOS system bash 3.2; another OS's /bin/bash is a different shell, not the proof",
 )
-@pytest.mark.skipif(not Path("/bin/bash").is_file(), reason="the macOS system bash is the point")
+@pytest.mark.slow  # twenty real dispatches under the system bash: the CI test job runs it, the fast subset does not
 def test_twenty_alternating_dispatches_are_stable_under_bash_32(patched: Path, fx: dict[str, Path]) -> None:
     version = subprocess.run(["/bin/bash", "--version"], capture_output=True, text=True, check=True).stdout
     match = re.search(r"version (\d+)\.", version)

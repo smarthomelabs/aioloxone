@@ -254,6 +254,24 @@ def read_lane_json(lane: Path) -> dict[str, object]:
     return manifest
 
 
+def copy_prepared(src: Path, dest: Path, *, skip: Sequence[str] = ()) -> Path:
+    """Copy a scratch tree that was prepared once into a private tree for one test.
+
+    Several R.3 worlds take seconds to build (materialise a patch chain, commit a
+    synthetic repository, dispatch a lane) and every byte of that is identical
+    across the tests that use it, so the suite builds one prepared tree per
+    session and hands each test this copy. Mode bits are preserved (the
+    materialised scripts must stay executable) and symlinks are copied as links
+    (a synthetic repository plants them, and a dereferenced one is a git
+    typechange that dirties every status the tests read). Git stores are copied
+    whole, so the copy answers exactly what a fresh build would. Directories
+    named in *skip* are volatile — TMPDIR scratch lists and fingerprint caches —
+    and each run recreates them under its own root.
+    """
+    ignore = shutil.ignore_patterns(*skip) if skip else None
+    return shutil.copytree(src, dest, symlinks=True, ignore=ignore)
+
+
 # --------------------------------------------------------------------------
 # git helpers (fully synthetic identity; never the owner's config)
 # --------------------------------------------------------------------------

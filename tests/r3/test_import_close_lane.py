@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from r3_support import (
     build_lane,
+    copy_prepared,
     git,
     git_commit,
     lane_env,
@@ -34,15 +35,34 @@ def patch20(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return materialize_patch20(REPO_ROOT, tmp_path_factory.mktemp("patch20-import"))
 
 
-@pytest.fixture
-def fx(tmp_path: Path, patch20: Path) -> dict[str, Path]:
-    shared = make_shared_repo(tmp_path)
-    lanes = tmp_path / "lanes"
+@pytest.fixture(scope="module")
+def prepared_fx(tmp_path_factory: pytest.TempPathFactory, patch20: Path) -> Path:
+    """One built lane world per module: shared repo, audit, built ``alpha`` lane.
+
+    The build is byte-identical for every test here, so it runs once and each
+    test copies the tree (see :func:`r3_support.copy_prepared`); only the
+    scripts' TMPDIR scratch stays behind, recreated per root.
+    """
+    root = tmp_path_factory.mktemp("fx-prepared-import")
+    shared = make_shared_repo(root)
+    lanes = root / "lanes"
     lanes.mkdir()
-    audit = tmp_path / "reviewed-audit.md"
+    audit = root / "reviewed-audit.md"
     write_audit(audit)
     build_lane(patch20, "alpha", shared, lanes, audit, check=True)
-    return {"shared": shared, "lanes": lanes, "audit": audit, "lane": lanes / "alpha"}
+    return root
+
+
+@pytest.fixture
+def fx(tmp_path: Path, prepared_fx: Path) -> dict[str, Path]:
+    root = tmp_path / "fx"
+    copy_prepared(prepared_fx, root, skip=(".r3-tmp",))
+    return {
+        "shared": root / "shared",
+        "lanes": root / "lanes",
+        "audit": root / "reviewed-audit.md",
+        "lane": root / "lanes" / "alpha",
+    }
 
 
 def lane_commit(lane: Path, message: str, *paths: str) -> None:

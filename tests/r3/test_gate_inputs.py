@@ -60,6 +60,7 @@ from r3_support import (
     ATTACHMENT_H3,
     GATE_TOOLS,
     apply_patch,
+    copy_prepared,
     gate_env,
     git,
     git_commit,
@@ -74,7 +75,7 @@ from r3_support import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -139,20 +140,51 @@ class World:
     """The synthetic orchestrator, one dispatched lane and its imported branch."""
 
     def __init__(self, root: Path) -> None:
+        materialize_patch25(REPO_ROOT, root / "scratch")
+        make_shared_repo(root / "repo")
+        plant_gate_tools(self.scripts_for(root), self.shared_for(root))
+        (root / "lanes").mkdir()
+        write_audit(root / "reviewed-audit.md")
+        synthetic_reference(root)
+        (root / "worktrees").mkdir()
+        self.attach(root)
+
+    @classmethod
+    def at(cls, root: Path) -> World:
+        """The world already built under *root*, attached without building anything.
+
+        :meth:`__init__` builds the world; the ``world`` fixture hands every test a
+        private copy of one session-prepared tree and attaches it here, so the
+        dispatch and import run once per session instead of once per test.
+        """
+        world = cls.__new__(cls)
+        world.attach(root)
+        return world
+
+    @staticmethod
+    def scripts_for(root: Path) -> Path:
+        return root / "scratch" / "scripts" / "r3"
+
+    @staticmethod
+    def shared_for(root: Path) -> Path:
+        return root / "repo" / "shared"
+
+    def attach(self, root: Path) -> None:
+        """Point every field at the world's fixed layout under *root*."""
         self.root = root
-        self.scripts = materialize_patch25(REPO_ROOT, root / "scratch")
-        self.shared = make_shared_repo(root / "repo")
-        plant_gate_tools(self.scripts, self.shared)
+        self.scripts = self.scripts_for(root)
+        assert self.scripts.is_dir(), f"no materialised scripts under {root}"
+        self.shared = self.shared_for(root)
+        assert self.shared.is_dir(), f"no shared repository under {root}"
         self.lanes_root = root / "lanes"
-        self.lanes_root.mkdir()
-        self.audit = write_audit(root / "reviewed-audit.md")
-        self.reference = synthetic_reference(root)
+        self.audit = root / "reviewed-audit.md"
+        reference_dir = root / "home" / "github" / "PyLoxone"
+        self.reference = (reference_dir, git(reference_dir, "rev-parse", "HEAD").strip())
         self.env = gate_env(self.shared, self.lanes_root, self.reference, root / "cache")
         self.env["R3_AUDIT_MD"] = str(self.audit)
         self.env["R3_LANE_PYTHON"] = sys.executable
         self.lane = self.lanes_root / LANE
         self.worktrees = root / "worktrees"
-        self.worktrees.mkdir()
         self.gate_dir = self.shared / ".wt" / f"gate-{LANE}"
 
     # --- orchestrator steps ---------------------------------------------------
@@ -242,17 +274,38 @@ def _a6_poison(tree: Path, body: str) -> None:
     (tree / "src/pkg/a/one.py").write_text(body, encoding="utf-8")
 
 
-@pytest.fixture
-def world(tmp_path: Path) -> Iterator[World]:
-    """A dispatched lane, honestly rebuilt, imported onto ``wp/R.3-alpha``."""
-    built = World(tmp_path)
+@pytest.fixture(scope="session")
+def prepared_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One world, built once per session: dispatched, honestly rebuilt, imported."""
+    root = tmp_path_factory.mktemp("gate-world-prepared")
+    built = World(root)
     dispatch = built.dispatch()
     assert dispatch.returncode == 0, dispatch.stdout + dispatch.stderr
     _rebuild_honestly(built.lane)
     imported = built.import_lane()
     assert imported.returncode == 0, imported.stdout + imported.stderr
-    yield built
     git(built.shared, "worktree", "prune")
+    return root
+
+
+@pytest.fixture
+def world(tmp_path: Path, prepared_world: Path) -> World:
+    """A dispatched lane, honestly rebuilt, imported onto ``wp/R.3-alpha``.
+
+    Every test gets its own copy of the session-prepared world instead of a fresh
+    build: the materialisation, the synthetic repository and the dispatch/import
+    pipeline are byte-identical per test, and a test only ever writes inside its
+    own root. The fingerprint cache and the scripts' TMPDIR scratch are volatile,
+    so they do not travel with the copy; the dispatch record is re-pointed at the
+    copy's lane (it lives under a git-ignored path, so the rewrite moves no
+    commit and dirties no status).
+    """
+    root = tmp_path / "world"
+    copy_prepared(prepared_world, root, skip=(".r3-tmp", "cache"))
+    for record in (root / "repo" / "shared" / ".r3-lane-state").iterdir():
+        text = record.read_text(encoding="utf-8")
+        record.write_text(text.replace(f"repo={prepared_world / 'lanes' / LANE}\n", f"repo={root / 'lanes' / LANE}\n"))
+    return World.at(root)
 
 
 # ---------------------------------------------------------------------------
