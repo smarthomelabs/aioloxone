@@ -172,6 +172,10 @@ def test_every_uuid_keeps_the_loxone_shape_and_no_original_uuid_survives() -> No
     document = house()
     out = Anonymiser(1).structure(document)
 
+    for control in document["controls"].values():  # a details block is left out (WP-P.11a)
+        control.pop("details", None)
+        for sub in control.get("subControls", {}).values():
+            sub.pop("details", None)
     before = {uuid.lower() for uuid in all_uuids(document)}
     after = {uuid.lower() for uuid in all_uuids(out)}
     assert after
@@ -235,9 +239,13 @@ def test_uuid_refuses_what_is_not_a_uuid(value: str) -> None:
 
 def test_free_text_loses_emails_macs_cloud_hosts_and_known_names() -> None:
     anonymiser = Anonymiser(1)
-    out = anonymiser.structure(house())
+    document = house()
+    out = anonymiser.structure(document)
+    assert "details" not in out["controls"][anonymiser.uuid(PARENT_UUID)]  # WP-P.11a: left out whole
 
-    note = out["controls"][anonymiser.uuid(PARENT_UUID)]["details"]["note"]
+    reply = anonymiser.frame(ll("jdev/sps/io/x/info", document["controls"][PARENT_UUID]["details"]["note"]))
+    assert isinstance(reply, str)
+    note = json.loads(reply)["LL"]["value"]
     assert "@example.invalid" in note
     assert re.search(r"50:4F:94:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}", note)
     assert "Room " in note
@@ -699,7 +707,6 @@ def test_review_p3_names_like_control_types_do_not_corrupt_types() -> None:
     document["controls"][jalousie]["name"] = "Jalousie"
     room_uuid = next(iter(document["rooms"]))
     document["rooms"][room_uuid]["name"] = "Light"
-    document["controls"][PARENT_UUID]["details"]["note"] = "Light on, LightControllerV2 stays"
     types_before = sorted(control["type"] for control in document["controls"].values())
     anonymiser = Anonymiser(1)
 
@@ -707,7 +714,9 @@ def test_review_p3_names_like_control_types_do_not_corrupt_types() -> None:
 
     assert sorted(control["type"] for control in out["controls"].values()) == types_before
     assert out["controls"][anonymiser.uuid(jalousie)]["name"].startswith("Control ")
-    note = out["controls"][anonymiser.uuid(PARENT_UUID)]["details"]["note"]
+    reply = anonymiser.frame(ll("jdev/sps/io/x/info", "Light on, LightControllerV2 stays"))
+    assert isinstance(reply, str)
+    note = json.loads(reply)["LL"]["value"]
     assert note.startswith("Room ")
     assert note.endswith(", LightControllerV2 stays")
     controller = out["controls"][anonymiser.uuid("da1ef7db-0f74-a786-1b516938b99468e4")]
@@ -729,7 +738,10 @@ def test_review_p5_unknown_fields_and_sections_are_pseudonymised() -> None:
     for original in ("+32 475 12 34 56", "Anna Synthetica", "anna@example.org", "Synth Installers", "0475123456"):
         assert original not in text
     assert out["msInfo"]["owner"].startswith("Value ")
-    assert out["installer"]["contact"]["tel"].startswith("Value ")
+    # WP-P.11a: an unknown section's name and keys are pseudonyms too.
+    (installer,) = (value for key, value in out.items() if key.startswith("Key "))
+    (contact,) = (value for value in installer.values() if isinstance(value, dict))
+    assert [value[:6] for value in contact.values()] == ["Value "]
     anonymiser.self_check(out)
 
 
@@ -995,7 +1007,13 @@ def test_a15c_a_firmware_field_is_a_version_not_an_address() -> None:
 
     out = anonymiser.structure(document)
 
-    assert out["controls"][anonymiser.uuid(PARENT_UUID)]["firmware"] == "17.2.8.28"
+    # WP-P.11a: a control field nobody reviewed is pseudonymised whole (default-deny),
+    # and a version in it is never rewritten into a documentation address.
+    (value,) = (v for k, v in out["controls"][anonymiser.uuid(PARENT_UUID)].items() if k.startswith("Key "))
+    assert value.startswith("Value ")
+    assert "192.0.2." not in json.dumps(out)
+    assert anonymiser.scrub_text("firmware 17.2.8.28", version=True) == "firmware 17.2.8.28"
+    anonymiser.self_check(out)
 
 
 def test_a15c_weather_field_type_names_are_protocol_labels() -> None:
@@ -1089,3 +1107,200 @@ def test_p11a_the_self_check_refuses_a_surviving_location_value(name: str) -> No
             anonymiser.self_check(frame)
         assert caught.value.hits == {"location": 1}
     anonymiser.self_check(table(MessageType.VALUE_TABLE, encode_value_table([StateEntry(uuid=remapped, value=0.0)])))
+
+
+# --------------------------------------------------------------------------- WP-P.11a: M11, default-deny
+
+#: Invented values, one per shape the review planted (finding L-M11).
+JWT = "eyJhbGciOiJub25lIn0.PLACEHOLDER.SYNTHETICA"  # the repository's placeholder token shape
+LEAKS: dict[str, str] = {
+    "person": "Anna Pieters-Synthetica",
+    "host": "nas.synthetica.lan",
+    "jwt": JWT,
+    "credentials": "user=synthadmin pass=Geheim-Synth-7",
+    "street": "Kerkstraat 12, 9999 Synthdorp",
+}
+#: The part of each leak that must not survive on its own either.
+FRAGMENTS: dict[str, tuple[str, ...]] = {
+    "person": ("Pieters",),
+    "host": ("nas.synthetica", "synthetica.lan"),
+    "jwt": ("eyJhbGciOiJub25lIn0", "PLACEHOLDER.SYNTHETICA"),
+    "credentials": ("synthadmin", "Geheim-Synth-7"),
+    "street": ("Kerkstraat", "Synthdorp"),
+}
+MESSAGE_CENTER_BLOCK = MESSAGE_CENTER
+
+
+def leak_places(document: dict[str, Any], value: object) -> None:
+    """Plant ``value`` in a control field, a room field, a nested message-centre object and a states map."""
+    room_uuid = next(iter(document["rooms"]))
+    document["controls"][PARENT_UUID]["installerNote"] = value
+    document["rooms"][room_uuid]["remark"] = value
+    document["messageCenter"][MESSAGE_CENTER_BLOCK]["auth"] = {"session": {"token": value}}
+    document["controls"][PARENT_UUID]["states"]["extra"] = value
+    document["times"] = {"233": {"id": 233, "name": "Timer Synthetica", "analog": True, "where": value}}
+
+
+@pytest.mark.parametrize("shape", sorted(LEAKS))
+def test_p11a_free_text_in_structural_sections_is_pseudonymised(shape: str) -> None:
+    document = house()
+    leak_places(document, LEAKS[shape])
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out, ensure_ascii=False)
+
+    assert LEAKS[shape] not in text
+    for fragment in FRAGMENTS[shape]:
+        assert fragment not in text, fragment
+    parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
+    assert "installerNote" not in parent  # an unknown key is a pseudonym too
+    assert parent["states"]["extra"].startswith("Value ")  # a states value must be a uuid
+    anonymiser.self_check(out)
+
+
+@pytest.mark.parametrize("shape", sorted(LEAKS))
+def test_p11a_the_self_check_refuses_free_text_the_rewrite_would_replace(shape: str) -> None:
+    anonymiser = Anonymiser(1)
+    out = anonymiser.structure(house())
+    room_uuid = anonymiser.uuid(next(iter(house()["rooms"])))
+    out["rooms"][room_uuid]["image"] = LEAKS[shape]  # a protocol key, but not an icon's shape
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(out)
+    assert "unreviewed_text" in caught.value.hits
+
+
+def test_p11a_numbers_outside_the_allow_list_become_zero() -> None:
+    document = house()
+    room_uuid = next(iter(document["rooms"]))
+    document["controls"][PARENT_UUID]["phone"] = 32475123456
+    document["rooms"][room_uuid]["latitude"] = 51.0543
+    document["rooms"][room_uuid]["defaultRating"] = 3
+    document["cats"][next(iter(document["cats"]))]["color"] = 7
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    assert "32475123456" not in text
+    assert "51.0543" not in text
+    room = out["rooms"][anonymiser.uuid(room_uuid)]
+    assert [value for key, value in room.items() if key.startswith("Key ")] == [0]
+    assert room["defaultRating"] == 3  # a protocol number is kept
+    assert out["cats"][anonymiser.uuid(next(iter(document["cats"])))]["color"] == 7
+    anonymiser.self_check(out)
+
+    out["rooms"][anonymiser.uuid(room_uuid)]["defaultIcon"] = 51.0543
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(out)
+    assert caught.value.hits == {"unreviewed_number": 1}
+
+
+def test_p11a_an_unknown_section_loses_its_keys_and_numbers() -> None:
+    document = house()
+    document["installer"] = {"Anna Pieters": {"since": 2019, "gsm": 32475123456, "zip": "9999"}}
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    assert "installer" not in out
+    assert "Anna Pieters" not in text
+    assert "2019" not in text
+    assert "32475123456" not in text
+    assert "since" not in text  # every key of an unknown section is a pseudonym
+    (section,) = (value for key, value in out.items() if key.startswith("Key "))
+    (entry,) = section.values()
+    assert sorted(entry.values(), key=str) == [0, 0, next(v for v in entry.values() if isinstance(v, str))]
+    anonymiser.self_check(out)
+
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({**out, "installer": {"since": 2019}})
+    assert caught.value.hits["unreviewed_key"] == 2
+    assert caught.value.hits["unreviewed_number"] == 1
+
+
+@pytest.mark.parametrize("spelling", ["keuken synthetica", "KEUKEN SYNTHETICA", "Keuken synthetica"])
+def test_p11a_a_name_in_another_case_is_found(spelling: str) -> None:
+    anonymiser, _ = anonymised_house()
+
+    out = anonymiser.frame(ll("jdev/sps/io/x/info", f"{spelling} is warm"))
+
+    assert isinstance(out, str)
+    assert spelling not in out
+    assert "Room " in out
+    anonymiser.self_check(out)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"{spelling} is warm"})
+    assert caught.value.hits == {"name": 1}
+
+
+def test_p11a_a_two_letter_name_is_found_as_a_word_and_a_one_letter_one_as_a_value() -> None:
+    document = house()
+    rooms = iter(document["rooms"])
+    document["rooms"][next(rooms)]["name"] = "WC"
+    document["rooms"][next(rooms)]["name"] = "Q"
+    anonymiser = Anonymiser(1)
+    anonymiser.structure(document)
+
+    out = anonymiser.frame(ll("jdev/sps/io/x/info", "the wc door is open"))
+
+    assert isinstance(out, str)
+    assert " wc " not in out
+    anonymiser.self_check(out, {"note": "AWCB"}, {"note": "a Q b"})
+    for leak in ({"note": "the WC door"}, {"note": "q"}):
+        with pytest.raises(AnonymiserLeakError):
+            anonymiser.self_check(leak)
+
+
+def test_p11a_control_details_with_credentials_are_left_out_by_the_anonymiser_itself() -> None:
+    document = house()
+    camera = {"user": "synthadmin", "pass": "Geheim-Synth-7", "server": "nas.synthetica.lan"}
+    document["controls"][PARENT_UUID]["details"] = camera
+    document["controls"][PARENT_UUID]["subControls"][f"{PARENT_UUID}/AI1"]["details"] = dict(camera)
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    for secret in camera.values():
+        assert secret not in text
+    parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
+    assert "details" not in parent
+    assert "details" not in parent["subControls"][anonymiser.uuid(f"{PARENT_UUID}/AI1")]
+    assert anonymiser.report().as_dict()["details_blocks"] >= 2
+    anonymiser.self_check(out)
+
+    parent["details"] = {"user": "x"}
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check(out)
+    assert caught.value.hits["details"] == 1
+
+
+def test_p11a_protocol_keys_and_shapes_survive_the_default_deny() -> None:
+    from aioloxone.structure import parse_structure
+
+    document = house()
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    before = parse_structure(document)
+    after = parse_structure(out)
+    assert len(after.controls) == len(before.controls)
+    assert sorted(control.type for control in after.controls.values()) == sorted(
+        control.type for control in before.controls.values()
+    )
+    for uuid, control in document["controls"].items():
+        kept = out["controls"][anonymiser.uuid(uuid)]
+        assert sorted(kept.get("states", {})) == sorted(control.get("states", {}))
+        assert kept["defaultRating"] == control["defaultRating"]
+        assert kept["isSecured"] == control["isSecured"]
+    assert out["weatherServer"]["format"] == document["weatherServer"]["format"]
+    assert sorted(out["globalStates"]) == sorted(document["globalStates"])
+    assert sorted(out["operatingModes"]) == sorted(document["operatingModes"])
+    assert out["lastModified"] == document["lastModified"]
+    for uuid, room in document["rooms"].items():
+        assert out["rooms"][anonymiser.uuid(uuid)]["image"] == room["image"]
+    anonymiser.self_check(out)

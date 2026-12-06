@@ -91,7 +91,12 @@ _HEADER_SIZE: Final[int] = 8
 _HEADER_BYTE: Final[int] = 0x03
 _ESTIMATED_BIT: Final[int] = 0x01
 _UUID_BYTES: Final[int] = 16
-_NAME_SUBSTRING_MIN: Final[int] = 3
+#: A known name this long or longer is matched as a whole word, case-insensitively,
+#: inside any text; a one-character name only as a whole value (``A`` is also the
+#: ampere and the English article, so a word match would read every sentence).
+_NAME_SUBSTRING_MIN: Final[int] = 2
+#: Any other replaced value is matched as a word from this length on.
+_VALUE_SUBSTRING_MIN: Final[int] = 3
 
 #: Every printable uuid shape: the Loxone device form ``8-4-4-16``, RFC 4122
 #: ``8-4-4-4-12`` and the kit's ``8-4-4-4-18`` (structure index SR-4.3). The
@@ -351,6 +356,95 @@ _STRUCTURAL_SECTIONS: Final[frozenset[str]] = frozenset(
 )
 #: Values that are protocol words, never free text: only uuids in them change.
 _PROTOCOL_VALUE_KEYS: Final[frozenset[str]] = frozenset({"type", "image", "defaultIcon", "icon", "uuidAction"})
+#: Every top-level section the anonymiser knows by name. Any other top-level
+#: key is pseudonymised, and its content is read as a personal section.
+_KNOWN_SECTIONS: Final[frozenset[str]] = _STRUCTURAL_SECTIONS | {"msInfo", "mediaServer", "caller", "mailer"}
+
+# Default-deny in the structural sections (finding L-M11). A key passes only
+# when it is a protocol key of structure §3 (SR-3.4, SR-3.6, SR-3.7, SR-3.10),
+# a uuid, or an id of an id-keyed map; every other key is pseudonymised. A
+# string passes only under a protocol key and in that key's own shape; a number
+# only under a numeric protocol key. Everything else becomes a pseudonym or 0.
+
+#: Fields whose value is a uuid reference (SR-3.4, SR-3.6, SR-3.7, SR-3.10).
+_UUID_FIELDS: Final[frozenset[str]] = frozenset({"uuid", "uuidAction", "room", "cat", "actual", "forecast"})
+#: Fields whose value is a protocol word: a control type, a category's semantic type.
+_WORD_FIELDS: Final[frozenset[str]] = frozenset({"type"})
+#: Fields whose value names an icon file.
+_ICON_FIELDS: Final[frozenset[str]] = frozenset({"image", "defaultIcon", "icon"})
+#: Fields kept when they are a number or a boolean: ratings, restriction bits,
+#: ids, colours, flags (SR-3.4, SR-3.6, SR-3.10; ``visuType``, ``frequency``,
+#: ``isFavorite``, ``default`` [O capture 2026-10-18 shapes]).
+_NUMBER_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "defaultRating",
+        "restrictions",
+        "id",
+        "visuType",
+        "frequency",
+        "color",
+        "colorShade",
+        "type",
+        "analog",
+        "isSecured",
+        "isFavorite",
+        "default",
+        "hasControlNotes",
+        "securedDetails",
+    }
+)
+#: Maps keyed by id (a uuid, a decimal id, a sub-control suffix); their values
+#: are entries, read as records.
+_ID_MAPS: Final[frozenset[str]] = frozenset(
+    {
+        "controls",
+        "subControls",
+        "rooms",
+        "cats",
+        "messageCenter",
+        "modes",
+        "times",
+        "operatingModes",
+        "weatherTypeTexts",
+        "weatherFieldTypes",
+        "autopilot",
+        "roomGroups",
+        "mediaServer",
+        "caller",
+        "mailer",
+    }
+)
+#: Maps keyed by protocol names: state name -> state uuid, quantity -> format.
+_NAMED_MAPS: Final[frozenset[str]] = frozenset({"states", "globalStates", "format"})
+#: Every key a record in a structural section may carry unchanged.
+_PROTOCOL_KEYS: Final[frozenset[str]] = (
+    _UUID_FIELDS
+    | _WORD_FIELDS
+    | _ICON_FIELDS
+    | _NUMBER_FIELDS
+    | _ID_MAPS
+    | _NAMED_MAPS
+    | {"name", "unit", "statistic", "outputs", "details"}
+)
+#: The sections whose controls carry a ``details`` block (dropped whole: camera
+#: and intercom details hold ``user``/``pass``, SR-7.6 never serialises the block).
+_CONTROL_SECTIONS: Final[frozenset[str]] = frozenset({"controls", "subControls"})
+#: A uuid reference, optionally with a sub-control suffix (``<uuid>/AI1``, SR-4.5).
+_UUID_REF: Final = re.compile(rf"(?:{_UUID.pattern})(?:/[A-Za-z0-9_]{{1,32}})?")
+#: A decimal id key: operating modes, times, weather codes (SR-3.5's canonical form, at most three digits).
+_ID_KEY: Final = re.compile(r"-?(?:0|[1-9]\d{0,2})")
+#: A protocol identifier: a state name, a control type, a weather label.
+_WORD: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+#: An icon file: ``IconsFilled/lightbulb-3.svg``, ``<uuid>.svg``, ``Icons/house_kitchen``
+#: (no dot other than the extension's, so a host name never passes).
+_ICON: Final = re.compile(r"(?:[A-Za-z0-9_-]+/){0,3}[A-Za-z0-9_-]{1,96}(?:\.(?:svg|png))?")
+_HEX_COLOR: Final = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
+#: The ``lastModified`` timestamp (SR-1.9).
+_TIMESTAMP: Final = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
+_PRINTF: Final = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[diouxXeEfgGs%]")
+_UNIT: Final[str] = "(?:" + "|".join(re.escape(unit) for unit in sorted(_UNITS, key=len, reverse=True)) + ")"
+#: A unit, or units joined by ``/`` (``l/m²/h``).
+_UNIT_TEXT: Final = re.compile(rf"\s*{_UNIT}(?:/{_UNIT})*\s*")
 #: Sections whose map *values* are names (``{"0": "Holiday"}``).
 _NAME_MAP_SECTIONS: Final[frozenset[str]] = frozenset({"operatingModes"})
 #: The section a name sits in decides its pseudonym's kind (labels only).
@@ -454,9 +548,46 @@ def _split_like(hex_digits: str, template: str) -> str:
 
 
 def _whole_words(words: Iterable[str]) -> re.Pattern[str] | None:
-    """Return one pattern matching any of ``words`` as a whole word (no letter or digit beside it)."""
+    """Return one pattern matching any of ``words`` as a whole word, ignoring case."""
     alternatives = "|".join(re.escape(word) for word in words)
-    return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)") if alternatives else None
+    return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE) if alternatives else None
+
+
+def _is_format(text: str) -> bool:
+    """Return whether ``text`` is a printf format with at most a unit beside it (``%.1f°C``)."""
+    if _PRINTF.search(text) is None:
+        return False
+    rest = _PRINTF.sub("", text)
+    return not rest.strip() or _UNIT_TEXT.fullmatch(rest) is not None
+
+
+def _is_unit(text: str) -> bool:
+    """Return whether ``text`` is a unit (``°C``, ``km/h``, ``l/m²/h``) with no padding."""
+    return _UNIT_TEXT.fullmatch(text) is not None and text.strip() == text
+
+
+def _is_word(text: str) -> bool:
+    return _WORD.fullmatch(text) is not None
+
+
+def _is_icon(text: str) -> bool:
+    return _ICON.fullmatch(_UUID.sub("u", text)) is not None
+
+
+def _is_color(text: str) -> bool:
+    return _HEX_COLOR.fullmatch(text) is not None
+
+
+#: The shape a kept protocol string must have, per field.
+_SHAPE_BY_FIELD: Final[Mapping[str, Callable[[str], bool]]] = {
+    "type": _is_word,
+    "format": _is_format,
+    "unit": _is_unit,
+    "color": _is_color,
+    "image": _is_icon,
+    "defaultIcon": _is_icon,
+    "icon": _is_icon,
+}
 
 
 def _safe_state_text(text: str) -> bool:
@@ -583,7 +714,11 @@ class Anonymiser:
             document: The structure document as loaded from JSON.
 
         Returns:
-            The anonymised document, same shape and same keys (uuid keys remapped).
+            The anonymised document. ``msInfo`` keeps its keys; in every other
+            section only protocol keys, uuids and ids are kept (uuids remapped),
+            any other key is pseudonymised, a string is kept only under a
+            protocol key and in its shape, a number only under a numeric
+            protocol key, and a control's ``details`` block is left out.
         """
         index = parse_structure(document).index
         self._credentials = frozenset(uuid.lower() for uuid in index.credential_state_uuids)
@@ -849,15 +984,17 @@ class Anonymiser:
 
     def _replace_known_name(self, match: re.Match[str]) -> str:
         self._counts["names"] += 1
-        return self._name_map[match.group(0)]
+        return self._name_map[match.group(0).casefold()]
 
     def _compile_names(self) -> None:
-        """Build the one pattern that finds a known name as a whole word, longest first."""
+        """Build the one pattern that finds a known name as a whole word in any case, longest first."""
         names = sorted(
-            (name for name in self._structure_names if len(name) >= _NAME_SUBSTRING_MIN),
+            (name for name in self._structure_names if len(name.strip()) >= _NAME_SUBSTRING_MIN),
             key=lambda name: (-len(name), name),
         )
-        self._name_map = {name: self._structure_names[name] for name in names}
+        self._name_map = {}
+        for name in names:
+            self._name_map.setdefault(name.casefold(), self._structure_names[name])
         self._name_pattern = _whole_words(names)
 
     # ------------------------------------------------------------------ structure walk
@@ -911,11 +1048,196 @@ class Anonymiser:
         for section, content in document.items():
             if section == "msInfo" and isinstance(content, dict):
                 out[section] = self._rewrite_ms_info(content)
-            elif is_personal_section(section) or section not in _STRUCTURAL_SECTIONS:
-                out[_remap_keys(self, section)] = self._pseudonymise_all(content)
-            else:
-                out[section] = self._rewrite(content, section=section, key=section)
+                continue
+            key = section if section in _KNOWN_SECTIONS else self._deny_key(section)
+            out[key] = self._section(section, content, hits=None)
         return out
+
+    def _section(self, section: str, content: object, *, hits: Counter[str] | None) -> object:
+        """Rewrite one non-``msInfo`` top-level section default-deny (or, with ``hits``, check it)."""
+        if section == "lastModified" and isinstance(content, str):
+            verdict = "keep" if _TIMESTAMP.fullmatch(content) else "deny"
+            return self._settle(content, verdict, kind="Value", hits=hits)
+        opaque = is_personal_section(section) or section not in _STRUCTURAL_SECTIONS
+        return self._deny(content, key=section, holder="record", section=section, personal=opaque, hits=hits)
+
+    # ------------------------------------------------------------------ default-deny walk (finding L-M11)
+
+    def _deny(  # noqa: PLR0913 - the position of a value is five facts
+        self,
+        node: object,
+        *,
+        key: str,
+        holder: str,
+        section: str,
+        personal: bool,
+        hits: Counter[str] | None,
+        in_list: bool = False,
+    ) -> object:
+        """Rewrite ``node``, found under ``key`` in a ``holder`` (record, ids or names map).
+
+        Without ``hits`` the result is the anonymised value. With ``hits`` the
+        same verdicts are *checked* instead — a value that the rewrite would
+        have changed is counted — and ``node`` is returned unchanged.
+        """
+        if isinstance(node, dict):
+            if holder == "record" and not in_list and key in _ID_MAPS:
+                kind = "ids"
+            elif holder == "record" and not in_list and key in _NAMED_MAPS:
+                kind = "names"
+            else:
+                kind = "record"
+            return self._deny_dict(node, name=key, kind=kind, section=section, personal=personal, hits=hits)
+        if isinstance(node, list):
+            items = [
+                self._deny(item, key=key, holder=holder, section=section, personal=personal, hits=hits, in_list=True)
+                for item in node
+            ]
+            return node if hits is not None else items
+        if isinstance(node, str):
+            verdict = self._string_verdict(node, key=key, holder=holder, section=section, personal=personal)
+            kinds = {"mode": "Mode", "name": _KIND_BY_SECTION.get(section, "Name")}
+            kind = kinds.get(verdict, "Value")
+            return self._settle(node, verdict, kind=kind, hits=hits)
+        if isinstance(node, bool) or not isinstance(node, int | float):
+            return node
+        return self._deny_number(node, kept=holder == "record" and key in _NUMBER_FIELDS, hits=hits)
+
+    def _deny_number(self, node: float, *, kept: bool, hits: Counter[str] | None) -> float:
+        """Keep a number under a numeric protocol key; any other becomes ``0`` (or, checking, counts)."""
+        if kept or node == 0:
+            return node
+        if hits is not None:
+            hits["unreviewed_number"] += 1
+            return node
+        self._counts["numbers"] += 1
+        return 0
+
+    def _deny_dict(  # noqa: PLR0913 - see _deny
+        self,
+        node: Mapping[str, object],
+        *,
+        name: str,
+        kind: str,
+        section: str,
+        personal: bool,
+        hits: Counter[str] | None,
+    ) -> dict[str, object]:
+        out: dict[str, object] = {}
+        for child_key, child in node.items():
+            if kind == "record" and child_key == "details" and section in _CONTROL_SECTIONS:
+                if hits is not None:
+                    hits["details"] += 1
+                else:
+                    self._counts["details_blocks"] += 1
+                    self._learn_shapes(child)
+                continue
+            if hits is not None:
+                if not self._key_passes(child_key, kind=kind, holder=name):
+                    hits["unreviewed_key"] += 1
+                new_key = child_key
+            elif self._key_passes(child_key, kind=kind, holder=name):
+                new_key = _remap_keys(self, child_key)
+            else:
+                new_key = self._deny_key(child_key)
+            if kind == "record":
+                tracked = child_key in _KIND_BY_SECTION or child_key in _OWNER_BY_SECTION
+                out[new_key] = self._deny(
+                    child,
+                    key=child_key,
+                    holder="record",
+                    section=child_key if tracked else section,
+                    personal=personal,
+                    hits=hits,
+                )
+            else:
+                out[new_key] = self._deny(child, key=name, holder=kind, section=section, personal=personal, hits=hits)
+        return out
+
+    def _learn_shapes(self, node: object) -> None:
+        """Scrub every string of a block that is left out, so the self-check knows its originals."""
+        pending: list[object] = [node]
+        while pending:
+            current = pending.pop()
+            if isinstance(current, dict):
+                pending.extend(current.keys())
+                pending.extend(current.values())
+            elif isinstance(current, list):
+                pending.extend(current)
+            elif isinstance(current, str):
+                self.scrub_text(current)
+
+    def _key_passes(self, key: str, *, kind: str, holder: str) -> bool:
+        """Return whether a key is kept (uuid keys are kept *remapped*)."""
+        if _UUID_REF.fullmatch(key) is not None or key in self._pseudonyms:
+            return True
+        if kind == "names":
+            return _WORD.fullmatch(key) is not None
+        if kind == "ids":
+            # SR-4.5: a sub-control may be keyed by its suffix alone (``AI2``).
+            return _ID_KEY.fullmatch(key) is not None or (
+                holder == "subControls" and _WORD.fullmatch(key) is not None and len(key) <= 32  # noqa: PLR2004
+            )
+        return key in _PROTOCOL_KEYS
+
+    def _deny_key(self, key: str) -> str:
+        """Pseudonymise a key nobody reviewed; scrub it first so its shapes are learned."""
+        if key in self._pseudonyms:
+            return key
+        self._counts["keys"] += 1
+        self.scrub_text(key)
+        return str(self._rewrite_name_value("Key", key))
+
+    def _string_verdict(self, value: str, *, key: str, holder: str, section: str, personal: bool) -> str:  # noqa: PLR0911
+        """Decide one string: ``uuid`` (remap), ``keep``, ``name``/``mode`` (a name pseudonym) or ``deny``."""
+        if _UUID_REF.fullmatch(value) is not None:
+            return "uuid"
+        if holder == "names":
+            return "keep" if key == "format" and not personal and self._shaped(value, _is_format) else "deny"
+        if holder == "ids":
+            return "mode" if key == "operatingModes" else "deny"
+        if personal:
+            return "deny"
+        if key == "name":
+            if _is_name_field(section, key):
+                return "name"
+            return "keep" if self._shaped(value, _is_word) else "deny"
+        if key in _WORD_FIELDS:
+            # A type is vocabulary even when a project uses it as a name (``Dimmer``).
+            return "keep" if _is_word(value) else "deny"
+        check = _SHAPE_BY_FIELD.get(key)
+        return "keep" if check is not None and self._shaped(value, check) else "deny"
+
+    def _shaped(self, value: str, check: Callable[[str], bool]) -> bool:
+        """Return whether a protocol value has its shape and names nothing the house uses."""
+        return check(value) and (self._name_pattern is None or self._name_pattern.search(value) is None)
+
+    def _settle(self, value: str, verdict: str, *, kind: str, hits: Counter[str] | None) -> str:
+        """Apply a verdict to a string, or (with ``hits``) count it when the rewrite would change it."""
+        if hits is not None:
+            replaced = not value.strip() or value in self._pseudonyms or value == REDACTION_MARKER
+            if verdict not in {"keep", "uuid"} and not replaced:
+                hits["unreviewed_text"] += 1
+            return value
+        if verdict in {"uuid", "keep"}:
+            return _remap_keys(self, value)
+        if verdict in {"name", "mode"}:
+            return str(self._rewrite_name_value(kind, value))
+        return self._deny_text(value)
+
+    def _deny_text(self, value: str) -> str:
+        """Pseudonymise a string whole; scrub it first so its shapes are learned for the self-check.
+
+        A bare version number (``17.2.8.28``) is replaced too, but not learned
+        as an original: it names nobody, and ``msInfo.swVersion`` keeps the same text.
+        """
+        if not value.strip() or value in self._pseudonyms or value == REDACTION_MARKER:
+            return value
+        if _VERSION.fullmatch(value) is not None:
+            self._counts["names"] += 1
+            return self._keep(f"Value {self._digest('name', value)[:6]}")
+        self.scrub_text(value)
+        return str(self._rewrite_name_value("Value", value))
 
     def _rewrite_ms_info(self, info: Mapping[str, Any]) -> dict[str, Any]:
         return {key: self._rewrite_ms_info_value(key, value) for key, value in info.items()}
@@ -949,14 +1271,8 @@ class Anonymiser:
         return self._rewrite_name_value(_ms_info_kind(key), value)
 
     def _pseudonymise_all(self, node: object) -> object:
-        """Replace every string leaf (a uuid is remapped) and remap uuid keys: the unknown-section rule."""
-        if isinstance(node, dict):
-            return {_remap_keys(self, key): self._pseudonymise_all(value) for key, value in node.items()}
-        if isinstance(node, list):
-            return [self._pseudonymise_all(item) for item in node]
-        if isinstance(node, str):
-            return self._rewrite_name_value("Value", node)
-        return node
+        """Read ``node`` as a personal section: every string and key pseudonymised, every number ``0``."""
+        return self._deny(node, key="", holder="record", section="", personal=True, hits=None)
 
     def _rewrite(self, node: object, *, section: str, key: str) -> object:
         """Rewrite a structural section: names by field, protocol words by uuid only, the rest scrubbed."""
@@ -1169,6 +1485,25 @@ class Anonymiser:
                 self._check_json(parsed, hits, vocabulary, key="")
         else:
             self._check_json(output, hits, vocabulary, key="")
+            if isinstance(output, dict):
+                self._check_structure(output, hits)
+
+    def _check_structure(self, document: Mapping[object, object], hits: Counter[str]) -> None:
+        """Re-judge a structure output with the rewrite's own verdicts (finding L-M11).
+
+        Applies to a mapping that carries a known top-level section. A key, a
+        string or a number that :meth:`structure` would have replaced, and a
+        control's ``details`` block, is counted: an output that did not come
+        from :meth:`structure` — or a hand-edited one — fails here.
+        """
+        if not any(section in _KNOWN_SECTIONS for section in document):
+            return
+        for section, content in document.items():
+            if section == "msInfo" or not isinstance(section, str):
+                continue
+            if section not in _KNOWN_SECTIONS and section not in self._pseudonyms:
+                hits["unreviewed_key"] += 1
+            self._section(section, content, hits=hits)
 
     def _check_json(self, node: object, hits: Counter[str], vocabulary: set[str], *, key: str) -> None:
         if isinstance(node, dict):
@@ -1179,7 +1514,7 @@ class Anonymiser:
             for item in node:
                 self._check_json(item, hits, vocabulary, key=key)
         elif isinstance(node, str):
-            if key == "name" and node in self._originals["name"]:
+            if key == "name" and node.casefold() in {name.casefold() for name in self._originals["name"]}:
                 hits["name"] += 1
             self._check_string(node, hits, vocabulary, version=_is_version_key(key))
 
@@ -1238,16 +1573,33 @@ class Anonymiser:
         )
 
     def _check_names(self, text: str, hits: Counter[str], vocabulary: set[str]) -> None:
+        """Count every known name in ``text``, in any case; a one-character name only as the whole text."""
+        outside: str | None = None
         for name in self._originals["name"]:
             if name.casefold() in vocabulary:
                 continue  # a protocol word that a project happens to use as a name
-            if len(name) < _NAME_SUBSTRING_MIN:
-                if text == name:
+            # A project-chosen name counts from two characters; any other replaced
+            # value (``m²`` from msInfo) only from three, as before (finding L-M11).
+            minimum = _NAME_SUBSTRING_MIN if name in self._structure_names else _VALUE_SUBSTRING_MIN
+            if len(name.strip()) < minimum:
+                if text.strip().casefold() == name.strip().casefold():
                     hits["name"] += 1
                 continue
             pattern = _whole_words([name])
-            if pattern is not None and pattern.search(text) and not self._inside_pseudonym(text, name):
+            if pattern is None or pattern.search(text) is None:
+                continue
+            if outside is None:
+                outside = self._without_pseudonyms(text)
+            if pattern.search(outside) is not None:
                 hits["name"] += 1
+
+    def _without_pseudonyms(self, text: str) -> str:
+        """Return ``text`` with every pseudonym cut out (a name inside ``Room 3fa2c1`` is not a leak)."""
+        cleaned = text
+        for pseudonym in sorted(self._pseudonyms, key=len, reverse=True):
+            if pseudonym.casefold() in cleaned.casefold():
+                cleaned = re.sub(re.escape(pseudonym), "\x00", cleaned, flags=re.IGNORECASE)
+        return cleaned
 
     def _inside_pseudonym(self, text: str, original: str) -> bool:
         """Return whether every occurrence of ``original`` in ``text`` lies inside a pseudonym."""
