@@ -69,6 +69,7 @@ from r3_support import (
     patch_state,
     plant_gate_tools,
     pre_chain_base,
+    reference_checkout,
     run_gate,
     synthetic_reference,
     write_audit,
@@ -178,7 +179,7 @@ class World:
         assert self.shared.is_dir(), f"no shared repository under {root}"
         self.lanes_root = root / "lanes"
         self.audit = root / "reviewed-audit.md"
-        reference_dir = root / "home" / "github" / "PyLoxone"
+        reference_dir = reference_checkout(root)
         self.reference = (reference_dir, git(reference_dir, "rev-parse", "HEAD").strip())
         self.env = gate_env(self.shared, self.lanes_root, self.reference, root / "cache")
         self.env["R3_AUDIT_MD"] = str(self.audit)

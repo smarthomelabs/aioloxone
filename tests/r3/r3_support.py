@@ -1127,6 +1127,11 @@ def plant_gate_tools(scratch_scripts: Path, shared: Path) -> None:
     git_commit(shared, "-q", "-m", "the gate toolchain and a resolvable project")
 
 
+def reference_checkout(root: Path) -> Path:
+    """Where :func:`synthetic_reference` plants the throw-away reference checkout."""
+    return root / "home" / "github" / "PyLoxone"
+
+
 def synthetic_reference(root: Path) -> tuple[Path, str]:
     """A throw-away reference checkout under ``<root>/home/github/``.
 
@@ -1137,7 +1142,7 @@ def synthetic_reference(root: Path) -> tuple[Path, str]:
     repository under test, and points ``HOME`` at its parent. Returns the
     checkout and the sha to pin (``AILOXONE_REFERENCE_COMMIT``).
     """
-    repo = root / "home" / "github" / "PyLoxone"
+    repo = reference_checkout(root)
     body = repo / "custom_components" / "loxone"
     body.mkdir(parents=True, exist_ok=True)
     (body / "legacy_bridge.py").write_text(
