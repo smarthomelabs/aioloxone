@@ -37,6 +37,7 @@ __all__ = [
     "LLResponse",
     "ParsedReply",
     "ReplyValue",
+    "command_route_segments",
     "command_word_of_control",
     "is_auth_response",
     "ll_value_shape",
@@ -257,6 +258,51 @@ def recognise_html_error(text: str) -> HtmlError | None:
     return HtmlError(code=int(match[1]) if match else 0, text=text)
 
 
+def command_route_segments(control: str) -> list[str]:
+    """Return the routing segments of a ``control`` echo (auth spec §7.4 steps 1 and 2).
+
+    The one segment reading of the layer, shared by :func:`_command_word`
+    (which takes the §7.4 word out of it) and the transport's correlation key
+    of §7.4a (``commands.correlation_key``, which takes the control identity
+    out of it) — both from this reading, never a second parse (§10.5). Steps 1
+    and 2 of §7.4, in order: empty segments are dropped (a separator carries
+    no content, so neither a leading separator nor an empty slot is routing
+    material), the optional leading ``salt/<hex>/`` envelope is removed while
+    it leads the path, a leading ``nextsalt`` then goes **with its two hex
+    segments** because the envelope wraps the real command [D v16 p. 9
+    "Update the {salt}", p. 26 step 4], and a leading ``j`` goes because the
+    documented echo carries ``dev`` where the client sent ``jdev`` [D v16
+    p. 13] while routing never depends on which spelling arrives (§6.8).
+    """
+    segments = [segment for segment in control.split("/") if segment]
+    while segments and segments[0].lower() == "salt":
+        segments = segments[2:]
+    if segments and segments[0].lower() == "nextsalt":
+        segments = segments[3:]
+    if segments and segments[0].lower() == "jdev":
+        segments = ["dev", *segments[1:]]
+    return segments
+
+
+def _command_word(control: str) -> str | None:
+    """Extract auth spec §7.4's word as a value rather than raising.
+
+    Shared by :func:`command_word_of_control` (which raises ``unroutable-control``
+    when nothing is usable) and :func:`is_auth_response` (which reports ``False``
+    instead), so §10.5's "one extractor" holds for both callers. Steps 1 and 2
+    are :func:`command_route_segments`; steps 3 and 4 pick segment 3 of a
+    ``dev`` route or segment 1 otherwise, always lower-cased because words and
+    routes are case-insensitive while path arguments are not [O].
+    """
+    segments = command_route_segments(control)
+    if not segments:
+        return None
+    first = segments[0]
+    if len(segments) >= _DEV_PATH_MIN_SEGMENTS and first.lower() == _DEV_SEGMENT:
+        return segments[_WORD_SEGMENT_INDEX].lower()
+    return first.lower()
+
+
 def command_word_of_control(control: str) -> str:
     """Extract the routing command word from a ``control`` echo (auth spec §7.4, §6.8).
 
@@ -433,25 +479,3 @@ def _cell(spelling: str | None, value: ReplyValue) -> Dialect:
     if isinstance(value, Mapping):
         return Dialect.UPPER_CODE_OBJECT if upper else Dialect.LOWER_CODE_OBJECT
     return Dialect.UPPER_CODE_STRING if upper else Dialect.LOWER_CODE_STRING
-
-
-def _command_word(control: str) -> str | None:
-    """Extract auth spec §7.4's word as a value rather than raising.
-
-    Shared by :func:`command_word_of_control` (which raises ``unroutable-control``
-    when nothing is usable) and :func:`is_auth_response` (which reports ``False``
-    instead), so §10.5's "one extractor" holds for both callers.
-    """
-    segments = [segment for segment in control.split("/") if segment]
-    while segments and segments[0].lower() == "salt":
-        segments = segments[2:]
-    if segments and segments[0].lower() == "nextsalt":
-        segments = segments[3:]
-    if not segments:
-        return None
-    first = segments[0]
-    if first.lower() == "jdev":
-        segments = ["dev", *segments[1:]]
-    if len(segments) >= _DEV_PATH_MIN_SEGMENTS and segments[0].lower() == _DEV_SEGMENT:
-        return segments[_WORD_SEGMENT_INDEX].lower()
-    return segments[0].lower()

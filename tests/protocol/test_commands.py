@@ -581,6 +581,30 @@ def test_an_echo_of_nothing_usable_raises_in_both_readings(control: str) -> None
         assert caught.value.reason == "unroutable-control"
 
 
+@pytest.mark.parametrize(
+    ("control", "expected"),
+    [
+        ("/dev/sps/version", "version"),
+        ("dev/sps//status", "status"),
+        (f"//jdev/sps/io/{UUID}/on", f"io:{UUID.lower()}"),
+        (f"salt/4f3a//nextSalt/77aa/99bb//dev/sps/io/{UUID}/on", f"io:{UUID.lower()}"),
+    ],
+)
+def test_the_correlation_key_reads_the_route_exactly_as_the_word_does(control: str, expected: str) -> None:
+    """§7.4/§7.4a: separators and empty segments are not content for one reading and content for the other.
+
+    The single extractor drops empty segments before picking the word, so a
+    leading separator or an empty slot is invisible there; a correlation key
+    that kept them answered the empty string for ``/dev/sps/version`` and
+    ``dev/sps//status`` while the word extraction answered ``version`` and
+    ``status`` — and the transport registers the word and the key separately,
+    so the split misroutes the reply instead of failing loudly.
+    """
+    word = command_word_of_control(control)
+    assert correlation_key(control) == expected
+    assert expected.split(":", 1)[0] == word
+
+
 # ---------------------------------------------------------------- §7.4 one extraction
 
 #: Every documented ``control`` echo and its word: the §7.4 step 3 words with
@@ -712,11 +736,20 @@ def test_an_ios_echo_with_no_uuid_shape_at_all_is_unroutable() -> None:
             correlation_key(control)
 
 
-def test_an_empty_uuid_slot_is_unroutable_in_every_prefixed_shape() -> None:
-    """§7.4 step 3: the uuid is read by position, and an empty slot is no position."""
-    for control in ("dev/sps/io//on", "dev/sps/io/"):
+def test_an_io_echo_with_nothing_after_the_word_is_unroutable() -> None:
+    """§7.4a: an ``io`` echo whose uuid slot does not exist addresses no control.
+
+    The shared §7.4 reading drops empty segments (a separator carries no
+    content), so an empty slot before an action is not an empty slot:
+    ``dev/sps/io//on`` reads as ``dev/sps/io/on`` and keys on ``io:on``, which
+    matches a queue only if the client itself sent that route — and it matches
+    the word extraction's verdict, which is the point of the one reading. A
+    slot that does not exist at all addresses nothing.
+    """
+    for control in ("dev/sps/io/", "dev/sps/io//", "jdev/sps/io/"):
         with pytest.raises(LoxoneProtocolError, match="unroutable-control"):
             correlation_key(control)
+    assert correlation_key("dev/sps/io//on") == "io:on"
 
 
 def test_redaction_cannot_run_past_the_end_of_a_truncated_command() -> None:
