@@ -1304,3 +1304,72 @@ def test_p11a_protocol_keys_and_shapes_survive_the_default_deny() -> None:
     for uuid, room in document["rooms"].items():
         assert out["rooms"][anonymiser.uuid(uuid)]["image"] == room["image"]
     anonymiser.self_check(out)
+
+
+# --------------------------------------------------------------------------- WP-P.11b: review fixes
+
+PHONE = 32475123456
+LATITUDE = 51.0543
+LONGITUDE = 3.71935
+#: Invented state uuids for the planted keys below.
+PLANTED_STATE = "0b0c0d0e-0f10-1112-1314151617181aa1"
+PLANTED_SUB = "0b0c0d0e-0f10-1112-1314151617181aa2"
+
+
+def statistic_control(document: dict[str, Any]) -> str:
+    controls: dict[str, dict[str, Any]] = document["controls"]
+    return next(uuid for uuid, control in controls.items() if "statistic" in control)
+
+
+def test_p11b_a_number_is_kept_only_under_a_numeric_key_of_its_own_record() -> None:
+    document = house()
+    room_uuid, cat_uuid = next(iter(document["rooms"])), next(iter(document["cats"]))
+    metered = statistic_control(document)
+    document["controls"][metered]["statistic"]["frequency"] = 5
+    document["controls"][metered]["statistic"]["outputs"][1]["visuType"] = 2
+    document["controls"][PARENT_UUID]["restrictions"] = 3
+    document["cats"][cat_uuid]["color"] = 7
+    document["times"] = {"233": {"id": 233}}
+    # Allow-listed key names, but not in the record that owns them (MA-1).
+    document["controls"][PARENT_UUID]["id"] = PHONE
+    document["rooms"][room_uuid]["frequency"] = LATITUDE
+    document["cats"][cat_uuid]["default"] = LONGITUDE
+    document["weatherServer"]["id"] = LATITUDE
+    document["installer"] = {"a": {"id": PHONE, "restrictions": LATITUDE, "color": LONGITUDE}}
+    document["caller"] = {"1": {"id": PHONE, "restrictions": LATITUDE}}
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+    text = json.dumps(out)
+
+    for planted in (PHONE, LATITUDE, LONGITUDE):
+        assert str(planted) not in text, planted
+    parent = out["controls"][anonymiser.uuid(PARENT_UUID)]
+    assert (parent["id"], parent["restrictions"]) == (0, 3)
+    statistic = out["controls"][anonymiser.uuid(metered)]["statistic"]
+    assert statistic["frequency"] == 5
+    assert [(output["id"], output["visuType"]) for output in statistic["outputs"]] == [(0, 0), (1, 2)]
+    assert (out["cats"][anonymiser.uuid(cat_uuid)]["color"], out["cats"][anonymiser.uuid(cat_uuid)]["default"]) == (
+        7,
+        0,
+    )
+    assert out["rooms"][anonymiser.uuid(room_uuid)]["frequency"] == 0
+    assert out["weatherServer"]["id"] == 0
+    assert out["times"]["233"]["id"] == 233
+    assert out["caller"]["1"]["id"] == 0
+    (installer,) = (value for key, value in out.items() if key.startswith("Key "))
+    (installer_entry,) = installer.values()
+    assert sorted(installer_entry.values()) == [0, 0, 0]
+    anonymiser.self_check(out)
+
+    for record, key in (
+        (out["caller"]["1"], "id"),
+        (parent, "id"),
+        (out["weatherServer"], "id"),
+        (installer_entry, "id"),
+    ):
+        record[key] = PHONE
+        with pytest.raises(AnonymiserLeakError) as caught:
+            anonymiser.self_check(out)
+        assert caught.value.hits == {"unreviewed_number": 1}, key
+        record[key] = 0

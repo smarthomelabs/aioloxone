@@ -389,9 +389,11 @@ _UUID_FIELDS: Final[frozenset[str]] = frozenset({"uuid", "uuidAction", "room", "
 _WORD_FIELDS: Final[frozenset[str]] = frozenset({"type"})
 #: Fields whose value names an icon file.
 _ICON_FIELDS: Final[frozenset[str]] = frozenset({"image", "defaultIcon", "icon"})
-#: Fields kept when they are a number or a boolean: ratings, restriction bits,
-#: ids, colours, flags (SR-3.4, SR-3.6, SR-3.10; ``visuType``, ``frequency``,
-#: ``isFavorite``, ``default`` [O capture 2026-10-18 shapes]).
+#: Keys kept when their value is a number or a boolean: ratings, restriction
+#: bits, ids, colours, flags (SR-3.4, SR-3.6, SR-3.10; ``visuType``,
+#: ``frequency``, ``isFavorite``, ``default`` [O capture 2026-10-18 shapes]).
+#: The *number* under such a key is kept only where
+#: :data:`_NUMBERS_BY_RECORD` lists the key for the record that holds it.
 _NUMBER_FIELDS: Final[frozenset[str]] = frozenset(
     {
         "defaultRating",
@@ -410,6 +412,25 @@ _NUMBER_FIELDS: Final[frozenset[str]] = frozenset(
         "securedDetails",
     }
 )
+#: The numbers a record keeps, by the map or field that holds the record (review
+#: MA-1 of WP-P.11a): a room's rating and room type, a category's rating and
+#: colours, a control's rating and restriction bits, a statistic's frequency and
+#: its outputs' ids and visualisation types, a weather field's id, a timer's or
+#: mode's id (SR-3.4, SR-3.6, SR-3.10, R4 §6; ``rooms.type``, ``statistic``,
+#: ``times`` and ``modes`` [O capture 2026-10-18 shapes]). Any other number —
+#: the same key in another record, every number of ``caller``, ``mailer``,
+#: ``mediaServer`` and of an unknown section — becomes ``0``.
+_NUMBERS_BY_RECORD: Final[Mapping[str, frozenset[str]]] = {
+    "rooms": frozenset({"defaultRating", "type"}),
+    "cats": frozenset({"defaultRating", "color", "colorShade"}),
+    "controls": frozenset({"defaultRating", "restrictions"}),
+    "subControls": frozenset({"defaultRating", "restrictions"}),
+    "statistic": frozenset({"frequency"}),
+    "outputs": frozenset({"id", "visuType"}),
+    "weatherFieldTypes": frozenset({"id"}),
+    "times": frozenset({"id"}),
+    "modes": frozenset({"id"}),
+}
 #: Maps keyed by id (a uuid, a decimal id, a sub-control suffix); their values
 #: are entries, read as records.
 _ID_MAPS: Final[frozenset[str]] = frozenset(
@@ -1094,9 +1115,12 @@ class Anonymiser:
         personal: bool,
         hits: Counter[str] | None,
         in_list: bool = False,
+        record: str = "",
     ) -> object:
         """Rewrite ``node``, found under ``key`` in a ``holder`` (record, ids or names map).
 
+        ``record`` names the map or field that holds the record ``key`` sits in
+        (``rooms``, ``statistic``, ...): it decides which numbers are kept.
         Without ``hits`` the result is the anonymised value. With ``hits`` the
         same verdicts are *checked* instead — a value that the rewrite would
         have changed is counted — and ``node`` is returned unchanged.
@@ -1111,7 +1135,16 @@ class Anonymiser:
             return self._deny_dict(node, name=key, kind=kind, section=section, personal=personal, hits=hits)
         if isinstance(node, list):
             items = [
-                self._deny(item, key=key, holder=holder, section=section, personal=personal, hits=hits, in_list=True)
+                self._deny(
+                    item,
+                    key=key,
+                    holder=holder,
+                    section=section,
+                    personal=personal,
+                    hits=hits,
+                    in_list=True,
+                    record=record,
+                )
                 for item in node
             ]
             return node if hits is not None else items
@@ -1122,10 +1155,11 @@ class Anonymiser:
             return self._settle(node, verdict, kind=kind, hits=hits)
         if isinstance(node, bool) or not isinstance(node, int | float):
             return node
-        return self._deny_number(node, kept=holder == "record" and key in _NUMBER_FIELDS, hits=hits)
+        kept = holder == "record" and not personal and key in _NUMBERS_BY_RECORD.get(record, frozenset())
+        return self._deny_number(node, kept=kept, hits=hits)
 
     def _deny_number(self, node: float, *, kept: bool, hits: Counter[str] | None) -> float:
-        """Keep a number under a numeric protocol key; any other becomes ``0`` (or, checking, counts)."""
+        """Keep a number its record lists; any other becomes ``0`` (or, checking, counts)."""
         if kept or node == 0:
             return node
         if hits is not None:
@@ -1170,6 +1204,7 @@ class Anonymiser:
                     section=child_key if tracked else section,
                     personal=personal,
                     hits=hits,
+                    record=name,
                 )
             else:
                 out[new_key] = self._deny(child, key=name, holder=kind, section=section, personal=personal, hits=hits)
