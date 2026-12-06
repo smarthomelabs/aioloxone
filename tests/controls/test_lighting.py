@@ -731,6 +731,22 @@ def test_scene_keys_are_normalised_to_whole_numbers() -> None:
     assert doubled.scene_options() == (("1",), ("Warm",))
 
 
+def test_scene_keys_keep_the_valid_label_and_the_integer_identity() -> None:
+    """Review L.5b item 2 (m23): a malformed near-integer key must not merge.
+
+    ``{"1.0000000000000001": "Fractional", "1": "Whole"}`` carries two
+    distinct keys; rounding the first through a float would hand scene 1 the
+    wrong label.  The key is read with exact integrality, so the malformed
+    one names no scene and the valid one keeps its own label; two exact ids
+    that only a float would collapse stay distinct as well.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1.0000000000000001": "Fractional", "1": "Whole"}})
+    assert listed.scene_options() == (("1",), ("Whole",))
+    assert listed.command_scene(1) == "1"
+    wide = build("LightsceneRGB", details={"sceneList": {"9007199254740992": "Low", "9007199254740993": "High"}})
+    assert wide.scene_options() == (("9007199254740992", "9007199254740993"), ("Low", "High"))
+
+
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:
     """The bare builder refuses a number no scene numbering produces (README §Arguments out of range).
 
