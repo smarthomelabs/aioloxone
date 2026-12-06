@@ -47,20 +47,50 @@ Consumers get the fixtures through the `pytest11` entry point named
 
 The default config runs the authentication gate (`AuthMode.BASIC`), so a
 raw socket command outside the auth set is answered `400` and a
-protected HTTP read needs credentials. A minimal honest test:
+protected HTTP read needs credentials.
+
+**First, the setup the fixtures need.** Every fixture in
+`aioloxone.testing.pytest_plugin` is an `async def` generator decorated
+with the plain `@pytest.fixture`, so it only runs when an async plugin is
+in **auto** mode. pytest-asyncio's default *strict* mode refuses it with
+`requested an async fixture 'fake_miniserver', with no plugin or hook
+that handled it` — the install alone is not enough. Add pytest-asyncio
+and the ini line this repository's own `pyproject.toml` carries:
+
+```toml
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+```
+
+A minimal honest test, using the synthetic uuids the kit exports (never
+invent one, and never a real device's):
 
 ```python
+import aiohttp
+
+from aioloxone.testing import SWITCH_ACTION_UUID, SWITCH_STATE_UUID, FakeMiniserver
+
+
 async def test_a_switch_turns_on(fake_miniserver: FakeMiniserver) -> None:
     fake_miniserver.echo(SWITCH_ACTION_UUID, "on", SWITCH_STATE_UUID, 1.0)
-    auth = aiohttp.BasicAuth(fake_miniserver.config.username,
-                             fake_miniserver.config.credential)
+    config = fake_miniserver.config
+    headers = {"Authorization": aiohttp.encode_basic_auth(config.username, config.credential)}
     async with aiohttp.ClientSession() as session:   # your client, not ours
-        await session.get(
+        async with session.get(
             f"{fake_miniserver.url}/jdev/sps/io/{SWITCH_ACTION_UUID}/on",
-            auth=auth,
-        )
+            headers=headers,
+        ) as response:
+            assert response.status == 200
     assert fake_miniserver.states[SWITCH_STATE_UUID] == 1.0   # read back
 ```
+
+(`aiohttp.encode_basic_auth` rather than `BasicAuth`/`auth=`: both of the
+latter are deprecated in the 3.x line this library pins.)
+
+The other exported ids (`DIMMER_*`, `TEXT_*`, `SECURED_*`, `INFO_*`,
+`ROOM_UUID`, `CATEGORY_UUID`, `DEFAULT_ICON_UUID`,
+`DEFAULT_LAST_MODIFIED`) come from the same import; they are the only
+uuids the default device knows.
 
 Without pytest:
 
