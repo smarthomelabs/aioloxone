@@ -14,6 +14,7 @@ import asyncio
 import base64
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ async def test_a_recording_is_a_valid_recorded_corpus_entry(house_fake: FakeMini
     assert meta["evidence"] == "O"
     assert meta["generation"] == "gen2"
     assert meta["firmware"] == house_fake.config.firmware_version
-    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "2"}
+    assert meta["redaction"] == {"tool": "aioloxone.anonymise", "version": "3"}
     assert "0.3 s" in meta["notes"]
     assert [line["text"] for line in lines if line["dir"] == "out"][:1] == ["jdev/sps/enablebinstatusupdate"]
     assert any(line["kind"] == "binary" for line in lines)
@@ -325,8 +326,11 @@ async def test_review_p9_values_the_structure_never_names_do_not_reach_the_disk(
         base64.b64decode(json.loads(line).get("payload_b64", ""))
         for line in (out / "frames.jsonl").read_text(encoding="utf-8").splitlines()
     )
+    # A remapped uuid is hex and may hold four digits of a planted value by
+    # chance (anonymiser version 3 maps one to ``…4711…``): read the text around them.
+    written_text = re.sub(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{16}", b"<uuid>", written)
     for value in pushed.values():
-        assert value.encode() not in written
+        assert value.encode() not in written_text
         assert value.encode() not in frames
 
 

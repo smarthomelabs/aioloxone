@@ -18,23 +18,35 @@ losing their identity:
   known name is found in any free text in any case, from two characters on;
 * **default-deny everywhere outside** ``msInfo`` (finding L-M11): a key is kept
   only when it is a protocol key of the structure spec (``type``, ``image``,
-  ``uuidAction``, ``states``, ``isSecured``, …), a uuid or an id; a string only
-  under a protocol key and in that key's own shape (a ``type`` is an
-  identifier, a ``format`` a printf format with a unit, an ``image`` an icon
-  path); a number only under a numeric protocol key (``defaultRating``,
-  ``restrictions``, ``id``, …). Every other key and string becomes a
-  pseudonym, every other number ``0``; a control's ``details`` block is left
-  out whole (camera and intercom details carry ``user``/``pass``). An
-  ``msInfo`` field nobody marked or kept is pseudonymised the same way;
+  ``uuidAction``, ``states``, ``isSecured``, …), a uuid or an id, and a word
+  key (a state name, a sub-control suffix) only while it holds no known name;
+  a string only under a protocol key and in that key's documented form (a
+  control ``type`` the control registry knows, a category ``type`` of the four
+  documented ones, a ``format`` a printf format with a unit, an ``image`` a
+  lower-case icon name or ``<uuid>.svg``, a weather field ``name`` a
+  documented weather quantity); a number only under a numeric key *of the
+  record that holds it* (a room's or control's ``defaultRating``, a control's
+  ``restrictions``, a category's ``color``, a weather field's ``id``, …:
+  :data:`_NUMBERS_BY_RECORD`). Every other key and string becomes a
+  pseudonym, every other number ``0`` — every number of ``caller``,
+  ``mailer``, ``mediaServer`` and an unknown section included; a control's
+  ``details`` block is left out whole (camera and intercom details carry
+  ``user``/``pass``). An ``msInfo`` field nobody marked or kept is
+  pseudonymised the same way;
 * **serial and MAC** become a synthetic ``504F94…`` value (the serial is the
   MAC without colons, R4 §2.2 [O], so both map alike); **IPs** become
   documentation addresses (``192.0.2.0/24``); **URLs**, **hostnames**, cloud
   addresses and **e-mail addresses** become ``example.invalid`` names;
-  coordinates become ``0``;
+  coordinates become ``0`` in ``msInfo``, and **coordinate-like text** (a
+  decimal with four or more fraction digits within ±180, a latitude/longitude
+  pair) becomes a ``num-`` pseudonym wherever it is written;
 * **location values** — the value of every state whose name places the house
   beside the recording date (``globalStates.sunrise``/``sunset``, dawn, dusk,
-  the sun's position, ``miniserverTime``, a time-zone offset; finding L-M10) —
-  become ``0`` in the value table and a pseudonym in the text table;
+  the sun's position, day length, noon, ``miniserverTime``, a local clock, a
+  time-zone or daylight-saving offset, ``lat``/``lon``, in any spelling and in
+  German or Dutch; finding L-M10) — become ``0`` in the value table and a
+  pseudonym in the text table. The weather table's forecast is kept (owner
+  ruling 2026-12-06);
 * **credential states** — the NFC reader's ``lastcode``/``lasttag``/``events``
   and the rest of the one rule set in
   :data:`aioloxone.structure.CREDENTIAL_STATE_RULES` — are *dropped* from
@@ -101,7 +113,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "2"
+ANONYMISER_VERSION: Final[str] = "3"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
