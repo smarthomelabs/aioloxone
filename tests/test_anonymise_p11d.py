@@ -70,6 +70,12 @@ def test_p11d_2_a_listed_free_text_binding_is_never_a_reading() -> None:
     assert CLOCK in written(scalar, [text_frame([(S1, CLOCK)])])  # the scalar binding is a reading
 
 
+def test_p11d_2_a_uuid_keeps_its_most_restrictive_role_across_aliases() -> None:
+    document = one_control("InfoOnlyText", {"text": S1, "mirror": [S1]})  # one uuid, a scalar and a list alias
+
+    assert CLOCK not in written(document, [text_frame([(S1, CLOCK)])])
+
+
 # --------------------------------------------------------------------------- item 8
 
 

@@ -890,6 +890,7 @@ class Anonymiser:
         self._collect(document)
         self._compile_names()
         result = self._rewrite_document(document)
+        self._readings -= self._credentials | self._free_text | self._listed | self._location
         self._learn_vocabulary(result)
         return result
 
@@ -909,7 +910,6 @@ class Anonymiser:
 
         Raises:
             AnonymiserError: the frame is a file, a truncated or malformed
-        self._readings -= self._credentials | self._free_text | self._listed | self._location
                 table, or not a Loxone binary frame — nothing that cannot be
                 rewritten record by record is ever passed through.
         """
