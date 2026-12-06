@@ -283,9 +283,17 @@ def _keep_reason(frame: TappedFrame) -> str | None:
         return "files"
     if frame.direction == "out":
         return None if frame.data in _KEPT_COMMANDS else "commands"
-    if isinstance(frame.data, str):
+    if isinstance(frame.data, str) or _logical_identifier(frame.data) == MessageType.TEXT:
+        # Identifier 0 is a text message whatever websocket type carried its body
+        # (protocol §3.4): a binary body behind a text header is a text reply too
+        # (review P.11c item 4).
         return "text_replies"
     return None
+
+
+def _logical_identifier(data: bytes) -> int | None:
+    """Return the identifier of a logical binary frame's header, or ``None`` without one."""
+    return data[1] if len(data) >= _HEADER_SIZE and data[0] == _HEADER_BYTE else None
 
 
 def build_entry(  # noqa: PLR0913 - one argument per meta.json field the session knows

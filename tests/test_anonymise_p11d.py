@@ -8,17 +8,25 @@ tests pin the shapes the last review found, not a completeness claim.
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import aiohttp
 import pytest
 
 from aioloxone._anonymise_schema import documented_states
 from aioloxone.anonymise import Anonymiser, AnonymiserLeakError
+from aioloxone.cli.record import FrameTap, build_entry, write_entry
+from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.tables import decode_value_table
-from aioloxone.structure import parse_structure
+from aioloxone.structure import MiniserverType, parse_structure
+from aioloxone.testing.encoding import encode_header
 from test_anonymise import PARENT_UUID, house
 from test_anonymise_p11c import DIMMER_POSITION, PHONE, S1, S2, text_frame, value_frame, written
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 CLOCK = "07:50:12"
 
@@ -96,6 +104,34 @@ def test_p11d_3_a_whole_decimal_degree_is_a_coordinate(text: str) -> None:
 @pytest.mark.parametrize("text", ["45°", "0.0000"])
 def test_p11d_3_a_whole_angle_and_the_plain_zero_stay(text: str) -> None:
     assert text in written(house(), [text_frame([(DIMMER_POSITION, text)])])
+
+
+# --------------------------------------------------------------------------- item 4
+
+
+@pytest.mark.parametrize("kind", [aiohttp.WSMsgType.BINARY, aiohttp.WSMsgType.TEXT])
+def test_p11d_4_an_identifier_0_reply_never_reaches_disk(kind: aiohttp.WSMsgType, tmp_path: Path) -> None:
+    body = json.dumps({"LL": {"control": "dev/sps/x", "value": str(PHONE), "Code": "200"}, "Secret": "Anna"})
+    tap = FrameTap(monotonic=lambda: 0.0)
+    tap.arm()
+    tap.received(aiohttp.WSMsgType.BINARY, encode_header(MessageType.TEXT, body.encode()))
+    tap.received(kind, body.encode() if kind is aiohttp.WSMsgType.BINARY else body)
+
+    entry = build_entry(
+        structure=house(),
+        frames=tap.frames,
+        seed="probe",
+        firmware="17.2.8.28",
+        generation=MiniserverType.GEN2,
+        duration=1.0,
+        today="2026-11-11",
+    )
+    write_entry(entry, tmp_path / "entry")
+
+    assert entry.dropped == {"text_replies": 1}
+    on_disk = "".join(path.read_text(encoding="utf-8") for path in (tmp_path / "entry").iterdir())
+    assert str(PHONE) not in on_disk
+    assert "Secret" not in on_disk
 
 
 # --------------------------------------------------------------------------- item 5
