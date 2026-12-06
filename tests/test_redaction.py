@@ -1580,14 +1580,67 @@ def test_a_control_keyed_like_a_raw_section_stays_a_control(key: str) -> None:
         assert isinstance(payload[section][key], dict), section
         assert payload[section][key]["name"] == REDACTION_MARKER, section
     assert SENTINEL not in json.dumps(payload)
-    # The caller's lean dict of the same structure keeps the entry too. Plain
-    # data has no class, so its state map is judged by key and may mark more
-    # (a state called ``name``) — never less.
+    # The caller's lean dict of the same structure is a plain document: it has
+    # no class to say the entry is a control, so the raw and whole-section
+    # rules keep applying to it (fix round P.5e) — marked whole or left out,
+    # never published.
     lean = redact(structure.to_jsonable())
-    assert {k: v for k, v in lean["all_controls"][key].items() if k != "states"} == {
-        k: v for k, v in entry.items() if k != "states"
-    }
+    assert lean["all_controls"].get(key) == _PLAIN_SECTION_RESULT[key](structure.to_jsonable()["all_controls"][key])
     assert SENTINEL not in json.dumps(lean)
+
+
+def _every_leaf_marked(value: object) -> object:
+    """The test's own oracle for a raw personal section: same shape, every leaf the marker."""
+    if isinstance(value, dict):
+        return {key: _every_leaf_marked(item) for key, item in value.items() if key not in {"raw", "details"}}
+    if isinstance(value, list):
+        return [_every_leaf_marked(item) for item in value]
+    return REDACTION_MARKER
+
+
+#: What a plain document's entry under each section-spelled key becomes: the
+#: media-server spelling marks every leaf, the raw-block spellings drop it.
+_PLAIN_SECTION_RESULT: dict[str, Any] = {
+    "mediaServer": _every_leaf_marked,
+    "raw": lambda _entry: None,
+    "details": lambda _entry: None,
+}
+
+#: Private hosts, one per section-spelled entry key of a plain document.
+_PRIVATE_HOSTS = {key: f"PRIVATE-HOST-{key}-SENTINEL" for key in _SECTION_SPELLED_KEYS}
+
+
+def _plain_section_keyed_document() -> dict[str, Any]:
+    """P.5d review finding 1's probe: a raw document whose controls are keyed like raw sections."""
+    return {
+        "controls": {
+            key: {"uuidAction": key, "name": SENTINEL, "type": "Switch", "host": host, "states": {"active": UUID}}
+            for key, host in _PRIVATE_HOSTS.items()
+        },
+        "mediaServer": {"aa:bb": {"host": SENTINEL}},
+    }
+
+
+def test_a_plain_document_keeps_the_raw_section_rules_under_entry_keys() -> None:
+    """P.5d review finding 1: plain documents keep P.5c's whole-section and raw-block rules.
+
+    A raw recording is plain data. Under ``controls`` a key spelled
+    ``mediaServer`` is still the media-server section (every leaf marked),
+    and keys spelled ``raw`` or ``details`` are still left out. P.5d published
+    all three private hosts verbatim through both serializers.
+    """
+    document = _plain_section_keyed_document()
+    for shareable in (redacted_payload, lambda obj: to_jsonable(obj, redact=True)):
+        payload = cast("dict[str, Any]", shareable(document))
+        controls = payload["controls"]
+        assert controls["mediaServer"] == _every_leaf_marked(document["controls"]["mediaServer"])
+        assert "raw" not in controls
+        assert "details" not in controls
+        assert payload["mediaServer"] == {"aa:bb": {"host": REDACTION_MARKER}}
+        rendered = json.dumps(payload)
+        for host in _PRIVATE_HOSTS.values():
+            assert host not in rendered
+        assert SENTINEL not in rendered
 
 
 def test_the_raw_media_server_section_is_still_marked_whole() -> None:

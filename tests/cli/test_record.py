@@ -242,6 +242,42 @@ def test_redact_for_disk_marks_raw_spellings_and_keeps_them() -> None:
     }
 
 
+def test_a_recording_never_writes_a_host_filed_under_a_raw_section_key(tmp_path: Path) -> None:
+    """P.5d review finding 1, end to end: build an entry, write it, read the files back.
+
+    A raw document is plain data, so a control keyed ``mediaServer`` is the
+    media-server section (marked whole) and controls keyed ``raw`` or
+    ``details`` are left out. P.5d wrote all three private hosts to
+    ``structure.json``.
+    """
+    document = house()
+    template = next(iter(document["controls"].values()))
+    hosts = {key: f"PRIVATE-HOST-{key}-SENTINEL" for key in ("mediaServer", "raw", "details")}
+    for key, host in hosts.items():
+        document["controls"][key] = {**template, "uuidAction": key, "host": host}
+    entry = record.build_entry(
+        structure=document,
+        frames=[],
+        seed=1,
+        firmware="17.0.0.0",
+        generation=structure.MiniserverType.GEN2,
+        duration=1.0,
+        today="2026-11-11",
+    )
+    out = tmp_path / "entry"
+    record.write_entry(entry, out)
+
+    written = b"".join(path.read_bytes() for path in sorted(out.iterdir()))
+    for host in hosts.values():
+        assert host.encode() not in written
+    controls = json.loads((out / "structure.json").read_text(encoding="utf-8"))["controls"]
+    media_server = controls["mediaServer"]
+    assert media_server["host"] == REDACTION_MARKER
+    assert media_server["uuidAction"] == REDACTION_MARKER
+    assert "raw" not in controls
+    assert "details" not in controls
+
+
 def test_the_tap_joins_headers_and_bodies_into_logical_frames() -> None:
     ticks = iter(10.0 + step / 2 for step in range(100))
     tap = record.FrameTap(monotonic=lambda: next(ticks))

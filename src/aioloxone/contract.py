@@ -1186,6 +1186,13 @@ def _convert_mapping(
     not field names: every value stays under the owner already in force, so a
     key spelled like another owner cannot drop that owner's marks (fix round
     P.5c), and a state named like a marked field keeps its uuid.
+
+    Only a **typed** record's mapping field is judged before the raw-block
+    and whole-section rules: its class says what its values are. A plain
+    document — a raw recording, a caller's dict — carries no class, so an
+    entry keyed ``mediaServer`` is still the whole media-server section and
+    an entry keyed ``raw`` or ``details`` is still left out (fix round P.5e:
+    the P.5d shortcut published the private hosts of a raw document).
     """
     if redact and container and redaction.mapping_values_are_marked(container):
         return {_json_key(key): redaction.REDACTION_MARKER for key in node}
@@ -1193,11 +1200,11 @@ def _convert_mapping(
     out: dict[str, Any] = {}
     for key, value in node.items():
         name = key if isinstance(key, str) else _json_key(key)
-        if redact and keyed_entries:
-            # An entry key is data — a uuid, a file key, a state name — so it
-            # is judged before the raw-block and whole-section rules, which
-            # are about field names (fix round P.5d: a control filed under
-            # ``mediaServer`` stays a control, not one marker).
+        if redact and entries:
+            # A typed field's entry key is data — a uuid, a file key, a state
+            # name — so it is judged before the raw-block and whole-section
+            # rules, which are about field names (fix round P.5d: a parsed
+            # control filed under ``mediaServer`` stays a control).
             out[name] = _convert(value, redact=True, owner=owner, container="")
             continue
         if redaction.is_raw_block(owner, name):
