@@ -293,3 +293,157 @@ for the cancelled background task long enough for `run()`'s `close()` to
 return. If it does not, the dispatcher can still be pending when the loop
 stops. This branch is otherwise complete, and nothing in it depends on the
 answer.
+
+---
+
+# P.6b — fix round after the P.6 review
+
+Brief: `~/github/wt/opencode/P.6b-prompt.md`. Review:
+`~/github/wt/P.0/reports/P.6-review.md` (FIX FIRST, items 1–15). Base
+`fa62332`; commits added on `wp/P.6-session-lifecycle`, nothing rebased or
+amended. Owner answers stay as ruled: CG-1 kept, a cancelled `close()` drops
+undelivered events and re-raises, unbounded queue with no stats field, CG-P6-1
+in the contract.
+
+## P.6b.1 Items → commits → tests
+
+| Item | What changed | Commit | Test(s) in `tests/transport/test_session_lifecycle.py` |
+|---|---|---|---|
+| 1 CRITICAL | A failing callback is logged at WARNING by `module.qualname` and exception type only; no `exc_info`, for the `Exception` and the `CancelledError` rows (§4.4.4, §9). | `ae79c2f` | `test_r1_a_failing_callback_is_logged_without_its_text` |
+| 2 | Concurrent `run()` calls on a first-pass 401 hand it to **one** supervisor (`_graced`); `close()` then ends everything. | `4d01710` | `test_r2_concurrent_runs_share_one_first_pass_grace` |
+| 3 | The teardown delivers the final events itself when no dispatcher is alive, so no `aioloxone-*` task outlives the `CLOSED` flip; a stopped final delivery still ends the teardown normally. Fixed in the library only; the integration is unchanged and green. | `4d01710` | `test_r3_once_state_reads_closed_no_session_task_is_left`, `test_r3b_a_close_cancelled_during_the_teardowns_own_delivery` |
+| 4 | `close()` latches the supervisor in the same tick (`Supervisor.stop()`); the supervisor checks after its back-off sleep; `_pass` refuses before any I/O after the latch. | `4d01710` | `test_r4_no_reconnect_starts_after_the_close_latch` |
+| 5 | A pass's ending is settled before its socket closes; a pass that failed on its own is waited for, not cancelled again; `_end_pass` cancels only if nobody has. | `4d01710` | `test_r5_competing_cleanup_cancels_a_pass_once_and_settles_its_ending` |
+| 6 | The stop latch and a generation counter are checked between subscribers of one item. | `d7fe6c0` | `test_r6_a_stopped_delivery_starts_no_further_subscriber_of_the_same_item` |
+| 7 | An awaitable result runs as its own `aioloxone-callback` task; a sync call's cancel of the delivering task is withdrawn; only a rise of the delivering task's `cancelling()` stops delivery; an abnormal dispatcher exit resolves every queued marker. | `d7fe6c0` | `test_r7_a_callback_cancelling_its_own_task_fails_alone[async]`, `[sync]` |
+| 8 | Every participant of the shared first pass waits for the one marker published with the outcome, on failure too. | `4d01710` | `test_r8_a_connect_waiter_passes_the_failure_barrier_too` |
+| 9 | A failed first `start_updates()` un-latches, ends its pass and delivers what it queued before raising; a cancelled one cancels the running callback and drops the queue without latching delivery off; retry works. | `4d01710` | `test_r9a_a_failed_first_arm_delivers_its_values_before_it_raises`, `test_r9b_a_cancelled_first_arm_cancels_the_running_callback` |
+| 10 | A repeat `connect()` on a live session returns without a barrier; repeat `start_updates()` reuses the first call's marker. T-27/T-28 now hold a genuine first-call marker behind a held `CONNECTED` callback. | `4d01710` | `test_r10_repeat_connect_and_start_updates_return_at_once`, T-27, T-28 (rewritten) |
+| 11 | One `_Bootstrap` record holds the unjudged outcome; `connect()` judges it once per pass (one ledger update), `run()` reads it by its own rule — in either arrival order. | `4d01710` | `test_r11_connect_and_run_judge_one_401_by_their_own_rule[run]`, `[connect]` |
+| 12 | Per-uuid state values go only to registrations made before they were enqueued (the snapshot already holds them); events keep FIFO for late subscribers. First applied to all items in `d7fe6c0`, which broke six integration weather tests; narrowed in `d9a6a5b`. | `d7fe6c0`, `d9a6a5b` | `test_r12_a_seeded_subscriber_never_receives_a_value_older_than_its_seed`, `test_r12b_a_structure_rebind_with_a_queued_burst_publishes_no_stale_value`, `test_r12c_an_event_subscriber_still_receives_what_was_queued_before_it` |
+| 13 (minor) | Subscriptions are `_Subscription` records; an unsubscribe handle ends its own record. | `d7fe6c0` | `test_r13_a_re_registered_callable_does_not_receive_the_item_in_delivery` |
+| 14 (minor, suggestion) | Not done: T-3/T-4 guards and T-23 left as they are. The per-test failures on `fa62332` are listed in P.6b.2. | — | — |
+| 15 (minor) | `docs/contract.md` §Lifecycle names the login's `TokenChanged`; transport §1.3 lists the teardown and callback tasks. | `dd55c16` | docs only |
+
+Spec and design: `dd55c16` updates `docs/spec/transport.md` §1.3, §3.7,
+§4.4.2–§4.4.4, §4.4.6 and §7.6, the design note (new §9, one row per item),
+`docs/contract.md`, `docs/spec/contract-pending.md` (a P.6b addendum under
+CG-P6-1 that lists the three new contract sentences for the owner) and
+`CHANGELOG.md` `## Unreleased` → Fixed.
+
+## P.6b.2 Non-vacuity
+
+Every new test ran against the `fa62332` tree (`git archive fa62332 src`
+into a scratch directory, the new test module on top, `PYTHONPATH` first).
+Measured result per test:
+
+| Test | On `fa62332` |
+|---|---|
+| r1 | fails: the log record carries `exc_info` with the token in the `CancelledError` message |
+| r2 | fails: `assert 2 == 1` (two `aioloxone-session` tasks in back-off) |
+| r3 | fails: `{'aioloxone-dispatch'} == set()` when `state` reads `CLOSED` |
+| r4 | fails: `[True] == []` (`_http_phase` entered with `_closed` set) |
+| r5 | fails: `condition never held` (`wait_ended()` not settled while the socket close is held) |
+| r6 | fails: `[1.0] == []` (the sibling ran after the stop) |
+| r7 async, r7 sync | fail: dispatcher killed, the barrier never resolves (5 s limit, `TimeoutError`) |
+| r8 | fails: 5 s limit (the waiter raised early; the test's own wait does not complete) |
+| r9a, r9b | fail: 5 s limit |
+| r10 | fails: `TimeoutError` from the 0.5 s bound |
+| r11 run, r11 connect | fail: `connect()` raises the raw `LoxoneInvalidCredentialsError` / `run()` never enters its window |
+| r12 | fails: `[22.0, 11.0, 22.0, 33.0] == [22.0, 33.0]` |
+| r12b | fails: `[3.0, 1.0, 2.0, 3.0, 4.0] == [3.0, 4.0]` |
+| r13 | fails: `[1.0, 2.0] == [2.0]` |
+| r3b | passes on `fa62332` (a guard for the new teardown delivery). Non-vacuous: reverting the `except CancelledError … uncancel()` around the teardown's final `_dispatch` fails `test_r3b_…` (`CancelledError` from the later `close()`). |
+| r12c | passes on `fa62332` (a guard for item 12's narrowing). Non-vacuous: on `d7fe6c0` (cut-off for every item) it fails, `condition never held`. |
+| T-27, T-28 (rewritten) | pass on `fa62332`: they keep guarding the old rows with a genuine first-call marker. |
+
+## P.6b.3 Gates
+
+All commands ran in this session on `dd55c16` (the report commit adds only
+this file). Run from outside the repository with `uv --directory`.
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider          # run 1
+4015 passed in 459.58s (0:07:39)
+rc=0
+$ uv run --frozen python scripts/check_coverage.py
+  96.11 %  src/aioloxone/transport/session.py  (statements 1182, missing 27)
+  97.33 %  src/aioloxone/transport/supervisor.py  (statements 120, missing 1)
+check_coverage: OK - all 62 modules are above 95.00 %.
+rc=0
+$ uv run --frozen pytest -q -p no:cacheprovider          # run 2
+4015 passed in 437.12s (0:07:17)
+rc=0
+$ uv run --frozen mypy ; uv run --frozen ruff check ; uv run --frozen ruff format --check
+Success: no issues found in 183 source files
+rc=0
+All checks passed!
+rc=0
+184 files already formatted
+rc=0
+$ uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
+rc=0
+$ PROVENANCE_ALLOWLIST=$HOME/github/wt/P.1/prov/allowlist-final.toml \
+  PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+provenance gate: summary
+  scan similarity: ran, flagged 0
+  scan citations: ran, flagged 18
+provenance gate: findings above are expected until WP-R R.3 is merged.
+provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+rc=0
+$ cd ~/github/wt/gate-int/ha-loxone-miniserver && \
+  PYTHONPATH=~/github/wt/P.6/aioloxone/src uv run --frozen pytest -q -p no:cacheprovider
+472 snapshots passed.
+2195 passed, 7 skipped, 7 warnings in 417.50s (0:06:57)
+rc=0
+```
+
+Similarity is **0 flagged**. The 18 citation hits are the same as in §4:
+`git diff --stat fa62332..HEAD -- tests/meta tests/r3` is empty. The
+integration suite is fully green against this branch (2195 passed; the
+shutdown test of §4 passes), with the integration checkout untouched
+(`2a06779`, `git status` clean before and after).
+
+Each of the five commits also passed the repository's pre-commit hook
+(full test run included). One intermediate integration run, against the
+`d7fe6c0` + `4d01710` state in a scratch copy, failed six
+`tests/platforms/test_weather.py` tests: the cut-off for every item kept
+the forecast table from the weather entity that subscribes after the first
+table. `d9a6a5b` narrowed it to state values (R-12c); the weather and entry
+tests then passed (62 passed), and the full run above is green.
+
+## P.6b.4 Not done, and why
+
+* Item 14 (suggestion): T-3/T-4's compatibility guards and T-23's grouping
+  are unchanged; the per-test failures on `fa62332` are in P.6b.2 instead.
+* The §4 question on the shutdown test is answered by item 3's library fix
+  and needs no integration change.
+* No owner patch: no protected path was needed (`supervisor.py`,
+  `session.py`, the docs and the tests are all agent-editable).
+
+## P.6b.5 For the owner
+
+`docs/contract.md` gained three sentences beyond the CG-P6-1 ruled text: the
+log line's content, the state-value cut-off at subscribe time, and
+`connect()` delivering the login's `TokenChanged`. They are listed in
+`docs/spec/contract-pending.md` under CG-P6-1, "P.6b addendum". None moves
+a public name or signature. The cut-off restores for state values what
+0.1.0's inline delivery did.
