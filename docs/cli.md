@@ -86,12 +86,16 @@ The recorder connects read-only, keeps the event stream from
    (in any case, from two characters), serial, MAC, IPs, URLs, hosts,
    phone numbers and e-mail addresses replaced; the structure is
    *default-deny* — outside the known `msInfo` fields only protocol keys,
-   uuids and ids are kept, a string only under a protocol key and in its
-   shape, a number only under a numeric protocol key, everything else
-   becomes a pseudonym or `0`, and control `details` blocks are left out;
-   text states are kept only when they are a measurement (a number with an
-   allowed unit, or a clock time); location states (`sunrise`, `sunset`,
-   `miniserverTime`, the sun's position, a time-zone offset) read `0`; NFC
+   uuids and ids are kept (a state name only while it holds no known name),
+   a string only under a protocol key and in its documented form, a number
+   only under a numeric key of the record that holds it (every number of an
+   unknown or personal section reads `0`), everything else becomes a
+   pseudonym or `0`, and control `details` blocks are left out; text states
+   are kept only when they are a measurement (a number with an allowed unit,
+   or a clock time) and coordinate-shaped text (`51.0543`) is replaced
+   everywhere; location states (`sunrise`, `sunset`, `miniserverTime`, the
+   sun's position, day length, a time-zone offset, in any spelling) read `0`;
+   the weather forecast is kept (owner ruling 2026-12-06); NFC
    credential records are dropped and the NFC reader's codes and history
    and an intercom's address always replaced;
 2. every payload then passes the one redaction hook (CG-3, owner ruling
@@ -99,7 +103,7 @@ The recorder connects read-only, keeps the event stream from
    blocks are left out — there is no flag that turns either step off;
 3. the anonymiser's self-check scans everything for any original value,
    and for anything *shaped* like an address, a MAC, a serial, a phone
-   number, an e-mail address or a long digit run that is not a
+   number, an e-mail address, a coordinate or a long digit run that is not a
    pseudonym, re-judges the structure with the default-deny rule and
    checks that every location state reads `0`, and refuses to write when
    anything survived.

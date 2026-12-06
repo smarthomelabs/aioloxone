@@ -51,12 +51,23 @@ Search the diff for each of these; every hit is a reason to stop:
 (finding L-M11): a key stays only when it is a protocol key of the structure
 spec (`name`, `type`, `uuidAction`, `room`, `cat`, `image`, `states`,
 `isSecured`, `defaultRating`, `restrictions`, `details`, …), a uuid or an id;
-a string stays only under such a key and in that key's shape (a `type` is one
-word, a `format` a printf format with a unit, an `image` an icon path, a
-`color` `#RRGGBB`, a `states` value a uuid); a number stays only under a
-numeric protocol key. Every other key reads `Key …`, every other string
-`Value …` (or `Room …`/`Control …`/`Mode …` for a name) and every other number
-`0`; a control's `details` block is left out. It also replaces every name the
+a state name or sub-control suffix stays only while it holds none of your
+room, category or control names. A string stays only under such a key and in
+that key's documented form: a control `type` the library knows, a category
+`type` of `lights`, `indoortemperature`, `shading` or `media`, a `format` a
+printf format with a unit, an `image` a lower-case icon name (at most under
+`Icons/` or `IconsFilled/`) or `<uuid>.svg`, a weather field label one of the
+documented weather quantities, a `color` `#RRGGBB`, a `states` value a uuid.
+A number stays only under a numeric key **of the record that holds it**: a
+room's `defaultRating` and room `type`; a category's `defaultRating`,
+`color` and `colorShade`; a control's or sub-control's `defaultRating` and
+`restrictions`; a `statistic`'s `frequency` and its outputs' `id` and
+`visuType`; the `id` of a weather field, a `times` entry and a `modes` entry.
+The same key name anywhere else, and every number in `caller`, `mailer`,
+`mediaServer` and any section the anonymiser does not know, reads `0`. Every
+other key reads `Key …`, every other string `Value …` (or
+`Room …`/`Control …`/`Mode …` for a name) and every other number `0`; a
+control's `details` block is left out. It also replaces every name the
 structure defines (rooms, categories, controls, users, the project, operating
 modes) wherever it appears, in any case and from two characters on (a
 one-character name only as a whole value), and every string in these *shapes*,
@@ -71,6 +82,10 @@ wherever it sits:
   spaces (also non-breaking or thin spaces), `/`, `.`, `-` (also Unicode
   dashes) or `()`, also glued to `tel:`, `GSM:`, `Tel.` or a name and `/`;
   digit runs of 9 or more;
+- **coordinates written as text**: a decimal with four or more fraction
+  digits within ±180 (`51.0543`, `51,0543`) and a latitude/longitude pair
+  (`51.05, 3.72`) become `num-…`, in a text state as anywhere else
+  (owner ruling 2026-12-06); round values such as `0.0000` are kept;
 - **IBANs** (compact `BE71096123456769`, or in groups of four) and the
   **Belgian national register number** (`85.07.30-033.28`);
 - **e-mail addresses**, also with accents (`jörg@müller.de`); URLs, host
@@ -83,10 +98,12 @@ read those:
 
 - **postal addresses** (`Kerkstraat 12, 9000 Gent`);
 - **licence plates** (`1-ABC-234`);
-- **coordinates in a kept number**: a text-table measurement such as
-  `51.0543` or a value-table value whose state name does not say what it is;
-  only the `msInfo` coordinate fields and the location states above are set
-  to `0`;
+- **coordinates in a kept number**: a value-table value whose state name
+  does not say what it is, or a coordinate with fewer than four fraction
+  digits written alone (`51.05`); only the `msInfo` coordinate fields, the
+  location states below and coordinate-shaped text are replaced;
+- **a name the structure never defines used as a state name** (a `states`
+  key `AnnaPieters`): only known names are found inside keys;
 - **e-mail addresses written out** (`jan at telenet dot be`,
   `jan[at]telenet.be`);
 - **names the structure never defines** inside sentences (`Hi Jo, door
@@ -109,7 +126,8 @@ default-deny rule; read what is *left*:
 1. [ ] `rooms` → each room: every field other than `name` (already
        replaced) and `uuid` — including `image` and `color`.
 2. [ ] `cats` → each category: every field other than `name` and `uuid` —
-       including `image` and `type`.
+       including `image` and `type` (an undocumented category type already
+       reads `Value …`).
 3. [ ] `controls` → each control: every field other than `name`, `uuidAction`,
        `room`, `cat` and the uuids under `states` — read `type`,
        `defaultIcon`, `image`, the state *names* under `states`, `statistic`
@@ -119,7 +137,8 @@ default-deny rule; read what is *left*:
        same fields as step 3.
 5. [ ] `messageCenter`: every string value.
 6. [ ] `weatherServer`: every string value other than the `format` entries
-       and the `weatherFieldTypes` labels (`temperature`, `humidity`, …).
+       and the `weatherFieldTypes` labels that name a documented quantity
+       (`temperature`, `Wind Speed`, …; any other label reads `Value …`).
 7. [ ] `globalStates`: only uuids should be there.
 8. [ ] `operatingModes`: the keys are numbers, the values `Mode …`.
 9. [ ] `times`, `autopilot`, `modes`, `roomGroups`, if present: every
@@ -150,9 +169,10 @@ default-deny rule; read what is *left*:
 
       Every text must be either a `Text …` pseudonym, or a measurement (a
       number with an allowed unit, such as `21.5 °C`, `4711 W`, `0475,1234`)
-      or a clock time (`12:34`). Check that **no kept number is one you
-      recognise**: a code, a PIN, a latitude or longitude (`51.0543`), part of
-      a phone number.
+      or a clock time (`12:34`). A coordinate-shaped text (`51.0543`) is
+      already `Text …`. Check that **no kept number is one you recognise**: a
+      code, a PIN, a short latitude or longitude (`51.05`), part of a phone
+      number.
 - [ ] No NFC code or tag: the reader's `lastcode`, `lasttag` and `events`
       records are dropped, and its `codes`/`history`, an intercom's `address`
       and a `TextInput` are always `Text …`. In the decoded list above, the
@@ -164,8 +184,11 @@ default-deny rule; read what is *left*:
       `globalStates.sunrise`/`sunset` (with the recording date they give
       latitude and longitude to a few tens of kilometres), `miniserverTime`,
       and any state whose name holds sunrise, sunset, dawn, dusk, twilight,
-      azimuth, elevation, altitude, latitude, longitude, the sun's position or
-      a time-zone/UTC offset (finding L-M10). Check it: decode the value table
+      azimuth, elevation, altitude, latitude, longitude, the sun's position,
+      day length, noon, local time, a time-zone, UTC, GMT or daylight-saving
+      offset, or the words `lat`, `lon` or `lng` — in any case, with or
+      without `_`, and in German or Dutch (`sonnenaufgang`, `zonsondergang`, …)
+      (finding L-M10, review MI-3). Check it: decode the value table
       the same way as the text table above, printing `event["value"]` for
       `event["type"] == "state"`, and
       confirm that the uuids of `globalStates.sunrise`, `sunset` and
@@ -175,8 +198,9 @@ default-deny rule; read what is *left*:
       by name, so delete the entry and stop.
 - [ ] The weather table holds the house's local forecast; with the recording
       date it hints at the region (more coarsely than sunrise and sunset).
-      The anonymiser does not change it. Decide whether that is acceptable
-      before you commit; if not, delete the entry.
+      The anonymiser keeps it on purpose: the owner ruled on 2026-12-06 that
+      the forecast values are acceptable in a recording. Nothing to delete
+      here for the forecast alone.
 
 ## 5. Validation and commit
 

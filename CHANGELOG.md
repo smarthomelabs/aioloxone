@@ -27,8 +27,29 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   camera keeps its user and password) is dropped by the anonymiser itself.
   Known room, category and control names are now found in any case and from
   two characters on. Recordings made with the new rules say
-  `"redaction": {"tool": "aioloxone.anonymise", "version": "2"}`; the
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "3"}`; the
   anonymised structure keeps fewer fields than before.
+- A number in the structure is kept only where the record that holds it
+  uses that key for a protocol number (a room's or control's rating, a
+  control's restriction bits, a category's colour, the id of a weather
+  field, timer or mode, a statistic's frequency). Every number of `caller`,
+  `mailer`, `mediaServer` and of a section the anonymiser does not know now
+  reads `0`, so a phone number or a coordinate stored under a key called
+  `id`, `color` or `frequency` no longer reaches a recording. (The first
+  version of this entry claimed that already; it was not true for those
+  key names.)
+- A recording no longer keeps text that looks like a coordinate
+  (`51.0543`, `51,0543`, `51.05, 3.72`): it is replaced wherever it is
+  written, and the self-check refuses it. Ordinary measurements (`21.5 °C`,
+  `1013 hPa`) and clock times are kept, and so is the weather forecast.
+- Location states are found in more spellings: `sun_rise`, `dayLength`,
+  `solarNoon`, `localTime`, `gmtOffset`, `lat`/`lon` and the German and
+  Dutch words for sunrise, sunset and dusk now read `0` as well.
+- A state name or sub-control key that holds one of your room, category or
+  control names is replaced; an icon, a control or category type and a
+  weather label are kept only in their documented forms (a surname or a
+  token in those places is replaced, and so is a control type the library
+  does not know or a category type outside the four documented ones).
 
 ### Changed
 

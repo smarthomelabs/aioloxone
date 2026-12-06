@@ -145,14 +145,17 @@ one redaction hook (CG-3): personal fields of `structure.json` read
 itself and again by the hook, which never serialises a whole-document block.
 The anonymiser is default-deny in the structure: outside the known `msInfo`
 fields only protocol keys, uuids and ids survive, a string only under a
-protocol key and in its shape, a number only under a numeric protocol key;
-everything else becomes a pseudonym or `0`. Location states (`sunrise`,
+protocol key and in its documented form, a number only under a numeric key
+of the record that holds it; everything else becomes a pseudonym or `0`, and
+coordinate-shaped text becomes a pseudonym wherever it is written. Location states (`sunrise`,
 `sunset`, `miniserverTime`, …) read `0` in the event tables, because with
 the recording date they place the house. The anonymiser's self-check then
 refuses to write if any original, unreviewed value or location value
 survived. The `redaction.version` in `meta.json` names the anonymiser
 version that wrote the entry; entries written before version 2 predate
-both rules.
+both rules, and entries written before version 3 predate the per-record
+number rule, the documented-form checks, the wider location names and the
+coordinate rule (WP-P.11b).
 
 The owner reviews each recording with
 [`scripts/record-checklist.md`](../scripts/record-checklist.md), runs
