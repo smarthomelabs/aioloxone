@@ -1023,8 +1023,14 @@ def test_a15c_weather_field_type_names_are_protocol_labels() -> None:
     out = anonymiser.structure(document)
 
     names = [field["name"] for field in out["weatherServer"]["weatherFieldTypes"]]
-    assert names == [field["name"] for field in document["weatherServer"]["weatherFieldTypes"]]
+    originals = [field["name"] for field in document["weatherServer"]["weatherFieldTypes"]]
+    # WP-P.11b (review MI-2): only the documented quantities stay; the fixture's
+    # ``condition`` and ``humidity`` are not among them and become pseudonyms.
+    documented = {"temperature", "windSpeed", "precipitation", "barometricPressure"}
+    for original, written in zip(originals, names, strict=True):
+        assert written == original if original in documented else written.startswith("Value "), original
     assert "temperature" in names
+    anonymiser.self_check(out)
 
 
 # --------------------------------------------------------------------------- WP-P.11a: M10, location values
@@ -1403,3 +1409,70 @@ def test_p11b_a_kept_key_that_holds_a_known_name_is_pseudonymised() -> None:
     with pytest.raises(AnonymiserLeakError) as caught:
         anonymiser.self_check(out)
     assert caught.value.hits["unreviewed_key"] == 1
+
+
+ICON_UUID = "0f1e5a17-1001-4a01-a1b2c3d4e5f61001"
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "kept"),
+    [
+        ("image", "IconsFilled/lightbulb-3.svg", True),
+        ("image", "Icons/house_kitchen", True),
+        ("image", f"{ICON_UUID}.svg", True),
+        ("image", "Gx7-synth-Pw", False),
+        ("image", "Pieters", False),
+        ("image", "Icons/AnnaPieters/x.svg", False),
+        ("image", "Icons/annapieters/x.svg", False),
+        ("image", "Private/lightbulb.svg", False),
+        ("cat_type", "lights", True),
+        ("cat_type", "AnnaPieters", False),
+        ("cat_type", "zolder", False),
+        ("control_type", "Dimmer", True),
+        ("control_type", "AnnaPieters", False),
+        ("control_type", "Zolder", False),
+        ("weather_name", "temperature", True),
+        ("weather_name", "Wind Speed", True),
+        ("weather_name", "Pieters", False),
+    ],
+)
+def test_p11b_icons_types_and_weather_labels_keep_only_their_documented_forms(
+    field: str, value: str, *, kept: bool
+) -> None:
+    document = house()
+    room_uuid, cat_uuid = next(iter(document["rooms"])), next(iter(document["cats"]))
+    fields = {
+        "image": (document["rooms"][room_uuid], "image"),
+        "cat_type": (document["cats"][cat_uuid], "type"),
+        "control_type": (document["controls"][PARENT_UUID], "type"),
+        "weather_name": (document["weatherServer"]["weatherFieldTypes"][0], "name"),
+    }
+    record, key = fields[field]
+    record[key] = value
+    anonymiser = Anonymiser(1)
+
+    out = anonymiser.structure(document)
+
+    written = {
+        "image": out["rooms"][anonymiser.uuid(room_uuid)]["image"],
+        "cat_type": out["cats"][anonymiser.uuid(cat_uuid)]["type"],
+        "control_type": out["controls"][anonymiser.uuid(PARENT_UUID)]["type"],
+        "weather_name": out["weatherServer"]["weatherFieldTypes"][0]["name"],
+    }[field]
+    if kept:
+        assert written == value.replace(ICON_UUID, anonymiser.uuid(ICON_UUID))
+    else:
+        assert written.startswith("Value ")
+        assert value not in json.dumps(out)
+    anonymiser.self_check(out)
+    if not kept:
+        record_out = {
+            "image": out["rooms"][anonymiser.uuid(room_uuid)],
+            "cat_type": out["cats"][anonymiser.uuid(cat_uuid)],
+            "control_type": out["controls"][anonymiser.uuid(PARENT_UUID)],
+            "weather_name": out["weatherServer"]["weatherFieldTypes"][0],
+        }[field]
+        record_out[key] = value
+        with pytest.raises(AnonymiserLeakError) as caught:
+            anonymiser.self_check(out)
+        assert "unreviewed_text" in caught.value.hits

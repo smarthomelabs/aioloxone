@@ -66,6 +66,7 @@ from dataclasses import dataclass, replace
 from struct import Struct
 from typing import TYPE_CHECKING, Any, Final
 
+from aioloxone.controls import CONTROL_TYPES
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.ll import AUTH_COMMANDS
 from aioloxone.protocol.tables import (
@@ -475,9 +476,36 @@ _ID_KEY: Final = re.compile(r"-?(?:0|[1-9]\d{0,2})")
 _KEY_WORD_BREAK: Final = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])|_")
 #: A protocol identifier: a state name, a control type, a weather label.
 _WORD: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
-#: An icon file: ``IconsFilled/lightbulb-3.svg``, ``<uuid>.svg``, ``Icons/house_kitchen``
-#: (no dot other than the extension's, so a host name never passes).
-_ICON: Final = re.compile(r"(?:[A-Za-z0-9_-]+/){0,3}[A-Za-z0-9_-]{1,96}(?:\.(?:svg|png))?")
+#: An icon file (SR-3.4 "image icon" [D]; review MI-2 of WP-P.11a): the
+#: firmware's lower-case icon names, at most under ``Icons/`` or
+#: ``IconsFilled/`` (``IconsFilled/lightbulb-3.svg`` [O capture 2026-11-11
+#: shapes], ``Icons/house_kitchen``), or a custom icon's ``<uuid>.svg``. No
+#: capital, no other folder and no dot but the extension's, so a surname, a
+#: token or a host name never passes.
+_ICON: Final = re.compile(r"(?:(?:Icons|IconsFilled)/)?[a-z0-9]{1,48}(?:[-_][a-z0-9]{1,48}){0,8}(?:\.(?:svg|png))?")
+#: The documented semantic category types (SR-3.4, SR-3.10 [D]); any other
+#: category ``type`` is free text [O] and is pseudonymised.
+_CATEGORY_TYPES: Final[frozenset[str]] = frozenset({"lights", "indoortemperature", "shading", "media"})
+#: The documented weather quantities, lower-cased without separators: the
+#: weather-table entry fields (protocol §5.4 [D v16 p. 22-23]) and the
+#: ``weatherServer.format`` keys (SR-3.10 [D]). A weather field ``name`` is kept
+#: only when it spells one of them (``temperature``, ``Wind Speed``).
+_WEATHER_QUANTITIES: Final[frozenset[str]] = frozenset(
+    {
+        "timestamp",
+        "weathertype",
+        "winddirection",
+        "solarradiation",
+        "relativehumidity",
+        "temperature",
+        "perceivedtemperature",
+        "dewpoint",
+        "precipitation",
+        "windspeed",
+        "barometricpressure",
+    }
+)
+_LABEL_SEPARATORS: Final = re.compile(r"[\s_-]")
 _HEX_COLOR: Final = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 #: The ``lastModified`` timestamp (SR-1.9).
 _TIMESTAMP: Final = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
@@ -619,12 +647,30 @@ def _is_unit(text: str) -> bool:
     return _UNIT_TEXT.fullmatch(text) is not None and text.strip() == text
 
 
-def _is_word(text: str) -> bool:
-    return _WORD.fullmatch(text) is not None
-
-
 def _is_icon(text: str) -> bool:
     return _ICON.fullmatch(_UUID.sub("u", text)) is not None
+
+
+def _is_control_type(text: str) -> bool:
+    """Return whether ``text`` is a control type the library knows (SR-3.9's registry), or empty."""
+    return not text or text in CONTROL_TYPES
+
+
+def _is_category_type(text: str) -> bool:
+    return text in _CATEGORY_TYPES
+
+
+def _is_weather_label(text: str) -> bool:
+    return len(text) <= 64 and _LABEL_SEPARATORS.sub("", text).casefold() in _WEATHER_QUANTITIES  # noqa: PLR2004
+
+
+#: The ``type`` a record may keep, by the map that holds it; anywhere else a
+#: ``type`` string is pseudonymised (review MI-2 of WP-P.11a).
+_TYPE_BY_RECORD: Final[Mapping[str, Callable[[str], bool]]] = {
+    "controls": _is_control_type,
+    "subControls": _is_control_type,
+    "cats": _is_category_type,
+}
 
 
 def _is_color(text: str) -> bool:
@@ -633,7 +679,6 @@ def _is_color(text: str) -> bool:
 
 #: The shape a kept protocol string must have, per field.
 _SHAPE_BY_FIELD: Final[Mapping[str, Callable[[str], bool]]] = {
-    "type": _is_word,
     "format": _is_format,
     "unit": _is_unit,
     "color": _is_color,
@@ -1185,7 +1230,9 @@ class Anonymiser:
             ]
             return node if hits is not None else items
         if isinstance(node, str):
-            verdict = self._string_verdict(node, key=key, holder=holder, section=section, personal=personal)
+            verdict = self._string_verdict(
+                node, key=key, holder=holder, section=section, personal=personal, record=record
+            )
             kinds = {"mode": "Mode", "name": _KIND_BY_SECTION.get(section, "Name")}
             kind = kinds.get(verdict, "Value")
             return self._settle(node, verdict, kind=kind, hits=hits)
@@ -1298,7 +1345,9 @@ class Anonymiser:
         self.scrub_text(key)
         return str(self._rewrite_name_value("Key", key))
 
-    def _string_verdict(self, value: str, *, key: str, holder: str, section: str, personal: bool) -> str:  # noqa: PLR0911
+    def _string_verdict(  # noqa: PLR0911, PLR0913 - one return per rule; the position of a value is six facts
+        self, value: str, *, key: str, holder: str, section: str, personal: bool, record: str
+    ) -> str:
         """Decide one string: ``uuid`` (remap), ``keep``, ``name``/``mode`` (a name pseudonym) or ``deny``."""
         if _UUID_REF.fullmatch(value) is not None:
             return "uuid"
@@ -1311,10 +1360,11 @@ class Anonymiser:
         if key == "name":
             if _is_name_field(section, key):
                 return "name"
-            return "keep" if self._shaped(value, _is_word) else "deny"
+            return "keep" if record == "weatherFieldTypes" and self._shaped(value, _is_weather_label) else "deny"
         if key in _WORD_FIELDS:
-            # A type is vocabulary even when a project uses it as a name (``Dimmer``).
-            return "keep" if _is_word(value) else "deny"
+            # A known type is vocabulary even when a project uses it as a name (``Dimmer``).
+            type_check = _TYPE_BY_RECORD.get(record)
+            return "keep" if type_check is not None and type_check(value) else "deny"
         check = _SHAPE_BY_FIELD.get(key)
         return "keep" if check is not None and self._shaped(value, check) else "deny"
 
