@@ -192,10 +192,27 @@ tokenHash = hex( HMAC-{hashAlg}( key = bytes.fromhex(key),
   [X] anchor turned out to be dead code — and `key_issued_at` is stored
   as diagnostic metadata only, stamped on the key reply (§4.4a).
 - **`authwithtoken` success** is a `Code 200` envelope (object or string
-  value) or the bare-JSON-string [I] variant (§4.5). The stored expiry
-  and rights are refreshed from `validUntil`/`tokenRights` when the
-  reply carries them; `TokenChanged` fires **only when the token text
-  actually changed**, then `Authenticated` always (§4.5).
+  value) or the bare-JSON-string [I] variant (§4.5). Three reply shapes
+  matter to the stored expiry, and the code treats them differently:
+  - **A nonempty object value** (`auth.py:_token_check_reply`,
+    `_store_reply_fields`) refreshes the rights from `tokenRights` when
+    present and always rewrites the expiry through
+    `_loxone_instant(value.get("validUntil"), now)` — a helper that
+    answers **`now`** for a value that is missing or not a number
+    (`auth.py:_loxone_instant`). So an object reply **without**
+    `validUntil` does not keep the stored expiry: the expiry becomes the
+    instant of the reply and the next refresh point becomes the 0.5 s
+    minimum. Measured: an object `{"tokenRights": 4}` on a token stored
+    with five days left left `valid_until == now` and
+    `next_refresh == now + 0.5 s`. Spec §4.5 states only that the expiry
+    is updated "when the reply carries one", which describes the field
+    and not this overwrite.
+  - **A bare-string (or otherwise non-object) value** never reaches
+    `_store_reply_fields`: the stored expiry stands and the next refresh
+    point is computed from it (measured: five days left → the one-day
+    cap). That is exactly §4.5's bare-string bullet.
+  - `TokenChanged` fires **only when the token text actually changed**,
+    then `Authenticated` always (§4.5).
 - **Refresh policy** (§4.6): delay = `min(0.9 × remaining_lifetime,
   TOKEN_REFRESH_MAX_DELAY)` (1 day) on injected clock values; a missing,
   past or non-numeric `validUntil` gives `TOKEN_REFRESH_MIN_DELAY` (0.5
