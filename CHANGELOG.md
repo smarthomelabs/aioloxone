@@ -35,35 +35,59 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
 
-- Clearing a text value works now. An empty action is a sendable segment —
-  it is how a cleared text input travels — so `Command(uuid=…, action="")`
-  is legal and `TextInput.text_input_command("")` builds it; whether
-  firmware accepts the trailing empty segment is live check **LC-A.9-9**
-  (WP-P.11).
+- Clearing a text value can be built and sent. An empty action is a
+  sendable segment — it is how a cleared text input travels — so
+  `Command(uuid=…, action="")` is legal, `TextInput.text_input_command("")`
+  builds it, and the JSON Schema mirror accepts it while `None`, `False` and
+  `0` are refused at construction with `LoxoneArgumentError` instead of
+  failing later inside the command builder with a `TypeError`. Whether
+  **firmware** clears the input on the trailing-slash route is *not*
+  established: it is inferred and stays open as live check **LC-A.9-9**,
+  whose pass line is a confirmed empty `text` value (WP-P.11).
 - A command argument that is not a real number refuses instead of doing
   something surprising. `nan`, `inf` and `True` now raise
   `LoxoneArgumentError` at every number-taking builder — dimmer positions,
   colour pickers, media and tts volumes, presence and air-conditioning
-  durations — through one shared check, and no builder quietly retypes a
-  time argument any more: a malformed `override` end-time used to drop its
-  slot and a fractional timer interval used to become 0, which is the stop
-  form; durations now keep their fraction and their documented floor, and
-  the audio lane's private number formatter is gone in favour of the one
-  shared wire-number spelling. Breaking: `step_temperature_command(0)`
-  raises where it returned `""` — with the empty action sendable, the empty
-  string is no longer a safe "no command" marker.
+  durations. Continuous scales clamp and refuse non-numbers through one
+  shared gate, `_shared.number_argument`, which the families' own number
+  formatters now call instead of checking for themselves; a duration or a
+  counted id goes through a second shared gate,
+  `_shared.whole_number_argument`, which refuses a fraction. So: durations
+  in a command path are **whole seconds** and refuse a fraction rather than
+  rounding one (a fractional `setTimer`, `starttimer`, `startpause`,
+  `setoverride`, `time/`, `presence/`, `deactivate/`, `startOverride/` or
+  service-mode span is refused, while their documented floor still clamps a
+  negative one); `playZoneFav/{id}` takes a positive whole id and refuses
+  zero, a fraction, a boolean, `nan` and both infinities; and an absolute-time
+  slot (`override/…/{until}`, `startmodetimer`, `startVentilationTimer`,
+  `startEmergencyTimer`) is kept as the exact integer it was given — a stamp
+  past 2^53 no longer loses its low bit — with `0` and `-1` the only
+  non-positive values it accepts. The low-level `getjwt` permission is read
+  the same way, so an auth command can no longer carry `nan` or `True`.
+  Breaking: `step_temperature_command(0)` raises where it returned `""` —
+  with the empty action sendable, the empty string is no longer a safe "no
+  command" marker — and a fractional duration, which used to reach the wire,
+  now raises.
 - `IntercomV2.answers` finally answers. It read the structure file's
   name-to-uuid map, so it always returned `()`; it is now a static decoder
-  of the live state value, `IntercomV2.answers(value)`, and the new
+  of one live delivery, `IntercomV2.answers(value)`, and the new
   `IntercomV2.answers_state_uuid` names the state to subscribe to
-  (breaking; the property never worked).
+  (breaking; the property never worked). What a subscriber callback
+  receives is a `StateValue`: `answers` accepts that delivery as it stands
+  (it decodes its `value`), so `subscribe(intercom.answers_state_uuid,
+  intercom.answers)` works and `answers(state.value)` decodes the same.
+  Which payload shapes a real project sends is open live check
+  **LC-A.10-6**.
 - Discovery no longer blocks or trusts strangers. `discover()` runs on the
   event loop instead of a worker thread, a cancelled search releases UDP
   7071 immediately, and a reply counts only when it claims the very address
   it arrived from — the reply text is unauthenticated and forgeable by
-  anyone on the network. Breaking for users of the test seams:
-  `discover(socket_factory=…, monotonic=…)` is gone; `target=` and `bind=`
-  (used loopback-only by the tests) replace them.
+  anyone on the network. The default reply socket is now the IPv4 wildcard
+  on UDP 7071: it used to be resolved from a blank host, which answered a
+  loopback address, so a search started without `bind=` never heard a
+  Miniserver answering at the host's own address. Breaking for users of the
+  test seams: `discover(socket_factory=…, monotonic=…)` is gone; `target=`
+  and `bind=` (used loopback-only by the tests) replace them.
 
 ## 0.1.0 - 2026-11-29
 
