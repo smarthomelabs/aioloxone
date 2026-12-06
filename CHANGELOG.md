@@ -34,6 +34,19 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - `to_jsonable` no longer emits a model's private internal fields (the
   control rating view among them); they were never part of the published
   shape.
+- The shareable payload is now default-deny: under `redact=True` a record the
+  redaction rule set does not know is refused instead of having its fields
+  passed through, a registered record that publishes by allow-list emits
+  only its listed fields, and a field name no owner may ever show — a name,
+  title, message, user, ip, mac, host, serial or snr — is marked everywhere.
+  The records that used to print personal or project text through their
+  debug representation — system information, the config-API probe, message-
+  center entries and notifications, ventilation modes and presets, moods,
+  RGB light scenes, wallbox sessions, radio details and options, intercom
+  outputs, stream addresses, parsed URLs, discovered Miniservers among them
+  — now print a hiding representation and have no payload at all until
+  someone registers the fields that may travel. A radio's out-of-range
+  error names the control by its action uuid instead of its project name.
 
 ### Changed
 

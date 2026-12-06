@@ -30,6 +30,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol
 
+from aioloxone.redaction import hidden_repr
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -87,6 +89,10 @@ class DiscoveredMiniserver:
     ip: str
     port: int
     mac: str | None = None
+
+    def __repr__(self) -> str:
+        """Print the port only: ip and MAC address are device addresses (SR-7.5)."""
+        return hidden_repr(self, ("port",))
 
 
 class DatagramSocket(Protocol):

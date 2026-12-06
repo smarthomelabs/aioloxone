@@ -21,6 +21,19 @@ from hypothesis import strategies as st
 
 from aioloxone import redaction
 from aioloxone.contract import Target, TokenChanged, TokenData, to_jsonable
+from aioloxone.controls.climate import (
+    IRoomControllerV2Details,
+    NamedMode,
+    SourceRef,
+    VentilationDetails,
+    VentilationPreset,
+)
+from aioloxone.controls.energy import WallboxSession
+from aioloxone.controls.inputs import RadioDetails, RadioOption
+from aioloxone.controls.intercom import IntercomOutput, StreamAddressParts
+from aioloxone.controls.lighting import LightsceneRGBDetails, Mood
+from aioloxone.controls.system import CfgApi, MessageEntry, Notification, SysInfo, SysInfoNode
+from aioloxone.discovery import DiscoveredMiniserver
 from aioloxone.redaction import (
     PERSONAL_FIELDS,
     REDACTION_MARKER,
@@ -36,6 +49,7 @@ from aioloxone.redaction import (
 )
 from aioloxone.structure.model import Control
 from aioloxone.structure.parse import parse_structure
+from aioloxone.transport.cloud import ParsedUrl
 
 VECTORS = Path("docs/spec/vectors/structure-index.json")
 SCHEMA = Path("schema/contract-v1.json")
@@ -432,15 +446,16 @@ def test_raw_document_blocks_are_never_copied() -> None:
     from dataclasses import dataclass
 
     @dataclass(frozen=True, slots=True, kw_only=True)
-    class Leaky:
+    class Control:  # Owner resolution is by class name, so this stands in for the model's Control.
         name: str
         raw: dict[str, object]
         details: dict[str, object]
 
     with pytest.raises(TypeError, match="whole-document payload"):
-        to_jsonable(Leaky(name="x", raw={"whole": "document"}, details={"d": 1}))
-    payload = redact(Leaky(name="x", raw={"whole": "document"}, details={"d": SENTINEL}))
-    assert payload == {"name": "x"}
+        to_jsonable(Control(name="x", raw={"whole": "document"}, details={"d": 1}))
+    payload = redact(Control(name="x", raw={"whole": "document"}, details={"d": SENTINEL}))
+    # The blocks are left out; the name sits on the never-shown floor.
+    assert payload == {"name": REDACTION_MARKER}
 
 
 @given(
@@ -986,3 +1001,71 @@ def test_every_field_the_repr_hides_the_payload_hides(cls: type[object]) -> None
             assert field_.name not in payload, f"{cls.__name__}.{field_.name}"
             continue
         assert _fully_marked(payload.get(field_.name)), f"{cls.__name__}.{field_.name}"
+
+
+#: The records a 2026-12 review listed as printing personal or project text
+#: through their default ``repr``: the class and the fields its hardened
+#: ``repr`` must not print. A refused payload covers the other half of the
+#: claim — these owners are registered nowhere, so nothing they hold is
+#: published at all (default-deny).
+_LEAKY_RECORDS: list[tuple[type[object], list[str]]] = [
+    (SysInfo, ["ip", "name", "attributes", "children"]),
+    (CfgApi, ["snr"]),
+    (MessageEntry, ["title", "description", "affected_name"]),
+    (Notification, ["title", "message"]),
+    (SysInfoNode, ["attributes", "text"]),
+    (NamedMode, ["name"]),
+    (VentilationPreset, ["name", "use_case"]),
+    (IRoomControllerV2Details, ["timer_modes", "sources", "linked_fancoils"]),
+    (VentilationDetails, ["modes", "timer_profiles"]),
+    (SourceRef, ["name"]),
+    (Mood, ["name", "raw"]),
+    (LightsceneRGBDetails, ["scene_list"]),
+    (WallboxSession, ["user", "ext_authority"]),
+    (RadioDetails, ["all_off", "outputs"]),
+    (RadioOption, ["label"]),
+    (IntercomOutput, ["name"]),
+    (StreamAddressParts, ["resolved_ip", "remote_host", "remote_port"]),
+    (ParsedUrl, ["host"]),
+    (DiscoveredMiniserver, ["ip", "mac"]),
+]
+
+
+@pytest.mark.parametrize(
+    ("cls", "hidden"),
+    _LEAKY_RECORDS,
+    ids=[cls.__name__ for cls, _ in _LEAKY_RECORDS],
+)
+def test_a_leaky_record_prints_nothing_personal_and_shares_nothing(cls: type[object], hidden: list[str]) -> None:
+    """The review's leak list, pinned on both paths the review named.
+
+    The ``repr`` names the hidden fields without printing them, and the
+    shareable payload refuses the whole record: nobody has registered these
+    owners, so default-deny holds their values back.
+    """
+    assert cls in _hiding_repr_records(), f"{cls.__name__} lost its hiding repr"
+    probe = _probe(cls)
+    rendered = repr(probe)
+    for name in hidden:
+        assert f"PERSONAL-{name}-SENTINEL" not in rendered, f"{cls.__name__}.{name}"
+    with pytest.raises(TypeError, match="no registered redaction owner"):
+        redact(probe)
+
+
+def test_a_brand_new_unregistered_dataclass_is_refused_by_default() -> None:
+    """Default-deny's whole point: a record nobody thought of is refused.
+
+    A dataclass added tomorrow with one innocent-looking field still has no
+    registered owner, and its field could be renamed to ``name`` the day
+    after; the shareable payload refuses it until someone registers what
+    may travel.
+    """
+
+    @dataclass(frozen=True, slots=True, kw_only=True)
+    class BrandNew:
+        note: str = "verbatim"
+
+    with pytest.raises(TypeError, match="no registered redaction owner"):
+        redact(BrandNew())
+    # The unredacted mode is untouched: only the shareable path refuses.
+    assert isinstance(to_jsonable(BrandNew()), dict)

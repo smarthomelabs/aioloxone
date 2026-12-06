@@ -49,6 +49,7 @@ from aioloxone._reading import (
 )
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.firmware import loxone_timestamp
 from aioloxone.structure.model import Control, JsonValue
 from aioloxone.structure.units import parse_format
@@ -748,8 +749,13 @@ class WallboxSession:
     price: float | None = None
     ext_authority: str | None = None
 
+    #: :class:`WallboxSession`: model field → wire key → reader [D §Wallbox2 6372-6390].
 
-#: :class:`WallboxSession`: model field → wire key → reader [D §Wallbox2 6372-6390].
+    def __repr__(self) -> str:
+        """Print the session's numbers; the user and the external authority are personal."""
+        return hidden_repr(self, ("connect", "disconnect", "start", "energy", "power", "price"))
+
+
 _WALLBOX_SESSION_FIELDS: Final[tuple[_RecordField, ...]] = (
     _RecordField("connect", "connect", _unix),
     _RecordField("disconnect", "disconnect", _unix),

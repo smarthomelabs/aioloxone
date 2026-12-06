@@ -43,6 +43,12 @@ The behaviour these rules feed:
   ``to_jsonable(obj)`` and puts :data:`REDACTION_MARKER` where a marked value
   was, so a schema-validating consumer sees one document redacted or not
   (`docs/contract.md` §Serialisation; SR-7.6).
+* Default-deny (owner ruling 2026-12-06, the anonymiser's principle): under
+  ``redact=True`` a dataclass with no registered owner is **refused**, and a
+  registered owner that publishes by allow-list emits only its listed
+  fields. A field name on the never-shown floor — a ``name``, ``title``,
+  ``message``, ``user``, ``ip``, ``mac``, ``host``, ``serial``, ``snr`` —
+  is marked under every owner.
 * ``to_jsonable(obj, *, redact=None)`` keeps today's output by default — a
   general caller opts in (CG-3 as accepted 2026-11-01, with the owner's one
   change: the recorder in :mod:`aioloxone.testing` and the integration's
@@ -71,11 +77,13 @@ if TYPE_CHECKING:
 __all__ = [
     "PERSONAL_FIELDS",
     "REDACTION_MARKER",
+    "has_allow_list",
+    "has_registered_owner",
     "hidden_repr",
+    "is_allowed_field",
     "is_marked",
     "is_personal_field",
     "is_personal_section",
-    "is_raw_block",
     "mapping_values_are_marked",
     "owner_hint",
     "owner_of",
@@ -177,6 +185,108 @@ _PROJECT_OWNERS: Final[frozenset[str]] = frozenset(leaf.split(".", 1)[0] for lea
 #: Group keys of both sets: what an object's own fields are looked up under.
 _OWNERS: Final[frozenset[str]] = frozenset(PERSONAL_FIELDS) | frozenset(_SECRET_FIELDS) | _PROJECT_OWNERS
 
+#: Field names no owner may ever show (owner ruling 2026-12-06): a name,
+#: title, message or user is project or personal text wherever it sits, and
+#: an ip/mac/host/serial/snr is a device address or identity. This is a
+#: floor under every owner, not a second field list — an allow-list entry
+#: cannot re-allow one of these names, and a payload key spelled like one is
+#: marked whatever object it came from.
+_NEVER_SHOWN_FIELD_NAMES: Final[frozenset[str]] = frozenset(
+    {"host", "ip", "mac", "message", "name", "serial", "snr", "title", "user"}
+)
+
+#: The allow-list half of default-deny (owner ruling 2026-12-06, the same
+#: principle as the anonymiser): under ``redact=True`` a dataclass with no
+#: registered owner is **refused** outright, and a record whose owner is
+#: allow-listed here emits **only what is listed** — anything else carries
+#: the marker, so a field added later is hidden until its owner lists it.
+#: The owners listed here are exactly the records the recorder
+#: (:mod:`aioloxone.testing`) and the integration's diagnostics export
+#: consume; everything else has no payload until someone registers one and
+#: a reviewer says which of its fields may travel. Marked fields of a
+#: listed owner still print as the marker (``control.name`` stays marked
+#: although ``control`` lists what it shows).
+_ALLOWED_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+    # The contract-v1 shapes: identities and numbers, plus the reason strings
+    # and state texts the contract itself publishes. `schema/contract-v1.json`
+    # pins these field sets; the lists match it leaf for leaf.
+    "auth_required": frozenset({"reason"}),
+    "command": frozenset({"action", "uuid", "verify"}),
+    "command_result": frozenset({"code", "value", "verified"}),
+    "connection_changed": frozenset({"close_code", "reason", "state"}),
+    "daytimer_entry": frozenset({"from_minutes", "mode", "need_activate", "to_minutes", "value"}),
+    "daytimer_event": frozenset({"default_value", "entries", "uuid"}),
+    "out_of_service": frozenset(),
+    "session_stats": frozenset(
+        {
+            "bytes_in",
+            "bytes_out",
+            "messages_in",
+            "messages_out",
+            "reconnects",
+            "refresh_failures",
+            "seconds_since_keepalive",
+        }
+    ),
+    "slots_exhausted": frozenset({"code"}),
+    "snapshot": frozenset({"states", "structure"}),
+    "state_value": frozenset({"confirmed", "ts", "value"}),
+    "structure_changed": frozenset({"last_modified"}),
+    "text_state_event": frozenset({"icon_uuid", "text", "uuid"}),
+    "token_changed": frozenset({"token"}),
+    "verify_spec": frozenset({"predicate", "state_uuid", "timeout"}),
+    "weather_entry": frozenset(
+        {
+            "barometric_pressure",
+            "dew_point",
+            "perceived_temperature",
+            "precipitation",
+            "relative_humidity",
+            "solar_radiation",
+            "temperature",
+            "timestamp_raw",
+            "weather_type",
+            "wind_direction",
+            "wind_speed",
+        }
+    ),
+    "weather_event": frozenset({"entries", "last_update", "uuid"}),
+    # The structure-model records whose redacted payload the integration's
+    # diagnostics read: shown = the record's own wiring view (what its repr
+    # shows); the SR-7.5 personal fields keep carrying markers.
+    "control": frozenset(
+        {
+            "category",
+            "has_control_notes",
+            "has_history",
+            "is_secured",
+            "lockable",
+            "parent",
+            "restrictions",
+            "room",
+            "statistic",
+            "states",
+            "sub_controls",
+            "type",
+            "uuid",
+            "uuid_action",
+            "visualised",
+        }
+    ),
+    "room": frozenset({"default_rating", "image", "uuid"}),
+    "category": frozenset({"color", "color_shade", "default_rating", "type", "uuid"}),
+    "current_user": frozenset({"change_password", "is_admin", "user_rights"}),
+    "ms_info": frozenset(
+        {"current_user", "generation", "language_code", "sort_by_rating", "square_measure", "temp_unit"}
+    ),
+    "statistic_info": frozenset({"frequency", "outputs"}),
+    "statistic_output": frozenset({"format", "id", "uuid", "visu_type"}),
+    "message_center_entry": frozenset({"states", "uuid", "uuid_action"}),
+    "restrictions": frozenset({"bits"}),
+    "format_info": frozenset({"kind", "precision", "unit"}),
+    "weather_server_info": frozenset({"formats", "states"}),
+}
+
 
 def _snake(name: str) -> str:
     """Snake-case a class name: ``WeatherServerInfo`` -> ``weather_server_info``."""
@@ -195,8 +305,9 @@ def hidden_repr(obj: Any, shown: Iterable[str], *, hidden: str = "'***'") -> str
     class hands over the field names it says are safe to print; **every
     other field renders as ``hidden``**, so a field added later is hidden
     until its owner lists it — the safe-by-default rule the per-class
-    literal ``repr``s were asked to keep (AGENTS rule 2). A field declared ``repr=False`` stays absent from the
-    text entirely, exactly as the default ``repr`` omits it.
+    literal ``repr``s were asked to keep (AGENTS rule 2). A field declared
+    ``repr=False`` stays absent from the text entirely, exactly as the
+    default ``repr`` omits it.
 
     Args:
         obj: The dataclass instance to render.
@@ -396,10 +507,56 @@ def is_marked(owner: str, key: str) -> bool:
     """Return whether the value behind ``owner.key`` must carry the marker.
 
     This is the one question a caller asks. It joins the exported personal
-    field set with the module-private secret table, so no consumer has to know
-    that two tables sit behind it, and no second rule set is published.
+    field set, the module-private secret table and the never-shown name
+    floor, so no consumer has to know how many tables sit behind it and no
+    second rule set is published.
     """
-    return is_personal_field(owner, key) or _is_secret_field(owner, key)
+    return key in _NEVER_SHOWN_FIELD_NAMES or is_personal_field(owner, key) or _is_secret_field(owner, key)
+
+
+def has_registered_owner(owner: str) -> bool:
+    """Return whether ``owner`` is a record this rule set knows.
+
+    Default-deny under ``redact=True`` (owner ruling 2026-12-06): a
+    dataclass whose owner is registered nowhere — not in the personal or
+    secret tables, not refused, not allow-listed — has no redacted payload;
+    the serialiser refuses it instead of passing its fields through
+    verbatim. Registration is the decision that a record's remaining
+    fields may travel; :data:`_ALLOWED_FIELDS` says which ones.
+
+    Args:
+        owner: The redaction owner derived from the record's class.
+
+    Returns:
+        True when the record has a registered owner.
+    """
+    return owner in _CLASS_OWNERS or owner in _ALLOWED_FIELDS
+
+
+def has_allow_list(owner: str) -> bool:
+    """Return whether ``owner`` publishes by allow-list rather than by marks.
+
+    Args:
+        owner: The redaction owner of the record being serialised.
+
+    Returns:
+        True when only :func:`is_allowed_field` fields may carry values.
+    """
+    return owner in _ALLOWED_FIELDS
+
+
+def is_allowed_field(owner: str, key: str) -> bool:
+    """Return whether the allow-listed ``owner`` may show ``key`` with a value.
+
+    Args:
+        owner: The redaction owner of the record being serialised.
+        key: The field or key about to be published.
+
+    Returns:
+        True when ``owner.key`` is on the allow-list; False (marker) for
+        anything unlisted, including a field the record grows later.
+    """
+    return key in _ALLOWED_FIELDS.get(owner, frozenset())
 
 
 def redacted_payload(obj: object) -> object:

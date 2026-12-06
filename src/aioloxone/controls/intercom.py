@@ -174,6 +174,10 @@ class StreamAddressParts:
     remote_host: str = ""
     remote_port: int | None = None
 
+    def __repr__(self) -> str:
+        """Print nothing: every part is a host, an ip or a port (never shown)."""
+        return hidden_repr(self, ())
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _ChannelCredentials:
@@ -313,6 +317,10 @@ class IntercomOutput:
         [D §Intercom 3529-3530, LC-A.10-6 to confirm on hardware].
         """
         return "pulse"
+
+    def __repr__(self) -> str:
+        """Print the two uuids; the output name is project text (never shown)."""
+        return hidden_repr(self, ("uuid_action", "active_state_uuid"))
 
 
 def _pushbutton_output(sub: Control) -> IntercomOutput | None:

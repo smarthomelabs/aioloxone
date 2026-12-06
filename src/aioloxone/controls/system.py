@@ -50,6 +50,7 @@ from aioloxone._reading import (
 )
 from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
+from aioloxone.redaction import hidden_repr
 
 from .energy import _decode_record, _decode_records, _RecordField
 
@@ -289,6 +290,10 @@ class MessageEntry:
         """Return the bucket this entry's raw severity falls into."""
         return Severity.from_entry_value(self.severity)
 
+    def __repr__(self) -> str:
+        """Print ids, severity and time; title, description and affected name are user text."""
+        return hidden_repr(self, ("entry_uuid", "severity", "timestamps", "is_historic", "affected_uuids", "help_link"))
+
     @property
     def occurred_at(self) -> datetime | None:
         """Return when this entry appeared, or nothing when that is not decodable."""
@@ -466,6 +471,10 @@ class Notification:
     uuid: str | None = None
     type: int = NOTIFICATION_TYPE_MESSAGE
 
+    def __repr__(self) -> str:
+        """Print id, time and routing numbers; title and message are user text (never shown)."""
+        return hidden_repr(self, ("uid", "timestamp", "level", "uuid", "type"))
+
 
 def _notification_level(value: object) -> NotificationLevel | None:
     """Return the ``data.lvl`` of a push notification, or nothing outside 1/2/3.
@@ -568,6 +577,10 @@ class SysInfoNode:
     attributes: Mapping[str, str]
     text: str
 
+    def __repr__(self) -> str:
+        """Print the tag only: attributes and text are free-form device text."""
+        return hidden_repr(self, ("tag",))
+
     def counter(self, attribute: str) -> int | None:
         """Return an integer attribute of this node, or nothing when it carries none."""
         return _whole_number(self.attributes.get(attribute))
@@ -595,6 +608,13 @@ class SysInfo:
     def known_children(self) -> Mapping[str, tuple[SysInfoNode, ...]]:
         """Return the children whose names are known for this firmware [LC-A.12-6]."""
         return {tag: nodes for tag, nodes in self.children.items() if tag in KNOWN_SYS_INFO_CHILDREN}
+
+    def __repr__(self) -> str:
+        """Print the build facts; name and ip are on the never-shown floor.
+
+        The attribute and children trees are free text.
+        """
+        return hidden_repr(self, ("version", "content_version", "boot", "load"))
 
     @property
     def unknown_children(self) -> Mapping[str, tuple[SysInfoNode, ...]]:
@@ -685,6 +705,10 @@ class CfgApi:
     has_event_slots: bool = False
     is_in_trust: bool = False
     local: bool = False
+
+    def __repr__(self) -> str:
+        """Print what the config API can do; the snr is the unit serial (never shown)."""
+        return hidden_repr(self, ("version", "has_event_slots", "is_in_trust", "local"))
 
 
 def _unwrap_ll(entry: Mapping[str, object]) -> Mapping[str, object]:

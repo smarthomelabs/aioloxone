@@ -362,6 +362,16 @@ record whose debug `repr` hides fields, a test pins the parity: the
 payload marks each hidden field, leaves it out, or refuses the record —
 the two paths never disagree in the direction that prints (2026-12-06).
 
+Default-deny (owner ruling 2026-12-06, the same principle as the anonymiser):
+under `redact=True` a dataclass with no registered owner is **refused** — its
+fields are not known to be free of personal text, so `redacted_payload`
+raises instead of passing them through verbatim. A registered owner whose
+record publishes by allow-list emits only its listed fields; an unlisted
+field — including one the record grows later — carries the marker, so the
+shape is kept and nothing new travels without a registration. And a field
+name on the never-shown floor — `name`, `title`, `message`, `user`, `ip`,
+`mac`, `host`, `serial`, `snr` — is marked under **every** owner.
+
 ## Versioning
 
 - Contract v1 is **unreleased** (owner ruling of 2026-11-04,

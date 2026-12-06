@@ -1158,36 +1158,70 @@ def _mark_every_leaf(value: object) -> Any:
     return redaction.REDACTION_MARKER
 
 
+_OMIT_FIELD: Final = object()
+
+
 def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
     """Convert a contract dataclass (or a model dataclass) to a dict.
 
     Private fields (``_``-prefixed) are not part of the published shape —
     the model keeps internal views there (`structure.md` SR-4.1's rating,
     the secured-details pairs) — so the walk never emits them.
+
+    Under ``redact=True`` the record also has to have a registered owner:
+    default-deny (owner ruling 2026-12-06) refuses a dataclass the rule set
+    does not know instead of passing its fields through verbatim, and an
+    owner that publishes by allow-list emits only its listed fields;
+    anything unlisted carries the marker.
     """
     owner = redaction.owner_of(node)
     if redaction.refuses_serialisation(owner):
         _refuse_never_serialised(type(node).__name__)
-    if not redact and redaction.refuses_unredacted(owner):
-        _refuse_unredacted(type(node).__name__)
+    if not redact:
+        if redaction.refuses_unredacted(owner):
+            _refuse_unredacted(type(node).__name__)
+    elif not redaction.has_registered_owner(owner):
+        _refuse_unregistered(type(node).__name__)
     out: dict[str, Any] = {}
     tag = getattr(type(node), "event_type", None)
     if isinstance(tag, str):
         out["type"] = tag
-    omit = _ABSENT_IS_HOLES.get(type(node).__name__, frozenset())
     for field_ in fields(cast("Any", node)):
         # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
-        if field_.name.startswith("_"):
-            continue
-        value = getattr(node, field_.name)
-        if value is None and field_.name in omit:
-            continue
-        if redaction.is_raw_block(owner, field_.name):
-            if not redact:
-                _refuse_raw(field_.name)
-            continue
-        out[field_.name] = _convert(value, redact=redact, owner=owner, container=field_.name)
+        value = _dataclass_field(node, field_, owner=owner, redact=redact)
+        if value is not _OMIT_FIELD:
+            out[field_.name] = value
     return out
+
+
+def _dataclass_field(node: object, field_: Any, *, owner: str, redact: bool) -> Any:
+    """Return what one dataclass field contributes to the payload.
+
+    Args:
+        node: The record the field belongs to.
+        field_: The field descriptor.
+        owner: The redaction owner of ``node``.
+        redact: Whether the shareable, marker-carrying payload is built.
+
+    Returns:
+        The JSON value, the redaction marker, or ``_OMIT_FIELD`` when the
+        field is left out of the shape entirely.
+    """
+    if field_.name.startswith("_"):
+        return _OMIT_FIELD
+    value = getattr(node, field_.name)
+    if value is None and field_.name in _ABSENT_IS_HOLES.get(type(node).__name__, frozenset()):
+        return _OMIT_FIELD
+    allow_list = redaction.has_allow_list(owner)
+    if redaction.is_raw_block(owner, field_.name):
+        if not redact:
+            _refuse_raw(field_.name)
+        return _OMIT_FIELD
+    if redact and allow_list and not redaction.is_allowed_field(owner, field_.name):
+        # Same shape, same names, marker: an unlisted field — including one
+        # the record grows later — never carries a value onward.
+        return redaction.REDACTION_MARKER
+    return _convert(value, redact=redact, owner=owner, container=field_.name)
 
 
 def _refuse_foreign(node: object) -> Any:
@@ -1226,6 +1260,25 @@ def _refuse_self_view(name: str) -> None:
             is one ``TypeError`` (`docs/contract.md` §Serialisation).
     """
     msg = f"to_jsonable: {name}.to_jsonable() returned the object itself; return plain JSON data"
+    raise TypeError(msg)
+
+
+def _refuse_unregistered(name: str) -> None:
+    """Refuse a dataclass the redaction rule set has no owner for.
+
+    Raises:
+        TypeError: Always — default-deny (owner ruling 2026-12-06, the
+            same principle as the anonymiser): a record nobody registered
+            is not known to be free of personal text, so the shareable
+            payload refuses it instead of passing its fields through
+            verbatim. The message names the record, never a value.
+    """
+    msg = (
+        f"to_jsonable: a {name} has no registered redaction owner, so it has no redacted"
+        " payload (default-deny, owner ruling 2026-12-06, docs/contract.md §Serialisation);"
+        " pass the plain values you mean, or register the record's owner and shown fields"
+        " in aioloxone.redaction"
+    )
     raise TypeError(msg)
 
 

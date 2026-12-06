@@ -34,6 +34,7 @@ from aioloxone._reading import (
     parse_json_text as _json_value,
 )
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
 from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number
@@ -248,6 +249,10 @@ class Mood:
     id: str
     name: str
     raw: Mapping[str, object] = field(default=MappingProxyType({}), compare=False, repr=False)
+
+    def __repr__(self) -> str:
+        """Print the id; the name is project text and raw is a whole-document block."""
+        return hidden_repr(self, ("id",))
 
 
 def _mood_token_of(entry: object) -> str | None:
@@ -854,6 +859,10 @@ class LightsceneRGBDetails:
     """The scene list, in either shape the field carries."""
 
     scene_list: Mapping[str, object] | tuple[object, ...] = MappingProxyType({})
+
+    def __repr__(self) -> str:
+        """Print nothing: the scene list carries project-chosen scene names."""
+        return hidden_repr(self, ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
