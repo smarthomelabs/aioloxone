@@ -25,10 +25,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   one small module, `aioloxone._reading`; enum tables, dispatch tables and
   test fixtures went back to the plain literal form when the cleverer one
   only moved tokens around; and the similarity gate now flags no file and
-  excuses no window over `src/` and `tests/` (two small matches are left
-  visible on purpose) with an allow-list that masks nothing but eight protocol
-  facts, this repository's own import headers, and six narrow language idioms
-  (owner ruling pending, see
+  excuses no window over `src/` and `tests/` (small matches in seven files
+  stay visible under the threshold on purpose) with an allow-list that masks
+  nothing but eight protocol facts, this repository's own import headers, and
+  the two language idioms the owner allowed (see
   `docs/provenance/proposed-patches/P.1b-allowlist.md`).
 - The README's Credits section became Acknowledgements: the library is
   described as an independent implementation written from Loxone's published

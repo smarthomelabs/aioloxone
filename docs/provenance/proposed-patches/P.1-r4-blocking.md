@@ -24,9 +24,9 @@ sets no opt-out.
 ## Why now
 
 WP-P.1 drove the similarity scan to **flagged 0** over `src/` and `tests/`
-with a facts, import-header and idiom allow-list (report:
-`docs/rework/reports/WP-P.1.md`, §9 and §10); one window stays visible on
-purpose, under the threshold. Patches 47 and 48 clear the two flagged regions
+with a facts, import-header and two-idiom allow-list (report:
+`docs/rework/reports/WP-P.1.md`, §9 to §12); windows in seven files stay
+visible on purpose, all under the threshold. Patches 47 and 48 clear the two flagged regions
 in the protected scan scripts. R.4 turns the gate from information into a wall.
 
 ## Owner steps, in order

@@ -1,10 +1,12 @@
-# P.1e → owner: replace the similarity allow-list — facts + import boilerplate + language idioms
+# P.1f → owner: replace the similarity allow-list — facts + import boilerplate + two language idioms
 
 Text-only proposal (WP-P.1, owner decision). Nothing here is applied by the
 package. The block at the bottom is the **complete replacement** for
 `scripts/provenance/allowlist.toml` (protected path; owner applies it).
-**Rev 4** (P.1e) supersedes revs 1 to 3 of this file; it differs from rev 3
-only by dropping `idiom-enum-literal-of-spec-words` (see Part 3). It also supersedes
+**Rev 5** (P.1f) supersedes revs 1 to 4 of this file. **The owner allowed
+exactly two idioms on 2026-12-06:** `idiom-exception-class-only-docstring`
+and `idiom-dict-literal-of-attribute-reads`. Rev 5 differs from rev 4 only
+by dropping the other four idiom entries (see Part 3). It also supersedes
 patches `45-climate-automatic-modes-allowlist.patch` and
 `46-p1-allowlist-drop-unused-entries.patch`: both are diffs against the old
 `allowlist.toml`, which this replacement overwrites whole, so neither applies
@@ -22,7 +24,7 @@ segments of the golden pair serve that (both committed on this branch):
   `import-header-tables` entry's (`b7ee67e`). With the replacement reduced to
   its import-header entries only, the test passes (`masked 79`); with
   `import-header-tables` also removed, it fails (`masked 0`). So the test does
-  **not** depend on any idiom entry the owner has yet to rule on;
+  **not** depend on any idiom entry;
 * a four-class exception ladder (`3e5bed7`), masked by the old list and by
   `idiom-exception-class-only-docstring`.
 
@@ -44,47 +46,49 @@ The TOML's own top comment states the same rule. Every token sequence was
 dumped from **this repository's own masked token stream** with
 `similarity.py --show-shapes` (never from a reference file).
 
-## Part 3, the idioms — for the owner's ruling
+## Part 3, the idioms — owner ruling of 2026-12-06
 
-Six entries. Each row says where the sequence occurs in `src`/`tests`
-("fires") and what the gate reports when that one entry is removed from this
-list (report mode, all three refs, targets `src tests`). Entries are global:
-a sequence is masked wherever it occurs, and every 30-token window touching it
-is dropped.
+The owner allowed exactly these two idioms. Each row says where the sequence
+occurs in `src`/`tests` ("fires") and what the gate reports when that one
+entry is removed (report mode, all three refs, targets `src tests`). Entries
+are global: a sequence is masked wherever it occurs, and every 30-token
+window touching it is dropped. Both are needed for flagged 0.
 
 | id | sequence | fires | removed alone |
 |---|---|---|---|
-| `idiom-property-returns-one-attribute` | `return N . N @ N def N ( N ) ->` | 19× in 6 files: `protocol/auth.py` 11, `testing/server.py` 3, `transport/session.py` 2, `transport/supervisor.py`, `controls/inputs.py`, `tests/test_contract.py` | `protocol/auth.py` 560-577 (3 hits, 0.27 %), `transport/session.py` 381-393 (3 hits, 0.17 %); flagged 0 |
-| `idiom-annotated-empty-container` | `N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]` | 3× in `testing/server.py` | `testing/server.py` 779-781 (1 hit, 0.04 %); flagged 0 |
 | `idiom-exception-class-only-docstring` | `class N ( N ) :` ×3 | 11× in 3 files: `errors.py` 7, both golden fixtures 2 each | **`errors.py` 74-165 flagged** (3 hits, 3.06 %) |
-| `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 (rev 2: ×3) | 24× in 6 files: `transport/rules.py`, `tests/protocol/test_auth.py` 17, `tests/structure/test_parse.py` 2, `tests/test_redaction.py`, `tests/transport/test_vectors.py`, `tests/controls/test_climate.py` | **`transport/rules.py` 46-52 flagged** (2 hits, 1.27 %); under threshold: `test_climate.py` 1684-1689, `test_auth.py` 1312-1318, `test_parse.py` 66-70, `test_redaction.py` 113-118, `test_vectors.py` 179-184 |
-| `idiom-dict-literal-of-spec-numbers` | `# : N . N ,` ×3 | 24× in 4 files: `controls/shading.py` 7, `controls/intercom.py` 2, `structure/model.py` 3, `tests/controls/test_security.py` 12 `controls/shading.py` 166-181 (3 hits; with the visible 728-732 hit the file goes from 0.20 % to 0.78 % against the 1.00 % line) and `tests/controls/test_security.py` 454-459, 462-467 (2 hits, 0.20 %); flagged 0. Not needed for flagged 0, but it is the entry that keeps `shading.py` furthest from the threshold, and in substance it is a number-to-member protocol table |
-| `idiom-table-of-bare-values` | `N . N : N ,` ×3 | 12× in 2 files: `tests/testing/test_faults.py` 10, `anonymise.py` 2 | `tests/testing/test_faults.py` 264-269 (1 hit, 0.16 %); flagged 0 |
+| `idiom-dict-literal-of-attribute-reads` | `S : N . N ,` ×5 | 24× in 6 files: `transport/rules.py`, `tests/protocol/test_auth.py` 17, `tests/structure/test_parse.py` 2, `tests/test_redaction.py`, `tests/transport/test_vectors.py`, `tests/controls/test_climate.py` | **`transport/rules.py` 46-52 flagged** (2 hits, 1.27 %); under threshold: `test_climate.py` 1684-1689, `test_auth.py` 1312-1318, `test_parse.py` 66-70, `test_redaction.py` 113-118, `test_vectors.py` 179-184 |
 
-Removing all six: flagged 2 (`errors.py`, `transport/rules.py`) and 11 more
-files with hits under the threshold (besides the visible `shading.py` window). Only two entries prevent a flag; the
-other four hide hits that would stay under the threshold — the owner may drop
-any of them and accept the visible hit, as this round did for the window
-contact reader.
+Dropped by the owner ruling (rev 5): `idiom-property-returns-one-attribute`,
+`idiom-annotated-empty-container`, `idiom-dict-literal-of-spec-numbers`,
+`idiom-table-of-bare-values`. Their windows now stay visible, all under the
+threshold — see "Residual hits" below.
 
-Dropped in rev 3 (review P.1c): `idiom-table-of-check-factories` (masked no
-hit at all), `idiom-type-guarded-row-reader` (the control flow of one
-function, not an idiom: `controls/shading.py` 728-732 now stays visible as one
-shape hit, 0.20 %, under the threshold; the code is unchanged from `main`) and
-`idiom-strict-integer-parse` (the `tests/controls/test_weather.py` oracle is
-rewritten in its own form and no longer matches).
+Dropped earlier: rev 3 (review P.1c) `idiom-table-of-check-factories` (masked
+no hit), `idiom-type-guarded-row-reader` (the control flow of one function)
+and `idiom-strict-integer-parse` (the weather oracle no longer matches);
+rev 4 (review P.1d) `idiom-enum-literal-of-spec-words` (one place in one
+file, spanning two classes). `idiom-dict-literal-of-attribute-reads` was
+narrowed in rev 3 from three rows to five, the fewest that still cover its
+named tables.
 
-Dropped in rev 4 (review P.1d): `idiom-enum-literal-of-spec-words`. Rev 3
-had narrowed it to the token sequence of one place in one file, spanning two
-classes (`SmokeCause` and the header of `NfcHistoryType`) — the same kind of
-entry as the dropped `idiom-type-guarded-row-reader`. Without it
-`controls/security.py` 128-148 stays visible as two shape hits (0.39 %), under
-the threshold; the code is unchanged.
+## Residual hits — visible on purpose, under the threshold
 
-Narrowed in rev 3: `idiom-dict-literal-of-attribute-reads` from three rows to
-five — the fewest that still cover its named tables; three rows also fired in
-`cli/formatters.py`, `protocol/auth.py` and `transport/policy.py`, which hit
-nothing.
+With this replacement (rev 5), report mode, all three refs, targets
+`src tests`, at `2b283a4`: `scan similarity: ran, flagged 0`. Shape threshold
+1.00 %, exact 0.00 %; every residual hit is in the shape pass:
+
+| file | hits | share | lines | masked before by |
+|---|---|---|---|---|
+| `src/aioloxone/controls/shading.py` | 4 | 0.78 % | 166-181, 728-732 | 166-181: `idiom-dict-literal-of-spec-numbers`; 728-732: visible since rev 3 |
+| `src/aioloxone/controls/security.py` | 2 | 0.39 % | 128-148 | visible since rev 4 |
+| `src/aioloxone/protocol/auth.py` | 3 | 0.27 % | 560-577 | `idiom-property-returns-one-attribute` |
+| `tests/controls/test_security.py` | 2 | 0.20 % | 454-459, 462-467 | `idiom-dict-literal-of-spec-numbers` |
+| `src/aioloxone/transport/session.py` | 3 | 0.17 % | 381-393 | `idiom-property-returns-one-attribute` |
+| `tests/testing/test_faults.py` | 1 | 0.16 % | 264-269 | `idiom-table-of-bare-values` |
+| `src/aioloxone/testing/server.py` | 1 | 0.04 % | 779-781 | `idiom-annotated-empty-container` |
+
+The closest file to the line is `controls/shading.py` at 0.78 %.
 
 ## Part 2, the import headers
 
@@ -96,29 +100,29 @@ header windows hit the corpus (each under the threshold, 0.06-0.36 %).
 ## Part 1, the facts — kept verbatim, and now doubly covered
 
 The eight facts entries are the owner's file (kept outside the repository) and
-are reproduced verbatim. Removing **all eight together** still leaves the scan
-at flagged 0 with no hit anywhere new: every window they mask is also covered
-by a part-2 header or a part-3 idiom. The owner may prune any of them in the
-same commit without changing a flag.
+are reproduced verbatim. Removing **all eight together** from rev 5 still
+leaves the scan at flagged 0 with exactly the seven residual files above and
+no hit anywhere new (measured at `2b283a4`): every window they mask is also
+covered by a part-2 header or a part-3 idiom. The owner may prune any of them
+in the same commit without changing a flag.
 
 ## Measurement
 
 With this replacement as the only allow-list, over `src` and `tests` against
 all three corpora (`reference@d266d8e`, `reference-current@upstream/master`,
-`history@HEAD:legacy`), at `7ea7857` (rev 4):
+`history@HEAD:legacy`), at `2b283a4` (rev 5):
 
-- report mode: `scan similarity: ran, flagged 0`. Every JSON counter (`hits`,
-  `excused`, `inherited`, `baseline_excused`) is zero for every file except
-  two, left visible on purpose: one shape hit in `controls/shading.py`
-  728-732 (0.20 %) and two in `controls/security.py` 128-148 (0.39 %).
-  `masked` windows remain in 49 files (shape) and 8 (exact).
+- report mode: `scan similarity: ran, flagged 0`. `excused`, `inherited` and
+  `baseline_excused` are zero everywhere; `hits` is non-zero only in the seven
+  files of "Residual hits" above, all under the threshold. `masked` windows
+  remain in 41 files (shape) and 8 (exact).
 - blocking mode (`--blocking --prerewrite 7de6aed`): `scan similarity: ran,
   flagged 0`, `scan prerewrite: ran, flagged 78`, `scan citations: ran,
   flagged 18`, exit 1. With the **old** shipped list the same run measures
   prerewrite 18, citations 18. Neither list is green in blocking mode; see
   `P.1-r4-blocking.md` for the decision R.4 needs.
 - test suites on a scratch checkout with this replacement installed: see
-  `docs/rework/reports/WP-P.1.md` §10.
+  `docs/rework/reports/WP-P.1.md` §10, §11 and §12.
 
 ## Replacement content for `scripts/provenance/allowlist.toml`
 
@@ -130,8 +134,8 @@ all three corpora (`reference@d266d8e`, `reference-current@upstream/master`,
 #       the documented words, numbers and orders the spec itself fixes;
 #   (2) import/re-export boilerplate — the contiguous import/`__all__` header
 #       of the file named in the reason (part 2);
-#   (3) universal language idioms — one narrow shape per entry, each reason
-#       naming every file it fires in (part 3, for the owner's ruling).
+#   (3) universal language idioms — exactly the two the owner allowed on
+#       2026-12-06 (part 3), each reason naming every file it fires in.
 # Anything else that matches a reference is rewritten, never excused here; a
 # match that stays under the share threshold may also simply stay visible.
 #
@@ -206,13 +210,12 @@ reason = "The close faults of docs/spec/testing.md §4.2 mapped to the close cod
 
 #
 # Part 2 — import/re-export boilerplate — and part 3 — universal language
-# idioms (P.1c, narrowed in P.1d). Part 2 entries (import-header-* /
+# idioms (P.1c, narrowed in P.1d, owner ruling P.1f). Part 2 entries (import-header-* /
 # reexport-header-*) each mask the contiguous import/`__all__` header of the
 # file named in the reason. Part 3 entries (idiom-*) each mask one narrow
-# shape, and the reason names every file it fires in: a property returning one
-# attribute, an annotated empty-container initialiser, a run of exception
-# classes with only a docstring, a five-row dict literal of attribute reads,
-# a dict literal of spec numbers, a table of bare values. Every token
+# shape, and the reason names every file it fires in. The owner allowed
+# exactly two idioms on 2026-12-06: a run of exception classes with only a
+# docstring, and a five-row dict literal of attribute reads. Every token
 # sequence below was dumped from THIS repository's own masked token stream
 # (similarity.py --show-shapes), never from a reference file.
 [[allow]]
@@ -454,20 +457,6 @@ shape = "from N import N from N import N from N import N from N import N , N , N
 reason = "language idiom: import/re-export header. Pure import statements, __all__ name entries and comments in src/aioloxone/controls/shading.py (lines 19-29): an import list states which public names a module uses; it carries no logic."
 
 [[allow]]
-id = "idiom-property-returns-one-attribute"
-pass = "shape"
-tokens = "return N . N @ N def N ( N ) ->"
-shape = "return N . N @ N def N ( N ) ->"
-reason = "language idiom: a method that ends in `return self._x` followed by the next decorated one-argument method (a run of read-only properties). The clear form the review demanded back; the shape says 'one decorated accessor', nothing about the class. It fires in src/aioloxone/protocol/auth.py, src/aioloxone/transport/session.py, src/aioloxone/transport/supervisor.py, src/aioloxone/testing/server.py, src/aioloxone/controls/inputs.py and tests/test_contract.py."
-
-[[allow]]
-id = "idiom-annotated-empty-container"
-pass = "shape"
-tokens = "N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]"
-shape = "N . N : N [ N , N ] = { } N . N : N [ N ] = [ ]"
-reason = "language idiom: annotated empty-container initialisers in an __init__ (self._icons: dict[str, str] = {}). The literal form the review restored; the shape says 'attribute, annotation, empty container'. It fires only in src/aioloxone/testing/server.py."
-
-[[allow]]
 id = "idiom-exception-class-only-docstring"
 pass = "shape"
 tokens = "class N ( N ) : class N ( N ) : class N ( N ) :"
@@ -480,18 +469,4 @@ pass = "shape"
 tokens = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
 shape = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
 reason = "language idiom: a dict literal whose values are plain attribute reads (a projection table: key: this object's field). Five rows in a row is the shape, the fewest that still covers the named tables: src/aioloxone/transport/rules.py (operator table), tests/protocol/test_auth.py (handler table) and the projections in tests/structure/test_parse.py, tests/test_redaction.py, tests/transport/test_vectors.py and tests/controls/test_climate.py; it fires nowhere else."
-
-[[allow]]
-id = "idiom-dict-literal-of-spec-numbers"
-pass = "shape"
-tokens = "# : N . N , # : N . N , # : N . N ,"
-shape = "# : N . N , # : N . N , # : N . N ,"
-reason = "language idiom: a dict literal keyed by protocol numbers with enum-member values, three rows in a row: the document's table typed out as data. It fires in the animation tables of src/aioloxone/controls/shading.py, in src/aioloxone/controls/intercom.py, src/aioloxone/structure/model.py and in the NFC pins of tests/controls/test_security.py."
-
-[[allow]]
-id = "idiom-table-of-bare-values"
-pass = "shape"
-tokens = "N . N : N , N . N : N , N . N : N ,"
-shape = "N . N : N , N . N : N , N . N : N ,"
-reason = "language idiom: a dispatch table of name: value pairs, three rows in a row; no logic in the shape. It fires in the fault-trigger tables of tests/testing/test_faults.py and in src/aioloxone/anonymise.py."
 ```
