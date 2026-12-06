@@ -15,7 +15,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 from hypothesis import given
@@ -2021,6 +2021,38 @@ def test_a_declared_but_uncallable_view_is_refused_in_both_modes(wrapper: Any) -
     assert SENTINEL not in str(refused.value)
     assert SENTINEL not in repr(refused.value.args)
     assert _VIEW_RUNS == []
+
+
+@dataclass(frozen=True)
+class _NoneViewRecord:
+    """A dataclass that declares ``to_jsonable = None`` explicitly."""
+
+    label: str
+    to_jsonable: ClassVar[None] = None
+
+
+@dataclass(frozen=True)
+class _PlainRecord:
+    """The control: an ordinary dataclass with no ``to_jsonable`` declaration."""
+
+    label: str
+
+
+def test_an_explicit_none_view_is_a_declaration_and_is_refused() -> None:
+    """Review L.8: ``to_jsonable = None`` declares a view that cannot be called.
+
+    The lookup's missing-attribute default used to be ``None`` too, so the
+    explicit declaration took the absent path and the unredacted walk
+    published the dataclass's fields. An ordinary dataclass is still walked.
+    """
+    record = _NoneViewRecord(label=SENTINEL)
+    with pytest.raises(TypeError, match="_NoneViewRecord is not part of the contract") as by_default:
+        to_jsonable(record)
+    with pytest.raises(TypeError, match="_NoneViewRecord is not part of the contract") as unredacted:
+        to_jsonable(record, redact=False)
+    for refused in (by_default, unredacted):
+        assert SENTINEL not in str(refused.value)
+    assert to_jsonable(_PlainRecord(label="shown")) == {"label": "shown"}
 
 
 #: Key display forms that are consumer code: each one records that the walk

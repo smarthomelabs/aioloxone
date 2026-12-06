@@ -1275,7 +1275,12 @@ def _declares_lean_view(cls: type) -> bool:
     (fix round P.5e — a descriptor that raised put its message, and the value
     in it, into the refusal).
     """
-    return inspect.getattr_static(cls, "to_jsonable", None) is not None
+    return inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW) is not _NO_LEAN_VIEW
+
+
+#: Marks an absent ``to_jsonable`` for :func:`inspect.getattr_static`, so an
+#: explicit ``to_jsonable = None`` on a class counts as a declaration (review L.8).
+_NO_LEAN_VIEW: Final = object()
 
 
 def _own_lean_view(node: object) -> Callable[[], object] | None:
@@ -1306,10 +1311,10 @@ def _own_lean_view(node: object) -> Callable[[], object] | None:
     cls = type(node)
     if cls in _CONTRACT_RECORDS:
         return None
-    view = inspect.getattr_static(cls, "to_jsonable", None)
+    view = inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW)
     if inspect.isfunction(view):
         return cast("Callable[[], object]", partial(view, node))
-    if view is not None:
+    if view is not _NO_LEAN_VIEW:
         _refuse_foreign(node)
     return None
 
