@@ -200,15 +200,38 @@ one. Re-arming replaces; counts never add up. A fault answers before any
 (**required** for `REPLY_DELAY`), `count=` (default 1), `route=`,
 `path=`, `size=`, `last_modified=`.
 
-When a fault fires (testing §4.1a): a socket fault without `route=` acts
-on **every open socket at the moment of `inject`**, or with no socket
-open on the next `count` sockets right after the handshake; an
-`LL_CODE_*` without `route=` answers the **next token or password
-command** (`getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`,
-`checktoken`) — never `getkey2` or the key exchange; `route=` fires on
-the first command whose decrypted text starts with it (over HTTP too);
-`STALL`, `NO_REPLIES`, `REPLY_DELAY` and `AUTH_TIMEOUT` hold until
-cleared; `CHANGE_LAST_MODIFIED` moves the version token at once.
+When a fault fires (testing §4.1a) — and, listed with them, the three
+limits where the kit is narrower than that section says:
+
+- a socket fault without `route=` acts on **every open socket at the
+  moment of `inject`**, or with no socket open on the next `count`
+  sockets right after the handshake;
+- an `LL_CODE_*` without `route=` answers the **next token or password
+  command** (`getjwt`, `gettoken`, `authwithtoken`, `refreshjwt`,
+  `checktoken`) — never `getkey2` or the key exchange;
+- `route=` fires on the first command whose decrypted text starts with
+  it. **Over HTTP that holds for `LL_CODE_*` faults only:** a routed
+  *socket* fault matches websocket commands alone
+  (`server.py:_fire_command_fault` requires `transport == "ws"`), so a
+  `CLOSE_4004` armed with `route="data/LoxAPP3.json"` waits for a
+  websocket command while the HTTP request for that path is answered
+  normally;
+- `STALL`, `NO_REPLIES` and `REPLY_DELAY` hold until cleared, and
+  `CHANGE_LAST_MODIFIED` moves the version token at once;
+- **`AUTH_TIMEOUT` schedules a deadline; it is not a held flag.** Arming
+  it calls `_arm_deadline(forced=True)` on every socket open at that
+  moment (`server.py:inject`), and a socket opened while the fault is
+  armed gets one at handshake time. The handle belongs to the
+  connection, so `clear_faults()` — which clears the fault map only —
+  does **not** cancel it: an already-armed socket is still answered
+  `420` and closed when its deadline expires (`server.py:_deadline_due`).
+  Read the fault as "arm the deadline now", and do not expect disarming
+  it to save a socket that already has one;
+- **`HTTP_STATUS` answers the next matching HTTP request, but a
+  non-`GET` request is answered `501` before the fault is consulted**
+  (`server.py:_http` checks the method first). A test that arms
+  `HTTP_STATUS` and sends a POST gets the `501`, not `code=`.
+  `REFUSE_CONNECTIONS` runs before both of them.
 
 | `Fault` | What the device does |
 |---|---|
