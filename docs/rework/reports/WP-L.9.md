@@ -85,7 +85,11 @@ dispatches under the macOS system bash 3.2 because A-8 was an *intermittent*
 parser failure; it keeps all twenty and carries `@pytest.mark.slow` (26.2 s). CI
 still runs it — the `test` job runs plain `uv run --no-sync pytest`
 (`.github/workflows/ci.yaml:91`), only the `pytest-fast` prek hook deselects
-`-m "not slow"` — so no gate lost it. The four `slow` markers in
+`-m "not slow"` — so no gate lost it. The job's matrix (`.github/workflows/ci.yaml:83`)
+gives pull requests and main-branch pushes Linux runners only — where
+`test_dispatch_lane_verify.py:392` skips the test, because the proof is the
+macOS system bash — and macOS runners for exactly three events: `v*` tag
+pushes, the weekly schedule and manual `workflow_dispatch`. The four `slow` markers in
 `tests/test_package.py` and `tests/protocol/test_tables.py` were already there;
 this package adds exactly one, and `.github/workflows/**` was not touched.
 
