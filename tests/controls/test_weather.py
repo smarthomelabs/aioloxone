@@ -19,7 +19,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from aioloxone.contract import WeatherEntry
@@ -337,6 +337,8 @@ def test_entry_time_is_converted_by_the_protocol_layers_named_helper() -> None:
 @given(
     type_id=st.one_of(st.none(), st.booleans(), st.text(max_size=4), st.integers(-400, 400), st.floats(allow_nan=False))
 )
+@example("1.0")
+@example("1e1")
 def test_any_weather_type_value_decodes_to_a_condition_never_a_guess(type_id: object) -> None:
     """Every value decodes to a member of the frozen table, and only documented ids do."""
     condition = WeatherCondition.from_type_id(type_id)
@@ -371,7 +373,10 @@ def read_int(value: object) -> int | None:
         case float():
             return int(value) if float.is_integer(value) else None
         case str() if _INTEGER_TEXT.fullmatch(value.strip()):
-            return int(value.strip())
+            try:
+                return int(value.strip())
+            except ValueError:  # longer than Python's integer-text limit
+                return None
         case _:
             return None
 
