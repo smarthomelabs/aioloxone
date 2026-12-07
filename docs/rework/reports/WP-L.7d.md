@@ -304,3 +304,20 @@ $ uv run --frozen ruff format --check
 $ uv run --frozen prek run --all-files
 17 hooks passed (see the run above).
 ```
+
+## L.7f — owner ruling after the L.7e review
+
+The L.7e review (`P.0/reports/L.7e-review.md`, FIX FIRST) found that the
+cross-fake shared cold-seed RSA mint still had two races after two rounds (a
+failed thread launch strands the seed's pending future; an overlapping getter
+can hold the instance lock on the event loop) and a cancellation test that did
+not bite. Owner decision 2026-12-07: drop the shared mint. The orchestrator
+restored `src/aioloxone/testing/server.py` and `tests/testing/test_determinism.py`
+to the branch base (`fe38758`, L.7 as on main: one per-seed cache per process,
+the pair minted on `start()` off the loop, the documented bound), restored the
+CHANGELOG entry to L.7's wording and removed the L.7e entry, and corrected the
+L.7 report's race-test note. Kept: the `jdev` normalisation on short routes
+(`5a70817`), the empty `ios` uuid slot refusal (`042f1d0`), and the agreement
+table's stated coverage (`5555f82`, comments now name Window/Gate documented sets
+and the Jalousie clean-room table, review item 6). The sections above about the
+shared mint (items 2, 5 and the L.7e round) are superseded.
