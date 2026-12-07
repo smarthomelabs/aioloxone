@@ -638,10 +638,15 @@ def test_the_correlation_key_reads_the_route_once_per_key(monkeypatch: pytest.Mo
 #: accepted ``dev``/``jdev`` spellings (step 2: accepting the ``jdev`` echo
 #: is this library's tolerance [P — the documented echo carries ``dev``,
 #: D v16 p. 13], so every ``jdev`` row below is [P]), the control families
-#: on the ``io``/``ios`` route with one row per action their control specs
-#: document (§controls README: the route is the family-independent
-#: ``<uuidAction>`` form, so the family is invisible to extraction beyond the
-#: action slot), the step 4 un-prefixed route, the step 1 envelopes (alone,
+#: on the ``io``/``ios`` route with the documented actions the rows name —
+#: the shading family's full documented set, plus documented actions for
+#: the other families below; deliberately not a row per documented action
+#: of every command-bearing type, which is the per-family control tests'
+#: coverage (tests/controls, with the §controls vectors) — this table pins
+#: the word and the uuid-slot reading (§controls README: the route is the
+#: family-independent ``<uuidAction>`` form, so the family is invisible to
+#: extraction beyond the action slot), the step 4 un-prefixed route, the
+#: step 1 envelopes (alone,
 #: stacked, in place of each other), an echo whose uuid slot is empty (the
 #: word stands, the key refuses — §7.4a slots are positional, L.7c), and the
 #: step 5 shapes that address nothing (expectation ``raise:<reason>``). The
@@ -692,17 +697,39 @@ DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
     ("salt/example/jdev/sys", "dev", "dev"),
     # Control families on the io route: the word is io whatever the family,
     # because the route is family-independent (§controls README); the action
-    # slot is what each family's spec documents, one row per documented
-    # action below, and the key carries the control identity (§7.4a).
+    # slot is what each family's spec documents — the shading family's full
+    # documented set, plus documented actions for the other families named
+    # below, not a row per documented action of every command-bearing type
+    # (that coverage is the per-family control tests', with the §controls
+    # vectors) — and the key carries the control identity (§7.4a).
     # Read-only families (`LevelSensor`, `InfoOnlyAnalog`, `InfoOnlyDigital`,
     # `InfoOnlyText`, a weather field) own no command route: no action is
     # ever echoed for them, so they are absent here by rule, not by omission.
     (f"dev/sps/io/{UUID}/on", "io", f"io:{UUID.lower()}"),  # Switch
     (f"jdev/sps/io/{UUID}/off", "io", f"io:{UUID.lower()}"),  # Switch
     (f"dev/sps/io/{UUID}/up", "io", f"io:{UUID.lower()}"),  # Jalousie
-    (f"dev/sps/io/{UUID}/stop", "io", f"io:{UUID.lower()}"),  # Jalousie, ventilation, irrigation
+    (f"dev/sps/io/{UUID}/stop", "io", f"io:{UUID.lower()}"),  # Jalousie, Window, Gate, Irrigation
+    # Window and Gate, their full documented action sets [D §Window 6182-6199,
+    # §Gate 2854-2873]; `stop` is the shared row above.
+    (f"dev/sps/io/{UUID}/fullopen", "io", f"io:{UUID.lower()}"),  # Window
+    (f"dev/sps/io/{UUID}/fullclose", "io", f"io:{UUID.lower()}"),  # Window
+    (f"dev/sps/io/{UUID}/moveToPosition/50", "io", f"io:{UUID.lower()}"),  # Window
+    (f"dev/sps/io/{UUID}/slightlyOpen", "io", f"io:{UUID.lower()}"),  # Window
+    (f"dev/sps/io/{UUID}/open/on", "io", f"io:{UUID.lower()}"),  # Window jog pair
+    (f"dev/sps/io/{UUID}/open/off", "io", f"io:{UUID.lower()}"),  # Window jog pair
+    (f"dev/sps/io/{UUID}/close/on", "io", f"io:{UUID.lower()}"),  # Window jog pair
+    (f"dev/sps/io/{UUID}/close/off", "io", f"io:{UUID.lower()}"),  # Window jog pair
+    (f"dev/sps/io/{UUID}/open", "io", f"io:{UUID.lower()}"),  # Gate
+    (f"dev/sps/io/{UUID}/close", "io", f"io:{UUID.lower()}"),  # Gate
+    (f"dev/sps/io/{UUID}/forceOpen", "io", f"io:{UUID.lower()}"),  # Gate, V12.1+
+    (f"dev/sps/io/{UUID}/forceClose", "io", f"io:{UUID.lower()}"),  # Gate, V12.1+
+    (f"dev/sps/io/{UUID}/PartiallyOpen", "io", f"io:{UUID.lower()}"),  # Gate, 14.2+
+    (f"dev/sps/io/{UUID}/getState", "io", f"io:{UUID.lower()}"),  # Gate, 16.2+
+    # Ventilation documents no stop: back to automatic is setTimer/0 [D §Ventilation 6106-6107].
+    (f"dev/sps/io/{UUID}/setTimer/0", "io", f"io:{UUID.lower()}"),
     (f"dev/sps/io/{UUID}/75.5", "io", f"io:{UUID.lower()}"),  # Dimmer set position [D §Dimmer 2463-2464]
     (f"jdev/sps/io/{UUID}/changeTo/ID12", "io", f"io:{UUID.lower()}"),  # LCV2 mood [D §LCV2 4159-4160]
+    (f"dev/sps/io/{UUID}/learn/ID12/Evening", "io", f"io:{UUID.lower()}"),  # LCV2 learn [D §LCV2 4198-4201]
     # ColorPickerV2: colour (the documented sample), temperature, brightness.
     (f"dev/sps/io/{UUID}/hsv(200,100,100)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2208, 2261-2262]
     (f"dev/sps/io/{UUID}/temp(100,2700)", "io", f"io:{UUID.lower()}"),  # [D §ColorPickerV2 2263-2264]
