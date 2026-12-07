@@ -261,21 +261,31 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   used by both word extractions and by the key, and it keeps command
   arguments at their wire positions: an echo with an empty `io` uuid slot
   (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
-  an outstanding command (L.7c, review findings 1 and 3). A route of nothing
+  an outstanding command (L.7c, review findings 1 and 3), and so is an `ios`
+  echo with an empty uuid slot (`dev/sps/ios/<hash>//<uuid>`): the uuid-shape
+  scan behind the documented slot no longer selects the uuid of a later slot
+  (L.7d, review finding 6). A route shorter than three non-empty segments
+  whose first segment is `jdev` — `jdev`, `JdEv/sys`,
+  `salt/example/jdev/sys` — reads the word `dev`, as the auth spec's step-2
+  normalization applies before its length rule, instead of `jdev` (L.7d,
+  review finding 3). A route of nothing
   but separators stays the `unroutable-control` refusal.
 - The fake Miniserver mints its RSA key pair at most once per seed instead
   of once per instance, and mints it on `start()` on a worker thread instead
   of in the constructor on the event loop (L.7, review items m28 and 1).
   Building one costs 50-200 ms of CPU, and a test session that starts many
   fakes on a handful of seeds paid for one key per fake, on the loop.
-  "At most once per seed" is bounded: a session using more than 32 distinct
-  seeds can evict and remint one, and two fakes started at the same instant
-  on one cold seed may each mint (the same pair, one of them kept). An
+  The mint's lock and cache are shared per seed across every fake in the
+  process (L.7d, review finding 2): two fakes started at the same instant on
+  one cold seed mint once, and a synchronous key read — on the starting fake
+  or on another fake of the same seed — waits for the pair the start
+  prepares instead of minting a second one on the calling thread. A
+  synchronous getter can therefore block while a cold pair is prepared; the
+  shipped async paths never read the key before startup has prepared it. An
   unseeded fake still mints fresh values every time. A key read that
-  overlaps a cold `start()` now waits for the one pair the start installs
-  instead of minting a second pair the worker would replace, and an
-  application served straight from `build_app()` prepares the pair off the
-  loop during `AppRunner.setup()` before it can serve (L.7c, review
+  overlaps a cold `start()` waits for the one pair the start installs, and
+  an application served straight from `build_app()` prepares the pair off
+  the loop during `AppRunner.setup()` before it can serve (L.7c, review
   finding 2).
 - Seeded fakes draw their salts and tokens from an earlier position of the
   seeded stream than 0.1.0 did, because key generation no longer consumes
