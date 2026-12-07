@@ -874,6 +874,27 @@ def test_plan_validates_every_target_before_it_computes_an_offset(not_a_temperat
     assert set_temperature_plan(state, target_low=20.0) == ("setAbsentMinTemperature/1",)
 
 
+@pytest.mark.parametrize(
+    "extreme", [{"target_low": -1e308}, {"target_low": 1e308}, {"target_high": 1e308}, {"target_high": -1e308}]
+)
+def test_plan_refuses_an_economy_offset_no_float_can_hold(extreme: dict[str, float]) -> None:
+    """A finite target whose 0.5-step offset overflows is a typed refusal (review P.11b item 4).
+
+    Each operand is finite and passes the argument gate, but with comfort at
+    21 °C ``(21 - -1e308) / 0.5`` is ``inf`` and ``math.floor`` raised a bare
+    ``OverflowError``. The offset is refused with ``argument_out_of_range``
+    at the arithmetic boundary instead.
+    """
+    state = _plan_state(
+        active_state=ActiveState(mode=ActiveMode.ECONOMY, custom=None),
+        comfort_temperature=21.0,
+        comfort_temperature_cool=21.0,
+    )
+    with pytest.raises(LoxoneArgumentError) as caught:
+        set_temperature_plan(state, **extreme)
+    assert caught.value.reason == "argument_out_of_range"
+
+
 def test_plan_building_protection_writes_the_eco_plus_limits() -> None:
     """[R Config command table; LC-A.11-7] - no reported Eco+ state to compare with."""
     state = _plan_state(active_state=ActiveState(mode=ActiveMode.BUILDING_PROTECT, custom=None))

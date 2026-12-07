@@ -231,8 +231,18 @@ def _floor_to_step(value: float, step: float = TEMPERATURE_STEP) -> float:
     The floor is this library's own choice: the document's 0.5 step belongs to
     other commands, not to the absent-min/max offsets [P — climate.md §The
     set-temperature plan].
+
+    Two finite targets can still name an offset no float holds once it is
+    counted in steps — comfort 21 °C and a target of ``-1e308`` give an
+    infinite step count — and ``math.floor`` would raise a bare
+    ``OverflowError`` on it. Such an offset is refused with
+    ``argument_out_of_range`` here, at the arithmetic boundary (review P.11b
+    item 4; README §Arguments out of range).
     """
-    return round(max(0.0, math.floor(value / step) * step), _NUMBER_PRECISION)
+    steps = value / step
+    if not math.isfinite(steps):
+        _refuse("offset", value)
+    return round(max(0.0, math.floor(steps) * step), _NUMBER_PRECISION)
 
 
 def _refuse(argument: str, value: object, word: str = "argument_out_of_range") -> Never:
