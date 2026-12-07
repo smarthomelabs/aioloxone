@@ -74,7 +74,9 @@ callable. Any other return value is ignored. A callback may await any
 operation of the session it subscribed to: `command()`,
 `secured_command()`, `close()`, and the rest. A slow callback delays later deliveries, never the
 connection. Exceptions raised by a callback are logged (redacted) once per
-callback, by the callback's name and the exception type only, and never
+callback, by the subscriber's registration number and, for a built-in, `asyncio` or
+`aioloxone` exception, its type name only (no text the consumer can write),
+and never
 end the session. Callbacks must not mutate what they receive: every object
 the contract passes out is a frozen dataclass. While a callback runs, the
 session's own reads (`state`, `snapshot()`, `structure`) may already show

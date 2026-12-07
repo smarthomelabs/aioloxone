@@ -577,3 +577,20 @@ no integration change" is withdrawn.
 * `docs/contract.md` gains one §Lifecycle bullet beyond the CG-P6-1 ruled
   text. It is listed under "P.6c addendum" in `docs/spec/contract-pending.md`
   for the owner's review and moves no public name or signature.
+
+## P.6d — owner ruling after the final review
+
+The final review (`P.0/reports/P.6c-review.md`, FIX FIRST) found that the
+failure log could still carry a token: the label read a callback's
+`__module__` and an error type's `__qualname__`, both writable by consumer
+code. Owner ruling 2026-12-07: the orchestrator removes every consumer-written
+name from the log line; the remaining items go to the backlog; P.6 merges.
+
+| Item | Fix | Test |
+| --- | --- | --- |
+| 1 consumer-written names in the failure log | the line names the subscriber by registration number and the error type only for built-in, `asyncio` and `aioloxone` exceptions, matched by `id` and identity; the static-name helpers are gone (spec §4.4.4 and the contract say so) | `test_p6d_no_consumer_written_name_reaches_the_failure_log` (fails on `e3140fd`: the token is in the log); `test_c1_…` updated to the new label |
+| 2 cancelling the last `run()` joiner at 401 publication | backlog P.6d | — |
+| 3 a retried, cancelled `close()` returning while the retired dispatcher runs | backlog P.6d | — |
+| 4 Home Assistant hook ordering in the spec and handoff note | backlog P.6d | — |
+
+Integration note (P.6c.4) stands: the integration must own `await session.close()` on shutdown.

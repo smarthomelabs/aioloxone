@@ -745,10 +745,16 @@ are never held by a callback [P].
 4.4.4 **Exceptions.** An `Exception` raised by the call or by the awaited
 result is logged once per callback object at WARNING, and delivery
 continues with the next subscriber. The session never ends. The log line
-names the callback (module and qualified name) and the exception **type**
-only: never the exception's message, its traceback or its chain, which a
-callback that receives a `TokenChanged` can fill with the token (§9) [P —
-P.6 review item 1]. An `asyncio.CancelledError` that the callback causes
+carries no text the consumer can write: it names the subscriber by its
+registration number in this session and the exception **type** only where
+that type is a built-in, an `asyncio` or an `aioloxone` exception (matched
+by identity);
+any other type is "a consumer-defined exception type". Never the
+exception's message, its traceback or its chain, which a callback that
+receives a `TokenChanged` can fill with the token (§9), and never a
+callback's or a consumer type's `__module__`, `__qualname__` or `__name__`,
+which consumer code can set to the token as well; describing the failure
+runs no consumer code [P — P.6 review item 1, P.6c review item 1]. An `asyncio.CancelledError` that the callback causes
 is that callback's failure and is handled the same way: raised by the
 call, raised or caused by its awaited result (its own task cancelled), or
 a cancellation of the delivering task requested by the synchronous call
