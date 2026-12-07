@@ -312,6 +312,9 @@ class WebsocketChannel:
         Raises:
             LoxoneConnectionError: always, when the socket ends, carrying
                 ``close_code`` when the server closed it.
+            LoxoneProtocolError: the socket ended with close 1009 — a message
+                only this client refused (§6.5), so the ending is the client's
+                own bound, ``reason="oversize-message"`` naming the limit.
         """
         async for received in self._ws:
             if received.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
@@ -322,6 +325,14 @@ class WebsocketChannel:
                 await on_frame(data)
                 continue
             break
+        if self._ws.close_code == aiohttp.WSCloseCode.MESSAGE_TOO_BIG:
+            # aiohttp enforces ``max_msg_size`` (§6.5) and drops the socket itself:
+            # the 1009 is this library's bound, not the Miniserver's close (review M4).
+            message = (
+                f"a websocket message exceeded the client-side limit of {tuning.MAX_MESSAGE_SIZE} bytes; "
+                "the connection was dropped by this library (close 1009)"
+            )
+            raise LoxoneProtocolError(message, reason="oversize-message")
         message = "the Miniserver closed the websocket"
         raise LoxoneConnectionError(message, close_code=self._ws.close_code)
 

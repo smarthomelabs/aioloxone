@@ -157,7 +157,10 @@ delivery when it subscribes, in order.
 Construction takes `structure_store=None`, and then the cache is
 memory-only. Without it the whole file is re-downloaded on every pass. A
 stored document is project data: never logged, never handed to a shareable
-payload except through the redaction hook.
+payload except through the redaction hook. The cache never decides whether
+the session lives: an exception from either call is logged by its type only
+and the pass continues without it (review L-M5), so `connect()` raises only
+the documented error classes.
 
 `MiniserverSession.target` is the resolved target the session dialled, for
 consumers that must build a URL to the same device (an intercom stream, a

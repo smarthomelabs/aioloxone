@@ -104,6 +104,23 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- A structure file larger than 64 MiB is now refused with an error that names
+  that limit, and a file up to 64 MiB loads. Before, files over 5 MiB could
+  never load: the connection reported that the Miniserver had closed it.
+- A failure inside your own structure cache no longer reaches `connect()` as
+  an exception of your class, nor closes a session that is reconnecting. It
+  is logged by its type only, and the session goes on without the cache.
+- `kill_token()` now reports whether the token was removed on the Miniserver
+  (`True`) or only forgotten locally (`False`). It waits for a running token
+  refresh instead of quietly doing nothing, and a token that could not be
+  killed is never used by a later connection.
+- A structure change during a reconnect no longer ends the connection because
+  a late reply of an earlier command was taken for the structure file.
+- A Miniserver that drops the connection right after it connected no longer
+  makes the client log in again every second: the reconnect delay only starts
+  over after 60 s of a connected session.
+- A reconnect whose structure file did not change no longer re-parses and
+  re-applies it, so controls and subscriptions keep their identity.
 - A subscriber callback can now await the session it subscribed to.
   Callbacks run in one delivery task per session instead of inside the
   connection, so awaiting `close()` from a callback no longer deadlocks the

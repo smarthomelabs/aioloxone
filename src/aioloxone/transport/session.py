@@ -138,6 +138,7 @@ from aioloxone.transport.rules import (
     fenc_value,
     initial_tables_complete,
     plan_dial,
+    structure_answer_marker,
 )
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
@@ -326,6 +327,7 @@ class MiniserverClient:
         self._delivering = False
         self._ever_connected = False
         self._pass_connected = False
+        self._connected_at: float | None = None
         self._main: asyncio.Task[None] | None = None
         # The first pass in progress, shared by every concurrent connect() and run() (transport §3.7).
         self._boot: _Bootstrap | None = None
@@ -890,23 +892,41 @@ class MiniserverClient:
                     raise
                 task.uncancel()  # a cancelled close() dropped the final delivery (§7.6 rule 4)
 
-    async def kill_token(self) -> None:
-        """Discard the server-side token: the explicit entry-removal call (auth §4.8).
+    async def kill_token(self) -> bool:
+        """Discard the token: the explicit entry-removal call (auth §4.8, transport §8.2).
 
-        Best-effort: any reply completes it locally, and a transport failure is
-        logged once and swallowed. ``close()`` never calls this.
+        The one token command goes out under the same ``_auth_lock`` every pass
+        and refresh command takes, so a refresh in flight finishes first and the
+        kill sees the machine in ``AUTHENTICATED`` (review M7). Best-effort: any
+        reply completes it on our side, a transport failure is logged once, and
+        either way the machine's copy and :attr:`token` are forgotten, so a
+        later pass can never present a token the caller believes removed.
+
+        ``close()`` never calls this.
+
+        Returns:
+            ``True`` when a ``killtoken`` was sent (its reply removed the
+            server-side entry), ``False`` when no socket could carry it — there
+            was no pass, or the machine was mid-refresh or mid-pass and has
+            forgotten its copy instead. The server-side entry then ages out on
+            its own (auth §4.8).
         """
         machine = self._machine
         if machine is None:
             self._token_data = None
-            return
-        actions = machine.request_kill(self._clock.now())
+            return False
+        sent = False
         try:
             async with self._auth_lock:
+                actions = machine.request_kill(self._clock.now())
                 await self._drive(actions)
+                sent = True
         except LoxoneError as exc:
             _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
-        self._token_data = None
+            machine.forget_token()
+        finally:
+            self._token_data = None
+        return sent
 
     async def wait_ended(self) -> LoxoneError:
         """Wait for the current pass to end and return why (the supervisor's input).
@@ -1249,6 +1269,7 @@ class MiniserverClient:
         """
         self._ended = asyncio.get_running_loop().create_future()
         self._pass_connected = False
+        self._connected_at = None
         error: LoxoneError = LoxoneConnectionError("the pass ended")
         defect: BaseException | None = None
         try:
@@ -1287,7 +1308,8 @@ class MiniserverClient:
             await self._finish_pass(ready, error, defect)
         if defect is not None:
             raise defect
-        return PassEnding(error=error, connected=self._pass_connected)
+        stayed = None if self._connected_at is None else self._clock.monotonic() - self._connected_at
+        return PassEnding(error=error, connected=self._pass_connected, connected_seconds=stayed)
 
     def _refuse_if_closed(self) -> None:
         """Refuse a pass that would start after the close latch: no I/O follows ``close()`` (§7.6).
@@ -1312,6 +1334,7 @@ class MiniserverClient:
         await self._wait_tables()
         self._raise_if_ended()
         self._pass_connected = True
+        self._connected_at = self._clock.monotonic()  # how long this pass stays up (§7.3, review M8)
         self._ever_connected = True
         await self._set_state(ConnectionState.CONNECTED)
 
@@ -1551,18 +1574,25 @@ class MiniserverClient:
         """
         previous = self._structure.last_modified if self._structure is not None else None
         cached = self._cache
-        if cached is None and self._structure_store is not None:
-            stored = await self._structure_store.load()
-            if stored is not None and stored[0]:
+        if cached is None:
+            stored = await self._load_from_store()
+            if stored is not None:
                 cached = stored
         reply = _require_ok(await self._request(commands.loxappversion3(), "plain"), "LoxAPPversion3")
         marker = reply.value if isinstance(reply.value, str) else json.dumps(reply.value)
         structure = None
-        if cached is not None and cached[1] == marker:
+        if previous is not None and previous == marker:
+            structure = self._structure  # unchanged: neither parsed nor applied again (review m1)
+        elif cached is not None and cached[1] == marker:
             structure = await _parse_matching(cached[0], marker)
         if structure is None:
-            body = (await self._fetch_file(STRUCTURE_FILE)).encode()
-            structure = await _parse_matching(body, marker)
+            text = await self._fetch_file(STRUCTURE_FILE)
+            body = text.encode()
+            marker_of_body = structure_answer_marker(text)
+            if marker_of_body is None:  # pragma: no cover - _fetch_file resolves only a JSON object (review m2)
+                message = "the structure file answer is not a structure"
+                raise LoxoneConnectionError(message)
+            structure = await _parse_matching(body, marker_of_body)
             if structure is None:
                 # An LL refusal or any other text answering the file request is not
                 # the structure the version token announced: fail the pass, keep
@@ -1570,12 +1600,54 @@ class MiniserverClient:
                 message = "the structure file answer does not carry the announced lastModified"
                 raise LoxoneConnectionError(message)
             self._cache = (body, marker)
-            if self._structure_store is not None:
-                await self._structure_store.save(body, marker)
-        self._apply_structure(structure)
+            await self._save_structure(body, marker)
+        if previous is None or previous != marker:
+            # An unchanged marker keeps the applied structure and its controls
+            # (review m1): the same document parsed again would be a second
+            # object graph and a needless re-index of a multi-megabyte file.
+            self._apply_structure(structure)
         if previous is not None and previous != marker:
             _LOGGER.info("the Miniserver structure changed; the new one is applied")
             await self._emit(StructureChanged(last_modified=marker))
+
+    async def _load_from_store(self) -> tuple[bytes, str] | None:
+        """Return what the caller's store holds, or ``None``; a failure is logged by type and skipped.
+
+        One guarded seam (review L-M5): the store runs consumer code, and its
+        failure must neither reach ``connect()`` nor end a supervised pass. An
+        empty body is never a valid stored document (transport §3.4).
+        """
+        store = self._structure_store
+        if store is None:
+            return None
+        try:
+            stored = await store.load()
+        except Exception as exc:  # noqa: BLE001 - a cache failure never ends the pass (review L-M5)
+            _LOGGER.warning(
+                "the structure store could not load its document (%s); using no cache", _error_label(type(exc))
+            )
+            return None
+        return stored if stored is not None and stored[0] else None
+
+    async def _save_structure(self, body: bytes, marker: str) -> None:
+        """Hand the downloaded document to the caller's store; a failure is logged by type and skipped.
+
+        The cache never decides whether the session lives (review L-M5): the
+        caller's ``save`` runs arbitrary consumer code — a full disk, a closed
+        database — and ``connect()`` documents only ``LoxoneError`` classes. The
+        line names the store, never the exception's text or traceback, which
+        can carry a path (§9.1).
+        """
+        store = self._structure_store
+        if store is None:
+            return
+        try:
+            await store.save(body, marker)
+        except Exception as exc:  # noqa: BLE001 - a cache failure never ends the pass (review L-M5)
+            _LOGGER.warning(
+                "the structure store could not save the document (%s); continuing without the cache",
+                _error_label(type(exc)),
+            )
 
     async def _recheck_structure(self) -> None:
         """Run §3.4's cache gate on the live socket after a ``modifications`` change (transport §7.7).
@@ -1594,7 +1666,8 @@ class MiniserverClient:
         """Send a file request and await the text body that answers it (protocol §3.5).
 
         While the request is outstanding a text body under identifier 0 **or** 1
-        answers it ([I] **LC-F.8-1**); the body is never parsed as LL.
+        answers it when it carries a JSON object, the structure ([I]
+        **LC-F.8-1**, review m2); the body is never parsed as LL.
         """
         channel = self._live_channel()
         waiter: asyncio.Future[str] = asyncio.get_running_loop().create_future()
@@ -1637,9 +1710,11 @@ class MiniserverClient:
     async def _handle_message(self, message: Message) -> None:
         """Route one completed message (protocol §3.5, transport §4.1-§4.2)."""
         waiter = self._file_waiter
-        if isinstance(message, TextReply | TextFile) and waiter is not None and not waiter.done():
-            if not (isinstance(message, TextReply) and self._answers_outstanding(message.text)):
-                waiter.set_result(message.text)
+        if waiter is not None and not waiter.done() and _is_structure_answer(message):
+            text = cast("TextReply | TextFile", message).text
+            if isinstance(message, TextReply) and self._answers_outstanding(text):
+                return  # a command's own reply (or a late one): never the file
+            waiter.set_result(text)
             return
         if isinstance(message, TextReply):
             self._route_text(message.text)
@@ -1663,8 +1738,10 @@ class MiniserverClient:
         answers it (protocol §3.5). On a live re-check (transport §7.7) a
         command's own LL reply can arrive in that window too; an ``LL`` envelope
         whose control word an outstanding command waits for is that command's
-        reply, never the file [P]. Anything else — an LL refusal of the file
-        request included — still answers the file request.
+        reply, never the file [P]. A late reply nobody waits for any more is
+        not the file either: it answers no file request, and
+        :func:`structure_answer_marker` reads only a JSON object as the file
+        (review m2, §3.4).
         """
         if not text.lstrip().startswith('{"LL"'):
             return False
@@ -1674,7 +1751,7 @@ class MiniserverClient:
             return False
         entry = self._router.match(reply)
         if entry is None:
-            return False
+            return True
         self._resolve(reply, entry)
         return True
 
@@ -2208,6 +2285,17 @@ async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
     except LoxoneError:
         return None
     return structure if structure.last_modified == marker else None
+
+
+def _is_structure_answer(message: Message) -> bool:
+    """Return whether ``message`` is a structure-file answer: a text body carrying a JSON object (review m2).
+
+    A text body under identifier 0 **or** 1 answers the request; an LL
+    envelope — a command's reply, a late one of a timed-out command included —
+    and any body that is not a JSON object are something else in the same
+    window, never the file (transport §3.4).
+    """
+    return isinstance(message, TextReply | TextFile) and structure_answer_marker(message.text) is not None
 
 
 def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:

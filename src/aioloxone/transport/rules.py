@@ -9,7 +9,9 @@ point, so a test pins it without a socket and a change to a rule is one edit:
   decision (transport §3.5, vectors ``initial-*``);
 * :func:`evaluate_predicate` — the read-back of contract §"State is unknown
   until confirmed" (transport §5.2, vectors ``verify-*``);
-* :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7).
+* :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7);
+* :func:`structure_answer_marker` — whether a text body answers an outstanding
+  structure-file request (transport §3.4, review m2).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ __all__ = [
     "fenc_value",
     "initial_tables_complete",
     "plan_dial",
+    "structure_answer_marker",
     "tls_port_for_upgrade",
 ]
 
@@ -216,3 +219,29 @@ def fenc_reply(reply: LLResponse, value: ReplyValue) -> LLResponse:
     else:
         dialect = Dialect.UPPER_CODE_STRING if upper else Dialect.LOWER_CODE_STRING
     return LLResponse(control=reply.control, code=reply.code, value=value, dialect=dialect)
+
+
+def structure_answer_marker(text: str) -> str | None:
+    """Return the ``lastModified`` of a text body that answers a structure request; else ``None``.
+
+    While the file request is outstanding, the Miniserver's answer is the whole
+    file as one text body, a JSON object (transport §3.4). Any other text that
+    arrives in that window is not the file [P — review m2]: an LL envelope
+    (a command's own reply, a late one of a timed-out command included) or any
+    body that is not a JSON object carries nothing to compare, and reading it
+    as the structure would end the pass on a body the Miniserver never meant
+    for the file request. The marker is the file's own top-level
+    ``lastModified`` when it is a string, else ``None`` (the pass then refuses
+    the body as it refuses a mismatching marker, §3.4).
+    """
+    stripped = text.lstrip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        document = json.loads(stripped)
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    marker = document.get("lastModified")
+    return marker if isinstance(marker, str) else None

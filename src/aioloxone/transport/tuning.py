@@ -20,6 +20,7 @@ __all__ = [
     "AUTH_ESCALATION_MIN_SECONDS",
     "BACKOFF_BASE_SECONDS",
     "BACKOFF_CAP_SECONDS",
+    "BACKOFF_RESET_MIN_SECONDS",
     "COMMAND_TIMEOUT",
     "DISPATCH_BACKLOG_WARN",
     "FILE_TIMEOUT",
@@ -75,9 +76,14 @@ HTTP_RETRY_BASE_DELAY: Final[float] = 1.0
 #: and the text table must both arrive (transport §3.5; the order is [I] LC-A.5-2) [P].
 INITIAL_TABLES_WINDOW: Final[float] = 5.0
 
-#: The largest websocket message accepted, in bytes (transport §6.5): above the
-#: biggest initial table a large synthetic house produces (protocol §10.4) [P].
-MAX_MESSAGE_SIZE: Final[int] = 5 * 1024 * 1024
+#: The largest websocket message accepted, in bytes (transport §6.5): it must hold
+#: the structure file, which rides the same socket as one text frame (transport
+#: §3.4) — a large project's file is several megabytes — and the biggest initial
+#: table a large synthetic house produces (protocol §10.4). 64 MiB leaves every
+#: observed file room by more than an order of magnitude while a runaway stream
+#: still cannot exhaust memory [P]; the largest file observed is **LC-P.7-1**
+#: (open: no file size has been recorded in this repository yet) [P].
+MAX_MESSAGE_SIZE: Final[int] = 64 * 1024 * 1024
 
 #: The largest device file one fetch may read (transport §5.7) [P].
 MAX_FETCH_BYTES: Final[int] = 8 * 1024 * 1024
@@ -93,6 +99,13 @@ BACKOFF_BASE_SECONDS: Final[float] = 1.0
 BACKOFF_CAP_SECONDS: Final[float] = 300.0
 JITTER_MIN: Final[float] = 0.5
 JITTER_MAX: Final[float] = 1.0
+
+#: Seconds a pass must stay connected before its ending counts as a new outage
+#: and the schedule starts over (transport §7.3, review M8): a pass that drops
+#: sooner keeps advancing it, so a flapping Miniserver cannot draw one full
+#: login per second. `close` 4004/4005 (`reset_backoff`) still reset at once:
+#: they are the device saying the outage is over. [P]
+BACKOFF_RESET_MIN_SECONDS: Final[float] = 60.0
 
 #: The transient-401 escalation window (transport §7.5): a credentials rejection
 #: during password login escalates to ``AUTH_REQUIRED`` only after at least this

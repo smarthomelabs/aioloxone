@@ -82,7 +82,7 @@ async def test_a_file_answer_that_is_not_the_structure_fails_the_pass(
     assert store.saved == []
     with pytest.raises(LoxoneConnectionError):
         _ = client.structure
-    assert [sent.command for sent in fake.sent][-1] == "data/LoxAPP3.json"
+    assert [sent.command for sent in fake.sent if sent.route == "data"] == ["data/LoxAPP3.json"]
     await eventually(lambda: fake.connections == 0)
 
 

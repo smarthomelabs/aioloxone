@@ -37,6 +37,7 @@ from aioloxone.errors import (
 )
 from aioloxone.protocol.framing import MessageType
 from aioloxone.testing import SWITCH_STATE_UUID, FakeMiniserver, Fault, LlCode401
+from aioloxone.transport import tuning
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 
 from .conftest import (
@@ -63,17 +64,25 @@ AUTH_REQUIRED = ConnectionState.AUTH_REQUIRED.value
 # ---------------------------------------------------------------- the retryable close rows
 
 
-@pytest.mark.parametrize("code", [1000, 1001, 1011, 1009, 1012, 1013])
+@pytest.mark.parametrize(
+    ("code", "flip_code"), [(1000, 1000), (1001, 1001), (1011, 1011), (1009, None), (1012, 1012), (1013, 1013)]
+)
 async def test_an_ordinary_close_reconnects_on_the_schedule(
-    code: int, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+    code: int, flip_code: int | None, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """Rows close 1000/1001/1006/1011, close 1009 and close 1012/1013: the plain schedule, the standard flip."""
+    """Rows close 1000/1001/1006/1011, close 1009 and close 1012/1013: the plain schedule, the standard flip.
+
+    A close 1009 is the one ending without a server close code when this client
+    drops the socket itself over an oversized frame (transport §6.5, review M4);
+    a Miniserver-sent 1009 is the exception and cannot tell its origin, so the
+    library reads it the same way and logs its bound once per outage (§9.1).
+    """
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_CODE, code=code)
     mark = live.mark()
     await live.back_off(1 * FACTOR)
     await live.connected()
-    assert live.seen == [("flip", RECONNECTING, None, code), ("flip", CONNECTED, None, None)]
+    assert live.seen == [("flip", RECONNECTING, None, flip_code), ("flip", CONNECTED, None, None)]
     routes = live.routes_since(mark)
     assert "authwithtoken" in routes  # the stored-token path: no password login on a reconnect
     assert "jdev/sys/getjwt" not in routes
@@ -478,7 +487,10 @@ async def test_two_hundred_reconnect_cycles_leave_nothing_behind(
     live = await start_live(fake, http, clients)
     for _ in range(200):
         await live.end_pass_with(Fault.CLOSE_1011)
-        await live.back_off(1 * FACTOR)
+        # A pass that drops right after CONNECTED keeps advancing the schedule
+        # (review M8); every 300 s this loop lets it stay up long enough to reset.
+        await live.back_off(live.client._supervisor.next_delay or 1 * FACTOR)
+        await live.clock.advance(tuning.BACKOFF_RESET_MIN_SECONDS)
         await live.connected()
     assert live.client.stats.reconnects == 200
     flips = [item for item in live.seen if item[0] == "flip"]
@@ -591,7 +603,8 @@ async def test_a_connected_pass_starts_a_new_401_window() -> None:
     clock = ManualClock()
     rejected = LoxoneInvalidCredentialsError(code=401)
     endings = [_ending(error=rejected) for _ in range(3)]
-    endings.append(_ending(error=rejected, connected=True))
+    # A pass that stayed up past the reset minimum is a new outage (transport §7.3, review M8).
+    endings.append(PassEnding(error=rejected, connected=True, connected_seconds=tuning.BACKOFF_RESET_MIN_SECONDS))
 
     async def run_pass() -> PassEnding:
         if endings:
@@ -729,7 +742,8 @@ async def test_a_first_pass_401_then_success_connects_without_auth_required(
     await live.connected()
     assert live.seen == [("flip", CONNECTED, None, None)]
     assert any(isinstance(event, TokenChanged) for event in live.events)
-    # The session is supervised from here like any other: a later drop reconnects.
+    # The session is supervised from here like any other: a later pass reconnects.
+    await live.clock.advance(tuning.BACKOFF_RESET_MIN_SECONDS)  # the first pass stayed up (§7.3, M8)
     await live.end_pass_with(Fault.CLOSE_1011)
     await live.back_off(FACTOR)
     await live.connected()

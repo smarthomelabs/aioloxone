@@ -795,6 +795,28 @@ class AuthMachine:
             return self._kill_locally()
         return self._note("input-in-wrong-state")
 
+    def forget_token(self) -> list[Action]:
+        """Discard the machine's token copy after a kill that could not be sent (transport §8.2, review M7).
+
+        ``request_kill`` answers ``input-in-wrong-state`` when the machine is
+        mid-refresh or mid-pass; the transport has no socket to carry the kill
+        in that case either, so the entry ages out on the server (auth §4.8).
+        The copy still held here must not survive as the next pass's
+        ``authwithtoken`` credential, which would present a token the caller has
+        removed. The state is left as it is — a running refresh finishes and its
+        reply is dropped, because the copy it would adopt is gone. On a machine
+        that already dropped its copy this is the no-op transition of
+        ``idle.kill-requested``; otherwise it is ``failed.kill-requested``.
+
+        Returns:
+            The same actions as ``request_kill`` on a token-less machine: an
+            ``Emit(TokenKilled)`` when a copy was discarded, else nothing.
+        """
+        self._diagnostics = ()
+        if self._token is None:
+            return []
+        return self._kill_locally()
+
     # -------------------------------------------------------------- transitions
 
     def _keyexchange_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:

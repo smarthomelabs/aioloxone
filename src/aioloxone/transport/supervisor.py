@@ -38,7 +38,7 @@ from aioloxone.transport.policy import (
     classify,
     reconnect_delay,
 )
-from aioloxone.transport.tuning import JITTER_MAX, JITTER_MIN
+from aioloxone.transport.tuning import BACKOFF_RESET_MIN_SECONDS, JITTER_MAX, JITTER_MIN
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -59,12 +59,16 @@ class PassEnding:
 
     Attributes:
         error: The library error that ended the pass (with its ``close_code``).
-        connected: Whether the pass reached ``CONNECTED`` before it ended — a
-            pass that did ends the previous outage, so the schedule starts over.
+        connected: Whether the pass reached ``CONNECTED`` before it ended.
+        connected_seconds: How long it then stayed connected, on the
+            supervisor's clock; ``None`` when it never reached ``CONNECTED``.
+            Only a pass connected for at least ``reset_min_seconds`` ends the
+            previous outage and starts the schedule over (review M8, §7.3).
     """
 
     error: LoxoneError
     connected: bool
+    connected_seconds: float | None = None
 
 
 class Flip(Protocol):
@@ -93,9 +97,11 @@ class Supervisor:
             reads its monotonic value.
         rng: The jitter source (transport §7.3): ``uniform(0.5, 1.0)`` scales
             each scheduled delay. Inject a seeded one in tests.
+        reset_min_seconds: Seconds a pass must stay connected before its ending
+            is a new outage that starts the schedule over (§7.3, review M8).
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the hooks are each one seam
         self,
         run_pass: Callable[[], Awaitable[PassEnding]],
         *,
@@ -103,6 +109,7 @@ class Supervisor:
         emit: Callable[[SessionEvent], Awaitable[None]],
         clock: Clock,
         rng: random.Random | None = None,
+        reset_min_seconds: float = BACKOFF_RESET_MIN_SECONDS,
     ) -> None:
         """Hold the hooks; nothing runs until :meth:`run`."""
         self._run_pass = run_pass
@@ -110,6 +117,7 @@ class Supervisor:
         self._emit = emit
         self._clock = clock
         self._rng = rng or random.Random()  # noqa: S311 - jitter spreads reconnects; it guards no secret
+        self._reset_min_seconds = reset_min_seconds
         self._task: asyncio.Task[object] | None = None
         self._closed = False
         self._stopped = False
@@ -194,7 +202,7 @@ class Supervisor:
         Raises:
             LoxoneError: the row is final; ``AUTH_REQUIRED`` was emitted first.
         """
-        if ending.connected:
+        if ending.connected and (ending.connected_seconds or 0.0) >= self._reset_min_seconds:
             self._start_outage()
         decision = self._escalate(classify(ending.error))
         policy = decision.policy
@@ -215,7 +223,13 @@ class Supervisor:
         return delay
 
     def _start_outage(self) -> None:
-        """Start a new outage: the schedule, the once-per-outage flags and the log set start over."""
+        """Start a new outage: the schedule, the once-per-outage flags and the log set start over.
+
+        Only a pass connected for ``reset_min_seconds`` is a new outage (§7.3,
+        review M8): a pass that flaps right after ``CONNECTED`` is the same
+        outage continuing, so its row still fires once and the schedule keeps
+        advancing.
+        """
         self._attempt = 0
         self._logged = set()
         self._slots_reported = False
