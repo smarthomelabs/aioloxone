@@ -93,19 +93,34 @@ def _verdicts(root: Path, interface_dir: Path, *keys: str) -> list[Any]:
     return list(interface_check.check_modules(list(keys) or ["aioloxone/m.py"], interface_dir=interface_dir, root=root))
 
 
+@pytest.fixture(scope="module")
+def default_snapshot(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The snapshot of the default synthetic package, generated once per module.
+
+    ``generate_stubs`` shells out to ``stubgen``, which costs about a second per
+    call, and every test below starts from the same ``MODULE_SOURCE``: the
+    snapshot is identical for all of them, so it is generated once and read by
+    each. A test that judges a *different* source (the changed base class) or
+    that measures generation itself still calls ``_snapshot`` on its own root.
+    """
+    return _snapshot(_package(tmp_path_factory.mktemp("interface-default")))
+
+
 def _problems(verdicts: list[Any]) -> str:
     return "\n".join(problem for verdict in verdicts for problem in verdict.problems)
 
 
-def test_an_unchanged_module_keeps_its_interface(tmp_path: Path) -> None:
+def test_an_unchanged_module_keeps_its_interface(tmp_path: Path, default_snapshot: Path) -> None:
     root = _package(tmp_path)
-    verdicts = _verdicts(root, _snapshot(root))
+    verdicts = _verdicts(root, default_snapshot)
     assert [verdict.status for verdict in verdicts] == ["ok"]
 
 
-def test_a_removed_public_function_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_removed_public_function_exits_one(
+    tmp_path: Path, default_snapshot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").write_text(
         MODULE_SOURCE.replace("def gone(x: str) -> str:\n    return x\n\n", ""), encoding="utf-8"
     )
@@ -115,9 +130,9 @@ def test_a_removed_public_function_exits_one(tmp_path: Path, monkeypatch: pytest
     assert interface_check.main([str(root / "src" / "aioloxone" / "m.py"), "--interface-dir", str(interface_dir)]) == 1
 
 
-def test_a_changed_parameter_exits_one(tmp_path: Path) -> None:
+def test_a_changed_parameter_exits_one(tmp_path: Path, default_snapshot: Path) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").write_text(
         MODULE_SOURCE.replace("def changed(a: int) -> int:", "def changed(a: int, scale: int = 2) -> int:"),
         encoding="utf-8",
@@ -127,9 +142,9 @@ def test_a_changed_parameter_exits_one(tmp_path: Path) -> None:
     assert "changed: changed" in _problems(verdicts)
 
 
-def test_a_changed_dataclass_field_exits_one(tmp_path: Path) -> None:
+def test_a_changed_dataclass_field_exits_one(tmp_path: Path, default_snapshot: Path) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").write_text(
         MODULE_SOURCE.replace("    size: int", "    size: float"), encoding="utf-8"
     )
@@ -145,10 +160,10 @@ def test_a_changed_base_class_exits_one(tmp_path: Path) -> None:
 
 
 def test_an_added_name_is_reported_not_failed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, default_snapshot: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").write_text(
         MODULE_SOURCE + "\n\ndef added(x: int) -> int:\n    return x\n", encoding="utf-8"
     )
@@ -160,9 +175,9 @@ def test_an_added_name_is_reported_not_failed(
     assert "additions" in capsys.readouterr().out
 
 
-def test_a_deleted_module_fails_a_directory_scan(tmp_path: Path) -> None:
+def test_a_deleted_module_fails_a_directory_scan(tmp_path: Path, default_snapshot: Path) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").unlink()
     verdicts = interface_check.check_modules(
         interface_check.lane_files([root / "src" / "aioloxone"], interface_dir=interface_dir),
@@ -172,18 +187,18 @@ def test_a_deleted_module_fails_a_directory_scan(tmp_path: Path) -> None:
     assert "removed module: aioloxone/m.py is gone from src/" in _problems(verdicts)
 
 
-def test_a_new_module_without_a_snapshot_is_an_addition(tmp_path: Path) -> None:
+def test_a_new_module_without_a_snapshot_is_an_addition(tmp_path: Path, default_snapshot: Path) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "n.py").write_text("VALUE = 1\n", encoding="utf-8")
     verdicts = interface_check.check_modules(["aioloxone/n.py"], interface_dir=interface_dir, root=root)
     assert verdicts[0].ok is True
     assert any("new module" in note for note in verdicts[0].notes)
 
 
-def test_json_report_names_the_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_json_report_names_the_drift(tmp_path: Path, default_snapshot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _package(tmp_path)
-    interface_dir = _snapshot(root)
+    interface_dir = default_snapshot
     (root / "src" / "aioloxone" / "m.py").write_text(
         MODULE_SOURCE.replace("def gone(x: str) -> str:\n    return x\n\n", ""), encoding="utf-8"
     )

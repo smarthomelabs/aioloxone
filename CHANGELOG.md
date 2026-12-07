@@ -290,6 +290,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   their own events were delivered; a test that pushes a value and reads its
   subscriber's output must yield to the event loop first. Delivery logs one
   warning when 10,000 events wait for a slow callback.
+- The test suite is about a minute and a half faster. The R.3 gate worlds, the
+  provenance fingerprint corpus and the interface stub snapshot are built once
+  per session instead of once per test, and the patch-path plugin tests drive
+  one long-lived node process instead of one per patch. No assertion moved and
+  no test was lost; the one proof that needs twenty real dispatches is marked
+  `slow` and still runs in CI's macOS jobs.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a

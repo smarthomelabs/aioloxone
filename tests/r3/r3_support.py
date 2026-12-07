@@ -254,6 +254,24 @@ def read_lane_json(lane: Path) -> dict[str, object]:
     return manifest
 
 
+def copy_prepared(src: Path, dest: Path, *, skip: Sequence[str] = ()) -> Path:
+    """Copy a scratch tree that was prepared once into a private tree for one test.
+
+    Several R.3 worlds take seconds to build (materialise a patch chain, commit a
+    synthetic repository, dispatch a lane) and every byte of that is identical
+    across the tests that use it, so the suite builds one prepared tree per
+    session and hands each test this copy. Mode bits are preserved (the
+    materialised scripts must stay executable) and symlinks are copied as links
+    (a synthetic repository plants them, and a dereferenced one is a git
+    typechange that dirties every status the tests read). Git stores are copied
+    whole, so the copy answers exactly what a fresh build would. Directories
+    named in *skip* are volatile — TMPDIR scratch lists and fingerprint caches —
+    and each run recreates them under its own root.
+    """
+    ignore = shutil.ignore_patterns(*skip) if skip else None
+    return shutil.copytree(src, dest, symlinks=True, ignore=ignore)
+
+
 # --------------------------------------------------------------------------
 # git helpers (fully synthetic identity; never the owner's config)
 # --------------------------------------------------------------------------
@@ -1109,6 +1127,11 @@ def plant_gate_tools(scratch_scripts: Path, shared: Path) -> None:
     git_commit(shared, "-q", "-m", "the gate toolchain and a resolvable project")
 
 
+def reference_checkout(root: Path) -> Path:
+    """Where :func:`synthetic_reference` plants the throw-away reference checkout."""
+    return root / "home" / "github" / "PyLoxone"
+
+
 def synthetic_reference(root: Path) -> tuple[Path, str]:
     """A throw-away reference checkout under ``<root>/home/github/``.
 
@@ -1119,7 +1142,7 @@ def synthetic_reference(root: Path) -> tuple[Path, str]:
     repository under test, and points ``HOME`` at its parent. Returns the
     checkout and the sha to pin (``AILOXONE_REFERENCE_COMMIT``).
     """
-    repo = root / "home" / "github" / "PyLoxone"
+    repo = reference_checkout(root)
     body = repo / "custom_components" / "loxone"
     body.mkdir(parents=True, exist_ok=True)
     (body / "legacy_bridge.py").write_text(
