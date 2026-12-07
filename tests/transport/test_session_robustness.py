@@ -33,9 +33,12 @@ import pytest
 
 from aioloxone.contract import ConnectionState
 from aioloxone.errors import LoxoneProtocolError
-from aioloxone.protocol.messages import TextReply
+from aioloxone.protocol.auth import AuthMachine
+from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.messages import Message, TextReply
 from aioloxone.structure import parse_structure
-from aioloxone.testing import FakeMiniserver, Fault, default_structure
+from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
+from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient, tuning
 from aioloxone.transport import session as session_module
 from aioloxone.transport.rules import structure_answer_marker
@@ -53,6 +56,12 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning:aiohttp")
 
 #: Every awaited body runs under this bound, so a regression fails instead of hanging.
 LIMIT = 10.0
+
+#: The file the re-check test asks for: any route answers the window's request (the fake takes the text).
+CONTROL_FILE = "data/LoxAPP3.json"
+
+#: The fake's ``modifications`` global state (structure SR-3.3), pushed by the re-check test.
+MODIFICATIONS_UUID = "0a0b0c0d-0001-0002-01020304050607ff"
 
 #: The old structure bound the review measured a 6.28 MB file against (M4).
 OLD_BOUND = 5 * 1024 * 1024
@@ -164,6 +173,31 @@ async def test_m5_a_raising_store_survives_a_supervised_change(
         await finish(live)
 
 
+async def test_m5_a_raising_store_write_during_a_live_recheck_keeps_the_session(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A live re-check saves the changed document in the pass itself: its store failure ends nothing."""
+    async with asyncio.timeout(LIMIT * 4):
+        structure = default_structure()
+        structure["globalStates"] = {"modifications": MODIFICATIONS_UUID}
+        states = {**default_states(), MODIFICATIONS_UUID: 0.0}
+        fake: FakeMiniserver = await fake_factory(spec_config(structure=structure, states=states))
+        store = FlakyStore(save=OSError("disk full"))
+        live = await start_live(fake, http, clients, structure_store=store)
+        document = fake.config.resolved_structure()
+        document["lastModified"] = "2026-02-02T02:02:02"
+        fake.config.structure_text = json.dumps(document)
+        fake.set_last_modified("2026-02-02T02:02:02")
+        mark = live.mark()
+        fake.push(MODIFICATIONS_UUID, 1.0)  # the signal arrives on the live socket
+        await eventually(lambda: "data" in live.routes_since(mark))
+        await live.client._barrier()
+        assert live.client.state is ConnectionState.CONNECTED  # the store failure ended nothing
+        assert live.client.structure.last_modified == "2026-02-02T02:02:02"
+        assert not store.saved
+        await finish(live)
+
+
 # ---------------------------------------------------------------- M4: the frame bound is sized for the file
 
 
@@ -227,35 +261,56 @@ async def test_m1_an_unchanged_marker_is_neither_parsed_nor_reapplied(
 # ---------------------------------------------------------------- m2: only a structure-shaped body answers
 
 
-class _FileReplyProbe:
-    """Drive the pump's file window directly: a text body arrives while a file request is outstanding."""
+class _FileWindow:
+    """Open the session's file window around one request, answered through the real pump (review m2).
+
+    The window is ``_fetch_file``'s own: it creates the waiter, sets
+    ``_file_waiter``, sends and awaits. A stalled fake keeps the send from
+    completing, so the window is observed between its two steps without
+    touching a private name of the test.
+    """
 
     def __init__(self, client: MiniserverClient) -> None:
         self.client = client
-        self.waiter: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self.request = asyncio.create_task(client._fetch_file(CONTROL_FILE))
 
-    async def answer(self, text: str) -> None:
-        self.client._file_waiter = self.waiter
-        try:
-            await self.client._handle_message(TextReply(text=text))
-        finally:
-            self.client._file_waiter = None
+    async def open(self) -> None:
+        await eventually(lambda: self.client._file_waiter is not None)  # the waiter exists beside the request task
+        await asyncio.sleep(0)  # the request task took its send step and waits on the stalled socket
+
+    async def deliver(self, text: str) -> list[Message]:
+        body = text.encode()
+        frame = encode_header(MessageType.TEXT, body) + body  # the header declares its own body's length
+        completed = self.client._decoder.feed(frame)  # header and body in one message, as the fake sends them
+        for message in completed:
+            await self.client._handle_message(message)  # the pump's one routing step
+        return completed
 
 
-async def test_m2_a_late_missed_reply_never_becomes_the_structure(
+async def test_m2_an_envelope_carrying_structure_keys_never_becomes_the_structure(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """An LL reply nobody waits for does not answer the file request; a structure-shaped body does."""
+    """A text body carrying an ``LL`` key is a reply, never the file, whatever else it carries (transport §3.4)."""
     async with asyncio.timeout(LIMIT):
         client = make_client(fake, http)
         clients.append(client)
         await client.connect()
-        probe = _FileReplyProbe(client)
-        await probe.answer('{"LL": {"control": "dev/sps/io/abc/on", "value": "0", "Code": "200"}}')
-        assert not probe.waiter.done()  # a late reply of a timed-out command is not the file
-        await probe.answer(f'{{"lastModified": "{fake.last_modified}", "controls": {{}}, "msInfo": {{}}}}')
-        assert probe.waiter.done()
-        assert "lastModified" in probe.waiter.result()
+        fake.inject(Fault.STALL)  # the request's own send never completes: the window is held open
+        window = _FileWindow(client)
+        await window.open()
+        # A body a helper that only reads the marker would take as the file.
+        envelope = (
+            '{"LL": {"control": "dev/sps/io/abc/on", "value": "", "Code": "200"}, '
+            f'"lastModified": "{fake.last_modified}"}}'
+        )
+        completed = await window.deliver(envelope)
+        assert [type(message).__name__ for message in completed] == ["TextReply"]  # the pump did see it
+        seen = completed[0]
+        assert isinstance(seen, TextReply)
+        assert "lastModified" in seen.text  # it carried the marker the wrong reading would trust
+        assert not window.request.done()  # the late reply of a timed-out command is not the file (review m2)
+        await window.deliver(f'{{"lastModified": "{fake.last_modified}", "controls": {{}}, "msInfo": {{}}}}')
+        assert (await window.request).startswith('{"lastModified"')
 
 
 @pytest.mark.parametrize(
@@ -264,9 +319,10 @@ async def test_m2_a_late_missed_reply_never_becomes_the_structure(
         ('{"lastModified": "1", "msInfo": {}}', "1"),
         ('{"controls": {}}', None),
         ('{"LL": {"control": "", "value": "x", "Code": "200"}}', None),
+        ('{"LL": {"control": "", "value": "x", "Code": "200"}, "lastModified": "1"}', None),
         ("not json", None),
     ],
-    ids=["structure", "no-marker", "ll-envelope", "unparsable"],
+    ids=["structure", "no-marker", "ll-envelope", "unparsable", "envelope-with-marker"],
 )
 def test_m2_structure_answer_marker_is_the_one_rule(text: str, marker: str | None) -> None:
     """One pure helper decides what answers a file request (§3.4); these vectors pin the four shapes."""
@@ -276,22 +332,32 @@ def test_m2_structure_answer_marker_is_the_one_rule(text: str, marker: str | Non
 # ---------------------------------------------------------------- M7: the kill takes the lock and reports
 
 
-async def test_m7_a_kill_while_a_refresh_is_in_flight_is_not_a_false_success(
+async def test_m7_a_kill_under_the_auth_lock_sends_the_kill_and_reports(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """Kill during a refresh waits for the auth lock, sends the kill and reports it."""
+    """The kill runs inside the lock a refresh holds: it waits, sends ``killtoken`` and reports ``True``."""
     async with asyncio.timeout(LIMIT):
         client = make_client(fake, http)
         clients.append(client)
         await client.connect()
         issued = client.token
         assert issued is not None
-        async with client._auth_lock:  # a refresh holds the lock
-            kill = asyncio.create_task(client.kill_token())
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-            assert not kill.done()
-        assert await kill is True
+        started = asyncio.Event()
+        real = AuthMachine.request_kill
+
+        def watched(machine: AuthMachine, now: Any) -> list[Any]:
+            started.set()
+            return real(machine, now)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(AuthMachine, "request_kill", watched)
+            async with client._auth_lock:  # a refresh holds the lock
+                kill = asyncio.create_task(client.kill_token())
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                assert not kill.done()
+                assert not started.is_set()  # requested only once the lock is free (review M7)
+            assert await kill is True
         assert "jdev/sys/killtoken" in _routes(fake)
         assert issued.token in fake.revoked_tokens
         assert client.token is None
@@ -300,21 +366,28 @@ async def test_m7_a_kill_while_a_refresh_is_in_flight_is_not_a_false_success(
 async def test_m7_a_kill_without_a_socket_forgets_the_token_and_reports(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """No socket to carry the kill: the token is forgotten locally and the result says it was not sent."""
+    """No socket to carry the kill: the token is forgotten locally, and a later connect() does not present it."""
     async with asyncio.timeout(LIMIT):
-        live = await start_live(fake, http, clients)
-        issued = live.client.token
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()  # stops right after the structure: no keepalive, no watchdog
+        issued = client.token
         assert issued is not None
-        fake.inject(Fault.NO_REPLIES)
-        await live.clock.advance(tuning.KEEPALIVE_INTERVAL * 4)  # the watchdog ends the pass: no close code
-        await eventually(lambda: live.client.state is ConnectionState.RECONNECTING)
-        assert live.client.token is not None  # auth §8.3: a lost pass keeps the stored token
-        result = await live.client.kill_token()  # the machine still holds it; there is no open socket for a pass
-        assert result is False
-        assert live.client.token is None  # never presented as revoked while the machine still held it
+        mark = len(fake.sent)
+        fake.inject(Fault.DROP_TCP)  # the kill's own command meets a dead socket: the machine keeps AUTHENTICATED
+        assert await client.kill_token() is False
+        assert client.token is None  # never presented as revoked while the machine still held it
         assert "jdev/sys/killtoken" not in _routes(fake)
-        assert issued.token not in fake.revoked_tokens
-        await finish(live)
+        assert "jdev/sys/killtoken" not in [sent.route for sent in fake.sent[mark:]]
+        sent = len(fake.sent)
+        await client.connect()  # a session whose machine was forgotten logs in anew, never with the old token
+        routes = [item.route for item in fake.sent[sent:] if item.route != "keepalive"]
+        assert "authwithtoken" not in routes
+        assert "jdev/sys/getjwt" in routes
+        assert fake.issued_tokens[-1] != issued.token
+        assert client.token is not None
+        assert client.token.token != issued.token
+        await client.close()
 
 
 # ---------------------------------------------------------------- M8: the back-off resets after a minimum time

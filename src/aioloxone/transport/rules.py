@@ -230,7 +230,8 @@ def structure_answer_marker(text: str) -> str | None:
     (a command's own reply, a late one of a timed-out command included) or any
     body that is not a JSON object carries nothing to compare, and reading it
     as the structure would end the pass on a body the Miniserver never meant
-    for the file request. The marker is the file's own top-level
+    for the file request. A body carrying an ``LL`` key is an envelope, even
+    when it also carries structure-shaped keys, and is never the file. The marker is the file's own top-level
     ``lastModified`` when it is a string, else ``None`` (the pass then refuses
     the body as it refuses a mismatching marker, §3.4).
     """
@@ -241,7 +242,7 @@ def structure_answer_marker(text: str) -> str | None:
         document = json.loads(stripped)
     except ValueError:
         return None
-    if not isinstance(document, dict):
-        return None
+    if not isinstance(document, dict) or "LL" in document:
+        return None  # an LL envelope with structure-shaped keys is still a reply, never the file
     marker = document.get("lastModified")
     return marker if isinstance(marker, str) else None

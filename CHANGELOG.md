@@ -114,8 +114,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (`True`) or only forgotten locally (`False`). It waits for a running token
   refresh instead of quietly doing nothing, and a token that could not be
   killed is never used by a later connection.
-- A structure change during a reconnect no longer ends the connection because
-  a late reply of an earlier command was taken for the structure file.
+- A text body that carries an `"LL"` envelope is never taken for the structure
+  file, even when it also carries the marker a structure has, so a late reply
+  of an earlier command can no longer be parsed as the structure.
 - A Miniserver that drops the connection right after it connected no longer
   makes the client log in again every second: the reconnect delay only starts
   over after 60 s of a connected session.
