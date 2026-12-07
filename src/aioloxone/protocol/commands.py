@@ -563,14 +563,19 @@ def _ios_uuid(segments: tuple[str, ...], position: int) -> str:
     ``routing-ios-without-hash-keys-on-uuid`` — and keying that reply on the
     *action* word would fold every control of one type together, the collision
     §7.4a exists to prevent. So: the documented slot when it holds a uuid, then a
-    uuid-shaped segment after it, then ``unroutable-control``. The reading is
+    uuid-shaped segment after it, then ``unroutable-control``. An **empty**
+    documented slot is refused like ``io``'s slot read (§7.4a slots are
+    positional, so an empty slot promotes nothing): the shape scan must not
+    select a uuid that sits behind an empty slot (L.7d), so it runs only from a
+    slot that is absent or holds no uuid, never past an empty one. The reading is
     positional only: no secret is compared by value and no segment is echoed in an
     error (§9.1).
     """
-    for candidate in (segments[position : position + 1], segments[position + 1 :]):
-        for segment in candidate:
-            if _is_uuid_text(segment):
-                return segment.lower()
+    if position < len(segments) and not segments[position]:
+        raise _unroutable()
+    for segment in segments[position:]:
+        if _is_uuid_text(segment):
+            return segment.lower()
     raise _unroutable()
 
 

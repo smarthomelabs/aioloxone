@@ -375,7 +375,11 @@ collapses empty segments (the four L.7b tolerance rows keep passing);
 `correlation_key` reads the uuid slot at `word_index + 1` (`io`) or
 `word_index + 2` (`ios`) from that same result, so an empty slot is read as
 empty and refused `unroutable-control` — restoring the pre-`0e0b6a9`
-refusal — and `_is_dev_prefixed` (the recomputed offset) is gone.
+refusal [L.7d correction: at this round the refusal was implemented for
+`io`'s positional slot read only; the `ios` shape scan still selected a
+later uuid behind an empty documented slot, which the L.7c review's probe
+confirmed — refused like `io` since L.7d] — and `_is_dev_prefixed` (the
+recomputed offset) is gone.
 
 Tests:
 

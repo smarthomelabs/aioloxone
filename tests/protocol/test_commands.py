@@ -743,6 +743,10 @@ DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
     (f"dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),  # [P shape of §6.1]
     (f"jdev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
     (f"salt/4f3a/dev/sps/ios/VISU-HASH-PLACEHOLDER/{UUID}/on", "ios", f"ios:{UUID.lower()}"),
+    # An empty uuid slot on the secured route is refused like io's (§7.4a
+    # slots are positional): the shape scan behind the documented slot must
+    # not select the uuid of a later slot (L.7d).
+    (f"dev/sps/ios/VISU-HASH-PLACEHOLDER//{UUID}", "ios", "raise:unroutable-control"),
     # Step 1 envelopes in place and stacked: one path wrapped by both the
     # ``salt`` and the ``nextSalt`` envelope is this library's tolerance
     # [P — the documented shapes carry one envelope alone (D v16 p. 9 and
