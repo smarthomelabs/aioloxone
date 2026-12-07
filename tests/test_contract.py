@@ -268,6 +268,32 @@ def test_command_refuses_an_action_that_is_not_text(not_text: object) -> None:
     assert isinstance(caught.value, ValueError), "a caller guarding on ValueError keeps working"
 
 
+#: A synthetic secret planted inside rejected action data; it must never reach exception text.
+PLANTED_MARKER = "synthetic-planted-token-7f3a"
+
+
+@pytest.mark.parametrize(
+    ("rejected", "type_name"),
+    [
+        ({"token": PLANTED_MARKER}, "dict"),
+        (PLANTED_MARKER.encode(), "bytes"),
+        ([PLANTED_MARKER], "list"),
+    ],
+)
+def test_the_action_refusal_never_echoes_the_rejected_value(rejected: object, type_name: str) -> None:
+    """The refusal names the input *type* only, never its contents (review P.11b item 1).
+
+    ``Command`` is built for secured writes too, so an action that is not text
+    may be a caller's mistake carrying a code or a token; ``repr`` of it in the
+    message would copy that into every log line the exception reaches.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        Command(uuid=UUID, action=cast("str", rejected))
+    surfaces = [str(caught.value), repr(caught.value), *map(str, caught.value.args)]
+    assert all(PLANTED_MARKER not in text for text in surfaces)
+    assert caught.value.args[0] == f"Command.action must be text, got {type_name}"
+
+
 def test_contract_dataclasses_are_frozen_and_hashable() -> None:
     """Subscribers receive immutable objects; hashing keeps them shareable."""
     objects = [
