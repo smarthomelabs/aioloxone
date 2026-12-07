@@ -66,24 +66,26 @@ plain callable; calling it twice is allowed and does nothing.
 
 ### Callback rule
 
-Every `cb` is a plain callable **run in the event loop**. It must not block.
-A callback that raises an ordinary exception never ends the session:
-`_invoke` catches `Exception` — not `BaseException`, so a cancellation
-propagates and ends the delivery — logs the fixed line `a subscriber
-callback raised; delivery continues` with `exc_info=True` — so the
-traceback, including whatever the exception's own message says — and
-carries on delivering to the other subscribers. The line is logged **once
-per callback** (the session remembers a failed callback by identity) and
-not again for that callback's later failures. There is **no redaction step
-on the exception text**: the library does not rewrite a third party's
-message, so a callback must not put a token, a password or a device
-identifier into the exception it raises. Callbacks must not mutate what they receive: every object the
-contract passes out is a frozen dataclass. Callbacks may be sync or async:
-the implementation calls the callback and awaits whatever it returns only
-when that result is awaitable (`inspect.isawaitable`), so an `async def`
-callback is awaited and a sync callback returning a plain value is not.
-(A sync callback that *returns* an awaitable — a coroutine object, a task —
-is awaited too; the test is the returned value, never the function's kind.)
+Every `cb` is a plain callable run in the event loop, by one delivery task
+per session, in the order the events happened. A callback may be sync or
+async. If calling it returns an awaitable, the awaitable is awaited before
+the next delivery. The check is on what the call returns, not on the
+callable. Any other return value is ignored. A callback may await any
+operation of the session it subscribed to: `command()`,
+`secured_command()`, `close()`, and the rest. A slow callback delays later deliveries, never the
+connection. Exceptions raised by a callback are logged (redacted) once per
+callback, by the subscriber's registration number and, for a built-in, `asyncio` or
+`aioloxone` exception, its type name only (no text the consumer can write),
+and never
+end the session. Callbacks must not mutate what they receive: every object
+the contract passes out is a frozen dataclass. While a callback runs, the
+session's own reads (`state`, `snapshot()`, `structure`) may already show
+newer values than the event it was given, never older ones. A state
+callback (`subscribe(uuid, cb)`) receives the values applied after it
+subscribed: a value already applied — and so already in `snapshot()` — is
+not replayed to it, so seeding from `snapshot()` and then subscribing never
+goes backwards. An event callback receives every event still waiting for
+delivery when it subscribes, in order.
 
 ## Lifecycle
 
@@ -105,8 +107,8 @@ is awaited too; the test is the returned value, never the function's kind.)
   exchange, authentication, the version token and the structure (cached by
   `lastModified`). It raises `LoxoneAuthError` / `LoxoneConnectionError`;
   after a raise nothing keeps running. It sends no
-  `enablebinstatusupdate`, delivers nothing to any subscriber and emits no
-  `ConnectionChanged`.
+  `enablebinstatusupdate` and emits no `ConnectionChanged`; the one thing it
+  delivers is the login's `TokenChanged`, before it returns or raises.
 - `start_updates()` arms the push stream: `enablebinstatusupdate`, then the
   pass's first `ConnectionChanged(CONNECTED)` once the initial tables are in
   (§Ordering guarantees 1). It is idempotent; once called, every later
@@ -128,6 +130,17 @@ is awaited too; the test is the returned value, never the function's kind.)
   see a raw socket error; they see `RECONNECTING` and later `CONNECTED`
   again.
 - `close()` is idempotent and latches: a closed session stays closed.
+- `close()` never swallows its caller's cancellation. When it returns
+  normally, `ConnectionChanged(CLOSED)` has been delivered. Called from
+  inside a callback, it returns once the connection is closed, and
+  `ConnectionChanged(CLOSED)` follows after that callback returns. A
+  `close()` that is cancelled still finishes closing the connection, but
+  the events not yet delivered, `CLOSED` included, are dropped.
+- `close()` is the awaited shutdown. Awaited outside a callback, it
+  returns only after every task the session started has ended. A host
+  that shuts down by cancelling background tasks without awaiting them
+  awaits `close()` in its own stop hook; cancelling `run()` alone is not
+  an awaited shutdown.
 - `AUTH_REQUIRED` means stored credentials or the token can no longer
   work; an `AuthRequired` event names the machine-readable reason.
   The consumer's job is a reauthentication flow, not a retry.

@@ -104,6 +104,62 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- A subscriber callback can now await the session it subscribed to.
+  Callbacks run in one delivery task per session instead of inside the
+  connection, so awaiting `close()` from a callback no longer deadlocks the
+  session, and awaiting `command()` or `secured_command()` from a callback
+  no longer times out because the reply was never read. A slow callback
+  delays only later callbacks, never the keepalive or command replies.
+- `close()` no longer swallows its caller's cancellation: a `close()`
+  inside `asyncio.timeout(...)` now raises `TimeoutError` when the timeout
+  fires. The connection is still closed, but the callback that was running
+  is cancelled and the events not yet delivered, the final
+  `ConnectionChanged(CLOSED)` included, are dropped.
+- `close()` awaited from a callback now returns as soon as the connection
+  is closed; `ConnectionChanged(CLOSED)` is delivered after that callback
+  returns, as the last event. A second or concurrent `close()` now returns
+  only once the session is fully closed.
+- A second `connect()` called while the first is still connecting now waits
+  for it and returns only once the structure is readable, or raises the
+  same error the first call raises. Before, it returned at once with no
+  structure and reset the shared login-failure ledger.
+- A callback that raises is logged by its name and the exception type
+  only. The exception's message and traceback are no longer logged, so a
+  token a callback put into its error cannot reach the log.
+- A callback that cancels its own task no longer stops delivery for every
+  other subscriber, and a cancelled `close()` no longer lets the remaining
+  subscribers of the event in hand run.
+- A subscriber that reads `snapshot()` and then subscribes no longer
+  receives older values that were still waiting for delivery, so an entity
+  that rebinds after a structure change cannot briefly show a stale value.
+- Concurrent `run()` and `connect()` calls on a first-pass login refusal
+  now behave the same whichever came first: `connect()` applies its retry
+  window once, `run()` keeps retrying with one reconnect loop, and
+  `close()` stops everything. Before, two `run()` calls could leave a
+  reconnect loop running after `close()`.
+- `close()` called in the same moment a reconnect was due no longer lets
+  that reconnect start, and once `state` reads `CLOSED` no task of the
+  session is left unless a callback is still running.
+- `close()` is now documented as the awaited shutdown: awaited outside a
+  callback, it returns only after every task the session started has
+  ended. A host that cancels `run()` at shutdown without awaiting it, as
+  Home Assistant does, must await `close()` in its own stop hook.
+- A callback whose name cannot be read safely no longer stops delivery.
+  The log line names a failing callback from its code or its type only and
+  never calls into the callback object, so a callable whose attribute
+  lookup raises can no longer skip other subscribers or put its text into
+  asyncio's error log.
+- A `connect()` called just as a `run()` first pass was refused with 401
+  now reports that refusal instead of starting a second first pass that
+  `run()`'s retry loop would orphan.
+- After a cancelled first `start_updates()`, the retry delivers its events
+  only once the cancelled callback has finished its cleanup, and that
+  callback can no longer let the retry's `connect()` or `start_updates()`
+  return before their events were delivered.
+- A failed first `start_updates()` can be retried after a new `connect()`,
+  and it raises only after the events its pass queued were delivered. A
+  repeated `connect()` or `start_updates()` on a live session returns at
+  once instead of waiting behind unrelated callbacks.
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say
@@ -226,6 +282,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   reported), and `Anonymiser.self_check` an optional `structure=` (the
   structure output, always validated from its root). Both are keyword-only
   additions; existing calls keep working.
+- Callbacks are delivered from a queue after the connection has applied
+  each value, so inside a callback `state`, `snapshot()` and `structure` may
+  already show a newer value than the event being delivered, never an older
+  one. A `StructureChanged` callback sees the announced structure or a later
+  one. `connect()`, `start_updates()` and `close()` still return only after
+  their own events were delivered; a test that pushes a value and reads its
+  subscriber's output must yield to the event loop first. Delivery logs one
+  warning when 10,000 events wait for a slow callback.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a

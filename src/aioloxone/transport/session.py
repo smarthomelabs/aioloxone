@@ -23,8 +23,12 @@ Task layout (transport §1.3): one session task runs the passes and, between
 them, the supervisor. Each pass runs **inline** in that task and owns an
 ``asyncio.TaskGroup`` whose children are the receive loop, the watchdog, the
 keepalive loop and the token-refresh loop (plus a live structure re-check when
-the ``modifications`` state moves). ``close()`` cancels the session task, the
-group cancels its children, and nothing is left behind.
+the ``modifications`` state moves). Subscriber callbacks run in a third kind
+of task, the **dispatcher** (transport §4.4): a sibling of the session task
+that drains one FIFO queue, so no callback ever runs inside a pass. ``close()``
+runs one shared teardown task that cancels the session task (the group cancels
+its children); the dispatcher returns once its queue is empty and no session
+task is alive, and nothing is left behind (§7.6).
 
 Logging (transport §9): command lines go through
 :func:`aioloxone.protocol.commands.command_for_log` only; no host, serial,
@@ -34,17 +38,20 @@ token, key, salt, hash, secured detail or structure content is logged.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import contextlib
+import contextvars
 import functools
 import inspect
 import json
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
+from aioloxone import errors as _errors
 from aioloxone.contract import (
     Command,
     CommandResult,
@@ -158,6 +165,64 @@ _CODE_OK: Final[int] = 200
 _LL_UNAUTHORISED: Final[int] = 401
 _CALLBACK = Callable[[Any], Any]
 
+#: The session whose dispatcher is running the current callback (transport §4.4.6).
+#: Set around each callback call; every task a callback creates inherits it.
+_DISPATCHING: Final[contextvars.ContextVar[object | None]] = contextvars.ContextVar(
+    "aioloxone_dispatching", default=None
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _StateDelivery:
+    """One queued state value; its subscribers are read when it is delivered (transport §4.4.2)."""
+
+    uuid: str
+    value: StateValue
+
+
+#: One dispatch queue item: a state value, a contract event, or a barrier marker (transport §4.4.6).
+type _Item = _StateDelivery | SessionEvent | asyncio.Future[None]
+
+
+@dataclass(eq=False, slots=True)
+class _Subscription:
+    """One registration (transport §4.4.2): its callback, and the queue position its state values start after.
+
+    Identity is the registration, never the callable: the same callable
+    registered twice is two subscriptions, and an unsubscribe handle ends
+    only its own.
+    """
+
+    callback: _CALLBACK
+    since: int
+    number: int = 0
+    active: bool = True
+
+
+@dataclass(eq=False, slots=True)
+class _Bootstrap:
+    """One first pass in progress, shared by every concurrent ``connect()`` and ``run()`` (transport §3.7).
+
+    Attributes:
+        outcome: The pass's own result: ``None``, or its unjudged error.
+        delivered: The one barrier marker enqueued when the outcome was
+            settled; every participant waits for it (§4.4.6).
+        cancelled: The caller running the pass was cancelled.
+        judged: ``connect()``'s §7.5 judgement already ran for this pass.
+        verdict: What every ``connect()`` participant raises, once judged.
+        runners: The ``run()`` calls taking part. While one does, a 401
+            outcome keeps the bootstrap published until ``run()`` has handed
+            it to the supervisor, so a ``connect()`` arriving in between joins
+            it instead of starting a second first pass (review P.6b item 2).
+    """
+
+    outcome: asyncio.Future[None]
+    delivered: asyncio.Future[None] | None = None
+    cancelled: bool = False
+    judged: bool = False
+    verdict: BaseException | None = None
+    runners: int = 0
+
 
 @dataclass(slots=True)
 class _PassArtifacts:
@@ -262,6 +327,14 @@ class MiniserverClient:
         self._ever_connected = False
         self._pass_connected = False
         self._main: asyncio.Task[None] | None = None
+        # The first pass in progress, shared by every concurrent connect() and run() (transport §3.7).
+        self._boot: _Bootstrap | None = None
+        # The first-pass rejection run() handed to the supervisor (one hand-over per error).
+        self._graced: BaseException | None = None
+        # The barrier marker of the first CONNECTED; later start_updates() calls reuse it.
+        self._armed: asyncio.Future[None] | None = None
+        # The one teardown every close() awaits, shielded (transport §7.6 rule 1).
+        self._teardown: asyncio.Task[None] | None = None
         self._done: asyncio.Future[None] | None = None
         self._ended: asyncio.Future[LoxoneError] | None = None
         self._supervisor = Supervisor(
@@ -295,11 +368,24 @@ class MiniserverClient:
         self._states: dict[str, StateValue] = {}
         self._verify_waiters: dict[str, list[asyncio.Future[StateValue]]] = {}
         # Subscribers (CG-1).
-        self._state_subscribers: dict[str, list[_CALLBACK]] = {}
-        self._event_subscribers: list[_CALLBACK] = []
-        self._connection_subscribers: list[_CALLBACK] = []
-        self._structure_subscribers: list[_CALLBACK] = []
+        self._state_subscribers: dict[str, list[_Subscription]] = {}
+        self._event_subscribers: list[_Subscription] = []
+        self._connection_subscribers: list[_Subscription] = []
+        self._structure_subscribers: list[_Subscription] = []
         self._failed_subscribers: set[int] = set()
+        self._registrations = 0  # the subscriber number a failure log names (§4.4.4)
+        # Delivery (transport §4.4): one FIFO queue, one dispatcher task. One
+        # counter orders enqueues and registrations (§4.4.2).
+        self._queue: deque[tuple[int, _Item]] = deque()
+        self._position = 0
+        self._dispatcher: asyncio.Task[None] | None = None
+        # Dispatchers stopped without the latch that are still unwinding: the
+        # next one waits for them before it delivers (review P.6b item 4).
+        self._retired: set[asyncio.Task[None]] = set()
+        self._wake: asyncio.Future[None] | None = None
+        self._dispatch_stopped = False
+        self._generation = 0
+        self._backlog_warned = False
         # Counters of closed passes (the live channel holds the current pass's).
         self._archived = [0, 0, 0, 0]
 
@@ -393,8 +479,8 @@ class MiniserverClient:
     async def connect(self) -> None:
         """Run §3.1 up to and including the structure (transport §3.7 step 1).
 
-        A ``TokenChanged`` from the login is delivered before this returns
-        (owner ruling 2026-11-08, transport §3.1/§8.1); nothing else is.
+        A ``TokenChanged`` from the login is delivered before this returns or
+        raises (owner ruling 2026-11-08, transport §3.1/§8.1); nothing else is.
 
         With a stored ``token``, a credentials rejection (401) is judged by the
         §7.5 line the supervisor uses (owner ruling 2026-11-11): it is recorded
@@ -417,17 +503,115 @@ class MiniserverClient:
                 below the §7.5 line (``code=401``).
             LoxoneUnsupportedError: an unknown route, or firmware below the floor.
 
-        After a raise nothing keeps running.
+        After a raise nothing keeps running (unless a concurrent :meth:`run`
+        keeps the session alive in its own §7.5 window).
+
+        Concurrent calls share one first pass with each other and with
+        :meth:`run` (transport §3.7): it runs once, its outcome is judged once
+        for every ``connect()`` caller — one ledger update — and every caller
+        returns, or raises the same exception object, after the same delivery
+        barrier. A waiting call that is cancelled cancels only itself. If the
+        running call is cancelled, the waiting calls raise
+        :class:`~aioloxone.errors.LoxoneConnectionError`. A call on a session
+        whose first pass already succeeded returns at once.
         """
-        if not self._may_start_pass():
+        boot = await self._first_pass_outcome()
+        if boot is None:
             return
         try:
+            self._raise_connect_verdict(boot)
+        finally:
+            await self._await_marker(boot.delivered)
+
+    async def _first_pass_outcome(self, *, runner: bool = False) -> _Bootstrap | None:
+        """Run the first pass, or join the one in progress, and return it once its outcome is settled.
+
+        Args:
+            runner: The caller is :meth:`run`; it releases a 401 bootstrap
+                with :meth:`_release_boot` once its grace handoff is published.
+
+        Returns:
+            The shared first pass (its outcome may be an error, never raised
+            here), or ``None`` when a pass is already up and none is starting.
+
+        Raises:
+            LoxoneConnectionError: the session is closed, or its supervisor ended.
+            asyncio.CancelledError: the caller was cancelled; when it ran the
+                pass, the pass ended first and the waiters see
+                ``LoxoneConnectionError("connect() was cancelled")``.
+        """
+        boot = self._boot
+        if boot is not None:
+            boot.runners += runner
+            try:
+                # asyncio.wait never cancels the shared future for a cancelled waiter.
+                await asyncio.wait({boot.outcome})
+            except asyncio.CancelledError:
+                boot.runners -= runner
+                raise
+            return boot
+        if not self._may_start_pass():
+            return None
+        boot = _Bootstrap(outcome=asyncio.get_running_loop().create_future(), runners=int(runner))
+        self._boot = boot
+        try:
             await self._first_pass()
-        except LoxoneError as exc:
-            if self._closed:
-                raise  # close() ended the pass: nothing to judge
-            self._judge_first_pass(exc)
-        self._auth_failures.clear()
+        except BaseException as exc:
+            boot.cancelled = not isinstance(exc, Exception)
+            self._settle_boot(boot, LoxoneConnectionError("connect() was cancelled") if boot.cancelled else exc)
+            if boot.cancelled:
+                raise
+        else:
+            self._settle_boot(boot, None)
+        return boot
+
+    def _settle_boot(self, boot: _Bootstrap, failure: BaseException | None) -> None:
+        """Publish a first pass's outcome, with the one delivery barrier every participant waits for.
+
+        A credentials rejection that a :meth:`run` participant hands to the
+        supervisor stays published until :meth:`_release_boot`: the boot has
+        one owner through the handoff (review P.6b item 2).
+        """
+        handoff = boot.runners > 0 and isinstance(failure, LoxoneInvalidCredentialsError) and not self._closed
+        if not handoff:
+            self._boot = None
+        boot.delivered = self._mark()
+        if failure is None:
+            boot.outcome.set_result(None)
+        else:
+            boot.outcome.set_exception(failure)
+            boot.outcome.exception()  # retrieved: every participant reads it from the bootstrap
+
+    def _release_boot(self, boot: _Bootstrap | None) -> None:
+        """Unpublish ``boot`` once :meth:`run` has handed its 401 to the supervisor (or left); idempotent."""
+        if boot is not None and self._boot is boot:
+            self._boot = None
+
+    def _raise_connect_verdict(self, boot: _Bootstrap) -> None:
+        """Raise what :meth:`connect` reports for ``boot``; the §7.5 judgement runs once per pass.
+
+        Raises:
+            BaseException: the verdict — the pass's own error, or §7.5's reading of it.
+        """
+        if not boot.judged:
+            boot.judged = True
+            boot.verdict = self._judged(boot)
+        if boot.verdict is not None:
+            raise boot.verdict
+
+    def _judged(self, boot: _Bootstrap) -> BaseException | None:
+        """Return :meth:`connect`'s reading of a first pass's outcome, touching the ledger once (ruling 2026-11-11)."""
+        error = boot.outcome.exception()
+        if error is None:
+            self._auth_failures.clear()
+            return None
+        if boot.cancelled or self._closed or not isinstance(error, LoxoneError):
+            return error  # a cancelled runner, close(), or a defect: nothing to judge
+        try:
+            self._judge_first_pass(error)
+        except LoxoneError as judged:
+            return judged
+        return None  # pragma: no cover - _judge_first_pass always raises
 
     def _judge_first_pass(self, error: LoxoneError) -> NoReturn:
         """Raise what :meth:`connect` reports for a failed first pass (transport §7.5, ruling 2026-11-11).
@@ -450,11 +634,6 @@ class MiniserverClient:
         message = f"the Miniserver refused the stored login {self._auth_failures.failures} time(s); retry later"
         raise LoxoneConnectionError(message, code=_LL_UNAUTHORISED) from error
 
-    async def _connect(self) -> None:
-        """Run the first pass up to the structure: :meth:`connect` without the §7.5 judgement (``run()``'s)."""
-        if self._may_start_pass():
-            await self._first_pass()
-
     def _may_start_pass(self) -> bool:
         """Return whether a first pass may start now; ``False`` while one already runs.
 
@@ -472,27 +651,42 @@ class MiniserverClient:
         return True
 
     async def _first_pass(self) -> None:
-        """Start the session task and wait until its first pass applied the structure."""
+        """Start the session task and wait until its first pass applied the structure.
+
+        The caller owns the pass while it waits: its cancellation ends the pass.
+        A pass that failed on its own ends by itself, and this waits for that
+        ending without cancelling it a second time (review P.6 item 5).
+        """
         loop = asyncio.get_running_loop()
         ready: asyncio.Future[None] = loop.create_future()
         self._done = loop.create_future()
         # The HTTP phase runs inside the session task, so close() cancels it like
         # any other step and nothing (no public-key GET, no upgrade) follows a
         # close (transport §7.6).
-        self._main = asyncio.create_task(self._session_main(ready), name="aioloxone-session")
+        self._start_main(self._session_main(ready))
+        main = cast("asyncio.Task[None]", self._main)
         try:
-            await ready
-        except BaseException:
+            await asyncio.wait({ready})
+        except asyncio.CancelledError:
             await self._end_pass()
             raise
+        failure = ready.exception()
+        if failure is not None:
+            await asyncio.wait({main})
+            raise failure
 
     async def start_updates(self) -> None:
         """Arm the push stream: ``enablebinstatusupdate``, then ``CONNECTED`` (transport §3.7 step 3).
 
         Idempotent and latching: a concurrent second call waits for the first
-        and sends nothing; a later call is a no-op. Once the first
-        ``CONNECTED`` is out the supervisor is armed (§7.1), and every later
-        pass re-arms itself from the latch without the caller.
+        and sends nothing; a later call is a no-op that returns at once. Once
+        the first ``CONNECTED`` is out the supervisor is armed (§7.1), and every
+        later pass re-arms itself from the latch without the caller.
+
+        A first call that fails ends the pass and un-latches, so ``connect()``
+        then ``start_updates()`` may try again. What the failed pass queued for
+        subscribers is delivered before the raise; a cancelled call instead
+        cancels the running callback and drops it (transport §3.7).
 
         Raises:
             LoxoneConnectionError: the session is closed or has no open pass, or
@@ -505,24 +699,38 @@ class MiniserverClient:
             raise LoxoneConnectionError(message)
         arming = self._arming
         if arming is not None:
-            await asyncio.shield(arming)
+            await asyncio.wait({arming})
+            await self._await_marker(self._armed)
+            arming.result()
             return
         arming = asyncio.get_running_loop().create_future()
         self._arming = arming
+        self._armed = None
         self._updates_latched = True
         self._delivering = True
         try:
             await self._arm_updates()
         except BaseException as exc:
-            # A first-pass failure ends the session as connect() does (CG-G10-1
-            # interim rule 4): nothing keeps running, and a later call may try again.
-            self._arming = None
-            failure = exc if isinstance(exc, Exception) else LoxoneConnectionError("start_updates() was cancelled")
-            arming.set_exception(failure)
-            arming.exception()  # retrieved: a concurrent caller re-raises it through the shield
-            await self._end_pass()
+            await self._fail_arming(arming, exc)
             raise
+        self._armed = self._mark()
         arming.set_result(None)
+        await self._await_marker(self._armed)  # the first CONNECTED is delivered before this returns (§3.7)
+
+    async def _fail_arming(self, arming: asyncio.Future[None], exc: BaseException) -> None:
+        """End a first pass whose ``start_updates()`` failed; nothing keeps running (CG-G10-1 interim rule 4)."""
+        cancelled = not isinstance(exc, Exception)
+        self._arming = None
+        self._updates_latched = False
+        self._delivering = False
+        if cancelled and not self._in_dispatch():
+            self._stop_dispatch(latch=self._closed)  # the caller asked to stop now: drop, as close() does
+        self._armed = self._mark()
+        arming.set_exception(exc if not cancelled else LoxoneConnectionError("start_updates() was cancelled"))
+        arming.exception()  # retrieved: a concurrent caller re-raises it
+        await self._end_pass()
+        if not cancelled:
+            await self._await_marker(self._armed)  # what the pass queued is delivered before the raise
 
     async def run(self) -> None:
         """Keep the session alive in place: ``connect()``, ``start_updates()``, then supervise (transport §7.1).
@@ -534,7 +742,9 @@ class MiniserverClient:
         A credentials rejection (401) on the first pass is not raised at once:
         it enters the supervisor's §7.5 window like any later one (owner ruling
         2026-11-11), with the session ``CONNECTING`` and no ``AuthRequired``
-        until the window's line is crossed.
+        until the window's line is crossed. Concurrent ``run()`` calls share
+        that one window, and a concurrent ``connect()`` judges the same pass by
+        its own rule, whichever call came first (transport §3.7).
 
         Raises:
             LoxoneAuthError: a fatal first-pass ending (4003, 4006, LL 423, or
@@ -546,37 +756,58 @@ class MiniserverClient:
             Exception: a defect in this library, unchanged (§7.2).
         """
         try:
+            boot = await self._first_pass_outcome(runner=True)
             try:
-                await self._connect()
+                if boot is not None:
+                    try:
+                        boot.outcome.result()
+                    finally:
+                        await self._await_marker(boot.delivered)
                 await self.start_updates()
             except LoxoneInvalidCredentialsError as exc:
                 if self._closed:
                     raise
                 self._grace_first_pass(exc)
-            await asyncio.shield(cast("asyncio.Future[None]", self._done))
+            finally:
+                self._release_boot(boot)  # the successor is published: a new connect() may start
+            try:
+                await asyncio.shield(cast("asyncio.Future[None]", self._done))
+            except Exception:
+                await self._barrier()  # a final row's AuthRequired is delivered before the raise (§3.7)
+                raise
         except asyncio.CancelledError:
             await self.close()
             raise
 
     def _grace_first_pass(self, error: LoxoneInvalidCredentialsError) -> None:
-        """Hand a first-pass credentials rejection to the supervisor (owner ruling 2026-11-11).
+        """Hand a first-pass credentials rejection to the supervisor, once (owner ruling 2026-11-11).
 
         A booting Miniserver answers 401 to valid credentials (the 2026-09-02
         incident), so under :meth:`run` the first pass follows the same §7.5
         window as every later one: retried with back-off while the session stays
         ``CONNECTING``, and surfaced as ``AuthRequired`` only past the line. The
-        bare :meth:`connect` still raises its own pass's error.
+        bare :meth:`connect` still raises its own pass's error. Every ``run()``
+        that shared the pass sees the same error object; only the first hands
+        it over, the others wait for the same supervisor (review P.6 item 2).
         """
+        if self._graced is error:
+            return
+        self._graced = error
         self._updates_latched = True
         self._delivering = True
         loop = asyncio.get_running_loop()
         arming: asyncio.Future[None] = loop.create_future()
         arming.set_result(None)  # run() armed the session: a later start_updates() is a no-op
         self._arming = arming
+        self._armed = None
         self._done = loop.create_future()
-        self._main = asyncio.create_task(
-            self._supervise(PassEnding(error=error, connected=False)), name="aioloxone-session"
-        )
+        self._start_main(self._supervise(PassEnding(error=error, connected=False)))
+
+    def _start_main(self, body: Coroutine[Any, Any, None]) -> None:
+        """Start the session task; when it ends, wake the dispatcher so it can return (transport §4.4.2)."""
+        main = asyncio.create_task(body, name="aioloxone-session")
+        main.add_done_callback(self._wake_dispatcher)
+        self._main = main
 
     def _raise_if_ended(self) -> None:
         """Raise the pass's own error when it ended while the caller waited (CG-G10-1 interim rule 4).
@@ -595,17 +826,69 @@ class MiniserverClient:
         """Close the session: idempotent and latching; sends no ``killtoken`` (transport §7.6, §8.2).
 
         During a back-off or a pass it ends the session within one tick; the
-        final event is ``ConnectionChanged(CLOSED)``.
+        final event is ``ConnectionChanged(CLOSED)``. The rules of §7.6:
+
+        * The latch is set by the call itself: no pass starts after it, not
+          even a reconnect whose back-off ended in the same tick.
+        * Every call, first, second or concurrent, waits for the one teardown.
+        * Outside a callback it returns once ``ConnectionChanged(CLOSED)`` has
+          been delivered. Awaited from a callback (or a task it created) it
+          returns once the connection is closed, and ``CLOSED`` is delivered
+          after that callback returns.
+        * When no delivery is in progress, the teardown delivers the final
+          events itself, so once ``state`` reads ``CLOSED`` no task of the
+          session is left.
+        * It never swallows its caller's cancellation: the teardown still
+          finishes, but the running callback is cancelled and every event not
+          yet delivered, ``CLOSED`` included, is dropped.
+        * It is the awaited shutdown (§7.6 rule 6): awaited outside a callback,
+          it returns only after every task the session started has ended. A
+          host whose shutdown cancels background tasks without awaiting them
+          awaits this in its own stop hook; cancelling :meth:`run` is not an
+          awaited shutdown.
         """
-        if self._closed:
-            return
-        self._closed = True
+        teardown = self._teardown
+        if teardown is None:
+            self._closed = True
+            self._supervisor.stop()
+            teardown = asyncio.create_task(self._close_now(), name="aioloxone-close")
+            self._teardown = teardown
+        in_dispatch = self._in_dispatch()
+        if in_dispatch and self._dispatcher is teardown:
+            return  # a callback of the final delivery: the connection is already closed
+        try:
+            await asyncio.shield(teardown)
+            if not in_dispatch:
+                await self._dispatch_drained()
+        except asyncio.CancelledError:
+            if not in_dispatch:
+                self._stop_dispatch()
+            raise
+
+    async def _close_now(self) -> None:
+        """Run the one teardown (transport §7.6 rule 1); it never waits for another task's delivery.
+
+        With no dispatcher alive it becomes the dispatcher for the final
+        events: ``CLOSED`` is delivered in this task, so the session's tasks
+        end with it.
+        """
         await self._supervisor.close()
         await self._end_pass()
+        task = cast("asyncio.Task[None]", asyncio.current_task())
+        dispatcher = self._dispatcher
+        if not self._dispatch_stopped and (dispatcher is None or dispatcher.done()):
+            self._dispatcher = task
         await self._set_state(ConnectionState.CLOSED)
         done = self._done
         if done is not None and not done.done():
             done.set_result(None)
+        if self._dispatcher is task:
+            try:
+                await self._dispatch(linger=False)
+            except asyncio.CancelledError:
+                if not self._dispatch_stopped:
+                    raise
+                task.uncancel()  # a cancelled close() dropped the final delivery (§7.6 rule 4)
 
     async def kill_token(self) -> None:
         """Discard the server-side token: the explicit entry-removal call (auth §4.8).
@@ -647,25 +930,33 @@ class MiniserverClient:
         return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
 
     def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
-        """Receive every value for ``uuid`` in arrival order (CG-1: sync or async)."""
-        listeners = self._state_subscribers.setdefault(uuid, [])
-        listeners.append(cb)
-        return functools.partial(_remove, listeners, cb)
+        """Receive every value for ``uuid`` in arrival order (CG-1: sync or async).
+
+        Values applied before this call are not delivered to it, even while
+        they wait in the queue: seed from :meth:`snapshot`, which is never
+        older than anything queued (transport §4.4.2).
+        """
+        return self._register(self._state_subscribers.setdefault(uuid, []), cb)
 
     def subscribe_events(self, cb: Callable[[SessionEvent], None | Awaitable[None]]) -> Unsubscribe:
         """Receive every event that is not a per-uuid state value."""
-        self._event_subscribers.append(cb)
-        return functools.partial(_remove, self._event_subscribers, cb)
+        return self._register(self._event_subscribers, cb)
 
     def subscribe_connection(self, cb: Callable[[ConnectionChanged], None | Awaitable[None]]) -> Unsubscribe:
         """Receive the lifecycle transitions."""
-        self._connection_subscribers.append(cb)
-        return functools.partial(_remove, self._connection_subscribers, cb)
+        return self._register(self._connection_subscribers, cb)
 
     def subscribe_structure_changed(self, cb: Callable[[StructureChanged], None | Awaitable[None]]) -> Unsubscribe:
         """Receive structure reloads."""
-        self._structure_subscribers.append(cb)
-        return functools.partial(_remove, self._structure_subscribers, cb)
+        return self._register(self._structure_subscribers, cb)
+
+    def _register(self, listeners: list[_Subscription], cb: _CALLBACK) -> Unsubscribe:
+        """Add one registration; it receives what is enqueued from now on (transport §4.4.2)."""
+        self._position += 1
+        self._registrations += 1
+        subscription = _Subscription(callback=cb, since=self._position, number=self._registrations)
+        listeners.append(subscription)
+        return functools.partial(_remove, listeners, subscription)
 
     async def command(self, cmd: Command) -> CommandResult:
         """Send one ``io`` command, await its reply, read it back when asked (transport §5.1-§5.2).
@@ -961,6 +1252,7 @@ class MiniserverClient:
         error: LoxoneError = LoxoneConnectionError("the pass ended")
         defect: BaseException | None = None
         try:
+            self._refuse_if_closed()
             await self._http_phase()
             dial = cast("DialTarget", self._artifacts.dial)
             self._channel = await WebsocketChannel.open(
@@ -996,6 +1288,16 @@ class MiniserverClient:
         if defect is not None:
             raise defect
         return PassEnding(error=error, connected=self._pass_connected)
+
+    def _refuse_if_closed(self) -> None:
+        """Refuse a pass that would start after the close latch: no I/O follows ``close()`` (§7.6).
+
+        Raises:
+            LoxoneConnectionError: ``close()`` latched before the pass took its first step.
+        """
+        if self._closed:
+            message = "the session is closed"
+            raise LoxoneConnectionError(message)
 
     async def _arm_updates(self) -> None:
         """``enablebinstatusupdate``, §3.5's predicate, then the pass's ``CONNECTED`` (transport §3.5, §3.7).
@@ -1071,7 +1373,8 @@ class MiniserverClient:
             self._file_waiter.set_exception(failure)
         if ready is not None and not ready.done():
             ready.set_exception(failure)
-        await self._close_channel()
+        # The ending is settled before the socket closes: a cancellation that
+        # lands during the close can no longer leave wait_ended() pending (review P.6 item 5).
         ended = self._ended
         if ended is not None and not ended.done():
             if defect is None:
@@ -1083,6 +1386,7 @@ class MiniserverClient:
         # Wake start_updates() if it waits on the initial tables: the pass is over,
         # and its error — not a window timeout — is what the caller must see.
         self._tables_done.set()
+        await self._close_channel()
 
     async def _forever(self) -> NoReturn:
         """Hold the pass open until a child ends it or :meth:`close` cancels it."""
@@ -1134,10 +1438,11 @@ class MiniserverClient:
         """Cancel the session task (and so the pass and every child) and wait for its teardown."""
         main = self._main
         if main is not None and not main.done():
-            main.cancel()
-            if main is not asyncio.current_task():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await main
+            if main.cancelling() == 0:
+                main.cancel()  # one cancellation per ending, whoever asks first (review P.6 item 5)
+            # asyncio.wait never raises for the session task's own ending, so only the
+            # caller's own cancellation can leave here (transport §7.6 rule 4).
+            await asyncio.wait({main})
         await self._close_channel()
 
     # ------------------------------------------------------------- auth
@@ -1539,37 +1844,250 @@ class MiniserverClient:
             self._tables_done.set()
 
     async def _apply_state(self, uuid: str, value: StateValue) -> None:
-        """Store a confirmed value, settle read-backs, deliver to subscribers when armed."""
+        """Store a confirmed value, settle read-backs, queue it for subscribers when armed (transport §4.4.1)."""
         self._states[uuid] = value
         for waiter in self._verify_waiters.pop(uuid, []):
             if not waiter.done():
                 waiter.set_result(value)
         if self._delivering:
-            for callback in list(self._state_subscribers.get(uuid, ())):
-                await self._invoke(callback, value)
+            self._enqueue(_StateDelivery(uuid, value))
 
-    # ------------------------------------------------------------- dispatch
+    # ------------------------------------------------------------- dispatch (transport §4.4)
 
     async def _emit(self, event: SessionEvent) -> None:
-        """Deliver one event to the event subscribers and its filtered views."""
-        targets = list(self._event_subscribers)
-        if isinstance(event, ConnectionChanged):
-            targets += self._connection_subscribers
-        elif isinstance(event, StructureChanged):
-            targets += self._structure_subscribers
-        for callback in targets:
-            await self._invoke(callback, event)
+        """Queue one event for the event subscribers and its filtered views; never waits (§4.4.1)."""
+        self._enqueue(event)
 
-    async def _invoke(self, callback: _CALLBACK, payload: object) -> None:
-        """Call one subscriber; await an awaitable; contain and log an exception once (CG-1)."""
+    def _enqueue(self, item: _Item) -> None:
+        """Append one item and make sure a dispatcher will take it (transport §4.4.1-§4.4.2, §4.4.7)."""
+        if self._dispatch_stopped:
+            # A cancelled close() dropped delivery for good (§7.6 rule 4).
+            if isinstance(item, asyncio.Future) and not item.done():
+                item.set_result(None)
+            return
+        self._position += 1
+        self._queue.append((self._position, item))
+        if len(self._queue) >= tuning.DISPATCH_BACKLOG_WARN and not self._backlog_warned:
+            self._backlog_warned = True
+            _LOGGER.warning("the subscriber backlog reached %d events; a callback is slow", len(self._queue))
+        dispatcher = self._dispatcher
+        if dispatcher is None or dispatcher.done():
+            self._dispatcher = asyncio.create_task(self._dispatch(), name="aioloxone-dispatch")
+        else:
+            self._wake_dispatcher()
+
+    def _wake_dispatcher(self, _: object = None) -> None:
+        """Wake an idle dispatcher: an item arrived, or the session task ended."""
+        wake = self._wake
+        if wake is not None and not wake.done():
+            wake.set_result(None)
+
+    def _session_alive(self) -> bool:
+        """Return whether a session task runs: the dispatcher stays while one does (§4.4.2)."""
+        return self._main is not None and not self._main.done()
+
+    def _delivers(self, generation: int) -> bool:
+        """Return whether a dispatcher started at ``generation`` may still deliver (§7.6 rule 4, §3.7)."""
+        return not self._dispatch_stopped and generation == self._generation
+
+    async def _dispatch(self, *, linger: bool = True) -> None:
+        """Deliver queued items in order (§4.4.2).
+
+        Returns once the queue is empty and no session task is alive — at once
+        on an empty queue without ``linger`` (the teardown's final delivery,
+        §7.6 rule 1) — or as soon as delivery was stopped, even between two
+        subscribers of one item. A dispatcher of the current generation that
+        ends any other way releases every queued barrier marker, so no waiter is
+        left hanging; a stopped one never touches the queue again.
+
+        It first waits until every stopped dispatcher has unwound: the running
+        callback it cancelled finishes its cleanup before the next delivery
+        starts (§3.7, review P.6b item 4).
+        """
+        loop = asyncio.get_running_loop()
+        generation = self._generation
         try:
-            result = callback(payload)
-            if inspect.isawaitable(result):
-                await result
-        except Exception:  # noqa: BLE001 - CG-1: a subscriber's failure never ends the session
-            if id(callback) not in self._failed_subscribers:
-                self._failed_subscribers.add(id(callback))
-                _LOGGER.warning("a subscriber callback raised; delivery continues", exc_info=True)
+            retired = self._retired - {asyncio.current_task()}
+            if retired:
+                await asyncio.wait(retired)
+            while True:
+                while self._queue and self._delivers(generation):
+                    position, item = self._queue.popleft()
+                    if not self._queue:
+                        self._backlog_warned = False  # the warning re-arms once the queue is empty (§4.4.7)
+                    await self._deliver_item(position, item, generation)
+                if not linger or not self._delivers(generation) or not self._session_alive():
+                    return
+                wake: asyncio.Future[None] = loop.create_future()
+                self._wake = wake
+                try:
+                    await wake
+                finally:
+                    self._wake = None
+        except BaseException:
+            if generation == self._generation:
+                self._release_markers()  # a stopped dispatcher's markers were released by the stop
+            raise
+
+    async def _deliver_item(self, position: int, item: _Item, generation: int) -> None:
+        """Deliver one taken item to its registrations, or resolve it when it is a barrier marker (§4.4.2)."""
+        if isinstance(item, asyncio.Future):
+            if not item.done():
+                item.set_result(None)  # a barrier: everything before it was delivered
+            return
+        state = isinstance(item, _StateDelivery)
+        payload = item.value if isinstance(item, _StateDelivery) else item
+        for subscription in self._targets(item):
+            if not self._delivers(generation):
+                return  # stopped: the rest of this item's subscribers are dropped too
+            # Still registered; for a state value, registered before it was queued: the
+            # snapshot a subscriber seeds from already holds it (§4.4.2).
+            if subscription.active and (not state or subscription.since < position):
+                await self._deliver(subscription, payload)
+
+    def _targets(self, item: _StateDelivery | SessionEvent) -> list[_Subscription]:
+        """Return the registrations that may receive ``item``: a copy, so callbacks may (un)subscribe."""
+        if isinstance(item, _StateDelivery):
+            return list(self._state_subscribers.get(item.uuid, []))
+        targets = list(self._event_subscribers)
+        if isinstance(item, ConnectionChanged):
+            targets += self._connection_subscribers
+        elif isinstance(item, StructureChanged):
+            targets += self._structure_subscribers
+        return targets
+
+    async def _deliver(self, subscription: _Subscription, payload: object) -> None:
+        """Call one subscriber in dispatch context; await what it returns when awaitable (§4.4.3-§4.4.4, CG-1).
+
+        The call is synchronous, so whatever it raises, and any cancellation of
+        the delivering task it requests, is the callback's own failure. An
+        awaitable result is awaited as its own task: a callback that cancels
+        its current task cancels only that one. Only a cancellation of the
+        delivering task itself — a stopped delivery (§7.6 rule 4) — stops it.
+
+        Raises:
+            asyncio.CancelledError: the delivering task was cancelled.
+        """
+        callback = subscription.callback
+        task = cast("asyncio.Task[Any]", asyncio.current_task())
+        before = task.cancelling()
+        token = _DISPATCHING.set(self)
+        try:
+            try:
+                result = callback(payload)
+            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - CG-1: never ends the session
+                _restore_cancelling(task, before)
+                self._log_failure(subscription, exc)
+                return
+            if task.cancelling() > before:
+                _restore_cancelling(task, before)
+                self._log_failure(subscription, asyncio.CancelledError())
+                return
+            if not inspect.isawaitable(result):
+                return
+            inner = (
+                asyncio.create_task(result, name="aioloxone-callback")
+                if asyncio.iscoroutine(result)
+                else asyncio.ensure_future(result)
+            )
+            try:
+                await inner
+            except asyncio.CancelledError as exc:
+                if task.cancelling() > before:
+                    raise
+                self._log_failure(subscription, exc)
+            except Exception as exc:  # noqa: BLE001 - CG-1
+                self._log_failure(subscription, exc)
+            if task.cancelling() > before:
+                # The callback absorbed the stop meant for the delivering task.
+                raise asyncio.CancelledError
+        finally:
+            _DISPATCHING.reset(token)
+
+    def _log_failure(self, subscription: _Subscription, error: BaseException) -> None:
+        """Log a raising callback once per callback object, at WARNING, with no consumer text (§4.4.4, §9).
+
+        The line names the subscriber by its registration number and the error
+        by its type, only where that type is a built-in or an ``aioloxone``
+        exception, matched by identity. Nothing the consumer can write reaches
+        it: not the exception's text, traceback or chain, and not a callback's
+        or a consumer type's ``__module__``, ``__qualname__`` or ``__name__``,
+        which consumer code can set to anything, the token included (P.6c
+        review item 1). Describing the failure runs no consumer code either.
+        """
+        if id(subscription.callback) in self._failed_subscribers:
+            return
+        self._failed_subscribers.add(id(subscription.callback))
+        _LOGGER.warning(
+            "a subscriber callback raised; delivery continues (subscriber #%d raised %s)",
+            subscription.number,
+            _error_label(type(error)),
+        )
+
+    def _in_dispatch(self) -> bool:
+        """Return whether the caller runs in this session's dispatch context (§4.4.6)."""
+        return _DISPATCHING.get() is self
+
+    def _mark(self) -> asyncio.Future[None]:
+        """Enqueue one barrier marker; it resolves once everything queued before it was delivered (§4.4.6)."""
+        marker: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._enqueue(marker)
+        return marker
+
+    async def _await_marker(self, marker: asyncio.Future[None] | None) -> None:
+        """Wait for ``marker``, shielded so one cancelled waiter never cancels it for the others.
+
+        Skipped in dispatch context (§4.4.6): waiting there would wait for the
+        running callback.
+        """
+        if marker is None or marker.done() or self._in_dispatch():
+            return
+        await asyncio.shield(marker)
+
+    async def _barrier(self) -> None:
+        """Wait until everything queued so far was delivered; skipped in dispatch context (§4.4.6)."""
+        if self._in_dispatch() or self._dispatch_stopped:
+            return
+        await self._await_marker(self._mark())
+
+    async def _dispatch_drained(self) -> None:
+        """Wait until the dispatcher delivered everything and returned: ``close()``'s barrier (§7.6 rule 2)."""
+        self._wake_dispatcher()
+        dispatcher = self._dispatcher
+        if dispatcher is not None and not dispatcher.done():
+            await asyncio.wait({dispatcher})
+
+    def _stop_dispatch(self, *, latch: bool = True) -> None:
+        """Cancel the running callback and drop what is queued (§7.6 rule 4, §3.7).
+
+        Args:
+            latch: Stop delivery for good (a cancelled ``close()``). Without it
+                (a cancelled first ``start_updates()``) the next enqueue starts
+                a fresh dispatcher.
+        """
+        self._dispatch_stopped = self._dispatch_stopped or latch
+        self._generation += 1
+        dispatcher = self._dispatcher
+        if dispatcher is not None and not dispatcher.done():
+            dispatcher.cancel()
+            if not latch:
+                self._retired.add(dispatcher)
+                dispatcher.add_done_callback(self._retired.discard)
+        if not latch:
+            self._dispatcher = None
+        self._release_markers()
+        self._queue.clear()
+
+    def _release_markers(self) -> None:
+        """Resolve and remove every queued barrier marker: nothing is left waiting on a stopped delivery."""
+        kept: deque[tuple[int, _Item]] = deque()
+        for position, item in self._queue:
+            if isinstance(item, asyncio.Future):
+                if not item.done():
+                    item.set_result(None)
+            else:
+                kept.append((position, item))
+        self._queue = kept
 
     # ------------------------------------------------------------- sending
 
@@ -1692,10 +2210,44 @@ async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
     return structure if structure.last_modified == marker else None
 
 
-def _remove(listeners: list[_CALLBACK], callback: _CALLBACK) -> None:
-    """Unsubscribe ``callback``; safe to call twice (contract §The three operations)."""
-    if callback in listeners:
-        listeners.remove(callback)
+def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:
+    """Withdraw the cancellation requests a callback made on the task delivering it (§4.4.4)."""
+    while task.cancelling() > count:
+        task.uncancel()
+
+
+def _known_errors() -> dict[int, tuple[type[BaseException], str]]:
+    """Name every built-in, ``asyncio`` and ``aioloxone`` exception type, keyed by identity (§4.4.4, §9).
+
+    Read once, at import, from the two namespaces: a consumer type is never
+    named, and the lookup in :func:`_error_label` compares ``id`` and
+    identity only, so no metaclass ``__hash__``, ``__eq__`` or name property
+    runs.
+    """
+    known: dict[int, tuple[type[BaseException], str]] = {}
+    for namespace in (vars(builtins), vars(asyncio.exceptions), vars(_errors)):
+        for name, value in namespace.items():
+            if isinstance(value, type) and issubclass(value, BaseException) and not name.startswith("_"):
+                known.setdefault(id(value), (value, name))
+    return known
+
+
+_KNOWN_ERRORS: Final = _known_errors()
+#: The label of an exception type that is neither built in nor ``aioloxone``'s own.
+_CONSUMER_ERROR: Final = "a consumer-defined exception type"
+
+
+def _error_label(kind: type[BaseException]) -> str:
+    """Return the name of a built-in or ``aioloxone`` exception type; a fixed label for any other (§9)."""
+    entry = _KNOWN_ERRORS.get(id(kind))
+    return entry[1] if entry is not None and entry[0] is kind else _CONSUMER_ERROR
+
+
+def _remove(listeners: list[_Subscription], subscription: _Subscription) -> None:
+    """End one registration; safe to call twice (contract §The three operations, transport §4.4.2)."""
+    subscription.active = False
+    if subscription in listeners:
+        listeners.remove(subscription)
 
 
 def _pass_error(group: BaseExceptionGroup[BaseException]) -> tuple[LoxoneError, BaseException | None]:

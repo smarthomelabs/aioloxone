@@ -112,6 +112,7 @@ class Supervisor:
         self._rng = rng or random.Random()  # noqa: S311 - jitter spreads reconnects; it guards no secret
         self._task: asyncio.Task[object] | None = None
         self._closed = False
+        self._stopped = False
         self._attempt = 0
         self._reconnects = 0
         self._next_delay: float | None = None
@@ -145,7 +146,7 @@ class Supervisor:
                 escalated credentials rejection), after ``AUTH_REQUIRED``.
             Exception: A defect from ``run_pass``, unchanged.
         """
-        if self._closed:
+        if self._closed or self._stopped:
             return
         self._task = asyncio.current_task()
         try:
@@ -155,6 +156,8 @@ class Supervisor:
                 delay = await self._decide(ending)
                 _LOGGER.debug("next pass in %.1f s (attempt %d)", delay, self._attempt)
                 await self._clock.sleep(delay)
+                if self._stopped:
+                    return  # stopped while the back-off ended: no pass after the latch (§7.6)
                 self._reconnects += 1
                 ending = await self._run_pass()
         except asyncio.CancelledError:
@@ -166,8 +169,17 @@ class Supervisor:
         finally:
             self._task = None
 
+    def stop(self) -> None:
+        """Latch: no pass starts after this call, even one whose back-off already ended (transport §7.6).
+
+        Synchronous, so the session's ``close()`` sets it in the same tick as
+        its own latch; :meth:`close` then ends what is running.
+        """
+        self._stopped = True
+
     async def close(self) -> None:
         """Stop supervising: during a back-off or a pass, within one tick (transport §7.6). Idempotent."""
+        self._stopped = True
         if self._closed:
             return
         self._closed = True
