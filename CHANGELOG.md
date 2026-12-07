@@ -160,6 +160,8 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   and it raises only after the events its pass queued were delivered. A
   repeated `connect()` or `start_updates()` on a live session returns at
   once instead of waiting behind unrelated callbacks.
+### Fixed
+
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say
@@ -340,7 +342,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   used by both word extractions and by the key, and it keeps command
   arguments at their wire positions: an echo with an empty `io` uuid slot
   (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
-  an outstanding command (L.7c, review findings 1 and 3). A route of nothing
+  an outstanding command (L.7c, review findings 1 and 3), and so is an `ios`
+  echo with an empty uuid slot (`dev/sps/ios/<hash>//<uuid>`): the uuid-shape
+  scan behind the documented slot no longer selects the uuid of a later slot
+  (L.7d, review finding 6). A route shorter than three non-empty segments
+  whose first segment is `jdev` — `jdev`, `JdEv/sys`,
+  `salt/example/jdev/sys` — reads the word `dev`, as the auth spec's step-2
+  normalization applies before its length rule, instead of `jdev` (L.7d,
+  review finding 3). A route of nothing
   but separators stays the `unroutable-control` refusal.
 - The fake Miniserver mints its RSA key pair at most once per seed instead
   of once per instance, and mints it on `start()` on a worker thread instead
