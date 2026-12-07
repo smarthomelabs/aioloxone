@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number
 from aioloxone.contract import Command
-from aioloxone.controls._shared import _refuse_non_finite, format_wire_number, number_argument
+from aioloxone.controls._shared import format_wire_number, number_argument, whole_number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -101,6 +101,15 @@ _CLIENT_UPDATING: Final[int] = -4
 #: [README §Arguments out of range; D §Music Server Zone Gen. 2 1652].
 _VOLUME_MIN: Final[float] = 0.0
 _VOLUME_MAX: Final[float] = 100.0
+
+#: The lowest favourite id a zone command names. The protocol names the
+#: ``playZoneFav/{id}`` command and leaves the starting id unspecified
+#: [D §Music Server Zone Gen. 2 1657], so no id that could exist is refused:
+#: 0 is accepted and the Miniserver answers for an id the project does not
+#: have [owner decision 2026-12-07; the integration's §5 sends 0 too]. The
+#: list itself is project data, so the id is only checked for shape and this
+#: floor.
+_FAVOURITE_MIN: Final[int] = 0
 
 #: Number formatting lives in one place for the layer:
 #: :func:`aioloxone.controls._shared.format_wire_number` (README §Numbers on
@@ -392,15 +401,18 @@ def tts_command(text: str, volume: float | None = None) -> str:
 def favourite_command(favourite_id: int) -> str:
     """Return the ``playZoneFav/{id}`` action segment.
 
-    The favourite list is project data with no state to validate against, so the id
-    passes through textually and id 0 is a legitimate id [D §Music Server Zone
-    Gen. 2 1657; README §Value reading rule 1].  A boolean is the one thing that
-    never passes: a boolean is not a number, and the wire must not carry Python's
-    spelling of one (finding L-M13).
+    The favourite list is project data with no state to validate against, so
+    which ids exist stays the caller's business [D §Music Server Zone Gen. 2
+    1657].  The *shape* is not: a favourite id is a non-negative whole number, and
+    a boolean, a fraction, ``nan``, an infinity and anything that is not a
+    number refuse with ``argument_out_of_range`` through the shared whole-number
+    gate — ``playZoneFav/nan`` and ``playZoneFav/0.5`` used to reach the wire
+    (findings L-M13 and P.11b-3; README §Arguments out of range).  Id 0 is
+    accepted: the document leaves the starting id unspecified, so refusing it
+    could refuse a real favourite [owner decision 2026-12-07].
     """
-    if isinstance(favourite_id, bool):
-        _refuse_non_finite(favourite_id)
-    return f"playZoneFav/{favourite_id}"
+    identifier = whole_number_argument(favourite_id, minimum=_FAVOURITE_MIN)
+    return f"playZoneFav/{identifier}"
 
 
 def bluetooth_command(*, enabled: bool) -> str:

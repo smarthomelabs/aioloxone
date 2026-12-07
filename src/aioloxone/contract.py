@@ -39,6 +39,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
+from aioloxone.errors import LoxoneArgumentError
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -243,10 +244,24 @@ class Command:
     verify: VerifySpec | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an empty uuid; the empty action is the cleared-text segment."""
+        """Refuse an empty uuid and an action that is not text.
+
+        The action is a *string segment*: the empty one is legal (a cleared
+        TextInput travels exactly that way), ``None``, a boolean and a number
+        are not, and letting them through would fail much later inside the
+        command builder with a bare ``TypeError`` (finding P.11b-4).
+
+        The refusal names the input's *type* and nothing else: a command may
+        be meant for a secured write, and the rejected value can carry a code
+        or a token that must not reach a log line through the exception text
+        (review P.11b item 1).
+        """
         if not self.uuid:
             msg = "Command.uuid must not be empty"
             raise ValueError(msg)
+        if not isinstance(self.action, str):
+            msg = f"Command.action must be text, got {type(self.action).__name__}"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

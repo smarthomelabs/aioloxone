@@ -24,6 +24,7 @@ from aioloxone.contract import (
     TokenChanged,
     VerifySpec,
 )
+from aioloxone.controls.inputs import text_input_command
 from aioloxone.controls.intercom import parse_secured_details
 from aioloxone.errors import (
     LoxoneCommandRejected,
@@ -44,6 +45,7 @@ from aioloxone.testing import (
     SWITCH_ACTION_UUID,
     SWITCH_STATE_UUID,
     TEXT_STATE_UUID,
+    TEXT_UUID,
     FakeMiniserver,
     Fault,
     SentCommand,
@@ -772,6 +774,33 @@ async def test_text_states_reach_both_streams(
     await eventually(lambda: bool(values))
     assert values[0].value == "new text"
     assert any(isinstance(event, TextStateEvent) and event.text == "new text" for event in events)
+
+
+async def test_a_typed_empty_action_clears_the_text_state(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """The cleared-text segment end to end, through the library's one write path.
+
+    Finding P.11b-7: the earlier echo test sent ``commands.io(TEXT_UUID, "")``
+    straight at the fake, so no ``Command`` was ever built and the contract
+    change was not exercised. Here the action comes from the typed builder and
+    travels as ``Command(uuid=…, action="")`` through ``session.command()``;
+    the read-back is the fake's state and the push that follows it, because a
+    ``Code 200`` proves nothing (`docs/contract.md`).
+    """
+    client = await _connected(fake, http, clients)
+    values: list[StateValue] = []
+    client.subscribe(TEXT_STATE_UUID, values.append)
+    fake.push_text(TEXT_STATE_UUID, "to clear")
+    await eventually(lambda: bool(values))
+    fake.echo(TEXT_UUID, "", TEXT_STATE_UUID, "")
+    action = text_input_command("")
+    assert action == ""
+    result = await client.command(Command(uuid=TEXT_UUID, action=action))
+    assert result.code == 200
+    assert fake.states[TEXT_STATE_UUID] == ""
+    await eventually(lambda: values[-1].value == "")
+    assert [value.value for value in values] == ["to clear", ""]
 
 
 # ---------------------------------------------------------------- close and token

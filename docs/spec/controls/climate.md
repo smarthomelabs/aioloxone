@@ -111,6 +111,16 @@ comfort-tolerance domain 0.5–3.0 among them (`setComfortTolerance/{x}`,
 above; `ctl-cl-033`); mode numbers, override-reason
 codes and timer-mode ids are **enumerations** — an id no table admits
 refuses with `argument_out_of_range` (`ctl-cl-019`) [D tables + S].
+The **durations** — `setTimer/{interval}`, `starttimer/{seconds}`,
+`startpause/{seconds}` and `setoverride/{duration}` — are whole seconds:
+a fraction refuses, a documented floor still clamps (README §Arguments out
+of range, the duration rule). The **absolute-time slots** —
+`override/…/{until}`, `startmodetimer/{until}`, `startVentilationTimer/{until}`
+and `startEmergencyTimer/{until}` — are whole 2009-epoch seconds kept
+exactly, with `0` (stop) and `-1` (always / open) the only accepted
+non-positive values [D §ClimateControllerUS 2015-2043; I — LC-A.11-1]. A
+caller target is validated before the plan picks a row, so an Economy
+offset is never computed from a value that is not a number.
 
 ### The set-temperature plan
 

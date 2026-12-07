@@ -544,8 +544,9 @@ def test_clearing_a_text_input_sends_the_empty_segment() -> None:
     README §Command construction says ``""`` is itself a sendable segment and
     §Value reading rule 1 says the empty string is a value, so the clear
     travels as ``Command(action="")`` — a typed ``Command``, never the bare
-    ``ValueError`` the old contract check raised [I — **LC-A.9-9** confirms
-    the firmware accepts the trailing-slash route].
+    ``ValueError`` the old contract check raised. That the *firmware* accepts
+    the trailing-slash route is [I] and **open**: live check **LC-A.9-9**
+    answers it, and this test proves the construction only.
     """
     control = build("TextInput")
     action = control.command_set_text("")

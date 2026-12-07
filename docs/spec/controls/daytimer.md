@@ -92,10 +92,12 @@ later [D §Daytimer 2363-2372, §IRC Daytimer 2428-2434; S, WP-R §5.6].
 document shows `default/8` but states **no domain** for it (the scale is
 per unit: minutes, level percents, mode ids), so the builder formats the
 number by the shared rule and clamps nothing [D §Daytimer 2353-2360 +
-absence]; `{howLongInSecs}` is a **time span** — seconds ≥ 0,
-out-of-domain durations clamp to 0 under the shared default; this family
-names no refusal exception. `pulse` and `stopOverride` take no argument
-[S].
+absence]; `{howLongInSecs}` is a **whole number of seconds** with a floor
+of 0 — a negative value clamps to 0, and a fraction, `nan`, an infinity or
+a boolean refuses with `argument_out_of_range`, because 0 is a real
+duration here and a rounded span is a duration nobody asked for (README
+§Arguments out of range, the duration rule). `pulse` and `stopOverride`
+take no argument [S].
 
 ## The `modeList` state text
 

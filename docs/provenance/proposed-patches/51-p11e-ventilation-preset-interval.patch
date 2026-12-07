@@ -1,0 +1,12 @@
+diff --git a/docs/provenance/interface/aioloxone/controls/climate.pyi b/docs/provenance/interface/aioloxone/controls/climate.pyi
+--- a/docs/provenance/interface/aioloxone/controls/climate.pyi
++++ b/docs/provenance/interface/aioloxone/controls/climate.pyi
+@@ -176,7 +176,7 @@
+ class VentilationPreset:
+     index: int
+     name: str
+-    interval_seconds: int
++    interval_seconds: int | None
+     speed_percent: int | None
+     speed_changeable: bool
+     mode_ids: tuple[int, ...]

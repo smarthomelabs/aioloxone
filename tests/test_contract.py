@@ -50,6 +50,7 @@ from aioloxone.contract import (
     iter_expected_types,
     to_jsonable,
 )
+from aioloxone.errors import LoxoneArgumentError
 
 TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 UUID = "c0ffee00-0001-0002-030405060708090a"
@@ -246,9 +247,51 @@ def test_an_empty_action_is_a_sendable_segment() -> None:
 
     README §Command construction: ``""`` is itself a sendable segment — the
     empty text value is carried by the empty segment, not refused as "no
-    command" [I — **LC-A.9-9**].
+    command" [I — **LC-A.9-9**]. The JSON Schema mirror agrees: its ``action``
+    carries no ``minLength`` any more (finding P.11b-4).
     """
     assert Command(uuid=UUID, action="").action == ""
+
+
+@pytest.mark.parametrize("not_text", [None, False, True, 0, 1.5, b"on"])
+def test_command_refuses_an_action_that_is_not_text(not_text: object) -> None:
+    """Only a string segment may travel; a bare type error later is not a refusal.
+
+    Finding P.11b-4: nothing checked the action's type, so ``None``, ``False``
+    and ``0`` got past the constructor and failed inside the command builder
+    with a ``TypeError``. An empty *string* stays legal — only the shape is
+    refused.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        Command(uuid=UUID, action=cast("str", not_text))
+    assert caught.value.reason == "argument_out_of_range"
+    assert isinstance(caught.value, ValueError), "a caller guarding on ValueError keeps working"
+
+
+#: A synthetic secret planted inside rejected action data; it must never reach exception text.
+PLANTED_MARKER = "synthetic-planted-token-7f3a"
+
+
+@pytest.mark.parametrize(
+    ("rejected", "type_name"),
+    [
+        ({"token": PLANTED_MARKER}, "dict"),
+        (PLANTED_MARKER.encode(), "bytes"),
+        ([PLANTED_MARKER], "list"),
+    ],
+)
+def test_the_action_refusal_never_echoes_the_rejected_value(rejected: object, type_name: str) -> None:
+    """The refusal names the input *type* only, never its contents (review P.11b item 1).
+
+    ``Command`` is built for secured writes too, so an action that is not text
+    may be a caller's mistake carrying a code or a token; ``repr`` of it in the
+    message would copy that into every log line the exception reaches.
+    """
+    with pytest.raises(LoxoneArgumentError) as caught:
+        Command(uuid=UUID, action=cast("str", rejected))
+    surfaces = [str(caught.value), repr(caught.value), *map(str, caught.value.args)]
+    assert all(PLANTED_MARKER not in text for text in surfaces)
+    assert caught.value.args[0] == f"Command.action must be text, got {type_name}"
 
 
 def test_contract_dataclasses_are_frozen_and_hashable() -> None:

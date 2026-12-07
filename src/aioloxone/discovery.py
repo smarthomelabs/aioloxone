@@ -26,6 +26,7 @@ import asyncio
 import ipaddress
 import logging
 import re
+import socket
 from dataclasses import dataclass
 from typing import Final
 
@@ -146,7 +147,7 @@ async def discover(
     timeout: float = DEFAULT_TIMEOUT,  # noqa: ASYNC109 - `discover(timeout)` is the API the integration's prefill calls
     *,
     target: tuple[str, int] = (BROADCAST_ADDRESS, DISCOVERY_PORT),
-    bind: tuple[str, int] = ("", REPLY_PORT),
+    bind: tuple[str, int] = ("0.0.0.0", REPLY_PORT),  # noqa: S104 - the reply arrives on every IPv4 interface
 ) -> DiscoveredMiniserver | None:
     """Broadcast the LoxLIVE probe and return the first Miniserver that answers.
 
@@ -154,17 +155,24 @@ async def discover(
     :meth:`asyncio.loop.create_datagram_endpoint` (finding L-m27): it never
     blocks the loop, a cancellation closes the socket promptly instead of
     holding UDP ``7071`` until the worker thread finishes its ``recvfrom``,
-    and the accepted reply is checked against its true sender address —
-    anyone on the network can forge the *text* of a LoxLIVE reply, so the
-    library accepts only a reply that claims the very address it arrived
-    from. This is a library security policy, not a claim about firmware.
+    and the accepted reply is checked against its true sender address — anyone
+    on the network can forge the *text* of a LoxLIVE reply, so the library
+    accepts only a reply that claims the very address it arrived from. This is
+    a library security policy, not a claim about firmware.
+
+    The reply socket is created with an explicit IPv4 wildcard address and
+    :data:`socket.AF_INET` (finding P.11b-1): a blank host lets the resolver
+    choose, and it answers a loopback address — or ``::1`` first — so the
+    default probe would never hear a Miniserver's reply to the host's own
+    address. The probe itself is IPv4 only (R4 §2.2), so a search that has to
+    hear every interface says so.
 
     Args:
         timeout: Seconds to wait for a reply.
         target: Where the probe goes; tests aim it at loopback so no real
             broadcast is ever sent.
-        bind: The local reply socket to bind; the default is every interface
-            on :data:`REPLY_PORT`.
+        bind: The local reply socket to bind; the default is every IPv4
+            interface on :data:`REPLY_PORT`.
 
     Returns:
         The first Miniserver that answered from the address it claims, or
@@ -176,7 +184,10 @@ async def discover(
     arrivals: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue()
     try:
         transport, _protocol = await loop.create_datagram_endpoint(
-            lambda: _Collector(arrivals), local_addr=bind, allow_broadcast=True
+            lambda: _Collector(arrivals),
+            local_addr=bind,
+            family=socket.AF_INET,
+            allow_broadcast=True,
         )
     except OSError:
         _LOGGER.debug("LoxLIVE discovery: the probe could not run on this network")

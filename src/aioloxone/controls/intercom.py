@@ -21,6 +21,7 @@ from enum import StrEnum
 from typing import ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
+from aioloxone.contract import StateValue
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
@@ -448,16 +449,37 @@ class IntercomV2(Control):
 
     @staticmethod
     def answers(raw: object) -> tuple[str, ...]:
-        """Decode the live ``answers`` state payload (see :func:`_answer_texts`).
+        """Decode one delivery of the live ``answers`` state (see :func:`_answer_texts`).
 
         Finding L-M15: this used to be a property reading ``self.states``,
         which the parser only ever fills with ``name → uuid`` text
         (structure §SR-4.1), so the decoder never saw a payload and the
-        property always returned ``()``.  The push API hands the subscribed
-        state value straight to this decoder; :attr:`answers_state_uuid`
-        names the state to subscribe to.
+        property always returned ``()``.
+
+        What a subscriber callback receives is a
+        :class:`aioloxone.contract.StateValue`, and :meth:`answers` takes it
+        as it arrives — the payload is its ``value``. The state uuid is
+        optional, so narrow it first, and use the decoded tuple inside the
+        callback: the push API discards what a synchronous callback returns
+        (contract CG-1) ::
+
+            uuid = intercom.answers_state_uuid
+            if uuid is not None:
+
+                def on_answers(state: StateValue) -> None:
+                    show(intercom.answers(state))
+
+                client.subscribe(uuid, on_answers)
+
+        Both spellings decode identically, ``answers(state)`` and
+        ``answers(state.value)``, because the push API's delivery is what a
+        caller actually holds (finding P.11b-9). This example is checked by
+        strict mypy and run in ``tests/controls/test_intercom.py`` (review
+        P.11b item 6). The ``answers`` state is expected on the **text**
+        table, and which of its shapes a real project sends is the open live
+        check **LC-A.10-6**.
         """
-        return _answer_texts(raw)
+        return _answer_texts(raw.value if isinstance(raw, StateValue) else raw)
 
     @property
     def answers_state_uuid(self) -> str | None:

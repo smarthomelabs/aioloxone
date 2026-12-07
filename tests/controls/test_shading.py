@@ -486,6 +486,45 @@ def test_gate_position_has_no_inversion() -> None:
     assert gate_stop_command() == "stop"
 
 
+def _wrong_number(value: object) -> float:
+    """Hand a value of the wrong shape to a builder whose annotation is a number."""
+    return cast("float", value)
+
+
+@pytest.mark.parametrize(
+    ("not_a_number", "message"),
+    [
+        (float("nan"), "nan is not a finite number"),
+        (float("inf"), "inf is not a finite number"),
+        (float("-inf"), "-inf is not a finite number"),
+        (True, "a boolean is not a command number: True"),
+        (None, "None is not a finite number"),
+    ],
+)
+def test_a_position_argument_refuses_through_the_shared_gate(not_a_number: object, message: str) -> None:
+    """Position and tilt arguments refuse with the layer's own words.
+
+    Finding P.11b-8: this family checked and formatted numbers itself, so a
+    caller saw "open percent must be a number between 0 and 100" and the
+    formatter behind it spelled `nan` and `inf` onto the wire. Both now run
+    through `_shared.number_argument` / `_shared.format_wire_number`, which is
+    why the refusal text is the layer's, and the accepted wire forms are
+    unchanged (the literal spellings asserted above and below).
+    """
+    for call in (
+        lambda: gate_position_command(not_a_number),
+        lambda: jalousie_position_command(not_a_number),
+        lambda: lamelle_command(_wrong_number(not_a_number)),
+        lambda: control("Jalousie").position_command(not_a_number),
+        lambda: control("Jalousie").lamelle_command(not_a_number),
+        lambda: control("Gate").position_command(not_a_number),
+    ):
+        with pytest.raises(LoxoneArgumentError) as caught:
+            call()
+        assert caught.value.reason == "argument_out_of_range"
+        assert caught.value.args[0] == message
+
+
 def test_gate_reads_position_and_direction() -> None:
     """``position`` 1 = open, ``active`` -1 closing [D §Gate 2842-2853]."""
     assert Gate.open_percent(1) == 100.0

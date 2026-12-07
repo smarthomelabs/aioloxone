@@ -97,10 +97,10 @@ States `active` (presence), `activeSince` (timestamp **seconds since
 overrun time) [D §PresenceDetector 4896-4912]. Commands `time/{s}` (set
 overrun), `presence/{s}` (force presence for a duration), `deactivate/{s}`
 (suppress presence for a duration) [D §PresenceDetector 4914-4922].
-**Range class:** the three durations are **time spans** — seconds ≥ 0,
-the documented floor; out-of-domain values clamp to 0 like other
-continuous scales (README §Arguments out of range) — they are not
-refusal exceptions.
+**Range class:** the three durations are whole seconds with a documented
+floor of 0, so a negative value clamps to 0 and a fraction refuses
+(README §Arguments out of range, the duration rule) — a fractional
+`presence/30.5` was never documented and is not sent.
 Details: `maxEntries`, `parameterConnections` (bit 0: the `time` parameter
 is logic-locked — a locked parameter should not be offered for writing)
 [D §PresenceDetector 4888-4895].

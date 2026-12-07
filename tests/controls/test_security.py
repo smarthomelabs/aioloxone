@@ -451,11 +451,22 @@ def test_presence_spans_refuse_a_value_that_is_not_a_number(not_a_span: float) -
         assert excinfo.value.reason == "argument_out_of_range"
 
 
-def test_presence_span_keeps_a_fractional_second() -> None:
-    """A continuous duration passes its fraction through the shared formatter."""
+@pytest.mark.parametrize("not_a_whole_second", [30.5, 0.25, 1e-13])
+def test_presence_spans_are_whole_seconds(not_a_whole_second: float) -> None:
+    """A fraction refuses instead of reaching the presence wire.
+
+    Finding P.11b-2: these three durations used to keep their fraction
+    (`presence/30.5`), and a tiny positive reached the wire as `presence/0` —
+    a real "no overrun" duration nobody asked for.
+    """
     subject = control("PresenceDetector")
-    assert subject.presence_command(30.5) == "presence/30.5"
-    assert subject.overrun_time_command(30.5) == "time/30.5"
+    for build in (subject.overrun_time_command, subject.presence_command, subject.deactivate_command):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            build(not_a_whole_second)
+        assert excinfo.value.reason == "argument_out_of_range"
+    assert subject.presence_command(30) == "presence/30"
+    assert subject.overrun_time_command(30) == "time/30"
+    assert subject.deactivate_command(0) == "deactivate/0"
 
 
 # -------------------------------------------------------------------------------------------

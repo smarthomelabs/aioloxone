@@ -26,7 +26,7 @@ from aioloxone._reading import as_number, as_whole_number, digital_state, text_o
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import raw_bool, raw_number
+from ._shared import format_wire_number, number_argument, raw_bool, raw_number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -197,13 +197,21 @@ def _clamp(value: float, low: float, high: float) -> float:
     return min(max(value, low), high)
 
 
-def _decimal(value: float) -> str:
-    """Format a wire number: no exponent, no trailing ``.0``, no float noise.
+def _decimal(value: object) -> str:
+    """Format a position or tilt for the wire: the shared formatter, this scale.
 
-    [S — README §Numbers on the wire; the accepted separator is LC-R.2c-2.]
+    The spelling — no exponent, no trailing ``.0``, no float noise — belongs to
+    one function for the whole layer, :func:`aioloxone.controls._shared.format_wire_number`
+    [S — README §Numbers on the wire; the accepted separator is LC-R.2c-2].
+    This family adds one thing to it: positions and tilts are read to
+    :data:`_NUMBER_PRECISION` decimals, so a value is rounded there first and
+    the accepted wire forms stay exactly what they were (finding P.11b-8).
+
+    The argument is validated by that formatter, which refuses a boolean,
+    ``nan``, an infinity and a non-number with ``argument_out_of_range`` — this
+    function used to spell ``nan`` and ``inf`` onto the wire.
     """
-    text = f"{value:.{_NUMBER_PRECISION}f}".rstrip("0").removesuffix(".")
-    return "0" if text == "-0" else text
+    return format_wire_number(round(number_argument(value), _NUMBER_PRECISION))
 
 
 def _scale_to_open_percent(value: object) -> float | None:
@@ -218,14 +226,13 @@ def _open_percent_argument(value: object) -> float:
     """Validate an open-percent command argument and clamp it to 0 … 100.
 
     A missing or unreadable argument is refused rather than silently read as
-    0 %: the caller would otherwise send a movement nobody asked for
-    (README §Value reading rule 1, §Arguments out of range).
+    0 %: the caller would otherwise send a movement nobody asked for (README
+    §Value reading rule 1, §Arguments out of range). The check itself is
+    :func:`aioloxone.controls._shared.number_argument`, the layer's one
+    command-argument gate, so a boolean, ``nan``, an infinity and a non-number
+    refuse on the same word as every other family (finding P.11b-8).
     """
-    number = as_number(value)
-    if number is None:
-        msg = "open percent must be a number between 0 and 100"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    return _clamp(number, 0.0, _PERCENT_SCALE)
+    return number_argument(value, minimum=0.0, maximum=_PERCENT_SCALE)
 
 
 def cover_kind(animation: object, *, gate: bool = False) -> CoverKind | None:
@@ -275,11 +282,7 @@ def _tilt_argument(value: object, *, limit: float = _PERCENT_SCALE) -> float:
     because clamping a value that never had a position would send a movement
     nobody asked for (README §Arguments out of range, rule 1).
     """
-    number = as_number(value)
-    if number is None:
-        msg = f"tilt must be a number between 0 and {_decimal(limit)}"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    return _clamp(number, 0.0, limit)
+    return number_argument(value, minimum=0.0, maximum=limit)
 
 
 def lamelle_command(position: float, jitter: float | None = None) -> str:

@@ -10,6 +10,7 @@ synthetic house through :func:`fixtures.load_synthetic_house`.
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Final
 
 import pytest
@@ -29,6 +30,7 @@ from aioloxone.controls.lighting import (
     LightControllerV2,
     LightsceneRGB,
 )
+from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from aioloxone.structure.model import Control
 from fixtures import load_synthetic_house, make_control
@@ -93,8 +95,8 @@ def test_the_family_modules_export_a_plain_types_tuple() -> None:
 
 
 def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
-    """The shared module is the value reads, the whole-number read, the argument
-    clamp and the number format — and no more.
+    """The shared module is the value reads, the two argument gates and the
+    number format — and no more.
 
     A family module that grew its own number formatter or its own truthiness
     rule is how ``"0"`` ends up meaning different things in two files, so the
@@ -107,6 +109,7 @@ def test_the_shared_module_ships_the_primitives_and_nothing_else() -> None:
         "raw_bool",
         "raw_number",
         "whole_number",
+        "whole_number_argument",
     ]
 
 
@@ -434,3 +437,33 @@ def test_wire_numbers_are_the_shortest_plain_decimal() -> None:
     assert _shared.format_wire_number(1e22) == "1" + "0" * 22
     assert _shared.format_wire_number(21.500000000000004) == "21.5"  # float noise gone
     assert _shared.format_wire_number(0.1 + 0.2) == "0.3"
+
+
+def test_an_integer_beyond_the_float_range_is_spelled_from_its_digits() -> None:
+    """An ``int`` is always finite, so the last gate never asks ``math.isfinite`` about it.
+
+    Backlog L.5e / review P.11b item 2: ``math.isfinite(10**400)`` raises
+    ``OverflowError`` (and the earlier float read refused it), so a whole
+    number a float cannot hold could not reach the wire at all, while one
+    inside the float range was spelled from its own digits.
+    """
+    huge = 10**400
+    assert _shared.format_wire_number(huge) == str(huge)
+    assert _shared.format_wire_number(-huge) == str(-huge)
+    assert _shared.format_wire_number(2**53 + 1) == "9007199254740993"
+
+
+def test_an_integer_past_the_string_limit_is_refused_not_a_bare_value_error() -> None:
+    """Review P.11e item 2: ``str()`` of an integer past the interpreter's limit raises ``ValueError``.
+
+    The last gate refuses it with the layer's own ``argument_out_of_range``
+    instead; an integer of exactly the limit's length is still spelled.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    longest = 10**limit - 1
+    assert _shared.format_wire_number(longest) == str(longest)
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        _shared.format_wire_number(10**limit)
+    assert excinfo.value.reason == "argument_out_of_range"

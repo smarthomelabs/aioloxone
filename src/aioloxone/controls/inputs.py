@@ -314,8 +314,11 @@ def text_input_command(value: str) -> str:
     inserts it verbatim and never re-escapes (README §Command construction).
     Nothing is truncated library-side.  The empty text is a value, so clearing
     the input is the empty segment ``""`` — a sendable action, not "no
-    command" [README §Command construction; I — **LC-A.9-9** confirms the
-    firmware clears the input on the trailing-slash route].
+    command" [README §Command construction]. Whether **firmware** clears the
+    input on the trailing-slash route is not established here: it is
+    [I] and stays open as **LC-A.9-9**. What is demonstrated is the
+    construction and the read-back against the fake Miniserver, never a
+    device.
     """
     escaped = value
     for character, replacement in _TEXT_INPUT_ESCAPES:

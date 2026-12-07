@@ -1006,9 +1006,15 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
   one threshold constant, `docs/spec/controls/intercom.md` §States) — the
   reading comes from another client's field behaviour [X]; values other
   than 0/1 have never been observed.
+- **Helpers (continued):** the `answers` decoder —
+  `IntercomV2.answers(value)` with `IntercomV2.answers_state_uuid`
+  (`docs/spec/controls/intercom.md` §States).
 - **Observe first (read-only):** on a project with an Intercom Gen 2,
-  read the `address` state and fetch the built stream URL once (owner
-  judgment — it leaves the LAN only if Remote Connect is in play).
+  subscribe to the `answers` state and report the **shape** of what the
+  text table delivers (JSON array, JSON object, plain text, an object with
+  an `answers` key — never the content, rule 2) alongside the `address`
+  state, and fetch the built stream URL once (owner judgment — it leaves
+  the LAN only if Remote Connect is in play).
 - **Test (owner runs it):** ring the door once; report whether
   `bell_active` fired on exactly the push, `resolve_stream_url` produced
   a working image URL (placeholder replaced or plain URL as-is) and
@@ -1018,14 +1024,18 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
   once more than one missed ring exists (newest first, or unsorted?).
 - **Pass:** one ring → one rising edge; the resolved URL serves a frame;
   the documented `{videoInfo, audioInfo}` envelope parses without the
-  guess; with several rings the raw string is oldest first.
+  guess; with several rings the raw string is oldest first; the `answers`
+  state decodes from `IntercomV2.answers(state)` — the `StateValue` the
+  subscriber receives, or its `.value` — into one text per answer the app
+  lists.
 - **Fail:** a different envelope → tighten `parse_secured_details` in
   one place and delete the guess; a different stream path → fix the v2
   stream suffix inside `stream_url_from_address` (one constant); stamps in
   UTC → say so here and convert in the
   caller that needs an instant; newest first → fix the docstring of
   `parse_last_bell_events` (it preserves input order, so no code
-  change).
+  change); an `answers` payload shape the decoder does not read → add that
+  shape to `_answer_entries` and nowhere else.
 - **Why it matters:** B.22's camera and B.16's doorbell event both rest
   on these four points, and a leaked credential in the reply would be
   caught here before it reaches an event bus.
@@ -1461,13 +1471,18 @@ after a password change, duplicate-entry abort) and will live in
 - **Test (owner runs it):** through the library, `command_set_text("clear
   me")`, read the state back, then send the empty action
   (`Command(uuid=..., action="")`) and read the state back again.
-- **Pass:** the `text` state returns the new text after the first write and
-  `""` (or absent) after the empty one.
+- **Pass:** the `text` state returns the **confirmed empty string** after
+  the empty send. An absent state, or a push the library cannot decode, is
+  **inconclusive** — the clear's firmware acceptance stays open and the
+  result line says so.
 - **Fail:** the state keeps the old text after the empty send → the clear
   needs a different wire form; record the working form here and change the
   one builder.
-- **Why it matters:** the integration's text entity offers "clear";
-  today it is an impossible write that raises a bare `ValueError`.
+- **Why it matters:** the integration's text entity offers "clear". The
+  library builds and sends the segment and the fake Miniserver echoes it
+  back (`tests/transport/test_session.py::test_a_typed_empty_action_clears_the_text_state`);
+  whether real firmware clears the input on that route is what this check
+  answers, so it stays **open** until the owner reports it.
 - **Result:** open
 
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one

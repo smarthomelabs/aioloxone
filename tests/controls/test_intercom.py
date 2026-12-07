@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import inspect
 import json
+import textwrap
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from aioloxone.contract import to_jsonable
+from aioloxone.contract import MiniserverSession, StateValue, Unsubscribe, to_jsonable
 from aioloxone.controls import CONTROL_TYPES
 from aioloxone.controls.intercom import (
     BELL_RINGING_THRESHOLD,
@@ -60,6 +63,8 @@ DEMO_UUID = "00000000-0000-0000-0000000000000001"
 DEMO_IP = "192.0.2.10"
 DEMO_SERIAL = "08669876"
 DEMO_DOMAIN = "loxonecloud.cn"
+#: A delivery timestamp; the shape of a live state, never a project fact.
+TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 
 
 def control(
@@ -320,6 +325,93 @@ def test_v2_answers_yield_nothing_for_uuid_only_entries() -> None:
     assert v2_with_answers("") == ()
     assert v2_with_answers([{"uuid": uuid_entry}]) == ()
     assert v2_with_answers(uuid_entry) == (), "a states-map uuid is not an answer payload (L-M15)"
+
+
+def test_v2_answers_take_the_state_value_the_session_delivers() -> None:
+    """The subscriber's argument is a ``StateValue``; its ``value`` is the payload.
+
+    Finding P.11b-9: feeding a real text-table delivery through the session
+    dispatch gave subscribers a ``StateValue``, and passing *that* to
+    ``answers`` returned ``()`` while its ``.value`` decoded both answers — a
+    seam a caller would have to know about. Both spellings now decode the
+    same, so ``subscribe(answers_state_uuid, intercom.answers)`` works.
+    """
+    state = StateValue(value='["Welcome", "Come back later"]', ts=TS, confirmed=True)
+    assert IntercomV2.answers(state) == ("Welcome", "Come back later")
+    assert IntercomV2.answers(state) == IntercomV2.answers(state.value)
+    number = StateValue(value=0.0, ts=TS, confirmed=True)
+    assert IntercomV2.answers(number) == (), "a state that carries no answer text yields nothing"
+
+
+def _subscribe_to_answers(
+    client: MiniserverSession, intercom: IntercomV2, show: Callable[[tuple[str, ...]], None]
+) -> None:
+    """The subscription example of :meth:`IntercomV2.answers`, verbatim; strict mypy checks it here."""
+    uuid = intercom.answers_state_uuid
+    if uuid is not None:
+
+        def on_answers(state: StateValue) -> None:
+            show(intercom.answers(state))
+
+        client.subscribe(uuid, on_answers)
+
+
+class _Subscriptions:
+    """The push API's ``subscribe`` and its CG-1 delivery: call, await an awaitable, ignore a return."""
+
+    def __init__(self) -> None:
+        self.callbacks: dict[str, list[Callable[[StateValue], None | Awaitable[None]]]] = {}
+
+    def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
+        self.callbacks.setdefault(uuid, []).append(cb)
+        return lambda: None
+
+    def deliver(self, uuid: str, state: StateValue) -> None:
+        for callback in self.callbacks.get(uuid, []):
+            assert callback(state) is None, "a synchronous subscriber's return value is discarded"
+
+
+def _literal_block(docstring: str) -> str:
+    """Return the first ``::`` literal block of a cleaned docstring, dedented."""
+    _, _, after = docstring.partition("::\n")
+    block: list[str] = []
+    for line in after.splitlines():
+        if line and not line.startswith(" "):
+            break
+        block.append(line)
+    return textwrap.dedent("\n".join(block)).strip()
+
+
+def test_the_published_answers_example_is_the_one_that_runs() -> None:
+    """The docstring example narrows the uuid and consumes the decoded tuple (review P.11b item 6).
+
+    The old example, ``client.subscribe(intercom.answers_state_uuid,
+    intercom.answers)``, failed strict mypy twice — an optional uuid and a
+    callback returning a tuple — and the dispatcher ignores what a
+    synchronous callback returns, so the decoded answers went nowhere. The
+    example in the docstring is now the body of :func:`_subscribe_to_answers`
+    (which the strict mypy gate checks), and running it hands the decoded
+    answers to the caller. Receipt on the text table stays the open
+    **LC-A.10-6**.
+    """
+    example_lines = _literal_block(inspect.getdoc(IntercomV2.answers) or "")
+    source = textwrap.dedent(inspect.getsource(_subscribe_to_answers))
+    body = textwrap.dedent(source.split('"""', 2)[2]).strip()
+    assert example_lines == body
+
+    uuid_value = "5b16ec14-5ff5-ebd9-4c9e133282990e92"
+    intercom = control("IntercomV2", states={"answers": uuid_value})
+    assert isinstance(intercom, IntercomV2)
+    subscriptions = _Subscriptions()
+    shown: list[tuple[str, ...]] = []
+    _subscribe_to_answers(cast("MiniserverSession", subscriptions), intercom, shown.append)
+    subscriptions.deliver(uuid_value, StateValue(value='["Welcome", "Come back later"]', ts=TS, confirmed=True))
+    assert shown == [("Welcome", "Come back later")]
+
+    without = control("IntercomV2")
+    nothing = _Subscriptions()
+    _subscribe_to_answers(cast("MiniserverSession", nothing), without, shown.append)
+    assert nothing.callbacks == {}, "no answers state, no subscription"
 
 
 def test_answers_state_uuid_names_the_live_state() -> None:

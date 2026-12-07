@@ -9,11 +9,14 @@ addresses (RFC 5737) or loopback; MACs are synthetic.
 from __future__ import annotations
 
 import asyncio
+import socket
+from typing import Any
 
 import pytest
 
 from aioloxone.discovery import (
     PROBE,
+    REPLY_PORT,
     DiscoveredMiniserver,
     discover,
     parse_discovery_response,
@@ -21,6 +24,8 @@ from aioloxone.discovery import (
 
 SYNTHETIC_MAC = "504F94000001"
 LOOPBACK = "127.0.0.1"
+#: The IPv4 wildcard the default reply socket must bind (finding P.11b-1).
+WILDCARD = "0.0.0.0"  # noqa: S104 - the expected bind address, not a socket this test opens
 
 
 class _ResponderProtocol(asyncio.DatagramProtocol):
@@ -138,6 +143,38 @@ async def test_discover_sends_one_zero_byte_and_parses_a_self_named_reply() -> N
         responder.stop()
     assert found == DiscoveredMiniserver(LOOPBACK, 80, SYNTHETIC_MAC)
     assert responder.probes == [PROBE], "exactly the one-byte probe reaches the target"
+
+
+async def test_the_default_bind_is_the_ipv4_wildcard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitting ``bind=`` must bind every IPv4 interface, not the loopback only.
+
+    Finding P.11b-1: ``local_addr=("", 7071)`` resolved without an explicit
+    family or passive flag, so the default probe bound a loopback address and
+    a real Miniserver's reply to the host's own address never arrived. This
+    omits ``bind=``, aims the probe at a local responder and checks the request
+    the loop received, so a default that resolves freely fails here.
+    """
+    responder = _Responder([b"LoxLIVE: Synthetic 127.0.0.1:80 (Mac 504F94000001)"])
+    target = await responder.start()
+    loop = asyncio.get_running_loop()
+    create = loop.create_datagram_endpoint
+    asked: list[dict[str, Any]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(loop, "create_datagram_endpoint", spy)
+    try:
+        found = await discover(2.0, target=target)
+    finally:
+        responder.stop()
+    assert asked == [{"local_addr": (WILDCARD, REPLY_PORT), "family": socket.AF_INET, "allow_broadcast": True}], (
+        "the default reply socket is an explicit IPv4 wildcard"
+    )
+    assert found == DiscoveredMiniserver(LOOPBACK, 80, SYNTHETIC_MAC)
 
 
 async def test_a_reply_from_a_foreign_sender_is_ignored() -> None:
