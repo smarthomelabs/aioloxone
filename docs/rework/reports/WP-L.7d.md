@@ -282,3 +282,25 @@ The item-5 socket-free claim is scoped to the converted test (the rest of
 the determinism file still runs fakes that bind a loopback listener through
 `FakeMiniserver.start()`), and the item-6 coverage line names the last
 module of the gate's path-sorted table, not the lowest.
+
+### Gates (all run in this session on the committed tree)
+
+```text
+$ uv run --frozen pytest -q -p no:cacheprovider
+4355 passed in 407.02s
+
+$ uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 63 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 188 source files
+
+$ uv run --frozen ruff check
+All checks passed!
+
+$ uv run --frozen ruff format --check
+189 files already formatted
+
+$ uv run --frozen prek run --all-files
+17 hooks passed (see the run above).
+```
