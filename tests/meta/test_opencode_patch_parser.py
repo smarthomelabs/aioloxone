@@ -82,6 +82,12 @@ export function patchPaths() {
 """
 
 
+#: How much of the child's stderr a worker keeps for a failure message: the
+#: tail only, so a long-lived worker does not hold every byte it ever wrote
+#: (review L.9c item 2).
+_STDERR_TAIL_BYTES = 4096
+
+
 class _PluginError(AssertionError):
     """A failed parser request: the process behind it is closed and evicted."""
 
@@ -112,6 +118,7 @@ class _Plugin:
         self._deadline_at = 0.0
         self._stderr = bytearray()
         self._stderr_reader: threading.Thread | None = None
+        self._closed = False
         driver = _DRIVER.replace("%s", json.dumps(plugin.resolve().as_uri()))
         self._proc = subprocess.Popen(  # the shipped parser is a TypeScript module run by node
             [NODE_BIN, "--input-type=module", "--no-warnings", "-e", driver],
@@ -130,6 +137,7 @@ class _Plugin:
         assert reader is not None, "the drain thread is only started for a child with stderr"
         while chunk := os.read(reader.fileno(), 65536):
             self._stderr.extend(chunk)
+            del self._stderr[:-_STDERR_TAIL_BYTES]  # keep the tail only
 
     def _stderr_text(self) -> str:
         """The tail of what the child wrote to stderr, for a failure message."""
@@ -197,10 +205,19 @@ class _Plugin:
             reply.extend(byte)
 
     def close(self) -> None:
-        """Close the parser's stdin and reap it: the request loop ends."""
+        """End the request loop: close stdin, reap the child, release every pipe.
+
+        Idempotent, and it takes the worker's own ``atexit`` hook with it, so an
+        evicted worker is not kept alive — process object, pipes and all —
+        until the interpreter exits (review L.9c item 1).
+        """
+        if self._closed:
+            return
+        self._closed = True
+        atexit.unregister(self.close)
+        if self._proc.stdin is not None:
+            self._proc.stdin.close()
         if self._proc.poll() is None:
-            if self._proc.stdin is not None:
-                self._proc.stdin.close()
             try:
                 self._proc.wait(timeout=self.deadline)
             except subprocess.TimeoutExpired:  # a parser that ignores EOF is killed, not waited for
@@ -208,6 +225,10 @@ class _Plugin:
                 self._proc.wait()
         if self._stderr_reader is not None:
             self._stderr_reader.join(timeout=self.deadline)
+        if self._proc.stdout is not None:
+            self._proc.stdout.close()
+        if self._proc.stderr is not None and not (self._stderr_reader and self._stderr_reader.is_alive()):
+            self._proc.stderr.close()
 
 
 def parse_through_plugin(plugin: Path, patch_text: str) -> list[str]:
@@ -403,6 +424,57 @@ def test_a_chatty_parser_cannot_stall_the_reply(tmp_path: Path, monkeypatch: pyt
     finally:
         worker.close()
     assert "chatty marker" in worker._stderr_text(), "the drained stderr is kept for the failure message"  # noqa: SLF001
+
+
+def test_a_long_lived_parser_keeps_only_a_stderr_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review L.9c item 2: the shared worker keeps a bounded tail, not every byte.
+
+    Three requests to the chatty parser wrote about 3 MB of stderr, all of it
+    retained for the worker's lifetime; the tail it keeps now is bounded and
+    still ends with what the child said last.
+    """
+    monkeypatch.setattr(sys.modules[__name__], "_ANSWER_TIMEOUT_SECONDS", 5.0)
+    plugin = tmp_path / "chatty.mjs"
+    plugin.write_text(_CHATTY_PLUGIN, encoding="utf-8")
+    worker = _Plugin(plugin)
+    try:
+        for _ in range(3):
+            assert worker.names("*** Update File: src/a.py\n@@\n+x\n") == ["src/a.py"]
+    finally:
+        worker.close()
+    kept = worker._stderr  # noqa: SLF001 - this module's own worker
+    assert len(kept) <= _STDERR_TAIL_BYTES
+    assert kept.endswith(b"chatty marker\n")
+
+
+def test_closing_a_worker_releases_its_exit_hook_and_pipes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review L.9c item 1: an evicted worker is released now, not at interpreter exit.
+
+    Each replacement used to leave the old worker's bound ``close`` registered
+    with ``atexit`` — keeping the worker and its pipes alive until pytest
+    exited — and a child that had already exited kept stdout and stderr open.
+    """
+    monkeypatch.setattr(sys.modules[__name__], "_ANSWER_TIMEOUT_SECONDS", 5.0)
+    plugin = tmp_path / "chatty.mjs"
+    plugin.write_text(_CHATTY_PLUGIN, encoding="utf-8")
+    hooks_before = atexit._ncallbacks()  # noqa: SLF001 - CPython's own hook count
+    worker = _parser(plugin)
+    try:
+        assert atexit._ncallbacks() == hooks_before + 1  # noqa: SLF001
+        worker._proc.kill()  # noqa: SLF001 - the child exits before the worker is closed
+        worker._proc.wait()  # noqa: SLF001
+    finally:
+        _PARSERS.pop(plugin.resolve(), None)
+        worker.close()
+    assert atexit._ncallbacks() == hooks_before, "the closed worker's exit hook is gone"  # noqa: SLF001
+    proc = worker._proc  # noqa: SLF001
+    assert proc.stdin is not None
+    assert proc.stdin.closed
+    assert proc.stdout is not None
+    assert proc.stdout.closed
+    assert proc.stderr is not None
+    assert proc.stderr.closed
+    worker.close()  # idempotent
 
 
 # --- property: whatever the parser claims, it names exactly (hypothesis) ------
