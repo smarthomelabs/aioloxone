@@ -409,7 +409,12 @@ the pair start installs instead of minting its own. The per-seed cache and
 the unseeded fresh-pair rule are untouched; the lock is held across the
 mint, which the docstring states.
 
-Tests (`tests/testing/test_determinism.py`, both socket-free):
+Tests (`tests/testing/test_determinism.py`, both socket-free — [L.7d
+correction: the race test was not socket-free; it called `start()` and
+reached the listener bind, which the L.7c review's audit caught. As of
+L.7d the overlap runs through `AppRunner.setup()` with
+`socket.socket.bind` raising inside the test, under its new name
+`test_a_key_read_overlapping_the_startup_mint_gets_that_pair`]):
 
 - `test_a_key_read_overlapping_start_gets_the_pair_start_installs` — the
   worker is gated inside the mint while the test reads the key

@@ -11,8 +11,10 @@ item 1, L.7c review item 2).
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import aiohttp
 import pytest
@@ -178,17 +180,24 @@ async def test_a_key_read_before_start_mints_once_and_start_keeps_the_pair() -> 
         await fake.stop()
 
 
-async def test_a_key_read_overlapping_start_gets_the_pair_start_installs(
+async def test_a_key_read_overlapping_the_startup_mint_gets_that_pair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """L.7c item 2, socket-free: a key read during a cold start waits, it mints nothing.
+    """L.7c item 2, socket-free: a key read during the startup mint waits, it mints nothing.
 
     The worker is held inside the mint (the gate stands in for the tens of
     milliseconds of prime search) while a synchronous read asks for the key.
     One unseeded instance must end with one pair, minted once and off the
-    loop: the L.7b ``start`` awaited the worker with ``_key_pair`` unset, so
-    this read minted a second pair on the event loop and the worker result
-    then replaced it.
+    loop: the L.7b code awaited the worker with ``_key_pair`` unset, so this
+    read minted a second pair on the event loop and the worker result then
+    replaced it.
+
+    The overlap runs through :meth:`aiohttp.web.AppRunner.setup` — the
+    startup hook's mint path, no ``TCPSite`` — and ``socket.socket.bind``
+    raises inside the test, so the socket-free claim is enforced rather
+    than asserted: the L.7c version of this test called ``start()`` and
+    reached the listener bind (L.7c review item 5), loopback-backed, not
+    socket-free.
     """
     mints: list[threading.Thread] = []
     minting = threading.Event()
@@ -201,20 +210,27 @@ async def test_a_key_read_overlapping_start_gets_the_pair_start_installs(
         release.wait(timeout=30)
         return real_build(stream)
 
+    def refuse_bind(sock: socket.socket, address: Any) -> None:
+        del sock, address
+        message = "bind attempted: this test must stay socket-free (L.7c review item 5)"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(socket.socket, "bind", refuse_bind)
     monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
     loop_thread = threading.current_thread()
     fake = FakeMiniserver()  # unseeded: a second mint could change the key
-    start = asyncio.create_task(fake.start())
+    runner = web.AppRunner(fake.build_app(), handle_signals=False, access_log=None)
+    setup = asyncio.create_task(runner.setup())
     await asyncio.to_thread(minting.wait, 30.0)
     threading.Timer(0.05, release.set).start()
-    pem_during_start = fake.public_key_pem  # waits on the key lock for the worker's pair
-    await start
+    pem_during_setup = fake.public_key_pem  # waits on the key lock for the worker's pair
+    await setup
     try:
-        assert len(mints) == 1  # the read waited for the pair the worker minted
+        assert len(mints) == 1  # the read waited for the pair the startup minted
         assert mints[0] is not loop_thread  # nothing minted on the event loop
-        assert fake.public_key_pem == pem_during_start  # and start keeps that pair
+        assert fake.public_key_pem == pem_during_setup  # and that pair is what the fake keeps
     finally:
-        await fake.stop()
+        await runner.cleanup()
 
 
 async def test_an_app_served_without_start_prepares_the_key_off_the_loop(
