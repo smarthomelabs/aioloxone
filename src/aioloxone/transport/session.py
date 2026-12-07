@@ -1599,6 +1599,8 @@ class MiniserverClient:
                 message = "the structure file answer does not carry the announced lastModified"
                 raise LoxoneConnectionError(message)
             body, structure = matched
+            # The byte count only, never the content (§9.1): LC-P.7-1's observation.
+            _LOGGER.debug("structure file downloaded: %d bytes", len(body))
             self._cache = (body, marker)
             await self._save_structure(body, marker)
         if previous is None or previous != marker:

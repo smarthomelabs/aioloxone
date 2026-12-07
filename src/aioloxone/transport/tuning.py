@@ -76,13 +76,14 @@ HTTP_RETRY_BASE_DELAY: Final[float] = 1.0
 #: and the text table must both arrive (transport §3.5; the order is [I] LC-A.5-2) [P].
 INITIAL_TABLES_WINDOW: Final[float] = 5.0
 
-#: The largest websocket message accepted, in bytes (transport §6.5): it must hold
-#: the structure file, which rides the same socket as one text frame (transport
-#: §3.4) — a large project's file is several megabytes — and the biggest initial
-#: table a large synthetic house produces (protocol §10.4). 64 MiB leaves every
-#: observed file room by more than an order of magnitude while a runaway stream
-#: still cannot exhaust memory [P]; the largest file observed is **LC-P.7-1**
-#: (open: no file size has been recorded in this repository yet) [P].
+#: The websocket message bound handed to aiohttp, in bytes (transport §6.5): it
+#: must hold the structure file, which rides the same socket as one text message
+#: (transport §3.4), and the biggest initial table a large synthetic house
+#: produces (protocol §10.4). aiohttp accepts a message only when it is strictly
+#: smaller than this, so the largest accepted message is 67,108,863 bytes [O —
+#: pinned aiohttp 3.14.5, measured on loopback, P.7b]. No real file size is
+#: recorded here, so the value is a decision with no measured margin; the largest
+#: file a real Miniserver serves is **LC-P.7-1** (open) [P].
 MAX_MESSAGE_SIZE: Final[int] = 64 * 1024 * 1024
 
 #: The largest device file one fetch may read (transport §5.7) [P].

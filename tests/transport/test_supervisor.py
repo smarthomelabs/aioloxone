@@ -64,25 +64,22 @@ AUTH_REQUIRED = ConnectionState.AUTH_REQUIRED.value
 # ---------------------------------------------------------------- the retryable close rows
 
 
-@pytest.mark.parametrize(
-    ("code", "flip_code"), [(1000, 1000), (1001, 1001), (1011, 1011), (1009, None), (1012, 1012), (1013, 1013)]
-)
+@pytest.mark.parametrize("code", [1000, 1001, 1011, 1009, 1012, 1013])
 async def test_an_ordinary_close_reconnects_on_the_schedule(
-    code: int, flip_code: int | None, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+    code: int, fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
     """Rows close 1000/1001/1006/1011, close 1009 and close 1012/1013: the plain schedule, the standard flip.
 
-    A close 1009 is the one ending without a server close code when this client
-    drops the socket itself over an oversized frame (transport §6.5, review M4);
-    a Miniserver-sent 1009 is the exception and cannot tell its origin, so the
-    library reads it the same way and logs its bound once per outage (§9.1).
+    A close 1009 the Miniserver sends is its close and the flip carries it;
+    only this client's own parser refusal is ``oversize-message`` with no
+    close code (transport §6.5, P.7b review item 5).
     """
     live = await start_live(fake, http, clients)
     await live.end_pass_with(Fault.CLOSE_CODE, code=code)
     mark = live.mark()
     await live.back_off(1 * FACTOR)
     await live.connected()
-    assert live.seen == [("flip", RECONNECTING, None, flip_code), ("flip", CONNECTED, None, None)]
+    assert live.seen == [("flip", RECONNECTING, None, code), ("flip", CONNECTED, None, None)]
     routes = live.routes_since(mark)
     assert "authwithtoken" in routes  # the stored-token path: no password login on a reconnect
     assert "jdev/sys/getjwt" not in routes

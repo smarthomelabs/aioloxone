@@ -972,25 +972,31 @@ import; none is written twice
 (WP-R §5.3; protocol §8.3; T-76 closes the four that had no home in this
 list) [P].
 
-6.5 The websocket accepts message frames up to a bounded maximum size
-(64 MiB, one named constant): large enough for **the structure file**,
-which rides this same socket as one text frame (§3.4; a large project's
-file is several megabytes) and for the biggest initial table a large
+6.5 The websocket accepts messages up to a bounded maximum size
+(`MAX_MESSAGE_SIZE` = 64 MiB = 67,108,864 bytes, one named constant):
+large enough for **the structure file**, which rides this same socket as
+one text message (§3.4), and for the biggest initial table a large
 synthetic house is specified to produce (protocol §10.4's ≥ 5,000-state
-target), small enough that a runaway stream cannot exhaust memory. The
-bound is sized from the file because the file has no bound of its own
-and every other frame is far smaller; the largest structure file
-**observed** in this repository is **LC-P.7-1**, which is open — no file
-size has been recorded here yet — so 64 MiB is a decision, tunable, with
-§10.4 and the review's 6.28 MB cite as its sizing evidence
-[P — review M4]. A frame over the bound is refused **by this client**:
-aiohttp enforces the limit and drops the socket, and the ending the pass
-reports is `LoxoneProtocolError(reason="oversize-message")` whose message
-names the limit — `connect()` raises it, a supervised pass retries it
-(§7.2), and the line is never "the Miniserver closed the websocket",
-because the Miniserver did not [P — review M4]. A close 1009 the
-Miniserver itself sends cannot be told apart from this client's drop and
-is read the same way (§7.4's row, no close code on the flip). No
+target), small enough that one message cannot grow without limit. The
+**effective boundary** is measured, not assumed [O — the pinned aiohttp
+3.14.5 reader on loopback, P.7b]: a message is accepted only when it is
+**strictly smaller** than the setting, so the largest accepted message is
+67,108,863 bytes and a message of exactly 67,108,864 bytes is refused.
+The size of real structure files is **not** observed in this repository:
+the review's cite is one file of 6.28 MB that the old 5 MiB bound
+refused, and the largest file is **LC-P.7-1**, open — so 64 MiB is a
+client decision, tunable, with no measured margin behind it [P — review
+M4]. A message over the bound is refused **by this client**: aiohttp's
+reader reports it as a `WSMsgType.ERROR` message carrying
+`WebSocketError` code 1009 and closes the socket itself, and that
+carrier — not the final close code, which a failed close write turns
+into 1006 — makes the pass end with
+`LoxoneProtocolError(reason="oversize-message")`, its message naming the
+limit and no close code; `connect()` raises it and a supervised pass
+retries it (§7.2) [O — the same reader; P.7b review item 5]. A close
+**1009 the Miniserver sends** arrives as a close frame instead: it is
+the Miniserver's close, reported as `LoxoneConnectionError` with
+`close_code=1009` and §7.4's close-1009 row, the code on the flip. No
 truncation, never a stop.
 
 ## 7. Reconnection, back-off and the close-code policy
@@ -1317,7 +1323,9 @@ token path normally [P].
 
 9.1 Log points of this layer, and only these: a caller's
 `StructureStore` failing to load or save (once per pass, WARNING, the
-store's exception **type** only — §3.4, review L-M5); bootstrap step failures
+store's exception **type** only — §3.4, review L-M5); each structure-file
+download's byte count (DEBUG, the number only, never content — §6.5,
+**LC-P.7-1**); bootstrap step failures
 (once per pass, DEBUG detail / INFO summary), each adopted redirect or
 resolved target (host only, no credentials), decoder diagnostics
 returned per protocol §5.6/§3.2/§2.5 (every value, once each per

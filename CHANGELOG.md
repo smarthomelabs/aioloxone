@@ -104,9 +104,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
-- A structure file larger than 64 MiB is now refused with an error that names
-  that limit, and a file up to 64 MiB loads. Before, files over 5 MiB could
-  never load: the connection reported that the Miniserver had closed it.
+- Structure files over 5 MiB now load. The limit for one websocket message is
+  now 64 MiB: a message must be smaller than 67,108,864 bytes. A larger one is
+  refused with an error that names the limit. Before, files over 5 MiB could
+  never load, and the connection reported that the Miniserver had closed it.
+  A close 1009 that the Miniserver sends itself is still reported as the
+  Miniserver's close, with its code.
 - A failure inside your own structure cache no longer reaches `connect()` as
   an exception of your class, nor closes a session that is reconnecting. It
   is logged by its type only, and the session goes on without the cache.

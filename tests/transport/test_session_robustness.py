@@ -50,9 +50,11 @@ from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient, tuning
 from aioloxone.transport import session as session_module
 from aioloxone.transport.rules import ll_envelope_prefix, refuses_file_request
+from aioloxone.transport.websocket import WebsocketChannel
 
 from .conftest import (
     FACTOR,
+    ManualClock,
     eventually,
     finish,
     make_client,
@@ -209,7 +211,7 @@ async def test_m5_a_raising_store_write_during_a_live_recheck_keeps_the_session(
 
 
 async def test_m4_a_structure_above_the_old_bound_loads(
-    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     """A structure file over 5 MiB (the old bound) is a valid answer now."""
     async with asyncio.timeout(LIMIT * 3):
@@ -217,8 +219,12 @@ async def test_m4_a_structure_above_the_old_bound_loads(
         fake: FakeMiniserver = await fake_factory(spec_config(structure_text=body))
         client = make_client(fake, http)
         clients.append(client)
-        await client.connect()
+        with caplog.at_level(logging.DEBUG, logger="aioloxone.transport.session"):
+            await client.connect()
         assert client.structure.last_modified == fake.last_modified
+        # LC-P.7-1's observation: the byte count, and nothing of the content (§9.1).
+        assert f"structure file downloaded: {len(body.encode())} bytes" in caplog.messages
+        assert not any("padding" in line or "xxxx" in line for line in caplog.messages)
 
 
 async def test_m4_an_oversize_structure_is_our_error_not_a_close(
@@ -235,6 +241,67 @@ async def test_m4_an_oversize_structure_is_our_error_not_a_close(
         assert raised.value.reason == "oversize-message"
         assert str(tuning.MAX_MESSAGE_SIZE) in str(raised.value)
         assert raised.value.close_code is None  # not a server close: the bound is ours
+
+
+class _StubSocket:
+    """An ended aiohttp websocket: the messages its iterator still yields, then its final ``close_code``."""
+
+    def __init__(self, messages: list[aiohttp.WSMessage], close_code: int | None) -> None:
+        self._messages = messages
+        self.close_code = close_code
+        self.closed = True
+
+    def __aiter__(self) -> _StubSocket:
+        return self
+
+    async def __anext__(self) -> aiohttp.WSMessage:
+        if not self._messages:
+            raise StopAsyncIteration  # aiohttp ends the iteration on CLOSE, CLOSING and CLOSED
+        return self._messages.pop(0)
+
+
+async def _receive_ending(messages: list[aiohttp.WSMessage], close_code: int | None) -> BaseException:
+    """Run the channel's receive loop over a stub socket and return what ended it."""
+    channel = WebsocketChannel(
+        cast("aiohttp.ClientWebSocketResponse", _StubSocket(messages, close_code)), clock=ManualClock()
+    )
+
+    async def on_frame(_: bytes | str) -> None:
+        return None
+
+    with pytest.raises((LoxoneConnectionError, LoxoneProtocolError)) as ended:
+        await channel.receive_loop(on_frame)
+    return ended.value
+
+
+def _parser_refusal() -> aiohttp.WSMessage:
+    """What pinned aiohttp 3.14.5 yields when its own reader refuses a message over ``max_msg_size``."""
+    error = aiohttp.WebSocketError(aiohttp.WSCloseCode.MESSAGE_TOO_BIG, "Message size exceeds limit")
+    return aiohttp.WSMessage(aiohttp.WSMsgType.ERROR, error, None)
+
+
+@pytest.mark.parametrize("close_code", [1009, 1006], ids=["close-sent", "close-write-failed"])
+async def test_m4_the_local_parser_refusal_is_our_oversize_error(close_code: int) -> None:
+    """The ERROR carrier decides, not the close code a failed close write overwrites with 1006 (P.7b item 5)."""
+    ending = await _receive_ending([_parser_refusal()], close_code)
+    assert isinstance(ending, LoxoneProtocolError)
+    assert ending.reason == "oversize-message"
+    assert ending.close_code is None
+
+
+async def test_m4_a_peer_close_1009_is_the_miniservers_close() -> None:
+    """A close 1009 the Miniserver sends keeps its code: it is not this client's size bound (P.7b item 5)."""
+    ending = await _receive_ending([], 1009)
+    assert type(ending) is LoxoneConnectionError
+    assert ending.close_code == 1009
+
+
+async def test_m4_another_parser_error_is_a_connection_ending() -> None:
+    """Only the 1009 refusal is ours to name; another reader error keeps the socket's close code."""
+    error = aiohttp.WebSocketError(aiohttp.WSCloseCode.PROTOCOL_ERROR, "bad frame")
+    ending = await _receive_ending([aiohttp.WSMessage(aiohttp.WSMsgType.ERROR, error, None)], 1002)
+    assert type(ending) is LoxoneConnectionError
+    assert ending.close_code == 1002
 
 
 # ---------------------------------------------------------------- m1: an unchanged marker is not re-parsed

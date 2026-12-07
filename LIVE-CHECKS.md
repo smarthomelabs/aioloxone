@@ -1105,15 +1105,18 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
   (`docs/spec/transport.md` §6.5), sized from the structure file because
   the file rides the same socket as one text frame (§3.4); the ending it
   produces is `LoxoneProtocolError(reason="oversize-message")`.
-- **The doubt:** [P + I] the bound is 64 MiB by a client decision, and no
+- **The doubt:** [P + I] the bound is 64 MiB by a client decision (aiohttp
+  accepts a message strictly smaller than it: at most 67,108,863 bytes,
+  [O] on loopback, P.7b), and no
   structure-file byte count has ever been recorded in this repository —
   the largest is **unknown**. A file above the bound is a session that can
   never connect (review M4), so the margin between the largest real file
   and the bound is the fact this entry establishes.
-- **Observe first (read-only):** any ordinary `connect()` with debug
-  logging on records the file's byte count in the debug line that logs the
-  download; record the number only — never the file, its project name or a
-  control name.
+- **Observe first (read-only):** any ordinary `connect()` with the
+  `aioloxone.transport.session` logger at DEBUG writes one line per
+  download, `structure file downloaded: <n> bytes` (the UTF-8 size of the
+  text message, which is what the bound counts); record the number only —
+  never the file, its project name or a control name.
 - **Test (owner or volunteer runs it):** report the byte count of
   `LoxAPP3.json` for each project that is handy (one per generation
   wanted), including the largest project available; alongside it, the
