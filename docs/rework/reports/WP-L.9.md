@@ -405,3 +405,14 @@ stall tests.
   gate script cannot perform — is not among items 2–6, so nothing here touches
   it; it stays for the owner to schedule.
 - No protected path was touched: `tests/`, `CHANGELOG.md` and this report only.
+
+## L.9d — owner ruling after the final review
+
+The final review (`P.0/reports/L.9c-review.md`, FIX FIRST) found two
+test-infrastructure leaks. Owner ruling 2026-12-07: the orchestrator fixes both,
+then L.9 merges.
+
+| Item | Fix | Test (fails on `411df4f`, passes after) |
+| --- | --- | --- |
+| 1 an evicted worker stayed registered with `atexit`, its pipes open | `close()` is idempotent, unregisters its own exit hook, closes stdin even for a child that already exited, and closes stdout and stderr | `test_closing_a_worker_releases_its_exit_hook_and_pipes` (on the old worker: 3 hooks where 2 remain) |
+| 2 the shared worker kept every stderr byte | the drain keeps the last 4096 bytes | `test_a_long_lived_parser_keeps_only_a_stderr_tail` (on the old worker: 3,135,042 bytes kept) |
