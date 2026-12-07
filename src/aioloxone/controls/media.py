@@ -102,9 +102,11 @@ _CLIENT_UPDATING: Final[int] = -4
 _VOLUME_MIN: Final[float] = 0.0
 _VOLUME_MAX: Final[float] = 100.0
 
-#: The lowest favourite id a zone command names. The app numbers its favourite
-#: list from 1 and 0 names no entry; the list itself is project data, so the id
-#: is only checked for shape and this floor (finding P.11b-3).
+#: The lowest favourite id a zone command names. The protocol names the
+#: ``playZoneFav/{id}`` command and leaves the starting id unspecified
+#: [D §Music Server Zone Gen. 2 1657]; refusing 0 under a positive-integer
+#: policy is this library's decision [P — finding P.11b-3]. The list itself is
+#: project data, so the id is only checked for shape and this floor.
 _FAVOURITE_MIN: Final[int] = 1
 
 #: Number formatting lives in one place for the layer:
@@ -402,10 +404,10 @@ def favourite_command(favourite_id: int) -> str:
     1657].  The *shape* is not: a favourite id is a positive whole number, and
     a boolean, a fraction, ``nan``, an infinity and anything that is not a
     number refuse with ``argument_out_of_range`` through the shared whole-number
-    gate — ``playZoneFav/nan``, ``playZoneFav/0.5`` and ``playZoneFav/True``
-    used to reach the wire (findings L-M13 and P.11b-3; README §Arguments out of
-    range).  Id 0 names no entry of a list the app numbers from 1, so it refuses
-    too.
+    gate — ``playZoneFav/nan`` and ``playZoneFav/0.5`` used to reach the wire
+    (findings L-M13 and P.11b-3; README §Arguments out of range).  Id 0
+    refuses too: the document leaves the starting id unspecified, and a
+    positive-integer floor is this library's policy [P — finding P.11b-3].
     """
     identifier = whole_number_argument(favourite_id, minimum=_FAVOURITE_MIN)
     return f"playZoneFav/{identifier}"

@@ -123,8 +123,10 @@ builder may do both.)
   (irrigation, SmokeAlarm) were carried as an exception; the rule is now
   the layer's, recorded for the owner with refusal adopted as the
   decision.] Counting ids follow the same shape rule and refuse rather
-  than clamp (`playZoneFav/0` names no favourite of a list the app
-  numbers from 1).
+  than clamp. A favourite id is a positive whole number, so
+  `playZoneFav/0` refuses [P — the protocol names `playZoneFav/{id}`
+  and leaves the starting id unspecified, D §Music Server Zone Gen. 2
+  1657; the floor of 1 is this library's policy, finding P.11b-3].
 
 Documented server-side clamping (e.g. the Dimmer position) is no reason
 to relax the client-side check — **except where the server-side clamp

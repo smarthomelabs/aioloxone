@@ -110,7 +110,9 @@ ids exist is project data with no state to validate against, so the
 library checks the shape only and refuses zero, a fraction, a boolean,
 `nan`, an infinity and a non-number with `argument_out_of_range` — the
 wire never carries `playZoneFav/nan`, `playZoneFav/0.5` or
-`playZoneFav/True` [D 1657 + S].
+`playZoneFav/True` [D 1657 names the command and leaves the starting
+id unspecified; the floor of 1 is this library's policy, P — finding
+P.11b-3].
 
 ## Presence permission [D 1595-1601, since V15.3]
 

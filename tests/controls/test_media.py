@@ -305,8 +305,9 @@ def test_a_favourite_id_is_a_positive_whole_number(not_an_id: object) -> None:
     Finding P.11b-3: only a boolean was refused, so the pure builder and
     ``AudioZoneV2.play_favourite()`` both built ``playZoneFav/nan``,
     ``playZoneFav/inf`` and ``playZoneFav/0.5``. Both entry points now refuse
-    through the shared whole-number gate, and 0 names no entry of a list the
-    app numbers from 1.
+    through the shared whole-number gate. 0 refuses under the library's
+    positive-integer policy [P]: the document leaves the starting id
+    unspecified [D §Music Server Zone Gen. 2 1657].
     """
     with pytest.raises(LoxoneArgumentError) as caught:
         favourite_command(cast("int", not_an_id))
