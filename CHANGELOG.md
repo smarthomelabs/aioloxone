@@ -278,6 +278,15 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Changed
 
+- Importing `aioloxone.anonymise` no longer loads the test kit. The six
+  server-side frame encoders it uses (`encode_header`, the four table
+  encoders and `uuid_to_bytes_le`) moved to `aioloxone.protocol.encoding`, so
+  the anonymiser no longer pulls in the fake Miniserver, its corpus loader
+  and its synthetic device. `aioloxone.testing.encoding` still exposes the
+  same six names with the same signatures and behaviour; only the
+  recommended import path changed. `import aioloxone.testing as kit` still
+  binds `kit.encoding` (`kit.encoding.encode_header` keeps working), and
+  every name the package exposed before the move is still there.
 - `Anonymiser` takes an optional `firmware` (the version text the probe
   reported), and `Anonymiser.self_check` an optional `structure=` (the
   structure output, always validated from its root). Both are keyword-only

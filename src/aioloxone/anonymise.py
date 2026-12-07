@@ -129,6 +129,14 @@ from aioloxone._anonymise_schema import (
     documented_states,
 )
 from aioloxone.controls import CONTROL_TYPES
+from aioloxone.protocol.encoding import (
+    encode_daytimer_table,
+    encode_header,
+    encode_text_table,
+    encode_value_table,
+    encode_weather_table,
+    uuid_to_bytes_le,
+)
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.ll import AUTH_COMMANDS
 from aioloxone.protocol.tables import (
@@ -139,14 +147,6 @@ from aioloxone.protocol.tables import (
 )
 from aioloxone.redaction import REDACTION_MARKER, is_personal_field
 from aioloxone.structure import CREDENTIAL_STATE_RULES, parse_structure
-from aioloxone.testing.encoding import (
-    encode_daytimer_table,
-    encode_header,
-    encode_text_table,
-    encode_value_table,
-    encode_weather_table,
-    uuid_to_bytes_le,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping

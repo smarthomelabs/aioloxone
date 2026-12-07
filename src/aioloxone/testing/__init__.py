@@ -35,6 +35,7 @@ knobs that deviate from firmware on purpose (§3), the fault list (§4), the
 corpus replay (§6) and the pytest plugin pairing (§7).
 """
 
+import importlib as _importlib
 from typing import TYPE_CHECKING, Any
 
 from .corpus import (
@@ -82,6 +83,15 @@ from .structures import (
 
 if TYPE_CHECKING:
     from .harness import MiniserverHarness, run_harness
+
+#: ``kit.encoding``: on ``main`` the ``from .encoding import …`` in ``server.py``
+#: bound this submodule on the package; ``server.py`` now imports
+#: ``aioloxone.protocol.encoding`` directly, so the package binds it itself
+#: (review P.0 m30, fix round L.10b item 1). Read, never called;
+#: ``tests/test_import_weight.py`` pins the surface in a fresh interpreter
+#: against ``tests/fixtures/testing_surface.json``.
+encoding = _importlib.import_module(f"{__name__}.encoding")
+
 
 #: The two names of :mod:`aioloxone.testing.harness`, re-exported **lazily**:
 #: the harness imports the client, and the device must stay importable without

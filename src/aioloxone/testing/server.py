@@ -132,12 +132,12 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.x509.oid import NameOID
 
 from aioloxone.protocol.crypto import HashAlg, Salt, SessionKey, hmac_hex, user_password_hash
+from aioloxone.protocol.encoding import encode_header, encode_text_table, encode_value_table, encode_weather_table
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.tables import StateEntry, TextEntry
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
 
 from .corpus import HASH_PLACEHOLDER, Corpus, load_corpus
-from .encoding import encode_header, encode_text_table, encode_value_table, encode_weather_table
 from .structures import DEFAULT_ICON_UUID, DEFAULT_LAST_MODIFIED, default_states, default_structure
 
 if TYPE_CHECKING:
