@@ -298,16 +298,16 @@ def test_tts_volume_is_clamped_and_validated() -> None:
         assert caught.value.reason == "argument_out_of_range"
 
 
-@pytest.mark.parametrize("not_an_id", [float("nan"), float("inf"), float("-inf"), 0.5, True, False, 0, -3, "12"])
-def test_a_favourite_id_is_a_positive_whole_number(not_an_id: object) -> None:
+@pytest.mark.parametrize("not_an_id", [float("nan"), float("inf"), float("-inf"), 0.5, True, False, -1, -3, "12"])
+def test_a_favourite_id_is_a_non_negative_whole_number(not_an_id: object) -> None:
     """The list is project data; the *shape* of an id is not.
 
     Finding P.11b-3: only a boolean was refused, so the pure builder and
     ``AudioZoneV2.play_favourite()`` both built ``playZoneFav/nan``,
     ``playZoneFav/inf`` and ``playZoneFav/0.5``. Both entry points now refuse
-    through the shared whole-number gate. 0 refuses under the library's
-    positive-integer policy [P]: the document leaves the starting id
-    unspecified [D §Music Server Zone Gen. 2 1657].
+    through the shared whole-number gate. 0 is accepted (owner decision
+    2026-12-07): the document leaves the starting id unspecified
+    [D §Music Server Zone Gen. 2 1657], and the integration sends 0.
     """
     with pytest.raises(LoxoneArgumentError) as caught:
         favourite_command(cast("int", not_an_id))
@@ -316,6 +316,8 @@ def test_a_favourite_id_is_a_positive_whole_number(not_an_id: object) -> None:
         zone().play_favourite(cast("int", not_an_id))
     assert favourite_command(12) == "playZoneFav/12"
     assert favourite_command(1) == "playZoneFav/1"
+    assert favourite_command(0) == "playZoneFav/0"
+    assert zone().play_favourite(0).action == "playZoneFav/0"
     assert zone().play_favourite(12).action == "playZoneFav/12"
 
 

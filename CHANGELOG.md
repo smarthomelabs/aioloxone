@@ -314,9 +314,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `setoverride`, `startOverride/`, the security spans and service-mode
   spans are **whole seconds** and refuse a fraction rather than rounding one
   (their documented floor still clamps a negative one), and
-  `playZoneFav/{id}` takes a positive whole id and refuses zero, a
-  fraction, a boolean, `nan` and both infinities (the floor of 1 is this
-  library's policy; the protocol leaves the starting id unspecified). An
+  `playZoneFav/{id}` takes a non-negative whole id and refuses a negative
+  id, a fraction, a boolean, `nan` and both infinities (0 is accepted: the
+  protocol leaves the starting id unspecified). An
   absolute-time slot (`override/…/{until}`, `startmodetimer`,
   `startVentilationTimer`, `startEmergencyTimer`) is kept as the exact
   integer it was given — a stamp past 2^53 no longer loses its low bit —
