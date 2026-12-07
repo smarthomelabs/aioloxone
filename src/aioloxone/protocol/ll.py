@@ -299,7 +299,11 @@ def command_route(control: str) -> CommandRoute:
     real command [D v16 p. 9 "Update the {salt}", p. 26 step 4]; and the
     leading ``j`` of a ``jdev`` echo, since the documented echo carries
     ``dev`` where the client sent ``jdev`` [D v16 p. 13] while routing never
-    depends on which spelling arrives (§6.8). Step 3 or 4 then picks the word:
+    depends on which spelling arrives (§6.8) — and that normalization applies
+    before the length rule, so a route shorter than three nonempty segments
+    whose first segment is ``jdev`` reports the word ``dev`` as well (the
+    wire segments keep their spelling; the search view does not). Step 3 or
+    4 then picks the word:
     segment 3 of a ``dev/<area>/…`` route, segment 1 of an un-prefixed
     command, always lower-cased because words and routes are case-insensitive
     while path arguments are not [O]. Collapsing empty segments guides the
@@ -315,6 +319,13 @@ def command_route(control: str) -> CommandRoute:
         view = view[3:]
     if not view:
         return CommandRoute(word=None, word_index=0, segments=segments)
+    if view[0][1].lower() == "jdev":
+        # §7.4 step 2, applied before the length rule: the documented echo
+        # carries ``dev`` where the client sent ``jdev`` [D v16 p. 13], so a
+        # short route (no segment 3 to pick instead) reports the word ``dev``
+        # too. The search view only: :attr:`CommandRoute.segments` keeps the
+        # wire spelling, and the word's slot stays the ``jdev`` segment's.
+        view[0] = (view[0][0], "dev")
     if len(view) >= _DEV_PATH_MIN_SEGMENTS and view[0][1].lower() in _DEV_ROUTE_WORDS:
         word_index, word_segment = view[_WORD_SEGMENT_INDEX]
     else:

@@ -684,6 +684,12 @@ DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
     # The step 4 un-prefixed route [D v16 p. 31]: it is literally sent without
     # a prefix, so no prefixed spelling of it is a documented shape.
     ("authwithtoken/TOKEN-HASH-PLACEHOLDER/test-user", "authwithtoken", "authwithtoken"),
+    # Short routes: step 2 strips a leading ``j`` before the length rule, so
+    # a first segment of ``jdev`` reads as the word ``dev`` even when no
+    # segment 3 exists — the wire segments keep their spelling.
+    ("jdev", "dev", "dev"),
+    ("JdEv/sys", "dev", "dev"),
+    ("salt/example/jdev/sys", "dev", "dev"),
     # Control families on the io route: the word is io whatever the family,
     # because the route is family-independent (§controls README); the action
     # slot is what each family's spec documents, one row per documented
