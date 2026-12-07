@@ -709,6 +709,17 @@ DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
     (f"jdev/sps/io/{UUID}/off", "io", f"io:{UUID.lower()}"),  # Switch
     (f"dev/sps/io/{UUID}/up", "io", f"io:{UUID.lower()}"),  # Jalousie
     (f"dev/sps/io/{UUID}/stop", "io", f"io:{UUID.lower()}"),  # Jalousie, Window, Gate, Irrigation
+    (f"dev/sps/io/{UUID}/UpOff", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/down", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/DownOff", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/FullUp", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/FullDown", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/shade", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/auto", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/NoAuto", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/manualPosition/50", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/manualLamelle/50", "io", f"io:{UUID.lower()}"),  # Jalousie
+    (f"dev/sps/io/{UUID}/manualPosBlind/30/70", "io", f"io:{UUID.lower()}"),  # Jalousie
     # Window and Gate, their full documented action sets [D §Window 6182-6199,
     # §Gate 2854-2873]; `stop` is the shared row above.
     (f"dev/sps/io/{UUID}/fullopen", "io", f"io:{UUID.lower()}"),  # Window
@@ -779,7 +790,7 @@ def _extraction_outcome(extractor: Callable[[str], str], control: str) -> str:
 
 
 @pytest.mark.parametrize(("control", "word", "key"), DOCUMENTED_CONTROL_ECHOS)
-def test_both_public_extractions_agree_with_the_spec_on_every_documented_echo(
+def test_both_public_extractions_agree_with_the_spec_on_the_pinned_control_echos(
     control: str,
     word: str,
     key: str,

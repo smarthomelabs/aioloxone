@@ -238,3 +238,47 @@ test taken, wording also corrected).
   is fake-kit determinism with no hardware claim.
 - The provenance similarity scan was not run separately; the report-mode
   aggregate hook inside `prek` (below) is the gate this session ran.
+
+## L.7e — the second review's six items
+
+The L.7e brief fixed the six findings of the L.7d review; each code item
+below carries a test that failed before the fix and passes after it.
+
+### Items 1-2 — the shared cold-seed mint (review blocker 1 + item 2)
+
+The cold mint's claim/wake-up state (`claimed` plus a `done` Event) was
+shared across start-up attempts: cancelling one of two queued starts
+cleared the surviving start's claim, and a same-seed getter minted a second
+pair on the event loop while the surviving start was pending. The cell now
+holds one pending future per seed (`_ColdMint.claim`): the claim that
+creates it spawns the mint's dedicated thread — never an executor worker,
+so a synchronous getter parked on the default executor cannot starve the
+mint it waits for — and the thread always completes the future, so a
+cancelled attempt cancels only its own wait and a retry shares the one
+signal that completes exactly when the pair is ready. `_ColdMint.withdraw`
+is gone.
+
+### Item 4 — the cancellation test gates the worker before execution
+
+`test_a_cancelled_start_leaves_the_seed_mint_usable` now gates the mint
+thread behind an Event before the start is cancelled, and asserts which
+thread built the pair: the build lands on the mint's own thread
+(`aioloxone-fake-mint-<seed>`), never on the reader's, and the read ends on
+that pair instead of minting a second one.
+
+### Item 3 — the agreement table covers Jalousie's full documented action set
+
+The review named Jalousie's gap (only `up` and `stop` among the documented
+`up`/`UpOff`, `down`/`DownOff`, `FullUp`/`FullDown`, `stop`, `shade`,
+`auto`/`NoAuto`, `manualPosition/{0-100}`, `manualLamelle/{0-100}`,
+`manualPosBlind/{p}/{l}`); the table now carries a row for every documented
+Jalousie action, and the test is renamed to
+`test_both_public_extractions_agree_with_the_spec_on_the_pinned_control_echos`
+so its name says what the table covers.
+
+### Item 5-6 — the report corrections
+
+The item-5 socket-free claim is scoped to the converted test (the rest of
+the determinism file still runs fakes that bind a loopback listener through
+`FakeMiniserver.start()`), and the item-6 coverage line names the last
+module of the gate's path-sorted table, not the lowest.

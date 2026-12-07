@@ -380,29 +380,38 @@ async def test_a_cold_sync_read_before_a_same_seed_start_mints_once(
 
 
 async def test_a_cancelled_start_leaves_the_seed_mint_usable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A start cancelled before its worker mints must not wedge the seed's mint.
+    """A start cancelled while its mint is pending leaves the seed's mint usable.
 
-    The claim is withdrawn when a start ends without its worker running, so a
-    later key read mints the pair itself instead of waiting forever, and the
-    fake can still be started afterwards.
+    The mint's own thread completes the pair even though the start that
+    claimed it never ran its worker, so a later key read waits for that pair
+    and ends on it instead of minting a second one (L.7d review item 4).
     """
     mints: list[threading.Thread] = []
+    minting = threading.Event()
+    release = threading.Event()
     real_build = _build_rsa_key
 
     def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
         mints.append(threading.current_thread())
+        minting.set()
+        release.wait(timeout=30)
         return real_build(stream)
 
     monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
     fake = FakeMiniserver(FakeMiniserverConfig(seed=20261214))
     start_task = asyncio.create_task(fake.start())
     await asyncio.sleep(0)  # let start() run to its first await, the mint claim
     start_task.cancel()
     await asyncio.gather(start_task, return_exceptions=True)
+    threading.Timer(0.05, release.set).start()  # let the gated build finish
     pem = await asyncio.wait_for(asyncio.to_thread(lambda: fake.public_key_pem), 30)
-    assert len(mints) == 1  # the worker or, after the withdrawal, the read minted it
+    assert len(mints) == 1  # one mint: the mint thread completed it, the read minted nothing
+    assert mints[0] is not loop_thread  # the pair was built off the event loop
+    assert mints[0].name.startswith("aioloxone-fake-mint")  # on the mint's own thread, never the reader's
     try:
         await fake.start()
         assert fake.public_key_pem == pem
     finally:
         await fake.stop()
+        release.set()

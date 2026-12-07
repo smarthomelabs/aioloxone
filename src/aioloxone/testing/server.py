@@ -117,6 +117,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -682,32 +683,49 @@ def _prime(bits: int, stream: _SeededStream) -> int:
             return candidate
 
 
+def _await_mint(minted: Future[rsa.RSAPrivateKey]) -> Awaitable[rsa.RSAPrivateKey]:
+    """Bridge a mint future onto the loop; a cancelled caller never cancels the mint."""
+    return asyncio.shield(asyncio.wrap_future(minted))
+
+
 class _ColdMint:
     """One seed's cold RSA mint, shared by every fake in the process.
 
-    testing §1.4 yields one key pair per seed; L.7d review item 2 moves the
-    lock and the cache of that mint from the fake to the module, so two
-    fakes on the same seed overlap however they like and still end on one
-    mint and one pair. ``key`` holds the pair once minted; ``claimed`` says
-    a start-up registered the mint before its first yield and its worker
-    will complete it; ``done`` wakes waiters when the pair is ready or the
-    claim withdrawn; ``lock`` serializes the mint itself, so two threads
-    that miss together do not both build.
+    ``key`` holds the pair once minted; ``pending`` is the future every
+    caller of the seed awaits or blocks on while a mint is in flight. The
+    claim that created the pending future owns the mint and spawns its
+    dedicated thread — never an executor worker, so a synchronous getter
+    parked on the default executor cannot starve the mint it waits for —
+    and the thread always completes the future it was spawned for, so a
+    cancelled attempt cancels only its own wait and a retry shares the one
+    signal that completes exactly when the pair is ready.
     """
 
-    __slots__ = ("claimed", "done", "key", "lock")
+    __slots__ = ("key", "lock", "pending")
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.done = threading.Event()
         self.key: rsa.RSAPrivateKey | None = None
-        self.claimed = False
+        self.pending: Future[rsa.RSAPrivateKey] | None = None
 
-    def withdraw(self) -> None:
-        """Release a claim whose start ended without its worker running."""
-        if not self.done.is_set():
-            self.claimed = False
-            self.done.set()
+    def claim(self, seed: int) -> Future[rsa.RSAPrivateKey]:
+        """Return the seed's mint future, spawning the mint thread on the first claim."""
+        with self.lock:
+            if self.pending is None:
+                if self.key is not None:
+                    minted: Future[rsa.RSAPrivateKey] = Future()
+                    minted.set_result(self.key)
+                    return minted
+                self.pending = minted = Future()
+                owner = True
+            else:
+                minted = self.pending
+                owner = False
+        if owner:
+            threading.Thread(
+                target=_mint_seed_pair, args=(self, seed, minted), name=f"aioloxone-fake-mint-{seed}", daemon=True
+            ).start()
+        return minted
 
 
 #: One cell per seed seen by this process. A test session uses a handful of
@@ -727,16 +745,23 @@ def _seed_mint(seed: int) -> _ColdMint:
         return mint
 
 
-def _complete_seed_mint(mint: _ColdMint, seed: int) -> rsa.RSAPrivateKey:
-    """Return the seed's pair, minting it under the seed's lock — the minter's path."""
+def _mint_seed_pair(mint: _ColdMint, seed: int, minted: Future[rsa.RSAPrivateKey]) -> None:
+    """Build the seed's pair on the mint's own thread and complete ``minted``."""
+    try:
+        key = _build_rsa_key(_SeededStream(seed))
+    except BaseException as error:  # noqa: BLE001 - the mint thread must complete the pending signal on any failure
+        # pragma: no cover - a seeded mint is deterministic
+        with mint.lock:
+            if mint.pending is minted:
+                mint.pending = None
+        minted.set_exception(error)
+        return
     with mint.lock:
-        key = mint.key
-        if key is None:
-            key = _build_rsa_key(_SeededStream(seed))
+        if mint.key is None:
             mint.key = key
-        mint.claimed = False
-        mint.done.set()
-        return key
+        if mint.pending is minted:
+            mint.pending = None
+    minted.set_result(mint.key)
 
 
 def _seeded_key(seed: int) -> rsa.RSAPrivateKey:
@@ -753,15 +778,20 @@ def _seeded_key(seed: int) -> rsa.RSAPrivateKey:
     the executor picked the mint up) withdraws its claim, so the next
     reader mints instead of waiting forever.
     """
+    minted: Future[rsa.RSAPrivateKey]
     mint = _seed_mint(seed)
-    key = mint.key
-    while key is None:
-        if mint.claimed:
-            mint.done.wait()  # a start-up's worker owns this mint
+    with mint.lock:
+        if mint.pending is None:
+            if mint.key is not None:
+                return mint.key
+            mint.pending = minted = Future()
+            owner = True
         else:
-            return _complete_seed_mint(mint, seed)
-        key = mint.key
-    return key
+            minted = mint.pending
+            owner = False
+    if owner:
+        _mint_seed_pair(mint, seed, minted)  # the documented fallback: mints on the calling thread
+    return minted.result()
 
 
 def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
@@ -932,7 +962,7 @@ class FakeMiniserver:
                 self._key_pair = _rsa_key(self._stream)
             return self._key_pair
 
-    def _claim_cold_mint(self) -> _ColdMint | None:
+    def _claim_cold_mint(self) -> Future[rsa.RSAPrivateKey] | None:
         """Register this fake's cold mint before its first yield (L.7d item 2).
 
         A key read that slips in after the claim sees a pending mint and
@@ -943,29 +973,27 @@ class FakeMiniserver:
         """
         if self._key_pair is not None or self._stream.seed is None:
             return None
-        mint = _seed_mint(self._stream.seed)
-        mint.claimed = True
-        return mint
+        return _seed_mint(self._stream.seed).claim(self._stream.seed)
 
     async def _mint_off_loop(self) -> None:
-        """Prepare the key pair on a worker thread, claiming the mint first.
+        """Prepare the key pair on the mint's own thread, claiming the mint first.
 
         The claim is registered before the first await (L.7d item 2), so a
-        key read that slips in while the worker is only scheduled waits for
-        it. A start that ends without its worker running — cancelled before
-        the executor picked the mint up — withdraws its claim, so a later
-        key read mints instead of waiting forever.
+        key read that slips in while the mint is only starting waits for it.
+        The await holds no thread of its own: the mint runs on the claim's
+        dedicated worker, so a synchronous getter parked on an executor slot
+        cannot starve it, and a start cancelled while its mint is pending
+        cancels only the wait — the mint thread completes the pair for the
+        retry and for every later read (L.7e review items 1-2).
         """
-        mint = self._claim_cold_mint()
-        seed = self._stream.seed
-        if mint is None or seed is None:
+        minted = self._claim_cold_mint()
+        if minted is None:
             await asyncio.to_thread(self._ensure_key_pair)
             return
-        try:
-            await asyncio.to_thread(_complete_seed_mint, mint, seed)
-        except BaseException:
-            mint.withdraw()
-            raise
+        key = await _await_mint(minted)
+        with self._key_lock:
+            if self._key_pair is None:
+                self._key_pair = key
 
     @property
     def _private_key(self) -> rsa.RSAPrivateKey:

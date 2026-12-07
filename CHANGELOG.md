@@ -104,6 +104,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+### Fixed
+
+- The fake Miniserver's shared cold-seed key mint no longer runs in the
+  default executor, so a synchronous key getter parked on the executor's
+  only worker can no longer deadlock the start that waits for the pair.
+  The mint now runs on its own thread behind one pending future per seed,
+  and a cancelled start cancels only its own wait instead of withdrawing
+  the shared claim.
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say
