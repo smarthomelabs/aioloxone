@@ -281,3 +281,341 @@ commit's own hooks (including `commit message trailers`) ran and passed; no
 * Not done, out of scope: the other review minors (m3, m4, m5, m7–m30),
   integrating the new `forget_token()` into LC-A.5-1's arm, and a CI run
   (nothing is pushed; the suite ran twice locally on CPython 3.14.8).
+
+
+---
+
+# P.7b — fix round on the Codex review
+
+* Brief `~/github/wt/opencode/P.7b-prompt.md`: fix items 1–9 of the Codex
+  review `~/github/wt/P.0/reports/P.7-review.md` (verdict FIX FIRST) on top
+  of `34f19f4`. Each code item has a test that fails on `34f19f4` and passes
+  after, under a time limit. Only commits were added; nothing was rebased,
+  amended, reset or pushed.
+* Clean room as above: no `legacy/`, PyLoxone or loxone-mac; no network, LAN
+  or Miniserver. Every socket is the shipped `FakeMiniserver` on loopback,
+  except one aiohttp-only loopback probe that measured the M4 boundary
+  (§P.7b.3). Every `uv` command carried `--frozen`.
+* The first round's work was read critically. Two of its mechanisms were
+  replaced, not patched: the `structure_answer_marker` rule (it decoded the
+  file on the event loop and compared the file's marker with itself), and
+  the close-code test for a local oversize. `kill_token()` was rewritten
+  around one lock boundary.
+* P.6 lifecycle rules (transport §3.7, §4.4, §7.6) are untouched: there is
+  still one bootstrap owner, one delivery queue and an awaited `close()`.
+  The full `tests/transport/test_session_lifecycle.py` suite passes in both
+  full runs below.
+
+## P.7b.1 Items → commit → test
+
+| # | Review item | Commit | Tests (all in `tests/transport/`) |
+|---|---|---|---|
+| 1 | m2: the file must carry the **announced** marker | `987496e` | `test_session_robustness.py::test_m2_a_file_with_another_marker_than_announced_fails_the_first_pass`, `::test_m2_a_live_recheck_never_applies_a_file_with_another_marker` |
+| 2–3 | M7: the kill reports only an acknowledged kill, forgets every token, and the whole auth machine is serialised | `da13815` | `test_session_robustness.py::test_m7_a_kill_waits_for_a_running_refresh_and_kills_the_refreshed_token`, `::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[close-1011]`, `[no-close-code]`, `::test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass`, `::test_m7_a_second_kill_sends_nothing_and_reports_false`, `::test_m7_a_refused_kill_reports_false_and_forgets_the_token`, `::test_m7_a_kill_before_connect_forgets_the_constructor_token` |
+| 4 | m2: one decode, off the loop, every format the base accepted | `e2920ea` | `::test_m2_the_downloaded_structure_is_decoded_once_and_off_the_loop`, `::test_m2_every_structure_shape_the_parser_reads_still_loads[bom]`, `[capital-last-modified]`, `[leading-whitespace]`, and the helper vectors `::test_m2_ll_envelope_prefix_is_the_cheap_test[*]` and `::test_m2_refuses_file_request_reads_the_echo[*]` |
+| 5 | M4: a local parser refusal is not a peer close 1009 | `b7e5a4b` | `::test_m4_the_local_parser_refusal_is_our_oversize_error[close-sent]`, `[close-write-failed]`, `::test_m4_a_peer_close_1009_is_the_miniservers_close`, `::test_m4_another_parser_error_is_a_connection_ending`, `test_supervisor.py::test_an_ordinary_close_reconnects_on_the_schedule[1009]` (restored to the base expectation: the flip carries 1009) |
+| 6 | M8: connected time ends when the pass drops, before teardown | `3426531` | `::test_m8_the_connected_time_ends_before_the_teardown[below-minimum]`, `[above-minimum]` |
+| 7 | m2: an explicit refusal of the file request fails at once | `e2920ea` | `test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[ll-refusal]` (now under a 10 s bound and asserting not `LoxoneTimeoutError`; the other two cases are tightened the same way) |
+| 8 | M4 boundary and hardware-check wording stated as measured | `b7e5a4b` | `::test_m4_a_structure_above_the_old_bound_loads` (also asserts the new DEBUG byte-count line and that no content is logged) |
+| 9 | tests synchronise on what they assert | `e2920ea` | `::test_m5_a_raising_store_write_during_a_live_recheck_keeps_the_session` (now waits for `StructureChanged`), `::test_m2_a_timed_out_commands_late_reply_never_answers_the_file_request` (new); the transposed vector ids went away with the helper they named |
+
+### Item 1 (`987496e`)
+
+`_load_structure` passed the downloaded body's own `lastModified` to
+`_parse_matching`, so the comparison could never fail. It now passes the
+version token's marker, as transport §3.4 always said. On a mismatch the
+pass fails with `LoxoneConnectionError`; nothing is cached, saved, applied
+or announced. Both bootstrap and a live re-check are tested.
+
+### Items 4, 7 and 9 (`e2920ea`)
+
+The pump no longer decodes a body while the file request is outstanding.
+`rules.ll_envelope_prefix` (the `{"LL"` prefix test the base pump already
+used) picks out envelopes. Only those are parsed on the loop, because they
+are small:
+
+* an envelope an outstanding command waits for resolves that command;
+* an envelope whose `control` echoes the file request
+  (`rules.refuses_file_request`) fails the request at once with
+  `LoxoneConnectionError`, as the base did; the base test now asserts that
+  it is not a timeout and runs under a 10 s bound;
+* any other envelope is a late reply. It is logged as unsolicited and
+  answers nothing, which is the review m2 fix the first round made.
+
+Everything else goes to the waiter as it is. `_parse_matching` encodes and
+parses it in one worker-thread call with `parse_structure`, so a BOM, the
+`LastModified` spelling and the parser's `RecursionError` guard apply as at
+the base. The `"LL"`-key rule of the first round is kept, read from the
+parsed document's `raw` mapping without a second decode.
+`structure_answer_marker` and `_is_structure_answer` are gone.
+
+Item 9: the fake answers one socket's commands strictly in order, so a
+timed-out command's late reply cannot reach the client inside a re-check's
+file window end to end. The new test makes a command time out for real
+(`command_timeout=0.5`, the fake stalled), opens the file window through
+`_fetch_file`, starts a second command, and delivers the late reply, the
+second command's reply and the file through the real pump
+(`_FileWindow.deliver`). The late reply resolves nothing, the second
+command gets its own reply, and the file then answers the window.
+
+### Items 5 and 8 (`b7e5a4b`)
+
+`WebsocketChannel.receive_loop` now reads the carrier aiohttp provides.
+`WSMsgType.ERROR` with `WebSocketError.code == 1009` is this client's
+refusal and ends the pass with `LoxoneProtocolError(reason="oversize-message")`,
+whatever the final close code (1006 after a failed close write). A peer
+close 1009 is a `CLOSE` and keeps `close_code=1009` and the close-1009 policy
+row, as at the base.
+
+Item 8 rewrote the wording. Transport §6.5, the `tuning.MAX_MESSAGE_SIZE`
+comment, the CHANGELOG and LC-P.7-1 now state the measured boundary (below)
+and no longer claim a margin. The base had no way to observe a file's size,
+so the session now logs one DEBUG line per download,
+`structure file downloaded: <n> bytes`, with the number only. That line is
+added to the §9.1 log-point list, and LC-P.7-1's observation step points at
+it.
+
+### Item 6 (`3426531`)
+
+`_pass` now samples the connected time as the first step of its `finally`,
+before `_fatal_close` and the awaited `_finish_pass`/websocket close. The
+test makes the websocket close take 2 s on the session's clock: 59 s
+connected plus a 2 s close keeps the schedule advancing, and 61 s resets
+it. Transport §7.3 says when the time ends. The CHANGELOG line now says
+that 4004/4005 still reconnect at once, which predates P.7 and is kept.
+
+### Items 2–3 (`da13815`)
+
+* **One lock boundary.** `_auth_lock` now covers every input of the auth
+  machine: token adoption and `machine.start()` in `_authenticate`, the
+  `on_tick()` read in `_refresh_loop`, and the whole of `kill_token()`,
+  including its failure handling and forgetting.
+* **Bound to the pass.** `_send_kill` asks the machine for a kill only on
+  the current pass once it has authenticated (`_pass_authenticated` and a
+  live channel). A new socket before its key exchange never carries a
+  `getkey`.
+* **No deadlock.** The pass teardown takes no lock: `_finish_pass` fails
+  every outstanding command, which ends a kill that waits on a dying pass's
+  reply and releases the lock to the next pass's `_authenticate`. The test
+  `::test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass`
+  coordinates exactly that: the kill holds the lock on a held `getkey`
+  reply, the pass ends, the next pass connects by password, and both tasks
+  finish under the 40 s bound. `_fatal_close` stays outside the lock for
+  the same reason. It is one synchronous step and cannot split another
+  holder's transition.
+* **Result.** `kill_token()` returns `True` only when `killtoken` was sent
+  and answered `Code 200`. `_drive(..., watch="killtoken")` returns that
+  reply. The docstring, transport §8.2, auth §4.8 and the CHANGELOG call
+  this an acknowledgement, not a verified removal.
+* **Forget.** `_forget_tokens()` runs in `finally` under the lock on every
+  path. It clears the machine's copy (`forget_token()`), `session.token`
+  and the constructor token not yet adopted.
+
+## P.7b.2 Non-vacuity
+
+### Red on `34f19f4`
+
+The new tests were copied into a `git archive 34f19f4` tree in scratch and
+run against that tree's `src` (`PYTHONPATH=src`). The two pure helpers do
+not exist there, so their import was stubbed in that copy only.
+
+```
+$ PYTHONPATH=src python -m pytest -p no:cacheprovider -o addopts="-p no:aioloxone" -q \
+    tests/transport/test_session_robustness.py tests/transport/test_session_failures.py tests/transport/test_supervisor.py
+FAILED tests/transport/test_session_robustness.py::test_m4_a_structure_above_the_old_bound_loads
+FAILED tests/transport/test_session_robustness.py::test_m4_the_local_parser_refusal_is_our_oversize_error[close-write-failed]
+FAILED tests/transport/test_session_robustness.py::test_m4_a_peer_close_1009_is_the_miniservers_close
+FAILED tests/transport/test_session_robustness.py::test_m2_a_file_with_another_marker_than_announced_fails_the_first_pass
+FAILED tests/transport/test_session_robustness.py::test_m2_a_live_recheck_never_applies_a_file_with_another_marker
+FAILED tests/transport/test_session_robustness.py::test_m2_the_downloaded_structure_is_decoded_once_and_off_the_loop
+FAILED tests/transport/test_session_robustness.py::test_m2_every_structure_shape_the_parser_reads_still_loads[bom]
+FAILED tests/transport/test_session_robustness.py::test_m2_every_structure_shape_the_parser_reads_still_loads[capital-last-modified]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[envelope]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[envelope-after-whitespace]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[ll-key-not-first]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[structure]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[bom]
+FAILED tests/transport/test_session_robustness.py::test_m2_ll_envelope_prefix_is_the_cheap_test[unparsable]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[echo]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[slashes]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[case]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[prefixed-echo]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[other-command]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[other-path]
+FAILED tests/transport/test_session_robustness.py::test_m2_refuses_file_request_reads_the_echo[empty]
+FAILED tests/transport/test_session_robustness.py::test_m8_the_connected_time_ends_before_the_teardown[below-minimum]
+FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_waits_for_a_running_refresh_and_kills_the_refreshed_token
+FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[close-1011]
+FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[no-close-code]
+FAILED tests/transport/test_session_robustness.py::test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass
+FAILED tests/transport/test_session_robustness.py::test_m7_a_second_kill_sends_nothing_and_reports_false
+FAILED tests/transport/test_session_robustness.py::test_m7_a_refused_kill_reports_false_and_forgets_the_token
+FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_connect_forgets_the_constructor_token
+FAILED tests/transport/test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[ll-refusal]
+FAILED tests/transport/test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[json-not-a-structure]
+FAILED tests/transport/test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[unparsable]
+FAILED tests/transport/test_supervisor.py::test_an_ordinary_close_reconnects_on_the_schedule[1009]
+33 failed, 72 passed in 59.18s
+```
+
+Every item fails for its own reason at `34f19f4`. Item 1 does not raise
+(`DID NOT RAISE`) and the re-check never leaves `CONNECTED`. The decode test
+finds decodes on the loop thread. BOM, `LastModified` and the LL refusal
+fail at the 10 s bound (the old rule never hands them to the file waiter).
+The local refusal with close 1006 and the peer 1009 are mislabelled; the
+old-bound test lacks the new byte-count line. 59 s plus
+a 2 s close resets the schedule. The tick and start run without the lock.
+The kill answers `True` with nothing sent or a 503. The constructor token
+is presented again (`authwithtoken`).
+
+### Reverting each fix in the fixed tree
+
+Each mutation was applied to a scratch copy of the fixed tree and the
+matching tests were run. Every mutation is killed:
+
+```
+item1-own-marker
+  FAILED tests/transport/test_session_robustness.py::test_m2_a_file_with_another_marker_than_announced_fails_the_first_pass
+  FAILED tests/transport/test_session_robustness.py::test_m2_a_live_recheck_never_applies_a_file_with_another_marker
+  2 failed, 59 deselected in 2.78s
+item4-decode-on-loop
+  FAILED tests/transport/test_session_robustness.py::test_m2_the_downloaded_structure_is_decoded_once_and_off_the_loop
+  1 failed, 60 deselected in 0.30s
+item7-no-refusal
+  FAILED tests/transport/test_session_failures.py::test_a_file_answer_that_is_not_the_structure_fails_the_pass[ll-refusal]
+  1 failed, 2 passed, 58 deselected in 10.28s
+item5-close-code
+  FAILED tests/transport/test_session_robustness.py::test_m4_an_oversize_structure_is_our_error_not_a_close
+  FAILED tests/transport/test_session_robustness.py::test_m4_the_local_parser_refusal_is_our_oversize_error[close-sent]
+  FAILED tests/transport/test_session_robustness.py::test_m4_the_local_parser_refusal_is_our_oversize_error[close-write-failed]
+  3 failed, 3 passed, 55 deselected in 0.54s
+item6-after-teardown
+  FAILED tests/transport/test_session_robustness.py::test_m8_the_connected_time_ends_before_the_teardown[below-minimum]
+  1 failed, 1 passed, 59 deselected in 0.38s
+item3-tick-outside
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_waits_for_a_running_refresh_and_kills_the_refreshed_token
+  1 failed, 60 deselected in 0.30s
+item3-start-outside
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[close-1011]
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[no-close-code]
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass
+  3 failed, 58 deselected in 0.38s
+item3-unbound-kill
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[no-close-code]
+  1 failed, 1 passed, 59 deselected in 0.36s
+item2-any-reply
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_refused_kill_reports_false_and_forgets_the_token
+  1 failed, 1 passed, 59 deselected in 0.31s
+item2-keep-ctor-token
+  FAILED tests/transport/test_session_robustness.py::test_m7_a_kill_before_connect_forgets_the_constructor_token
+  1 failed, 60 deselected in 0.29s
+```
+
+One mutation first survived. Dropping the pass binding passed, because a
+close 1011 already moves the machine to `IDLE`. The test was parametrised
+with an ending that carries no close code (a garbage header), where the
+machine stays `AUTHENTICATED`; the mutation now fails `[no-close-code]`.
+
+Non-vacuous: reverting the announced-marker comparison fails `test_m2_a_file_with_another_marker_than_announced_fails_the_first_pass`;
+reverting the off-loop decode fails `test_m2_the_downloaded_structure_is_decoded_once_and_off_the_loop`;
+removing the refusal branch fails `test_a_file_answer_that_is_not_the_structure_fails_the_pass[ll-refusal]`;
+reading the close code instead of the ERROR carrier fails `test_m4_the_local_parser_refusal_is_our_oversize_error[close-write-failed]`;
+sampling after teardown fails `test_m8_the_connected_time_ends_before_the_teardown[below-minimum]`;
+moving `on_tick`/`start` out of the lock fails `test_m7_a_kill_waits_for_a_running_refresh_and_kills_the_refreshed_token` / `test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass`;
+dropping the pass binding fails `test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing[no-close-code]`;
+returning `True` for any reply fails `test_m7_a_refused_kill_reports_false_and_forgets_the_token`;
+keeping the constructor token fails `test_m7_a_kill_before_connect_forgets_the_constructor_token`.
+
+## P.7b.3 The M4 boundary, measured
+
+An aiohttp server and client on loopback with the pinned aiohttp 3.14.5
+sent one text message of `limit-1`, `limit` and `limit+1` bytes. The probe
+script was a scratch file, not committed. Output:
+
+```
+limit=1000 n=999: TEXT 999 close_code=None
+limit=1000 n=1000: ERROR 1009 close_code=1009
+limit=1000 n=1001: ERROR 1009 close_code=1009
+limit=67108864 n=67108863: TEXT 67108863 close_code=None
+limit=67108864 n=67108864: ERROR 1009 close_code=1009
+limit=67108864 n=67108865: ERROR 1009 close_code=1009
+```
+
+So a message is accepted only when it is strictly smaller than
+`max_msg_size`. At 64 MiB the largest accepted message is 67,108,863
+bytes, and the refusal is the `ERROR`/1009 carrier item 5 reads.
+
+## P.7b.4 Gates
+
+All on the final code commit `da13815`, in this session, from the
+worktree with a clean `git status`. The first two runs are complete suites
+with coverage measured.
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider          # run 1
+4480 passed in 406.23s (0:06:46)
+exit=0
+$ uv run --frozen pytest -q -p no:cacheprovider          # run 2
+4480 passed in 409.87s (0:06:49)
+exit=0
+$ uv run --frozen python scripts/check_coverage.py       # the rows this round touched
+ 100.00 %  src/aioloxone/protocol/auth.py  (statements 539, missing 0)
+  99.02 %  src/aioloxone/transport/rules.py  (statements 80, missing 0)
+  96.31 %  src/aioloxone/transport/session.py  (statements 1265, missing 27)
+  97.37 %  src/aioloxone/transport/supervisor.py  (statements 122, missing 1)
+ 100.00 %  src/aioloxone/transport/tuning.py  (statements 26, missing 0)
+  98.31 %  src/aioloxone/transport/websocket.py  (statements 152, missing 3)
+check_coverage: OK - all 63 modules are above 95.00 %.
+exit=0
+$ uv run --frozen mypy
+Success: no issues found in 190 source files
+exit=0
+$ uv run --frozen ruff check
+All checks passed!
+exit=0
+$ uv run --frozen ruff format --check
+191 files already formatted
+exit=0
+$ uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
+exit=0
+```
+
+The provenance gate ran inside `prek` (report-only) and passed. Each of the
+five code commits also passed its own pre-commit hook. One first attempt at
+`987496e` was stopped by a ruff E501 in a test comment and fixed; another
+hit the lifecycle flake below.
+
+## P.7b.5 Not done, and notes
+
+* **Supervised re-acquisition after a kill** (the original M7 finding) is
+  not prevented. The brief's items 2–3 do not ask for it, and preventing it
+  would change the two-phase lifecycle. Transport §8.2 now says that the
+  session stays supervised and that the caller closes it.
+* **Full `prek run --all-files`** ran above (the reviewer had skipped it),
+  including the report-only provenance gate.
+* **Pre-existing flake.** `tests/transport/test_session_lifecycle.py::test_r2_concurrent_runs_share_one_first_pass_grace`
+  (P.6) failed once inside the first commit hook's fast subset. Rerun alone
+  on the branch with only item 1 applied, it failed 1 of 18 times, and 0 of
+  12 times on the `34f19f4` copy, so its rate is low and it was not
+  reproduced on the base. It passed in both full runs above. It does not touch the structure, kill or back-off paths
+  changed here. It was not changed: it is outside this brief. The orchestrator
+  may want a ticket.
+* Python 3.13 was not run locally (the venv is 3.14.8); CI covers it.
