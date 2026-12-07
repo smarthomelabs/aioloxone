@@ -10,9 +10,9 @@ of one helper. The findings are those of the aioloxone review (WP-P.7's scope):
   bound, never close 1009 reported as the Miniserver's doing (transport §6.5);
 * **m1** — a cached structure whose marker equals the applied one is neither
   parsed nor applied again (transport §3.4, §7.7);
-* **m2** — during a file request, only a structure-shaped body answers it; a
-  timed-out command's late LL reply never becomes the structure (transport
-  §3.4, §4.2);
+* **m2** — during a file request, a timed-out command's late LL reply never
+  becomes the structure, a refusal fails at once, the file is decoded once
+  off the loop and must carry the announced marker (transport §3.4, §4.2);
 * **M7** — ``kill_token()`` takes the auth lock, forgets a token it could not
   send a kill for, and reports whether the entry is gone (transport §8.2);
 * **M8** — the back-off resets only after a pass stayed connected for a minimum
@@ -26,22 +26,30 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from typing import Any, cast
 
 import aiohttp
 import pytest
 
-from aioloxone.contract import ConnectionState
+from aioloxone.contract import Command, ConnectionState
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol.auth import AuthMachine
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.messages import Message, TextReply
 from aioloxone.structure import parse_structure
-from aioloxone.testing import FakeMiniserver, Fault, default_states, default_structure
+from aioloxone.testing import (
+    DIMMER_UUID,
+    SWITCH_ACTION_UUID,
+    FakeMiniserver,
+    Fault,
+    default_states,
+    default_structure,
+)
 from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient, tuning
 from aioloxone.transport import session as session_module
-from aioloxone.transport.rules import structure_answer_marker
+from aioloxone.transport.rules import ll_envelope_prefix, refuses_file_request
 
 from .conftest import (
     FACTOR,
@@ -188,10 +196,9 @@ async def test_m5_a_raising_store_write_during_a_live_recheck_keeps_the_session(
         document["lastModified"] = "2026-02-02T02:02:02"
         fake.config.structure_text = json.dumps(document)
         fake.set_last_modified("2026-02-02T02:02:02")
-        mark = live.mark()
         fake.push(MODIFICATIONS_UUID, 1.0)  # the signal arrives on the live socket
-        await eventually(lambda: "data" in live.routes_since(mark))
-        await live.client._barrier()
+        # Synchronised on what the test asserts: the event follows the applied structure (P.7b item 9).
+        await eventually(lambda: ("structure_changed",) in live.seen)
         assert live.client.state is ConnectionState.CONNECTED  # the store failure ended nothing
         assert live.client.structure.last_modified == "2026-02-02T02:02:02"
         assert not store.saved
@@ -258,7 +265,7 @@ async def test_m1_an_unchanged_marker_is_neither_parsed_nor_reapplied(
         await finish(live)
 
 
-# ---------------------------------------------------------------- m2: only a structure-shaped body answers
+# ---------------------------------------------------------------- m2: an envelope is never the file
 
 
 class _FileWindow:
@@ -311,22 +318,6 @@ async def test_m2_an_envelope_carrying_structure_keys_never_becomes_the_structur
         assert not window.request.done()  # the late reply of a timed-out command is not the file (review m2)
         await window.deliver(f'{{"lastModified": "{fake.last_modified}", "controls": {{}}, "msInfo": {{}}}}')
         assert (await window.request).startswith('{"lastModified"')
-
-
-@pytest.mark.parametrize(
-    ("text", "marker"),
-    [
-        ('{"lastModified": "1", "msInfo": {}}', "1"),
-        ('{"controls": {}}', None),
-        ('{"LL": {"control": "", "value": "x", "Code": "200"}}', None),
-        ('{"LL": {"control": "", "value": "x", "Code": "200"}, "lastModified": "1"}', None),
-        ("not json", None),
-    ],
-    ids=["structure", "no-marker", "ll-envelope", "unparsable", "envelope-with-marker"],
-)
-def test_m2_structure_answer_marker_is_the_one_rule(text: str, marker: str | None) -> None:
-    """One pure helper decides what answers a file request (§3.4); these vectors pin the four shapes."""
-    assert structure_answer_marker(text) == marker
 
 
 # ---------------------------------------------------------------- M7: the kill takes the lock and reports
@@ -519,3 +510,137 @@ async def test_m2_a_live_recheck_never_applies_a_file_with_another_marker(
         await live.client._barrier()
         assert ("structure_changed",) not in live.seen
         await finish(live)
+
+
+# ---------------------------------------------------------------- m2: one decode, off the loop (P.7b item 4)
+
+
+def _count_decodes(monkeypatch: pytest.MonkeyPatch, needle: str) -> list[bool]:
+    """Record, for every ``json.loads`` of a text holding ``needle``, whether it ran on the loop's thread."""
+    loop_thread = threading.get_ident()
+    real = json.loads
+    seen: list[bool] = []
+
+    def counting(text: Any, *args: Any, **kwargs: Any) -> Any:
+        probe = text if isinstance(text, str) else bytes(text).decode(errors="replace")
+        if needle in probe:
+            seen.append(threading.get_ident() == loop_thread)
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counting)
+    return seen
+
+
+async def test_m2_the_downloaded_structure_is_decoded_once_and_off_the_loop(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One JSON decode of the file per download, in the worker thread: the pump never decodes it (review m2)."""
+    async with asyncio.timeout(LIMIT):
+        needle = "decode-once-needle"
+        text = _structure_text(default_structure()["lastModified"], decodeProbe=needle)
+        fake: FakeMiniserver = await fake_factory(spec_config(structure_text=text))
+        client = make_client(fake, http)
+        clients.append(client)
+        on_loop = _count_decodes(monkeypatch, needle)
+        await client.connect()
+        assert client.structure.last_modified == fake.last_modified
+        assert on_loop == [False]  # exactly one decode, and not on the event loop's thread
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["bom", "capital-last-modified", "leading-whitespace"],
+)
+async def test_m2_every_structure_shape_the_parser_reads_still_loads(
+    shape: str, fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """The file answer accepts what the structure parser accepts (SR-1.9, SR-1.11): no second, narrower gate."""
+    async with asyncio.timeout(LIMIT):
+        marker = default_structure()["lastModified"]
+        document = default_structure()
+        if shape == "capital-last-modified":
+            del document["lastModified"]
+            document["LastModified"] = marker
+        text = json.dumps(document)
+        if shape == "bom":
+            text = "﻿" + text
+        elif shape == "leading-whitespace":
+            text = "\n  " + text
+        fake: FakeMiniserver = await fake_factory(spec_config(structure_text=text))
+        assert fake.last_modified == marker
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        assert client.structure.last_modified == marker
+        assert len(client.structure.controls) > 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"LL": {"control": "x", "value": "", "Code": "200"}}', True),
+        ('  {"LL": {"control": "x", "value": "", "Code": "200"}}', True),
+        ('{"lastModified": "1", "LL": {}}', False),
+        ('{"lastModified": "1"}', False),
+        ("﻿{}", False),
+        ("not json", False),
+    ],
+    ids=["envelope", "envelope-after-whitespace", "ll-key-not-first", "structure", "bom", "unparsable"],
+)
+def test_m2_ll_envelope_prefix_is_the_cheap_test(text: str, *, expected: bool) -> None:
+    """The pump's one envelope test reads a prefix, never the body (transport §3.4)."""
+    assert ll_envelope_prefix(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("control", "expected"),
+    [
+        ("data/LoxAPP3.json", True),
+        ("/data/LoxAPP3.json/", True),
+        ("DATA/loxapp3.JSON", True),
+        ("dev/data/LoxAPP3.json", True),
+        ("dev/sps/io/abc/on", False),
+        ("data/LoxAPP3.jsonx", False),
+        ("", False),
+    ],
+    ids=["echo", "slashes", "case", "prefixed-echo", "other-command", "other-path", "empty"],
+)
+def test_m2_refuses_file_request_reads_the_echo(control: str, *, expected: bool) -> None:
+    """An envelope echoing the file request is its refusal; any other envelope is not (transport §3.4)."""
+    assert refuses_file_request(control, CONTROL_FILE) is expected
+
+
+# ---------------------------------------------------------------- m2: a real late reply in the window (P.7b item 9)
+
+
+async def test_m2_a_timed_out_commands_late_reply_never_answers_the_file_request(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A command that really timed out answers late inside the file window: not the file, not the other command.
+
+    The fake answers one socket's commands in order, so a late reply can only
+    land inside the window when the test delivers it through the real pump
+    (``_FileWindow``); the timeout itself is the client's own (``command_timeout``).
+    A second command outstanding in the same window still gets its own reply.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http, command_timeout=0.5)
+        clients.append(client)
+        await client.connect()
+        fake.inject(Fault.STALL)  # nothing is answered from here: the test delivers every reply itself
+        with pytest.raises(LoxoneTimeoutError):
+            await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))  # a real timeout
+        window = _FileWindow(client)
+        await window.open()
+        matched = asyncio.create_task(client.command(Command(uuid=DIMMER_UUID, action="50")))
+        await eventually(lambda: any(entry.key == f"io:{DIMMER_UUID}" for entry in client._router._outstanding))
+        late = f'{{"LL": {{"control": "dev/sps/io/{SWITCH_ACTION_UUID}/on", "value": "1", "Code": "200"}}}}'
+        await window.deliver(late)
+        assert not window.request.done()  # the late reply is not the file
+        assert not matched.done()  # nor the reply of the other command (another key)
+        await window.deliver(f'{{"LL": {{"control": "dev/sps/io/{DIMMER_UUID}/50", "value": "50", "Code": "200"}}}}')
+        result = await matched  # matched inside the window, routed to its own command
+        assert result is not None
+        assert not window.request.done()
+        await window.deliver(_structure_text(fake.last_modified))
+        assert json.loads(await window.request)["lastModified"] == fake.last_modified

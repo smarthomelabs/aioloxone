@@ -25,7 +25,12 @@ import pytest
 from aiohttp import web
 
 from aioloxone.contract import StateValue, TextStateEvent
-from aioloxone.errors import LoxoneConnectionError, LoxoneUnsupportedError, LoxoneUserBlockedError
+from aioloxone.errors import (
+    LoxoneConnectionError,
+    LoxoneTimeoutError,
+    LoxoneUnsupportedError,
+    LoxoneUserBlockedError,
+)
 from aioloxone.protocol import auth as auth_module
 from aioloxone.protocol.auth import Authenticated, AuthMachine, Emit
 from aioloxone.protocol.framing import MessageType
@@ -77,8 +82,12 @@ async def test_a_file_answer_that_is_not_the_structure_fails_the_pass(
     store = MemoryStore()
     client = make_client(fake, http, structure_store=store)
     clients.append(client)
-    with pytest.raises(LoxoneConnectionError):
-        await client.connect()
+    # Each answer fails the pass at once, never by waiting out the 60 s file
+    # timeout: the refusal echoes the file request (P.7b review item 7).
+    async with asyncio.timeout(10):
+        with pytest.raises(LoxoneConnectionError) as caught:
+            await client.connect()
+    assert not isinstance(caught.value, LoxoneTimeoutError)
     assert store.saved == []
     with pytest.raises(LoxoneConnectionError):
         _ = client.structure

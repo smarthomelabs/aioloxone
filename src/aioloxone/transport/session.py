@@ -137,8 +137,9 @@ from aioloxone.transport.rules import (
     fenc_reply,
     fenc_value,
     initial_tables_complete,
+    ll_envelope_prefix,
     plan_dial,
-    structure_answer_marker,
+    refuses_file_request,
 )
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
@@ -354,6 +355,7 @@ class MiniserverClient:
         self._secured_lock = asyncio.Lock()
         self._secured_queue = SecuredCommandQueue()
         self._file_waiter: asyncio.Future[str] | None = None
+        self._file_request = STRUCTURE_FILE  # what the outstanding file request asked for (§3.4)
         self._sent_at: float | None = None
         self._ack_at: float | None = None
         self._arrived: dict[int, float] = {}
@@ -1584,12 +1586,11 @@ class MiniserverClient:
         if previous is not None and previous == marker:
             structure = self._structure  # unchanged: neither parsed nor applied again (review m1)
         elif cached is not None and cached[1] == marker:
-            structure = await _parse_matching(cached[0], marker)
+            matched = await _parse_matching(cached[0], marker)
+            structure = matched[1] if matched is not None else None
         if structure is None:
-            text = await self._fetch_file(STRUCTURE_FILE)
-            body = text.encode()
-            structure = await _parse_matching(body, marker)
-            if structure is None:
+            matched = await _parse_matching(await self._fetch_file(STRUCTURE_FILE), marker)
+            if matched is None:
                 # An LL refusal or any other text answering the file request is not
                 # the structure the version token announced: fail the pass, keep
                 # nothing. §3.4 compares exactly these two markers — the one the
@@ -1597,6 +1598,7 @@ class MiniserverClient:
                 # with itself (P.7b review item 1).
                 message = "the structure file answer does not carry the announced lastModified"
                 raise LoxoneConnectionError(message)
+            body, structure = matched
             self._cache = (body, marker)
             await self._save_structure(body, marker)
         if previous is None or previous != marker:
@@ -1664,12 +1666,19 @@ class MiniserverClient:
         """Send a file request and await the text body that answers it (protocol §3.5).
 
         While the request is outstanding a text body under identifier 0 **or** 1
-        answers it when it carries a JSON object, the structure ([I]
-        **LC-F.8-1**, review m2); the body is never parsed as LL.
+        answers it ([I] **LC-F.8-1**); :meth:`_file_window` keeps a command's
+        envelope out of it, and the body itself is decoded once, off the loop,
+        by the structure step (transport §3.4, P.7b review item 4).
+
+        Raises:
+            LoxoneTimeoutError: no answer in ``FILE_TIMEOUT``.
+            LoxoneConnectionError: the Miniserver refused the request with an
+                envelope echoing it (P.7b review item 7), or the pass ended.
         """
         channel = self._live_channel()
         waiter: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._file_waiter = waiter
+        self._file_request = request
         try:
             await channel.send_text(request)
             async with asyncio.timeout(tuning.FILE_TIMEOUT):
@@ -1708,11 +1717,8 @@ class MiniserverClient:
     async def _handle_message(self, message: Message) -> None:
         """Route one completed message (protocol §3.5, transport §4.1-§4.2)."""
         waiter = self._file_waiter
-        if waiter is not None and not waiter.done() and _is_structure_answer(message):
-            text = cast("TextReply | TextFile", message).text
-            if isinstance(message, TextReply) and self._answers_outstanding(text):
-                return  # a command's own reply (or a late one): never the file
-            waiter.set_result(text)
+        if waiter is not None and not waiter.done() and isinstance(message, TextReply | TextFile):
+            self._file_window(message, waiter)
             return
         if isinstance(message, TextReply):
             self._route_text(message.text)
@@ -1729,29 +1735,36 @@ class MiniserverClient:
             message_text = "the Miniserver announced a restart (out of service)"
             raise LoxoneOutOfServiceError(message_text)
 
-    def _answers_outstanding(self, text: str) -> bool:
-        """Resolve ``text`` when it is an LL envelope answering an outstanding command; else ``False``.
+    def _file_window(self, message: TextReply | TextFile, waiter: asyncio.Future[str]) -> None:
+        """Route a text body that arrives while the file request is outstanding (transport §3.4).
 
-        While a file request is outstanding a text body under identifier 0 or 1
-        answers it (protocol §3.5). On a live re-check (transport §7.7) a
-        command's own LL reply can arrive in that window too; an ``LL`` envelope
-        whose control word an outstanding command waits for is that command's
-        reply, never the file [P]. A late reply nobody waits for any more is
-        not the file either: it answers no file request, and
-        :func:`structure_answer_marker` reads only a JSON object as the file
-        (review m2, §3.4).
+        A text body under identifier 0 or 1 answers the request (protocol §3.5,
+        [I] **LC-F.8-1**), except an ``LL`` envelope under identifier 0, told by
+        :func:`ll_envelope_prefix` without decoding the body: one an
+        outstanding command waits for is that command's reply; one echoing the
+        file request is the Miniserver refusing it, and the request fails at
+        once (P.7b review item 7); any other is a late reply nobody waits for
+        any more and answers nothing (review m2). Everything else goes to the
+        waiter as it is — the multi-megabyte file is never decoded on the event
+        loop (P.7b review item 4).
         """
-        if not text.lstrip().startswith('{"LL"'):
-            return False
-        try:
-            reply = parse_ll(text)
-        except LoxoneProtocolError:
-            return False
-        entry = self._router.match(reply)
-        if entry is None:
-            return True
-        self._resolve(reply, entry)
-        return True
+        text = message.text
+        if isinstance(message, TextReply) and ll_envelope_prefix(text):
+            try:
+                reply = parse_ll(text)
+            except LoxoneProtocolError:
+                reply = None
+            if isinstance(reply, LLResponse):
+                entry = self._router.match(reply)
+                if entry is not None:
+                    self._resolve(reply, entry)
+                elif refuses_file_request(reply.control, self._file_request):
+                    refusal = f"the Miniserver refused the structure file request (Code {reply.code})"
+                    waiter.set_exception(LoxoneConnectionError(refusal))
+                else:
+                    _LOGGER.debug("unsolicited reply: %s", _describe(reply))
+                return
+        waiter.set_result(text)
 
     def _route_text(self, text: str) -> None:
         """Parse one text reply and resolve the command it answers (transport §4.2)."""
@@ -2272,28 +2285,34 @@ class MiniserverClient:
         return matched
 
 
-async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
-    """Parse ``body`` off the loop; return it only when its ``lastModified`` equals ``marker``.
+async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+    """Encode and parse ``document`` off the loop; return it only when it carries ``marker`` (transport §3.4).
 
-    A body that does not parse, or whose marker differs from the version token,
-    is no answer to the version just announced (transport §3.4) and returns ``None``.
+    The one decode of the file, in a worker thread (P.7b review item 4), with
+    the structure parser's own input rules — a byte-order mark, the
+    ``LastModified`` spelling, nesting too deep to parse (SR-1.9 to SR-1.11).
+    ``marker`` is the one the version token **announced**, never the
+    document's own (P.7b review item 1). A document that does not parse, whose
+    marker differs, or that carries an ``LL`` key — an envelope, whatever
+    else it holds (review m2) — is no answer to the version just announced and
+    returns ``None``.
     """
+    return await asyncio.to_thread(_decode_matching, document, marker)
+
+
+def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+    """Return the stored bytes and the parsed structure of a matching document, else ``None``.
+
+    Runs in the worker thread of :func:`_parse_matching`, never on the loop.
+    """
+    body = document.encode() if isinstance(document, str) else document
     try:
-        structure = await asyncio.to_thread(parse_structure, body)
+        structure = parse_structure(body)
     except LoxoneError:
         return None
-    return structure if structure.last_modified == marker else None
-
-
-def _is_structure_answer(message: Message) -> bool:
-    """Return whether ``message`` is a structure-file answer: a text body carrying a JSON object (review m2).
-
-    A text body under identifier 0 **or** 1 answers the request; an LL
-    envelope — a command's reply, a late one of a timed-out command included —
-    and any body that is not a JSON object are something else in the same
-    window, never the file (transport §3.4).
-    """
-    return isinstance(message, TextReply | TextFile) and structure_answer_marker(message.text) is not None
+    if structure.last_modified != marker or "LL" in structure.raw:
+        return None
+    return body, structure
 
 
 def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:

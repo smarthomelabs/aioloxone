@@ -10,8 +10,8 @@ point, so a test pins it without a socket and a change to a rule is one edit:
 * :func:`evaluate_predicate` — the read-back of contract §"State is unknown
   until confirmed" (transport §5.2, vectors ``verify-*``);
 * :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7);
-* :func:`structure_answer_marker` — whether a text body answers an outstanding
-  structure-file request (transport §3.4, review m2).
+* :func:`ll_envelope_prefix` and :func:`refuses_file_request` — what a text
+  body in the structure-file window is (transport §3.4, review m2, P.7b).
 """
 
 from __future__ import annotations
@@ -34,8 +34,9 @@ __all__ = [
     "fenc_reply",
     "fenc_value",
     "initial_tables_complete",
+    "ll_envelope_prefix",
     "plan_dial",
-    "structure_answer_marker",
+    "refuses_file_request",
     "tls_port_for_upgrade",
 ]
 
@@ -221,28 +222,32 @@ def fenc_reply(reply: LLResponse, value: ReplyValue) -> LLResponse:
     return LLResponse(control=reply.control, code=reply.code, value=value, dialect=dialect)
 
 
-def structure_answer_marker(text: str) -> str | None:
-    """Return the ``lastModified`` of a text body that answers a structure request; else ``None``.
+def ll_envelope_prefix(text: str) -> bool:
+    """Return whether a text body opens as an ``LL`` envelope: the cheap test, no JSON decode.
 
-    While the file request is outstanding, the Miniserver's answer is the whole
-    file as one text body, a JSON object (transport §3.4). Any other text that
-    arrives in that window is not the file [P — review m2]: an LL envelope
-    (a command's own reply, a late one of a timed-out command included) or any
-    body that is not a JSON object carries nothing to compare, and reading it
-    as the structure would end the pass on a body the Miniserver never meant
-    for the file request. A body carrying an ``LL`` key is an envelope, even
-    when it also carries structure-shaped keys, and is never the file. The marker is the file's own top-level
-    ``lastModified`` when it is a string, else ``None`` (the pass then refuses
-    the body as it refuses a mismatching marker, §3.4).
+    While the structure-file request is outstanding, a text body under
+    identifier 0 is either the file itself — a document of up to
+    ``MAX_MESSAGE_SIZE`` bytes (transport §6.5) — or a small ``LL`` envelope
+    (protocol §6.1). Only the envelope is parsed on the event loop; the file is
+    decoded once, off the loop, by the structure parser (transport §3.4,
+    P.7b review item 4). The test is the prefix the receive pump has always
+    read (protocol §6.1's envelope opens with its one ``LL`` key).
     """
-    stripped = text.lstrip()
-    if not stripped.startswith("{"):
-        return None
-    try:
-        document = json.loads(stripped)
-    except ValueError:
-        return None
-    if not isinstance(document, dict) or "LL" in document:
-        return None  # an LL envelope with structure-shaped keys is still a reply, never the file
-    marker = document.get("lastModified")
-    return marker if isinstance(marker, str) else None
+    return text.lstrip().startswith('{"LL"')
+
+
+def refuses_file_request(control: str, request: str) -> bool:
+    """Return whether an ``LL`` envelope's ``control`` echoes the outstanding file ``request``.
+
+    An envelope answering the file request is the Miniserver refusing it — the
+    file is never an envelope — so the pass fails at once instead of waiting
+    out ``FILE_TIMEOUT`` (transport §3.4, P.7b review item 7). The echo is
+    compared case-insensitively without leading or trailing slashes, and an
+    echo that ends in the request path matches too: which prefix firmware puts
+    in front of a ``data/`` path is not recorded here [I — LC-F.8-1 covers the
+    file answer]. Any other unmatched envelope is a late reply of some other
+    command and answers nothing.
+    """
+    echo = control.strip().strip("/").lower()
+    path = request.strip().strip("/").lower()
+    return bool(path) and (echo == path or echo.endswith(f"/{path}"))

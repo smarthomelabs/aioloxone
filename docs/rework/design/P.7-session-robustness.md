@@ -79,6 +79,11 @@ apply, no event, and no `Control` identity churn).
 
 ### 2.6 Only a structure-shaped body answers the file request (L-m2)
 
+> Superseded by the P.7b fix round: `structure_answer_marker` decoded the
+> file twice on the event loop and rejected formats the parser accepts; the
+> rule now lives in transport §3.4 (`ll_envelope_prefix`,
+> `refuses_file_request`, one off-loop decode against the announced marker).
+
 One pure helper, `rules.structure_answer_marker(text) -> str | None`, reads a
 text body as the file only when it is a JSON object, and returns its top-level
 `lastModified` (a string). The pump resolves the file waiter only with such a

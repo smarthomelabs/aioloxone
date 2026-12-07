@@ -428,20 +428,30 @@ when the store holds a copy of the same marker, and no
 `StructureChanged` is emitted (§8.1's "no second event"). Only a
 differing marker downloads, parses and applies, in the order above.
 
-**Only a structure-shaped body answers the file request** [P — review
-m2; the identifier half stays §3.4's [I] **LC-F.8-1**]. While the
-request is outstanding, a text body that carries a JSON object — the
-`{` of the document, with its top-level `lastModified` read for the
-comparison — is a candidate answer; everything else in that window is
-not the file: an LL envelope (a command's own reply, or a **late reply
-of a command that already timed out**, which today would otherwise be
-taken as the structure and end the pass on a parse failure), HTML, or
-any body that is not a JSON object, and a body that carries an `"LL"` key
-— an envelope with structure-shaped keys included — is an envelope and
-never the file. One pure helper (`structure_answer_marker`) draws the
-line, so the pump and the parse step cannot disagree; a candidate whose
-`lastModified` differs from the announced marker still fails the pass as
-above.
+**What answers the file request** [P — review m2 and P.7b items 1,
+4 and 7; the identifier half stays §3.4's [I] **LC-F.8-1**]. While the
+request is outstanding, a text body under identifier 0 or 1 is the
+candidate answer, with one exception the receive pump tells by the
+envelope's `{"LL"` prefix alone, never by decoding the body
+(`ll_envelope_prefix`): an `LL` envelope under identifier 0 is parsed
+(it is small) and is a command's own reply when an outstanding command
+waits for it; the Miniserver **refusing the file request** when its
+`control` echoes the request (`refuses_file_request`: compared without
+case or surrounding slashes, and an echo that ends in the request path
+counts [I — which prefix firmware puts in front of a `data/` path is not
+recorded]), which fails the pass **at once** with
+`LoxoneConnectionError`, never by waiting out the file timeout; and
+otherwise a **late reply of a command that already timed out**, which
+answers nothing and is dropped as unsolicited (§4.2). The candidate is
+decoded **once, off the event loop**, by the structure parser with its
+own input rules (a byte-order mark, the `LastModified` spelling, nesting
+too deep — `structure.md` SR-1.9 to SR-1.11): a multi-megabyte file is
+never decoded on the loop that routes replies and keepalives. The parsed
+document is the answer only when its `lastModified` equals the marker
+the version token **announced** — never compared with its own marker —
+and it carries no `"LL"` key (an envelope with structure-shaped keys is
+still an envelope); anything else fails the pass as above, and nothing
+is cached, saved, applied or announced.
 The `/web/` variant needs the optional web interface and 404s without it
 [O, RE note `endpoints-and-hosts.md` §3].
 
@@ -1385,9 +1395,11 @@ source or pinned by a test (WP-R §5.3):
 * the resolved target (§5.7 `session.target`, CG-G10-13) — the only
   surface exposing the adopted host/port/domain to consumers, so no
   second place in the library assembles a device URL from fragments;
-* what answers a structure-file request — one helper,
-  `structure_answer_marker` (`rules.py`; §3.4, review m2), so the pump
-  and the parse step cannot disagree on whether a text body is the file;
+* what answers a structure-file request — two helpers in `rules.py`,
+  `ll_envelope_prefix` (the pump's envelope test, no decode) and
+  `refuses_file_request` (the envelope that refuses the request), and
+  one off-loop decode that compares the announced marker (§3.4, review
+  m2, P.7b items 1, 4, 7);
 * the caller-owned cache seams — one guarded `load` and one guarded
   `save` (`_load_from_store`, `_save_structure`; §3.4, review L-M5), so
   no other call site can let a store's exception end a pass.
