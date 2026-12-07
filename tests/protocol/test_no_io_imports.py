@@ -139,14 +139,31 @@ def _tree(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
-def _imported_names(tree: ast.Module) -> list[str]:
-    """Every module name imported by a tree, including ``from x import y`` forms."""
+def _imported_names(tree: ast.Module, *, package: str = "aioloxone.protocol") -> list[str]:
+    """Every module name imported by a tree, including ``from x import y`` forms.
+
+    A relative import is resolved against *package*, the package the tree's
+    file lives in: ``from .. import testing`` in a protocol module is
+    ``aioloxone.testing``, and ``from .tables import x`` is
+    ``aioloxone.protocol.tables``. A ``from . import a, b`` brings in the
+    submodules ``a`` and ``b``, so each name of its ``fromlist`` counts too —
+    that is the form that binds a forbidden package under another name.
+    """
     names: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.append(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package.split(".")
+                base = parts[: len(parts) - (node.level - 1)] if node.level > len(parts) else parts
+                anchor = ".".join(base)
+                module = f"{anchor}.{node.module}" if node.module else anchor
+                names.append(module)
+                if not node.module:
+                    names.extend(f"{module}.{alias.name}" for alias in node.names if alias.name != "*")
+            elif node.module:
+                names.append(node.module)
     return names
 
 
@@ -240,10 +257,17 @@ def test_the_frame_encoders_import_only_the_standard_library_and_the_protocol() 
     no part of ``aioloxone.testing`` — and this asserts exactly that: every
     import is a stdlib module, ``__future__`` or under ``aioloxone.protocol``.
     The set of stdlib names comes from the interpreter itself, so a newly
-    added module cannot pass by accident.
+    added module cannot pass by accident, but that alone would let the very
+    modules the lane forbids through in stdlib spelling — ``socket``,
+    ``asyncio``, ``os``: §1.4 bans them whatever the module's job — so
+    :data:`FORBIDDEN_ROOTS` applies here as it does to the lane's own files.
+    Relative imports are resolved against ``aioloxone.protocol`` first, so a
+    ``from .. import testing`` cannot hide behind an empty ``module`` field.
     """
     allowed_lane = frozenset({"__future__"}) | frozenset(sys.stdlib_module_names)
-    imported = _imported_names(_tree(PROTOCOL_DIR / "encoding.py"))
+    imported = _imported_names(_tree(PROTOCOL_DIR / "encoding.py"), package="aioloxone.protocol")
+    forbidden = sorted(name for name in imported if name.split(".")[0] in FORBIDDEN_ROOTS)
+    assert forbidden == [], f"encoding.py imports modules §1.4 forbids: {forbidden}"
     outside = sorted(name for name in imported if name.split(".")[0] not in allowed_lane)
     assert all(name == "aioloxone.protocol" or name.startswith("aioloxone.protocol.") for name in outside), outside
 
