@@ -583,3 +583,14 @@ document states one.
   if the owner reads "positive" as "non-negative".
 * No pushes, tags, PRs or issue comments; no protected path edited;
   `git status` clean at the head of this round.
+
+## P.11f — owner ruling after the third review
+
+The review of P.11e (`P.0/reports/P.11e-review.md`, FIX FIRST) found three edge
+cases. Owner ruling 2026-12-07: the orchestrator fixes all three, then P.11 merges.
+
+| Item | Fix | Test (fails on `e9f40de`, passes after) |
+| --- | --- | --- |
+| 1 a preset interval given as text `"1e-400"` read as 0 (and `"90.000000000000001"` as 90) | `_preset_interval` reads an int as it stands, a float only when finite and whole, numeric text exactly through `Decimal`; whole text such as `"90"` still reads | `test_a_parsed_preset_never_turns_an_unreadable_interval_into_zero["1e-400"]`, `["90.000000000000001"]` (and `["90.5"]` as text) |
+| 2 an integer longer than the interpreter's integer-string limit raised a bare `ValueError` | the last gate refuses it with `argument_out_of_range`; the CHANGELOG and docstring scope the integer guarantee to that limit | `test_an_integer_past_the_string_limit_is_refused_not_a_bare_value_error` |
+| 3 the zero-duration route described as the documented stop action | CHANGELOG, `parse` and `command_preset` docstrings and the test docstring call `setTimer/0/…` a zero-duration action the library builds; the stop claim stays with the documented short `setTimer/0` | — |
