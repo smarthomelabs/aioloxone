@@ -711,3 +711,34 @@ async def test_m2_a_timed_out_commands_late_reply_never_answers_the_file_request
         assert not window.request.done()
         await window.deliver(_structure_text(fake.last_modified))
         assert json.loads(await window.request)["lastModified"] == fake.last_modified
+
+
+@pytest.mark.parametrize(("stay", "resets"), [(59.0, False), (61.0, True)], ids=["below-minimum", "above-minimum"])
+async def test_m8_the_connected_time_ends_before_the_teardown(  # noqa: PLR0913 - the fixtures and the two parameters
+    stay: float,
+    *,
+    resets: bool,
+    fake: FakeMiniserver,
+    http: aiohttp.ClientSession,
+    clients: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow websocket close is not connected time: 59 s up plus a 2 s close never resets (P.7b item 6)."""
+    async with asyncio.timeout(LIMIT * 8):
+        live = await start_live(fake, http, clients)
+        real_close = WebsocketChannel.close
+
+        async def slow_close(channel: WebsocketChannel) -> None:
+            live.clock._t += 2.0  # the close handshake takes two seconds on the session's clock
+            await real_close(channel)
+
+        monkeypatch.setattr(WebsocketChannel, "close", slow_close)
+        await _flap(fake, live, 2, stay=1.0)  # the schedule has advanced twice
+        await live.clock.advance(stay)  # this pass stays up for ``stay`` seconds, then drops
+        previous = live.client._supervisor.next_delay
+        fake.inject(Fault.CLOSE_1011)
+        expected = 1.0 * FACTOR if resets else 4.0 * FACTOR
+        assert await _next_delay(live, previous) == pytest.approx(expected)
+        await live.clock.advance(expected)
+        await live.connected()
+        await finish(live)

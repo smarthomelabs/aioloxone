@@ -1044,9 +1044,12 @@ outage going and advances the counter. Consecutive failed passes advance
 it [P — review M8: resetting on merely *reaching* `CONNECTED` let a
 Miniserver that drops the client right after it draw one full login
 (HTTP probe, key exchange, token login) per second, unbounded; 60 s is a
-client policy, not a measured server rule]. A row's `reset_backoff`
-(close 4004/4005) still resets at once: there the device says the outage
-is over.
+client policy, not a measured server rule]. The connected time runs
+from `CONNECTED` to the moment the pass **drops** — sampled before the
+awaited teardown, so a slow websocket close never counts as time
+connected [P — P.7b review item 6]. A row's `reset_backoff` (close
+4004/4005) still resets at once: there the device says the outage is
+over, so those two codes are not bounded by this rule.
 
 7.4 The policy table is **one mapping** from every known signal to a
 row, and the row has **one schema**, used verbatim by the vectors

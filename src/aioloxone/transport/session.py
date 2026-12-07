@@ -1305,12 +1305,14 @@ class MiniserverClient:
         except Exception as exc:  # noqa: BLE001 - a defect outside the group still propagates (§7.2)
             defect = exc
         finally:
+            # The connected time ends where the pass dropped, before the awaited
+            # teardown: a slow websocket close is not time connected (§7.3, P.7b item 6).
+            stayed = None if self._connected_at is None else self._clock.monotonic() - self._connected_at
             self._group = None
             error = self._fatal_close(error)
             await self._finish_pass(ready, error, defect)
         if defect is not None:
             raise defect
-        stayed = None if self._connected_at is None else self._clock.monotonic() - self._connected_at
         return PassEnding(error=error, connected=self._pass_connected, connected_seconds=stayed)
 
     def _refuse_if_closed(self) -> None:

@@ -127,7 +127,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   announced version.
 - A Miniserver that drops the connection right after it connected no longer
   makes the client log in again every second: the reconnect delay only starts
-  over after 60 s of a connected session.
+  over after the session stayed connected for 60 s, not counting the time it
+  takes to close the socket. Close codes 4004 and 4005, which report a
+  changed user, still reconnect at once as before.
 - A reconnect whose structure file did not change no longer re-parses and
   re-applies it, so controls and subscriptions keep their identity.
 - A subscriber callback can now await the session it subscribed to.
