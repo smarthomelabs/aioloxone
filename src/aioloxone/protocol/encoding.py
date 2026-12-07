@@ -15,7 +15,10 @@ imports these names through :mod:`aioloxone.testing.encoding`, and that runs
 the package's ``__init__`` (the fake, the corpus loader, the synthetic
 device). The other two — ``aioloxone.anonymise`` and this module — reach the
 protocol core directly and load no part of :mod:`aioloxone.testing` (review
-P.0, finding m30).
+P.0, finding m30): importing either one leaves the kit unloaded. The fake
+Miniserver itself is the kit — it lives under :mod:`aioloxone.testing`,
+``testing/server.py`` imports these encoders directly from this module, and
+importing it loads the package like any other kit module.
 ``aioloxone.testing.encoding`` re-exports these six names unchanged.
 
 Layouts, all little-endian and IEEE-754 binary64 [D v16 p. 19-23]:
