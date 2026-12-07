@@ -254,6 +254,17 @@ def test_a_literal_percent_is_skipped_before_the_first_specifier() -> None:
     assert units.parse_format("100%: %.1f").precision == 1  # a "%" that is no specifier at all
 
 
+def test_a_literal_nul_in_the_template_is_never_the_slot_marker() -> None:
+    """Review L.5b item 3 (m24): the slot holds no in-band marker.
+
+    JSON permits an escaped NUL in a format string, and SR-5.7 step 3
+    preserves literal text around the slot, so a NUL carried by the template
+    itself must survive rendering, with a conversion and without one.
+    """
+    assert units.render_value("data", "A\x00B %s") == "A\x00B data"
+    assert units.render_value("data", "A\x00B") == "A\x00B"
+
+
 @pytest.mark.parametrize(
     "text",
     [

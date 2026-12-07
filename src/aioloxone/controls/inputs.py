@@ -22,6 +22,7 @@ cannot read and for a state this family does not model.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
@@ -236,6 +237,23 @@ _KIND_BY_CATEGORY: Final[tuple[tuple[DigitalKind, str], ...]] = (
 )
 
 
+def _whole_word(phrase: str) -> re.Pattern[str]:
+    """Compile one table phrase as a whole-word match with an optional plural.
+
+    Word-boundary lookarounds keep the phrase out of other words (the review
+    m22 false reads); ``s?`` keeps the pinned plurals ("Windows", "Doors")
+    reading.  Casefolded input, so lower-case patterns suffice.
+    """
+    return re.compile(rf"(?<!\w)(?:{re.escape(phrase)})s?(?!\w)")
+
+
+#: The tables above compiled to word matchers; the tables stay the flip data.
+_KIND_BY_PHRASE_WORD: Final = tuple(
+    (kind, tuple(_whole_word(phrase) for phrase in phrases)) for kind, phrases in _KIND_BY_PHRASE
+)
+_KIND_BY_CATEGORY_WORD: Final = tuple((kind, _whole_word(name)) for kind, name in _KIND_BY_CATEGORY)
+
+
 def infer_digital_kind(details: Mapping[str, object] | None, category: str | None) -> DigitalKind | None:
     """Guess what an ``InfoOnlyDigital`` senses from its display pair.
 
@@ -244,6 +262,12 @@ def infer_digital_kind(details: Mapping[str, object] | None, category: str | Non
     (``docs/spec/controls/inputs.md`` §InfoOnly…, **LC-A.9-6**): every unknown
     phrase yields *no kind* and the caller decides.  On/off texts are checked
     before the category, most specific phrase first.
+
+    A phrase matches as a **whole word**, with an optional English plural
+    ``s`` — never as a substring (review m22): "Wetter gut" is not moisture,
+    "Gast da" is not gas and "Outdoor lights" is not a door, and this reading
+    drives the consumer's device class.  The word rule is [I — **LC-A.9-6**];
+    the phrase inventory itself is that entry's question.
     """
     texts: list[str] = []
     if isinstance(details, Mapping):
@@ -251,13 +275,13 @@ def infer_digital_kind(details: Mapping[str, object] | None, category: str | Non
         if isinstance(display, Mapping):
             texts.extend(text for key in ("on", "off") if isinstance((text := display.get(key)), str))
     normalised = [text.strip().casefold() for text in texts]
-    for kind, phrases in _KIND_BY_PHRASE:
-        if any(phrase in text for text in normalised for phrase in phrases):
+    for kind, matchers in _KIND_BY_PHRASE_WORD:
+        if any(matcher.search(text) for matcher in matchers for text in normalised):
             return kind
     if isinstance(category, str):
         name = category.strip().casefold()
-        for kind, phrase in _KIND_BY_CATEGORY:
-            if phrase in name:
+        for kind, matcher in _KIND_BY_CATEGORY_WORD:
+            if matcher.search(name):
                 return kind
     return None
 
@@ -288,7 +312,10 @@ def text_input_command(value: str) -> str:
     rule, and the blanket percent-encoding the audio ``tts`` builder applies is
     the alternative reading].  The result is the final segment: the transport
     inserts it verbatim and never re-escapes (README §Command construction).
-    Nothing is truncated library-side.
+    Nothing is truncated library-side.  The empty text is a value, so clearing
+    the input is the empty segment ``""`` — a sendable action, not "no
+    command" [README §Command construction; I — **LC-A.9-9** confirms the
+    firmware clears the input on the trailing-slash route].
     """
     escaped = value
     for character, replacement in _TEXT_INPUT_ESCAPES:

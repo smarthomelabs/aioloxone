@@ -290,6 +290,91 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `is_never_shown_field` (whether a record field is always marked).
   `is_raw_block` stays exported next to them.
 
+- Clearing a text value works now. An empty action is a sendable segment —
+  it is how a cleared text input travels — so `Command(uuid=…, action="")`
+  is legal and `TextInput.text_input_command("")` builds it; whether
+  firmware accepts the trailing empty segment is live check **LC-A.9-9**
+  (WP-P.11).
+- A command argument that is not a real number refuses instead of doing
+  something surprising. `nan`, `inf` and `True` now raise
+  `LoxoneArgumentError` at every number-taking builder — dimmer positions,
+  colour pickers, media and tts volumes, presence and air-conditioning
+  durations — through one shared check, and no builder quietly retypes a
+  time argument any more: a malformed `override` end-time used to drop its
+  slot and a fractional timer interval used to become 0, which is the stop
+  form; durations now keep their fraction and their documented floor, and
+  the audio lane's private number formatter is gone in favour of the one
+  shared wire-number spelling. Breaking: `step_temperature_command(0)`
+  raises where it returned `""` — with the empty action sendable, the empty
+  string is no longer a safe "no command" marker.
+- `IntercomV2.answers` finally answers. It read the structure file's
+  name-to-uuid map, so it always returned `()`; it is now a static decoder
+  of the live state value, `IntercomV2.answers(value)`, and the new
+  `IntercomV2.answers_state_uuid` names the state to subscribe to
+  (breaking; the property never worked).
+- Discovery no longer blocks or trusts strangers. `discover()` runs on the
+  event loop instead of a worker thread, a cancelled search releases UDP
+  7071 immediately, and a reply counts only when it claims the very address
+  it arrived from — the reply text is unauthenticated and forgeable by
+  anyone on the network. Breaking for users of the test seams:
+  `discover(socket_factory=…, monotonic=…)` is gone; `target=` and `bind=`
+  (used loopback-only by the tests) replace them.
+
+- Eight small review defects in the rebuilt model layer are fixed, each with a
+  test that failed without the fix.  `Climate` temperature readings now use
+  the structure file's own unit rule instead of a private copy that could
+  drift; a `Dimmer` position command is bounded by the block's own min and
+  max instead of an invented 0–100 ceiling, so a block that counts to 255
+  can be driven to its true end; a structure file nested too deep for
+  Python is refused as a typed `LoxoneUnsupportedError` instead of crashing
+  with `RecursionError`, and a non-text key in `controls` is skipped with a
+  debug log (SR-1.4) where an `AttributeError` was possible; name-and-category kind guessing for digital inputs now
+  requires a whole word (a trailing plural is allowed), so a short table
+  word buried inside a longer one no longer decides the kind; light-scene
+  index keys that differ only in spelling ("1.0", " 1") no longer produce
+  duplicate entries; the display renderer keeps `%%` escapes and degree
+  signs in the text a value carries instead of re-expanding them, so
+  `100%%` renders as written and literal format text — an escaped NUL
+  included — survives the slot substitution; `motion()` on a Jalousie, Gate
+  or Window now answers the new `MotionDirection.UNKNOWN` when the travel
+  flags carry no direction rather than claiming the cover stands still (a
+  false flag beside an unreadable peer is no direction either); and the
+  command line dials port 443 when given `--tls` without `--port` and stops
+  quietly when its output pipe closes (`aioloxone raw | head` exits instead
+  of listening forever, also when the stream goes quiet after its last
+  line, and a caller's `run(out=...)` stream keeps its descriptor).
+
+### Fixed
+
+- A scene id above 2**53, given as an integer or as text, arrives exactly
+  as it was given. `LightsceneRGB`
+  spelled the id through the general wire-number format, which rounds past
+  2**53, so scene 9007199254740993 was sent as its neighbour 9007199254740992
+  when the block's own list offers both, and the `activeScene` label join
+  read the state value through the same float detour, so both ids answered
+  with the same label. An integer argument is now spelled as itself, and the
+  scene read — a `sceneList` key or an `activeScene` value — parses every
+  spelling through `Decimal`, so a large id keeps its identity (review round
+  L.5c). A state from the binary value table is a binary64 float and holds
+  only what that float holds.
+- A `sceneList` key whose whole-number spelling would explode past the
+  interpreter's integer-string limit (`"1e5000"`) is skipped as no scene at
+  all, where reading the list used to raise `ValueError` and lose the valid
+  neighbour key with it (review round L.5c). An interpreter with no
+  integer-string limit (`PYTHONINTMAXSTRDIGITS=0`) keeps CPython's default
+  bound instead of refusing every id, and a float scene value reads under a
+  decimal context that traps `FloatOperation`.
+- `aioloxone raw | head` exits on any descriptor number, and a caller's
+  stream stays a caller's. The closed-pipe watcher refused a FIFO duplicated
+  to a descriptor above `select`'s 1024 cap and the run kept listening after
+  the reader was gone; the poll is a `selectors` poll now (kqueue, epoll, no
+  descriptor cap). And the exit's stdout silencing moved to the console
+  entry point: `run(out=...)` — including `run(out=sys.stdout)` under
+  `contextlib.redirect_stdout`, where the caller's writer *is* `sys.stdout` —
+  never rewrites the stream's descriptor any more; only the console script
+  points its own stdout at devnull, when its reader is really gone (review
+  round L.5c).
+
 ## 0.1.0 - 2026-11-29
 
 The first functional release. Importing `aioloxone` gives you the session

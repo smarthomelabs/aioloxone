@@ -29,6 +29,8 @@ import getpass
 import json
 import os
 import secrets
+import selectors
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
@@ -58,17 +60,22 @@ USERNAME_ENV: Final[str] = "LOXONE_USERNAME"
 SEED_ENV: Final[str] = "AIOLOXONE_RECORD_SEED"
 #: The subcommands; every one of them is read-only.
 SUBCOMMANDS: Final[tuple[str, ...]] = ("raw", "pretty", "web", "info", "discover", "record")
+#: The ports a dial takes when ``--port`` is absent: plain HTTP, or HTTPS under ``--tls`` (m29).
+_DEFAULT_PORT: Final[int] = 80
+_DEFAULT_TLS_PORT: Final[int] = 443
 _DEFAULT_RECORD_SECONDS: Final[float] = 600.0
 _DEFAULT_WEB_PORT: Final[int] = 8099
 _EXIT_ERROR: Final[int] = 1
 #: ``discover`` found nothing; distinct from argparse's usage error (2).
 _EXIT_NOT_FOUND: Final[int] = 3
 _EXIT_INTERRUPTED: Final[int] = 130
+#: How often the hangup watcher re-checks the output pipe (m29, L.5b item 1).
+_HANGUP_POLL_SECONDS: Final[float] = 0.1
 
 
 def _connection_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--host", required=True, help="Miniserver address (name or IP), without scheme")
-    parser.add_argument("--port", type=int, default=80, help="HTTP(S) port (default 80)")
+    parser.add_argument("--port", type=int, default=None, help="HTTP(S) port (default 80, or 443 with --tls)")
     parser.add_argument(
         "--username",
         default=os.environ.get(USERNAME_ENV),
@@ -146,10 +153,17 @@ def _password(stdin: TextIO) -> str:
 
 
 def _host(args: argparse.Namespace) -> tuple[str, bool | None]:
-    """Return the client's ``host`` argument and its ``ssl`` choice for the TLS flags."""
+    """Return the client's ``host`` argument and its ``ssl`` choice for the TLS flags.
+
+    A bare ``--tls`` dials 443, not 80 (review m29); an explicit ``--port``
+    always wins.  Without ``--tls`` the port stays the plain-HTTP 80 and the
+    Miniserver's probe still decides the scheme.
+    """
     if args.tls is True:
-        return f"https://{args.host}:{args.port}", None
-    return f"{args.host}:{args.port}", (False if args.tls is False else None)
+        port = args.port if args.port is not None else _DEFAULT_TLS_PORT
+        return f"https://{args.host}:{port}", None
+    port = args.port if args.port is not None else _DEFAULT_PORT
+    return f"{args.host}:{port}", (False if args.tls is False else None)
 
 
 @contextlib.asynccontextmanager
@@ -185,28 +199,169 @@ def _state_uuids(structure: Structure, selected: frozenset[str] | None) -> list[
     return sorted(uuids if selected is None else uuids & selected)
 
 
+def _silence_closed_pipe(stream: TextIO) -> None:
+    """Point the stream's descriptor at devnull after its reader closed (m29).
+
+    Buffered text would otherwise make the interpreter's shutdown flush fail
+    on the closed pipe, and a failed exit-time flush is reported on stderr
+    and changes the exit status.  Only the console entry point calls this,
+    for the process's own stdout (L.5c item 1): the library's ``run`` never
+    rewrites a stream's descriptor, so a caller's ``run(out=…)`` stream —
+    a ``redirect_stdout`` writer included — keeps its descriptor (L.5b
+    item 6).  A stream with no file descriptor (a test ``StringIO``) raises
+    and is left as it is.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
+
+
+def _watched_pipe_fd(stream: TextIO) -> int | None:
+    """Return the stream's descriptor when it is a pipe whose hangup is watchable.
+
+    Only a FIFO hangs up when its reader goes away; a regular file is always
+    "readable" to a readiness poll and a terminal reports input, so neither
+    is watched.  A stream without a descriptor (a test ``StringIO``) raises
+    and is not watched either.
+    """
+    try:
+        fd = stream.fileno()
+        if stat.S_ISFIFO(os.fstat(fd).st_mode):
+            return fd
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def _silence_dead_stdout() -> None:
+    """Point the process's own stdout at devnull once its reader is gone.
+
+    Called by the console entry point when the run is over (m29): buffered
+    text would otherwise make the interpreter's shutdown flush fail on the
+    closed pipe, and a failed exit-time flush is reported on stderr and
+    changes the exit status.  Only the process's own stdout is rewritten,
+    and only when its reader is really gone — ``run`` never touches a
+    stream's descriptor, so a caller's ``out=`` stream keeps its own (L.5b
+    item 6, review L.5c item 1).  A stream without a file descriptor (a
+    test ``StringIO``) is left as it is.
+    """
+    fd = _watched_pipe_fd(sys.stdout)
+    if fd is not None and _pipe_reader_gone(fd):
+        _silence_closed_pipe(sys.stdout)
+
+
+def _pipe_reader_gone(fd: int) -> bool:
+    """Return whether the pipe's read end has hung up on ``fd`` right now.
+
+    POSIX reports the hangup on the write end as read readiness (Linux
+    POLLERR, macOS EV_EOF), which a zero-timeout poll sees without writing
+    anything.  The poll is a ``selectors`` one, not a ``select`` call:
+    ``kqueue`` and ``epoll`` carry no ``FD_SETSIZE`` cap, so a FIFO
+    duplicated to any descriptor number is watched (review L.5c item 3).
+    An error reads as no hangup: the detection falls to the write path.
+    """
+    try:
+        with selectors.DefaultSelector() as watcher:
+            watcher.register(fd, selectors.EVENT_READ)
+            return bool(watcher.select(0))
+    except (OSError, ValueError):
+        return False
+
+
+async def _watch_pipe_hangup(fd: int, pipe_closed: asyncio.Event) -> None:
+    """Set ``pipe_closed`` when the output pipe's reader hangs up (m29, L.5b item 1).
+
+    ``| head`` closes the pipe after its lines and a healthy keepalive
+    produces no event, so the closed reader cannot be waited for at the next
+    write — the hangup is watched on the descriptor instead, a zero-timeout
+    poll every :data:`_HANGUP_POLL_SECONDS` until it reports.
+    """
+    while not pipe_closed.is_set():
+        if _pipe_reader_gone(fd):
+            pipe_closed.set()
+            return
+        await asyncio.sleep(_HANGUP_POLL_SECONDS)
+
+
+def _subscribe_formatters(
+    client: MiniserverClient,
+    structure: Structure,
+    selected: frozenset[str] | None,
+    args: argparse.Namespace,
+    emit: Callable[[str], None],
+) -> None:
+    """Print every selected state and event, one flushed line each (m29).
+
+    ``| head`` closes the pipe after its lines; the next print then raises
+    ``BrokenPipeError`` inside the subscriber, where the session's callback
+    guard would swallow it and the CLI would listen forever — so the error
+    sets ``pipe_closed`` instead.  A stream that stays quiet after its last
+    line is covered by the hangup watcher (L.5b item 1) — a healthy
+    keepalive produces no event to print.  The flush makes every line
+    visible before the reader goes.
+    """
+
+    def on_state(uuid: str) -> Callable[[StateValue], None]:
+        return lambda state: emit(formatters.state_line(structure, uuid, state, args.format))
+
+    def on_event(event: SessionEvent) -> None:
+        uuid = getattr(event, "uuid", None)
+        if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
+            return
+        emit(formatters.event_line(structure, event, args.format))
+
+    for uuid in _state_uuids(structure, selected):
+        client.subscribe(uuid, on_state(uuid))
+    client.subscribe_events(on_event)
+
+
+async def _listen_until_closed(args: argparse.Namespace, out: TextIO, pipe_closed: asyncio.Event) -> None:
+    """Wait for the duration to end, or for the reader to go (m29, L.5b item 1).
+
+    The hangup watcher runs beside the wait: a quiet stream emits nothing
+    after its last line, so the closed pipe of ``| head`` is detected on the
+    descriptor itself, not at the next write.  The watcher is cancelled on
+    every way out of here.
+    """
+    hangup_fd = _watched_pipe_fd(out)
+    watcher: asyncio.Task[None] | None = None
+    if hangup_fd is not None:
+        watcher = asyncio.create_task(_watch_pipe_hangup(hangup_fd, pipe_closed))
+    try:
+        if args.duration > 0:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(pipe_closed.wait(), args.duration)
+        else:
+            await pipe_closed.wait()
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+
+
 async def _raw(args: argparse.Namespace, out: TextIO, stdin: TextIO) -> int:
     async with _http(args) as http:
         client = _client(http, args, stdin)
+        pipe_closed = asyncio.Event()
+
+        def emit(line: str) -> None:
+            """Print one line and flush it; a closed reader ends the listen (m29)."""
+            try:
+                print(line, file=out, flush=True)
+            except BrokenPipeError:
+                pipe_closed.set()
+
         try:
             await client.connect()
             structure = _structure(client)
             selected = formatters.selected_states(structure, args.uuid)
-
-            def on_state(uuid: str) -> Callable[[StateValue], None]:
-                return lambda state: print(formatters.state_line(structure, uuid, state, args.format), file=out)
-
-            def on_event(event: SessionEvent) -> None:
-                uuid = getattr(event, "uuid", None)
-                if selected is not None and isinstance(uuid, str) and uuid.lower() not in selected:
-                    return
-                print(formatters.event_line(structure, event, args.format), file=out)
-
-            for uuid in _state_uuids(structure, selected):
-                client.subscribe(uuid, on_state(uuid))
-            client.subscribe_events(on_event)
+            _subscribe_formatters(client, structure, selected, args, emit)
             await client.start_updates()
-            await _wait(args.duration)
+            await _listen_until_closed(args, out, pipe_closed)
         finally:
             await record.end_session(client)
     return 0
@@ -337,8 +492,18 @@ async def run(argv: Sequence[str], *, out: TextIO | None = None, stdin: TextIO |
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the ``aioloxone`` console script (also ``python -m aioloxone``)."""
+    """Run the ``aioloxone`` console script (also ``python -m aioloxone``).
+
+    The process's own stdout is this entry point's to protect: when the run
+    ended with the pipe's reader gone (``| head``), stdout is pointed at
+    devnull here, before the interpreter's shutdown flush would fail on it
+    (m29).  ``run`` itself never rewrites a stream's descriptor, so a
+    library caller's ``out=`` — a ``redirect_stdout`` writer included, even
+    when it *is* ``sys.stdout`` — keeps its descriptor (review L.5c item 1).
+    """
     try:
-        return asyncio.run(run(sys.argv[1:] if argv is None else argv))
+        status = asyncio.run(run(sys.argv[1:] if argv is None else argv))
     except KeyboardInterrupt:
         return _EXIT_INTERRUPTED
+    _silence_dead_stdout()
+    return status

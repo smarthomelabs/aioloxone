@@ -421,12 +421,22 @@ def test_auto_command_words_are_the_documented_pair() -> None:
 
 
 def test_motion_reads_the_two_travel_flags() -> None:
-    """up → opening, down → closing, neither → stopped [D §Jalousie 3709-3712]."""
+    """up → opening, down → closing, both flags false → stopped [D §Jalousie 3709-3712].
+
+    No readable flag at all is *no direction*, not stopped (review m26;
+    shading §Improvements: ``direction`` 0 = idle, missing = unknown): a
+    cover whose travel states never streamed must not read as standing
+    still.  A false flag beside an unreadable peer is no information either
+    (review L.5b item 4): the unreadable flag could still be true.
+    """
     assert Jalousie.motion(1, 0) is MotionDirection.OPENING
     assert Jalousie.motion("1", "0") is MotionDirection.OPENING
     assert Jalousie.motion(0, 1) is MotionDirection.CLOSING
     assert Jalousie.motion(0, 0) is MotionDirection.STOPPED
-    assert Jalousie.motion(None, None) is MotionDirection.STOPPED
+    assert Jalousie.motion(None, None) is MotionDirection.UNKNOWN
+    assert Jalousie.motion("junk", "junk") is MotionDirection.UNKNOWN
+    assert Jalousie.motion(0, None) is MotionDirection.UNKNOWN
+    assert Jalousie.motion(None, 0) is MotionDirection.UNKNOWN
 
 
 def test_automation_and_lock_flags_decode_zero_as_off() -> None:
@@ -485,7 +495,8 @@ def test_gate_reads_position_and_direction() -> None:
     assert Gate.motion(1) is MotionDirection.OPENING
     assert Gate.motion(-1) is MotionDirection.CLOSING
     assert Gate.motion(0) is MotionDirection.STOPPED
-    assert Gate.motion("junk") is MotionDirection.STOPPED
+    assert Gate.motion("junk") is MotionDirection.UNKNOWN  # review m26: not readable, not stopped
+    assert Gate.motion(None) is MotionDirection.UNKNOWN
     assert Gate.prevents_opening(1) is True
     assert Gate.prevents_opening(0) is False
     assert Gate.prevents_opening(None) is None
@@ -521,7 +532,7 @@ def test_window_direction_table() -> None:
     assert Window.motion(1) is MotionDirection.OPENING
     assert Window.motion(-1) is MotionDirection.CLOSING
     assert Window.motion(0) is MotionDirection.STOPPED
-    assert Window.motion(None) is MotionDirection.STOPPED
+    assert Window.motion(None) is MotionDirection.UNKNOWN  # review m26: spec §5.1, missing = unknown
 
 
 def test_window_commands_and_jog_pairs() -> None:

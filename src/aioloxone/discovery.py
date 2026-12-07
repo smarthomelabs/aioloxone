@@ -14,8 +14,9 @@ bridge networking, Wi-Fi client isolation, a VLAN boundary) simply yields
 ``None`` after the timeout. It is a convenience for prefilling a setup form,
 never a dependency of a connection.
 
-The blocking socket work runs in a worker thread (:func:`asyncio.to_thread`),
-so the event loop never blocks on ``recvfrom``. Nothing here logs an address:
+Discovery runs on the caller's event loop through
+:meth:`asyncio.loop.create_datagram_endpoint`, so it never blocks the loop and
+a cancelled search closes its socket promptly. Nothing here logs an address:
 a host address is personal data (``AGENTS.md`` rule 2).
 """
 
@@ -25,22 +26,16 @@ import asyncio
 import ipaddress
 import logging
 import re
-import socket
-import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import Final
 
 from aioloxone.redaction import hidden_repr
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 __all__ = [
     "BROADCAST_ADDRESS",
     "DISCOVERY_PORT",
     "PROBE",
     "REPLY_PORT",
-    "DatagramSocket",
     "DiscoveredMiniserver",
     "discover",
     "parse_discovery_response",
@@ -95,28 +90,6 @@ class DiscoveredMiniserver:
         return hidden_repr(self, ("port",))
 
 
-class DatagramSocket(Protocol):
-    """The part of :class:`socket.socket` the probe uses (an injection seam for tests)."""
-
-    def setsockopt(self, level: int, optname: int, value: int, /) -> None:
-        """Set a socket option."""
-
-    def bind(self, address: tuple[str, int], /) -> None:
-        """Bind the local reply port."""
-
-    def sendto(self, data: bytes, address: tuple[str, int], /) -> int:
-        """Send the probe."""
-
-    def settimeout(self, value: float | None, /) -> None:
-        """Bound the next receive."""
-
-    def recvfrom(self, bufsize: int, /) -> tuple[bytes, tuple[str, int]]:
-        """Receive one datagram."""
-
-    def close(self) -> None:
-        """Release the socket."""
-
-
 def parse_discovery_response(data: bytes | str) -> DiscoveredMiniserver | None:
     """Parse one LoxLIVE reply datagram; the single place the reply format lives.
 
@@ -156,66 +129,74 @@ def parse_discovery_response(data: bytes | str) -> DiscoveredMiniserver | None:
     return DiscoveredMiniserver(ip=str(address), port=port, mac=mac)
 
 
-def _default_socket() -> DatagramSocket:
-    """Open the real UDP socket (never used by the test suite)."""
-    return socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+class _Collector(asyncio.DatagramProtocol):
+    """Hand every received datagram, with its true sender address, to the queue."""
 
+    def __init__(self, sink: asyncio.Queue[tuple[bytes, tuple[str, int]]]) -> None:
+        self._sink = sink
 
-def _probe(
-    timeout: float,
-    socket_factory: Callable[[], DatagramSocket],
-    monotonic: Callable[[], float],
-) -> DiscoveredMiniserver | None:
-    """Broadcast the probe and wait for the first parseable reply (blocking; runs in a thread)."""
-    try:
-        sock = socket_factory()
-    except OSError:
-        _LOGGER.debug("LoxLIVE discovery: no UDP socket available")
-        return None
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind(("", REPLY_PORT))
-        sock.sendto(PROBE, (BROADCAST_ADDRESS, DISCOVERY_PORT))
-        deadline = monotonic() + timeout
-        while (remaining := deadline - monotonic()) > 0:
-            sock.settimeout(remaining)
-            try:
-                data, _sender = sock.recvfrom(_MAX_REPLY + 1)
-            except TimeoutError:
-                break
-            found = parse_discovery_response(data)
-            if found is not None:
-                return found
-            _LOGGER.debug("LoxLIVE discovery: ignored a datagram that is not a LoxLIVE reply")
-    except OSError:
-        # Port 7071 taken, broadcast not permitted, network down: best-effort.
-        _LOGGER.debug("LoxLIVE discovery: the probe could not run on this network")
-    finally:
-        sock.close()
-    return None
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self._sink.put_nowait((data, addr))
+
+    def error_received(self, exc: Exception) -> None:
+        _LOGGER.debug("LoxLIVE discovery: UDP error %s", type(exc).__name__)
 
 
 async def discover(
     timeout: float = DEFAULT_TIMEOUT,  # noqa: ASYNC109 - `discover(timeout)` is the API the integration's prefill calls
     *,
-    socket_factory: Callable[[], DatagramSocket] | None = None,
-    monotonic: Callable[[], float] = time.monotonic,
+    target: tuple[str, int] = (BROADCAST_ADDRESS, DISCOVERY_PORT),
+    bind: tuple[str, int] = ("", REPLY_PORT),
 ) -> DiscoveredMiniserver | None:
     """Broadcast the LoxLIVE probe and return the first Miniserver that answers.
 
-    The socket work runs in a worker thread; the coroutine returns after the
-    first parseable reply or after ``timeout`` seconds, whichever is first.
+    The probe runs on the running event loop through
+    :meth:`asyncio.loop.create_datagram_endpoint` (finding L-m27): it never
+    blocks the loop, a cancellation closes the socket promptly instead of
+    holding UDP ``7071`` until the worker thread finishes its ``recvfrom``,
+    and the accepted reply is checked against its true sender address —
+    anyone on the network can forge the *text* of a LoxLIVE reply, so the
+    library accepts only a reply that claims the very address it arrived
+    from. This is a library security policy, not a claim about firmware.
 
     Args:
         timeout: Seconds to wait for a reply.
-        socket_factory: Builds the UDP socket; tests inject a fake so no real
+        target: Where the probe goes; tests aim it at loopback so no real
             broadcast is ever sent.
-        monotonic: The clock the deadline is measured on (a test seam).
+        bind: The local reply socket to bind; the default is every interface
+            on :data:`REPLY_PORT`.
 
     Returns:
-        The first Miniserver that answered, or ``None`` when nothing parseable
-        arrived in time or the probe could not run on this network.
+        The first Miniserver that answered from the address it claims, or
+        ``None`` when nothing acceptable arrived in time or the probe could
+        not run on this network (port taken, no permission, network down —
+        discovery stays best-effort).
     """
-    factory = socket_factory if socket_factory is not None else _default_socket
-    return await asyncio.to_thread(_probe, timeout, factory, monotonic)
+    loop = asyncio.get_running_loop()
+    arrivals: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue()
+    try:
+        transport, _protocol = await loop.create_datagram_endpoint(
+            lambda: _Collector(arrivals), local_addr=bind, allow_broadcast=True
+        )
+    except OSError:
+        _LOGGER.debug("LoxLIVE discovery: the probe could not run on this network")
+        return None
+    try:
+        transport.sendto(PROBE, target)
+        deadline = loop.time() + timeout
+        while (remaining := deadline - loop.time()) > 0:
+            try:
+                data, sender = await asyncio.wait_for(arrivals.get(), remaining)
+            except TimeoutError:
+                break
+            found = parse_discovery_response(data)
+            # A reply only counts when it claims the address it arrived from.
+            if found is not None and found.ip == sender[0]:
+                return found
+            _LOGGER.debug("LoxLIVE discovery: ignored a datagram that is not a self-named reply from its sender")
+    except OSError:
+        # The socket died under us (e.g. ICMP-driven connect errors): best-effort.
+        _LOGGER.debug("LoxLIVE discovery: the probe could not finish on this network")
+    finally:
+        transport.close()
+    return None

@@ -97,7 +97,7 @@ read [S — owner ruling 2026-11-11; `ctl-cl-034`].
 | `setManualTemperature/{t}` | manual target | [D §IRCv2 3272-3274] |
 | `setOperatingMode/{n}` | −1 … 5 validated against the state table before sending | [D §IRCv2 3275-3277] |
 | `setComfortModeTemp/{t}` | temporary comfort change, resets at the next scheduled comfort end; the value is the **absolute** target the document's recipe computes (`comfort + offset ± step`) — sending an offset here asks for 0.5 °C instead of 22 °C [D §IRCv2 3278-3287 + X another client's bug report] |
-| `increasetemperature/{amt}` / `decreasetemperature/{amt}` | step the target; the document defaults the amount to 0.5 — builders always pass it explicitly; a **zero delta builds *no command*** (the plan returns nothing; an empty segment is never produced — README §Command construction) [D §IRCv2 3304-3310 + S; `ctl-cl-016`] |
+| `increasetemperature/{amt}` / `decreasetemperature/{amt}` | step the target; the document defaults the amount to 0.5 — builders always pass it explicitly; a **zero delta builds *no command***: it is refused with the typed argument error, because an empty action is itself sendable and cannot double as the no-command marker — README §Arguments out of range [D §IRCv2 3304-3310 + S; `ctl-cl-016`] |
 | `setCoolingBoundary/{t}`, `setHeatingBoundary/{t}` | as named | [D §IRCv2 3292-3295] |
 | `setshadingtemperaturecool/{t}`, `setshadingtemperatureheat/{t}` (12.1+) | as named | [D §IRCv2 3246-3251] |
 | `activatePresenceSchedule` | 12.0+ | [D §IRCv2 3296-3297] |

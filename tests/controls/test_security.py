@@ -438,6 +438,26 @@ def test_presence_spans_clamp_to_zero(seconds: int, segments: tuple[str, str, st
     assert subject.deactivate_command(seconds) == segments[2]
 
 
+@pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])
+def test_presence_spans_refuse_a_value_that_is_not_a_number(not_a_span: float) -> None:
+    """The clamp cannot place a non-number on the time/presence/deactivate wire.
+
+    Finding L-M13: the clamp used to pass ``nan`` and ``True`` through.
+    """
+    subject = control("PresenceDetector")
+    for build in (subject.overrun_time_command, subject.presence_command, subject.deactivate_command):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            build(not_a_span)
+        assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_presence_span_keeps_a_fractional_second() -> None:
+    """A continuous duration passes its fraction through the shared formatter."""
+    subject = control("PresenceDetector")
+    assert subject.presence_command(30.5) == "presence/30.5"
+    assert subject.overrun_time_command(30.5) == "time/30.5"
+
+
 # -------------------------------------------------------------------------------------------
 # NfcCodeTouch
 # -------------------------------------------------------------------------------------------

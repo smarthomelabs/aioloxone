@@ -234,12 +234,21 @@ def test_verify_spec_accepts_mini_language(predicate: str) -> None:
     ("kwargs", "match"),
     [
         ({"uuid": "", "action": "on"}, "uuid"),
-        ({"uuid": UUID, "action": ""}, "action"),
     ],
 )
 def test_command_rejects_empty_identity(kwargs: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         Command(**kwargs)
+
+
+def test_an_empty_action_is_a_sendable_segment() -> None:
+    """A cleared TextInput sends the empty action segment; ``Command`` accepts it.
+
+    README §Command construction: ``""`` is itself a sendable segment — the
+    empty text value is carried by the empty segment, not refused as "no
+    command" [I — **LC-A.9-9**].
+    """
+    assert Command(uuid=UUID, action="").action == ""
 
 
 def test_contract_dataclasses_are_frozen_and_hashable() -> None:

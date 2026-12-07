@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number
 from aioloxone.contract import Command
+from aioloxone.controls._shared import _refuse_non_finite, format_wire_number, number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
@@ -101,10 +102,9 @@ _CLIENT_UPDATING: Final[int] = -4
 _VOLUME_MIN: Final[float] = 0.0
 _VOLUME_MAX: Final[float] = 100.0
 
-#: Number of decimals kept when a decimal argument is written out: enough for the
-#: document's own examples, short enough to drop binary-float noise
-#: [README §Numbers, flip point **LC-R.2c-2**].
-_DECIMALS: Final[int] = 6
+#: Number formatting lives in one place for the layer:
+#: :func:`aioloxone.controls._shared.format_wire_number` (README §Numbers on
+#: the wire, flip point **LC-R.2c-2**).
 
 
 def _whole_number(value: object, default: int) -> int:
@@ -118,21 +118,6 @@ def _whole_number(value: object, default: int) -> int:
         return value
     number = as_number(value)
     return default if number is None else int(number)
-
-
-def _decimal(value: float) -> str:
-    """Return the wire spelling of a decimal argument: no exponent, no trailing ``.0``.
-
-    ``22.0`` becomes ``22``, ``21.5`` stays ``21.5`` and ``21.500000000000004``
-    becomes ``21.5`` — the document's own command examples use plain decimals
-    [README §Numbers; D ``default/8``, ``moveToPosition/100``].  Whether every
-    firmware accepts the dot regardless of the project locale is **LC-R.2c-2**; this
-    function is this layer's single flip point.
-    """
-    number = round(float(value), _DECIMALS)
-    if number.is_integer():
-        return str(int(number))
-    return f"{number:.{_DECIMALS}f}".rstrip("0")
 
 
 class PlayState(IntEnum):
@@ -357,19 +342,15 @@ def volume_command(value: float) -> str:
     """Return the ``volume/{v}`` action segment, clamped to 0-100.
 
     The volume argument is a continuous scale, so it clamps before formatting and an
-    explicit 0 survives as 0 [README §Arguments out of range; D 1652].  A value with
-    no finite value — ``nan`` or an infinity — is refused instead: clamping cannot
-    place it inside the domain, and a builder must not put ``volume/nan`` on the wire
-    for nobody [S; the same reasoning the enumeration rule gives].  Sending this
-    word to a pulse-only zone is the fault
+    explicit 0 survives as 0 [README §Arguments out of range; D 1652].  A value
+    that is not a real number — ``nan``, an infinity, a boolean — is refused by
+    the shared argument check: clamping cannot place it inside the domain, and a
+    builder must not put ``volume/nan`` on the wire for nobody [finding L-M13].
+    Sending this word to a pulse-only zone is the fault
     :func:`accepts_absolute_volume` exists to prevent.
     """
-    number = as_number(value)
-    if number is None:
-        msg = "volume needs a finite number"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    clamped = min(max(number, _VOLUME_MIN), _VOLUME_MAX)
-    return f"volume/{_decimal(clamped)}"
+    clamped = number_argument(value, minimum=_VOLUME_MIN, maximum=_VOLUME_MAX)
+    return f"volume/{format_wire_number(clamped)}"
 
 
 def volume_step_command(*, up: bool, volume_modes: int) -> str:
@@ -397,11 +378,15 @@ def tts_command(text: str, volume: float | None = None) -> str:
     the TextInput escaper on purpose — each has its own rule and its own live check
     (**LC-A.12-4** here, **LC-A.9-5** there).  Whether the firmware accepts exactly
     this encoding is the open half of **LC-A.12-4**; :func:`urllib.parse.quote` is the flip point.
+    The volume rides the zone's own continuous 0-100 volume scale: it clamps and
+    a non-number refuses, through the same shared check as ``volume/{v}``
+    [audio.md §Range classes; finding L-M13 — it used to spell ``nan``].
     """
     escaped = urllib.parse.quote(text, safe="", encoding="utf-8", errors="strict")
     if volume is None:
         return f"tts/{escaped}"
-    return f"tts/{escaped}/{_decimal(volume)}"
+    level = number_argument(volume, minimum=_VOLUME_MIN, maximum=_VOLUME_MAX)
+    return f"tts/{escaped}/{format_wire_number(level)}"
 
 
 def favourite_command(favourite_id: int) -> str:
@@ -409,8 +394,12 @@ def favourite_command(favourite_id: int) -> str:
 
     The favourite list is project data with no state to validate against, so the id
     passes through textually and id 0 is a legitimate id [D §Music Server Zone
-    Gen. 2 1657; README §Value reading rule 1].
+    Gen. 2 1657; README §Value reading rule 1].  A boolean is the one thing that
+    never passes: a boolean is not a number, and the wire must not carry Python's
+    spelling of one (finding L-M13).
     """
+    if isinstance(favourite_id, bool):
+        _refuse_non_finite(favourite_id)
     return f"playZoneFav/{favourite_id}"
 
 

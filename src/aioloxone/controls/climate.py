@@ -31,13 +31,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 from aioloxone._reading import as_number, as_whole_number, parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
+from aioloxone.structure import units as structure_units
 from aioloxone.structure.model import Control
-from aioloxone.structure.units import TemperatureUnit
 
-from ._shared import raw_bool
+from ._shared import format_wire_number, number_argument, raw_bool
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
+    from aioloxone.structure.units import TemperatureUnit
 
 __all__ = [
     "COOLING_ALLOWED_FLAG",
@@ -669,8 +670,12 @@ def override_command(mode_id: int | str, until: int | None = None, temp: float |
     [I — **LC-A.11-1**; `ctl-cl-011`, `ctl-cl-012`].
     """
     parts = ["override", _id_segment(mode_id, argument="mode_id")]
-    until_value = as_whole_number(until) if until is not None else None
-    if until_value is not None:
+    if until is not None:
+        until_value = as_whole_number(until)
+        if until_value is None:
+            # A supplied `until` that is not a whole epoch second used to drop
+            # its slot silently; it refuses now (finding L-M13).
+            _refuse("until", until)
         parts.append(str(until_value))
     elif temp is not None:
         parts.append(OVERRIDE_UNTIL_OPEN)
@@ -911,65 +916,36 @@ def step_temperature_command(delta: float) -> str:
 
     The document defaults `{amt}` to 0.5; this builder always passes it
     explicitly [D §IRCv2 3304-3310; `ctl-cl-014`, `ctl-cl-015`]. A zero delta
-    builds **no command**: the empty string is this pure builder's "nothing to
-    send" result, and no caller puts an empty segment on the wire —
-    `set_temperature_plan` and the control builders drop it [S README §Command
-    construction, `ctl-cl-016`]. The frozen interface types this builder
-    ``-> str``, so *no command* is the empty string here instead of the ``null``
-    `ctl-cl-016` expects; the lane report carries that as an interface/spec
-    tension awaiting an owner ruling. An argument that is not a number is
-    **refused**: the amount is a quantity, and `"warm""` names none — the builder
-    does not quietly build nothing for it [S README §Arguments out of range].
+    is **refused** with :class:`LoxoneArgumentError`: `ctl-cl-016` expects *no
+    command* for it, an empty action became a sendable segment with finding
+    L-M12, and the frozen ``-> str`` signature carries no "no command" value —
+    so the typed refusal is the only spelling left for "nothing to send", and
+    a caller can never put the empty segment on the wire through this builder.
+    An argument that is not a number is refused for the same reason: the
+    amount is a quantity, and `"warm"` names none [S README §Arguments out of
+    range].
     """
     amount = as_number(delta)
-    if amount is None:
+    if amount is None or amount == 0:
         _refuse("delta", delta)
-    if amount == 0:
-        return ""
     magnitude = format_temperature(abs(amount))
     if amount > 0:
         return f"increasetemperature/{magnitude}"
     return f"decreasetemperature/{magnitude}"
 
 
-def _unit_token(lox_format: str | None) -> TemperatureUnit | None:
-    """Read the unit out of a whole unit token, never out of a substring.
-
-    ``%.1f°F`` is Fahrenheit and ``%.1f°C Fußboden`` is Celsius; a substring test
-    for the letter F mis-reads every label that contains one [X]. ``%.1f°``,
-    ``%.1f`` and an empty format carry no unit token [D format semantics].
-    """
-    if not lox_format or "°" not in lox_format:
-        return None
-    tail = lox_format.split("°", 1)[1].split()
-    if not tail:
-        return None
-    letter = tail[0][:1].upper()
-    if letter == "F":
-        return TemperatureUnit.FAHRENHEIT
-    if letter == "C":
-        return TemperatureUnit.CELSIUS
-    return None
-
-
-def _project_unit(ms_info: MsInfo | None) -> TemperatureUnit:
-    """Fall back to the project unit; an absent `msInfo` is Celsius [D §msInfo tempUnit]."""
-    if ms_info is None:
-        return TemperatureUnit.CELSIUS
-    return ms_info.temp_unit
-
-
 def temperature_unit(lox_format: str | None, ms_info: MsInfo | None) -> TemperatureUnit:
     """Decide the unit of a temperature value: a whole unit token, else the project.
 
     A control's own `format` wins; without a unit token the project unit from
-    `msInfo` decides [D §msInfo tempUnit + D format semantics].
-    `aioloxone.structure.units.temperature_unit` is the library-wide owner of
-    the same rule; it takes the two inputs in the other order and the
-    `structure` lane owns it, so this module keeps the reading of a *block's*
-    format here and returns the shared enum member.
+    `msInfo` decides [D §msInfo tempUnit + D Structure File v17 p. 9].  The
+    rule itself belongs to `aioloxone.structure.units.temperature_unit`
+    (§5.3) and this is that function under the argument order a *block's*
+    caller expects — one implementation, so the two entry points can never
+    disagree again (review m16: a second reading here mis-read the label
+    word in `%.1f° Fußboden` as Fahrenheit).
     """
-    return _unit_token(lox_format) or _project_unit(ms_info)
+    return structure_units.temperature_unit(ms_info, lox_format)
 
 
 # --- AcControl mode vocabularies ------------------------------------------
@@ -1183,7 +1159,9 @@ def ventilation_mode_name(details: Mapping[str, Any], identifier: object) -> str
     return named_mode_name(ventilation_modes(details), identifier)
 
 
-def ventilation_timer_command(interval_seconds: int, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
+def ventilation_timer_command(
+    interval_seconds: float, speed_percent: int, mode_id: int | str, profile_index: int
+) -> str:
     """Build `setTimer/{interval}/{speed}/{modeId}/{timerProfileIdx}`.
 
     Speed and interval are continuous scales and clamp into their domains —
@@ -1194,9 +1172,7 @@ def ventilation_timer_command(interval_seconds: int, speed_percent: int, mode_id
     `ctl-cl-027`]. The index :data:`VENTILATION_MANUAL_PROFILE` (-1) is the manual
     timer the app owns and stays accepted [D §Ventilation 6024-6031].
     """
-    interval = as_whole_number(interval_seconds)
-    if interval is None or interval < _MIN_DURATION:
-        interval = _MIN_DURATION
+    interval = number_argument(interval_seconds, minimum=_MIN_DURATION)
     speed_value = as_number(speed_percent)
     if speed_value is None:
         _refuse("speed_percent", speed_percent)
@@ -1205,7 +1181,7 @@ def ventilation_timer_command(interval_seconds: int, speed_percent: int, mode_id
     index = as_whole_number(profile_index)
     if index is None or index < VENTILATION_MANUAL_PROFILE:
         _refuse("profile_index", profile_index)
-    return f"setTimer/{interval}/{speed}/{identifier}/{index}"
+    return f"setTimer/{format_wire_number(interval)}/{speed}/{identifier}/{index}"
 
 
 def ventilation_auto_command() -> str:
@@ -2151,18 +2127,17 @@ class IRoomController(Control):
             _refuse("service_mode", service_mode)
         return f"service/{value}"
 
-    def command_start_timer(self, temperature_id: int, seconds: int) -> str:
+    def command_start_timer(self, temperature_id: int, seconds: float) -> str:
         """Build `starttimer/{temperature_id}/{seconds}` [D name, I — LC-A.11-4; `ctl-cl-023`].
 
         The id is an enumeration checked against this block's own temperature
-        table; the duration is a time span, so it clamps to ≥ 0 rather than
-        refusing [README §Arguments out of range].
+        table; the duration is a time span, so a negative clamps to 0 and a
+        fraction survives — but a value that is not a number refuses through
+        the shared check (finding L-M13) [README §Arguments out of range].
         """
         identifier = self._temperature_id(temperature_id)
-        duration = as_whole_number(seconds)
-        if duration is None or duration < _MIN_DURATION:
-            duration = _MIN_DURATION
-        return f"starttimer/{identifier}/{duration}"
+        duration = number_argument(seconds, minimum=_MIN_DURATION)
+        return f"starttimer/{identifier}/{format_wire_number(duration)}"
 
     def command_stop_timer(self) -> str:
         """Build `stoptimer` [D name, I — LC-A.11-4]."""
@@ -2503,7 +2478,7 @@ class AcControl(Control):
 
     def command_set_override(
         self,
-        duration_seconds: int,
+        duration_seconds: float,
         mode: int = 0,
         fan: int = 0,
         airflow: int = 0,
@@ -2517,10 +2492,10 @@ class AcControl(Control):
         clamps rather than refuses; a negative id slot has no documented meaning
         and is refused.
         """
-        duration = as_whole_number(duration_seconds)
-        if duration is None or duration <= _MIN_DURATION:
+        duration = number_argument(duration_seconds)
+        if duration <= _MIN_DURATION:
             return "setoverride/0"
-        slots = [str(duration)]
+        slots = [format_wire_number(duration)]
         for name, value in (("mode", mode), ("fan", fan), ("airflow", airflow)):
             slot = as_whole_number(value)
             if slot is None or slot < _MIN_DURATION:
@@ -2533,12 +2508,10 @@ class AcControl(Control):
         """Stop a running override — the documented `setoverride/0` (V15.1+)."""
         return "setoverride/0"
 
-    def command_start_pause(self, duration_seconds: int) -> str:
-        """Build `startpause/{seconds}`; the duration clamps to ≥ 0 [D §ACControl 6686-6720]."""
-        duration = as_whole_number(duration_seconds)
-        if duration is None or duration < _MIN_DURATION:
-            duration = _MIN_DURATION
-        return f"startpause/{duration}"
+    def command_start_pause(self, duration_seconds: float) -> str:
+        """Build `startpause/{seconds}`: an integer or fractional span, floored at 0 [D §ACControl 6686-6720]."""
+        duration = number_argument(duration_seconds, minimum=_MIN_DURATION)
+        return f"startpause/{format_wire_number(duration)}"
 
     def command_cancel_pause(self) -> str:
         """Build `cancelpause` [D §ACControl 6686-6720]."""
@@ -2631,7 +2604,7 @@ class Ventilation(Control):
         """The block's own airflow modes."""
         return ventilation_modes(self.details)
 
-    def command_timer(self, interval_seconds: int, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
+    def command_timer(self, interval_seconds: float, speed_percent: int, mode_id: int | str, profile_index: int) -> str:
         """Build the timed override that is the only documented speed writer.
 
         The mode id must be one of this block's `details.modes` and the profile

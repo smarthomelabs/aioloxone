@@ -99,7 +99,7 @@ _DEFAULT_PRECISION = 6
 _FAHRENHEIT_TOKENS = frozenset(("°F", "F"))
 _CELSIUS_TOKENS = frozenset(("°C", "C", "℃"))
 
-# SR-5.1/SR-5.5: conversions Python's printf-style operator has no letter for.
+#: SR-5.1/SR-5.5: conversions Python's printf-style operator has no letter for.
 # Each maps to the C letter that behaves alike for the values these formats
 # carry; the mapping never reaches the wire (display side only).
 _CONVERSION_ALIASES = str.maketrans({"a": "f", "A": "f", "C": "c", "S": "s", "Z": "d", "n": "d", "p": "s"})
@@ -322,6 +322,13 @@ def render_value(
     Every further occurrence of the slot's exact text takes the same
     formatted value, mirroring SR-5.3's remove-every-occurrence rule.
 
+    Both literal steps run over the template's literal text, never over the
+    substituted value, and a ``%%`` escape never hosts the slot (WP-L.5
+    m24, CR-34…CR-37): the format is scanned left to right, an escaped
+    ``%%`` is literal, a slot occurrence is the formatted value, and the
+    ``°`` decision sees the template (slot text is not a letter, so a ``°``
+    before the slot is bare).
+
     Args:
         value: The value to render.  A non-number under a numeric conversion
             renders empty and never raises; the non-finite values keep their
@@ -336,12 +343,40 @@ def render_value(
     specifier, placeholder = _first_slot(lox_format)
     kind = _slot_kind(specifier, placeholder)
     precision = _slot_precision(specifier, placeholder)
-    text = lox_format
     if specifier is not None:
-        text = text.replace(specifier.group(0), _format_number(value, specifier.group(0), kind, precision))
+        slot, formatted = specifier.group(0), _format_number(value, specifier.group(0), kind, precision)
     elif placeholder is not None:
-        text = text.replace(placeholder.group(0), _format_float(value, precision))
-    text = _BARE_DEGREE_RE.sub(temperature_unit, text.replace("%%", "%"))
+        slot, formatted = placeholder.group(0), _format_float(value, precision)
+    else:
+        slot, formatted = "", ""
+    # SR-5.7 step 3, without an in-band marker (review L.5b item 3, m24): the
+    # scan keeps the literal runs and the formatted value apart as typed
+    # pieces, so the ° decision sees the template — the whole run a ``°``
+    # sits in, never one character of it — and no character of the template,
+    # not even an escaped NUL, can be mistaken for the slot.
+    parts: list[str] = []
+    literal: list[str] = []
+
+    def keep_literal() -> None:
+        """Flush the literal run so the ° decision sees it whole."""
+        if literal:
+            parts.append(_BARE_DEGREE_RE.sub(temperature_unit, "".join(literal)))
+            literal.clear()
+
+    index = 0
+    while index < len(lox_format):
+        if lox_format.startswith("%%", index):
+            literal.append("%")  # SR-5.1: the escape is literal, never a slot host
+            index += 2
+        elif slot and lox_format.startswith(slot, index):
+            keep_literal()
+            parts.append(formatted)  # the ° decision saw the template, never the value
+            index += len(slot)
+        else:
+            literal.append(lox_format[index])
+            index += 1
+    keep_literal()
+    text = "".join(parts)
     return text if _raw_unit(lox_format) else f"{text}{unit}"
 
 

@@ -1442,6 +1442,34 @@ after a password change, duplicate-entry abort) and will live in
   circuit, with no mood and no master, reads unknown.
 - **Result:** open
 
+### LC-A.9-9. Can a `TextInput` be cleared by sending the empty action segment? — volunteer wanted
+
+- **Helper:** `aioloxone.controls.inputs.text_input_command` — the empty text
+  is the empty action segment, so the clear rides
+  `jdev/sps/io/{uuid}/` (trailing slash, nothing after it); `Command`
+  accepts the empty action because README §Command construction calls
+  `""` a sendable segment. `docs/spec/controls/inputs.md` §TextInput.
+- **The doubt:** [I] v17 documents the command as "`{text}` — the new value
+  is the whole action segment" and never spells out the empty value; the
+  spec calls an empty text a legitimate value on the *state* side, but no
+  capture shows whether firmware clears the input on the trailing-slash
+  route or ignores it (a `Code 200` with `"0"` is the same reply either
+  way).
+- **Observe first (read-only):** set a virtual input text in the Lox App
+  and subscribe to its state; report the streamed value shape (redact
+  content — length and type only).
+- **Test (owner runs it):** through the library, `command_set_text("clear
+  me")`, read the state back, then send the empty action
+  (`Command(uuid=..., action="")`) and read the state back again.
+- **Pass:** the `text` state returns the new text after the first write and
+  `""` (or absent) after the empty one.
+- **Fail:** the state keeps the old text after the empty send → the clear
+  needs a different wire form; record the working form here and change the
+  one builder.
+- **Why it matters:** the integration's text entity offers "clear";
+  today it is an impossible write that raises a bare `ValueError`.
+- **Result:** open
+
 ### LC-A.11-1. IRCv2 `override/…`: which argument order, and where a mode id stops being one
 
 - **Helper:** the override command builder and the `activeMode` read —

@@ -24,8 +24,10 @@ Three things hold across the whole file:
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 from typing import ClassVar, Final
@@ -87,6 +89,27 @@ __all__ = [
     "position_to_percent",
     "temp_command",
 ]
+
+#: The bound on a scene id's canonical spelling when the interpreter sets no
+#: integer-string limit of its own (``sys.get_int_max_str_digits() == 0``,
+#: e.g. ``PYTHONINTMAXSTRDIGITS=0``): CPython's default limit, so an absurd
+#: key is still skipped before its expansion (review L.5c-final item 1).
+_UNLIMITED_SCENE_ID_DIGITS: Final[int] = 4300
+
+
+def _scene_id_digit_limit() -> int:
+    """Return the largest scene id spelling, in digits, read at call time.
+
+    The interpreter's own integer-string conversion limit
+    (:func:`sys.get_int_max_str_digits`, changeable at run time): an id
+    spelled longer is no scene numbering this library addresses, and spelling
+    it would raise exactly where reading the list must not — so the expansion
+    is bounded before the conversion, not caught after (review L.5c item 4).
+    ``0`` means the interpreter sets no limit; the bound then stays CPython's
+    default instead of refusing every id.
+    """
+    return sys.get_int_max_str_digits() or _UNLIMITED_SCENE_ID_DIGITS
+
 
 #: The documented off id ``"0"`` [D §LCV2 4161] and the field-known ``"778"``,
 #: each **in both documented spellings** — the numeric text and the ``ID…``
@@ -390,7 +413,10 @@ def percent_to_position(percent: float, min_value: float, max_value: float) -> f
     :func:`number_argument` is that rule, shared with every other scale
     argument of this layer.
     """
-    if percent == 0:
+    if percent == 0 and not isinstance(percent, bool):
+        # The explicit-zero shortcut (N7) must not double as a bool bypass: a
+        # boolean is not a number (README §Value reading rule 2) and reaches
+        # the shared refusal below.
         return 0.0
     if max_value <= min_value:
         return number_argument(percent)
@@ -564,7 +590,7 @@ def _clamp_kelvin(kelvin: int, kelvin_range: tuple[int, int]) -> int:
     on its scale (README §Arguments out of range).
     """
     low, high = kelvin_range
-    return int(number_argument(float(kelvin), minimum=float(low), maximum=float(high)))
+    return int(number_argument(kelvin, minimum=float(low), maximum=float(high)))
 
 
 def hsv_command(hue: float, saturation: float, value: float) -> str:
@@ -596,7 +622,7 @@ def temp_command(brightness: float, kelvin: int) -> str:
     text is the shared shortest decimal.  Same separator note as
     :func:`hsv_command`.
     """
-    argument = number_argument(float(kelvin))
+    argument = number_argument(kelvin)
     return f"temp({format_wire_number(_clamp_percent(brightness))},{format_wire_number(argument)})"
 
 
@@ -675,6 +701,35 @@ def plan_temp_turn_on(
     return temp_command(level, _clamp_kelvin(kelvin, kelvin_range))
 
 
+def _scene_number(value: object) -> int | None:
+    """Read one ``sceneList`` key or ``activeScene`` value as a scene id, exactly.
+
+    A scene id is a whole number, so it is read with exact integrality (review
+    m23, L.5c item 2): no detour through a float may round a near-miss such as
+    ``"1.0000000000000001"`` into scene 1, and a large id keeps its identity
+    past ``2**53`` — every spelling is parsed through :class:`decimal.Decimal`,
+    which carries an integer, a whole float and a whole-number text exactly.
+    A value that is not a whole-number spelling names no scene, and one whose
+    canonical spelling would exceed the interpreter's own integer-string limit
+    is skipped before the conversion (L.5c item 4): reading the list must
+    never raise on a key, however absurd.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        # ``from_float`` is the intentional exact conversion: the constructor
+        # signals ``FloatOperation`` and raises where a caller's decimal
+        # context traps it (review L.5c-final item 2).
+        decimal = Decimal.from_float(value) if isinstance(value, float) else Decimal(value)
+    except InvalidOperation:
+        return None
+    if not decimal.is_finite() or decimal != decimal.to_integral_value():
+        return None
+    if decimal.adjusted() + 1 > _scene_id_digit_limit():
+        return None
+    return int(decimal)
+
+
 def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split a ``sceneList`` into (ids, labels), order preserved.
 
@@ -682,14 +737,24 @@ def _scene_lists(scene_list: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
     4255-4256]; field deliveries have also carried an id → name mapping, so
     both shapes are accepted and the array is numbered from 1 in list order.
     Entries without a text label contribute nothing to either list.
+
+    Mapping keys are read **with exact integrality** (review m23, L.5b
+    item 2): a key that spells a whole number — ``"1.0"``, ``" 2"`` — is a
+    tolerated spelling, not a delivery this library has observed, and is
+    normalised to the canonical whole-number spelling the enumeration check
+    of ``command_scene`` compares; a near-integer spelling such as
+    ``"1.0000000000000001"`` is not exactly integral and names no scene, so
+    it can never replace a valid scene's own label, and a key whose spelling
+    would exceed the id limit is skipped before the conversion (L.5c item 4).
+    Two spellings of one number keep the first label.
     """
     if isinstance(scene_list, Mapping):
-        pairs = [
-            (str(key), value)
-            for key, value in scene_list.items()
-            if whole_number(key) is not None and isinstance(value, str)
-        ]
-        return tuple(str(key) for key, _ in pairs), tuple(label for _, label in pairs)
+        kept: dict[str, str] = {}
+        for key, label in scene_list.items():
+            number = _scene_number(key)
+            if number is not None and isinstance(label, str):
+                kept.setdefault(str(number), label)
+        return tuple(kept), tuple(kept.values())
     if isinstance(scene_list, list | tuple):
         pairs = [(str(number), label) for number, label in enumerate(scene_list, start=1) if isinstance(label, str)]
         return tuple(str(number) for number, _ in pairs), tuple(label for _, label in pairs)
@@ -710,11 +775,15 @@ def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_
     """Return the label of the active scene, or ``None`` when it is not among them.
 
     ``value`` is the decoded ``activeScene`` number, ``options`` and
-    ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.  An
-    active scene the list does not name is *no information* — no label is
-    invented for it.
+    ``raw_labels`` the parallel pair from :func:`lightscene_scene_lookup`.
+    The number is read like a ``sceneList`` key, with exact integrality
+    (review L.5c item 2): an id given as an integer or as text keeps its
+    identity past ``2**53``, so the label of scene 9007199254740993 is not
+    the label of the neighbour its float spelling rounds into.  A float
+    input — a value-table state is one — carries only what the float holds.  An active scene the list does not name is
+    *no information* — no label is invented for it.
     """
-    number = whole_number(value)
+    number = _scene_number(value)
 
     if number is None:
         return None
@@ -1124,18 +1193,28 @@ class Dimmer(Control):
         return "off"
 
     def command_set_position(self, position: float) -> str:
-        """Set a position — and reach 0 through ``off``, never through a bare 0.
+        """Set a position on this block's own scale — and reach 0 through ``off``.
 
-        The documented clamp raises a position under the block's minimum to the
-        minimum [D §Dimmer 2465-2466, the document's own "over min" misprint],
-        so a wire ``0`` on a min-above-zero circuit can come back lit; the
-        documented route to 0 is ``off`` [D §Dimmer 2461-2462].  **An explicit
-        0 % is therefore honoured by the "was it provided" check and then sent
-        as ``off``** (`ctl-lt-009`) [I — **LC-G.14-1** for the write direction;
-        the ``off`` → position 0 effect itself is [D]].  Owner decision N7 keeps
-        its meaning: 0 % never falls through to the last level or a default.
+        The argument is a position, not a percent: the ``position`` scale is
+        the block's own units, the same domain as its ``min``/``max`` states
+        [D §Dimmer 2450-2451; O LC-F.10-3].  The block's bounds are streamed
+        state *values* a string builder cannot see, so no upper bound is
+        invented here — a clamp at 100 rewrote full scale on a 0-255 circuit
+        (review m17); the server clamps out-of-range positions to the block's
+        own max [D §Dimmer 2465-2466] and percent clamping belongs to
+        :func:`percent_to_position`.
+
+        The documented clamp ("if position is over min [sic — the document's
+        own misprint for *under*], min will be set") applies to every bare
+        position [D §Dimmer 2465-2466], so a wire ``0`` on a min-above-zero
+        circuit can come back lit; the documented route to 0 is ``off``
+        [D §Dimmer 2461-2462].  **An explicit 0 is therefore honoured by the
+        "was it provided" check and then sent as ``off``** (``ctl-lt-009``)
+        [I — **LC-G.14-1** for the write direction; the ``off`` → position 0
+        effect itself is [D]].  Owner decision N7 keeps its meaning: 0 never
+        falls through to the last level or a default.
         """
-        clamped = number_argument(position, maximum=100.0)
+        clamped = number_argument(position)
         if clamped <= 0:
             return "off"
         return format_wire_number(clamped)
@@ -1289,9 +1368,14 @@ class LightsceneRGB(Control):
         The colour grammar matches ColorPickerV2's, and reads tolerate the
         spaced spelling the document's own sample uses [D §LightsceneRGB
         4260-4262].  There is no colour-set command for this type [D absence].
+        ``activeScene`` is read with the scene ids' own exact integrality
+        (review L.5c item 2): a state value given as an integer or as text
+        keeps its integer past ``2**53``, so the label join cannot alias it
+        onto its neighbour.  A value-table state arrives as a binary64 float
+        and carries only what that float holds.
         """
         if state_name == "activeScene":
-            return whole_number(raw)
+            return _scene_number(raw)
         if state_name == "color":
             return parse_color(raw)
 

@@ -154,14 +154,20 @@ def _refuse_non_finite(value: float) -> float:
     is not a request the consumer can honour.  A clamp cannot rescue one
     either — ``nan`` compares false against every bound, so clamping hands it
     through unchanged, and ``±inf`` is silently rewritten into whichever bound
-    it happens to hit.  So this refuses with ``LoxoneArgumentError`` and the
-    spec's own word for "this argument is not in the domain",
-    ``argument_out_of_range`` (README §Arguments out of range).
+    it happens to hit.  A boolean is refused on the same ground: README
+    §Value reading rule 2 says a boolean is not a number, and the wire must
+    never see Python's spelling of one (``presence/True``).  So this refuses
+    with ``LoxoneArgumentError`` and the spec's own word for "this argument is
+    not in the domain", ``argument_out_of_range`` (README §Arguments out of
+    range).
 
     This is the only place that refusal is written; :func:`number_argument`
     and :func:`format_wire_number` both call it, so it cannot be bypassed from
     either side.
     """
+    if isinstance(value, bool):
+        msg = f"a boolean is not a command number: {value!r}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     if not math.isfinite(value):
         msg = f"{value!r} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
@@ -198,13 +204,22 @@ def format_wire_number(value: float) -> str:
 
     Decimal dot, shortest plain decimal: no exponent, no trailing ``.0``
     (``22.0`` → ``22``) and no float noise (``21.500000000000004`` →
-    ``21.5``).  This is the only place this layer turns a number into wire
-    text, so it is the one-line flip for **LC-R.2c-2** — and the last gate a
-    number passes on its way to the wire, which is why it refuses a non-finite
-    argument too: a builder that skipped :func:`number_argument` must still
-    never spell ``nan`` or ``inf`` into a command.
+    ``21.5``).  An integer argument inside the float range is spelled from
+    its own digits, not through the float format — a scene or output id past
+    ``2**53`` keeps its exact integer on the wire, where the general format
+    would round it into its neighbour (review L.5c item 2).  The finiteness
+    check before it still goes through :func:`math.isfinite`, so an integer
+    beyond the float range is not covered.  This is the only place this layer turns a number
+    into wire text, so it is the one-line flip for **LC-R.2c-2** — and the
+    last gate a number passes on its way to the wire, which is why it refuses
+    a non-finite argument too: a builder that skipped :func:`number_argument`
+    must still never spell ``nan`` or ``inf`` into a command.
     """
     number = _refuse_non_finite(value)
+    if isinstance(number, int):
+        # An integer is already exact and finite; the general format below
+        # spells it through a float and rounds the id (L.5c item 2).
+        return str(number)
     if number == 0:
         # A signed zero must not reach the wire as "-0".
         return "0"
