@@ -38,6 +38,7 @@ token, key, salt, hash, secured detail or structure content is logged.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import contextlib
 import contextvars
 import functools
@@ -47,9 +48,10 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
-from types import FunctionType, MappingProxyType, MethodType
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
+from aioloxone import errors as _errors
 from aioloxone.contract import (
     Command,
     CommandResult,
@@ -193,6 +195,7 @@ class _Subscription:
 
     callback: _CALLBACK
     since: int
+    number: int = 0
     active: bool = True
 
 
@@ -370,6 +373,7 @@ class MiniserverClient:
         self._connection_subscribers: list[_Subscription] = []
         self._structure_subscribers: list[_Subscription] = []
         self._failed_subscribers: set[int] = set()
+        self._registrations = 0  # the subscriber number a failure log names (§4.4.4)
         # Delivery (transport §4.4): one FIFO queue, one dispatcher task. One
         # counter orders enqueues and registrations (§4.4.2).
         self._queue: deque[tuple[int, _Item]] = deque()
@@ -949,7 +953,8 @@ class MiniserverClient:
     def _register(self, listeners: list[_Subscription], cb: _CALLBACK) -> Unsubscribe:
         """Add one registration; it receives what is enqueued from now on (transport §4.4.2)."""
         self._position += 1
-        subscription = _Subscription(callback=cb, since=self._position)
+        self._registrations += 1
+        subscription = _Subscription(callback=cb, since=self._position, number=self._registrations)
         listeners.append(subscription)
         return functools.partial(_remove, listeners, subscription)
 
@@ -1938,7 +1943,7 @@ class MiniserverClient:
             # Still registered; for a state value, registered before it was queued: the
             # snapshot a subscriber seeds from already holds it (§4.4.2).
             if subscription.active and (not state or subscription.since < position):
-                await self._deliver(subscription.callback, payload)
+                await self._deliver(subscription, payload)
 
     def _targets(self, item: _StateDelivery | SessionEvent) -> list[_Subscription]:
         """Return the registrations that may receive ``item``: a copy, so callbacks may (un)subscribe."""
@@ -1951,7 +1956,7 @@ class MiniserverClient:
             targets += self._structure_subscribers
         return targets
 
-    async def _deliver(self, callback: _CALLBACK, payload: object) -> None:
+    async def _deliver(self, subscription: _Subscription, payload: object) -> None:
         """Call one subscriber in dispatch context; await what it returns when awaitable (§4.4.3-§4.4.4, CG-1).
 
         The call is synchronous, so whatever it raises, and any cancellation of
@@ -1963,6 +1968,7 @@ class MiniserverClient:
         Raises:
             asyncio.CancelledError: the delivering task was cancelled.
         """
+        callback = subscription.callback
         task = cast("asyncio.Task[Any]", asyncio.current_task())
         before = task.cancelling()
         token = _DISPATCHING.set(self)
@@ -1971,11 +1977,11 @@ class MiniserverClient:
                 result = callback(payload)
             except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - CG-1: never ends the session
                 _restore_cancelling(task, before)
-                self._log_failure(callback, exc)
+                self._log_failure(subscription, exc)
                 return
             if task.cancelling() > before:
                 _restore_cancelling(task, before)
-                self._log_failure(callback, asyncio.CancelledError())
+                self._log_failure(subscription, asyncio.CancelledError())
                 return
             if not inspect.isawaitable(result):
                 return
@@ -1989,32 +1995,33 @@ class MiniserverClient:
             except asyncio.CancelledError as exc:
                 if task.cancelling() > before:
                     raise
-                self._log_failure(callback, exc)
+                self._log_failure(subscription, exc)
             except Exception as exc:  # noqa: BLE001 - CG-1
-                self._log_failure(callback, exc)
+                self._log_failure(subscription, exc)
             if task.cancelling() > before:
                 # The callback absorbed the stop meant for the delivering task.
                 raise asyncio.CancelledError
         finally:
             _DISPATCHING.reset(token)
 
-    def _log_failure(self, callback: _CALLBACK, error: BaseException) -> None:
-        """Log a raising callback once per callback object, at WARNING, by name and type only (§4.4.4, §9).
+    def _log_failure(self, subscription: _Subscription, error: BaseException) -> None:
+        """Log a raising callback once per callback object, at WARNING, with no consumer text (§4.4.4, §9).
 
-        The exception's text, traceback and chain are never logged: a callback
-        that receives a ``TokenChanged`` can raise with the token in its message.
+        The line names the subscriber by its registration number and the error
+        by its type, only where that type is a built-in or an ``aioloxone``
+        exception, matched by identity. Nothing the consumer can write reaches
+        it: not the exception's text, traceback or chain, and not a callback's
+        or a consumer type's ``__module__``, ``__qualname__`` or ``__name__``,
+        which consumer code can set to anything, the token included (P.6c
+        review item 1). Describing the failure runs no consumer code either.
         """
-        if id(callback) in self._failed_subscribers:
+        if id(subscription.callback) in self._failed_subscribers:
             return
-        self._failed_subscribers.add(id(callback))
-        try:
-            name = _callback_name(callback)
-        except Exception:  # noqa: BLE001 - review P.6b item 1: describing one never skips the others
-            name = _UNNAMED
+        self._failed_subscribers.add(id(subscription.callback))
         _LOGGER.warning(
-            "a subscriber callback raised; delivery continues (%s raised %s)",
-            name,
-            _type_name(type(error), module=False),
+            "a subscriber callback raised; delivery continues (subscriber #%d raised %s)",
+            subscription.number,
+            _error_label(type(error)),
         )
 
     def _in_dispatch(self) -> bool:
@@ -2209,50 +2216,31 @@ def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:
         task.uncancel()
 
 
-#: The label of a callback, or of an error type, whose name cannot be read statically (§9).
-_UNNAMED: Final = "<unnamed>"
-#: ``type``'s own name getters: they read the class object without running a
-#: metaclass's ``__getattribute__`` or descriptor, so no consumer code runs.
-_TYPE_MODULE: Final = vars(type)["__module__"]
-_TYPE_QUALNAME: Final = vars(type)["__qualname__"]
+def _known_errors() -> dict[int, tuple[type[BaseException], str]]:
+    """Name every built-in, ``asyncio`` and ``aioloxone`` exception type, keyed by identity (§4.4.4, §9).
 
-
-def _callback_name(callback: _CALLBACK) -> str:
-    """Return a callback's qualified name for a log line: code identifiers only, never its data (§4.4.4, §9).
-
-    Read statically: a plain function by its code object, a bound method by
-    its function, a ``functools.partial`` by its function, anything else by
-    its type. Nothing here calls into the callback object — no ``__getattr__``,
-    property or ``__repr__`` of the consumer runs — and a name that cannot be
-    read that way is ``<unnamed>``.
+    Read once, at import, from the two namespaces: a consumer type is never
+    named, and the lookup in :func:`_error_label` compares ``id`` and
+    identity only, so no metaclass ``__hash__``, ``__eq__`` or name property
+    runs.
     """
-    target: object = callback
-    for _ in range(4):  # a partial of a bound method of a partial is as deep as a label goes
-        kind = type(target)
-        if kind is functools.partial:
-            target = cast("functools.partial[Any]", target).func
-        elif kind is MethodType:
-            target = cast("MethodType", target).__func__
-        else:
-            break
-    if type(target) is FunctionType:
-        return _qualified(target.__module__, target.__code__.co_qualname)
-    return _type_name(type(target))
+    known: dict[int, tuple[type[BaseException], str]] = {}
+    for namespace in (vars(builtins), vars(asyncio.exceptions), vars(_errors)):
+        for name, value in namespace.items():
+            if isinstance(value, type) and issubclass(value, BaseException) and not name.startswith("_"):
+                known.setdefault(id(value), (value, name))
+    return known
 
 
-def _type_name(kind: type, *, module: bool = True) -> str:
-    """Return a class's ``[module.]qualname`` through ``type``'s own getters (§9); ``<unnamed>`` otherwise."""
-    try:
-        return _qualified(_TYPE_MODULE.__get__(kind, type) if module else None, _TYPE_QUALNAME.__get__(kind, type))
-    except Exception:  # noqa: BLE001 - a label never fails the delivery
-        return _UNNAMED
+_KNOWN_ERRORS: Final = _known_errors()
+#: The label of an exception type that is neither built in nor ``aioloxone``'s own.
+_CONSUMER_ERROR: Final = "a consumer-defined exception type"
 
 
-def _qualified(module: object, qualname: object) -> str:
-    """Join exact ``str`` identifiers; a ``str`` subclass could run code when formatted."""
-    if type(qualname) is not str:
-        return _UNNAMED
-    return f"{module}.{qualname}" if type(module) is str else qualname
+def _error_label(kind: type[BaseException]) -> str:
+    """Return the name of a built-in or ``aioloxone`` exception type; a fixed label for any other (§9)."""
+    entry = _KNOWN_ERRORS.get(id(kind))
+    return entry[1] if entry is not None and entry[0] is kind else _CONSUMER_ERROR
 
 
 def _remove(listeners: list[_Subscription], subscription: _Subscription) -> None:

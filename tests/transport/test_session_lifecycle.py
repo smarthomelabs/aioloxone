@@ -974,8 +974,8 @@ async def test_r1_a_failing_callback_is_logged_without_its_text(
         assert "marker-" not in caplog.text
         assert secrets[0] not in caplog.text
         messages = " ".join(record.getMessage() for record in failures)
-        assert "cancels_with_the_token raised CancelledError" in messages
-        assert "raises_with_the_token raised ValueError" in messages
+        assert "subscriber #1 raised CancelledError" in messages
+        assert "subscriber #2 raised ValueError" in messages
 
 
 def _session_tasks() -> set[str]:
@@ -1519,8 +1519,51 @@ async def test_c1_describing_a_failing_callback_never_calls_into_it(
         assert hostile.token not in caplog.text
         failures = [record.getMessage() for record in caplog.records if FAILURE_LOG in record.getMessage()]
         assert len(failures) == 2
-        assert any("_HostileCallable raised ValueError" in message for message in failures)
-        assert any("raises_a_hostile_type raised _HostileError" in message for message in failures)
+        assert any("subscriber #1 raised ValueError" in message for message in failures)
+        assert any("subscriber #2 raised a consumer-defined exception type" in message for message in failures)
+
+
+async def test_p6d_no_consumer_written_name_reaches_the_failure_log(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """P.6c review 1 (§4.4.4, §9): a callback's ``__module__`` and an error type's ``__qualname__`` are consumer text.
+
+    Both are writable, so the callback that receives the ``TokenChanged``
+    writes the token into its own function's ``__module__`` and into its
+    error class's ``__qualname__`` before it raises. The failure log names the
+    subscriber by number and the error by a fixed label: the token never
+    appears.
+    """
+
+    class ConsumerError(Exception):
+        """A consumer error type; its ``__qualname__`` is rewritten at run time."""
+
+    seen: list[str] = []
+
+    def leaky(event: SessionEvent) -> None:
+        if isinstance(event, TokenChanged):
+            token = event.token.token
+            seen.append(token)
+            leaky.__module__ = token
+            ConsumerError.__qualname__ = token
+            raise ConsumerError
+
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        client.subscribe_events(leaky)
+        with caplog.at_level(logging.DEBUG):
+            await client.connect()
+            await client.start_updates()
+            await eventually(lambda: bool(seen))
+            await client.close()
+            await settle()
+        assert seen
+        assert seen[0] not in caplog.text
+        failures = [record.getMessage() for record in caplog.records if FAILURE_LOG in record.getMessage()]
+        assert failures == [
+            "a subscriber callback raised; delivery continues (subscriber #1 raised a consumer-defined exception type)"
+        ]
 
 
 async def test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap(
