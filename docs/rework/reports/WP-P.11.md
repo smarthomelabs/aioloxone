@@ -594,3 +594,14 @@ cases. Owner ruling 2026-12-07: the orchestrator fixes all three, then P.11 merg
 | 1 a preset interval given as text `"1e-400"` read as 0 (and `"90.000000000000001"` as 90) | `_preset_interval` reads an int as it stands, a float only when finite and whole, numeric text exactly through `Decimal`; whole text such as `"90"` still reads | `test_a_parsed_preset_never_turns_an_unreadable_interval_into_zero["1e-400"]`, `["90.000000000000001"]` (and `["90.5"]` as text) |
 | 2 an integer longer than the interpreter's integer-string limit raised a bare `ValueError` | the last gate refuses it with `argument_out_of_range`; the CHANGELOG and docstring scope the integer guarantee to that limit | `test_an_integer_past_the_string_limit_is_refused_not_a_bare_value_error` |
 | 3 the zero-duration route described as the documented stop action | CHANGELOG, `parse` and `command_preset` docstrings and the test docstring call `setTimer/0/…` a zero-duration action the library builds; the stop claim stays with the documented short `setTimer/0` | — |
+
+## P.11g — favourite id 0 (owner decision 2026-12-07)
+
+The merge gate against the integration failed one test,
+`tests/platforms/test_media_player.py::test_playing_a_favourite_sends_its_number`:
+the integration's §5 sends `playZoneFav/0`, and P.11b had made the library refuse
+0 under a positive-integer floor marked [P]. The protocol leaves the starting id
+unspecified, so the owner decided that no id that could exist is refused: the
+floor is 0, a negative id still refuses. Code, test, `docs/spec/controls/audio.md`,
+`README.md` and the CHANGELOG say so; the earlier "positive whole number"
+sections of this report are superseded on that point.
