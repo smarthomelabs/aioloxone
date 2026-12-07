@@ -39,9 +39,10 @@ A byte-in/byte-out tool loaded an HTTP test server it never calls.
 
 Behaviour is identical by construction: the kit's names bind the same
 function objects, so every existing `from aioloxone.testing.encoding import …`
-in `tests/` keeps working and the vectors still pin the encoders
-(`tests/testing/test_encoding.py`, 350 tests over `tests/testing` +
-`tests/test_anonymise*.py` pass). After the fix:
+in `tests/` keeps working and the vectors still pin the encoders. The subset
+this paragraph originally called "350 tests" is 758 at this tip; the command and
+its output are in `docs/rework/reports/WP-L.10.md`'s Gates section and below in
+L.10c item 6. After the fix:
 
 ```
 $ uv run --frozen python -c "import sys, aioloxone.anonymise; print([m for m in sys.modules if m.startswith('aioloxone.testing')])"
@@ -135,11 +136,11 @@ TOTAL                                     12769     76   3266     65    99%
 4256 passed in 453.32s (0:07:33)
 ```
 
-4256 tests, 0 failed, 0 skipped, 0 xfailed (the log holds no short test
-summary; nothing is reported as an error either). The replacement: the earlier
-report's "350 tests" covered `tests/testing` plus `tests/test_anonymise*.py`,
-which collect 758 tests at this tip; the number above is the whole suite the
-brief names.
+4256 tests, 0 failed, 0 skipped, 0 xfailed. The earlier report's "350 tests"
+covered `tests/testing` plus `tests/test_anonymise*.py`, which collect 758 tests
+at this tip; the number above is the whole suite the brief names. Later fix
+rounds added four tests, so the brief's final rerun collects and runs 4260 (see
+L.10c).
 
 ```
 $ uv run --frozen python scripts/check_coverage.py
@@ -191,8 +192,9 @@ The `PytestDeprecationWarning: The configuration option
 "asyncio_default_fixture_loop_scope" is unset` lines in that run are item m12
 itself: they stay until the owner applies patch 53. With
 `-o asyncio_default_fixture_loop_scope=function` on a collection run the
-warning is absent (`0` occurrences against `4247 tests collected`), which is the
-only difference the setting makes here.
+warning is absent, against `4256 tests collected` on that run (L.10c corrected
+the count this line first carried, `4247`), which is the only difference the
+setting makes here.
 
 
 ## What I did not do
@@ -202,9 +204,11 @@ only difference the setting makes here.
 - Did not touch `session.py`, `transport/`, `contract.py`, `redaction.py`.
 - Did not edit the other two m30 sub-findings (async corpus reads, serial
   overwrite); see above.
-- Did not regenerate `docs/provenance/interface/` (owner-only) even though
-  `aioloxone.testing.encoding`'s signatures still match its snapshot and the
-  new protocol module is additive.
+- Did not regenerate `docs/provenance/interface/` (owner-only). Two additions are
+  outside the snapshot and want the owner's regeneration: the new
+  `aioloxone.protocol.encoding` module (L.10's encoder move) and, after L.10c,
+  the two helpers `_surface_probe.manifest(path=...)` and `surface(module)` in
+  a new `src/aioloxone/testing/_surface_probe.pyi`.
 
 ## L.10b — fix round for the Codex review
 
@@ -226,7 +230,7 @@ finish).
 | `src/aioloxone/testing/__init__.py` | binds the compatibility module explicitly: `from . import encoding as _encoding` … `encoding = _encoding`, with the comment saying why; no `noqa` and no reliance on an unused-import rule |
 | `src/aioloxone/testing/encoding.py` | docstring says the package's `__init__` imports it, so `kit.encoding` survives |
 | `src/aioloxone/testing/_surface_probe.py` | ships the measurement: a bare `import aioloxone.testing` is run in a fresh interpreter and reported as one JSON document (`dirmods`, the manifest it read, and the surface: `__all__`, resolved names, `dirmods`, `kit.encoding`'s type and its `encode_header.__name__`) |
-| `tests/fixtures/testing_surface.json` | the manifest recorded from `main` before the move: the 39 `__all__` names in declared order, the 43 public `dir()` names (`encoding` among them), `"encoding": "module"` and `"encode_header": "encode_header"` |
+| `tests/fixtures/testing_surface.json` | the manifest recorded from `main` before the move: the 39 `__all__` names in declared order, the 44 public `dir()` names (`encoding` among them), `"encoding": "module"` and `"encode_header": "encode_header"` |
 | `tests/test_import_weight.py` | drives the probe and compares the surface against the manifest |
 | `CHANGELOG.md` | the `Changed` entry now names the kept import form |
 | `tests/protocol/test_no_io_imports.py` | commit `6b215a2` (item 3 side): `protocol/encoding.py` stays inside the lane's rules — every import is stdlib, `__future__` or `aioloxone.protocol` |
@@ -270,8 +274,8 @@ fresh process.
 
 The placeholder is replaced above with the five commands, their exit codes and
 their pasted output, including the exact count `4256 passed`. The old "350
-tests" sentence was the review's finding: it counted a subset; the whole suite
-is 4256 at this tip.
+tests" sentence counted a subset; the whole suite was 4256 at that tip, 4260
+after the L.10c tests (see L.10c item 6 for the command and its output).
 
 ### Item 3 — docstring says which callers load the kit (commit `f9ee779`)
 
