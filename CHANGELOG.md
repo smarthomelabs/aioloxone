@@ -322,7 +322,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   integer it was given — a stamp past 2^53 no longer loses its low bit —
   with `0` and `-1` the only non-positive values it accepts, and the
   low-level `getjwt` permission is read the same way. An integer argument
-  of any size is written to the wire from its own digits. Not every builder
+  in an integer slot is written to the wire from its own digits, up to the
+  interpreter's integer-string limit (4,300 digits by default); a longer one
+  is refused with `LoxoneArgumentError` instead of a bare `ValueError`. Not every builder
   uses these gates, and these keep their own policy: the enumeration slots
   (mode, service-mode, temperature and profile ids, the AC mode, fan and
   airflow slots) read through `as_whole_number`, which refuses a fraction,
@@ -344,10 +346,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (`-1e308`, `1e308`) raises `LoxoneArgumentError` instead of a bare
   `OverflowError`.
 - A ventilation timer profile whose `interval` is not whole seconds (a
-  fraction, an infinity, NaN, a boolean, text or no interval at all) is no
-  longer read as 0: `VentilationPreset.interval_seconds` is `None`, and
-  `command_preset` refuses it instead of sending `setTimer/0/…`, which is the
-  stop form. A whole interval past 2^53 keeps its exact value. Breaking for
+  fraction, an infinity, NaN, a boolean, non-integral text such as
+  `"1e-400"`, or no interval at all) is no longer read as 0:
+  `VentilationPreset.interval_seconds` is `None`, and `command_preset`
+  refuses it instead of building a zero-duration `setTimer/0/…` action.
+  Whole numeric text (`"90"`) is still read, exactly. A whole interval past 2^53 keeps its exact value. Breaking for
   type checkers: `interval_seconds` is now `int | None`.
 - `IntercomV2.answers` finally answers. It read the structure file's
   name-to-uuid map, so it always returned `()`; it is now a static decoder

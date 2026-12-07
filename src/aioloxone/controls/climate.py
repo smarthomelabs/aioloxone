@@ -23,8 +23,10 @@ into the parser's mapping, so no other lane ever edits this file to add a type.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import IntEnum, IntFlag, StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Never
 
@@ -1175,10 +1177,15 @@ def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, 
     `speed_changeable` stays false — data the UI must respect, not an error
     [S ventilation.md §Improvements]. The interval is read the same way: one
     the file does not state as whole seconds — a fraction, an infinity, NaN, a
-    boolean, text or nothing — is ``None``, *unreadable*, and never ``0``,
-    which on the wire is the stop form `setTimer/0` [D §Ventilation 6106-6107;
-    README §Value reading rule 3; review P.11b item 3]. A whole interval keeps
-    every digit, past ``2**53`` too.
+    boolean, non-integral text or nothing — is ``None``, *unreadable*, and
+    never ``0``: the library would build a zero-duration ``setTimer/0/…``
+    action from it, and the documented stop action is the short
+    ``setTimer/0`` [D §Ventilation 6106-6107; README §Value reading rule 3;
+    review P.11b item 3]. Whole numeric text (``"90"``, ``"90.0"``) is read
+    exactly, never through a float, so ``"1e-400"`` and
+    ``"90.000000000000001"`` are unreadable rather than ``0`` and ``90``
+    (review P.11e item 1). A whole interval keeps every digit, past ``2**53``
+    too.
     """
     profiles: list[VentilationPreset] = []
     for index, record in enumerate(_as_list(details.get("timerProfiles"))):
@@ -1188,7 +1195,7 @@ def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, 
             VentilationPreset(
                 index=index,
                 name=text_or_none(data.get("name")) or "",
-                interval_seconds=as_count(data.get("interval")),
+                interval_seconds=_preset_interval(data.get("interval")),
                 speed_percent=as_whole_number(speed.get("value")),
                 speed_changeable=_flag_or_false(speed.get("enabled")),
                 mode_ids=tuple(
@@ -2694,8 +2701,8 @@ class Ventilation(Control):
         value to send, and `setTimer` offers no sentinel for "unchanged": the
         builder refuses rather than invent 0 %, which would read back as an
         explicit off [D §Ventilation 6098-6105 + S]. A profile whose interval is
-        unreadable refuses for the same reason: sending 0 would be the stop form,
-        not the profile's timer (review P.11b item 3).
+        unreadable refuses for the same reason: sending 0 would build a
+        zero-duration action, not the profile's timer (review P.11b item 3).
         """
         if preset.index not in {known.index for known in self.presets}:
             _refuse("preset", preset.index)
@@ -2777,3 +2784,35 @@ TYPES: tuple[type[Control], ...] = (
     AcControl,
     Ventilation,
 )
+
+
+def _preset_interval(value: object) -> int | None:
+    """Read a timer profile's ``interval`` as exact whole seconds, or ``None`` (review P.11e item 1).
+
+    An ``int`` stands as it is; a ``float`` counts only when it is finite and
+    whole; numeric text is read through :class:`decimal.Decimal`, exactly, so
+    a fraction too small or too precise for a float is never rounded into a
+    whole number. A boolean, other text and anything else is unreadable.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    if isinstance(value, int):
+        return value
+    exact: Decimal | None = None
+    if isinstance(value, float):
+        if math.isfinite(value):
+            exact = Decimal.from_float(value)
+    else:
+        try:
+            exact = Decimal(value.strip())
+        except InvalidOperation:
+            exact = None
+    limit = sys.get_int_max_str_digits()
+    if (
+        exact is None
+        or not exact.is_finite()
+        or exact != exact.to_integral_value()
+        or (limit and exact.adjusted() + 1 > limit)
+    ):
+        return None
+    return int(exact)

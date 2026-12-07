@@ -10,6 +10,7 @@ synthetic house through :func:`fixtures.load_synthetic_house`.
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Final
 
 import pytest
@@ -29,6 +30,7 @@ from aioloxone.controls.lighting import (
     LightControllerV2,
     LightsceneRGB,
 )
+from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from aioloxone.structure.model import Control
 from fixtures import load_synthetic_house, make_control
@@ -449,3 +451,19 @@ def test_an_integer_beyond_the_float_range_is_spelled_from_its_digits() -> None:
     assert _shared.format_wire_number(huge) == str(huge)
     assert _shared.format_wire_number(-huge) == str(-huge)
     assert _shared.format_wire_number(2**53 + 1) == "9007199254740993"
+
+
+def test_an_integer_past_the_string_limit_is_refused_not_a_bare_value_error() -> None:
+    """Review P.11e item 2: ``str()`` of an integer past the interpreter's limit raises ``ValueError``.
+
+    The last gate refuses it with the layer's own ``argument_out_of_range``
+    instead; an integer of exactly the limit's length is still spelled.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    longest = 10**limit - 1
+    assert _shared.format_wire_number(longest) == str(longest)
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        _shared.format_wire_number(10**limit)
+    assert excinfo.value.reason == "argument_out_of_range"
