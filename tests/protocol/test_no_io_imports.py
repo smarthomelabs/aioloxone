@@ -155,9 +155,13 @@ def _imported_names(tree: ast.Module, *, package: str = "aioloxone.protocol") ->
             names.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
+                # Python's rule: level 1 is the package itself, each further
+                # dot drops one trailing component (review L.10c item 1).
                 parts = package.split(".")
-                base = parts[: len(parts) - (node.level - 1)] if node.level > len(parts) else parts
-                anchor = ".".join(base)
+                if node.level - 1 >= len(parts):
+                    msg = f"relative import beyond the top-level package from {package}"
+                    raise ValueError(msg)
+                anchor = ".".join(parts[: len(parts) - (node.level - 1)])
                 module = f"{anchor}.{node.module}" if node.module else anchor
                 names.append(module)
                 if not node.module:
@@ -264,12 +268,50 @@ def test_the_frame_encoders_import_only_the_standard_library_and_the_protocol() 
     Relative imports are resolved against ``aioloxone.protocol`` first, so a
     ``from .. import testing`` cannot hide behind an empty ``module`` field.
     """
-    allowed_lane = frozenset({"__future__"}) | frozenset(sys.stdlib_module_names)
-    imported = _imported_names(_tree(PROTOCOL_DIR / "encoding.py"), package="aioloxone.protocol")
-    forbidden = sorted(name for name in imported if name.split(".")[0] in FORBIDDEN_ROOTS)
+    forbidden, outside = _encoder_violations(_tree(PROTOCOL_DIR / "encoding.py"))
     assert forbidden == [], f"encoding.py imports modules §1.4 forbids: {forbidden}"
-    outside = sorted(name for name in imported if name.split(".")[0] not in allowed_lane)
-    assert all(name == "aioloxone.protocol" or name.startswith("aioloxone.protocol.") for name in outside), outside
+    assert outside == [], f"encoding.py imports from outside the protocol: {outside}"
+
+
+def _encoder_violations(tree: ast.Module) -> tuple[list[str], list[str]]:
+    """The encoder guard: ``(forbidden-root imports, imports outside stdlib and the protocol)``."""
+    allowed_lane = frozenset({"__future__"}) | frozenset(sys.stdlib_module_names)
+    imported = _imported_names(tree, package="aioloxone.protocol")
+    forbidden = sorted(name for name in imported if name.split(".")[0] in FORBIDDEN_ROOTS)
+    outside = sorted(
+        name
+        for name in imported
+        if name.split(".")[0] not in allowed_lane
+        and name != "aioloxone.protocol"
+        and not name.startswith("aioloxone.protocol.")
+    )
+    return forbidden, outside
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from .. import testing\n", ["aioloxone", "aioloxone.testing"]),
+        ("from ..testing import server\n", ["aioloxone.testing"]),
+        ("from . import tables\n", ["aioloxone.protocol", "aioloxone.protocol.tables"]),
+        ("from .tables import x\n", ["aioloxone.protocol.tables"]),
+    ],
+)
+def test_relative_imports_resolve_by_pythons_rule(source: str, expected: list[str]) -> None:
+    """Review L.10c item 1: level 2 from ``aioloxone.protocol`` is ``aioloxone``, not the protocol itself."""
+    assert _imported_names(ast.parse(source), package="aioloxone.protocol") == expected
+
+
+def test_the_encoder_guard_rejects_a_forbidden_stdlib_module() -> None:
+    """Review L.10c item 1: ``import socket`` is stdlib, and §1.4 still forbids it."""
+    forbidden, _ = _encoder_violations(ast.parse("import socket\n"))
+    assert forbidden == ["socket"]
+
+
+def test_the_encoder_guard_rejects_the_test_kit_through_a_relative_import() -> None:
+    """Review L.10c item 1: ``from .. import testing`` reaches ``aioloxone.testing``."""
+    _, outside = _encoder_violations(ast.parse("from .. import testing\n"))
+    assert "aioloxone.testing" in outside
 
 
 # ---------------------------------------------------------------------------

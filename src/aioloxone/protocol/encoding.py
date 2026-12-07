@@ -10,16 +10,14 @@ The module lives in the sans-I/O core, not in the test kit, because three
 things use it: the fake Miniserver, which builds every binary frame it sends
 (``docs/spec/testing.md`` §2), the anonymiser, which rewrites a recorded frame
 by decoding its tables and encoding the kept records again, and tests that
-hand-build frames. The kit is the one caller that needs the test kit, so it
-imports these names through :mod:`aioloxone.testing.encoding`, and that runs
-the package's ``__init__`` (the fake, the corpus loader, the synthetic
-device). The other two — ``aioloxone.anonymise`` and this module — reach the
-protocol core directly and load no part of :mod:`aioloxone.testing` (review
-P.0, finding m30): importing either one leaves the kit unloaded. The fake
-Miniserver itself is the kit — it lives under :mod:`aioloxone.testing`,
-``testing/server.py`` imports these encoders directly from this module, and
-importing it loads the package like any other kit module.
-``aioloxone.testing.encoding`` re-exports these six names unchanged.
+hand-build frames. The import paths are: ``testing/server.py`` (the fake,
+part of :mod:`aioloxone.testing`) imports these encoders directly from this
+module; ``aioloxone.anonymise`` imports them from this module too; and
+``aioloxone.testing.encoding`` re-exports the six names unchanged for the
+callers that used the kit path. Two standalone checks, each in a fresh
+interpreter, hold the point of the move (review P.0, finding m30): importing
+``aioloxone.anonymise`` and importing ``aioloxone.protocol.encoding`` each
+leave every :mod:`aioloxone.testing` module unloaded.
 
 Layouts, all little-endian and IEEE-754 binary64 [D v16 p. 19-23]:
 

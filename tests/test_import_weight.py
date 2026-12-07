@@ -29,14 +29,15 @@ in and bytes out. Those checks import one module in a fresh interpreter and read
 **Why the subprocesses.** This module's own process is contaminated before a
 single test runs: the root ``conftest.py`` loads
 ``aioloxone.testing.pytest_plugin``, which imports ``aioloxone.testing`` and
-with it ``server``, ``corpus`` and the rest. The manifest records ``Any`` and
-``TYPE_CHECKING`` among the public names, and only ``conftest``'s import of
-``json``/``typing`` into the package namespace puts them there, so an in-process
-check against the manifest would see names a bare import never binds. A check
-for "the kit did not load" is the mirror image: the kit is already in
-``sys.modules`` here, so the import under test resolves without running and the
-check could not fail whatever it imported. Only a fresh interpreter shows a
-bare import as a consumer sees it.
+with it ``server``, ``corpus`` and the rest. A check for "the kit did not
+load" would therefore fail here for the wrong reason: the kit is already in
+``sys.modules`` before the import under test runs, whatever that import
+pulls in. The public-name manifest has the same problem in the other
+direction: in this process the package carries the submodules the plugin
+loaded as attributes (``pytest_plugin`` among them), names a bare
+``import aioloxone.testing`` does not bind. (``Any`` and ``TYPE_CHECKING`` are bound by the package's own
+``typing`` import, so they belong to the bare surface too.) Only a fresh
+interpreter shows a bare import as a consumer sees it.
 
 The children are launched with ``-E -s`` — no ``PYTHON*`` variables, no user
 site — so the environment decides nothing. What decides is the search path the
