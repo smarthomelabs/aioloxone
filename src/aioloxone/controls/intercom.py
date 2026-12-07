@@ -458,15 +458,26 @@ class IntercomV2(Control):
 
         What a subscriber callback receives is a
         :class:`aioloxone.contract.StateValue`, and :meth:`answers` takes it
-        as it arrives — the payload is its ``value``: ::
+        as it arrives — the payload is its ``value``. The state uuid is
+        optional, so narrow it first, and use the decoded tuple inside the
+        callback: the push API discards what a synchronous callback returns
+        (contract CG-1) ::
 
-            client.subscribe(intercom.answers_state_uuid, intercom.answers)
+            uuid = intercom.answers_state_uuid
+            if uuid is not None:
+
+                def on_answers(state: StateValue) -> None:
+                    show(intercom.answers(state))
+
+                client.subscribe(uuid, on_answers)
 
         Both spellings decode identically, ``answers(state)`` and
         ``answers(state.value)``, because the push API's delivery is what a
-        caller actually holds (finding P.11b-9). The ``answers`` state
-        arrives on the **text** table, and which of its shapes a real project
-        sends is the open live check **LC-A.10-6**.
+        caller actually holds (finding P.11b-9). This example is checked by
+        strict mypy and run in ``tests/controls/test_intercom.py`` (review
+        P.11b item 6). The ``answers`` state is expected on the **text**
+        table, and which of its shapes a real project sends is the open live
+        check **LC-A.10-6**.
         """
         return _answer_texts(raw.value if isinstance(raw, StateValue) else raw)
 
