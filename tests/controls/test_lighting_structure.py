@@ -435,3 +435,17 @@ def test_wire_numbers_are_the_shortest_plain_decimal() -> None:
     assert _shared.format_wire_number(1e22) == "1" + "0" * 22
     assert _shared.format_wire_number(21.500000000000004) == "21.5"  # float noise gone
     assert _shared.format_wire_number(0.1 + 0.2) == "0.3"
+
+
+def test_an_integer_beyond_the_float_range_is_spelled_from_its_digits() -> None:
+    """An ``int`` is always finite, so the last gate never asks ``math.isfinite`` about it.
+
+    Backlog L.5e / review P.11b item 2: ``math.isfinite(10**400)`` raises
+    ``OverflowError`` (and the earlier float read refused it), so a whole
+    number a float cannot hold could not reach the wire at all, while one
+    inside the float range was spelled from its own digits.
+    """
+    huge = 10**400
+    assert _shared.format_wire_number(huge) == str(huge)
+    assert _shared.format_wire_number(-huge) == str(-huge)
+    assert _shared.format_wire_number(2**53 + 1) == "9007199254740993"

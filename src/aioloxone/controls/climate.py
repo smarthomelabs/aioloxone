@@ -2533,7 +2533,11 @@ class AcControl(Control):
         seconds: a fraction, ``nan``, an infinity, a boolean or a non-number
         refuses instead of rounding into the stop form or into a duration
         nobody asked for (findings L-M13 and P.11b-2); a negative id slot has no
-        documented meaning and is refused.
+        documented meaning and is refused. The validated integer reaches the
+        wire through the layer's one formatter, which spells an ``int`` from
+        its own digits, so ``2**53 + 1`` keeps its low bit and ``10**400`` is
+        the duration it names, as in :meth:`command_start_pause` (review P.11b
+        item 2).
         """
         duration = whole_number_argument(duration_seconds, minimum=_MIN_DURATION, clamp=True)
         if duration <= _MIN_DURATION:

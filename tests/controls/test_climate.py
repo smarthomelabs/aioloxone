@@ -1731,6 +1731,21 @@ def test_a_duration_keeps_every_digit_of_a_large_integer() -> None:
     assert ac.command_start_pause(10**400) == f"startpause/{10**400}"
 
 
+@pytest.mark.parametrize("exact", [2**53 + 1, 10**400], ids=["2**53+1", "10**400"])
+def test_the_override_duration_keeps_every_digit_like_the_pause(exact: int) -> None:
+    """`setoverride` spells a validated whole duration exactly as `startpause` does.
+
+    Review P.11b item 2: the whole-number check kept every digit, then the
+    override slot went back through the float formatter, so ``2**53 + 1`` was
+    sent as ``9007199254740992`` and ``10**400`` refused with
+    ``LoxoneArgumentError`` although it is a valid whole duration the pause
+    builder accepts.
+    """
+    ac = _block(AcControl)
+    assert ac.command_set_override(exact) == f"setoverride/{exact}/0/0/0/0"
+    assert ac.command_start_pause(exact) == f"startpause/{exact}"
+
+
 def test_ac_decode() -> None:
     block = _block(AcControl)
     assert _read(block, "status", 1) is True
