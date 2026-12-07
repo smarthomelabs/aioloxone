@@ -31,12 +31,12 @@ single test runs: the root ``conftest.py`` loads
 ``aioloxone.testing.pytest_plugin``, which imports ``aioloxone.testing`` and
 with it ``server``, ``corpus`` and the rest. The manifest records ``Any`` and
 ``TYPE_CHECKING`` among the public names, and only ``conftest``'s import of
-``json``/``typing`` into the package namespace puts them there. So an
-in-process check for "the kit did not load" would fail for that reason alone,
-even when the module under test loaded nothing, and an in-process check for
-"the surface" would read ``conftest``'s import rather than the bare import under
-test — the kit is already in ``sys.modules``, so the import resolves without
-running.
+``json``/``typing`` into the package namespace puts them there, so an in-process
+check against the manifest would see names a bare import never binds. A check
+for "the kit did not load" is the mirror image: the kit is already in
+``sys.modules`` here, so the import under test resolves without running and the
+check could not fail whatever it imported. Only a fresh interpreter shows a
+bare import as a consumer sees it.
 
 The children are launched with ``-E -s`` — no ``PYTHON*`` variables, no user
 site — so the environment decides nothing. What decides is the search path the
