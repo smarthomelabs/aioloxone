@@ -1302,21 +1302,31 @@ TokenData)`, and persisting it is the caller's act [P — contract
 8.2 `close()` sends no `killtoken`; only an explicit kill call — the
 caller's entry-removal path — does (auth §4.8 [P + D7]). A kill is
 best-effort: any reply code completes it locally, a transport failure
-is logged at most once (auth §4.8). The kill takes the **same
-`_auth_lock`** every pass and refresh command takes, so a refresh in
-flight finishes before it is requested and the machine is
-`AUTHENTICATED` when it is [P — review M7: requested outside the lock,
-the call answered `input-in-wrong-state`, sent nothing, and the transport
-still reported the token gone while the machine kept and reused it].
-When no socket can carry the kill — no pass, or the machine mid-refresh
-or holding a state that cannot kill — the machine's copy is forgotten
-too (auth machine `forget_token()`, the `idle.kill-requested` /
-`failed.kill-requested` reading of auth §4.10) and the server-side entry
-ages out on its own (auth §4.8); a later pass never presents a token the
-caller believes removed. The call **reports** its outcome:
-`kill_token()` returns `True` when a `killtoken` was sent, `False` when
-none was; and :attr:`session.token` reads `None` afterwards in every
-case [P — review M7].
+is logged at most once (auth §4.8). **One serialisation boundary**
+[P — review M7, P.7b items 2-3]: every input of the auth machine runs
+under `_auth_lock` — a pass's token adoption and `start`, each refresh
+tick and its exchange, and the whole kill including its failure
+handling — so a kill never sees a machine a refresh or a
+re-authentication has moved halfway, and no input lands between a kill's
+`getkey` and its `killtoken`. The pass teardown takes no lock: it fails
+every outstanding command first, which ends a kill waiting on a reply of
+the dying pass and releases the lock to the next pass (no circular wait).
+The kill is **bound to the current pass**: `killtoken` goes out only on
+a pass that has authenticated (a new socket before its key exchange
+carries none). Whatever happens, every local copy is forgotten at the
+end — the machine's (`forget_token()`, the `idle.kill-requested` /
+`failed.kill-requested` reading of auth §4.10), `session.token`, and a
+constructor token not yet adopted — so a later pass logs in with the
+password and never presents a token the caller removed. The call
+**reports only what the client saw**: `kill_token()` returns `True`
+when `killtoken` was sent and answered `Code 200` — the Miniserver's
+acknowledgement, not a verified removal (`Code 200` proves nothing on
+its own [O]); `False` when nothing was sent (no authenticated pass, no
+token — a second kill included), or the kill was refused, timed out or
+met a dead socket; the server-side entry then ages out on its own
+(auth §4.8). The session stays supervised after a kill; keeping a later
+supervised pass from acquiring a new token is not part of this call — the
+caller closes the session [P].
 
 8.3 A refresh that failed for connection reasons keeps the stored token
 (auth §4.6, contract invariants); the supervisor's next pass runs the

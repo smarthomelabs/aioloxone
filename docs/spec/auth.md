@@ -554,18 +554,17 @@ requires (or merely tolerates) the raw-token form for JWTs is **F#12** —
 the command builder is the one call site. Any reply code completes the
 kill **on our side** (`Code 200` proves nothing [O]): the local token
 copy is discarded and `TokenKilled` is emitted; kill is best-effort and
-a transport log records the failure at most [P]. The transport requests
-the kill **under the same lock** its pass and refresh commands take, so a
-refresh in flight is finished before the request is made (transport
-§8.2, review M7). When the request comes while the machine is
-mid-refresh, in `FAILED` with the request failing, or on any other state
-that cannot kill, the transport **also** discards the machine's copy —
-the `idle.kill-requested` row of §4.10 reached through the machine's
-`forget_token()` input, which is `failed.kill-requested` when the state
-is `FAILED`: send nothing, discard the copy, emit `TokenKilled` — so a
-pass after a refused kill never presents a token the caller removed; the
-server-side entry ages out on its own (T-70). It is never a second door
-to `killtoken`: `forget_token()` sends nothing [P].
+a transport log records the failure at most [P]. The transport feeds
+every machine input — `start`, `on_tick`, `request_kill` and the kill's
+failure handling — under **one lock**, so the kill finds the machine in
+`AUTHENTICATED` or in a state that cannot kill, never halfway through a
+refresh (transport §8.2, review M7, P.7b). After the kill, sent or not,
+the transport discards the machine's copy through its `forget_token()`
+input — the `idle.kill-requested` row of §4.10, `failed.kill-requested`
+when the state is `FAILED`: send nothing, discard the copy, emit
+`TokenKilled` — so a later pass never presents a token the caller
+removed; the server-side entry ages out on its own (T-70). It is never a
+second door to `killtoken`: `forget_token()` sends nothing [P].
 
 4.9 **Supported firmware floor: 10.2** [P on D v16 p. 4, 29 — the
 floor is **this library's decision**, built on the documented facts

@@ -113,10 +113,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 - A failure inside your own structure cache no longer reaches `connect()` as
   an exception of your class, nor closes a session that is reconnecting. It
   is logged by its type only, and the session goes on without the cache.
-- `kill_token()` now reports whether the token was removed on the Miniserver
-  (`True`) or only forgotten locally (`False`). It waits for a running token
-  refresh instead of quietly doing nothing, and a token that could not be
-  killed is never used by a later connection.
+- `kill_token()` now returns `True` only when the Miniserver acknowledged the
+  kill with `Code 200`, and `False` when no kill was sent or it was refused or
+  failed. An acknowledgement is not a verified removal. In every case the
+  client forgets the token, including one passed to the constructor, so no
+  later connection uses it. A kill now waits for a running token refresh or
+  login to finish instead of interleaving with it.
 - A late reply of a command that already timed out is no longer taken for
   the structure file during a download. A Miniserver refusal of the file
   request still fails the connection at once instead of after 60 s, and the

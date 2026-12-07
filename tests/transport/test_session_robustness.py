@@ -32,7 +32,7 @@ from typing import Any, cast
 import aiohttp
 import pytest
 
-from aioloxone.contract import Command, ConnectionState
+from aioloxone.contract import Command, ConnectionState, TokenChanged
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol.auth import AuthMachine
 from aioloxone.protocol.framing import MessageType
@@ -58,6 +58,7 @@ from .conftest import (
     eventually,
     finish,
     make_client,
+    settle,
     spec_config,
     start_live,
 )
@@ -742,3 +743,187 @@ async def test_m8_the_connected_time_ends_before_the_teardown(  # noqa: PLR0913 
         await live.clock.advance(expected)
         await live.connected()
         await finish(live)
+
+
+# ---------------------------------------------------------------- M7: the kill reports what it saw (P.7b items 2-3)
+
+
+def _record_lock(monkeypatch: pytest.MonkeyPatch, client: MiniserverClient, name: str) -> list[bool]:
+    """Record, at every call of the auth machine's ``name`` input, whether ``_auth_lock`` was held."""
+    held: list[bool] = []
+    real = getattr(AuthMachine, name)
+
+    def watched(machine: AuthMachine, *args: Any, **kwargs: Any) -> Any:
+        held.append(client._auth_lock.locked())
+        return real(machine, *args, **kwargs)
+
+    monkeypatch.setattr(AuthMachine, name, watched)
+    return held
+
+
+def _gate(fake: FakeMiniserver, prefix: str) -> asyncio.Event:
+    """Hold the fake's answer to commands starting with ``prefix`` until the returned event is set."""
+    release = asyncio.Event()
+
+    async def held(command: str, args: tuple[str, ...], device: Any) -> None:
+        del command, args, device
+        await release.wait()  # the core answer follows (testing §5.4)
+
+    fake.add_handler(prefix, held)
+    return release
+
+
+async def test_m7_a_kill_waits_for_a_running_refresh_and_kills_the_refreshed_token(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real refresh holds the machine: the kill waits, then removes the token the refresh issued."""
+    async with asyncio.timeout(LIMIT):
+        clock = ManualClock()
+        client = make_client(fake, http, clock=clock)
+        clients.append(client)
+        tokens: list[str] = []
+        client.subscribe_events(
+            lambda event: tokens.append(event.token.token) if isinstance(event, TokenChanged) else None
+        )
+        await client.connect()
+        await client.start_updates()
+        ticks = _record_lock(monkeypatch, client, "on_tick")
+        release = _gate(fake, "jdev/sys/refreshjwt")
+        await clock.jump_wall(14 * 24 * 3600.0)  # past the refresh point
+        await eventually(lambda: "jdev/sys/refreshjwt" in _routes(fake))
+        kill = asyncio.create_task(client.kill_token())
+        await settle()
+        assert not kill.done()  # the refresh holds the machine
+        assert "jdev/sys/killtoken" not in _routes(fake)
+        release.set()
+        assert await kill is True
+        await client._barrier()
+        assert len(tokens) == 2  # the refresh finished first and issued the second token
+        assert tokens[-1] in fake.revoked_tokens  # the kill removed the refreshed token
+        assert tokens[0] not in fake.revoked_tokens
+        assert client.token is None
+        assert ticks
+        assert all(ticks)  # every tick was read under the auth lock
+
+
+@pytest.mark.parametrize("ending", [Fault.CLOSE_1011, Fault.GARBAGE_HEADER], ids=["close-1011", "no-close-code"])
+async def test_m7_a_kill_before_the_next_pass_authenticated_sends_nothing(
+    ending: Fault,
+    fake: FakeMiniserver,
+    http: aiohttp.ClientSession,
+    clients: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Between a new socket and its key exchange the kill carries nothing; the pass then logs in anew.
+
+    An ending without a close code (a lost stream) leaves the machine
+    ``AUTHENTICATED``: only the pass binding keeps the kill off the new socket.
+    """
+    async with asyncio.timeout(LIMIT * 4):
+        live = await start_live(fake, http, clients)
+        client = live.client
+        starts = _record_lock(monkeypatch, client, "start")
+        paused = asyncio.Event()
+        resume = asyncio.Event()
+        real = MiniserverClient._authenticate
+
+        async def held(self: MiniserverClient) -> None:
+            paused.set()
+            await resume.wait()  # the new socket is open; its key exchange waits
+            await real(self)
+
+        monkeypatch.setattr(MiniserverClient, "_authenticate", held)
+        await live.end_pass_with(ending)
+        mark = live.mark()
+        await live.back_off(1 * FACTOR)
+        await eventually(paused.is_set)
+        assert await client.kill_token() is False  # nothing was sent: no authenticated pass
+        assert live.routes_since(mark) == []  # no getkey on a socket before its key exchange
+        assert client.token is None
+        resume.set()
+        await live.connected()
+        routes = live.routes_since(mark)
+        assert "jdev/sys/killtoken" not in routes
+        assert "jdev/sys/getjwt" in routes  # the forgotten token is never presented again
+        assert "authwithtoken" not in [route.rsplit("/", 1)[-1] for route in routes]
+        assert starts == [True]  # the pass started the machine under the auth lock
+        await finish(live)
+
+
+async def test_m7_a_pass_ending_mid_kill_frees_the_lock_for_the_next_pass(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kill holds the lock on its key reply; the pass ends; the kill fails and the next pass proceeds."""
+    async with asyncio.timeout(LIMIT * 4):
+        live = await start_live(fake, http, clients)
+        client = live.client
+        starts = _record_lock(monkeypatch, client, "start")
+        fake.add_handler("jdev/sys/getkey2", lambda *_: None)  # the password login's key is not held
+        release = _gate(fake, "jdev/sys/getkey")
+        mark = live.mark()
+        kill = asyncio.create_task(client.kill_token())
+        await eventually(lambda: "jdev/sys/getkey" in live.routes_since(mark))
+        assert client._auth_lock.locked()
+        fake.inject(Fault.CLOSE_1011)  # the pass ends while the kill waits for its key
+        assert await kill is False
+        assert client.token is None
+        release.set()
+        await live.back_off(1 * FACTOR)
+        await live.connected()  # no deadlock: the next pass took the lock the kill released
+        routes = live.routes_since(mark)
+        assert "jdev/sys/killtoken" not in routes
+        assert "jdev/sys/getjwt" in routes
+        assert starts == [True]
+        await finish(live)
+
+
+async def test_m7_a_second_kill_sends_nothing_and_reports_false(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A machine with no token left carries no kill: ``False``, and no command at all."""
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        assert await client.kill_token() is True
+        mark = len(fake.sent)
+        assert await client.kill_token() is False
+        assert _ws_routes(fake, mark) == []
+
+
+async def test_m7_a_refused_kill_reports_false_and_forgets_the_token(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """``killtoken`` answered with another code than 200 is no acknowledgement (auth §4.8)."""
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        issued = client.token
+        assert issued is not None
+        fake.inject(Fault.LL_CODE_503, route="jdev/sys/killtoken")
+        assert await client.kill_token() is False
+        assert "jdev/sys/killtoken" in _routes(fake)  # it was sent, and refused
+        assert issued.token not in fake.revoked_tokens
+        assert client.token is None
+
+
+async def test_m7_a_kill_before_connect_forgets_the_constructor_token(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """No pass, no kill: the token handed to the constructor is forgotten and never presented."""
+    async with asyncio.timeout(LIMIT):
+        seed = make_client(fake, http)
+        await seed.connect()
+        stored = seed.token
+        assert stored is not None
+        await seed.close()
+        client = make_client(fake, http, token=stored)
+        clients.append(client)
+        assert await client.kill_token() is False
+        assert client.token is None
+        mark = len(fake.sent)
+        await client.connect()
+        routes = _ws_routes(fake, mark)
+        assert "jdev/sys/getjwt" in routes  # a password login, never the forgotten token
+        assert not any(route.endswith("authwithtoken") for route in routes)

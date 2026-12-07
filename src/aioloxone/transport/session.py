@@ -895,40 +895,60 @@ class MiniserverClient:
                 task.uncancel()  # a cancelled close() dropped the final delivery (§7.6 rule 4)
 
     async def kill_token(self) -> bool:
-        """Discard the token: the explicit entry-removal call (auth §4.8, transport §8.2).
+        """Remove the token: the explicit entry-removal call (auth §4.8, transport §8.2).
 
-        The one token command goes out under the same ``_auth_lock`` every pass
-        and refresh command takes, so a refresh in flight finishes first and the
-        kill sees the machine in ``AUTHENTICATED`` (review M7). Best-effort: any
-        reply completes it on our side, a transport failure is logged once, and
-        either way the machine's copy and :attr:`token` are forgotten, so a
-        later pass can never present a token the caller believes removed.
+        The whole call runs under ``_auth_lock``, the lock every auth-machine
+        input takes — a pass's start, a refresh tick, the kill and its failure
+        handling — so it never interleaves with a refresh or a re-authentication
+        (P.7b review items 2-3). ``killtoken`` is sent only on the current pass
+        once that pass has authenticated; then its own ``getkey`` precedes it
+        (auth §4.4a). In every case, sent or not, every local copy of the token
+        is forgotten afterwards — the machine's, :attr:`token`, and a
+        constructor token not adopted yet — so no later pass presents it.
 
-        ``close()`` never calls this.
+        ``close()`` never calls this, and the session stays supervised: a later
+        pass logs in anew with the password.
 
         Returns:
-            ``True`` when a ``killtoken`` was sent (its reply removed the
-            server-side entry), ``False`` when no socket could carry it — there
-            was no pass, or the machine was mid-refresh or mid-pass and has
-            forgotten its copy instead. The server-side entry then ages out on
-            its own (auth §4.8).
+            ``True`` only when ``killtoken`` was sent and answered ``Code 200``:
+            the Miniserver's acknowledgement, which is not a verified removal
+            (``Code 200`` proves nothing on its own [O], auth §4.8). ``False``
+            when nothing was sent — no authenticated pass, or no token — or the
+            kill was answered with another code, timed out or met a dead socket;
+            the server-side entry then ages out on its own (auth §4.8).
+        """
+        async with self._auth_lock:
+            acknowledged = False
+            try:
+                acknowledged = await self._send_kill()
+            except LoxoneError as exc:
+                _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
+            finally:
+                self._forget_tokens()
+            return acknowledged
+
+    async def _send_kill(self) -> bool:
+        """Send ``killtoken`` on the current authenticated pass; return whether it was acknowledged.
+
+        Called under ``_auth_lock``. A pass that has not authenticated — a new
+        pass still before its key exchange, or none — carries no kill, so the
+        machine is not asked (P.7b review item 3).
         """
         machine = self._machine
-        if machine is None:
-            self._token_data = None
+        if machine is None or self._channel is None or not self._pass_authenticated:
             return False
-        sent = False
-        try:
-            async with self._auth_lock:
-                actions = machine.request_kill(self._clock.now())
-                await self._drive(actions)
-                sent = True
-        except LoxoneError as exc:
-            _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
-            machine.forget_token()
-        finally:
-            self._token_data = None
-        return sent
+        actions = machine.request_kill(self._clock.now())
+        if not any(isinstance(action, Send) for action in actions):
+            return False  # no token, or a state that carries no kill: nothing goes out
+        reply = await self._drive(actions, watch="killtoken")
+        return reply is not None and _code_of(reply) == _CODE_OK
+
+    def _forget_tokens(self) -> None:
+        """Forget every local copy of the token: the machine's, :attr:`token` and the constructor's (§8.2)."""
+        if self._machine is not None:
+            self._machine.forget_token()
+        self._initial_token = None
+        self._token_data = None
 
     async def wait_ended(self) -> LoxoneError:
         """Wait for the current pass to end and return why (the supervisor's input).
@@ -1482,15 +1502,17 @@ class MiniserverClient:
         encrypted_key = rsa_encrypt_session_key(
             cast("RSAPublicKey", self._artifacts.public_key), self._artifacts.session_key
         )
-        token = None
-        if self._initial_token is not None and machine.token is None:
-            # The constructor's token is adopted once. From then on the machine
-            # holds the session's token across passes; a token it dropped as dead
-            # (auth §4.7) is never re-adopted from the constructor on a later pass.
-            token = Token.from_data(self._initial_token)
-            self._initial_token = None
-        actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
         async with self._auth_lock:
+            # Adoption and start belong to the serialised machine (P.7b review
+            # item 3): a kill or refresh in flight finishes before the pass resets it.
+            token = None
+            if self._initial_token is not None and machine.token is None:
+                # The constructor's token is adopted once. From then on the machine
+                # holds the session's token across passes; a token it dropped as dead
+                # (auth §4.7) is never re-adopted from the constructor on a later pass.
+                token = Token.from_data(self._initial_token)
+                self._initial_token = None
+            actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
             await self._drive(actions)
         if not self._pass_authenticated:
             # Every §4.10 row that ends the auth phase without a Fail emits Authenticated;
@@ -1498,13 +1520,17 @@ class MiniserverClient:
             message = "authentication did not complete"
             raise LoxoneConnectionError(message)
 
-    async def _drive(self, actions: list[Send | Emit | Fail]) -> None:
+    async def _drive(self, actions: list[Send | Emit | Fail], *, watch: str | None = None) -> ParsedReply | None:
         """Run the machine's actions in order, feeding each reply back (auth §4.10).
+
+        Called under ``_auth_lock`` only. ``watch`` names a command word whose
+        last reply is returned (``None`` when it was never answered).
 
         Raises:
             LoxoneError: the error of a ``Fail`` action.
         """
         machine = cast("AuthMachine", self._machine)
+        watched: ParsedReply | None = None
         queue: deque[Send | Emit | Fail] = deque(actions)
         while queue:
             action = queue.popleft()
@@ -1519,12 +1545,15 @@ class MiniserverClient:
                 more = machine.on_timeout(self._clock.now())
             else:
                 more = machine.on_reply(reply, self._clock.now())
+                if watch is not None and commands.command_word_of_control(action.command) == watch:
+                    watched = reply
             for diagnostic in machine.diagnostics:
                 _LOGGER.debug("auth machine diagnostic: %s", diagnostic)
             queue.extendleft(reversed(more))
         if machine.weak_password and not self._weak_password_logged:
             self._weak_password_logged = True
             _LOGGER.warning("the Miniserver reports this user's password as weak; change it in Loxone Config")
+        return watched
 
     @staticmethod
     def _form_of(action: Send) -> Form:
@@ -1558,9 +1587,10 @@ class MiniserverClient:
             if delay > 0:
                 await self._clock.sleep(delay)
                 continue
-            actions = machine.on_tick(self._clock.now())
             async with self._auth_lock:
-                await self._drive(actions)
+                # The tick is an input of the serialised machine (P.7b review item 3):
+                # read under the lock, it can never land between a kill's two steps.
+                await self._drive(machine.on_tick(self._clock.now()))
             if machine.next_refresh == due:
                 await self._clock.sleep(tuning.KEEPALIVE_INTERVAL)
 

@@ -796,17 +796,15 @@ class AuthMachine:
         return self._note("input-in-wrong-state")
 
     def forget_token(self) -> list[Action]:
-        """Discard the machine's token copy after a kill that could not be sent (transport §8.2, review M7).
+        """Discard the machine's token copy: the last step of every kill (transport §8.2, review M7).
 
-        ``request_kill`` answers ``input-in-wrong-state`` when the machine is
-        mid-refresh or mid-pass; the transport has no socket to carry the kill
-        in that case either, so the entry ages out on the server (auth §4.8).
-        The copy still held here must not survive as the next pass's
-        ``authwithtoken`` credential, which would present a token the caller has
-        removed. The state is left as it is — a running refresh finishes and its
-        reply is dropped, because the copy it would adopt is gone. On a machine
-        that already dropped its copy this is the no-op transition of
-        ``idle.kill-requested``; otherwise it is ``failed.kill-requested``.
+        The transport calls it after each kill, sent or not — no authenticated
+        pass, a state that carries no kill, a refused or failed ``killtoken``
+        — so the entry ages out on the server (auth §4.8) and the copy never
+        survives as the next pass's ``authwithtoken`` credential, which would
+        present a token the caller has removed. The state is left as it is. On
+        a machine that already dropped its copy this is the no-op transition
+        of ``idle.kill-requested``; otherwise it is ``failed.kill-requested``.
 
         Returns:
             The same actions as ``request_kill`` on a token-less machine: an
