@@ -37,7 +37,7 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
-from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number
+from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number, whole_number_argument
 from .inputs import Switch, digital_value_is_on
 
 __all__ = [
@@ -798,16 +798,19 @@ def lightscene_active_scene_option(value: object, options: tuple[str, ...], raw_
 def lightscene_scene_command(scene_number: int) -> str:
     """Activate a scene by **number** — the documented argument [D §LightsceneRGB 4268-4269].
 
-    A negative scene number belongs to no numbering this document knows, so it
-    refuses with ``argument_out_of_range`` instead of sending it (README
-    §Arguments out of range); the library does not know the block's scene list
-    from ``details`` alone, so membership is the caller's view
-    (:meth:`LightsceneRGB.scene_options`).
+    A scene id is an **enumeration** of whole numbers (README §Arguments out of
+    range), so the argument passes the layer's counted gate before anything
+    else looks at it: a value that is not a whole number — text, a fraction,
+    ``nan``, an infinity, a boolean, a container — refuses with
+    ``argument_out_of_range`` instead of reaching the wire, and a negative
+    number belongs to no numbering this document knows, so it refuses on the
+    same word (backlog L.5e: the bare sign check used to raise a ``TypeError``
+    for a text argument and spell a fraction onto the wire).  The library does
+    not know the block's scene list from ``details`` alone, so membership is
+    the caller's view (:meth:`LightsceneRGB.scene_options`).
     """
-    if scene_number < 0:
-        msg = f"scene number {scene_number} is negative"
-        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
-    return format_wire_number(scene_number)
+    whole = whole_number_argument(scene_number, minimum=0)
+    return format_wire_number(whole)
 
 
 def lightscene_scene_command_by_name(name: str) -> str:
