@@ -447,3 +447,133 @@ log line's content, the state-value cut-off at subscribe time, and
 `docs/spec/contract-pending.md` under CG-P6-1, "P.6b addendum". None moves
 a public name or signature. The cut-off restores for state values what
 0.1.0's inline delivery did.
+
+# P.6c — final fix round after the P.6b review
+
+Brief: `opencode/P.6c-prompt.md` (owner ruling 2026-12-06: last round, items
+1–4 of `P.0/reports/P.6b-review.md` only). Base `88b6425`; commits only
+added, no rebase or amend. Items 5, 6 (pre-existing) and 7 are left for the
+backlog, untouched.
+
+## P.6c.1 Items → commits → tests
+
+All tests are in `tests/transport/test_session_lifecycle.py`, each under
+`asyncio.timeout(LIMIT)`.
+
+| Item | Commit | Change | Test |
+|---|---|---|---|
+| 1 CRITICAL: the failing-callback label called into the callback | `b8f8afd` | `_callback_name` reads only static metadata: a plain function by `__code__.co_qualname`, a bound method by `__func__`, an exact `functools.partial` by `.func`, anything else by `type(obj)` through `type`'s own `__module__`/`__qualname__` getters (no metaclass or `__getattr__` runs). Only exact `str` names are used; anything else is `<unnamed>`. The error type is named the same way. `_log_failure` can no longer raise, so one subscriber's description never skips another or ends the dispatcher. | `test_c1_describing_a_failing_callback_never_calls_into_it`: a callable whose `__getattr__` raises with the token, plus a callback raising an error type whose metaclass raises with the token on any name lookup. Asserts no `marker-`/token text in any logger (asyncio's included, after `gc.collect()`), that the healthy sibling got `TokenChanged`, and that the dispatcher survived and delivered a later event. |
+| 2 One owner for the boot through the 401 handoff | `5a994dd` | `_Bootstrap.runners` counts the `run()` participants (a cancelled joiner removes itself). `_settle_boot` keeps a `LoxoneInvalidCredentialsError` bootstrap published while a runner takes part. `run()` releases it (`_release_boot`, in a `finally`) only after its grace supervisor is published. A `connect()` in that window joins and raises the judged verdict. | `test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap`: `_settle_boot` is wrapped so a `connect()` task is created at the outcome's publication, and every HTTP phase after the first is gated. Asserts that the third caller ended with a `LoxoneError`, that one HTTP phase ran, that there is one `aioloxone-session` task and the state is `CONNECTING`, and that after `close()` `run()` returns and no task is left. |
+| 4 A stopped dispatcher must unwind before the next delivers | `ef61641` | `_stop_dispatch(latch=False)` keeps the cancelled dispatcher in `_retired` until it ends. `_dispatch` first waits for every retired dispatcher. Its exit handler releases queued markers only when its generation is still current. | `test_c4_a_stopped_dispatcher_unwinds_before_the_retry_delivers`: the first arm's callback is held in its cancellation cleanup. The retry `connect()` (new structure marker) queues a `StructureChanged`, held by another subscriber. Asserts nothing of the retry is delivered before the old callback unwound, the order is `old unwound`, `retry delivery`, and the retry's `connect()` stays pending behind the held delivery. |
+| 3 HA shutdown needs an awaited owner | `674ffcf` | Library side: `close()` is the awaitable a host owns. transport §7.6 gains rule 6 ("the awaited shutdown"), rule 1 drops the claim that cancelling `run()` alone leaves nothing behind, §1.3 names the retired dispatcher, `docs/contract.md` §Lifecycle gains one bullet, and the `close()` docstring says the same. No new public name: `close()` already waited for the pass, the socket close and the dispatcher. Item 4's wait extends that to a dispatcher still unwinding. The integration change is in P.6c.4. | `test_c3_an_awaited_close_is_the_shutdown_owner` (the socket close of the live pass held; `close()` pending until released, then `CLOSED`, no `aioloxone-*` task, `run()` done). `test_c3b_close_awaits_a_stopped_dispatcher_still_unwinding` (a `close()` while a cancelled first arm's callback is in its cleanup stays pending; afterwards no `aioloxone-*` task). |
+
+`CHANGELOG.md` `## Unreleased` gained one entry per item (in `674ffcf`). The
+P.6b sentence saying Home Assistant's shutdown "no longer finds a delivery
+task behind" is corrected.
+
+## P.6c.2 Non-vacuity
+
+Red first, the new tests with `src/aioloxone/transport/session.py` from
+`88b6425`:
+
+* `test_c1_…`: FAILED (the sibling never saw `TokenChanged`; asyncio logged
+  "Task exception was never retrieved").
+* `test_c2_…`: FAILED (`condition never held`: the third `connect()` sat in a
+  second bootstrap's gated HTTP phase; the teardown could not close it).
+* `test_c3_…`: **passed on `88b6425`**. It pins behaviour `close()` already
+  had. The gap the review found is that the host never awaits `close()`
+  (P.6c.4), not `close()` itself.
+* `test_c3b_…`: FAILED (`assert not stopping.done()`: `close()` returned
+  while the stopped dispatcher still ran).
+* `test_c4_…`: FAILED (`assert ['retry delivery'] == []`).
+
+Reverting each part of the fix on top of the final code:
+
+* Non-vacuous: reverting the bootstrap hold in `_settle_boot` (always
+  `self._boot = None`) fails `test_c2_a_connect_in_the_401_handoff_joins_the_bootstrap`.
+* Non-vacuous: reverting the wait for retired dispatchers in `_dispatch`
+  fails `test_c4_…` (`assert ['retry delivery'] == []`).
+* Non-vacuous: reverting the generation guard on `_release_markers` in
+  `_dispatch`'s exit handler fails `test_c4_…` (`assert not True`: the
+  retry's `connect()` returned behind a held delivery).
+* Non-vacuous: reverting `_callback_name` to the dynamic `getattr` lookup
+  (the `88b6425` code) fails `test_c1_…`.
+
+`test_r1_…` (P.6b) still passes. The error type in the log line keeps its
+bare qualname (`raised ValueError`).
+
+## P.6c.3 Gates (run in this session on `674ffcf`)
+
+```
+$ uv --directory ~/github/wt/P.6/aioloxone run --frozen pytest -q -p no:cacheprovider     # run 1
+4020 passed in 494.85s (0:08:14)
+$ (same, run 2)
+4020 passed in 513.83s (0:08:33)
+$ uv run --frozen python scripts/check_coverage.py
+  95.58 %  src/aioloxone/transport/session.py  (statements 1224, missing 34)
+check_coverage: OK - all 62 modules are above 95.00 %.
+$ uv run --frozen mypy
+Success: no issues found in 183 source files
+$ uv run --frozen ruff check
+All checks passed!
+$ uv run --frozen ruff format --check
+184 files already formatted
+$ uv run --frozen prek run --all-files
+check yaml / json / toml / broken symlinks / large files / private key ...... Passed
+fix end of files / trim trailing whitespace ................................. Passed
+ruff check / ruff format / Detect hardcoded secrets / mypy --strict ......... Passed
+protected files / guard parity / agent files in sync / agent files meta test  Passed
+provenance gate (report-only until WP-R R.3) ................................ Passed
+pytest (fast subset, no network) ............................................ Passed
+$ PROVENANCE_TARGETS="src tests" PROVENANCE_ALLOWLIST=~/github/wt/P.1/prov/allowlist-final.toml \
+    uv run --frozen --no-sync scripts/provenance/run_gate.sh
+  scan similarity: ran, flagged 0
+  scan citations: ran, flagged 18
+```
+
+Similarity is **0 flagged**. The 18 citation hits are the same pre-existing
+ones as in §4 and P.6b.3. Of the 15 the gate prints, 14 are in `tests/r3/`
+and 1 is in `tests/meta/test_guard_budget.py`; the other 3 are cut off by
+the gate's own summary ("re-run with --all"). `session.py` and
+`test_session_lifecycle.py` report `ok`. Every commit also passed the
+pre-commit hook. The first try of `674ffcf` was refused by its mypy hook
+(a narrowed `state` comparison in C3), fixed, then committed. I did not run
+the integration suite: this brief does not list it, and its item-3 change
+belongs to the integration repo.
+
+## P.6c.4 Note for the orchestrator: the integration side of item 3
+
+Do not edit from here; this is for an integration package. Home Assistant
+cancels the entry's background `run()` task at shutdown and does not await
+it, so the entry must own an awaited `close()` in a stop listener that
+Core awaits. In `custom_components/loxone_miniserver/__init__.py`,
+`async_setup_entry`, next to the existing `entry.async_on_unload(session.close)`:
+
+```python
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event
+
+    async def _async_close_session(_event: Event) -> None:
+        await session.close()  # aioloxone transport §7.6 rule 6: the awaited shutdown
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close_session))
+```
+
+The exact call that must be awaited is **`await session.close()`**, from
+the `EVENT_HOMEASSISTANT_STOP` listener, not from a callback of the session.
+The regression test belongs in the integration's `tests/test_entry.py`, as
+the review asks: hold the pass's socket close, run `hass.async_stop()`, and
+assert at that boundary that `session.state is ConnectionState.CLOSED` and
+no `aioloxone-*` task is alive. The note in P.6b.4 that the shutdown "needs
+no integration change" is withdrawn.
+
+## P.6c.5 Not done, and why
+
+* Items 5, 6 (pre-existing) and 7: backlog, per the owner's ruling; untouched.
+* No new library API for item 3. `close()` already is the awaitable a host
+  needs, and adding a second one would split the contract. The change is
+  the documented rule, its tests, and item 4's wait.
+* No owner patch: no protected path was needed.
+* `docs/contract.md` gains one §Lifecycle bullet beyond the CG-P6-1 ruled
+  text. It is listed under "P.6c addendum" in `docs/spec/contract-pending.md`
+  for the owner's review and moves no public name or signature.
