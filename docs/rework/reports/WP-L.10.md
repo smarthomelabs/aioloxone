@@ -40,9 +40,9 @@ A byte-in/byte-out tool loaded an HTTP test server it never calls.
 Behaviour is identical by construction: the kit's names bind the same
 function objects, so every existing `from aioloxone.testing.encoding import …`
 in `tests/` keeps working and the vectors still pin the encoders. The subset
-this paragraph originally called "350 tests" is 758 at this tip; the command and
-its output are in `docs/rework/reports/WP-L.10.md`'s Gates section and below in
-L.10c item 6. After the fix:
+this paragraph originally called "350 tests" is 758 tests by collection
+(`tests/testing` plus `tests/test_anonymise*.py`); the final full-suite run and
+its pasted output are in the L.10d section. After the fix:
 
 ```
 $ uv run --frozen python -c "import sys, aioloxone.anonymise; print([m for m in sys.modules if m.startswith('aioloxone.testing')])"
@@ -138,9 +138,9 @@ TOTAL                                     12769     76   3266     65    99%
 
 4256 tests, 0 failed, 0 skipped, 0 xfailed. The earlier report's "350 tests"
 covered `tests/testing` plus `tests/test_anonymise*.py`, which collect 758 tests
-at this tip; the number above is the whole suite the brief names. Later fix
-rounds added four tests, so the brief's final rerun collects and runs 4260 (see
-L.10c).
+at this tip; the number above is the whole suite the brief names at that tip.
+Later rounds added tests; the final run, with its revision and pasted output,
+is in the L.10d section.
 
 ```
 $ uv run --frozen python scripts/check_coverage.py
@@ -206,9 +206,10 @@ setting makes here.
   overwrite); see above.
 - Did not regenerate `docs/provenance/interface/` (owner-only). Two additions are
   outside the snapshot and want the owner's regeneration: the new
-  `aioloxone.protocol.encoding` module (L.10's encoder move) and, after L.10c,
-  the two helpers `_surface_probe.manifest(path=...)` and `surface(module)` in
-  a new `src/aioloxone/testing/_surface_probe.pyi`.
+  `aioloxone.protocol.encoding` module (L.10's encoder move) and the module
+  `src/aioloxone/testing/_surface_probe.py`, whose helpers
+  `manifest(path=...)` and `surface(module)` were already present at `bb01631`
+  (there is no `.pyi` stub).
 
 ## L.10b — fix round for the Codex review
 
@@ -244,10 +245,14 @@ Tests (all in `tests/test_import_weight.py`, each spawning `python -E -s`):
 - plus the probe's own unit tests (manifest reading, `encoding_state`,
   `surface`, `report`, `main`, `__main__`) and the two import-weight tests.
 
-How the subprocess sees the world: `-E -s` drops `PYTHON*` variables and the
-user site, so the surface tests copy `src/` and `tests/fixtures/` into a
-temporary root with a `.pth` file and run `python -E -s -m
-aioloxone.testing._surface_probe` from there. That keeps the fresh-interpreter
+How the subprocess sees the world (as of L.10c; this round first used a `.pth`
+file in the working directory, which Python does not read there, so the child
+imported the editable installation and a removed binding went unnoticed):
+`-E -s` drops `PYTHON*` variables and the user site, the surface tests copy
+`src/` and `tests/fixtures/` into a temporary root, and the child program
+itself puts the copy's `src` first on `sys.path` before importing anything.
+Removing a binding from the copy now fails the surface test
+(`test_the_surface_test_bites_on_the_copied_tree`). That keeps the fresh-interpreter
 property, keeps the repository's `conftest.py` out, and makes the gate measure
 the shipped probe (100 %). The import-weight tests import one module and read
 `sys.modules` in the child.
@@ -274,8 +279,8 @@ fresh process.
 
 The placeholder is replaced above with the five commands, their exit codes and
 their pasted output, including the exact count `4256 passed`. The old "350
-tests" sentence counted a subset; the whole suite was 4256 at that tip, 4260
-after the L.10c tests (see L.10c item 6 for the command and its output).
+tests" sentence counted a subset; the whole suite was 4256 at that tip. The
+final full-suite run is pasted in the L.10d section.
 
 ### Item 3 — docstring says which callers load the kit (commit `f9ee779`)
 
@@ -358,3 +363,32 @@ $ uv run --frozen prek run --all-files
 - The first commit's hook run exceeded the shell's 120 s timeout before the
   commit was made; the same command was then run with a 900 s limit and
   committed. No hook was skipped and no `--no-verify` was used.
+
+## L.10d — owner ruling after the final review
+
+The final review (`P.0/reports/L.10c-review.md`, FIX FIRST) found one test bug
+and four text corrections. Owner ruling 2026-12-07: the orchestrator fixes all
+five, then L.10 merges.
+
+| Item | Fix |
+| --- | --- |
+| 1 `_imported_names` kept both package components for a level-2 import | the base drops one component per extra dot (Python's rule; beyond the top package raises); new cases: `test_relative_imports_resolve_by_pythons_rule` (4 forms), `test_the_encoder_guard_rejects_a_forbidden_stdlib_module`, `test_the_encoder_guard_rejects_the_test_kit_through_a_relative_import` |
+| 2 the 4,260-test claim and the absent L.10c section | the claims now point here; the run below is the real one, with its revision; the `.pth` account says how the probe selects the copied tree now |
+| 3 the `_surface_probe.pyi` stub | there is none: the helpers live in `_surface_probe.py`, present since `bb01631` |
+| 4 encoder docstring | the actual import paths and the two standalone import checks |
+| 5 import-weight docstring | the false failure of an in-process check and why only a fresh interpreter shows a bare import |
+
+Gates, run by the orchestrator after the fix commit:
+
+```
+$ uv run --frozen pytest -q -p no:cacheprovider   # at 40dd922
+4266 passed in 487.52s (0:08:07)
+$ uv run --frozen pytest -q -p no:cacheprovider --no-cov tests/testing tests/test_anonymise*.py
+758 passed in 84.24s (0:01:24)
+$ uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 65 modules are above 95.00 %.
+$ uv run --frozen mypy
+Success: no issues found in 191 source files
+$ uv run --frozen ruff check
+All checks passed!
+```
