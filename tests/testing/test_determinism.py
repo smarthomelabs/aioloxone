@@ -69,11 +69,11 @@ async def test_without_a_seed_two_fakes_differ(make_fake: Callable[..., Awaitabl
 
 
 def test_the_rsa_key_pair_is_generated_once_per_seed() -> None:
-    """§1.4 stays a pure function of the seed, but the mint is cached (m28).
+    """§1.4 stays a pure function of the seed, but the mint is shared (m28, L.7d).
 
-    One seed yields one key pair — so one seed pays the 50-200 ms
-    generation once per cache window, not once per fake (bounded by the
-    cache size, see ``_cached_rsa_key``); no seed is never cached, because
+    One seed yields one key pair, minted once for the whole process: the
+    mint's lock and cache live per seed at module level (see ``_seeded_key``),
+    so every fake of a seed reads the same pair. No seed is never cached —
     §1.4's point is that an unseeded fake mints fresh values every time.
     """
     assert _rsa_key(_SeededStream(7)) is _rsa_key(_SeededStream(7))
@@ -246,3 +246,147 @@ async def test_an_app_served_without_start_prepares_the_key_off_the_loop(
         assert len(mints) == 1
     finally:
         await runner.cleanup()
+
+
+# ------------------- L.7d item 2: one cold mint per seed, shared across fakes (testing §1.4)
+
+
+async def test_two_cold_fakes_on_one_seed_started_together_mint_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L.7d item 2: two fakes on one cold seed mint once, however they overlap.
+
+    The L.7c lock guarded each fake's own mint, so two same-seed fakes
+    started together could both miss the cache and mint two objects with
+    equal material. The cold mint's lock and cache live per seed at module
+    level, so the second start waits for the first worker's pair.
+    """
+    mints: list[threading.Thread] = []
+    minting = threading.Event()
+    release = threading.Event()
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        if not minting.is_set():
+            minting.set()
+            release.wait(timeout=30)
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    seed = 20261210
+    first = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    second = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    try:
+        starts = [asyncio.create_task(first.start()), asyncio.create_task(second.start())]
+        assert await asyncio.to_thread(minting.wait, 30)
+        threading.Timer(0.5, release.set).start()  # the mint stays open for the second worker
+        await asyncio.gather(*starts)
+        assert len(mints) == 1
+        assert mints[0] is not loop_thread
+        assert first.public_key_pem == second.public_key_pem
+    finally:
+        release.set()
+        await asyncio.gather(first.stop(), second.stop())
+
+
+async def test_a_sync_read_on_a_second_fake_waits_for_the_cold_mint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L.7d item 2, reader ordering: a key read on a second fake during another
+    fake's cold start waits for the mint instead of minting a second pair.
+
+    On the per-fake lock of L.7c the read missed the cache while the first
+    fake's worker was still inside the mint, and minted a second object with
+    equal material on the calling thread. The mint is registered per seed
+    before the start yields, so the read sees it and waits.
+    """
+    mints: list[threading.Thread] = []
+    minting = threading.Event()
+    release = threading.Event()
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        if not minting.is_set():
+            minting.set()
+            release.wait(timeout=30)
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    loop_thread = threading.current_thread()
+    seed = 20261211
+    first = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    second = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    try:
+        start_task = asyncio.create_task(first.start())
+        assert await asyncio.to_thread(minting.wait, 30)
+        threading.Timer(0.5, release.set).start()
+        pem = await asyncio.to_thread(lambda: second.public_key_pem)
+        await start_task
+        assert len(mints) == 1
+        assert mints[0] is not loop_thread
+        assert pem == first.public_key_pem
+    finally:
+        release.set()
+        await asyncio.gather(first.stop(), second.stop())
+
+
+async def test_a_cold_sync_read_before_a_same_seed_start_mints_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reader-first ordering: a synchronous read on a cold seed mints on its
+    calling thread — the documented fallback for a never-started fake — and a
+    same-seed start afterwards keeps that pair, so one mint serves both fakes.
+
+    Passes on the L.7c code as well; it pins the reader-first ordering that
+    the shared mint has to keep.
+    """
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    seed = 20261213
+    reader = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    pem = reader.public_key_pem  # the documented synchronous fallback mints here
+    starter = FakeMiniserver(FakeMiniserverConfig(seed=seed))
+    await starter.start()
+    try:
+        assert len(mints) == 1
+        assert starter.public_key_pem == pem
+    finally:
+        await starter.stop()
+
+
+async def test_a_cancelled_start_leaves_the_seed_mint_usable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A start cancelled before its worker mints must not wedge the seed's mint.
+
+    The claim is withdrawn when a start ends without its worker running, so a
+    later key read mints the pair itself instead of waiting forever, and the
+    fake can still be started afterwards.
+    """
+    mints: list[threading.Thread] = []
+    real_build = _build_rsa_key
+
+    def spy(stream: _SeededStream) -> rsa.RSAPrivateKey:
+        mints.append(threading.current_thread())
+        return real_build(stream)
+
+    monkeypatch.setattr("aioloxone.testing.server._build_rsa_key", spy)
+    fake = FakeMiniserver(FakeMiniserverConfig(seed=20261214))
+    start_task = asyncio.create_task(fake.start())
+    await asyncio.sleep(0)  # let start() run to its first await, the mint claim
+    start_task.cancel()
+    await asyncio.gather(start_task, return_exceptions=True)
+    pem = await asyncio.wait_for(asyncio.to_thread(lambda: fake.public_key_pem), 30)
+    assert len(mints) == 1  # the worker or, after the withdrawal, the read minted it
+    try:
+        await fake.start()
+        assert fake.public_key_pem == pem
+    finally:
+        await fake.stop()
