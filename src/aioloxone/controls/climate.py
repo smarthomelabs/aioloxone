@@ -1153,7 +1153,7 @@ class VentilationPreset:
 
     index: int
     name: str
-    interval_seconds: int
+    interval_seconds: int | None
     speed_percent: int | None
     speed_changeable: bool
     mode_ids: tuple[int, ...]
@@ -1173,7 +1173,12 @@ def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, 
 
     A profile with no recorded speed value reports ``None`` for it while
     `speed_changeable` stays false — data the UI must respect, not an error
-    [S ventilation.md §Improvements].
+    [S ventilation.md §Improvements]. The interval is read the same way: one
+    the file does not state as whole seconds — a fraction, an infinity, NaN, a
+    boolean, text or nothing — is ``None``, *unreadable*, and never ``0``,
+    which on the wire is the stop form `setTimer/0` [D §Ventilation 6106-6107;
+    README §Value reading rule 3; review P.11b item 3]. A whole interval keeps
+    every digit, past ``2**53`` too.
     """
     profiles: list[VentilationPreset] = []
     for index, record in enumerate(_as_list(details.get("timerProfiles"))):
@@ -1183,7 +1188,7 @@ def ventilation_presets(details: Mapping[str, Any]) -> tuple[VentilationPreset, 
             VentilationPreset(
                 index=index,
                 name=text_or_none(data.get("name")) or "",
-                interval_seconds=as_whole_number(data.get("interval")) or 0,
+                interval_seconds=as_count(data.get("interval")),
                 speed_percent=as_whole_number(speed.get("value")),
                 speed_changeable=_flag_or_false(speed.get("enabled")),
                 mode_ids=tuple(
@@ -2688,7 +2693,9 @@ class Ventilation(Control):
         [D §Ventilation 6098-6105 + I]. A profile that records **no** speed has no
         value to send, and `setTimer` offers no sentinel for "unchanged": the
         builder refuses rather than invent 0 %, which would read back as an
-        explicit off [D §Ventilation 6098-6105 + S].
+        explicit off [D §Ventilation 6098-6105 + S]. A profile whose interval is
+        unreadable refuses for the same reason: sending 0 would be the stop form,
+        not the profile's timer (review P.11b item 3).
         """
         if preset.index not in {known.index for known in self.presets}:
             _refuse("preset", preset.index)
@@ -2703,6 +2710,8 @@ class Ventilation(Control):
                 _refuse("mode_id", mode_id)
         if preset.speed_percent is None:
             _refuse("speed_percent", preset.speed_percent)
+        if preset.interval_seconds is None:
+            _refuse("interval_seconds", preset.interval_seconds)
         return ventilation_timer_command(preset.interval_seconds, preset.speed_percent, identifier, preset.index)
 
     def command_automatic(self) -> str:

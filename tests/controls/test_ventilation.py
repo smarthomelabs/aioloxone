@@ -92,6 +92,44 @@ def _block(**details: Any) -> Ventilation:
     return control
 
 
+@pytest.mark.parametrize(
+    "interval_text", ["90.5", "1e-13", "Infinity", "-Infinity", "NaN", "true", "false", '"soon"', "null"]
+)
+def test_a_parsed_preset_never_turns_an_unreadable_interval_into_zero(interval_text: str) -> None:
+    """An interval the structure file does not state as whole seconds is *unreadable*, not 0.
+
+    Review P.11b item 3: ``interval=90.5`` (and a tiny fraction, both
+    infinities, NaN and both booleans) parsed to ``interval_seconds == 0``, and
+    ``command_preset`` then built ``setTimer/0/50/2/0`` — the documented *stop*
+    form [D §Ventilation 6106-6107] — for a profile that asked for a timer.
+    The preset now carries ``None`` and its write path refuses, the same way a
+    profile with no recorded speed refuses [README §Value reading rule 3].
+    """
+    profile = json.loads(
+        '{"name": "Odd", "interval": ' + interval_text + ', "speed": {"value": 50, "enabled": true},'
+        ' "modes": [2], "defaultMode": 2}'
+    )
+    block = _block(modes=[{"id": 2, "name": "Two"}], timerProfiles=[profile])
+    (preset,) = block.presets
+    assert preset.interval_seconds is None
+    _refusal(lambda: block.command_preset(preset))
+
+
+def test_a_parsed_preset_keeps_a_large_whole_interval_exact() -> None:
+    """A whole interval past ``2**53`` keeps its low bit from the structure file to the wire."""
+    exact = 2**53 + 1
+    profile = json.loads(
+        '{"name": "Long", "interval": ' + str(exact) + ', "speed": {"value": 50, "enabled": true},'
+        ' "modes": [2], "defaultMode": 2}'
+    )
+    block = _block(modes=[{"id": 2, "name": "Two"}], timerProfiles=[profile])
+    (preset,) = block.presets
+    assert preset.interval_seconds == exact
+    assert block.command_preset(preset) == f"setTimer/{exact}/50/2/0"
+    zero = _block(modes=[{"id": 2, "name": "Two"}], timerProfiles=[{**profile, "interval": 0}])
+    assert zero.command_preset(zero.presets[0]) == "setTimer/0/50/2/0", "a stated 0 is still 0"
+
+
 def test_synthetic_ids_use_the_device_shape() -> None:
     """The ids this file mints are Loxone's printable 8-4-4-16 device shape [SR-4.3]."""
     assert OBJECT_ID_RE.fullmatch(_UUID), _UUID
@@ -363,7 +401,7 @@ def test_presets_are_the_blocks_own_timer_profiles() -> None:
     assert comfort.mode_ids == (0, 1, 2, 3)
     assert comfort.use_case == ""
     broken = presets[3]
-    assert broken.interval_seconds == 0
+    assert broken.interval_seconds is None, "no interval is unreadable, never the stop form 0 (review P.11b item 3)"
     assert broken.speed_percent is None
     assert broken.mode_ids == ()
     assert broken.default_mode is None
