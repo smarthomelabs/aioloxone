@@ -8,8 +8,224 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Security
+
+- `aioloxone record` no longer gives away where the house is. The sunrise and
+  sunset times in a recording, read beside its date, place a house to a few
+  tens of kilometres; they, the Miniserver's local clock and any other
+  sunrise, sunset, dawn, dusk, sun-position or time-zone state now read `0`
+  (a pseudonym in the text table), and the anonymiser's self-check refuses an
+  entry where one survived. The recording `tests/corpus/house-2026-11-11`,
+  made before this fix, carries those two values and is inside the 0.1.0
+  sdist on PyPI; an owner patch leaves it out of future sdists, and it is
+  retired with 0.1.1 (see below).
+- The anonymiser is now default-deny in the whole structure file, not only in
+  `msInfo`. A key, text or number it does not know as part of the Loxone
+  structure format is replaced (a pseudonym, or `0` for a number) instead of
+  passing through, so a name typed into a free-text field, a host name, a
+  token, a `user=`/`pass=` pair, a street address or a phone number stored as
+  a number no longer reaches a recording. A control's `details` block (where a
+  camera keeps its user and password) is dropped by the anonymiser itself.
+  Known room, category and control names are now found in any case and from
+  two characters on. Recordings made with the new rules say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "3"}`; the
+  anonymised structure keeps fewer fields than before.
+- A number in the structure is kept only where the record that holds it
+  uses that key for a protocol number (a room's or control's rating, a
+  control's restriction bits, a category's colour, the id of a weather
+  field, timer or mode, a statistic's frequency). Every number of `caller`,
+  `mailer`, `mediaServer` and of a section the anonymiser does not know now
+  reads `0`, so a phone number or a coordinate stored under a key called
+  `id`, `color` or `frequency` no longer reaches a recording. (The first
+  version of this entry claimed that already; it was not true for those
+  key names.)
+- A recording no longer keeps text that looks like a coordinate
+  (`51.0543`, `51,0543`, `51.05, 3.72`): it is replaced wherever it is
+  written, and the self-check refuses it. Ordinary measurements (`21.5 °C`,
+  `1013 hPa`) and clock times are kept, and so is the weather forecast.
+- Location states are found in more spellings: `sun_rise`, `dayLength`,
+  `solarNoon`, `localTime`, `gmtOffset`, `lat`/`lon` and the German and
+  Dutch words for sunrise, sunset and dusk now read `0` as well.
+- A state name or sub-control key that holds one of your room, category or
+  control names is replaced; an icon, a control or category type and a
+  weather label are kept only in their documented forms (a surname or a
+  token in those places is replaced, and so is a control type the library
+  does not know or a category type outside the four documented ones).
+- The anonymiser now works from a schema of the structure file instead of
+  rules about key names. Three review rounds showed the old rules leaking:
+  a phone number survived under `frequency` in a room or a nested object,
+  a private word survived as a state name once it was used twice, and an
+  icon field kept any lower-case word. Now a key the structure spec does
+  not describe at that place is removed together with its value, at any
+  depth (unknown sections, `caller`, `mailer`, `mediaServer`, `times`,
+  `modes`, `autopilot`, `roomGroups` included); a number is kept only in
+  its documented range (a rating 0 to 10, restriction bits 0 to 63, a
+  statistic frequency 0 to 12, …); a state name is kept only when the
+  controls spec documents it for that control's type, even if the type
+  occurs once; and an icon only as a custom `Icons/<uuid>.png`. The
+  self-check validates the written structure against the same schema.
+  Value-table numbers and text-table texts of states the spec does not
+  document now read `0` or a pseudonym. Recordings made with these rules
+  say anonymiser version `4`; they keep fewer fields and state names than
+  before, while every control, room and category whose id is schema-valid
+  stays.
+- Coordinates are found in more spellings, the same way when anonymising
+  and when checking: with leading zeros (`0013,1275`), with a degree sign or
+  minutes (`51°3'15"N`), and as a pair even when one half is round
+  (`53.26; 0.00`, `53,26; 13,12`). A reading with an explicit unit such as
+  `21.5432 °C` is a measurement again and is kept (the previous version
+  replaced it).
+- `solarMidday`, `sunTransit`, `sunAlt`, `zeitzone`, `tijdzone`,
+  `zomertijdOffset` and similar state names count as location states, in
+  the value table and the text table.
+- Recordings of real hardware are no longer part of this project. The
+  test corpus is synthetic only; the real-house recording
+  `tests/corpus/house-2026-11-11` is retired with 0.1.1, and a hand-built
+  entry of the same shape replaces it in the tests. `aioloxone record` stays,
+  as a best-effort local tool for someone who wants to share a recording of
+  their own Miniserver: review its output with
+  `scripts/record-checklist.md` and never commit it. Its documentation now
+  lists what the anonymiser does not catch.
+- Last hardening round of the anonymiser (recordings say version `5`). A
+  state name is kept only when a state table of the controls spec lists it,
+  so a command word (`on`) or a detail field (`maxLength`) no longer keeps
+  its values; a state bound as a list, a credential state and a free-text
+  state never keep their values, whatever other name shares their uuid, and
+  a section the anonymiser removes can no longer change a kept value. A
+  degree written with decimals (`51.00°`) is a coordinate; a reading with a
+  unit (`21.5432 W`) is kept. A format keeps only one bounded conversion, so
+  it cannot carry a long digit run. An IPv4-shaped `swVersion` is kept only
+  when it is the firmware the Miniserver reported. A text reply the
+  Miniserver sends as a binary message is dropped like any other text reply.
+  The self-check now applies exactly the rewrite's rules. A huge integer no
+  longer aborts a recording, and empty location text no longer counts as a
+  leak. An unknown control type string reaches the debug log only when it
+  is shaped like a type name.
+
+### Fixed
+
+- The record built from a `securedDetails` reply — and the per-channel pair
+  inside it — can no longer be serialised at all, redacted or not: it holds
+  stream user names and passwords, and even a marker-shaped copy would say
+  which channel holds a usable pair. Asking for one now raises, and its
+  debug representation prints every field name with no value behind it.
+- The debug representation of a parsed structure, a control, a room, a
+  category, a message-center entry, a statistic output, a resolved target, a
+  dial target and an NFC access record no longer prints project names,
+  addresses or user names — and the redacted payload now refuses the same
+  values: the NFC access-history user name, a dial target's host, cloud
+  domain and port and an API-key probe's serial are marked there too, and a
+  test proves that for every hardened record the payload hides every field its
+  repr hides. A held record reaches `%r` log lines and test failure output.
+  Each record names the fields it shows; anything else prints as
+  `***` — including a field a library subclass adds, because the library's
+  subclasses keep the hiding repr (a test forbids replacing it); a
+  `@dataclass` subclass of your own generates a fresh repr that prints
+  everything. A subclass of a record that refuses serialisation refuses it
+  too.
+- The message-center and statistic-output display names are now marked as
+  project text in redacted payloads — previously a statistic output's name
+  leaked when a control was redacted on its own instead of through the whole
+  structure — and the two serialisation paths now answer identically.
+- `to_jsonable` no longer emits a model's private internal fields (the
+  control rating view among them); they were never part of the published
+  shape.
+- The shareable payload is now default-deny: under `redact=True` a record the
+  redaction rule set does not know is refused instead of having its fields
+  passed through, a registered record that publishes by allow-list emits
+  only its listed fields, and a record field named like something no owner
+  may ever show — a name, title, message, user, ip, mac, host, serial or
+  snr — is marked under every owner. Plain JSON data you pass in keeps its
+  keys judged as before: a `name` key in your own dict is not marked just
+  for its spelling.
+  The records that used to print personal or project text through their
+  debug representation — system information, the config-API probe, message-
+  center entries and notifications, ventilation modes and presets, moods,
+  RGB light scenes, wallbox sessions, radio details and options, intercom
+  outputs, stream addresses, parsed URLs, discovered Miniservers among them
+  — now print a hiding representation and have no payload at all until
+  someone registers the fields that may travel. The token, the API-key
+  probe result, the dial target, the NFC access record, the session key and
+  the salt publish by allow-list too, so a field your own subclass of one of
+  them adds has no payload either (see the fail-closed entry below). A radio's out-of-range
+  error names the control by its action uuid instead of its project name.
+- A redacted payload of a whole parsed structure — directly, or inside a
+  snapshot — no longer leaks room, category or control names. Two paths did:
+  a room or control the project filed under a key spelled like another
+  record (`token_data`, say) lost its name marks, and a field a subclass of
+  a room, control or of the structure itself added travelled verbatim. Under
+  `redact=True` the structure is now walked as typed records, so every room,
+  category and control is judged by its own class; the payload keeps the
+  lean view's shape and still leaves out the raw document and the index.
+  A control's state names are Loxone's own: a state called `name` or
+  `title` now keeps its uuid in the redacted payload. In plain JSON data you
+  pass in, an entry key under `rooms`, `categories`, `controls`,
+  `all_controls` or `message_center` no longer changes how that entry is
+  judged; `aioloxone.redaction.holds_entries` names those sections.
+- **Breaking for `redact=True` callers that pass their own types:** the
+  shareable payload is now fail-closed. `redacted_payload` and
+  `to_jsonable(..., redact=True)` publish only this library's own record
+  types — the exact classes, each by its declared fields and the fields its
+  allow-list names. A subclass you define of any library record (a room, a
+  control, the structure, a token, a target), a dataclass of your own, and any
+  object with its own `to_jsonable()` now raise `TypeError` naming only the
+  class, at any depth: such a type can add, substitute or drop values, and
+  the library cannot know which. Previously a subclass was judged by its
+  base's rules and a custom `to_jsonable()` view was redacted as plain data,
+  which let a subclass publish values its own view had replaced or left
+  out. Unredacted serialisation is unchanged. Convert your own types to
+  plain JSON data before redacting them; plain data keeps the key rules.
+- Inside a redacted record, only the maps whose keys are identities or
+  Loxone state names — the structure's room, category, control and
+  message-center maps and the `states` maps — treat their keys as data. Any
+  other mapping field keeps the usual key rules, so a key such as
+  `ms_info` or `token_data` inside it still marks what sits beneath it.
+- A control, room or category whose file key is spelled like the raw
+  `mediaServer` section, `raw` or `details` now appears in the redacted
+  structure as its own entry with its name marked and its state uuids
+  intact; before, the entry was dropped or replaced by a single marker
+  (which the Home Assistant integration's device diagnostics then shipped as
+  the control). The raw `mediaServer` section itself is still marked whole.
+  This applies to the parsed structure only: in a plain document such as a
+  raw recording, an entry keyed `mediaServer` is still marked whole and an
+  entry keyed `raw` or `details` is still left out, so `aioloxone record`
+  never writes a private host filed under such a key.
+- **Breaking for `redact=True` callers that pass custom containers or
+  scalars:** a value whose type is not exactly `dict`, `list`, `tuple`, `str`,
+  `int`, `float`, `bool` or `None` (an aware `datetime`, the parser's
+  read-only dict view and the library's own enums are kept) now raises
+  `TypeError` naming only the class, before any of its data is read — a
+  `dict`, `list` or `str` subclass, or a `Mapping` of your own, could hand
+  over different values than it shows. A `@dataclass` subclass of one of
+  those types is refused the same way, including a dataclass mapping passed
+  as a snapshot's states: decorating a class does not make its data part of
+  the contract. A value under a field that is already
+  marked, or inside a raw section, is still dropped or marked rather than
+  refused. A record now counts as the library's own only when its class is
+  the library's class object, whatever module name it carries.
+- `to_jsonable` no longer runs a property or other descriptor named
+  `to_jsonable` while looking for an object's own view, in either mode: only
+  a plain method defined on the class is a view. An object whose
+  `to_jsonable` is a property is refused as outside the contract, and the
+  refusal names only its class — a dataclass one included: the unredacted
+  walk used to fall back to its fields and publish the very values the
+  declared view was there to leave out, while the redacted mode refused it.
+- **Breaking for `redact=True` callers that pass custom mapping keys:** a
+  key the payload will publish is judged by its exact type before it is
+  formatted. A `str` subclass, or an `int` enum with its own `__str__` or
+  `__format__`, used as a key now raises `TypeError` naming only its class,
+  instead of that display form becoming the key of an otherwise marked
+  payload. It holds wherever keys are published: an ordinary mapping, a
+  snapshot's states, a mapping whose values are marked whole (the
+  operating-mode names) and the raw media-server section. Exact `str` and
+  `int` keys are unchanged.
+
 ### Changed
 
+- `Anonymiser` takes an optional `firmware` (the version text the probe
+  reported), and `Anonymiser.self_check` an optional `structure=` (the
+  structure output, always validated from its root). Both are keyword-only
+  additions; existing calls keep working.
 - What the library says about the protocol got checked against the
   documentation and corrected. `Fault` members now state the close situation
   they actually mean (4003 is a user blocked after failed logins, not a
@@ -34,6 +250,45 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   described as an independent implementation written from Loxone's published
   documentation, with the rebuild recorded in
   [docs/provenance/AUDIT.md](docs/provenance/AUDIT.md).
+- A reply route is now read the same way by every part of the library
+  (L.7, review items m7 and 2). `commands.command_word_of_control` and
+  `ll.command_word_of_control` were two implementations of the one §7.4
+  extraction that disagreed on empty routes, and the §7.4a correlation key
+  kept a third parse that treated separators differently: a route like
+  `/dev/sps/version` extracted the word `version` but keyed on the empty
+  string, and the transport would match such a reply against nothing. There
+  is now one segment reading in `aioloxone.protocol.ll` (`command_route`),
+  used by both word extractions and by the key, and it keeps command
+  arguments at their wire positions: an echo with an empty `io` uuid slot
+  (`dev/sps/io//<uuid>`) is refused `unroutable-control` instead of matching
+  an outstanding command (L.7c, review findings 1 and 3). A route of nothing
+  but separators stays the `unroutable-control` refusal.
+- The fake Miniserver mints its RSA key pair at most once per seed instead
+  of once per instance, and mints it on `start()` on a worker thread instead
+  of in the constructor on the event loop (L.7, review items m28 and 1).
+  Building one costs 50-200 ms of CPU, and a test session that starts many
+  fakes on a handful of seeds paid for one key per fake, on the loop.
+  "At most once per seed" is bounded: a session using more than 32 distinct
+  seeds can evict and remint one, and two fakes started at the same instant
+  on one cold seed may each mint (the same pair, one of them kept). An
+  unseeded fake still mints fresh values every time. A key read that
+  overlaps a cold `start()` now waits for the one pair the start installs
+  instead of minting a second pair the worker would replace, and an
+  application served straight from `build_app()` prepares the pair off the
+  loop during `AppRunner.setup()` before it can serve (L.7c, review
+  finding 2).
+- Seeded fakes draw their salts and tokens from an earlier position of the
+  seeded stream than 0.1.0 did, because key generation no longer consumes
+  the instance's own stream. The key pair of a cold seed is unchanged and
+  every value stays a pure function of the seed, but absolute minted values
+  differ from 0.1.0; compare runs within one version, not across it.
+
+### Added
+
+- `aioloxone.redaction` answers the default-deny questions in public:
+  `has_registered_owner`, `has_allow_list`, `is_allowed_field` and
+  `is_never_shown_field` (whether a record field is always marked).
+  `is_raw_block` stays exported next to them.
 
 - Clearing a text value can be built and sent. An empty action is a
   sendable segment — it is how a cleared text input travels — so
@@ -88,6 +343,61 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   Miniserver answering at the host's own address. Breaking for users of the
   test seams: `discover(socket_factory=…, monotonic=…)` is gone; `target=`
   and `bind=` (used loopback-only by the tests) replace them.
+
+- Eight small review defects in the rebuilt model layer are fixed, each with a
+  test that failed without the fix.  `Climate` temperature readings now use
+  the structure file's own unit rule instead of a private copy that could
+  drift; a `Dimmer` position command is bounded by the block's own min and
+  max instead of an invented 0–100 ceiling, so a block that counts to 255
+  can be driven to its true end; a structure file nested too deep for
+  Python is refused as a typed `LoxoneUnsupportedError` instead of crashing
+  with `RecursionError`, and a non-text key in `controls` is skipped with a
+  debug log (SR-1.4) where an `AttributeError` was possible; name-and-category kind guessing for digital inputs now
+  requires a whole word (a trailing plural is allowed), so a short table
+  word buried inside a longer one no longer decides the kind; light-scene
+  index keys that differ only in spelling ("1.0", " 1") no longer produce
+  duplicate entries; the display renderer keeps `%%` escapes and degree
+  signs in the text a value carries instead of re-expanding them, so
+  `100%%` renders as written and literal format text — an escaped NUL
+  included — survives the slot substitution; `motion()` on a Jalousie, Gate
+  or Window now answers the new `MotionDirection.UNKNOWN` when the travel
+  flags carry no direction rather than claiming the cover stands still (a
+  false flag beside an unreadable peer is no direction either); and the
+  command line dials port 443 when given `--tls` without `--port` and stops
+  quietly when its output pipe closes (`aioloxone raw | head` exits instead
+  of listening forever, also when the stream goes quiet after its last
+  line, and a caller's `run(out=...)` stream keeps its descriptor).
+
+### Fixed
+
+- A scene id above 2**53, given as an integer or as text, arrives exactly
+  as it was given. `LightsceneRGB`
+  spelled the id through the general wire-number format, which rounds past
+  2**53, so scene 9007199254740993 was sent as its neighbour 9007199254740992
+  when the block's own list offers both, and the `activeScene` label join
+  read the state value through the same float detour, so both ids answered
+  with the same label. An integer argument is now spelled as itself, and the
+  scene read — a `sceneList` key or an `activeScene` value — parses every
+  spelling through `Decimal`, so a large id keeps its identity (review round
+  L.5c). A state from the binary value table is a binary64 float and holds
+  only what that float holds.
+- A `sceneList` key whose whole-number spelling would explode past the
+  interpreter's integer-string limit (`"1e5000"`) is skipped as no scene at
+  all, where reading the list used to raise `ValueError` and lose the valid
+  neighbour key with it (review round L.5c). An interpreter with no
+  integer-string limit (`PYTHONINTMAXSTRDIGITS=0`) keeps CPython's default
+  bound instead of refusing every id, and a float scene value reads under a
+  decimal context that traps `FloatOperation`.
+- `aioloxone raw | head` exits on any descriptor number, and a caller's
+  stream stays a caller's. The closed-pipe watcher refused a FIFO duplicated
+  to a descriptor above `select`'s 1024 cap and the run kept listening after
+  the reader was gone; the poll is a `selectors` poll now (kqueue, epoll, no
+  descriptor cap). And the exit's stdout silencing moved to the console
+  entry point: `run(out=...)` — including `run(out=sys.stdout)` under
+  `contextlib.redirect_stdout`, where the caller's writer *is* `sys.stdout` —
+  never rewrites the stream's descriptor any more; only the console script
+  points its own stdout at devnull, when its reader is really gone (review
+  round L.5c).
 
 ## 0.1.0 - 2026-11-29
 

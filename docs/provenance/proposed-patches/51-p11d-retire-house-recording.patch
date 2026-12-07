@@ -1,0 +1,30 @@
+WP-P.11d owner patch 51: retire the real-house recording tests/corpus/house-2026-11-11
+(owner decision 2026-12-06: real-house recordings are never committed again; the
+corpus is synthetic only; tests/corpus/session-synthetic replaces the recording).
+
+The deletion is not written out as a diff on purpose: a deletion diff carries every
+removed line, which would commit the recording again under docs/. Apply in order:
+
+    git rm -r tests/corpus/house-2026-11-11
+    git apply docs/provenance/proposed-patches/51-p11d-retire-house-recording.patch
+
+The diff below then empties the RETIRED set of the corpus guard test, so the guard
+refuses any recorded entry from here on.
+
+diff --git a/tests/corpus/test_session_synthetic.py b/tests/corpus/test_session_synthetic.py
+index 224f1e9..a88fffc 100644
+--- a/tests/corpus/test_session_synthetic.py
++++ b/tests/corpus/test_session_synthetic.py
+@@ -24,9 +24,9 @@ from aioloxone.testing.replay import decode_frames
+
+ CORPUS = Path(__file__).resolve().parent
+ ENTRY = CORPUS / "session-synthetic"
+-#: Recorded entries still in the tree until the owner applies the retirement patch
+-#: (``docs/provenance/proposed-patches/51-p11d-retire-house-recording.patch`` empties it).
+-RETIRED: frozenset[str] = frozenset({"house-2026-11-11"})
++#: Recorded entries still in the tree: none since the owner retired ``house-2026-11-11``
++#: (owner decision 2026-12-06; patch 51 of WP-P.11d).
++RETIRED: frozenset[str] = frozenset()
+
+
+ def _table_records() -> list[tuple[int, str, object]]:

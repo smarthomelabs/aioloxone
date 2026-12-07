@@ -163,6 +163,12 @@ def _load_document(data: bytes | str | Mapping[str, Any]) -> Mapping[str, Any]:
     feature = "structure file"
     try:
         loaded = json.loads(check_and_decode_if_needed(data))
+    except RecursionError as error:
+        # Review m20: nesting past the JSON parser's stack is a document the
+        # library refuses, told with the feature's own word — a raw
+        # RecursionError escaping here would read as a library defect.
+        reason = f"{feature}: JSON nesting too deep to parse"
+        raise LoxoneUnsupportedError(feature, reason) from error
     except (json.JSONDecodeError, ValueError) as error:
         reason = f"{feature}: not parsable as JSON ({error})"
         raise LoxoneUnsupportedError(feature, reason) from error
@@ -360,13 +366,26 @@ class _Lookup:
 def _controls(section: Mapping[str, Any], lookup: _Lookup) -> tuple[Mapping[str, Control], Mapping[str, Control]]:
     """Build the top-level and all-controls maps (SR-4.1, SR-4.5).
 
+    A key that is not text is a malformed entry, skipped with a debug log
+    (SR-1.4; review L.5b item 5): a control's identity is built by text
+    operations on its key, and only an already-loaded mapping can deliver a
+    non-text key — a JSON object's keys are text.  The document's one fatal
+    case stays the document as a whole (SR-1.4), and nesting beyond the
+    parser's depth stays the typed error (m20).
+
     Returns:
         ``(controls, all_controls)``: the top-level entries keyed by file key,
         and parents plus sub-controls — a captured real project holds 36
         top-level controls and 84 in total, so the parents alone under-count by
         more than half [O capture 2026-10-18 shapes].
     """
-    entries = {key: entry for key, entry in section.items() if isinstance(entry, Mapping)}  # SR-1.4
+    entries = {}
+    for key, entry in section.items():
+        if not isinstance(key, str):
+            _LOGGER.debug("controls section holds a non-text control key (%s); skipped", type(key).__name__)
+            continue  # SR-1.4: a malformed entry is skipped, not fatal
+        if isinstance(entry, Mapping):
+            entries[key] = entry
     children = _flat_children(entries)
     flat_keys = _flat_keys(children)
     parents: dict[str, Control] = {}
@@ -522,7 +541,7 @@ def _control_class(control_type: str) -> type[Control]:
     An empty type string means *do not visualise* [D Structure File v17 p. 15],
     not "unknown", so it takes the generic shape without a word about it; a
     name the table does not hold is unknown and is noted once per process at
-    debug level (SR-3.9's noise control), naming the type and no project text.
+    debug level (SR-3.9's noise control), by its length only and no project text.
     """
     if not control_type:
         return Control
@@ -536,10 +555,18 @@ def _control_class(control_type: str) -> type[Control]:
 
 
 def _note_unknown_type(control_type: str) -> None:
-    """Log each distinct unknown type string once per process at debug level (SR-3.9)."""
+    """Log each distinct unknown type string once per process at debug level (SR-3.9).
+
+    The type string itself is never logged: an unvalidated string in a raw
+    document can carry anything, an identifier-shaped name included (reviews
+    P.11c item 9 and P.11d item 1). The line names its length only.
+    """
     if control_type not in _LOGGED_TYPES:
         _LOGGED_TYPES.add(control_type)
-        _LOGGER.debug("control type %r has no registered class: generic control", control_type)
+        _LOGGER.debug(
+            "a control type with no registered class (%d characters): generic control",
+            len(control_type),
+        )
 
 
 def _string_map(states: object) -> Mapping[str, str]:

@@ -30,6 +30,8 @@ import socket
 from dataclasses import dataclass
 from typing import Final
 
+from aioloxone.redaction import hidden_repr
+
 __all__ = [
     "BROADCAST_ADDRESS",
     "DISCOVERY_PORT",
@@ -83,6 +85,10 @@ class DiscoveredMiniserver:
     ip: str
     port: int
     mac: str | None = None
+
+    def __repr__(self) -> str:
+        """Print the port only: ip and MAC address are device addresses (SR-7.5)."""
+        return hidden_repr(self, ("port",))
 
 
 def parse_discovery_response(data: bytes | str) -> DiscoveredMiniserver | None:

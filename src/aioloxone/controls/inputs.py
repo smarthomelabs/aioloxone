@@ -22,6 +22,7 @@ cannot read and for a state this family does not model.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
@@ -30,6 +31,7 @@ from typing import ClassVar, Final
 
 from aioloxone._reading import parse_json_text, text_or_none
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
 from ._shared import format_wire_number, number_argument, raw_bool, raw_number, whole_number
@@ -235,6 +237,23 @@ _KIND_BY_CATEGORY: Final[tuple[tuple[DigitalKind, str], ...]] = (
 )
 
 
+def _whole_word(phrase: str) -> re.Pattern[str]:
+    """Compile one table phrase as a whole-word match with an optional plural.
+
+    Word-boundary lookarounds keep the phrase out of other words (the review
+    m22 false reads); ``s?`` keeps the pinned plurals ("Windows", "Doors")
+    reading.  Casefolded input, so lower-case patterns suffice.
+    """
+    return re.compile(rf"(?<!\w)(?:{re.escape(phrase)})s?(?!\w)")
+
+
+#: The tables above compiled to word matchers; the tables stay the flip data.
+_KIND_BY_PHRASE_WORD: Final = tuple(
+    (kind, tuple(_whole_word(phrase) for phrase in phrases)) for kind, phrases in _KIND_BY_PHRASE
+)
+_KIND_BY_CATEGORY_WORD: Final = tuple((kind, _whole_word(name)) for kind, name in _KIND_BY_CATEGORY)
+
+
 def infer_digital_kind(details: Mapping[str, object] | None, category: str | None) -> DigitalKind | None:
     """Guess what an ``InfoOnlyDigital`` senses from its display pair.
 
@@ -243,6 +262,12 @@ def infer_digital_kind(details: Mapping[str, object] | None, category: str | Non
     (``docs/spec/controls/inputs.md`` §InfoOnly…, **LC-A.9-6**): every unknown
     phrase yields *no kind* and the caller decides.  On/off texts are checked
     before the category, most specific phrase first.
+
+    A phrase matches as a **whole word**, with an optional English plural
+    ``s`` — never as a substring (review m22): "Wetter gut" is not moisture,
+    "Gast da" is not gas and "Outdoor lights" is not a door, and this reading
+    drives the consumer's device class.  The word rule is [I — **LC-A.9-6**];
+    the phrase inventory itself is that entry's question.
     """
     texts: list[str] = []
     if isinstance(details, Mapping):
@@ -250,13 +275,13 @@ def infer_digital_kind(details: Mapping[str, object] | None, category: str | Non
         if isinstance(display, Mapping):
             texts.extend(text for key in ("on", "off") if isinstance((text := display.get(key)), str))
     normalised = [text.strip().casefold() for text in texts]
-    for kind, phrases in _KIND_BY_PHRASE:
-        if any(phrase in text for text in normalised for phrase in phrases):
+    for kind, matchers in _KIND_BY_PHRASE_WORD:
+        if any(matcher.search(text) for matcher in matchers for text in normalised):
             return kind
     if isinstance(category, str):
         name = category.strip().casefold()
-        for kind, phrase in _KIND_BY_CATEGORY:
-            if phrase in name:
+        for kind, matcher in _KIND_BY_CATEGORY_WORD:
+            if matcher.search(name):
                 return kind
     return None
 
@@ -307,6 +332,10 @@ class RadioOption:
 
     number: int
     label: str
+
+    def __repr__(self) -> str:
+        """Print the number; the label is project text (never shown)."""
+        return hidden_repr(self, ("number",))
 
 
 def radio_options(details: Mapping[str, object]) -> tuple[RadioOption, ...]:
@@ -555,6 +584,10 @@ class RadioDetails:
 
     all_off: str | None = None
     outputs: Mapping[int, str] = MappingProxyType({})
+
+    def __repr__(self) -> str:
+        """Print nothing: all_off is a label and outputs maps numbers to option names."""
+        return hidden_repr(self, ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -999,13 +1032,13 @@ class Radio(Control):
         select, or reset, on a value that is not an id at all.
         """
         if isinstance(output_id, bool):
-            msg = f"radio {self.name!r} cannot select the boolean {output_id!r}"
+            msg = f"radio control {self.uuid_action} cannot select the boolean {output_id!r}"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         if output_id == 0:
             return "reset"
         if output_id in self.typed_details.outputs:
             return format_wire_number(output_id)
-        msg = f"radio {self.name!r} has no output {output_id}"
+        msg = f"radio control {self.uuid_action} has no output {output_id}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
 
     def command_reset(self) -> str:

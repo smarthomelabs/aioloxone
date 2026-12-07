@@ -218,7 +218,9 @@ def test_dimmer_commands() -> None:
     assert dimmer.command_off() == "off"
     assert dimmer.command_set_position(75) == "75"
     assert dimmer.command_set_position(75.5) == "75.5"
-    assert dimmer.command_set_position(120) == "100"  # continuous scale: clamp, then format
+    # m17: no upper bound is invented — a 0-255 circuit must reach 255; the
+    # server clamps past its own max [D §Dimmer 2465-2466].
+    assert dimmer.command_set_position(120) == "120"
 
 
 @pytest.mark.parametrize("position", [0, 0.0, -5, -0.5])

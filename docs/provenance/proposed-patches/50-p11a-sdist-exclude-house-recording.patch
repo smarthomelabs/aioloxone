@@ -1,0 +1,57 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index d0c34d2..161f727 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -95,6 +95,14 @@ packages = ["src/aioloxone"]
+ # `tests/meta/` compares the generated agent files, and
+ # `tests/test_check_coverage.py` loads `scripts/check_coverage.py`. Everything
+ # that exercises the library itself ships.
++#
++# Finding L-M10 (WP-P.11a): `tests/corpus/house-2026-11-11/` is a real-house
++# recording made with anonymiser version 1. Its value table carries
++# `globalStates.sunrise`/`sunset` beside the recording date, which places the
++# house to a few tens of kilometres. Rule 9 keeps it in the repository as
++# evidence, but it does not ship: a downstream packager has no use for it and
++# PyPI is public. A recorded entry is excluded by its own path, so the next one
++# gets its own line here (and in `scripts/check_package_contents.py`).
+ include = [
+     "/src",
+     "/tests",
+@@ -108,7 +116,12 @@ include = [
+     "/NOTICE",
+     "/CHANGELOG.md",
+ ]
+-exclude = ["/tests/provenance", "/tests/meta", "/tests/test_check_coverage.py"]
++exclude = [
++    "/tests/provenance",
++    "/tests/meta",
++    "/tests/test_check_coverage.py",
++    "/tests/corpus/house-2026-11-11",
++]
+
+ [tool.ruff]
+ # py313, not py314, on purpose: with a py314 target ruff-format rewrites
+diff --git a/scripts/check_package_contents.py b/scripts/check_package_contents.py
+index d8bdbcc..d775fb2 100755
+--- a/scripts/check_package_contents.py
++++ b/scripts/check_package_contents.py
+@@ -15,7 +15,8 @@ It reads the built artefacts (``uv build``) and rejects an archive that carries:
+     A directory that belongs to this repository's process, not to a library
+     user: the rework paperwork, the provenance evidence, the owner patches, the
+     agent configuration, the guards, the CI workflows, the imported ``legacy/``
+-    history and the gate's own corpus under ``tests/provenance/golden``.
++    history, the gate's own corpus under ``tests/provenance/golden`` and the
++    real-house recordings under ``tests/corpus`` (finding L-M10).
+ ``FORBIDDEN_TERMS``
+     A name the citation lint treats as a *path* hit (``scripts/provenance/
+     citations.py``: "a file or directory whose own name contains a term … is a
+@@ -64,6 +65,9 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
+     "scripts/guard",
+     "legacy",
+     "tests/provenance/golden",
++    # Finding L-M10: a real-house recording stays in the repository (rule 9)
++    # but never ships; its value table places the house.
++    "tests/corpus/house-2026-11-11",
+ )
+
+ #: Mirrors ``scripts/provenance/citations.py::TERMS``; pinned by a test.

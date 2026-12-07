@@ -16,18 +16,26 @@ serialiser, and nothing else: it imports no ``asyncio``, no ``aiohttp``, no
 socket, no clock and no logger, and it never logs (rule 4's discipline,
 enforced for this file by ``tests/test_contract.py``).
 
-Every object that leaves the library through a callback is a frozen dataclass
-with slots, so a consumer cannot mutate what a later callback would read, and
-every one of them is hashable and shareable between threads.
+Every object that leaves the library through a callback or the snapshot is a
+frozen dataclass with slots, so a consumer cannot mutate what a later
+callback would read. Frozen does not mean hashable: the scalar events
+(`StateValue`, `ConnectionChanged`, `StructureChanged`, `AuthRequired`, …)
+hash fine, but `Snapshot`, the applied `Structure` and `Control` carry
+mapping fields, so ``hash()`` raises ``TypeError`` on them — key your own
+registries by the uuid or the event's scalar fields, not by these objects.
 """
 
 from __future__ import annotations
 
+import inspect
 import re
+import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
+from functools import cache, partial
+from types import MappingProxyType
 from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
@@ -274,6 +282,12 @@ class CommandResult:
     verified: bool | None = None
 
 
+#: What :class:`TokenData` shows in its ``repr``: every field except the token value.
+_TOKEN_DATA_REPR_SHOWN: Final[frozenset[str]] = frozenset(
+    {"valid_until", "hash_alg", "unsecure_password", "token_rights", "client_uuid"}
+)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TokenData:
     """The persistable token — with no password field, deliberately.
@@ -303,11 +317,7 @@ class TokenData:
 
     def __repr__(self) -> str:
         """Render the token as ``'***'``: the value stays in the data, never in text."""
-        return (
-            f"{type(self).__name__}(token='***', valid_until={self.valid_until!r}, "
-            f"hash_alg={self.hash_alg!r}, unsecure_password={self.unsecure_password!r}, "
-            f"token_rights={self.token_rights!r}, client_uuid={self.client_uuid!r})"
-        )
+        return redaction.hidden_repr(self, _TOKEN_DATA_REPR_SHOWN)
 
     def to_mapping(self) -> dict[str, object]:
         """Return the token-store form: the four shipped keys, plus what is present.
@@ -623,9 +633,9 @@ class Target:
         serial: The device serial as the API-key probe's ``snr`` carries it
             verbatim — hex/MAC text (owner ruling of 2026-11-10,
             ``docs/spec/contract-pending.md``); ``None`` when the pass
-            resolved none. Left out of the ``repr``, as in ``ApiKeyInfo``: a
-            held record reaches ``%r`` logs and pytest assertion diffs, and the
-            serial never may (transport §9.2, review F4).
+            resolved none. Hidden from the ``repr`` — like every member here —
+            because a held record reaches ``%r`` logs and pytest assertion
+            diffs, and the serial never may (transport §9.2).
         cloud_domain: The adopted DataCenter domain; ``None`` for a local target.
     """
 
@@ -633,6 +643,15 @@ class Target:
     port: int
     serial: str | None = field(default=None, repr=False)
     cloud_domain: str | None = None
+
+    def __repr__(self) -> str:
+        """Name the four members and print none of them (SR-7.5).
+
+        The record is held, reaches ``%r`` logs and pytest assertion diffs,
+        and every member is an address or the serial — so the hiding is
+        total here, where the payload path marks all four too.
+        """
+        return redaction.hidden_repr(self, ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -970,14 +989,26 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     """Convert contract objects to plain JSON data (`docs/contract.md` §Serialisation).
 
     Dataclasses become dicts and events gain their ``"type"`` tag; aware
-    datetimes become ISO 8601 UTC strings; an object outside the contract that
-    contributes its own lean ``to_jsonable()`` view is asked for it **before**
-    anything is walked (`structure.md` SR-1.8), so a parsed structure or a
-    control publishes what it says it publishes and never its raw document;
+    datetimes become ISO 8601 UTC strings; unredacted, an object outside the
+    contract that contributes its own lean ``to_jsonable()`` view is asked for
+    it **before** anything is walked (`structure.md` SR-1.8), so a parsed
+    structure publishes what it says it publishes and never its raw document;
+    under ``redact=True`` no view is asked: only the library's own record
+    classes, by identity, are published by their declared fields, and a
+    consumer's subclass, dataclass, ``to_jsonable()`` or non-built-in scalar
+    or container is refused (fix rounds P.5d and P.5e);
     anything outside the contract raises :class:`TypeError` rather than
     serialising to garbage. Every output validates against
     `schema/contract-v1.json`, and the field names are the Python field names,
     snake_case.
+
+    One asymmetry to know before calling it on a part instead of the whole:
+    ``to_jsonable(structure)`` leaves the raw document out and serialises in
+    either mode (unredacted through its lean view, redacted by its fields);
+    a bare ``to_jsonable(control)`` has no lean view, so the walk reaches
+    its ``details`` and refuses the call unredacted — the same refusal the
+    whole-document rule makes everywhere (CG-G10-6). Pass ``redact=True``
+    for a single control, or take the control out of a structure view.
 
     Args:
         obj: A contract object, an event, a snapshot, a structure, or plain
@@ -1013,7 +1044,7 @@ class _Unset:
 _NOT_A_SCALAR: Final = _Unset()
 
 
-def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
+def _convert(node: object, *, redact: bool, owner: str, container: str, entries: bool = False) -> Any:
     """Convert one node of the payload; the single walk of :func:`to_jsonable`.
 
     Args:
@@ -1021,6 +1052,8 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
         redact: Whether marked values become the marker.
         owner: The redaction owner in force, from the class or the containing key.
         container: The field or key that led here, used for marked containers.
+        entries: Whether a mapping here is a typed record's mapping field, whose
+            keys are data (state names, uuids) rather than field names.
 
     Returns:
         Plain JSON data.
@@ -1032,11 +1065,13 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
         # One marker for the whole value: a marked field is marked whatever shape
         # it carries, and publishing part of an unexpected shape would leak it.
         return redaction.REDACTION_MARKER
+    if redact:
+        _refuse_custom_type(node)
     scalar = _convert_scalar(node)
     if scalar is not _NOT_A_SCALAR:
         return scalar
     if isinstance(node, Mapping):
-        return _convert_mapping(node, redact=redact, owner=owner, container=container)
+        return _convert_mapping(node, redact=redact, owner=owner, container=container, entries=entries)
     if isinstance(node, (tuple, list)):
         return [_convert(item, redact=redact, owner=owner, container=container) for item in node]
     return _convert_object(node, redact=redact, owner=owner, container=container)
@@ -1044,6 +1079,10 @@ def _convert(node: object, *, redact: bool, owner: str, container: str) -> Any:
 
 def _convert_object(node: object, *, redact: bool, owner: str, container: str) -> Any:
     """Convert an object: its own lean view, then its fields, then refuse.
+
+    That order is the unredacted walk. The shareable walk (``redact=True``)
+    never asks a view: :func:`_convert_owned_record` publishes the library's
+    own records by their declared fields and refuses everything else.
 
     An object that says how it is published is asked **first**, before anything
     of it is walked: a parsed structure or a control carries the raw document,
@@ -1065,6 +1104,8 @@ def _convert_object(node: object, *, redact: bool, owner: str, container: str) -
         TypeError: For anything outside the contract's shapes, including a
             ``to_jsonable()`` that returns the object itself.
     """
+    if redact:
+        return _convert_owned_record(node)
     lean = _own_lean_view(node)
     if lean is not None:
         view = lean()
@@ -1076,23 +1117,229 @@ def _convert_object(node: object, *, redact: bool, owner: str, container: str) -
     return _refuse_foreign(node)
 
 
+def _convert_owned_record(node: object) -> Any:
+    """Convert an object for the shareable payload: the library's own records only.
+
+    Fail-closed and schema-driven (fix round P.5d): under ``redact=True`` the
+    walk publishes a record only when its exact class is one of this
+    library's own dataclasses with a registered owner, field by declared
+    field — never through a ``to_jsonable()``, because a view's plain dicts
+    have lost the class the allow-list and the floor judge. A consumer's
+    subclass of a registered record, a dataclass of its own and any object
+    offering its own lean view is refused whole, naming only its class: a
+    subclass can substitute, filter or add any value, and nothing short of
+    the declared fields says which.
+
+    Args:
+        node: The object reached by the redacted walk.
+
+    Returns:
+        The record's redacted payload.
+
+    Raises:
+        TypeError: For anything that is not one of the library's own
+            registered record types.
+    """
+    cls = type(node)
+    record = is_dataclass(node) and not isinstance(node, type)
+    if record and cls in _library_records():
+        return _convert_dataclass(node, redact=True)
+    if record and redaction.refuses_serialisation(redaction.owner_of(node)):
+        _refuse_never_serialised(cls.__name__)
+    if record or _declares_lean_view(cls):
+        _refuse_unregistered(cls.__name__)
+    return _refuse_foreign(node)
+
+
+#: The exact built-in types the shareable walk publishes as data (fix round
+#: P.5e): JSON's scalars and containers, an aware ``datetime``, and the
+#: read-only dict view the parser hands out. A subclass of any of them —
+#: a ``str`` with a view, a ``dict`` that filters, a foreign ``Mapping`` —
+#: is not on this list and is refused before any of its data is read.
+_PLAIN_TYPES: Final[frozenset[type]] = frozenset(
+    {type(None), bool, int, float, str, dict, list, tuple, MappingProxyType, datetime}
+)
+
+#: Exact built-ins the walk refuses with their own message further down
+#: (CG-2's sets, undecoded bytes); they pass the type check unchanged so
+#: their refusal still says why.
+_OWN_REFUSAL_TYPES: Final[frozenset[type]] = frozenset({bytes, bytearray, memoryview, set, frozenset})
+
+#: The built-in bases whose subclasses the shareable walk would otherwise
+#: publish as plain data.
+_DATA_BASES: Final[tuple[type, ...]] = (str, int, float, datetime, Mapping, list, tuple)
+
+
+def _refuse_custom_type(node: object) -> None:
+    """Refuse, under ``redact=True``, a value whose exact type is not one the walk knows.
+
+    The threat model (`docs/contract.md` §Serialisation): redaction protects
+    against **accidental** exposure of what flows through the library's own
+    types and documented paths; it is not a sandbox against consumer code
+    written to defeat it. Within that, the check is fail-closed and cheap: it
+    reads only ``type(node)``, so no consumer method, property or
+    ``__getitem__`` runs before the refusal, and the refusal names only the
+    class.
+
+    Args:
+        node: A value the shareable walk is about to publish.
+
+    Raises:
+        TypeError: For a subclass of a built-in scalar or container — a
+            ``@dataclass`` one too: the decorator is what let a dataclass
+            ``dict``, ``list``, ``tuple``, ``str`` or ``Mapping`` past this
+            check and into the built-in data paths (fix round L.8) — or an
+            object declaring its own ``to_jsonable`` that is not one of the
+            library's records. A dataclass that is neither falls through to
+            :func:`_convert_owned_record`, which refuses it with the record or
+            contract message.
+    """
+    cls = type(node)
+    if cls in _PLAIN_TYPES or cls in _OWN_REFUSAL_TYPES or cls in _library_records() or cls in _library_enums():
+        return
+    if issubclass(cls, _DATA_BASES) or _declares_lean_view(cls):
+        _refuse_unregistered(cls.__name__)
+
+
+@cache
+def _library_records() -> frozenset[type]:
+    """Return the library's own record classes: the registry, by class identity.
+
+    A record is registered only when ``type(obj)`` **is** one of these class
+    objects (fix round P.5e) — never by its module name or any other label a
+    class can carry. The contract's own dataclasses, the structure model's
+    records, every registered control type with the two control classes
+    outside that table (the central base and the light-controller circuit
+    view), and the address and crypto
+    records whose debug reprs hide fields. The secured-details records are not
+    here: they are refused in every mode by owner.
+
+    Imported on first use because those modules import this one.
+    """
+    from aioloxone.controls import CONTROL_TYPES  # noqa: PLC0415 - controls imports this module
+    from aioloxone.controls.lighting import LightControllerSwitch  # noqa: PLC0415 - see above
+    from aioloxone.controls.security import NfcAccessEvent  # noqa: PLC0415 - see above
+    from aioloxone.controls.shading import Central  # noqa: PLC0415 - see above
+    from aioloxone.controls.system import MessageCenter  # noqa: PLC0415 - see above
+    from aioloxone.protocol.crypto import Salt, SessionKey  # noqa: PLC0415 - protocol imports this module
+    from aioloxone.structure.locks import Restrictions  # noqa: PLC0415 - see above
+    from aioloxone.structure.model import (  # noqa: PLC0415 - see above
+        Category,
+        Control,
+        CurrentUser,
+        GlobalStates,
+        MessageCenterEntry,
+        MsInfo,
+        Room,
+        StatisticInfo,
+        StatisticOutput,
+        Structure,
+        WeatherServerInfo,
+    )
+    from aioloxone.structure.units import FormatInfo  # noqa: PLC0415 - see above
+    from aioloxone.transport.cloud import DialTarget  # noqa: PLC0415 - transport imports this module
+    from aioloxone.transport.http import ApiKeyInfo  # noqa: PLC0415 - see above
+
+    return frozenset(
+        {
+            *_CONTRACT_RECORDS,
+            *CONTROL_TYPES.values(),
+            ApiKeyInfo,
+            Category,
+            Central,
+            Control,
+            CurrentUser,
+            DialTarget,
+            FormatInfo,
+            GlobalStates,
+            LightControllerSwitch,
+            MessageCenter,
+            MessageCenterEntry,
+            MsInfo,
+            NfcAccessEvent,
+            Restrictions,
+            Room,
+            Salt,
+            SessionKey,
+            StatisticInfo,
+            StatisticOutput,
+            Structure,
+            WeatherServerInfo,
+        }
+    )
+
+
+@cache
+def _library_enums() -> frozenset[type]:
+    """Return the enums defined beside the registered records, by class identity.
+
+    A record's field may hold one of the library's enums (a temperature
+    unit, a Miniserver generation, a hash algorithm); its value is fixed in
+    the library's code. The enums are read from the namespaces of the modules
+    that define the registered records, so only the class object defined
+    there counts.
+    """
+    found: set[type] = set()
+    for record in _library_records():
+        module = sys.modules[record.__module__]
+        found.update(
+            value
+            for value in vars(module).values()
+            if isinstance(value, type) and issubclass(value, Enum) and value.__module__ == module.__name__
+        )
+    return frozenset(found)
+
+
+def _declares_lean_view(cls: type) -> bool:
+    """Return whether ``cls`` declares a ``to_jsonable`` of any kind, without running it.
+
+    :func:`inspect.getattr_static` reads the class dictionaries only: a
+    property, a descriptor or a ``__getattr__`` is never executed by asking
+    (fix round P.5e — a descriptor that raised put its message, and the value
+    in it, into the refusal).
+    """
+    return inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW) is not _NO_LEAN_VIEW
+
+
+#: Marks an absent ``to_jsonable`` for :func:`inspect.getattr_static`, so an
+#: explicit ``to_jsonable = None`` on a class counts as a declaration (review L.8).
+_NO_LEAN_VIEW: Final = object()
+
+
 def _own_lean_view(node: object) -> Callable[[], object] | None:
     """Return the node's own ``to_jsonable()`` when it contributes one.
+
+    Only a plain function defined on the node's class counts, found without
+    running anything (:func:`inspect.getattr_static`): a property or another
+    descriptor spelled ``to_jsonable`` is not a view and is never executed by
+    the lookup, so the object is refused as outside the contract instead
+    (fix round P.5e). That refusal covers a dataclass too (fix round L.8):
+    answering "no view" let the walk fall back to the dataclass's fields and
+    publish what the declared view exists to keep out, in the unredacted mode.
 
     Args:
         node: The object reached by the walk.
 
     Returns:
         The bound method, or ``None`` when the object has no view of its own.
-        The contract's own shapes are excluded: their field names are the
-        schema's field names, so they are walked by :func:`_convert_dataclass`
-        and a ``to_jsonable`` added to one of them could not bypass the shape
-        `schema/contract-v1.json` pins.
+        The contract's own shapes are excluded, by class identity: their
+        field names are the schema's field names, so they are walked by
+        :func:`_convert_dataclass` and a ``to_jsonable`` added to one of them
+        could not bypass the shape `schema/contract-v1.json` pins.
+
+    Raises:
+        TypeError: For an object that declares a ``to_jsonable`` the lookup
+            cannot call, which is not a view and has no payload either.
     """
-    if type(node).__module__ == __name__:
+    cls = type(node)
+    if cls in _CONTRACT_RECORDS:
         return None
-    lean = getattr(node, "to_jsonable", None)
-    return cast("Callable[[], object]", lean) if callable(lean) else None
+    view = inspect.getattr_static(cls, "to_jsonable", _NO_LEAN_VIEW)
+    if inspect.isfunction(view):
+        return cast("Callable[[], object]", partial(view, node))
+    if view is not _NO_LEAN_VIEW:
+        _refuse_foreign(node)
+    return None
 
 
 def _convert_scalar(node: object) -> Any:
@@ -1126,19 +1373,46 @@ def _convert_scalar(node: object) -> Any:
     return _NOT_A_SCALAR
 
 
-def _convert_mapping(node: Mapping[Any, Any], *, redact: bool, owner: str, container: str) -> dict[str, Any]:
-    """Convert a mapping, honouring marked containers and leaving raw blocks out."""
+def _convert_mapping(
+    node: Mapping[Any, Any], *, redact: bool, owner: str, container: str, entries: bool = False
+) -> dict[str, Any]:
+    """Convert a mapping, honouring marked containers and leaving raw blocks out.
+
+    The keys of a typed record's mapping field (``entries``) and of a section
+    that holds keyed entries (:func:`redaction.holds_entries`) are identities,
+    not field names: every value stays under the owner already in force, so a
+    key spelled like another owner cannot drop that owner's marks (fix round
+    P.5c), and a state named like a marked field keeps its uuid.
+
+    Only a **typed** record's mapping field is judged before the raw-block
+    and whole-section rules: its class says what its values are. A plain
+    document — a raw recording, a caller's dict — carries no class, so an
+    entry keyed ``mediaServer`` is still the whole media-server section and
+    an entry keyed ``raw`` or ``details`` is still left out (fix round P.5e:
+    the P.5d shortcut published the private hosts of a raw document).
+    """
     if redact and container and redaction.mapping_values_are_marked(container):
-        return {_json_key(key): redaction.REDACTION_MARKER for key in node}
+        return {_json_key(key, redact=True): redaction.REDACTION_MARKER for key in node}
+    keyed_entries = entries or redaction.holds_entries(container)
     out: dict[str, Any] = {}
     for key, value in node.items():
-        name = key if isinstance(key, str) else _json_key(key)
+        name = _json_key(key, redact=redact)
+        if redact and entries:
+            # A typed field's entry key is data — a uuid, a file key, a state
+            # name — so it is judged before the raw-block and whole-section
+            # rules, which are about field names (fix round P.5d: a parsed
+            # control filed under ``mediaServer`` stays a control).
+            out[name] = _convert(value, redact=True, owner=owner, container="")
+            continue
         if redaction.is_raw_block(owner, name):
             if not redact:
                 _refuse_raw(key)
             continue
         if redact and redaction.is_personal_section(name):
             out[name] = _mark_every_leaf(value)
+            continue
+        if keyed_entries:
+            out[name] = _convert(value, redact=redact, owner=owner, container="")
             continue
         out[name] = _convert(value, redact=redact, owner=redaction.owner_hint(name, owner), container=name)
     return out
@@ -1156,37 +1430,101 @@ def _mark_every_leaf(value: object) -> Any:
         inside the section is left out rather than copied.
     """
     if isinstance(value, Mapping):
-        return {
-            _json_key(key): _mark_every_leaf(item)
-            for key, item in value.items()
-            if not redaction.is_raw_block("", _json_key(key))
-        }
+        marked: dict[str, Any] = {}
+        for key, item in value.items():
+            name = _json_key(key, redact=True)
+            if not redaction.is_raw_block("", name):
+                marked[name] = _mark_every_leaf(item)
+        return marked
     if isinstance(value, (tuple, list)):
         return [_mark_every_leaf(item) for item in value]
     return redaction.REDACTION_MARKER
 
 
+_OMIT_FIELD: Final = object()
+
+#: Fields a library record's lean view leaves out that are not whole-document
+#: blocks: the parsed structure's ``index`` (`structure.md` SR-1.8). The
+#: redacted walk reads the record's fields instead of its view, so it keeps
+#: the same exclusions here; ``raw`` and ``details`` are left out everywhere
+#: by :func:`redaction.is_raw_block`.
+_LEAN_OMITTED: Final[Mapping[str, frozenset[str]]] = {"structure": frozenset({"index"})}
+
+
 def _convert_dataclass(node: object, *, redact: bool) -> dict[str, Any]:
-    """Convert a contract dataclass (or a model dataclass) to a dict."""
+    """Convert a contract dataclass (or a model dataclass) to a dict.
+
+    Private fields (``_``-prefixed) are not part of the published shape —
+    the model keeps internal views there (`structure.md` SR-4.1's rating,
+    the secured-details pairs) — so the walk never emits them.
+
+    Under ``redact=True`` the record also has to have a registered owner:
+    default-deny (owner ruling 2026-12-06) refuses a dataclass the rule set
+    does not know instead of passing its fields through verbatim, and an
+    owner that publishes by allow-list emits only its listed fields;
+    anything unlisted carries the marker.
+
+    Under ``redact=True`` a record's lean-view exclusions hold as well
+    (`structure.md` SR-1.8): a parsed structure's ``index`` stays out of the
+    redacted payload exactly as it stays out of the lean view, and ``raw``
+    and ``details`` are whole-document blocks wherever they sit.
+    """
     owner = redaction.owner_of(node)
-    if not redact and redaction.refuses_unredacted(owner):
-        _refuse_unredacted(type(node).__name__)
+    if redaction.refuses_serialisation(owner):
+        _refuse_never_serialised(type(node).__name__)
+    if not redact:
+        if redaction.refuses_unredacted(owner):
+            _refuse_unredacted(type(node).__name__)
+    elif not redaction.has_registered_owner(owner):
+        _refuse_unregistered(type(node).__name__)
     out: dict[str, Any] = {}
     tag = getattr(type(node), "event_type", None)
     if isinstance(tag, str):
         out["type"] = tag
-    omit = _ABSENT_IS_HOLES.get(type(node).__name__, frozenset())
     for field_ in fields(cast("Any", node)):
         # ``event_type`` is a ClassVar, so it is never a field and needs no skip.
-        value = getattr(node, field_.name)
-        if value is None and field_.name in omit:
+        if redact and field_.name in _LEAN_OMITTED.get(owner, frozenset()):
             continue
-        if redaction.is_raw_block(owner, field_.name):
-            if not redact:
-                _refuse_raw(field_.name)
-            continue
-        out[field_.name] = _convert(value, redact=redact, owner=owner, container=field_.name)
+        value = _dataclass_field(node, field_, owner=owner, redact=redact)
+        if value is not _OMIT_FIELD:
+            out[field_.name] = value
     return out
+
+
+def _dataclass_field(node: object, field_: Any, *, owner: str, redact: bool) -> Any:
+    """Return what one dataclass field contributes to the payload.
+
+    Args:
+        node: The record the field belongs to.
+        field_: The field descriptor.
+        owner: The redaction owner of ``node``.
+        redact: Whether the shareable, marker-carrying payload is built.
+
+    Returns:
+        The JSON value, the redaction marker, or ``_OMIT_FIELD`` when the
+        field is left out of the shape entirely.
+    """
+    if field_.name.startswith("_"):
+        return _OMIT_FIELD
+    value = getattr(node, field_.name)
+    if value is None and field_.name in _ABSENT_IS_HOLES.get(type(node).__name__, frozenset()):
+        return _OMIT_FIELD
+    allow_list = redaction.has_allow_list(owner)
+    if redaction.is_raw_block(owner, field_.name):
+        if not redact:
+            _refuse_raw(field_.name)
+        return _OMIT_FIELD
+    if redact and redaction.is_never_shown_field(field_.name):
+        # The floor is a rule about record fields, never about plain keys.
+        return redaction.REDACTION_MARKER
+    if redact and allow_list and not redaction.is_allowed_field(owner, field_.name):
+        # Same shape, same names, marker: an unlisted field — including one
+        # the record grows later — never carries a value onward.
+        return redaction.REDACTION_MARKER
+    # Only a field that stores keyed identities or state uuids has data keys;
+    # an ordinary mapping field keeps the owner and container rules.
+    keyed = redact and redaction.holds_keyed_entries(owner, field_.name)
+    return _convert(value, redact=redact, owner=owner, container=field_.name, entries=keyed)
 
 
 def _refuse_foreign(node: object) -> Any:
@@ -1228,7 +1566,27 @@ def _refuse_self_view(name: str) -> None:
     raise TypeError(msg)
 
 
-def _json_key(key: Any) -> str:
+def _refuse_unregistered(name: str) -> None:
+    """Refuse a record the redaction rule set does not own.
+
+    Raises:
+        TypeError: Always — default-deny (owner ruling 2026-12-06, the
+            same principle as the anonymiser): a record nobody registered
+            is not known to be free of personal text, so the shareable
+            payload refuses it instead of passing its fields through
+            verbatim. The message names the record, never a value.
+    """
+    msg = (
+        f"to_jsonable: a {name} has no registered redaction owner, so it has no redacted"
+        " payload (default-deny, owner ruling 2026-12-06, docs/contract.md §Serialisation:"
+        " only aioloxone's own record classes, exactly, are published, and a subclass, a"
+        " custom to_jsonable() or a custom container or scalar is refused); pass the plain"
+        " values you mean"
+    )
+    raise TypeError(msg)
+
+
+def _json_key(key: Any, *, redact: bool = False) -> str:
     """Return a JSON object key for ``key``.
 
     A string key passes through unchanged. An ``int`` key is spelled as the
@@ -1237,17 +1595,30 @@ def _json_key(key: Any) -> str:
     of mode number to text), the rewrite is deterministic, and JSON has no
     other way to say it.
 
+    A key is published like a value, so under ``redact=True`` it takes the
+    shareable walk's exact-type check first (fix round L.8): a ``str`` or
+    ``int`` subclass — including an ``IntEnum`` — is refused by class before
+    it is formatted, because formatting it calls the consumer's own ``__str__``
+    and can put a private label in the key of an otherwise marked payload. The
+    exact built-ins behave as before; the unredacted mode keeps today's rule
+    unchanged.
+
     Args:
         key: A mapping key reached by the walk.
+        redact: Whether the shareable payload is being built.
 
     Returns:
         The key as a string.
 
     Raises:
-        TypeError: For any other key type — a float, a bool or a tuple key
-            would be rewritten in a way the reader cannot undo, which is the
-            "copy that happens to look clean" failure the contract forbids.
+        TypeError: Under ``redact=True`` for a key whose type is not exactly
+            ``str`` or ``int``; in every mode for any other key type — a
+            float, a bool or a tuple key would be rewritten in a way the
+            reader cannot undo, which is the "copy that happens to look clean"
+            failure the contract forbids.
     """
+    if redact and type(key) not in (str, int):
+        _refuse_unregistered(type(key).__name__)
     if isinstance(key, str):
         return key
     if isinstance(key, int) and not isinstance(key, bool):
@@ -1287,3 +1658,30 @@ def _refuse_raw(key: object) -> None:
         " use aioloxone.redaction.redacted_payload for a shareable payload"
     )
     raise TypeError(msg)
+
+
+def _refuse_never_serialised(name: str) -> None:
+    """Refuse to serialise a record that carries a credential in any mode.
+
+    Raises:
+        TypeError: Always — `structure.md` SR-7.4: secured-details results are
+            never serialised; a redaction of one would still publish which
+            channel holds a usable pair. The message names the record, never
+            a value (AGENTS rule 2).
+    """
+    msg = (
+        f"to_jsonable: a {name} is never serialised, redacted or not — it carries stream"
+        " credentials (structure.md SR-7.4, AGENTS rule 2); read a value through the"
+        " record's own accessor and never publish it"
+    )
+    raise TypeError(msg)
+
+
+#: The contract's own dataclasses, as class objects (fix round P.5e): the
+#: classes defined in this module's namespace, so a consumer class that
+#: merely names this module is not one of them.
+_CONTRACT_RECORDS: Final[frozenset[type]] = frozenset(
+    value
+    for value in tuple(globals().values())
+    if isinstance(value, type) and is_dataclass(value) and value.__module__ == __name__
+)

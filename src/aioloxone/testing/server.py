@@ -109,10 +109,12 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import functools
 import inspect
 import json
 import math
 import random
+import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -186,6 +188,9 @@ _TOKEN_RIGHTS: Final[int] = 4
 #: The permission the client requests; any other value is accepted too.
 _RSA_BITS: Final[int] = 1024
 _RSA_EXPONENT: Final[int] = 65537
+#: How many seeds keep one minted key pair (§1.4): a test session uses a
+#: handful of seeds; evicting one only costs a re-mint, never a different key.
+_RSA_KEY_CACHE_SIZE: Final[int] = 32
 _KEY_HEX_CHARS: Final[int] = 40
 _SALT_HEX_CHARS: Final[int] = 32
 _DEFAULT_TOKEN_TTL: Final = timedelta(days=7)
@@ -681,12 +686,40 @@ def _prime(bits: int, stream: _SeededStream) -> int:
             return candidate
 
 
+@functools.lru_cache(maxsize=_RSA_KEY_CACHE_SIZE)
+def _cached_rsa_key(seed: int) -> rsa.RSAPrivateKey:
+    """Return the RSA key pair minted for ``seed`` — once per seed while the cache holds it.
+
+    Building a 1024-bit pair means searching two 512-bit primes, which costs
+    tens of milliseconds of CPU on whichever thread asks first. Caching by
+    seed keeps §1.4's rule — one seed yields one key pair — while paying that
+    cost once per seed for the whole session instead of once per fake. The
+    promise is bounded in two ways: the cache holds ``_RSA_KEY_CACHE_SIZE``
+    seeds, so a seed evicted by a long session is minted again, and
+    :func:`functools.lru_cache` does not coalesce simultaneous misses, so
+    two fakes started at one instant on a cold seed may each mint — the same
+    pair either way, and one of those objects keeps the cache slot. An
+    unseeded config is not routed here: :func:`_rsa_key` mints a fresh pair
+    for it every time, since the whole point of no seed is fresh values.
+    """
+    return _build_rsa_key(_SeededStream(seed))
+
+
 def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
     """Return the fake's RSA key pair, drawn from the seeded stream (testing §1.4).
 
     1024 bits, the size observed on a device (auth §2.3). The primes come from
-    the stream so one seed yields one key pair, and so byte-identical frames.
+    the stream so one seed yields one key pair, and so byte-identical frames;
+    a seeded stream reads through :func:`_cached_rsa_key` so each seed is
+    minted at most once per session, within the bounds stated there.
     """
+    if stream.seed is None:
+        return _build_rsa_key(stream)
+    return _cached_rsa_key(stream.seed)
+
+
+def _build_rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
+    """Mint one 1024-bit key pair from ``stream``'s draws (testing §1.4)."""
     half = _RSA_BITS // 2
     first = _prime(half, stream)
     second = _prime(half, stream)
@@ -771,13 +804,14 @@ class FakeMiniserver:
         self.config = FakeMiniserverConfig() if config is None else config
         self._clock: Callable[[], datetime] = self.config.clock or _now
         self._stream = _SeededStream(self.config.seed)
-        self._private_key = _rsa_key(self._stream)
+        self._key_pair: rsa.RSAPrivateKey | None = None  # minted by start(), off the loop (§1.4)
         self._structure = self.config.resolved_structure()
         self.states: dict[str, float | str] = self.config.resolved_states()
         self._users = self.config.resolved_users()
         self._last_modified = str(self._structure.get("lastModified", DEFAULT_LAST_MODIFIED))
         self._icons: dict[str, str] = {}
         self._echo_rules: list[EchoRule] = []
+        self._key_lock = threading.Lock()  # one pair across start() and key reads (§1.4, L.7c)
         self._handlers: dict[str, CommandHandler] = {}
         self._faults: dict[Fault, _FaultState] = {}
         self._sent: list[SentCommand] = []
@@ -816,6 +850,36 @@ class FakeMiniserver:
         entry's own ``structure.json`` is what the fake serves.
         """
         return cls(FakeMiniserverConfig(corpus=load_corpus(path), **overrides))
+
+    def _ensure_key_pair(self) -> rsa.RSAPrivateKey:
+        """Return the fake's one key pair, minting it here if nothing has yet (testing §1.4).
+
+        Every path — :meth:`start`'s worker thread, the application's
+        ``on_startup`` hook and the synchronous fallback in
+        :attr:`_private_key` — goes through one lock, so a key read that
+        overlaps a cold start waits for the pair the worker installs instead
+        of minting a second pair the worker would then replace (L.7c). The
+        lock is held across the mint, which costs tens of milliseconds; the
+        shipped async paths never read the key before it has been prepared,
+        so no event loop waits on it in practice.
+        """
+        with self._key_lock:
+            if self._key_pair is None:
+                self._key_pair = _rsa_key(self._stream)
+            return self._key_pair
+
+    @property
+    def _private_key(self) -> rsa.RSAPrivateKey:
+        """The fake's key pair, minted on demand — normally by startup, off the loop.
+
+        Building a 1024-bit pair costs tens of milliseconds of CPU, so no
+        event loop pays it in the constructor (m28, L.7b): :meth:`start` and
+        the application's startup hook mint it on a worker thread. Reading
+        the key of a never-started fake mints it on the calling thread — the
+        fallback for synchronous kit only — under the same lock as startup,
+        so reader and starter never end the overlap with two pairs (L.7c).
+        """
+        return self._ensure_key_pair()
 
     # -- read-only views -----------------------------------------------------------------------
 
@@ -1017,20 +1081,39 @@ class FakeMiniserver:
     # -- lifecycle -----------------------------------------------------------------------------
 
     def build_app(self) -> web.Application:
-        """Return the aiohttp application: the websocket route and one catch-all HTTP route."""
+        """Return the aiohttp application: the websocket route and one catch-all HTTP route.
+
+        The ``on_startup`` hook mints the key pair on a worker thread during
+        :meth:`aiohttp.web.AppRunner.setup`, so an application served without
+        :meth:`start` is also prepared off the loop before it can answer its
+        first request (testing §1.4, L.7c).
+        """
         app = web.Application()
+        app.on_startup.append(self._prepare_key)
         router = app.router
         router.add_route("GET", _WEBSOCKET_PATH, self._websocket)
         router.add_route("*", _CATCH_ALL_PATH, self._http)
         return app
 
+    async def _prepare_key(self, _app: web.Application) -> None:
+        """Mint the key pair on a worker thread before the app can serve (L.7c)."""
+        await asyncio.to_thread(self._ensure_key_pair)
+
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
-        """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2)."""
+        """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2).
+
+        A cold RSA mint runs here on a worker thread, never on the caller's
+        event loop (testing §1.4, L.7b), under the same lock as every key
+        read, so a read that overlaps the wait cannot install a second pair
+        the worker would replace (L.7c).
+        """
         if host != "127.0.0.1":
             message = "the fake Miniserver binds 127.0.0.1 only (testing §1.2)"
             raise ValueError(message)
         if self._runner is not None:
             return
+        if self._key_pair is None:  # minted once per instance and seed: a restart keeps the pair
+            await asyncio.to_thread(self._ensure_key_pair)
         # access_log=None: an ``?autht=`` URL carries a credential and is never
         # logged (testing §2, transport §5.7).
         runner = web.AppRunner(self.build_app(), handle_signals=False, access_log=None)

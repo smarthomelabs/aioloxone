@@ -55,6 +55,8 @@ decoders never depend on another family's list.
 
 from __future__ import annotations
 
+import math
+
 from aioloxone._reading import as_number, as_whole_number, instant_number
 from aioloxone.errors import LoxoneArgumentError
 
@@ -198,7 +200,14 @@ def _refuse_non_finite(value: float) -> float:
     last-gate form, used by :func:`format_wire_number` so that a builder which
     skipped :func:`number_argument` still cannot spell ``nan``, ``inf`` or a
     boolean into a command.
+
+    An ``int`` inside the float range comes back as the ``int`` it is, so
+    :func:`format_wire_number` can spell it from its own digits (review L.5c
+    item 2).
     """
+    _refuse_boolean(value)
+    if isinstance(value, int) and math.isfinite(value):
+        return value
     return _command_number(value)
 
 
@@ -276,13 +285,22 @@ def format_wire_number(value: float) -> str:
 
     Decimal dot, shortest plain decimal: no exponent, no trailing ``.0``
     (``22.0`` → ``22``) and no float noise (``21.500000000000004`` →
-    ``21.5``).  This is the only place this layer turns a number into wire
-    text, so it is the one-line flip for **LC-R.2c-2** — and the last gate a
-    number passes on its way to the wire, which is why it refuses a non-finite
-    argument too: a builder that skipped :func:`number_argument` must still
-    never spell ``nan`` or ``inf`` into a command.
+    ``21.5``).  An integer argument inside the float range is spelled from
+    its own digits, not through the float format — a scene or output id past
+    ``2**53`` keeps its exact integer on the wire, where the general format
+    would round it into its neighbour (review L.5c item 2).  The finiteness
+    check before it still goes through :func:`math.isfinite`, so an integer
+    beyond the float range is not covered.  This is the only place this layer turns a number
+    into wire text, so it is the one-line flip for **LC-R.2c-2** — and the
+    last gate a number passes on its way to the wire, which is why it refuses
+    a non-finite argument too: a builder that skipped :func:`number_argument`
+    must still never spell ``nan`` or ``inf`` into a command.
     """
     number = _refuse_non_finite(value)
+    if isinstance(number, int):
+        # An integer is already exact and finite; the general format below
+        # spells it through a float and rounds the id (L.5c item 2).
+        return str(number)
     if number == 0:
         # A signed zero must not reach the wire as "-0".
         return "0"

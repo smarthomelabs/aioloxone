@@ -15,9 +15,13 @@ Spec: ``docs/spec/controls/lighting.md`` (§Mood ids are text tokens,
 
 from __future__ import annotations
 
+import decimal
 import inspect
 import json
 import math
+import os
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
@@ -576,6 +580,19 @@ def test_rescale_passes_through_without_bounds() -> None:
     assert position_to_percent(37.5, 0, 0) == 37.5
 
 
+def test_set_position_is_bounded_by_the_block_not_by_an_invented_hundred() -> None:
+    """Position is on the block's own scale (§Dimmer): a 0-255 circuit gets 255.
+
+    The old clamp at 100 rewrote full scale on such a circuit to 39 %; the
+    documented clamp is the server's own over-max → max on the block scale
+    [D §Dimmer 2465-2466], and percent clamping belongs to
+    :func:`percent_to_position` (review m17).
+    """
+    dimmer = build("Dimmer")
+    assert dimmer.command_set_position(255) == "255"
+    assert dimmer.command_set_position(percent_to_position(100, 0, 255)) == "255"
+
+
 @given(
     percent=st.floats(min_value=0.0, max_value=100.0, allow_nan=False, allow_infinity=False),
     low=st.floats(min_value=0.0, max_value=40.0, allow_nan=False, allow_infinity=False),
@@ -697,6 +714,115 @@ def test_scene_number_refuses_a_number_the_block_does_not_offer() -> None:
     assert excinfo.value.reason == "argument_out_of_range"
     assert build("LightsceneRGB").command_scene(9) == "9"  # no list reported → nothing to check
     assert lighting.lightscene_scene_lookup({}) == ((), ())
+
+
+def test_scene_keys_are_normalised_to_whole_numbers() -> None:
+    """Review m23: a mapping key may arrive spelled ``"1.0"`` or ``" 2"``.
+
+    The list is an enumeration of scene *numbers*, so the ids the block
+    offers and the membership check of ``command_scene`` both use the
+    canonical whole-number spelling; a first-wins dedup keeps the id→label
+    pairing when two spellings name the same scene.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1.0": "Warm", " 2": "Cool"}})
+    assert listed.scene_options() == (("1", "2"), ("Warm", "Cool"))
+    assert listed.command_scene(1) == "1"
+    assert listed.command_scene(2) == "2"
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        listed.command_scene(3)
+    assert excinfo.value.reason == "argument_out_of_range"
+    doubled = build("LightsceneRGB", details={"sceneList": {"1": "Warm", "1.0": "Mild"}})
+    assert doubled.scene_options() == (("1",), ("Warm",))
+
+
+def test_scene_keys_keep_the_valid_label_and_the_integer_identity() -> None:
+    """Review L.5b item 2 (m23): a malformed near-integer key must not merge.
+
+    ``{"1.0000000000000001": "Fractional", "1": "Whole"}`` carries two
+    distinct keys; rounding the first through a float would hand scene 1 the
+    wrong label.  The key is read with exact integrality, so the malformed
+    one names no scene and the valid one keeps its own label; two exact ids
+    that only a float would collapse stay distinct as well.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1.0000000000000001": "Fractional", "1": "Whole"}})
+    assert listed.scene_options() == (("1",), ("Whole",))
+    assert listed.command_scene(1) == "1"
+    wide = build("LightsceneRGB", details={"sceneList": {"9007199254740992": "Low", "9007199254740993": "High"}})
+    assert wide.scene_options() == (("9007199254740992", "9007199254740993"), ("Low", "High"))
+
+
+def test_a_scene_id_past_2_53_stays_exact_through_the_command_and_the_label() -> None:
+    """Review L.5c item 2: a scene id above ``2**53`` keeps its exact integer.
+
+    The wire spelling of ``command_scene`` went through the general number
+    format, which rounds past ``2**53``: scene 9007199254740993
+    (``2**53 + 1``) was sent as 9007199254740992 — the neighbour this list
+    also offers — and the ``activeScene`` label join answered both ids with
+    the same label.  The id is now spelled and read exactly, through the
+    shared segment builder of activate and learn alike.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"9007199254740992": "Low", "9007199254740993": "High"}})
+    assert listed.command_scene(9007199254740993) == "9007199254740993"
+    assert listed.command_learn(9007199254740993) == "9007199254740993/learn"
+    numbers, labels = listed.scene_options()
+    assert lighting.lightscene_active_scene_option(9007199254740993, numbers, labels) == "High"
+    assert lighting.lightscene_active_scene_option(9007199254740992, numbers, labels) == "Low"
+    # the decoded state keeps the id exactly, so the consumer's join cannot alias either
+    assert listed.decode("activeScene", 9007199254740993) == 9007199254740993
+    assert listed.decode("activeScene", "9007199254740993") == 9007199254740993
+
+
+def test_an_oversized_scene_key_is_skipped_and_its_neighbour_kept() -> None:
+    """Review L.5c item 4: a key whose spelling explodes is skipped, not fatal.
+
+    ``"1e5000"`` is exactly integral to :class:`decimal.Decimal`, but the
+    integer it names cannot be spelled inside the interpreter's own
+    integer-string limit — reading the list used to raise that ``ValueError``
+    and take the valid neighbour key with it.  The expansion is bounded
+    before the conversion now, so the oversized key names no scene and scene
+    1 stays usable, on the read side and in the command check alike.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1e5000": "Oversized", "1": "Whole"}})
+    assert listed.scene_options() == (("1",), ("Whole",))
+    assert listed.command_scene(1) == "1"
+    numbers, labels = listed.scene_options()
+    assert lighting.lightscene_active_scene_option("1e5000", numbers, labels) is None
+    assert listed.decode("activeScene", "1e5000") is None
+
+
+def test_an_unlimited_interpreter_keeps_the_scene_list() -> None:
+    """Review L.5c-final item 1: ``sys.get_int_max_str_digits() == 0`` means *no limit*.
+
+    An interpreter started with ``PYTHONINTMAXSTRDIGITS=0`` read as a bound of
+    zero digits refused every id, so the whole list — the valid neighbour of
+    an oversized key included — read as empty.  The bound now falls back to
+    CPython's default; a fresh interpreter, since the setting is read at start.
+    """
+    probe = (
+        "from aioloxone.controls import lighting\n"
+        "lookup = lighting.lightscene_scene_lookup({'sceneList': {'1e5000': 'Oversized', '1': 'Whole'}})\n"
+        "assert lookup == (('1',), ('Whole',)), lookup\n"
+        "assert lighting.lightscene_active_scene_option(1, *lookup) is not None\n"
+    )
+    env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+    completed = subprocess.run(
+        [sys.executable, "-c", probe], env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_a_float_scene_reads_under_a_trapping_decimal_context() -> None:
+    """Review L.5c-final item 2: the exact float conversion is intentional.
+
+    ``Decimal(1.0)`` signals ``FloatOperation``, and a caller whose decimal
+    context traps it saw ``decode("activeScene", 1.0)`` raise; the reader
+    converts a float with ``Decimal.from_float`` now.
+    """
+    listed = build("LightsceneRGB", details={"sceneList": {"1": "Whole"}})
+    with decimal.localcontext() as context:
+        context.traps[decimal.FloatOperation] = True
+        assert listed.decode("activeScene", 1.0) == 1
+        assert listed.decode("activeScene", 1.5) is None
 
 
 def test_a_negative_scene_number_never_reaches_the_wire() -> None:

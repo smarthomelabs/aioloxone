@@ -752,9 +752,11 @@ def test_snapshot_structure_uses_the_lean_view_only() -> None:
     with pytest.raises(TypeError, match="whole-document payload"):
         to_jsonable(snap)
 
-    redacted = to_jsonable(snap, redact=True)
-    assert "raw" not in redacted["structure"]
-    assert redacted["structure"]["last_modified"] == "2026-11-07T00:00:00Z"
+    # Fail-closed (fix round P.5d): a lean view the library does not own has
+    # no redacted payload at all, so its raw block cannot travel either.
+    with pytest.raises(TypeError, match="no registered redaction owner") as refused:
+        to_jsonable(snap, redact=True)
+    assert "document" not in str(refused.value)
 
 
 def test_int_payload_keys_are_spelled_as_json_keys() -> None:
@@ -1332,14 +1334,17 @@ def test_an_object_with_a_lean_view_is_asked_before_its_fields_are_walked() -> N
         "last_modified": "2026-11-07T00:00:00Z",
         "ms_info": {"serial_nr": "12345678"},
     }
-    # The view is still redacted: asking the object is not the same as trusting it.
-    assert to_jsonable(snap, redact=True)["structure"]["ms_info"] == {"serial_nr": "[redacted]"}
-    payload = cast("dict[str, object]", redaction_module.redacted_payload(snap))
-    assert cast("dict[str, object]", payload["structure"])["ms_info"] == {"serial_nr": "[redacted]"}
-    # The rule holds at depth too, not only for the object handed in.
-    nested = cast("dict[str, object]", to_jsonable([snap], redact=True)[0])
-    nested_structure = cast("dict[str, object]", nested["structure"])
-    assert nested_structure["last_modified"] == "2026-11-07T00:00:00Z"
+    # Under redact=True the view is never asked (fix round P.5d): a view the
+    # library does not own can substitute or drop anything, so the shareable
+    # payload refuses it — directly and at depth — naming only the class.
+    for shareable in (
+        lambda: to_jsonable(snap, redact=True),
+        lambda: redaction_module.redacted_payload(snap),
+        lambda: to_jsonable([snap], redact=True),
+    ):
+        with pytest.raises(TypeError, match="ParsedStructure has no registered redaction owner") as refused:
+            shareable()
+        assert "12345678" not in str(refused.value)
 
     @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
     class SameMembersNoView:
