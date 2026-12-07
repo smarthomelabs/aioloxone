@@ -41,11 +41,9 @@ MANIFEST_PATH = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "te
 
 def encoding_state(module: ModuleType) -> dict[str, str | None] | None:
     """Return ``module.encoding``'s type and its ``encode_header`` ``__name__``; ``None`` when unbound."""
-    encoding = getattr(module, "encoding", None)
-    if encoding is None:
-        return None
-    attribute = getattr(encoding, "encode_header", None)
-    return {"type": type(encoding).__name__, "encode_header": None if attribute is None else attribute.__name__}
+    bound = vars(module).get("encoding")
+    header = None if bound is None else getattr(bound, "encode_header", None)
+    return None if bound is None else {"type": type(bound).__name__, "encode_header": header and header.__name__}
 
 
 def surface(module: ModuleType) -> dict[str, Any]:

@@ -83,7 +83,7 @@ PROBE_MODULE: Final = "aioloxone.testing._surface_probe"
 #: The mutation case removes all three from a copy — this checkout is never
 #: edited — and the measurement there must then report ``kit.encoding`` as gone.
 BINDING_SOURCE: Final = "aioloxone/testing/__init__.py"
-BINDING_LINE: Final = "encoding = _encoding\n"
+BINDING_LINE: Final = 'encoding = _importlib.import_module(f"{__name__}.encoding")\n'
 BINDING_IMPORT: Final = "from . import encoding"
 BINDING_FROM: Final = "    encoding,\n"
 
