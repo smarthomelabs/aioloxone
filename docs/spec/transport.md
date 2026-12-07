@@ -436,10 +436,12 @@ comparison — is a candidate answer; everything else in that window is
 not the file: an LL envelope (a command's own reply, or a **late reply
 of a command that already timed out**, which today would otherwise be
 taken as the structure and end the pass on a parse failure), HTML, or
-any body that is not a JSON object. One pure helper
-(`structure_answer_marker`) draws the line, so the pump and the parse
-step cannot disagree; a candidate whose `lastModified` differs from the
-announced marker still fails the pass as above.
+any body that is not a JSON object, and a body that carries an `"LL"` key
+— an envelope with structure-shaped keys included — is an envelope and
+never the file. One pure helper (`structure_answer_marker`) draws the
+line, so the pump and the parse step cannot disagree; a candidate whose
+`lastModified` differs from the announced marker still fails the pass as
+above.
 The `/web/` variant needs the optional web interface and 404s without it
 [O, RE note `endpoints-and-hosts.md` §3].
 

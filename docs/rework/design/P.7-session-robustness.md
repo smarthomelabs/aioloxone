@@ -84,7 +84,8 @@ text body as the file only when it is a JSON object, and returns its top-level
 `lastModified` (a string). The pump resolves the file waiter only with such a
 body, and `_load_structure` compares the body's own marker with the version
 token. An LL envelope — a live reply is still routed by `_answers_outstanding`
-first — a late reply, HTML or anything else is not the file.
+first — a late reply, HTML or anything else is not the file; a body carrying
+an `"LL"` key is an envelope even when it also carries structure-shaped keys.
 
 ## 3. Tests
 
