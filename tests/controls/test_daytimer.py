@@ -369,13 +369,14 @@ def test_daytimer_commands() -> None:
     assert start_override_command(2, _wrong(60.0)) == "startOverride/2/60", "a float with no fraction is 60"
 
 
-@pytest.mark.parametrize("not_a_whole_second", [90.5, 1e-13, float("nan"), float("inf"), float("-inf"), True])
+@pytest.mark.parametrize("not_a_whole_second", [90.5, 1e-13, float("nan"), float("inf"), float("-inf"), True, "soon"])
 def test_the_override_duration_is_a_whole_number_of_seconds(not_a_whole_second: object) -> None:
     """A duration converts nothing behind the caller's back (finding P.11b-5).
 
     `startOverride/1/90.5` used to become the 90 the caller did not ask for,
     `nan` and both booleans became the real duration 0, and either infinity
-    raised a bare ``OverflowError``.
+    raised a bare ``OverflowError``. Junk text such as ``"soon"`` also became
+    0; it is an unreadable duration and refuses too (review P.11b item 9).
     """
     with pytest.raises(LoxoneArgumentError) as caught:
         start_override_command(1, _wrong(not_a_whole_second))
