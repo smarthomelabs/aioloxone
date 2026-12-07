@@ -639,8 +639,10 @@ def test_the_correlation_key_reads_the_route_once_per_key(monkeypatch: pytest.Mo
 #: is this library's tolerance [P — the documented echo carries ``dev``,
 #: D v16 p. 13], so every ``jdev`` row below is [P]), the control families
 #: on the ``io``/``ios`` route with the documented actions the rows name —
-#: the shading family's full documented set, plus documented actions for
-#: the other families below; deliberately not a row per documented action
+#: Window and Gate with their documented action sets, Jalousie with the
+#: actions of this library's clean-room command table (not the expert-mode
+#: end-position commands the spec cites separately), plus documented
+#: actions for the other families below; deliberately not a row per documented action
 #: of every command-bearing type, which is the per-family control tests'
 #: coverage (tests/controls, with the §controls vectors) — this table pins
 #: the word and the uuid-slot reading (§controls README: the route is the
@@ -697,8 +699,9 @@ DOCUMENTED_CONTROL_ECHOS: Final[tuple[tuple[str, str, str], ...]] = (
     ("salt/example/jdev/sys", "dev", "dev"),
     # Control families on the io route: the word is io whatever the family,
     # because the route is family-independent (§controls README); the action
-    # slot is what each family's spec documents — the shading family's full
-    # documented set, plus documented actions for the other families named
+    # slot is what each family's spec documents — Window and Gate with their
+    # documented sets, Jalousie with the clean-room command table's actions
+    # (not the expert-mode end-position commands), plus actions for the families named
     # below, not a row per documented action of every command-bearing type
     # (that coverage is the per-family control tests', with the §controls
     # vectors) — and the key carries the control identity (§7.4a).
