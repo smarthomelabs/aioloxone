@@ -442,7 +442,15 @@ counts [I — which prefix firmware puts in front of a `data/` path is not
 recorded]), which fails the pass **at once** with
 `LoxoneConnectionError`, never by waiting out the file timeout; and
 otherwise a **late reply of a command that already timed out**, which
-answers nothing and is dropped as unsolicited (§4.2). The candidate is
+answers nothing and is dropped as unsolicited (§4.2). A text body under
+identifier 0 that opens no document (`opens_a_document`: its first
+character past a byte-order mark and whitespace is not `{`) and is not an
+`LL` envelope is tried as a **whole-cipher `fenc` reply** first: the file
+is a JSON document and is never a cipher, so a body that decrypts with the
+session key to an `LL` envelope is that command's reply and is routed as
+one ([O] **LC-R.2a-1**; P.7c item 1 — a secured command or a
+`securedDetails` answered during a download is never taken for the file).
+Any other body goes to the waiter as it always has. The candidate is
 decoded **once, off the event loop**, by the structure parser with its
 own input rules (a byte-order mark, the `LastModified` spelling, nesting
 too deep — `structure.md` SR-1.9 to SR-1.11): a multi-megabyte file is
@@ -1319,14 +1327,15 @@ end — the machine's (`forget_token()`, the `idle.kill-requested` /
 constructor token not yet adopted — so a later pass logs in with the
 password and never presents a token the caller removed. The call
 **reports only what the client saw**: `kill_token()` returns `True`
-when `killtoken` was sent and answered `Code 200` — the Miniserver's
-acknowledgement, not a verified removal (`Code 200` proves nothing on
-its own [O]); `False` when nothing was sent (no authenticated pass, no
-token — a second kill included), or the kill was refused, timed out or
-met a dead socket; the server-side entry then ages out on its own
-(auth §4.8). The session stays supervised after a kill; keeping a later
-supervised pass from acquiring a new token is not part of this call — the
-caller closes the session [P].
+when `killtoken` was sent and answered `Code 200` inside an `LL`
+envelope — the Miniserver's acknowledgement, not a verified removal
+(`Code 200` proves nothing on its own [O]; a body without an envelope is
+no acknowledgement, P.7c item 2); `False` when nothing was sent (no
+authenticated pass, no token — a second kill included), or the kill was
+refused, timed out or met a dead socket; the server-side entry then
+ages out on its own (auth §4.8). The session stays supervised after a
+kill; keeping a later supervised pass from acquiring a new token is not
+part of this call — the caller closes the session [P].
 
 8.3 A refresh that failed for connection reasons keeps the stored token
 (auth §4.6, contract invariants); the supervisor's next pass runs the

@@ -10,8 +10,9 @@ point, so a test pins it without a socket and a change to a rule is one edit:
 * :func:`evaluate_predicate` — the read-back of contract §"State is unknown
   until confirmed" (transport §5.2, vectors ``verify-*``);
 * :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7);
-* :func:`ll_envelope_prefix` and :func:`refuses_file_request` — what a text
-  body in the structure-file window is (transport §3.4, review m2, P.7b).
+* :func:`ll_envelope_prefix`, :func:`refuses_file_request` and
+  :func:`opens_a_document` — what a text body in the structure-file window is
+  (transport §3.4, review m2, P.7b, P.7c).
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ __all__ = [
     "fenc_value",
     "initial_tables_complete",
     "ll_envelope_prefix",
+    "opens_a_document",
     "plan_dial",
     "refuses_file_request",
     "tls_port_for_upgrade",
@@ -234,6 +236,19 @@ def ll_envelope_prefix(text: str) -> bool:
     read (protocol §6.1's envelope opens with its one ``LL`` key).
     """
     return text.lstrip().startswith('{"LL"')
+
+
+def opens_a_document(text: str) -> bool:
+    """Return whether a text body opens as a JSON document: the cheap test before it is decrypted.
+
+    A structure file is a JSON object and an ``LL`` envelope is one too
+    (protocol §6.1), while a whole-cipher ``fenc`` reply is base64 and an
+    answer that is none of the three is not a document to keep from the file
+    (P.7c review item 1). The body is read as text with its byte-order mark and
+    leading whitespace taken off, never decoded — the whole file is not parsed
+    on the loop (P.7b review item 4).
+    """
+    return text.lstrip("\ufeff \t\r\n").startswith("{")
 
 
 def refuses_file_request(control: str, request: str) -> bool:

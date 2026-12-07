@@ -24,9 +24,11 @@ of one helper. The findings are those of the aioloxone review (WP-P.7's scope):
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any, cast
 
 import aiohttp
@@ -40,6 +42,7 @@ from aioloxone.protocol.messages import Message, TextReply
 from aioloxone.structure import parse_structure
 from aioloxone.testing import (
     DIMMER_UUID,
+    SECURED_ACTION_UUID,
     SWITCH_ACTION_UUID,
     FakeMiniserver,
     Fault,
@@ -49,11 +52,12 @@ from aioloxone.testing import (
 from aioloxone.testing.encoding import encode_header
 from aioloxone.transport import MiniserverClient, tuning
 from aioloxone.transport import session as session_module
-from aioloxone.transport.rules import ll_envelope_prefix, refuses_file_request
+from aioloxone.transport.rules import ll_envelope_prefix, opens_a_document, refuses_file_request
 from aioloxone.transport.websocket import WebsocketChannel
 
 from .conftest import (
     FACTOR,
+    USER,
     ManualClock,
     eventually,
     finish,
@@ -117,6 +121,22 @@ class FlakyStore:
 def _ws_routes(fake: FakeMiniserver, since: int = 0) -> list[str]:
     """The websocket routes since ``since`` (the fake records the HTTP probe too, testing §5.1)."""
     return [sent.route for sent in fake.sent[since:] if sent.transport == "ws" and sent.route != "keepalive"]
+
+
+#: A ``getvisusalt`` answer in the lowercase-``code`` object dialect (auth §3.1); synthetic values.
+_SALT_OBJECT = json.dumps(
+    {"key": "aaaa1111bbbb2222cccc3333dddd4444", "salt": "5555eeee6666ffff7777888899990000", "hashAlg": "SHA256"}
+)
+
+
+def _whole_fenc_answer(control: str, value: str) -> str:
+    """Return the LL reply ``control`` gives ``value`` in the lowercase-``code`` object form (protocol §6.2)."""
+    return json.dumps({"LL": {"control": control, "value": json.loads(value), "code": 200}})
+
+
+def _sent_after(fake: FakeMiniserver, mark: int, route: str) -> list[Any]:
+    """The fake's record from ``mark`` whose route is ``route`` (testing §5.1)."""
+    return [sent for sent in fake.sent[mark:] if sent.route == route]
 
 
 def _routes(fake: FakeMiniserver) -> list[str]:
@@ -386,6 +406,87 @@ async def test_m2_an_envelope_carrying_structure_keys_never_becomes_the_structur
         assert not window.request.done()  # the late reply of a timed-out command is not the file (review m2)
         await window.deliver(f'{{"lastModified": "{fake.last_modified}", "controls": {{}}, "msInfo": {{}}}}')
         assert (await window.request).startswith('{"lastModified"')
+
+
+async def test_m2_a_whole_cipher_fenc_reply_inside_the_window_answers_its_command(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A whole-cipher ``fenc`` reply in the file window is that command's reply, never the file (P.7c item 1).
+
+    A real Miniserver encrypts an ``fenc`` reply as one base64 cipher of the
+    whole envelope ([O] LC-R.2a-1), so the body carries no ``{"LL"`` prefix. The
+    window took every such body for the file, the secured command timed out and
+    the download failed the pass. Here the cipher carries a real ``getvisusalt``
+    answer: decrypted with the session key and routed to that command, the
+    secured command goes on to its own encrypted write, and the window stays
+    open for the real file.
+    """
+    async with asyncio.timeout(LIMIT):
+        fake: FakeMiniserver = await fake_factory(spec_config(fenc_whole_reply=True))
+        client = make_client(fake, http, command_timeout=2.0)
+        clients.append(client)
+        await client.connect()
+        key = client._artifacts.session_key
+        assert key is not None
+        fake.inject(Fault.STALL)  # nothing is answered from here: the test delivers every reply itself
+        window = _FileWindow(client)
+        await window.open()
+        secured = asyncio.create_task(
+            client.secured_command(Command(uuid=SECURED_ACTION_UUID, action="on"), fake.config.visu_code)
+        )
+        await eventually(lambda: any(entry.word == "getvisusalt" for entry in client._router._outstanding))
+        whole = _whole_fenc_answer(f"jdev/sps/getvisusalt/{USER}", _SALT_OBJECT)
+        await window.deliver(base64.b64encode(key.aes_encrypt(whole)).decode())
+        # The salt was read and accepted, so the secured command put its own encrypted
+        # write on the socket. The cipher is not the file, and the window stays open.
+        await eventually(lambda: any(entry.word == "ios" for entry in client._router._outstanding))
+        assert not window.request.done()
+        await window.deliver(_structure_text(fake.last_modified))
+        assert json.loads(await window.request)["lastModified"] == fake.last_modified
+        outcome = await asyncio.wait_for(asyncio.gather(secured, return_exceptions=True), LIMIT)
+        # The write itself is never answered: the stalled fake holds it.
+        assert isinstance(outcome[0], LoxoneTimeoutError)
+
+
+async def test_p7c_a_file_body_carrying_an_ll_key_never_becomes_the_structure() -> None:
+    """A body that parses with the announced marker but carries an ``LL`` key is no file (P.7b minor 3).
+
+    The guard is read once the body has parsed, so only a valid document can
+    reach it: a structure-shaped body with an extra ``LL`` key and the
+    announced marker is refused like a mismatching one. Parsing a document off
+    the loop takes a worker thread, so this needs no fake.
+    """
+    document = default_structure()
+    marker = document["lastModified"]
+    assert isinstance(marker, str)
+    document["LL"] = {"control": "x"}
+    assert await session_module._parse_matching(json.dumps(document), marker) is None
+    clean = default_structure()
+    matched = await session_module._parse_matching(json.dumps(clean), marker)
+    assert matched is not None
+    assert matched[1].last_modified == marker
+
+
+async def test_p7c_a_cipher_this_session_cannot_read_never_becomes_the_structure(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A cipher this session cannot read, under identifier 0, is not the file and leaves the window open (P.7c item 1).
+
+    The window tries a body that opens no ``{`` as a whole cipher; one no
+    session cipher decrypts is no command's reply, is dropped as unsolicited
+    with any other body of its kind — and never settles the file waiter, so
+    the download goes on.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        fake.inject(Fault.STALL)  # no answer reaches the socket: the waiter is held open by the fake
+        window = _FileWindow(client)
+        await window.open()
+        delivered = await window.deliver("bm90IGEgY2lwaGVyIG9mIHRoaXMgc2Vzc2lvbiBhdCBhbGw=")
+        assert [type(message).__name__ for message in delivered] == ["TextReply"]  # the pump did see it
+        assert not window.request.done()  # a cipher this session cannot read is not the file
 
 
 # ---------------------------------------------------------------- M7: the kill takes the lock and reports
@@ -661,6 +762,25 @@ def test_m2_ll_envelope_prefix_is_the_cheap_test(text: str, *, expected: bool) -
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"lastModified": "1", "controls": {}}', True),
+        ('  {"lastModified": "1"}', True),
+        ("\ufeff{}", True),
+        ('{"LL": {"control": "x", "value": "", "Code": "200"}}', True),
+        ("MZ+dGhpcyBpcyBvbmUgYmFzZTY0IGNpcGhlci8=", False),
+        ("not json", False),
+        ("", False),
+        ("[1, 2]", False),
+    ],
+    ids=["structure", "whitespace", "bom", "envelope", "cipher", "text", "empty", "array"],
+)
+def test_m2_opens_a_document_reads_the_prefix(text: str, *, expected: bool) -> None:
+    """A body opens a document when its first character, past a BOM and whitespace, is ``{`` (P.7c item 1)."""
+    assert opens_a_document(text) is expected
+
+
+@pytest.mark.parametrize(
     ("control", "expected"),
     [
         ("data/LoxAPP3.json", True),
@@ -906,6 +1026,75 @@ async def test_m7_a_refused_kill_reports_false_and_forgets_the_token(
         assert "jdev/sys/killtoken" in _routes(fake)  # it was sent, and refused
         assert issued.token not in fake.revoked_tokens
         assert client.token is None
+
+
+class _KillConnection:
+    """The fake's one open websocket, wrapped so that the test writes one frame in the fake's place.
+
+    The frame matching ``predicate`` (the fake's answer to the command under
+    test) is held back; ``write`` sends the test's own body instead, so the
+    client reads a body the fake never built, over the real socket and through
+    the real pump. Every other frame goes out unchanged.
+    """
+
+    def __init__(self, fake: FakeMiniserver, predicate: Callable[[str], bool]) -> None:
+        connections = list(fake._open)
+        assert len(connections) == 1
+        self.written = asyncio.Event()
+        self._predicate = predicate
+        self._socket = connections[0].ws
+        self._send = self._socket.send_str
+        self._socket.send_str = self._write_instead  # type: ignore[method-assign, assignment]
+
+    async def _write_instead(self, text: str) -> None:
+        if not self.written.is_set() and self._predicate(text):
+            self.written.set()  # the answer under test is written by the test instead
+            return
+        await self._send(text)
+
+    async def write(self, body: str) -> None:
+        """Send ``body`` as one websocket text message, in the fake's place."""
+        await self._send(body)
+
+    def release(self) -> None:
+        """Hand the socket back: every later frame goes out as it comes."""
+        self._socket.send_str = self._send  # type: ignore[method-assign]
+
+
+def _is_kill_answer(text: str) -> bool:
+    """Whether ``text`` is the fake's answer to ``killtoken`` (its envelope echoes the control)."""
+    return '"LL"' in text and "killtoken" in text
+
+
+async def test_m7_a_kill_answered_without_an_envelope_is_no_acknowledgement(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A body without an envelope answering ``killtoken`` reports ``False``: only an LL code acknowledges (P.7c item 2).
+
+    The pump routes an envelope-less reply to the oldest outstanding command, so
+    a JSON document with no code reaches the kill as the answer to its
+    ``killtoken``. Here the fake's own answer to that command is replaced by one,
+    on the wire and through the real pump. ``_code_of`` reads a body without a
+    code as ``200``; that default is no acknowledgement, so the kill reports
+    ``False`` and still forgets the token.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        issued = client.token
+        assert issued is not None
+        mark = len(fake.sent)
+        socket = _KillConnection(fake, _is_kill_answer)
+        try:
+            kill = asyncio.create_task(client.kill_token())
+            await asyncio.wait_for(socket.written.wait(), LIMIT)  # the kill went out; its answer is the test's
+            await eventually(lambda: "jdev/sys/killtoken" in [sent.route for sent in fake.sent[mark:]])
+            await socket.write('{"probe": "not an acknowledgement"}')
+            assert await asyncio.wait_for(kill, LIMIT) is False
+        finally:
+            socket.release()
+        assert client.token is None  # the token is forgotten either way
 
 
 async def test_m7_a_kill_before_connect_forgets_the_constructor_token(

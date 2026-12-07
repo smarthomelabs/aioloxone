@@ -138,6 +138,7 @@ from aioloxone.transport.rules import (
     fenc_value,
     initial_tables_complete,
     ll_envelope_prefix,
+    opens_a_document,
     plan_dial,
     refuses_file_request,
 )
@@ -941,7 +942,9 @@ class MiniserverClient:
         if not any(isinstance(action, Send) for action in actions):
             return False  # no token, or a state that carries no kill: nothing goes out
         reply = await self._drive(actions, watch="killtoken")
-        return reply is not None and _code_of(reply) == _CODE_OK
+        # Only an LL envelope carries a ``Code``: a body without one is no
+        # acknowledgement, whatever ``_code_of``'s default says (P.7c item 2).
+        return isinstance(reply, LLResponse) and reply.code == _CODE_OK
 
     def _forget_tokens(self) -> None:
         """Forget every local copy of the token: the machine's, :attr:`token` and the constructor's (§8.2)."""
@@ -1778,11 +1781,29 @@ class MiniserverClient:
         outstanding command waits for is that command's reply; one echoing the
         file request is the Miniserver refusing it, and the request fails at
         once (P.7b review item 7); any other is a late reply nobody waits for
-        any more and answers nothing (review m2). Everything else goes to the
-        waiter as it is — the multi-megabyte file is never decoded on the event
-        loop (P.7b review item 4).
+        any more and answers nothing (review m2). A body that opens no document
+        (:func:`opens_a_document`) is tried as a whole-cipher ``fenc`` reply
+        first, so a secured command answered during the download is never the
+        file (P.7c review item 1). Everything else goes to the waiter as it
+        is — the multi-megabyte file is never decoded on the event loop (P.7b
+        review item 4).
         """
         text = message.text
+        if isinstance(message, TextReply) and not opens_a_document(text):
+            whole = self._whole_fenc_reply(text)
+            if whole is not None:
+                # A whole-cipher reply to an fenc command ([O] LC-R.2a-1): the file is
+                # never a cipher, so a body that opens no document and decrypts to an
+                # LL envelope is that command's reply — a last-resort read of a body
+                # that opens no ``{`` (P.7c review item 1). Everything else, the ``LL``
+                # envelope and a body that opens neither a document nor a cipher
+                # included, goes on to the routing below, as 34f19f4 did it.
+                entry = self._router.match(whole)
+                if entry is not None:
+                    self._resolve(whole, entry, decrypted=True)
+                    return
+                _LOGGER.debug("unsolicited reply: %s", _describe(whole))
+                return
         if isinstance(message, TextReply) and ll_envelope_prefix(text):
             try:
                 reply = parse_ll(text)
