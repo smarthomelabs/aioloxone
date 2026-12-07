@@ -1588,15 +1588,13 @@ class MiniserverClient:
         if structure is None:
             text = await self._fetch_file(STRUCTURE_FILE)
             body = text.encode()
-            marker_of_body = structure_answer_marker(text)
-            if marker_of_body is None:  # pragma: no cover - _fetch_file resolves only a JSON object (review m2)
-                message = "the structure file answer is not a structure"
-                raise LoxoneConnectionError(message)
-            structure = await _parse_matching(body, marker_of_body)
+            structure = await _parse_matching(body, marker)
             if structure is None:
                 # An LL refusal or any other text answering the file request is not
                 # the structure the version token announced: fail the pass, keep
-                # nothing (transport §3.4 compares exactly these two markers).
+                # nothing. §3.4 compares exactly these two markers — the one the
+                # Miniserver announced and the file's own, never the file's marker
+                # with itself (P.7b review item 1).
                 message = "the structure file answer does not carry the announced lastModified"
                 raise LoxoneConnectionError(message)
             self._cache = (body, marker)

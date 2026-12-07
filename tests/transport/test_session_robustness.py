@@ -32,7 +32,7 @@ import aiohttp
 import pytest
 
 from aioloxone.contract import ConnectionState
-from aioloxone.errors import LoxoneProtocolError
+from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol.auth import AuthMachine
 from aioloxone.protocol.framing import MessageType
 from aioloxone.protocol.messages import Message, TextReply
@@ -444,4 +444,78 @@ async def test_m8_a_pass_that_stayed_connected_resets_the_schedule(
         assert await _next_delay(live, previous) == pytest.approx(1.0 * FACTOR)
         await live.clock.advance(1.0 * FACTOR)
         await live.connected()
+        await finish(live)
+
+
+# ---------------------------------------------------------------- m2: the ANNOUNCED marker (P.7b item 1)
+
+
+class RecordingStore:
+    """A structure store that records every save (the CG-G10-3 seam)."""
+
+    def __init__(self) -> None:
+        self.saved: list[tuple[bytes, str]] = []
+
+    async def load(self) -> tuple[bytes, str] | None:
+        return None
+
+    async def save(self, body: bytes, last_modified: str) -> None:
+        self.saved.append((body, last_modified))
+
+
+#: A marker the version token never announces: the file the fake serves carries it instead.
+DOWNLOADED_MARKER = "2030-03-03 03:03:03"
+
+
+def _structure_text(marker: str, **extra: Any) -> str:
+    """Return the default structure as text, with ``marker`` as its own ``lastModified``."""
+    document = default_structure()
+    document["lastModified"] = marker
+    document.update(extra)
+    return json.dumps(document)
+
+
+async def test_m2_a_file_with_another_marker_than_announced_fails_the_first_pass(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """The file is compared with the version token's marker, never with its own (transport §3.4)."""
+    async with asyncio.timeout(LIMIT):
+        fake: FakeMiniserver = await fake_factory(spec_config(structure_text=_structure_text(DOWNLOADED_MARKER)))
+        assert fake.last_modified != DOWNLOADED_MARKER  # the version token announces the default marker
+        store = RecordingStore()
+        client = make_client(fake, http, structure_store=store)
+        clients.append(client)
+        with pytest.raises(LoxoneConnectionError) as caught:
+            await client.connect()
+        assert not isinstance(caught.value, LoxoneTimeoutError)
+        assert store.saved == []  # never saved under the announced marker
+        with pytest.raises(LoxoneConnectionError):
+            _ = client.structure
+
+
+async def test_m2_a_live_recheck_never_applies_a_file_with_another_marker(
+    fake_factory: Any, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """On a live re-check a mismatching file ends the pass: nothing applied, saved or announced."""
+    async with asyncio.timeout(LIMIT * 4):
+        structure = default_structure()
+        structure["globalStates"] = {"modifications": MODIFICATIONS_UUID}
+        states = {**default_states(), MODIFICATIONS_UUID: 0.0}
+        fake: FakeMiniserver = await fake_factory(spec_config(structure=structure, states=states))
+        store = RecordingStore()
+        live = await start_live(fake, http, clients, structure_store=store)
+        applied = live.client.structure
+        saved_before = list(store.saved)
+        document = fake.config.resolved_structure()
+        document["lastModified"] = DOWNLOADED_MARKER
+        fake.config.structure_text = json.dumps(document)
+        fake.set_last_modified("2026-02-02T02:02:02")  # the announced marker differs from the file's own
+        mark = live.mark()
+        fake.push(MODIFICATIONS_UUID, 1.0)
+        await eventually(lambda: live.client.state is not ConnectionState.CONNECTED)  # the pass ended on it
+        assert "data" in live.routes_since(mark)
+        assert live.client.structure is applied
+        assert store.saved == saved_before
+        await live.client._barrier()
+        assert ("structure_changed",) not in live.seen
         await finish(live)
