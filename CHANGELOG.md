@@ -106,12 +106,6 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
-- The fake Miniserver's shared cold-seed key mint no longer runs in the
-  default executor, so a synchronous key getter parked on the executor's
-  only worker can no longer deadlock the start that waits for the pair.
-  The mint now runs on its own thread behind one pending future per seed,
-  and a cancelled start cancels only its own wait instead of withdrawing
-  the shared claim.
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
   stream user names and passwords, and even a marker-shaped copy would say
@@ -283,17 +277,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   of in the constructor on the event loop (L.7, review items m28 and 1).
   Building one costs 50-200 ms of CPU, and a test session that starts many
   fakes on a handful of seeds paid for one key per fake, on the loop.
-  The mint's lock and cache are shared per seed across every fake in the
-  process (L.7d, review finding 2): two fakes started at the same instant on
-  one cold seed mint once, and a synchronous key read — on the starting fake
-  or on another fake of the same seed — waits for the pair the start
-  prepares instead of minting a second one on the calling thread. A
-  synchronous getter can therefore block while a cold pair is prepared; the
-  shipped async paths never read the key before startup has prepared it. An
+  "At most once per seed" is bounded: a session using more than 32 distinct
+  seeds can evict and remint one, and two fakes started at the same instant
+  on one cold seed may each mint (the same pair, one of them kept). An
   unseeded fake still mints fresh values every time. A key read that
-  overlaps a cold `start()` waits for the one pair the start installs, and
-  an application served straight from `build_app()` prepares the pair off
-  the loop during `AppRunner.setup()` before it can serve (L.7c, review
+  overlaps a cold `start()` now waits for the one pair the start installs
+  instead of minting a second pair the worker would replace, and an
+  application served straight from `build_app()` prepares the pair off the
+  loop during `AppRunner.setup()` before it can serve (L.7c, review
   finding 2).
 - Seeded fakes draw their salts and tokens from an earlier position of the
   seeded stream than 0.1.0 did, because key generation no longer consumes

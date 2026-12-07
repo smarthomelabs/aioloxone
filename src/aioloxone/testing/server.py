@@ -109,6 +109,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import functools
 import inspect
 import json
 import math
@@ -117,7 +118,6 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -188,6 +188,9 @@ _TOKEN_RIGHTS: Final[int] = 4
 #: The permission the client requests; any other value is accepted too.
 _RSA_BITS: Final[int] = 1024
 _RSA_EXPONENT: Final[int] = 65537
+#: How many seeds keep one minted key pair (§1.4): a test session uses a
+#: handful of seeds; evicting one only costs a re-mint, never a different key.
+_RSA_KEY_CACHE_SIZE: Final[int] = 32
 _KEY_HEX_CHARS: Final[int] = 40
 _SALT_HEX_CHARS: Final[int] = 32
 _DEFAULT_TOKEN_TTL: Final = timedelta(days=7)
@@ -683,130 +686,36 @@ def _prime(bits: int, stream: _SeededStream) -> int:
             return candidate
 
 
-def _await_mint(minted: Future[rsa.RSAPrivateKey]) -> Awaitable[rsa.RSAPrivateKey]:
-    """Bridge a mint future onto the loop; a cancelled caller never cancels the mint."""
-    return asyncio.shield(asyncio.wrap_future(minted))
+@functools.lru_cache(maxsize=_RSA_KEY_CACHE_SIZE)
+def _cached_rsa_key(seed: int) -> rsa.RSAPrivateKey:
+    """Return the RSA key pair minted for ``seed`` — once per seed while the cache holds it.
 
-
-class _ColdMint:
-    """One seed's cold RSA mint, shared by every fake in the process.
-
-    ``key`` holds the pair once minted; ``pending`` is the future every
-    caller of the seed awaits or blocks on while a mint is in flight. The
-    claim that created the pending future owns the mint and spawns its
-    dedicated thread — never an executor worker, so a synchronous getter
-    parked on the default executor cannot starve the mint it waits for —
-    and the thread always completes the future it was spawned for, so a
-    cancelled attempt cancels only its own wait and a retry shares the one
-    signal that completes exactly when the pair is ready.
+    Building a 1024-bit pair means searching two 512-bit primes, which costs
+    tens of milliseconds of CPU on whichever thread asks first. Caching by
+    seed keeps §1.4's rule — one seed yields one key pair — while paying that
+    cost once per seed for the whole session instead of once per fake. The
+    promise is bounded in two ways: the cache holds ``_RSA_KEY_CACHE_SIZE``
+    seeds, so a seed evicted by a long session is minted again, and
+    :func:`functools.lru_cache` does not coalesce simultaneous misses, so
+    two fakes started at one instant on a cold seed may each mint — the same
+    pair either way, and one of those objects keeps the cache slot. An
+    unseeded config is not routed here: :func:`_rsa_key` mints a fresh pair
+    for it every time, since the whole point of no seed is fresh values.
     """
-
-    __slots__ = ("key", "lock", "pending")
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.key: rsa.RSAPrivateKey | None = None
-        self.pending: Future[rsa.RSAPrivateKey] | None = None
-
-    def claim(self, seed: int) -> Future[rsa.RSAPrivateKey]:
-        """Return the seed's mint future, spawning the mint thread on the first claim."""
-        with self.lock:
-            if self.pending is None:
-                if self.key is not None:
-                    minted: Future[rsa.RSAPrivateKey] = Future()
-                    minted.set_result(self.key)
-                    return minted
-                self.pending = minted = Future()
-                owner = True
-            else:
-                minted = self.pending
-                owner = False
-        if owner:
-            threading.Thread(
-                target=_mint_seed_pair, args=(self, seed, minted), name=f"aioloxone-fake-mint-{seed}", daemon=True
-            ).start()
-        return minted
-
-
-#: One cell per seed seen by this process. A test session uses a handful of
-#: seeds; a cell keeps its pair for the process's lifetime, so every fake
-#: of that seed reads the same object.
-_SEED_MINTS: Final[dict[int, _ColdMint]] = {}
-_SEED_MINTS_GUARD: Final = threading.Lock()
-
-
-def _seed_mint(seed: int) -> _ColdMint:
-    """Return the seed's shared mint cell, creating it on first use."""
-    with _SEED_MINTS_GUARD:
-        mint = _SEED_MINTS.get(seed)
-        if mint is None:
-            mint = _ColdMint()
-            _SEED_MINTS[seed] = mint
-        return mint
-
-
-def _mint_seed_pair(mint: _ColdMint, seed: int, minted: Future[rsa.RSAPrivateKey]) -> None:
-    """Build the seed's pair on the mint's own thread and complete ``minted``."""
-    try:
-        key = _build_rsa_key(_SeededStream(seed))
-    except BaseException as error:  # noqa: BLE001 - the mint thread must complete the pending signal on any failure
-        # pragma: no cover - a seeded mint is deterministic
-        with mint.lock:
-            if mint.pending is minted:
-                mint.pending = None
-        minted.set_exception(error)
-        return
-    with mint.lock:
-        if mint.key is None:
-            mint.key = key
-        if mint.pending is minted:
-            mint.pending = None
-    minted.set_result(mint.key)
-
-
-def _seeded_key(seed: int) -> rsa.RSAPrivateKey:
-    """Return the pair minted for ``seed`` — one cold mint, shared across fakes.
-
-    The mint's lock and cache live at module level (testing §1.4; L.7d
-    review item 2), so however starts and key reads of same-seeded fakes
-    overlap, one mint builds the pair and every caller ends with the same
-    object. A synchronous caller whose seed's mint is claimed by a start-up
-    blocks here while the pair is prepared: the shipped async paths never
-    read the key before startup has prepared it, so in practice only
-    synchronous kit waits, rather than minting a second pair on its own
-    thread. A start that ends without its worker running (cancelled before
-    the executor picked the mint up) withdraws its claim, so the next
-    reader mints instead of waiting forever.
-    """
-    minted: Future[rsa.RSAPrivateKey]
-    mint = _seed_mint(seed)
-    with mint.lock:
-        if mint.pending is None:
-            if mint.key is not None:
-                return mint.key
-            mint.pending = minted = Future()
-            owner = True
-        else:
-            minted = mint.pending
-            owner = False
-    if owner:
-        _mint_seed_pair(mint, seed, minted)  # the documented fallback: mints on the calling thread
-    return minted.result()
+    return _build_rsa_key(_SeededStream(seed))
 
 
 def _rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
     """Return the fake's RSA key pair, drawn from the seeded stream (testing §1.4).
 
-    1024 bits, the size observed on a device (auth §2.3). The primes come
-    from the stream so one seed yields one pair, and so byte-identical
-    frames; a seeded stream reads the seed's shared cell (:func:`_seeded_key`),
-    one cold mint per seed across every fake in the process. An unseeded
-    stream is not routed there: it mints a fresh pair every time, the whole
-    point of no seed.
+    1024 bits, the size observed on a device (auth §2.3). The primes come from
+    the stream so one seed yields one key pair, and so byte-identical frames;
+    a seeded stream reads through :func:`_cached_rsa_key` so each seed is
+    minted at most once per session, within the bounds stated there.
     """
     if stream.seed is None:
         return _build_rsa_key(stream)
-    return _seeded_key(stream.seed)
+    return _cached_rsa_key(stream.seed)
 
 
 def _build_rsa_key(stream: _SeededStream) -> rsa.RSAPrivateKey:
@@ -950,62 +859,25 @@ class FakeMiniserver:
         :attr:`_private_key` — goes through one lock, so a key read that
         overlaps a cold start waits for the pair the worker installs instead
         of minting a second pair the worker would then replace (L.7c). The
-        mint itself is shared per seed at module level (L.7d item 2): for a
-        seeded fake, :func:`_rsa_key` reads the seed's shared mint, so a key
-        read can also wait while *another* fake's worker prepares the same
-        seed's pair — a synchronous getter blocks while a cold pair is
-        prepared, and the shipped async paths never read the key before
-        startup has prepared it.
+        lock is held across the mint, which costs tens of milliseconds; the
+        shipped async paths never read the key before it has been prepared,
+        so no event loop waits on it in practice.
         """
         with self._key_lock:
             if self._key_pair is None:
                 self._key_pair = _rsa_key(self._stream)
             return self._key_pair
 
-    def _claim_cold_mint(self) -> Future[rsa.RSAPrivateKey] | None:
-        """Register this fake's cold mint before its first yield (L.7d item 2).
-
-        A key read that slips in after the claim sees a pending mint and
-        waits for the start's worker instead of minting a second pair on
-        its own thread — once a start has claimed the seed's mint, the
-        event loop never pays the prime search either. Unseeded fakes keep
-        the per-instance rule: no shared cell, a fresh pair per instance.
-        """
-        if self._key_pair is not None or self._stream.seed is None:
-            return None
-        return _seed_mint(self._stream.seed).claim(self._stream.seed)
-
-    async def _mint_off_loop(self) -> None:
-        """Prepare the key pair on the mint's own thread, claiming the mint first.
-
-        The claim is registered before the first await (L.7d item 2), so a
-        key read that slips in while the mint is only starting waits for it.
-        The await holds no thread of its own: the mint runs on the claim's
-        dedicated worker, so a synchronous getter parked on an executor slot
-        cannot starve it, and a start cancelled while its mint is pending
-        cancels only the wait — the mint thread completes the pair for the
-        retry and for every later read (L.7e review items 1-2).
-        """
-        minted = self._claim_cold_mint()
-        if minted is None:
-            await asyncio.to_thread(self._ensure_key_pair)
-            return
-        key = await _await_mint(minted)
-        with self._key_lock:
-            if self._key_pair is None:
-                self._key_pair = key
-
     @property
     def _private_key(self) -> rsa.RSAPrivateKey:
         """The fake's key pair, minted on demand — normally by startup, off the loop.
 
         Building a 1024-bit pair costs tens of milliseconds of CPU, so no
-        event loop mints in the constructor (m28, L.7b): :meth:`start` and
+        event loop pays it in the constructor (m28, L.7b): :meth:`start` and
         the application's startup hook mint it on a worker thread. Reading
-        the key of a never-started fake falls back to the calling thread,
-        under the instance lock and behind the seed's shared mint (L.7d):
-        the reader can block while a cold pair is prepared, and ends on the
-        same pair as every other fake of that seed.
+        the key of a never-started fake mints it on the calling thread — the
+        fallback for synchronous kit only — under the same lock as startup,
+        so reader and starter never end the overlap with two pairs (L.7c).
         """
         return self._ensure_key_pair()
 
@@ -1225,24 +1097,23 @@ class FakeMiniserver:
 
     async def _prepare_key(self, _app: web.Application) -> None:
         """Mint the key pair on a worker thread before the app can serve (L.7c)."""
-        await self._mint_off_loop()
+        await asyncio.to_thread(self._ensure_key_pair)
 
     async def start(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
         """Serve on ``host:port`` — loopback only, a free port by default (testing §1.2).
 
         A cold RSA mint runs here on a worker thread, never on the caller's
-        event loop (testing §1.4, L.7b); the mint is claimed per seed before
-        the first yield and shared with every fake of the same seed (L.7d),
-        so an overlapping read — here or on another fake — waits for the
-        pair instead of minting a second one.
+        event loop (testing §1.4, L.7b), under the same lock as every key
+        read, so a read that overlaps the wait cannot install a second pair
+        the worker would replace (L.7c).
         """
         if host != "127.0.0.1":
             message = "the fake Miniserver binds 127.0.0.1 only (testing §1.2)"
             raise ValueError(message)
         if self._runner is not None:
             return
-        if self._key_pair is None:  # minted once per seed, shared across fakes; a restart keeps the pair
-            await self._mint_off_loop()
+        if self._key_pair is None:  # minted once per instance and seed: a restart keeps the pair
+            await asyncio.to_thread(self._ensure_key_pair)
         # access_log=None: an ``?autht=`` URL carries a credential and is never
         # logged (testing §2, transport §5.7).
         runner = web.AppRunner(self.build_app(), handle_signals=False, access_log=None)
