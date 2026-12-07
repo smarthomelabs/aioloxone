@@ -353,8 +353,12 @@ updated in the same commit. If the owner wants 0 back it is one constant.
 
 Test: `test_media.py::test_a_favourite_id_is_a_positive_whole_number`
 (9 parameters, both entry points).
-Non-vacuous: reverting `controls/media.py` fails all of them —
-`[nan]`, `[inf]`, `[-inf]`, `[0.5]`, `[0]`, `[-3]` DID-NOT-RAISE.
+Non-vacuous (corrected in P.11e, review P.11b item 8): reverting
+`favourite_command` to its `0969dfe` body fails **seven** of the nine
+parameters — `[nan]`, `[inf]`, `[-inf]`, `[0.5]`, `[0]`, `[-3]` and `["12"]`
+DID-NOT-RAISE — and `[True]` and `[False]` pass, because `0969dfe` already
+refused a boolean. The earlier text here said all nine failed; the seven are
+the proof. Rerun in P.11e: `7 failed, 2 passed, 26 deselected`.
 
 ### 4 — the empty action is text, and only text (`44e1cfa`)
 
@@ -448,6 +452,18 @@ is gone in favour of the one shared wire-number spelling") and in
 set of paths that still checked themselves. Both texts now say what the code
 does: two gates (continuous scale, whole number), and every family formatter
 validating through them.
+
+*Correction in P.11e (review P.11b item 5):* "every family formatter" was
+still wider than the code. Not every number-taking command path goes through
+the two gates, and the P.11e decision is to **describe** these rather than
+consolidate them in a fix round that may only fix the review's items:
+the enumeration slots (`as_whole_number`: mode, service-mode, temperature and
+profile ids, the AC mode/fan/airflow slots), the ventilation speed and
+`_intensity` (`as_number` plus a local clamp, rounding a fraction),
+`volume_step_command` (ignores its mask by design) and
+`accepts_absolute_volume` (media's lenient `_whole_number` fallback, a
+device-metadata reader). `CHANGELOG.md` now lists the builders behind each
+gate and names these exceptions.
 
 Tests: `test_shading.py::test_a_position_argument_refuses_through_the_shared_gate`
 (5 parameters) and

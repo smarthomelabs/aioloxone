@@ -295,42 +295,70 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `Command(uuid=…, action="")` is legal, `TextInput.text_input_command("")`
   builds it, and the JSON Schema mirror accepts it while `None`, `False` and
   `0` are refused at construction with `LoxoneArgumentError` instead of
-  failing later inside the command builder with a `TypeError`. Whether
+  failing later inside the command builder with a `TypeError`. The refusal
+  names only the type of the rejected action, never its contents, so a
+  mapping or bytes carrying a code or token cannot reach a log through it. Whether
   **firmware** clears the input on the trailing-slash route is *not*
   established: it is inferred and stays open as live check **LC-A.9-9**,
   whose pass line is a confirmed empty `text` value (WP-P.11).
 - A command argument that is not a real number refuses instead of doing
-  something surprising. `nan`, `inf` and `True` now raise
-  `LoxoneArgumentError` at every number-taking builder — dimmer positions,
-  colour pickers, media and tts volumes, presence and air-conditioning
-  durations. Continuous scales clamp and refuse non-numbers through one
-  shared gate, `_shared.number_argument`, which the families' own number
-  formatters now call instead of checking for themselves; a duration or a
-  counted id goes through a second shared gate,
-  `_shared.whole_number_argument`, which refuses a fraction. So: durations
-  in a command path are **whole seconds** and refuse a fraction rather than
-  rounding one (a fractional `setTimer`, `starttimer`, `startpause`,
-  `setoverride`, `time/`, `presence/`, `deactivate/`, `startOverride/` or
-  service-mode span is refused, while their documented floor still clamps a
-  negative one); `playZoneFav/{id}` takes a positive whole id and refuses
-  zero, a fraction, a boolean, `nan` and both infinities; and an absolute-time
-  slot (`override/…/{until}`, `startmodetimer`, `startVentilationTimer`,
-  `startEmergencyTimer`) is kept as the exact integer it was given — a stamp
-  past 2^53 no longer loses its low bit — with `0` and `-1` the only
-  non-positive values it accepts. The low-level `getjwt` permission is read
-  the same way, so an auth command can no longer carry `nan` or `True`.
-  Breaking: `step_temperature_command(0)` raises where it returned `""` —
-  with the empty action sendable, the empty string is no longer a safe "no
-  command" marker — and a fractional duration, which used to reach the wire,
-  now raises.
+  something surprising, in the builders that go through the two shared
+  gates. `_shared.number_argument` serves the continuous scales (dimmer,
+  light-controller and shading positions, colour pickers, colour
+  temperature, media and tts volumes, Slider and ValueSelector values,
+  Daytimer default values and every temperature formatter of the climate
+  family, including the Economy offsets): `nan`, both infinities, a boolean
+  and a non-number raise `LoxoneArgumentError`, and a valid number clamps
+  into the documented domain. `_shared.whole_number_argument` serves the
+  durations and counted ids: `setTimer`, `starttimer`, `startpause`,
+  `setoverride`, `startOverride/`, the security spans and service-mode
+  spans are **whole seconds** and refuse a fraction rather than rounding one
+  (their documented floor still clamps a negative one), and
+  `playZoneFav/{id}` takes a positive whole id and refuses zero, a
+  fraction, a boolean, `nan` and both infinities (the floor of 1 is this
+  library's policy; the protocol leaves the starting id unspecified). An
+  absolute-time slot (`override/…/{until}`, `startmodetimer`,
+  `startVentilationTimer`, `startEmergencyTimer`) is kept as the exact
+  integer it was given — a stamp past 2^53 no longer loses its low bit —
+  with `0` and `-1` the only non-positive values it accepts, and the
+  low-level `getjwt` permission is read the same way. An integer argument
+  of any size is written to the wire from its own digits. Not every builder
+  uses these gates, and these keep their own policy: the enumeration slots
+  (mode, service-mode, temperature and profile ids, the AC mode, fan and
+  airflow slots) read through `as_whole_number`, which refuses a fraction,
+  `nan`, an infinity, a boolean and junk text but accepts numeric text and
+  is not exact past 2^53; the ventilation speed and intensity read through
+  `as_number` with a local 0–100 clamp and round a fractional percentage;
+  `volume_step_command` ignores its `volume_modes` argument by design (the
+  step words do not depend on the mask today); and `accepts_absolute_volume`
+  reads its mask with a lenient fallback (an unreadable mask counts as 0),
+  because it answers a question about device metadata, not a command
+  argument. Breaking: `step_temperature_command(0)` raises where it
+  returned `""` — with the empty action sendable, the empty string is no
+  longer a safe "no command" marker — and a fractional duration, which used
+  to reach the wire, now raises.
+- `AcControl.command_set_override` keeps every digit of a whole duration:
+  `2**53 + 1` was sent as `9007199254740992`, and `10**400` was refused
+  although `startpause` accepted it.
+- Setting a target in the Economy window with an extreme but finite value
+  (`-1e308`, `1e308`) raises `LoxoneArgumentError` instead of a bare
+  `OverflowError`.
+- A ventilation timer profile whose `interval` is not whole seconds (a
+  fraction, an infinity, NaN, a boolean, text or no interval at all) is no
+  longer read as 0: `VentilationPreset.interval_seconds` is `None`, and
+  `command_preset` refuses it instead of sending `setTimer/0/…`, which is the
+  stop form. A whole interval past 2^53 keeps its exact value. Breaking for
+  type checkers: `interval_seconds` is now `int | None`.
 - `IntercomV2.answers` finally answers. It read the structure file's
   name-to-uuid map, so it always returned `()`; it is now a static decoder
   of one live delivery, `IntercomV2.answers(value)`, and the new
   `IntercomV2.answers_state_uuid` names the state to subscribe to
   (breaking; the property never worked). What a subscriber callback
   receives is a `StateValue`: `answers` accepts that delivery as it stands
-  (it decodes its `value`), so `subscribe(intercom.answers_state_uuid,
-  intercom.answers)` works and `answers(state.value)` decodes the same.
+  (it decodes its `value`), and `answers(state.value)` decodes the same.
+  Narrow `answers_state_uuid` (it is `None` when the block has no such
+  state) and use the decoded tuple inside a callback that returns `None`;
+  the docstring shows the pattern, and a test type-checks and runs it.
   Which payload shapes a real project sends is open live check
   **LC-A.10-6**.
 - Discovery no longer blocks or trusts strangers. `discover()` runs on the
