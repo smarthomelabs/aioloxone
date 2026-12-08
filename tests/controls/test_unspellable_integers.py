@@ -19,6 +19,7 @@ from typing import Any, Final, cast
 import pytest
 
 from aioloxone.controls.climate import override_command
+from aioloxone.controls.intercom import secured_details_request
 from aioloxone.controls.security import alarm_arm_command, alarm_command
 from aioloxone.controls.shading import jalousie_auto_command
 from aioloxone.errors import LoxoneArgumentError
@@ -59,6 +60,11 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         (
             "jalousie_auto_command mode",
             lambda: jalousie_auto_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "secured_details_request uuid",
+            lambda: secured_details_request(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
     ]

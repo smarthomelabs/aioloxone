@@ -22,6 +22,7 @@ from typing import ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state, text_or_empty
 from aioloxone.contract import StateValue
+from aioloxone.controls._shared import _refuse_unspellable_integer
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
@@ -148,6 +149,10 @@ def secured_details_request(uuid: str) -> str:
     address; the session operation ``secured_details(uuid)`` owns sending it
     on the encrypted path (``docs/contract.md`` decision 1).
     """
+    # An int past the interpreter's digit limit would raise a bare
+    # ``ValueError`` from the f-string below; refuse it typed first (review
+    # L.5g Major 1, README §Arguments out of range).
+    _refuse_unspellable_integer(uuid)
     return f"jdev/sps/io/{uuid}/{INTERCOM_SECURED_DETAILS_ACTION}"
 
 
