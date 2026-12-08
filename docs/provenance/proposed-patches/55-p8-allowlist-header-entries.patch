@@ -1,0 +1,38 @@
+# Proposed patch 55 — WP-P.8: two import-header entries for the consolidated
+# allow-list (`allowlist-final.toml`).
+#
+# Applies inside the P.1 provenance worktree's `prov/` directory, where the file
+# lives: `cd ~/github/wt/P.1/prov && git apply 55-p8-allowlist-header-entries.patch`.
+# It is not a diff against a repository path of `aioloxone`, so it is not applied
+# by that repository's own `git apply`.
+#
+# Both entries are part 2 of the owner's rule in this file's header ("import /
+# re-export boilerplate — the contiguous import/`__all__` header of the file
+# named in the reason"), and both sequences were dumped from THIS repository's
+# own masked token stream (`similarity.py --show-shapes`), never from a
+# reference file. With them applied, `similarity.py` over `src tests` reports
+# `0 over threshold`; without them, two files are flagged: for
+# `src/aioloxone/__init__.py` because the new root names re-cut a header the
+# existing `reexport-header-src-aioloxone` entry no longer matches, and for the
+# new test file because its import header is three windows of the reference's
+# own boilerplate.
+--- a/allowlist-final.toml
++++ b/allowlist-final.toml
+@@ -340,3 +340,17 @@
+ tokens = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
+ shape = "S : N . N , S : N . N , S : N . N , S : N . N , S : N . N ,"
+ reason = "language idiom: a dict literal whose values are plain attribute reads (a projection table: key: this object's field). Five rows in a row is the shape, the fewest that still covers the named tables: src/aioloxone/transport/rules.py (operator table), tests/protocol/test_auth.py (handler table) and the projections in tests/structure/test_parse.py, tests/test_redaction.py, tests/transport/test_vectors.py and tests/controls/test_climate.py; it fires nowhere else."
++
++[[allow]]
++id = "reexport-header-src-aioloxone-p8"
++pass = "shape"
++tokens = "from N . N import N , N from N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N . N import N from . N import N if N : from . N import N , N , N , N N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , ]"
++shape = "from N . N import N , N from N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) from . N . N import N from . N import N if N : from . N import N , N , N , N N = [ S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , S , ]"
++reason = "language idiom: import/re-export header. Pure import statements, `if TYPE_CHECKING` imports and `__all__` name entries in src/aioloxone/__init__.py (lines 34-140), re-cut for WP-P.8: the header names the client, its probe record, its ledger and `probe` (deferred, PEP 562) and `validate_command_path` beside the names the snapshot lists. An import list states which public names a module uses; it carries no logic. Supersedes `reexport-header-src-aioloxone`, whose sequence the new names broke."
++
++[[allow]]
++id = "import-header-tests-transport-test_probe"
++pass = "shape"
++tokens = "from N import N import N import N from N . N import N from N . N import N from N . N import N from N . N . N import N from N . N . N import N from . N import N , N , N"
++shape = "from N import N import N import N from N . N import N from N . N import N from N . N import N from N . N . N import N from N . N . N import N from . N import N , N , N"
++reason = "language idiom: import/re-export header. Pure import statements in tests/transport/test_probe.py (lines 9-20), the WP-P.8 test of `aioloxone.probe`: `aiohttp`, `pytest`, four first-party imports and the directory's own conftest helpers. An import list states which public names a module uses; it carries no logic."

@@ -8,6 +8,45 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Breaking changes (0.2.0)
+
+- `session.structure` and `Snapshot.structure` are now
+  `aioloxone.structure.Structure`, the structure layer's model. The two-member
+  `aioloxone.contract.Structure` protocol is gone, so `Structure` has one
+  definition and one import path — `from aioloxone import Structure`, or
+  `aioloxone.structure`. Code that annotated a session's structure as
+  `aioloxone.contract.Structure`, or implemented that protocol itself, imports
+  the class instead, and a `cast("Structure", session.structure)` is now
+  redundant.
+
+### Added (0.2.0)
+
+- `aioloxone.probe(session, host, *, port=None, ssl=None)` reads a Miniserver's
+  API-key probe — serial, firmware version, `httpsStatus`, the cloud-relay and
+  trust flags — without building a session: no public key, no websocket, no
+  login. A discovery or configuration flow gets the device facts from the
+  library instead of assembling `HttpApi` and `DialTarget` itself. The serial
+  stays out of the `repr`, and the TLS value and the configuration refusals are
+  the constructor's own.
+- `aioloxone.validate_command_path(path)` checks a raw command path that a
+  consumer did not build from a typed control, and returns it unchanged or
+  refuses it with `LoxoneArgumentError` before anything is sent: empty, `.` and
+  `..` segments (also after percent-decoding), `?`, `#`, `@`, backslash and
+  control characters, malformed or structural percent escapes, and an argument
+  that is neither a finite number nor an id (`nan`, `inf`, `1e400`,
+  `manualPosition/5O`). A typo no longer becomes a `Code 200` that the
+  Miniserver answers with `"0"`.
+- `from aioloxone import ...` now also gives `MiniserverClient`, `ApiKeyInfo`,
+  `AuthFailureLedger`, `probe` and `validate_command_path`, so a consumer needs
+  no submodule path for the client and its companions. The four transport names
+  resolve on first use, so `import aioloxone` still imports no `aiohttp` and the
+  shipped fake Miniserver stays independent of the client.
+- `AcControlMode` and `VentilationDetails` (`aioloxone.controls.climate`) and
+  `AUTO_ACTIVE_STATE` and `AUTO_STATE_FALLBACK`
+  (`aioloxone.controls.shading`) are in their module's `__all__`: they were
+  public names a consumer could import, but a `from module import *` or a
+  linter could not see them.
+
 ### Security
 
 - `aioloxone record` no longer gives away where the house is. The sunrise and
@@ -158,9 +197,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   for it and returns only once the structure is readable, or raises the
   same error the first call raises. Before, it returned at once with no
   structure and reset the shared login-failure ledger.
-- A callback that raises is logged by its name and the exception type
-  only. The exception's message and traceback are no longer logged, so a
-  token a callback put into its error cannot reach the log.
+- A callback that raises is logged once, naming the subscriber by the
+  registration number this session gave it and, for a built-in, `asyncio` or
+  `aioloxone` exception, the exception type only. The exception's message,
+  traceback and chain are never logged, so a token a callback put into its
+  error cannot reach the log, and neither can a name the callback gave itself.
 - A callback that cancels its own task no longer stops delivery for every
   other subscriber, and a cancelled `close()` no longer lets the remaining
   subscribers of the event in hand run.
@@ -180,10 +221,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   ended. A host that cancels `run()` at shutdown without awaiting it, as
   Home Assistant does, must await `close()` in its own stop hook.
 - A callback whose name cannot be read safely no longer stops delivery.
-  The log line names a failing callback from its code or its type only and
-  never calls into the callback object, so a callable whose attribute
-  lookup raises can no longer skip other subscribers or put its text into
-  asyncio's error log.
+  The log line names the subscriber by its registration number and, for a
+  built-in, `asyncio` or `aioloxone` exception, the type by identity; any
+  other type is "a consumer-defined exception type". It never reads the
+  callback object, so a callable whose attribute lookup raises can no longer
+  skip other subscribers or put its text into asyncio's error log.
 - A `connect()` called just as a `run()` first pass was refused with 401
   now reports that refusal instead of starting a second first pass that
   `run()`'s retry loop would orphan.

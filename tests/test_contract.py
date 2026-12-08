@@ -1301,6 +1301,32 @@ def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
         assert not bad, f"{name} grew a non-additive parameter: {bad}"
 
 
+def test_the_retired_structure_row_became_the_one_model_type() -> None:
+    """P.8: the snapshot's ``Structure`` protocol is gone and the model is the type.
+
+    The row is retired for one reason — ``Snapshot.structure`` and
+    ``MiniserverSession.structure`` name :class:`aioloxone.structure.Structure`
+    — so this test fails if a second shape of the structure comes back into the
+    contract, which is exactly what the retirement must not allow.
+    """
+    assert not hasattr(contract_module, "Structure"), "the contract defines no structure type of its own"
+    assert "Structure" not in contract_module.__all__
+    assert aioloxone.Structure is Structure
+    assert "Structure" in aioloxone.__all__
+
+
+def test_every_retired_snapshot_row_is_still_in_the_snapshot() -> None:
+    """The owner's signal: once the snapshot drops the row, the entry here goes.
+
+    Fails after proposed patch ``54-p8-one-structure-type.patch`` is applied, on
+    purpose: the retired entry has then done its job and is deleted in the same
+    commit (the rule :data:`AUTHORED_ANNOTATION_DELTA` already follows).
+    """
+    declared = {node.name for node in _snapshot_tree("contract.pyi").body if isinstance(node, ast.ClassDef)}
+    stale = sorted(AUTHORED_RETIRED_ROWS - declared)
+    assert not stale, f"the snapshot no longer declares {stale}; drop them from AUTHORED_RETIRED_ROWS"
+
+
 def test_the_package_exports_the_snapshot_list_plus_the_ruled_delta() -> None:
     """``aioloxone.__all__`` holds the snapshot's list, and grows only as ruled."""
     tree = _snapshot_tree("__init__.pyi")
