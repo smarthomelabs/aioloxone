@@ -36,7 +36,7 @@ from aioloxone.redaction import hidden_repr
 from aioloxone.structure import units as structure_units
 from aioloxone.structure.model import Control
 
-from ._shared import format_wire_number, number_argument, raw_bool, whole_number_argument
+from ._shared import _spellable, format_wire_number, number_argument, raw_bool, whole_number_argument
 
 if TYPE_CHECKING:
     from aioloxone.structure.model import MsInfo
@@ -252,8 +252,13 @@ def _floor_to_step(value: float, step: float = TEMPERATURE_STEP) -> float:
 
 
 def _refuse(argument: str, value: object, word: str = "argument_out_of_range") -> Never:
-    """Refuse an argument before it reaches the wire [S README §Refusal words]."""
-    msg = f"{argument} is not an accepted value: {value!r}"
+    """Refuse an argument before it reaches the wire [S README §Refusal words].
+
+    The value is spelled message-safe: ``repr`` of an integer past the
+    interpreter's integer-string limit would raise a bare ``ValueError``
+    inside the refusal itself (backlog L.5g item 3).
+    """
+    msg = f"{argument} is not an accepted value: {_spellable(value)}"
     raise LoxoneArgumentError(msg, reason=word)
 
 

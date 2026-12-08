@@ -34,7 +34,14 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
-from ._shared import format_wire_number, number_argument, raw_bool, raw_number, whole_number
+from ._shared import (
+    _refuse_unspellable_integer,
+    format_wire_number,
+    number_argument,
+    raw_bool,
+    raw_number,
+    whole_number,
+)
 
 __all__ = [
     "LOXONE_ERROR_VALUE",
@@ -1034,6 +1041,9 @@ class Radio(Control):
         if isinstance(output_id, bool):
             msg = f"radio control {self.uuid_action} cannot select the boolean {output_id!r}"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+        # An integer the interpreter cannot spell refuses before the miss
+        # message below would spell it (backlog L.5g item 3).
+        _refuse_unspellable_integer(output_id)
         if output_id == 0:
             return "reset"
         if output_id in self.typed_details.outputs:

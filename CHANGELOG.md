@@ -291,6 +291,30 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   spells the whole number it names.
   (Backlog L.5e; the shared formatter's own `OverflowError` for an integer
   beyond the float range was already fixed before this release.)
+- `to_jsonable()` no longer raises a bare `OverflowError` for an aware
+  datetime that hugs the ends of the calendar range: shifting such a datetime
+  to UTC can fall outside that range, so it is published as an ISO 8601
+  string in its own offset instead, which the schema accepts.
+  (Backlog L.5g.)
+- A smoke alarm's service mode no longer raises a bare Python `ValueError`
+  for a duration the interpreter cannot spell: the counted whole-number gate
+  refuses an integer past the interpreter's integer-string limit with
+  `argument_out_of_range` (a negative duration that clamps to its floor still
+  builds the floor), and the command spells its duration through the shared
+  wire formatter like the other counted arguments.
+  (Backlog L.5g.)
+- An integer too long for the interpreter to spell is refused cleanly in the
+  negative sign too: the continuous gate's refusal message and two builders'
+  own messages used to `repr()` the value and raise a bare `ValueError`
+  while building the refusal, so every builder that goes through the shared
+  number gates now answers with `argument_out_of_range` for such an integer
+  in either direction.
+  (Backlog L.5g.)
+- The light-scene builder that addresses a scene by name no longer raises a
+  bare Python `AttributeError` for a name that is not text — `10**400`,
+  `None`, bytes and the like refuse with `argument_out_of_range`, the same
+  word a blank or separator-carrying name already used.
+  (Backlog L.5g.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair

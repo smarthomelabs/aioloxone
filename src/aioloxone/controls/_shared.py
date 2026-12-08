@@ -183,14 +183,51 @@ def _command_number(value: object) -> float:
     A clamp cannot rescue a non-number — ``nan`` compares false against every
     bound, so clamping hands it through unchanged, and ``±inf`` is silently
     rewritten into whichever bound it happens to hit — which is why the check
-    runs before any bound, never inside one.
+    runs before any bound, never inside one.  An integer past the
+    interpreter's integer-string limit is refused there too, in either sign:
+    the refusal message below must never spell a value the interpreter cannot
+    spell (backlog L.5g item 3).
     """
     _refuse_boolean(value)
+    _refuse_unspellable_integer(value)
     number = as_number(value)
     if number is None:
         msg = f"{value!r} is not a finite number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return number
+
+
+def _refuse_unspellable_integer(value: object) -> None:
+    """Refuse an integer the interpreter cannot spell, in either sign.
+
+    ``str()`` of an integer longer than ``sys.get_int_max_str_digits()``
+    raises a bare ``ValueError``, so every gate that could hand such an
+    integer to a builder's f-string refuses it here first, with the layer's
+    own ``argument_out_of_range`` (review P.11e item 2, backlog L.5g item 2).
+    A limit of ``0`` means the interpreter sets none, and nothing is refused.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        limit = sys.get_int_max_str_digits()
+        if limit and abs(value) >= 10**limit:
+            msg = "an integer argument longer than the interpreter's integer-string limit"
+            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+
+
+def _spellable(value: object) -> str:
+    """Return a message-safe ``repr`` of *value* for refusal text.
+
+    ``repr()`` of an integer past the interpreter's integer-string limit
+    raises a bare ``ValueError``, so a refusal message never spells one: it
+    names the value by its digit count and, when it is negative, by the sign
+    in words rather than as a prefix on the same sentence, and spells anything
+    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        limit = sys.get_int_max_str_digits()
+        if limit and abs(value) >= 10**limit:
+            name = "a negative integer" if value < 0 else "an integer"
+            return f"{name} of more than {limit} digits"
+    return repr(value)
 
 
 def _refuse_non_finite(value: float) -> float:
@@ -208,14 +245,12 @@ def _refuse_non_finite(value: float) -> float:
     review P.11b item 2). An integer longer than the interpreter's
     integer-string limit (:func:`sys.get_int_max_str_digits`) cannot be
     spelled at all and is refused with ``argument_out_of_range`` instead of
-    the bare ``ValueError`` ``str()`` would raise (review P.11e item 2).
+    the bare ``ValueError`` ``str()`` would raise, in :func:`_refuse_unspellable_integer`
+    (review P.11e item 2).
     """
     _refuse_boolean(value)
+    _refuse_unspellable_integer(value)
     if isinstance(value, int):
-        limit = sys.get_int_max_str_digits()
-        if limit and abs(value) >= 10**limit:
-            msg = "an integer argument longer than the interpreter's integer-string limit"
-            raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         return value
     return _command_number(value)
 
@@ -271,7 +306,12 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
 
     An ``int`` is returned as it stands rather than through ``float``: a value
     larger than a float can count exactly keeps every digit, so ``2**53 + 1``
-    does not lose its low bit on the way to the wire.
+    does not lose its low bit on the way to the wire.  An ``int`` longer than
+    the interpreter's integer-string limit refuses with ``argument_out_of_range``
+    — but the clamp runs first, so a value the floor takes is never spelled:
+    ``-(10**4300)`` is the floor, which is the stop form the duration rule
+    asks for, and only what would reach the wire is refused (backlog L.5g
+    items 2 and 3, review L.5g blocker 1).
     """
     _refuse_boolean(value)
     number = instant_number(value)
@@ -279,12 +319,13 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
         msg = f"{value!r} is not a whole number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     whole = int(number)
-    if minimum is None:
+    if clamp and minimum is not None:
+        whole = max(whole, minimum)
+    _refuse_unspellable_integer(whole)
+    if minimum is None or clamp:
         return whole
-    if clamp:
-        return max(whole, minimum)
     if whole < minimum:
-        msg = f"{value!r} is below {minimum}"
+        msg = f"{_spellable(value)} is below {minimum}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return whole
 
