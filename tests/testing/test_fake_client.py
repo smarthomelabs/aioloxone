@@ -318,7 +318,12 @@ async def test_a_routed_code_rejects_the_command_it_answers() -> None:
 
 
 async def test_every_fault_member_is_handled() -> None:
-    """§4.4: the enumeration is walked, so a fault added later cannot go untested."""
+    """§4.4: every ``Fault`` member arms without raising — the enumeration is steerable.
+
+    This walks the enumeration and pins *arming* only: what each member does is a
+    behaviour test of its own (the §4.2 rows above and below), so a member added
+    without one is a gap this walk cannot see.
+    """
     client = FakeClient()
     for fault in Fault:
         client.clear_faults()
@@ -368,6 +373,33 @@ def test_the_fault_vocabulary_is_the_shipped_one() -> None:
     from aioloxone.testing.server import Fault as LoopbackFault
 
     assert Fault is LoopbackFault
+
+
+def test_the_wire_fake_reexports_the_shared_vocabulary() -> None:
+    """§12.2: the names both fakes read are one object, exported by both modules.
+
+    The wire fake defined these itself before WP-P.10 and re-exports them from
+    :mod:`aioloxone.testing.device`, so the submodule's ``__all__`` grew by the
+    four synthetic-identity constants: a ``from aioloxone.testing.server import
+    *`` consumer keeps every name it had, and a name that moved is the same
+    object at both paths.
+    """
+    from aioloxone.testing import device, server
+
+    for name in (
+        "CLOSE_CODE_OF",
+        "FAKE_PASSWORD",
+        "FAKE_SERIAL",
+        "FAKE_USER",
+        "FAKE_VISU_CODE",
+        "LL_CODE_OF",
+        "SOCKET_FAULTS",
+        "EchoRule",
+        "Fault",
+        "SentCommand",
+    ):
+        assert name in server.__all__, name
+        assert getattr(server, name) is getattr(device, name), name
 
 
 async def test_a_locked_control_is_refused_before_the_write() -> None:
@@ -495,6 +527,17 @@ async def test_the_session_views_of_a_pass() -> None:
     assert await client.kill_token() is False
 
 
+async def test_the_probe_reports_the_tls_and_relay_fields_it_was_given() -> None:
+    """§12.3: the probe's TLS and relay fields are the constructor's, so a consumer can drive them."""
+    client = FakeClient(https_status=2, local=False, in_trust=True)
+    assert client.https_status is None  # no pass, so no probe record to read it off
+    assert client.probe is None
+    await client.connect()
+    assert client.https_status == 2
+    assert client.probe is not None
+    assert (client.probe.https_status, client.probe.local, client.probe.is_in_trust) == (2, False, True)
+
+
 async def test_start_updates_is_idempotent() -> None:
     """transport §3.7: a second arming call changes nothing and announces nothing."""
     client = await _connected()
@@ -611,6 +654,72 @@ async def test_a_fatal_code_on_a_routed_command_raises_the_row_error() -> None:
     with pytest.raises(LoxoneAuthError):
         await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
     assert client.state is ConnectionState.AUTH_REQUIRED
+
+
+async def test_a_routed_socket_fault_fires_on_the_command_it_names() -> None:
+    """§4.1a: a socket fault with ``route=`` ends the pass on that command, never answers it."""
+    client = await _connected()
+    connection = Collector()
+    client.subscribe_connection(connection)
+    client.inject(Fault.CLOSE_4003, route=f"jdev/sps/io/{SWITCH_ACTION_UUID}")
+    with pytest.raises(LoxoneAuthError):
+        await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
+    assert client.state is ConnectionState.AUTH_REQUIRED
+    (flip,) = await connection.next()
+    assert flip == ConnectionChanged(state=ConnectionState.AUTH_REQUIRED, reason="user-blocked", close_code=4003)
+    (record,) = client.sent  # §4.1a: a command a fault fires on is still recorded
+    assert record.command == f"jdev/sps/io/{SWITCH_ACTION_UUID}/on"
+
+
+async def test_a_routed_drop_is_the_retryable_row_for_that_command() -> None:
+    """§4.2: ``DROP_TCP`` is the lost-connection row, and the pass comes back at once."""
+    client = await _connected()
+    client.inject(Fault.DROP_TCP, route=f"jdev/sps/io/{SWITCH_ACTION_UUID}")
+    with pytest.raises(LoxoneConnectionError):
+        await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
+    assert client.state is ConnectionState.CONNECTED
+    assert client.stats.reconnects == 1
+
+
+async def test_a_routed_socket_fault_ignores_another_control() -> None:
+    """§4.1a: ``route=`` is a prefix of the command text — a write elsewhere is answered."""
+    client = await _connected()
+    client.inject(Fault.CLOSE_4003, route=f"jdev/sps/io/{SWITCH_ACTION_UUID}")
+    result = await client.command(Command(uuid=DIMMER_UUID, action="on"))
+    assert result.code == 200
+    assert client.state is ConnectionState.CONNECTED
+
+
+async def test_a_status_fault_waits_for_the_request_its_path_names() -> None:
+    """§4.1a: ``path=`` picks the request ``HTTP_STATUS`` answers; nothing else is touched."""
+    client = await _connected()
+    client.inject(Fault.HTTP_STATUS, code=423, path="jdev/sys/info")
+    result = await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
+    assert result.code == 200  # a write is a websocket command, not this HTTP request
+    with pytest.raises(LoxoneAuthError):
+        await client.sys_info()
+    assert client.state is ConnectionState.AUTH_REQUIRED
+
+
+async def test_a_status_fault_naming_the_structure_fires_at_connect() -> None:
+    """§4.1a: the probe and the structure download are the HTTP requests ``connect()`` makes."""
+    for params in ({"path": "data/LoxAPP3.json"}, {"path": "jdev/cfg/apiKey"}, {}):
+        client = FakeClient()
+        client.inject(Fault.HTTP_STATUS, code=503, **params)
+        await client.connect()
+        assert client.stats.reconnects == 1, params
+        assert client.structure.all_controls, params
+
+
+async def test_a_status_fault_naming_a_file_fires_on_that_fetch() -> None:
+    """§4.1a: the fault answers the file request it names, and only that one."""
+    client = await _connected()
+    client.add_file("camimage/one/1", b"\x89PNG", content_type="image/png")
+    client.inject(Fault.HTTP_STATUS, code=503, path="camimage/one")
+    with pytest.raises(LoxoneConnectionError):
+        await client.fetch_file("camimage/one/1")
+    with pytest.raises(LoxoneUnsupportedError):
+        await client.fetch_file("camimage/two/1")
 
 
 async def test_close_from_a_callback_returns_and_still_announces_closed() -> None:

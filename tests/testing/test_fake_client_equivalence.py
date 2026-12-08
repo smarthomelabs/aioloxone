@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from aioloxone import Command, ConnectionChanged, StateValue, TextStateEvent, VerifySpec
-from aioloxone.testing import FakeClient, FakeMiniserverConfig, run_harness
+from aioloxone import Command, ConnectionChanged, LoxoneError, StateValue, TextStateEvent, VerifySpec
+from aioloxone.testing import FakeClient, FakeMiniserverConfig, Fault, run_harness
 from aioloxone.testing.structures import (
     INFO_STATE_UUID,
     SWITCH_ACTION_UUID,
@@ -185,6 +185,76 @@ async def test_the_two_fakes_are_one_behaviour(client_session: aiohttp.ClientSes
     in_memory = await _run_against_the_fake_client()
     over_loopback = await _run_against_the_loopback(client_session)
     assert in_memory == over_loopback
+
+
+async def _routed_error(client: Any) -> str:
+    """Write once and return the name of the error the routed fault ended the command with."""
+    try:
+        await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
+    except LoxoneError as exc:
+        return type(exc).__name__
+    message = "the routed fault left the command answered"
+    raise AssertionError(message)
+
+
+def _routed_projection(client: Any, watcher: Watcher, records: Any, error: str) -> dict[str, Any]:
+    """Project what a consumer sees after a socket fault ended the pass on one write (§4.1a, §12.4)."""
+    return {
+        "error": error,
+        "state": client.state,
+        "connection": list(watcher.connection),
+        "events": _event_projection(watcher.events),
+        "sent": _records(records),
+    }
+
+
+async def _run_routed_against_the_fake_client() -> dict[str, Any]:
+    """Arm ``CLOSE_4003`` on one write of the in-memory client and project the ending."""
+    client = FakeClient()
+    watcher = Watcher()
+    client.subscribe_events(watcher.on_event)
+    client.subscribe_connection(watcher.on_connection)
+    await client.connect()
+    await client.start_updates()
+    await watcher.until(lambda: watcher.connection)
+    watcher.events.clear()
+    watcher.connection.clear()
+    client.inject(Fault.CLOSE_4003, route=f"jdev/sps/io/{SWITCH_ACTION_UUID}")
+    error = await _routed_error(client)
+    await watcher.until(lambda: any(event.event_type == "auth_required" for event in watcher.events))
+    return _routed_projection(client, watcher, client.sent, error)
+
+
+async def _run_routed_against_the_loopback(client_session: aiohttp.ClientSession) -> dict[str, Any]:
+    """The same routed close against the loopback fake, driven by the real client."""
+    watcher = Watcher()
+    async with run_harness(client_session=client_session, config=FakeMiniserverConfig(seed=7)) as harness:
+        client = harness.session
+        client.subscribe_events(watcher.on_event)
+        client.subscribe_connection(watcher.on_connection)
+        await client.connect()
+        await client.start_updates()
+        await watcher.until(lambda: watcher.connection)
+        watcher.events.clear()
+        watcher.connection.clear()
+        harness.inject(Fault.CLOSE_4003, route=f"jdev/sps/io/{SWITCH_ACTION_UUID}")
+        error = await _routed_error(client)
+        await watcher.until(lambda: any(event.event_type == "auth_required" for event in watcher.events))
+        return _routed_projection(client, watcher, harness.sent, error)
+
+
+async def test_a_routed_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
+    """§4.1a, §12.4: ``route=`` on a socket fault ends the pass on that write in either fake.
+
+    The projection excludes nothing here: both fakes record the write they ate the
+    close on, raise the row's error, and post the ``AUTH_REQUIRED`` flip before
+    the ``AuthRequired`` event, so a consumer test of "the device closed 4003 on
+    this write" passes against the fake and on the wire for the same reason.
+    """
+    in_memory = await _run_routed_against_the_fake_client()
+    over_loopback = await _run_routed_against_the_loopback(client_session)
+    assert in_memory == over_loopback
+    assert in_memory["error"] == "LoxoneUserBlockedError"
 
 
 async def test_the_projection_carries_what_the_scenario_is_about() -> None:

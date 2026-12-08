@@ -37,9 +37,12 @@ FORBIDDEN: Final[tuple[str, ...]] = ("aiohttp", "cryptography", "pytest")
 BARE_INIT: Final = '"""A kit that imports the fake client only (test copy)."""\n\nfrom .client import FakeClient\n'
 
 #: What the child reports: the forbidden modules it holds, every module it added
-#: to the interpreter's baseline, the non-stdlib, non-library modules among those
-#: and the fake's own members. The baseline is taken before the import under test,
-#: so *added* is exactly that import's graph.
+#: to the interpreter's baseline, the non-stdlib, non-library modules among those,
+#: the tree the ``aioloxone`` package was imported from and the fake's own
+#: members. The baseline is taken before the import under test, so *added* is
+#: exactly that import's graph, and ``origin`` says which tree it measured — the
+#: real-tree child reaches ``aioloxone`` through the venv's editable install, so
+#: without it the test could measure a different checkout and still pass.
 _REPORT: Final = """
 added = sorted(set(sys.modules) - baseline)
 print(json.dumps({
@@ -50,6 +53,7 @@ print(json.dumps({
     "foreign": [name for name in added
                 if not name.startswith("aioloxone")
                 and name.split(".")[0] not in sys.stdlib_module_names],
+    "origin": sys.modules["aioloxone"].__file__,
     "members": [name for name in ("connect", "structure", "command", "push", "close") if name in dir(client)],
 }))
 """
@@ -104,14 +108,21 @@ def test_the_fake_clients_own_import_graph_is_weightless(tmp_path: Path) -> None
     tree = _bare_kit_copy(tmp_path)
     program = f"import sys\nsys.path.insert(0, {str(tree)!r})\n{_PROGRAM_BARE}"
     report = _child(program, root=tmp_path)
+    assert str(report["origin"]).startswith(str(tree)), f"the child measured {report['origin']}, not the copy"
     assert report["loaded"] == [], f"the fake client's import graph holds {report['loaded']}"
     assert report["foreign"] == [], f"the fake client imported a third-party module: {report['foreign']}"
     assert report["members"] == ["connect", "structure", "command", "push", "close"]
 
 
 def test_importing_the_fake_adds_nothing_to_the_kit_import() -> None:
-    """§12.2: the kit's own eager imports are the baseline; the fake adds no module on top."""
+    """§12.2: the kit's own eager imports are the baseline; the fake adds no module on top.
+
+    The child reaches ``aioloxone`` through this checkout's editable install, so
+    the run also asserts *which* tree it measured: without that, the copy test
+    below could pass while this one measured another checkout.
+    """
     report = _child(_PROGRAM_KIT, root=REPO_ROOT)
+    assert str(report["origin"]).startswith(str(REPO_ROOT / "src")), f"the child measured {report['origin']}"
     assert report["added"] == [], f"importing the fake client added {report['added']}"
     assert report["members"] == ["connect", "structure", "command", "push", "close"]
 
