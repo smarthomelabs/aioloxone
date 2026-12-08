@@ -18,8 +18,8 @@ from typing import Any, Final, cast
 
 import pytest
 
-from aioloxone.controls.climate import override_command
-from aioloxone.controls.energy import totals_command
+from aioloxone.controls.climate import override_command, ventilation_timer_command
+from aioloxone.controls.energy import node_value_command, totals_command
 from aioloxone.controls.inputs import updown_hold_command, updown_pulse_command
 from aioloxone.controls.intercom import secured_details_request
 from aioloxone.controls.lighting import LightControllerV2, lcv2_change_mood_command
@@ -120,6 +120,16 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
             lambda: _light_controller().command_learn(_wrong(UNSPELLABLE), "Cozy"),
             "argument_out_of_range",
         ),
+        (
+            "ventilation_timer_command mode_id",
+            lambda: ventilation_timer_command(60, 50, _wrong(UNSPELLABLE), 0),
+            "argument_out_of_range",
+        ),
+        (
+            "node_value_command view",
+            lambda: node_value_command(_wrong(UNSPELLABLE), ["c1-node"]),
+            "argument_out_of_range",
+        ),
     ]
 
 
@@ -137,7 +147,11 @@ def test_an_unspellable_integer_refuses_typed_at_every_remaining_public_caller(
     The review's defect was a bare ``ValueError`` escaping ``str()``,
     ``repr()``, an f-string or a ``KeyError`` that carried an integer past
     ``sys.get_int_max_str_digits()``; the sweep is the regression guard that
-    no remaining public caller leaks one for that value.
+    no remaining public caller leaks one for that value.  The message is
+    checked too, not only the word: a refusal that spells the value it
+    refuses breaks inside its own text, so the property the energy and audio
+    hunks exist for is that no message carries the digits (review L.5h
+    minor 7).
     """
     limit = sys.get_int_max_str_digits()
     if not limit:
@@ -145,3 +159,5 @@ def test_an_unspellable_integer_refuses_typed_at_every_remaining_public_caller(
     with pytest.raises(LoxoneArgumentError) as excinfo:
         call()
     assert excinfo.value.reason == word, label
+    message = str(excinfo.value)
+    assert len(message) < 400, f"{label}: the refusal spells the refused value ({len(message)} characters)"
