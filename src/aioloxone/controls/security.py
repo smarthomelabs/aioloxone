@@ -21,7 +21,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Final
 
 from aioloxone._reading import as_number, as_whole_number, digital_state
-from aioloxone.controls._shared import whole_number_argument
+from aioloxone.controls._shared import format_wire_number, whole_number_argument
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.index import CREDENTIAL_STATE_RULES
@@ -585,13 +585,16 @@ class SmokeAlarm(Control):
         a silent clamp would arm or silence a siren for a time nobody asked
         for [P — README §Arguments out of range, the duration rule; D
         §SmokeAlarm 5286-5289]. ``1`` is the documented infinite service mode,
-        which streams back as ``timeServiceMode`` 99999.
+        which streams back as ``timeServiceMode`` 99999.  An integer past the
+        interpreter's integer-string limit refuses with ``argument_out_of_range``
+        at the counted gate, and the wire spelling goes through the layer's
+        last number gate, so no bare ``ValueError`` escapes (backlog L.5g item 2).
         """
         value = whole_number_argument(seconds)
         if value < 0:
             msg = "service mode seconds cannot be negative"
             raise _refuse(msg)
-        return f"servicemode/{value}"
+        return f"servicemode/{format_wire_number(value)}"
 
     def drill_command(self) -> str:
         """Return the test-alarm word ``startDrill``, 10.3+ [D §SmokeAlarm 5290-5291]."""

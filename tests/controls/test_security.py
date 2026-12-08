@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import inspect
 import json
+import sys
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -406,6 +407,21 @@ def test_service_mode_refuses_what_it_cannot_spell(bad: object) -> None:
 def test_service_mode_accepts_a_whole_float() -> None:
     """A float that carries no fraction is the duration that arrived."""
     assert control("SmokeAlarm").service_mode_command(900.0) == "servicemode/900"
+
+
+def test_service_mode_refuses_an_integer_past_the_string_limit() -> None:
+    """WP L.5g item 2: an unspellable duration used to leak a bare ``ValueError`` from the f-string.
+
+    The counted gate refuses the integer with ``argument_out_of_range`` before
+    any builder spells it, and the wire spelling goes through the layer's last
+    gate anyway, so no bare interpreter error reaches the consumer.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        control("SmokeAlarm").service_mode_command(10**limit)
+    assert excinfo.value.reason == "argument_out_of_range"
 
 
 # -------------------------------------------------------------------------------------------

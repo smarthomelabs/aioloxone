@@ -26,7 +26,7 @@ from typing import Any, Final, cast
 
 import pytest
 
-from aioloxone.controls import media, shading
+from aioloxone.controls import _shared, media, shading
 from aioloxone.controls.climate import AcControl, IRoomController, ventilation_timer_command
 from aioloxone.controls.inputs import Radio, Slider, UpDownAnalog, ValueSelector
 from aioloxone.controls.lighting import (
@@ -233,3 +233,24 @@ def test_a_scene_number_past_the_integer_string_limit_refuses() -> None:
     with pytest.raises(LoxoneArgumentError) as excinfo:
         lightscene_scene_command(10**limit)
     assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_the_counted_gate_refuses_an_integer_past_the_string_limit_in_both_signs() -> None:
+    """WP L.5g item 2: ``whole_number_argument`` refuses an unspellable integer itself.
+
+    A builder that spells its counted argument with a plain f-string used to
+    leak the interpreter's bare ``ValueError`` for an integer past
+    ``sys.get_int_max_str_digits()``; the counted gate now refuses with
+    ``argument_out_of_range`` before any builder can spell the value, in both
+    directions (the negative sign is item 3's half of the same gate).
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    for value in (10**limit, -(10**limit)):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            _shared.whole_number_argument(value)
+        assert excinfo.value.reason == "argument_out_of_range"
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            _shared.whole_number_argument(value, minimum=0)
+        assert excinfo.value.reason == "argument_out_of_range"

@@ -209,6 +209,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   to UTC can fall outside that range, so it is published as an ISO 8601
   string in its own offset instead, which the schema accepts.
   (Backlog L.5g.)
+- A smoke alarm's service mode no longer raises a bare Python `ValueError`
+  for a duration the interpreter cannot spell: the counted whole-number gate
+  refuses an integer past the interpreter's integer-string limit — in either
+  sign — with `argument_out_of_range`, and the command spells its duration
+  through the shared wire formatter like every other counted argument.
+  (Backlog L.5g.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
