@@ -3,9 +3,10 @@
 The contract names three obligations for this layer, and each is asserted here
 against the contract's *own* declarations rather than against restated words:
 
-* ``aioloxone.contract.Structure`` is the shape the session hands to consumers
-  — the member set is read off the protocol, so a contract change breaks this
-  test instead of silently passing it;
+* ``Snapshot.structure`` and ``MiniserverSession.structure`` name this
+  layer's ``Structure`` class — the annotations are read as text, so a rename
+  or a second structure shape breaks this test instead of silently passing it
+  (WP-P.8 retired the contract's two-member protocol twin);
 * ``aioloxone.structure.MINIMUM_SUPPORTED_FIRMWARE`` and
   ``meets_minimum_firmware(version, minimum=…)`` are the pre-connect check the
   contract names (its value and evidence stay in ``structure.md`` SR-2.3);
@@ -25,10 +26,11 @@ import inspect
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, ClassVar, get_type_hints
+from typing import Any, ClassVar
 
 import pytest
 
+import aioloxone
 from aioloxone import contract
 from aioloxone.structure import (
     MINIMUM_SUPPORTED_FIRMWARE,
@@ -55,23 +57,25 @@ INDEX_CASES: list[dict[str, Any]] = json.loads(
 )["cases"]
 
 
-def test_contract_structure_members_are_satisfied(house: Structure) -> None:
-    """The contract's ``Structure`` protocol, checked member by member.
+def test_the_contract_names_this_model_as_its_one_structure_type(house: Structure) -> None:
+    """The session hands out this very class — one type, no second shape (P.8).
 
-    The member set and its types are read off the protocol object — including
-    its read-only properties — so a contract change breaks this test instead of
-    passing it silently.
+    The contract writes the type's *name* in two places — ``Snapshot.structure``
+    and ``MiniserverSession.structure`` — and this layer **defines** it. The
+    annotations are read as text (the contract names the type without importing
+    it, because this package imports that module), so a rename on either side,
+    or a second ``Structure`` shape appearing in the contract, breaks this test
+    instead of passing it silently. ``aioloxone.Structure`` is the same object:
+    the root export is this class, not a view of it.
     """
-    members = dict(get_type_hints(contract.Structure))
-    for name, attribute in vars(contract.Structure).items():
-        if isinstance(attribute, property) and attribute.fget is not None:
-            members[name] = get_type_hints(attribute.fget)["return"]
-    assert members, "the contract declares no Structure members"
-    assert {"last_modified", "controls"} <= set(members)
-    for name, hint in members.items():
-        assert hasattr(house, name), f"Structure lacks the contract member {name!r}"
-        value = getattr(house, name)
-        assert _satisfies(value, hint), f"{name} is {type(value).__name__}, contract wants {hint!r}"
+    assert contract.Snapshot.__annotations__["structure"] == "Structure"
+    member = inspect.getattr_static(contract.MiniserverSession, "structure")
+    assert isinstance(member, property)
+    assert member.fget is not None
+    assert member.fget.__annotations__["return"] == "Structure"
+    assert "Structure" not in vars(contract), "the contract defines no second structure type"
+    assert aioloxone.Structure is Structure
+    assert isinstance(house, Structure)
 
 
 def test_the_model_fits_the_snapshot_payload_types(house: Structure) -> None:
@@ -302,13 +306,6 @@ def test_the_writable_question_carries_the_side_keyword() -> None:
     parameters = inspect.signature(is_writable).parameters
     assert parameters["external"].kind is inspect.Parameter.KEYWORD_ONLY
     assert parameters["external"].default is None
-
-
-def _satisfies(value: object, hint: Any) -> bool:
-    """Check one value against one annotation, as far as runtime typing goes."""
-    if (origin := getattr(hint, "__origin__", None)) is not None:
-        return isinstance(value, origin)
-    return isinstance(value, hint) if isinstance(hint, type) else True
 
 
 def _package_dataclasses() -> list[Any]:

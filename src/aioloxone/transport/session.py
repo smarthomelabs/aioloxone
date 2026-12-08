@@ -130,7 +130,7 @@ from aioloxone.transport.cloud import (
     resolve_remote,
     ws_url,
 )
-from aioloxone.transport.http import ApiKeyInfo, HttpApi, check_firmware_floor, decide_tls
+from aioloxone.transport.http import ApiKeyInfo, HttpApi, Sleep, check_firmware_floor, decide_tls
 from aioloxone.transport.policy import PASSWORD_REJECTED, AuthFailureLedger, classify
 from aioloxone.transport.rules import (
     evaluate_predicate,
@@ -141,6 +141,7 @@ from aioloxone.transport.rules import (
     opens_a_document,
     plan_dial,
     refuses_file_request,
+    tls_port_for_upgrade,
 )
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
@@ -152,10 +153,9 @@ if TYPE_CHECKING:
     import aiohttp
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
-    from aioloxone.contract import Structure
-    from aioloxone.structure.model import Structure as ParsedStructure
+    from aioloxone.structure.model import Structure
 
-__all__ = ["STRUCTURE_FILE", "MiniserverClient"]
+__all__ = ["STRUCTURE_FILE", "MiniserverClient", "probe"]
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -245,6 +245,81 @@ class _PassArtifacts:
     public_key: RSAPublicKey | None = None
     session_key: SessionKey | None = None
     salt: Salt | None = None
+
+
+#: The ports a probe may name: one octet pair, refused outside the range (§2.1).
+_PORT_FLOOR: Final[int] = 1
+_PORT_CEILING: Final[int] = 65535
+
+
+async def probe(
+    session: aiohttp.ClientSession,
+    host: str,
+    *,
+    port: int | None = None,
+    ssl: _ssl.SSLContext | bool | None = None,
+    sleep: Sleep | None = None,
+) -> ApiKeyInfo:
+    """Read one Miniserver's API-key probe without building a session (transport §2.1-§2.7).
+
+    The one call a discovery or configuration flow needs before it knows
+    whether to build a session at all: reachability, the serial, the firmware
+    version and the ``httpsStatus`` the TLS decision reads (§2.7). It sends
+    exactly the probe — no key exchange, no websocket, no authentication, no
+    token — and returns the typed result, whose ``repr`` hides the serial.
+
+    The TLS value uses §2.3's decision, dialled directly: an explicit scheme in
+    ``host`` or a context in ``ssl`` is the caller's TLS choice, ``ssl=False``
+    is the plain choice, and only "no choice" — no scheme **and** ``ssl=None`` —
+    lets the probe decide, which is why the no-choice branch probes over plain
+    HTTP and reports the answer in ``ApiKeyInfo.https_status`` rather than
+    guessing a port. The port follows the decided scheme: ``port`` when given,
+    else the input's own, else the scheme's default — and a TLS choice on a
+    scheme-less input dials the HTTPS default (§2.3's upgrade,
+    :func:`tls_port_for_upgrade`). It resolves that one target and dials it; the
+    session's own pass is a probe-then-upgrade, probing at the parsed scheme and
+    port and only then rebuilding its target through ``plan_dial``, so this call
+    answers for the target it decided and not for that sequence. The JSON
+    downloads stay the caller's: this is the probe, not the session.
+
+    Args:
+        session: The caller's ``aiohttp.ClientSession`` (§1.2); the library
+            never creates one.
+        host: A bare host, or one URL as :func:`parse_url` accepts it (§2.1).
+        port: The port to dial; ``None`` keeps the one the input names, else
+            the decided scheme's default.
+        ssl: ``False`` for plain, ``None`` for "no choice" (§2.3), or a
+            caller-built ``SSLContext`` (built outside the loop).
+        sleep: The retry back-off (a test seam, §3.3); the event loop's sleep
+            when ``None``.
+
+    Returns:
+        The typed probe result (§2.7).
+
+    Raises:
+        LoxoneConnectionError: ``url-scheme``/``url-host``/``url-choice`` for a
+            configuration refusal raised before any traffic, or the
+            unreachable case.
+        LoxoneTimeoutError: the device did not answer inside the §3.3 budget.
+        LoxoneError: the §3.6 class of an answered non-200 status, and
+            ``probe-reply-unparsable`` (§2.7).
+    """
+    if port is not None and not _PORT_FLOOR <= port <= _PORT_CEILING:
+        message = "the address carries an unusable port"
+        raise LoxoneConnectionError(message, reason="url-host")
+    address = parse_url(host)
+    decision = decide_tls(address.scheme if address.scheme_given else None, ssl, None)
+    if port is not None:
+        dialled = port
+    elif decision.tls and not address.scheme_given:
+        dialled = tls_port_for_upgrade(address.port)
+    else:
+        dialled = address.port
+    target = DialTarget(scheme="https" if decision.tls else "http", host=address.host, port=dialled)
+    wait = sleep if sleep is not None else asyncio.sleep
+    api = HttpApi(session, target, ssl=True if ssl is None else ssl, sleep=wait)
+    info, _final_url = await api.probe_api_key()
+    return info
 
 
 class MiniserverClient:
@@ -368,7 +443,7 @@ class MiniserverClient:
         # Data.
         self._token_data: TokenData | None = token
         self._cache: tuple[bytes, str] | None = None
-        self._structure: ParsedStructure | None = None
+        self._structure: Structure | None = None
         self._controls: dict[str, Control] = {}
         self._states: dict[str, StateValue] = {}
         self._verify_waiters: dict[str, list[asyncio.Future[StateValue]]] = {}
@@ -411,7 +486,7 @@ class MiniserverClient:
         if self._structure is None:
             message = "no structure has been applied yet; await connect() first"
             raise LoxoneConnectionError(message)
-        return cast("Structure", self._structure)
+        return self._structure
 
     @property
     def stats(self) -> SessionStats:
@@ -977,7 +1052,7 @@ class MiniserverClient:
         """
         if not self._ever_connected or self._structure is None:
             return None
-        return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
+        return Snapshot(structure=self._structure, states=MappingProxyType(dict(self._states)))
 
     def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
         """Receive every value for ``uuid`` in arrival order (CG-1: sync or async).
@@ -1731,7 +1806,7 @@ class MiniserverClient:
         finally:
             self._file_waiter = None
 
-    def _apply_structure(self, structure: ParsedStructure) -> None:
+    def _apply_structure(self, structure: Structure) -> None:
         """Apply a parsed structure and index its controls by both addresses."""
         self._structure = structure
         index: dict[str, Control] = {}
@@ -2157,12 +2232,13 @@ class MiniserverClient:
         """Log a raising callback once per callback object, at WARNING, with no consumer text (§4.4.4, §9).
 
         The line names the subscriber by its registration number and the error
-        by its type, only where that type is a built-in or an ``aioloxone``
-        exception, matched by identity. Nothing the consumer can write reaches
-        it: not the exception's text, traceback or chain, and not a callback's
-        or a consumer type's ``__module__``, ``__qualname__`` or ``__name__``,
-        which consumer code can set to anything, the token included (P.6c
-        review item 1). Describing the failure runs no consumer code either.
+        by its type, only where that type is a built-in, an ``asyncio`` or an
+        ``aioloxone`` exception, matched by identity. Nothing the consumer can
+        write reaches it: not the exception's text, traceback or chain, and not
+        a callback's or a consumer type's ``__module__``, ``__qualname__`` or
+        ``__name__``, which consumer code can set to anything, the token
+        included (P.6c review item 1). Describing the failure runs no consumer
+        code either.
         """
         if id(subscription.callback) in self._failed_subscribers:
             return
@@ -2346,7 +2422,7 @@ class MiniserverClient:
         return matched
 
 
-async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, Structure] | None:
     """Encode and parse ``document`` off the loop; return it only when it carries ``marker`` (transport §3.4).
 
     The one decode of the file, in a worker thread (P.7b review item 4), with
@@ -2361,7 +2437,7 @@ async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, Pa
     return await asyncio.to_thread(_decode_matching, document, marker)
 
 
-def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, Structure] | None:
     """Return the stored bytes and the parsed structure of a matching document, else ``None``.
 
     Runs in the worker thread of :func:`_parse_matching`, never on the loop.
@@ -2404,7 +2480,7 @@ _CONSUMER_ERROR: Final = "a consumer-defined exception type"
 
 
 def _error_label(kind: type[BaseException]) -> str:
-    """Return the name of a built-in or ``aioloxone`` exception type; a fixed label for any other (§9)."""
+    """Return the name of a built-in, ``asyncio`` or ``aioloxone`` exception type; else a fixed label (§9)."""
     entry = _KNOWN_ERRORS.get(id(kind))
     return entry[1] if entry is not None and entry[0] is kind else _CONSUMER_ERROR
 

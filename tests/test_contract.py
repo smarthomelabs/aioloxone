@@ -9,6 +9,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta, timezone
+from functools import cache
 from pathlib import Path
 from typing import Any, cast, get_args, get_origin, get_type_hints
 
@@ -36,7 +37,6 @@ from aioloxone.contract import (
     SlotsExhausted,
     Snapshot,
     StateValue,
-    Structure,
     StructureChanged,
     StructureStore,
     Target,
@@ -51,24 +51,23 @@ from aioloxone.contract import (
     to_jsonable,
 )
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import Structure, parse_structure
 
 TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 UUID = "c0ffee00-0001-0002-030405060708090a"
 
 
-class DummyStructure:
-    """Structurally satisfies the ``Structure`` protocol placeholder."""
+#: The synthetic house (invented ids and names only), the parsed view the
+#: contract hands out: since WP-P.8 there is one ``Structure`` type, the
+#: structure layer's model, so a test stands in with a real one.
+HOUSE_DOCUMENT = Path(__file__).resolve().parent / "fixtures" / "structure" / "synthetic-house.json"
 
-    @property
-    def last_modified(self) -> str:
-        return "2026-10-31T11:59:00Z"
 
-    @property
-    def controls(self) -> Mapping[str, object]:
-        return {UUID: object()}
-
-    def to_jsonable(self) -> Mapping[str, Any]:
-        return {"last_modified": self.last_modified, "controls": {}}
+@cache
+def parsed_house() -> Structure:
+    """Return the parsed synthetic house, parsed once for the module."""
+    document = json.loads(HOUSE_DOCUMENT.read_text(encoding="utf-8"))
+    return parse_structure(document)
 
 
 class DummySession:
@@ -83,7 +82,7 @@ class DummySession:
 
     @property
     def structure(self) -> Structure:
-        return DummyStructure()
+        return parsed_house()
 
     @property
     def stats(self) -> SessionStats:
@@ -141,7 +140,6 @@ def test_dummy_session_satisfies_protocol() -> None:
     assert typed.state is ConnectionState.CLOSED
     assert isinstance(DummySession(), MiniserverSession)
     assert not isinstance(object(), MiniserverSession)
-    assert isinstance(DummyStructure(), Structure)
 
 
 def test_contract_and_errors_import_no_io() -> None:
@@ -480,10 +478,13 @@ def test_to_jsonable_nested_contract_objects() -> None:
 
 
 def test_snapshot_json_shape() -> None:
-    snap = Snapshot(structure=DummyStructure(), states={UUID: StateValue(value="auto", ts=TS, confirmed=True)})
+    """A snapshot carries the applied structure through its lean view (SR-1.8)."""
+    house = parsed_house()
+    snap = Snapshot(structure=house, states={UUID: StateValue(value="auto", ts=TS, confirmed=True)})
     out = to_jsonable(snap)
     assert out["states"][UUID]["value"] == "auto"
-    assert set(out["structure"]) == {"last_modified", "controls"}
+    assert out["structure"]["last_modified"] == house.last_modified
+    assert "raw" not in out["structure"]
 
 
 def test_daytimer_and_weather_shapes() -> None:
@@ -748,7 +749,7 @@ def test_snapshot_structure_uses_the_lean_view_only() -> None:
         def to_jsonable(self) -> Mapping[str, Any]:
             return {"last_modified": self.last_modified, "controls": {}, "raw": {"whole": "document"}}
 
-    snap = Snapshot(structure=LeakyStructure(), states={})
+    snap = Snapshot(structure=cast("Structure", LeakyStructure()), states={})
     with pytest.raises(TypeError, match="whole-document payload"):
         to_jsonable(snap)
 
@@ -969,6 +970,17 @@ AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
     ),
 }
 
+#: The snapshot rows WP-P.8 **retires**, with the ruling behind each one. P.8
+#: (finding M16, core plan row P.8) gives the contract **one** structure type —
+#: the structure layer's model — so ``contract.Structure``, the two-member
+#: ``Structure`` protocol, is gone and ``aioloxone.Structure`` *is*
+#: ``aioloxone.structure.Structure``. A lane never regenerates the snapshot
+#: (``docs/provenance/interface/`` is an owner path), so the row is retired
+#: here by name and carried to the owner as the proposed patch
+#: ``54-p8-one-structure-type.patch``; the test below fails the day the
+#: snapshot catches up, which is the owner's signal that this set can go.
+AUTHORED_RETIRED_ROWS: frozenset[str] = frozenset({"Structure"})
+
 Drift = dict[str, tuple[str, str | None]]
 
 
@@ -1023,6 +1035,8 @@ def _class_drift(node: ast.ClassDef) -> Drift:
     Returns:
         One entry per attribute, parameter and return annotation that differs.
     """
+    if node.name in AUTHORED_RETIRED_ROWS:
+        return {}
     live_class = getattr(contract_module, node.name, None)
     if live_class is None:
         return {f"contract.{node.name}": ("the snapshot declares it", None)}
@@ -1239,22 +1253,38 @@ def _live_methods(live: type) -> set[str]:
     return out
 
 
-#: The names R.3 adds to ``aioloxone.__all__`` beyond the committed snapshot,
-#: each with the ruling that authorises it. §5 allows an additive change and
-#: asks for the delta to be named, so the delta is pinned rather than left open.
-#: Every one of the three is a public name of the module the root re-exports:
-#: the committed ``contract.pyi`` and ``errors.pyi`` list it in their own
-#: ``__all__``, so leaving it off the root would make the root an incomplete
-#: view of those two modules.
+#: The names the root ``aioloxone.__all__`` carries beyond the committed
+#: snapshot, each with the ruling that authorises it. §5 allows an additive
+#: change and asks for the delta to be named, so the delta is pinned rather
+#: than left open. Two groups:
 #:
-#: * ``Target`` — CG-G10-13 (the resolved target record, in ``contract.pyi.__all__``).
-#: * ``StructureStore`` — CG-G10-3 (the structure-cache seam, in ``contract.pyi.__all__``).
-#: * ``LoxoneArgumentError`` — CG-G10-8 (the refusal class, in ``errors.pyi.__all__``).
+#: * R.3's three — every one a public name of a module the root re-exports, and
+#:   listed in that module's own ``__all__`` in the snapshot, so leaving it off
+#:   the root would make the root an incomplete view:
+#:   ``Target`` (CG-G10-13), ``StructureStore`` (CG-G10-3) and
+#:   ``LoxoneArgumentError`` (CG-G10-8).
+#: * WP-P.8's five (finding M16, core plan row P.8): the client and the two
+#:   records a consumer of it needs — ``MiniserverClient``, ``ApiKeyInfo``,
+#:   ``AuthFailureLedger`` — plus the one-call probe ``probe`` and the raw
+#:   command-path gate ``validate_command_path``. Each is a public name of the
+#:   module that defines it (``aioloxone.transport``, ``aioloxone.controls``)
+#:   and is exported from the root so a consumer imports it one way.
 #:
 #: The redaction names are **not** here: CG-3 and CG-G10-6 name them as members
 #: of ``aioloxone.redaction``, and ``PERSONAL_FIELDS`` is that module's single
 #: published set.
-AUTHORED___ALL___DELTA: frozenset[str] = frozenset({"Target", "StructureStore", "LoxoneArgumentError"})
+AUTHORED___ALL___DELTA: frozenset[str] = frozenset(
+    {
+        "Target",
+        "StructureStore",
+        "LoxoneArgumentError",
+        "MiniserverClient",
+        "ApiKeyInfo",
+        "AuthFailureLedger",
+        "probe",
+        "validate_command_path",
+    }
+)
 
 
 def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
@@ -1274,6 +1304,8 @@ def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
     assert functions, "the snapshot must describe the module functions too"
 
     for name, (snap_attrs, snap_methods) in classes.items():
+        if name in AUTHORED_RETIRED_ROWS:
+            continue
         live = getattr(contract_module, name, None)
         assert live is not None, f"{name} is in the snapshot and not in the module"
         if dataclasses.is_dataclass(live):
@@ -1294,6 +1326,32 @@ def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
         extra = _extra_parameters(live, len(snap_params))
         bad = [item for item in extra if item.endswith("=not-allowed")]
         assert not bad, f"{name} grew a non-additive parameter: {bad}"
+
+
+def test_the_retired_structure_row_became_the_one_model_type() -> None:
+    """P.8: the snapshot's ``Structure`` protocol is gone and the model is the type.
+
+    The row is retired for one reason — ``Snapshot.structure`` and
+    ``MiniserverSession.structure`` name :class:`aioloxone.structure.Structure`
+    — so this test fails if a second shape of the structure comes back into the
+    contract, which is exactly what the retirement must not allow.
+    """
+    assert not hasattr(contract_module, "Structure"), "the contract defines no structure type of its own"
+    assert "Structure" not in contract_module.__all__
+    assert aioloxone.Structure is Structure
+    assert "Structure" in aioloxone.__all__
+
+
+def test_every_retired_snapshot_row_is_still_in_the_snapshot() -> None:
+    """The owner's signal: once the snapshot drops the row, the entry here goes.
+
+    Fails after proposed patch ``54-p8-one-structure-type.patch`` is applied, on
+    purpose: the retired entry has then done its job and is deleted in the same
+    commit (the rule :data:`AUTHORED_ANNOTATION_DELTA` already follows).
+    """
+    declared = {node.name for node in _snapshot_tree("contract.pyi").body if isinstance(node, ast.ClassDef)}
+    stale = sorted(AUTHORED_RETIRED_ROWS - declared)
+    assert not stale, f"the snapshot no longer declares {stale}; drop them from AUTHORED_RETIRED_ROWS"
 
 
 def test_the_package_exports_the_snapshot_list_plus_the_ruled_delta() -> None:

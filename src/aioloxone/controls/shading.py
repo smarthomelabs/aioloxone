@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from aioloxone.structure.model import JsonValue
 
 __all__ = [
+    "AUTO_ACTIVE_STATE",
+    "AUTO_STATE_FALLBACK",
     "BIT_CLOSED",
     "BIT_LOCKED",
     "BIT_OPEN",

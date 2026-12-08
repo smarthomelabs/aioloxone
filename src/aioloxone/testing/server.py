@@ -112,7 +112,6 @@ import contextlib
 import functools
 import inspect
 import json
-import math
 import random
 import threading
 import time
@@ -138,6 +137,24 @@ from aioloxone.protocol.tables import StateEntry, TextEntry
 from aioloxone.protocol.timebase import loxone_time_to_2009_epoch
 
 from .corpus import HASH_PLACEHOLDER, Corpus, load_corpus
+from .device import (
+    CLOSE_CODE_OF,
+    FAKE_DEVICE_NAME,
+    FAKE_FIRMWARE_VERSION,
+    FAKE_PASSWORD,
+    FAKE_SERIAL,
+    FAKE_USER,
+    FAKE_VISU_CODE,
+    LL_CODE_OF,
+    REQUIRED_PARAMETERS,
+    SOCKET_FAULTS,
+    EchoRule,
+    Fault,
+    SentCommand,
+    format_reply_value,
+    matching_echo,
+    sys_info_xml,
+)
 from .structures import DEFAULT_ICON_UUID, DEFAULT_LAST_MODIFIED, default_states, default_structure
 
 if TYPE_CHECKING:
@@ -148,6 +165,13 @@ if TYPE_CHECKING:
 
 
 __all__ = [
+    "CLOSE_CODE_OF",
+    "FAKE_PASSWORD",
+    "FAKE_SERIAL",
+    "FAKE_USER",
+    "FAKE_VISU_CODE",
+    "LL_CODE_OF",
+    "SOCKET_FAULTS",
     "AuthMode",
     "EchoRule",
     "FakeMiniserver",
@@ -169,16 +193,15 @@ CommandReply = JSONValue | None
 #: prefix's leading slash, the path segments after the prefix, and the fake.
 CommandHandler = Callable[[str, tuple[str, ...], Any], CommandReply | Awaitable[CommandReply]]
 
-# Synthetic credentials (AGENTS.md rule 2): invented, never a real value.
-FAKE_USER: Final[str] = "loxone"  # the generic default name; no real account
-FAKE_PASSWORD: Final[str] = "fake-password"  # noqa: S105 - synthetic fixture credential
-FAKE_VISU_CODE: Final[str] = "0000"
+# Synthetic credentials (AGENTS.md rule 2): invented, never a real value. The
+# words both fakes serve — user, password, visualisation code, serial, firmware
+# version — live in :mod:`aioloxone.testing.device`, so the wire fake and the
+# in-memory client cannot drift apart (testing §12).
 FAKE_API_KEY: Final[str] = "00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff"
 #: The fake's two routes, named so the upgrade path is spelled in one place.
 _WEBSOCKET_PATH: Final[str] = "/ws/rfc6455"
 _CATCH_ALL_PATH: Final[str] = "/{tail:.*}"
 
-FAKE_SERIAL: Final[str] = "001122334455"
 FAKE_MAC_ADDRESS: Final[str] = "00:11:22:33:44:55"
 
 #: The token rights number the fake claims for every token it issues (auth
@@ -233,169 +256,9 @@ class AuthMode(StrEnum):
     BASIC = "basic"
 
 
-class Fault(StrEnum):
-    """Every fault the fake can inject — the enumeration of testing §4.
-
-    One call style (§4.1): ``fake.inject(Fault.CLOSE_CODE, code=4999)`` arms a
-    fault, ``fake.clear_faults()`` disarms every one. The row each fault must
-    end in on the client side lives only in ``docs/spec/testing.md`` §4.2.
-
-    When a fault fires is §4.1a's, exactly:
-
-    * socket faults (every ``CLOSE_*``, ``CLOSE_CODE``, ``DROP_TCP``,
-      ``OVERSIZED_FRAME``, ``OUT_OF_SERVICE``, ``ESTIMATED_HEADER``,
-      ``GARBAGE_HEADER``, ``TRUNCATED_BODY``) without ``route=`` act on every
-      open socket at the moment of ``inject``; with no socket open, on the
-      next ``count`` (default 1) sockets right after the handshake;
-    * ``LL_CODE_*`` without ``route=`` answer the next token or password
-      command (``getjwt``, ``gettoken``, ``authwithtoken``, ``refreshjwt``,
-      ``checktoken``) with ``Code <n>``, before the ``ll_code_401`` knob;
-    * ``route=`` (``LL_CODE_*`` and socket faults) fires on the first command
-      whose decrypted text starts with it — a socket fault on the websocket the
-      command came on, an ``LL_CODE_*`` fault over HTTP too;
-    * ``HTTP_STATUS`` answers the next HTTP request whose path starts with
-      ``path=`` (any path without it), the ``/ws/rfc6455`` upgrade included;
-    * ``STALL``, ``NO_REPLIES``, ``REPLY_DELAY`` and ``AUTH_TIMEOUT`` hold until
-      cleared; ``REFUSE_CONNECTIONS`` counts down connection attempts;
-      ``CHANGE_LAST_MODIFIED`` moves the version token at once.
-
-    Arming an armed fault replaces it; counts never add up. A fault answers
-    before any ``add_handler`` handler, and its command is still recorded.
-    """
-
-    CLOSE_4003 = "close_4003"
-    """Close 4003: the user is blocked after too many failed logins; fatal, never retried [D auth.md §8.1]."""
-    CLOSE_4004 = "close_4004"
-    """Close 4004: some user was changed [D auth.md §8.1]."""
-    CLOSE_4005 = "close_4005"
-    """Close 4005: the connected user was changed [D auth.md §8.1]."""
-    CLOSE_4006 = "close_4006"
-    """Close 4006: the user was disabled (fatal, no retry)."""
-    CLOSE_4007 = "close_4007"
-    """Close 4007: a firmware update is running [D auth.md §8.1]."""
-    CLOSE_4008 = "close_4008"
-    """Close 4008: no event slot is free for this session [D auth.md §8.1]."""
-    CLOSE_1011 = "close_1011"
-    """Close 1011: an internal server error ended the socket."""
-    CLOSE_1000 = "close_1000"
-    """Close 1000: an ordinary server-side close."""
-    CLOSE_CODE = "close_code"
-    """Close with the ``code=`` parameter the caller passed."""
-    STALL = "stall"
-    """Accept the socket but never answer while armed."""
-    DROP_TCP = "drop_tcp"
-    """Cut the TCP connection without a close frame."""
-    REFUSE_CONNECTIONS = "refuse_connections"
-    """Refuse the next ``count`` connection attempts outright."""
-    NO_REPLIES = "no_replies"
-    """Accept requests and answer none of them.
-
-    The websocket stays silent; pushes and HTTP keep flowing [P testing.md §4.2].
-    """
-    REPLY_DELAY = "reply_delay"
-    """Delay each websocket answer by the ``seconds`` parameter: late, but correct [P testing.md §4.2]."""
-    AUTH_TIMEOUT = "auth_timeout"
-    """At the auth deadline answer ``420`` and close the socket, authenticated or not [P testing.md §4.2]."""
-    LL_CODE_503 = "ll_code_503"
-    """Answer ``LL Code 503`` to the next token or password command.
-
-    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
-    or the key exchange [P testing.md §4.2, §4.1a].
-    """
-    LL_CODE_901 = "ll_code_901"
-    """Answer ``LL Code 901`` (connection limit) to the next token or password command.
-
-    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
-    or the key exchange [P testing.md §4.2, §4.1a].
-    """
-    LL_CODE_477 = "ll_code_477"
-    """Answer ``LL Code 477`` (invalid token) to the next token or password command.
-
-    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
-    or the key exchange [P testing.md §4.2, §4.1a].
-    """
-    OUT_OF_SERVICE = "out_of_service"
-    """Push the identifier-5 out-of-service event."""
-    ESTIMATED_HEADER = "estimated_header"
-    """Push a header whose size is estimated and never replace it [P testing.md §4.2]."""
-    GARBAGE_HEADER = "garbage_header"
-    """Push bytes that decode to no header at all [P testing.md §4.2]."""
-    TRUNCATED_BODY = "truncated_body"
-    """Announce a body longer than the frame carries."""
-    CHANGE_LAST_MODIFIED = "change_last_modified"
-    """Move the structure version token at once."""
-    OVERSIZED_FRAME = "oversized_frame"
-    """Push a websocket frame over the client's read bound [P testing.md §4.2]."""
-    LL_CODE_423 = "ll_code_423"
-    """Answer ``LL Code 423`` (requesting user disabled) to the next token or password command.
-
-    Or to the ``route=`` command. Without ``route=`` it never answers ``getkey2``
-    or the key exchange [P testing.md §4.2, §4.1a].
-    """
-    HTTP_STATUS = "http_status"
-    """Answer the next HTTP request with the ``code=`` status."""
-
-
-_CLOSE_CODES: Final[dict[Fault, int]] = {
-    Fault.CLOSE_4003: 4003,
-    Fault.CLOSE_4004: 4004,
-    Fault.CLOSE_4005: 4005,
-    Fault.CLOSE_4006: 4006,
-    Fault.CLOSE_4007: 4007,
-    Fault.CLOSE_4008: 4008,
-    Fault.CLOSE_1000: 1000,
-    Fault.CLOSE_1011: 1011,
-}
-_SOCKET_FAULTS: Final = frozenset(_CLOSE_CODES) | {
-    Fault.CLOSE_CODE,
-    Fault.DROP_TCP,
-    Fault.OVERSIZED_FRAME,
-    Fault.OUT_OF_SERVICE,
-    Fault.ESTIMATED_HEADER,
-    Fault.GARBAGE_HEADER,
-    Fault.TRUNCATED_BODY,
-}
-_LL_CODE_FAULTS: Final[dict[Fault, int]] = {
-    Fault.LL_CODE_423: 423,
-    Fault.LL_CODE_477: 477,
-    Fault.LL_CODE_503: 503,
-    Fault.LL_CODE_901: 901,
-}
-_REQUIRED_PARAMS: Final[dict[Fault, str]] = {
-    Fault.CLOSE_CODE: "code",
-    Fault.HTTP_STATUS: "code",
-    Fault.REPLY_DELAY: "seconds",
-}
-
-
 def _now() -> datetime:
     """Return the wall-clock instant, aware UTC (the default ``clock``)."""
     return datetime.now(UTC)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SentCommand:
-    """One command the fake accepted (testing §5.1).
-
-    ``command`` is the **decrypted** command text (no query string: an
-    ``?autht=`` credential is never kept); ``route`` its route — the first
-    three segments of a ``jdev/…`` path, the first segment of any other path
-    (``data`` for ``data/LoxAPP3.json``) — and ``args`` the segments after it.
-    ``encrypted`` says it arrived through ``enc``/``fenc``, ``secured`` that it
-    was an ``ios``/``checkuservisupwd`` command, ``authenticated`` that the
-    socket (or HTTP request) was authenticated when it arrived.
-    """
-
-    command: str = field(repr=False)
-    route: str
-    args: tuple[str, ...] = ()
-    encrypted: bool = False
-    secured: bool = False
-    authenticated: bool = False
-    user: str | None = None
-    transport: str = "ws"
-    monotonic: float = 0.0
-    received_at: datetime = field(default_factory=_now)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -404,22 +267,6 @@ class UserAccount:
 
     password: str = field(repr=False)
     hash_alg: HashAlg = HashAlg.SHA256
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class EchoRule:
-    """A write that moves a state (testing §5.2).
-
-    An ``io`` (or released ``ios``) write to ``action_uuid`` with ``action``
-    (``None`` matches any action) sets ``state_uuid`` to ``value`` and pushes
-    it. ``value=None`` takes the action's own number (``…/50`` → ``50.0``); a
-    rule with ``value=None`` never fires for an action that is not a number.
-    """
-
-    action_uuid: str
-    action: str | None
-    state_uuid: str
-    value: float | str | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -458,9 +305,9 @@ class FakeMiniserverConfig:
     #: Carried for the interface; no spec row names a route that answers it.
     api_version: str = "17.0.0.0"
     #: The ``version`` of ``jdev/cfg/apiKey`` (transport §2.7).
-    firmware_version: str = "17.0.0.0"
+    firmware_version: str = FAKE_FIRMWARE_VERSION
     serial: str = FAKE_SERIAL
-    device_name: str = "Synthetic Miniserver"
+    device_name: str = FAKE_DEVICE_NAME
     #: Carried for the interface; no spec row names a route that answers it.
     mac_address: str = FAKE_MAC_ADDRESS
     api_key: str = FAKE_API_KEY
@@ -754,29 +601,6 @@ def _ll(control: str, value: Any, code: int, *, lower: bool = False) -> str:
     return json.dumps({"LL": envelope}, separators=(",", ":"))
 
 
-#: The switch words an echo rule without a value reads as numbers (testing §5.2).
-_SWITCH_ACTIONS: Final[dict[str, float]] = {"on": 1.0, "off": 0.0}
-
-
-def _action_number(action: str) -> float | None:
-    """Return the number an action carries (``…/50`` → 50.0, ``on``/``off`` → 1/0), else ``None``."""
-    known = _SWITCH_ACTIONS.get(action.lower())
-    if known is not None:
-        return known
-    try:
-        value = float(action)
-    except ValueError:
-        return None
-    return value if math.isfinite(value) else None
-
-
-def _format_value(value: float | str) -> str:
-    """Return a state value as reply text: a whole number without a fraction."""
-    if isinstance(value, str):
-        return value
-    return str(int(value)) if value.is_integer() else repr(value)
-
-
 def _split(command: str) -> tuple[str, tuple[str, ...]]:
     """Return ``(route, args)`` of a command path (see :class:`SentCommand`)."""
     segments = command.split("/")
@@ -1055,7 +879,7 @@ class FakeMiniserver:
 
     def inject(self, fault: Fault, **params: Any) -> None:
         """Arm ``fault`` with keyword parameters (testing §4.1); see :class:`Fault` for the timing."""
-        required = _REQUIRED_PARAMS.get(fault)
+        required = REQUIRED_PARAMETERS.get(fault)
         if required is not None and required not in params:
             message = f"{fault.value} needs {required}="
             raise ValueError(message)
@@ -1066,7 +890,7 @@ class FakeMiniserver:
         count = int(params.get("count", 1))
         state = _FaultState(kind=fault, remaining=count, params=dict(params))
         self._faults[fault] = state  # re-arming replaces: counts never add up (§4.1)
-        if fault in _SOCKET_FAULTS and "route" not in params and self._open:
+        if fault in SOCKET_FAULTS and "route" not in params and self._open:
             for conn in list(self._open):
                 self._spawn(self._apply_socket_fault(conn, state))
             del self._faults[fault]
@@ -1246,8 +1070,8 @@ class FakeMiniserver:
     async def _apply_socket_fault(self, conn: _Connection, state: _FaultState) -> None:
         """Act out one socket fault on ``conn`` (testing §4.2)."""
         kind = state.kind
-        if kind in _CLOSE_CODES:
-            await self._close(conn, _CLOSE_CODES[kind])
+        if kind in CLOSE_CODE_OF:
+            await self._close(conn, CLOSE_CODE_OF[kind])
         elif kind is Fault.CLOSE_CODE:
             await self._close(conn, int(state.params["code"]))
         elif kind is Fault.DROP_TCP:
@@ -1304,7 +1128,7 @@ class FakeMiniserver:
         self._handler_tasks.add(handler)
         if self.config.auth_mode is AuthMode.BASIC or self._fault(Fault.AUTH_TIMEOUT) is not None:
             self._arm_deadline(conn, forced=self._fault(Fault.AUTH_TIMEOUT) is not None)
-        for kind in sorted(_SOCKET_FAULTS & self._faults.keys()):
+        for kind in sorted(SOCKET_FAULTS & self._faults.keys()):
             if "route" not in self._faults[kind].params:
                 await self._apply_socket_fault(conn, self._spend(kind))
         try:
@@ -1583,11 +1407,11 @@ class FakeMiniserver:
         """
         for kind, state in list(self._faults.items()):
             route = state.params.get("route")
-            if kind in _LL_CODE_FAULTS:
+            if kind in LL_CODE_OF:
                 hit = word in _TOKEN_WORDS if route is None else _prefixed(command, str(route))
                 if hit:
                     self._spend(kind)
-                    await self._reply(conn, _ll(_echo(command), "", _LL_CODE_FAULTS[kind]))
+                    await self._reply(conn, _ll(_echo(command), "", LL_CODE_OF[kind]))
                     return True
             elif route is not None and transport == "ws" and _prefixed(command, str(route)):
                 await self._apply_socket_fault(conn, self._spend(kind))
@@ -1598,7 +1422,7 @@ class FakeMiniserver:
         """Return an armed ``LL_CODE_*`` fault whose ``route=`` matches ``command``."""
         for kind, state in self._faults.items():
             route = state.params.get("route")
-            if kind in _LL_CODE_FAULTS and route is not None and _prefixed(command, str(route)):
+            if kind in LL_CODE_OF and route is not None and _prefixed(command, str(route)):
                 return kind
         return None
 
@@ -1747,7 +1571,7 @@ class FakeMiniserver:
             await self._reply(conn, _ll(control, "", 500))
             return
         moved = self._apply_echo(args[1], "/".join(args[2:]))
-        await self._reply(conn, _ll(control, "0" if moved is None else _format_value(moved), 200))
+        await self._reply(conn, _ll(control, "0" if moved is None else format_reply_value(moved), 200))
 
     async def _check_visu(self, conn: _Connection, control: str, args: list[str]) -> None:
         """``checkuservisupwd/{hash}``: no challenge → ``401``, wrong → ``500``, right → ``200`` (auth §6.3)."""
@@ -1771,7 +1595,7 @@ class FakeMiniserver:
             await self._reply(conn, _ll(control, "0", 200))
             return
         moved = self._apply_echo(uuid, action)
-        await self._reply(conn, _ll(control, "0" if moved is None else _format_value(moved), 200))
+        await self._reply(conn, _ll(control, "0" if moved is None else format_reply_value(moved), 200))
 
     def _is_secured(self, uuid: str) -> bool:
         controls = self._structure.get("controls")
@@ -1783,16 +1607,18 @@ class FakeMiniserver:
         return False
 
     def _apply_echo(self, uuid: str, action: str) -> float | str | None:
-        """Apply the first matching echo rule and push its state; return the new value (§5.2)."""
-        for rule in self._echo_rules:
-            if rule.action_uuid.lower() != uuid.lower() or rule.action not in (None, action):
-                continue
-            value = rule.value if rule.value is not None else _action_number(action)
-            if value is None:
-                continue
-            self.push(rule.state_uuid, value)
-            return value
-        return None
+        """Apply the first matching echo rule and push its state; return the new value (§5.2).
+
+        The rule matching and the value an action carries are
+        :func:`aioloxone.testing.device.matching_echo`'s, shared with the
+        in-memory client (§12), so both fakes honour one write the same way.
+        """
+        moved = matching_echo(self._echo_rules, uuid, action)
+        if moved is None:
+            return None
+        state_uuid, value = moved
+        self.push(state_uuid, value)
+        return value
 
     async def _structure_file(self, conn: _Connection) -> None:
         """Serve ``LoxAPP3.json`` on the authenticated socket under ``file_identifier`` (transport §3.4).
@@ -1878,7 +1704,7 @@ class FakeMiniserver:
         """
         if self._sys_info_text is not None:
             return self._sys_info_text
-        return _SYS_INFO_XML.format(version=self.config.firmware_version, name=self.config.device_name)
+        return sys_info_xml(version=self.config.firmware_version, name=self.config.device_name)
 
     def _certificate_chain(self) -> str:
         """``jdev/sys/getcertificate``: a two-certificate chain built on the fake's key (auth §2.3)."""

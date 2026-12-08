@@ -8,6 +8,90 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ## Unreleased
 
+### Breaking changes (0.2.0)
+
+- `session.structure` and `Snapshot.structure` are now
+  `aioloxone.structure.Structure`, the structure layer's model. The two-member
+  `aioloxone.contract.Structure` protocol is gone, so `Structure` has one
+  definition and one import path — `from aioloxone import Structure`, or
+  `aioloxone.structure`. Code that annotated a session's structure as
+  `aioloxone.contract.Structure`, or implemented that protocol itself, imports
+  the class instead, and a `cast("Structure", session.structure)` is now
+  redundant.
+
+### Added (0.2.0)
+
+- `aioloxone.testing.FakeClient` is a session a consumer's tests can put in
+  place of the one the integration builds, so they never dial a device: an
+  in-memory implementation of the public session surface — connect, structure,
+  probe, `https_status`, the four subscription methods, `command`,
+  `secured_command`, `start_updates`, an awaited `close` and the event stream —
+  with no socket and no crypto. `close` returns, and delivers `CLOSED`, on every
+  path the client's does: a session that never connected, one that opened a pass
+  and never armed, one that armed, and one whose attempt raised. It replaces the
+  call that builds the session,
+  not the class: it takes no host, user, password or token, and it is a
+  `MiniserverSession`, not a `MiniserverClient`, so the field that holds it is
+  annotated `MiniserverSession`. It serves the structure document the shipped
+  fake Miniserver serves, is steered by the same `push`/`feed`/`echo`
+  vocabulary and the same `Fault` enumeration (`inject`, `clear_faults`) —
+  `route=` on a socket fault and `path=` on `HTTP_STATUS` pick the command or
+  the request the fault fires on, exactly as they do on the wire fake — and
+  records the same `SentCommand` objects, so the same scenario produces the
+  same observable results on both; connect, a command, a push, a close, a
+  routed close 4003 and a fault naming the structure download are asserted to
+  do so. The structure download is modelled as it is on the wire — a request on
+  the authenticated websocket — so `route=` naming it fires inside `connect()`
+  while an `HTTP_STATUS` naming it never answers it. A fault the bootstrap
+  requests meet fails the attempt, as it does on the wire: `connect()` raises
+  the row's error and no reconnect is counted, because no pass opened. Such an
+  ending is not announced either — no stream was armed to carry it — so a
+  subscriber registered before `connect()` receives the `CLOSED` flip of the
+  `close()` that follows and nothing before it, as it does against a device.
+  A status
+  answering `fetch_file` or `sys_info` raises that status's own transport error
+  and leaves the pass running. The probe record carries the `https_status`,
+  `local` and `in_trust` values the constructor was given, and outlives
+  `close()` — and an attempt that failed after the probe answered — so a
+  consumer of the TLS and relay fields is testable without a device; an attempt
+  whose probe itself failed answers `None`, as the client does. A selector a
+  fault does not use — `route=` on a fault that never
+  consults it, `path=` on anything but `HTTP_STATUS` — is refused with
+  `ValueError` instead of being accepted and ignored.
+  Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names
+  the two fakes share live in `aioloxone.testing.device`;
+  `aioloxone.testing` re-exports every name it did before, unchanged, and
+  `aioloxone.testing.server` re-exports them too — its `__all__` gains the four
+  synthetic-identity constants — so no import path a consumer uses changes.
+- `aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None)` reads a
+  Miniserver's API-key probe — serial, firmware version, `httpsStatus`, the
+  cloud-relay and trust flags — without building a session: no public key, no
+  websocket, no login. A discovery or configuration flow gets the device facts
+  from the library instead of assembling `HttpApi` and `DialTarget` itself. The
+  serial stays out of the `repr`, the TLS value and the configuration refusals
+  are the constructor's own, and `sleep` is the §3.3 back-off a test injects
+  (there is no reason for a configuration flow to pass one).
+- `aioloxone.validate_command_path(path)` checks a raw command path that a
+  consumer did not build from a typed control, and returns it unchanged or
+  refuses it with `LoxoneArgumentError` before anything is sent: empty, `.` and
+  `..` segments (also after percent-decoding), `?`, `#`, `@`, backslash and
+  control characters, malformed or structural percent escapes, and an argument
+  that is neither a finite number nor an id (`nan`, `inf`, `1e400`,
+  `manualPosition/5O`). A typo no longer becomes a `Code 200` that the
+  Miniserver answers with `"0"`.
+- `from aioloxone import ...` now also gives `MiniserverClient`, `ApiKeyInfo`,
+  `AuthFailureLedger`, `probe` and `validate_command_path`, so a consumer needs
+  no submodule path for the client and its companions. All five resolve on
+  first use, so `import aioloxone` imports neither `aiohttp` nor
+  `cryptography`: the shipped fake Miniserver stays independent of the client,
+  and a consumer that only reads a contract type does not load the crypto
+  backend.
+- `AcControlMode` and `VentilationDetails` (`aioloxone.controls.climate`) and
+  `AUTO_ACTIVE_STATE` and `AUTO_STATE_FALLBACK`
+  (`aioloxone.controls.shading`) are in their module's `__all__`: they were
+  public names a consumer could import, but a `from module import *` or a
+  linter could not see them.
+
 ### Security
 
 - `aioloxone record` no longer gives away where the house is. The sunrise and
@@ -158,9 +242,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   for it and returns only once the structure is readable, or raises the
   same error the first call raises. Before, it returned at once with no
   structure and reset the shared login-failure ledger.
-- A callback that raises is logged by its name and the exception type
-  only. The exception's message and traceback are no longer logged, so a
-  token a callback put into its error cannot reach the log.
+- A callback that raises is logged once, naming the subscriber by the
+  registration number this session gave it and, for a built-in, `asyncio` or
+  `aioloxone` exception, the exception type only. The exception's message,
+  traceback and chain are never logged, so a token a callback put into its
+  error cannot reach the log, and neither can a name the callback gave itself.
 - A callback that cancels its own task no longer stops delivery for every
   other subscriber, and a cancelled `close()` no longer lets the remaining
   subscribers of the event in hand run.
@@ -180,10 +266,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   ended. A host that cancels `run()` at shutdown without awaiting it, as
   Home Assistant does, must await `close()` in its own stop hook.
 - A callback whose name cannot be read safely no longer stops delivery.
-  The log line names a failing callback from its code or its type only and
-  never calls into the callback object, so a callable whose attribute
-  lookup raises can no longer skip other subscribers or put its text into
-  asyncio's error log.
+  The log line names the subscriber by its registration number and, for a
+  built-in, `asyncio` or `aioloxone` exception, the type by identity; any
+  other type is "a consumer-defined exception type". It never reads the
+  callback object, so a callable whose attribute lookup raises can no longer
+  skip other subscribers or put its text into asyncio's error log.
 - A `connect()` called just as a `run()` first pass was refused with 401
   now reports that refusal instead of starting a second first pass that
   `run()`'s retry loop would orphan.
@@ -211,15 +298,17 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (Backlog L.5g.)
 - A smoke alarm's service mode no longer raises a bare Python `ValueError`
   for a duration the interpreter cannot spell: the counted whole-number gate
-  refuses an integer past the interpreter's integer-string limit — in either
-  sign — with `argument_out_of_range`, and the command spells its duration
-  through the shared wire formatter like every other counted argument.
+  refuses an integer past the interpreter's integer-string limit with
+  `argument_out_of_range` (a negative duration that clamps to its floor still
+  builds the floor), and the command spells its duration through the shared
+  wire formatter like the other counted arguments.
   (Backlog L.5g.)
 - An integer too long for the interpreter to spell is refused cleanly in the
   negative sign too: the continuous gate's refusal message and two builders'
   own messages used to `repr()` the value and raise a bare `ValueError`
-  while building the refusal, so every public caller now answers with
-  `argument_out_of_range` for such an integer in either direction.
+  while building the refusal, so every builder that goes through the shared
+  number gates now answers with `argument_out_of_range` for such an integer
+  in either direction.
   (Backlog L.5g.)
 - The light-scene builder that addresses a scene by name no longer raises a
   bare Python `AttributeError` for a name that is not text — `10**400`,

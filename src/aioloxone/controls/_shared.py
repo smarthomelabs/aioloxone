@@ -218,14 +218,15 @@ def _spellable(value: object) -> str:
 
     ``repr()`` of an integer past the interpreter's integer-string limit
     raises a bare ``ValueError``, so a refusal message never spells one: it
-    names the value by its sign and digit count instead, and spells anything
-    else as ``repr`` (backlog L.5g item 3).
+    names the value by its digit count and, when it is negative, by the sign
+    in words rather than as a prefix on the same sentence, and spells anything
+    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
         if limit and abs(value) >= 10**limit:
-            sign = "-" if value < 0 else ""
-            return f"{sign}an integer of more than {limit} digits"
+            name = "a negative integer" if value < 0 else "an integer"
+            return f"{name} of more than {limit} digits"
     return repr(value)
 
 
@@ -307,8 +308,10 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
     larger than a float can count exactly keeps every digit, so ``2**53 + 1``
     does not lose its low bit on the way to the wire.  An ``int`` longer than
     the interpreter's integer-string limit refuses with ``argument_out_of_range``
-    in either sign: no builder may receive a number it cannot spell (backlog
-    L.5g item 2).
+    — but the clamp runs first, so a value the floor takes is never spelled:
+    ``-(10**4300)`` is the floor, which is the stop form the duration rule
+    asks for, and only what would reach the wire is refused (backlog L.5g
+    items 2 and 3, review L.5g blocker 1).
     """
     _refuse_boolean(value)
     number = instant_number(value)
@@ -316,13 +319,13 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
         msg = f"{value!r} is not a whole number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     whole = int(number)
+    if clamp and minimum is not None:
+        whole = max(whole, minimum)
     _refuse_unspellable_integer(whole)
-    if minimum is None:
+    if minimum is None or clamp:
         return whole
-    if clamp:
-        return max(whole, minimum)
     if whole < minimum:
-        msg = f"{value!r} is below {minimum}"
+        msg = f"{_spellable(value)} is below {minimum}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return whole
 

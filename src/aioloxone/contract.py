@@ -20,9 +20,16 @@ Every object that leaves the library through a callback or the snapshot is a
 frozen dataclass with slots, so a consumer cannot mutate what a later
 callback would read. Frozen does not mean hashable: the scalar events
 (`StateValue`, `ConnectionChanged`, `StructureChanged`, `AuthRequired`, …)
-hash fine, but `Snapshot`, the applied `Structure` and `Control` carry
-mapping fields, so ``hash()`` raises ``TypeError`` on them — key your own
-registries by the uuid or the event's scalar fields, not by these objects.
+hash fine, but `Snapshot`, the applied `aioloxone.structure.Structure` and
+`Control` carry mapping fields, so ``hash()`` raises ``TypeError`` on them —
+key your own registries by the uuid or the event's scalar fields, not by
+these objects.
+
+The applied structure is named here and **defined** in
+:mod:`aioloxone.structure.model` — one type, no second shape (WP-P.8,
+finding M16): the structure layer imports this module, so the annotation is
+resolved by a type-checking import and `aioloxone.Structure` is the model
+class.
 """
 
 from __future__ import annotations
@@ -36,10 +43,13 @@ from datetime import UTC, datetime
 from enum import Enum, StrEnum
 from functools import cache, partial
 from types import MappingProxyType
-from typing import Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Protocol, cast, get_args, runtime_checkable
 
 from aioloxone import redaction
 from aioloxone.errors import LoxoneArgumentError
+
+if TYPE_CHECKING:  # the structure layer imports this module, so the type is named, never imported here
+    from aioloxone.structure.model import Structure
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -57,7 +67,6 @@ __all__ = [
     "SlotsExhausted",
     "Snapshot",
     "StateValue",
-    "Structure",
     "StructureChanged",
     "StructureStore",
     "Target",
@@ -143,43 +152,13 @@ class StateValue:
             raise ValueError(msg)
 
 
-@runtime_checkable
-class Structure(Protocol):
-    """The applied structure file, as the contract needs to see it.
-
-    The typed model arrives with the structure layer (`docs/structure.md`);
-    the contract only ever asks for the reload marker and the controls, and
-    serialises the object through its own ``to_jsonable()`` lean view
-    (`structure.md` SR-1.8), which excludes the raw document.
-    """
-
-    @property
-    def last_modified(self) -> str:
-        """Return the reload marker of the applied document [D v17 p. 9].
-
-        Returns:
-            The ``lastModified`` marker as the device sent it, ``""` when the
-            document carried none.
-        """
-        ...
-
-    @property
-    def controls(self) -> Mapping[str, object]:
-        """Return the controls of the applied document, keyed by file-key uuid.
-
-        Returns:
-            A mapping of uuid to the typed control object; the contract never
-            reads past the uuid.
-        """
-        ...
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Snapshot:
     """Everything needed to rebuild a consumer's view after a restart.
 
     Args:
-        structure: The structure the session has applied.
+        structure: The structure the session has applied — the one
+            :class:`aioloxone.structure.Structure` type, never a view of it.
         states: ``{state_uuid: StateValue}``, each carrying its own
             ``confirmed`` flag and reception ``ts``; ``snapshot()`` never goes
             backwards, so these are the last known values
@@ -707,7 +686,7 @@ class MiniserverSession(Protocol):
         §`StructureChanged`).
 
         Returns:
-            The applied structure.
+            The applied :class:`aioloxone.structure.Structure`.
         """
         ...
 

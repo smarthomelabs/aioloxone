@@ -28,6 +28,7 @@ import pytest
 
 from aioloxone.controls import _shared, media, shading
 from aioloxone.controls.climate import AcControl, IRoomController, ventilation_timer_command
+from aioloxone.controls.daytimer import start_override_command
 from aioloxone.controls.inputs import Radio, Slider, UpDownAnalog, ValueSelector
 from aioloxone.controls.lighting import (
     ColorPickerV2,
@@ -37,6 +38,7 @@ from aioloxone.controls.lighting import (
     lightscene_scene_command,
     temp_command,
 )
+from aioloxone.controls.security import PresenceDetector
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from fixtures import make_control
@@ -53,6 +55,23 @@ DECIMAL_FORM: Final[Decimal] = Decimal("1e309")
 FORMS: Final[tuple[object, ...]] = (BEYOND_FLOAT, FLOAT_STRING, DECIMAL_FORM)
 
 FORM_IDS: Final[tuple[str, ...]] = ("int-10**400", "float-string", "decimal")
+
+#: The interpreter's integer-string limit, read once: ``10**limit`` costs a 4301-digit build.
+STRING_LIMIT: Final[int] = sys.get_int_max_str_digits()
+
+#: The shortest integer past that limit (``0`` when the interpreter sets no limit).
+UNSPELLABLE_INTEGER: Final[int] = 10**STRING_LIMIT if STRING_LIMIT else 0
+
+#: That integer in both signs: the positive one refuses everywhere, the negative one where it clamps.
+UNSPELLABLE_IN_EITHER_SIGN: Final[tuple[int, ...]] = (UNSPELLABLE_INTEGER, -UNSPELLABLE_INTEGER)
+
+#: The clamping duration callers of the sweep, and the floor form each owes a negative span.
+FLOOR_FORMS: Final[dict[str, str]] = {
+    "AcControl.command_start_pause": "startpause/0",
+    "AcControl.command_set_override": "setoverride/0",
+    "IRoomController.command_start_timer": "starttimer/2/0",
+    "ventilation_timer_command interval": "setTimer/0/50/2/0",
+}
 
 
 def build(loxone_type: str, *, details: dict[str, Any] | None = None) -> Any:
@@ -227,11 +246,10 @@ def test_a_scene_number_that_is_not_a_whole_number_refuses() -> None:
 
 def test_a_scene_number_past_the_integer_string_limit_refuses() -> None:
     """The shared formatter's last gate reaches the scene builder: an unspellable integer refuses typed."""
-    limit = sys.get_int_max_str_digits()
-    if not limit:
+    if not STRING_LIMIT:
         pytest.skip("this interpreter sets no integer-string limit")
     with pytest.raises(LoxoneArgumentError) as excinfo:
-        lightscene_scene_command(10**limit)
+        lightscene_scene_command(UNSPELLABLE_INTEGER)
     assert excinfo.value.reason == "argument_out_of_range"
 
 
@@ -244,16 +262,67 @@ def test_the_counted_gate_refuses_an_integer_past_the_string_limit_in_both_signs
     ``argument_out_of_range`` before any builder can spell the value, in both
     directions (the negative sign is item 3's half of the same gate).
     """
-    limit = sys.get_int_max_str_digits()
-    if not limit:
+    if not STRING_LIMIT:
         pytest.skip("this interpreter sets no integer-string limit")
-    for value in (10**limit, -(10**limit)):
+    for value in UNSPELLABLE_IN_EITHER_SIGN:
         with pytest.raises(LoxoneArgumentError) as excinfo:
             _shared.whole_number_argument(value)
         assert excinfo.value.reason == "argument_out_of_range"
         with pytest.raises(LoxoneArgumentError) as excinfo:
             _shared.whole_number_argument(value, minimum=0)
         assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_a_clamping_duration_builds_its_floor_for_an_unspellable_negative() -> None:
+    """WP L.5g2 (review L.5g blocker 1): the clamp runs first, so a floored span still builds.
+
+    The duration rule floors a negative span at its own zero (README
+    §Arguments out of range), and the value the clamp moves onto the floor is
+    never spelled — so ``-(10**limit)`` is the stop form it always was, at the
+    gate and at every public duration builder that clamps.  WP L.5g ran the
+    unspellable-integer refusal first and took these answers away.
+    """
+    if not STRING_LIMIT:
+        pytest.skip("this interpreter sets no integer-string limit")
+    negative = -UNSPELLABLE_INTEGER
+    assert _shared.whole_number_argument(negative, minimum=0, clamp=True) == 0
+    ac = build(AcControl.loxone_type)
+    irc = build(IRoomController.loxone_type)
+    presence = build(PresenceDetector.loxone_type)
+    builders: list[tuple[str, Callable[[], str], str]] = [
+        ("PresenceDetector.overrun_time_command", lambda: presence.overrun_time_command(negative), "time/0"),
+        ("PresenceDetector.presence_command", lambda: presence.presence_command(negative), "presence/0"),
+        ("PresenceDetector.deactivate_command", lambda: presence.deactivate_command(negative), "deactivate/0"),
+        ("start_override_command", lambda: start_override_command(20, negative), "startOverride/20/0"),
+        (
+            "ventilation_timer_command interval",
+            lambda: ventilation_timer_command(negative, 50, 2, 0),
+            "setTimer/0/50/2/0",
+        ),
+        ("AcControl.command_start_pause", lambda: ac.command_start_pause(negative), "startpause/0"),
+        ("AcControl.command_set_override", lambda: ac.command_set_override(negative, 0, 0, 0, 21.0), "setoverride/0"),
+        ("IRoomController.command_start_timer", lambda: irc.command_start_timer(2, negative), "starttimer/2/0"),
+    ]
+    for label, call, floor_form in builders:
+        assert call() == floor_form, label
+
+
+def test_a_refusal_names_an_unspellable_negative_in_words() -> None:
+    """WP L.5g2 (review L.5g minor 6): ``-an integer`` is not a sentence.
+
+    The message-safe spelling prefixed the sign to the same words it used for a
+    positive value, so a refusal read ``-an integer of more than 4300 digits``.
+    It names the sign in words now, and still spells no digit of the value.
+    """
+    if not STRING_LIMIT:
+        pytest.skip("this interpreter sets no integer-string limit")
+    ac = build(AcControl.loxone_type)
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        ac.command_set_override(60, -UNSPELLABLE_INTEGER, 0, 0, 21.0)
+    assert excinfo.value.reason == "argument_out_of_range"
+    message = excinfo.value.args[0]
+    assert "a negative integer of more than" in message
+    assert "-an integer" not in message
 
 
 def test_an_integer_past_the_string_limit_refuses_at_every_public_caller_in_either_sign() -> None:
@@ -264,13 +333,17 @@ def test_an_integer_past_the_string_limit_refuses_at_every_public_caller_in_eith
     raised the interpreter's bare ``ValueError`` while the layer built its
     own ``argument_out_of_range`` message.  No magnitude a float cannot hold
     names a domain, so every public caller refuses the unspellable integer
-    with the typed word instead, in either direction.
+    with the typed word instead, in either direction — except where the sign's
+    own documented floor takes the value before anything spells it: those four
+    duration callers build the floor form (WP L.5g2).
     """
-    limit = sys.get_int_max_str_digits()
-    if not limit:
+    if not STRING_LIMIT:
         pytest.skip("this interpreter sets no integer-string limit")
-    for value in (10**limit, -(10**limit)):
+    for value in UNSPELLABLE_IN_EITHER_SIGN:
         for label, call in _callers():
+            if value < 0 and label in FLOOR_FORMS:
+                assert call(value) == FLOOR_FORMS[label], label
+                continue
             with pytest.raises(LoxoneArgumentError) as excinfo:
                 call(value)
             assert excinfo.value.reason == "argument_out_of_range", label

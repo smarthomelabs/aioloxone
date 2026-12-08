@@ -1,0 +1,41 @@
+# Proposed patch 56 — WP-P.10: one import-header entry for the consolidated
+# allow-list (`allowlist-final.toml`).
+#
+# Applies inside the P.1 provenance worktree's `prov/` directory, where the file
+# lives: `cd ~/github/wt/P.1/prov && git apply 56-p10-allowlist-testing-header.patch`.
+# It is not a diff against a repository path of `aioloxone`, so it is not applied
+# by that repository's own `git apply`.
+#
+# Base and order: cut against `allowlist-final.toml` **after patch 55**
+# (`55-p8-allowlist-header-entries.patch`, 356 lines after it). Apply 55 first,
+# then 56; 56 alone does not apply on the pre-55 file, by design — 55 appends at
+# the same end-of-file anchor. Proven with `git apply --check` in a scratch copy
+# of the owner's file with 55 applied.
+#
+# The entry is part 2 of the owner's rule in that file's header ("import /
+# re-export boilerplate — the contiguous import/`__all__` header of the file
+# named in the reason"). WP-P.10 adds `from .client import FakeClient` to the kit
+# package's header, and without the entry `similarity.py` over `src tests` flags
+# `src/aioloxone/testing/__init__.py` in the **shape** pass — lines 49-89, share
+# 0.227, 10 of 44 grams hit, reference windows in the integration's own
+# `custom_components/loxone/__init__.py`, `config_flow.py` and
+# `pyloxone_api/connection.py`. The sequence below is that file's own masked
+# token stream (`tokenise(source, "shape")` over lines 44-92), never text from a
+# reference file. With 55 and 56 applied the same run reports
+# `192 file(s) scanned, 0 over threshold`.
+---
+diff --git a/allowlist-final.toml b/allowlist-final.toml
+index d268a03..9510570 100644
+--- a/allowlist-final.toml
++++ b/allowlist-final.toml
+@@ -354,3 +354,10 @@ pass = "shape"
+ tokens = "from N import N import N import N import N import N from N . N import N , N from N . N import N from N . N import N from N . N . N import N from N . N . N import N"
+ shape = "from N import N import N import N import N import N from N . N import N , N from N . N import N from N . N import N from N . N . N import N from N . N . N import N"
+ reason = "language idiom: import/re-export header. Pure import statements in tests/transport/test_probe.py (lines 9-22), the WP-P.8 test of `aioloxone.probe`: `__future__`, `contextlib`, `ssl`, `aiohttp`, `pytest`, four first-party imports and the directory's own conftest helpers. An import list states which public names a module uses; it carries no logic."
++
++[[allow]]
++id = "reexport-header-src-aioloxone-testing"
++pass = "shape"
++tokens = "import N as N from N import N , N from . N import N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) if N : from . N import N , N"
++shape = "import N as N from N import N , N from . N import N from . N import ( N , N , N , N , N , N , N , N , ) from . N import N , N from . N import ( N , N , N , N , N , N , N , N , N , N , ) from . N import ( N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , N , ) if N : from . N import N , N"
++reason = "language idiom: import/re-export header. Pure import statements and `if TYPE_CHECKING` imports in src/aioloxone/testing/__init__.py (lines 44-92): the stdlib imports, the WP-P.10 `from .client import FakeClient` line and the kit's corpus, replay, fake-device, structure-id and harness lists. An import list states which public names a module uses; it carries no logic. Dumped from this repository's own masked token stream (tokenise(source, shape) over those lines), never from a reference file."

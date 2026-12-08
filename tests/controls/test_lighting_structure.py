@@ -35,6 +35,12 @@ from aioloxone.structure import parse_structure
 from aioloxone.structure.model import Control
 from fixtures import load_synthetic_house, make_control
 
+#: The interpreter's integer-string limit, read once: ``10**limit`` costs a 4301-digit build.
+STRING_LIMIT: Final[int] = sys.get_int_max_str_digits()
+
+#: The shortest integer past that limit (``0`` when the interpreter sets no limit).
+UNSPELLABLE_INTEGER: Final[int] = 10**STRING_LIMIT if STRING_LIMIT else 0
+
 #: Every wire name the two modules of this lane own, and the class it resolves to.
 REGISTERED: Final[dict[str, type[Control]]] = {
     "LightControllerV2": LightControllerV2,
@@ -459,11 +465,10 @@ def test_an_integer_past_the_string_limit_is_refused_not_a_bare_value_error() ->
     The last gate refuses it with the layer's own ``argument_out_of_range``
     instead; an integer of exactly the limit's length is still spelled.
     """
-    limit = sys.get_int_max_str_digits()
-    if not limit:
+    if not STRING_LIMIT:
         pytest.skip("this interpreter sets no integer-string limit")
-    longest = 10**limit - 1
+    longest = UNSPELLABLE_INTEGER - 1
     assert _shared.format_wire_number(longest) == str(longest)
     with pytest.raises(LoxoneArgumentError) as excinfo:
-        _shared.format_wire_number(10**limit)
+        _shared.format_wire_number(UNSPELLABLE_INTEGER)
     assert excinfo.value.reason == "argument_out_of_range"

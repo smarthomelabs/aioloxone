@@ -33,7 +33,7 @@ import selectors
 import stat
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, TextIO, cast
+from typing import TYPE_CHECKING, Any, Final, TextIO
 
 import aiohttp
 
@@ -182,8 +182,8 @@ def _client(http: aiohttp.ClientSession, args: argparse.Namespace, stdin: TextIO
 
 
 def _structure(client: MiniserverClient) -> Structure:
-    """Return the parsed structure model (the contract types it as a protocol)."""
-    return cast("Structure", client.structure)
+    """Return the applied structure model — the contract names this one type."""
+    return client.structure
 
 
 async def _wait(duration: float) -> None:
