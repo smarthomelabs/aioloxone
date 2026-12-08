@@ -204,6 +204,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   spells the whole number it names.
   (Backlog L.5e; the shared formatter's own `OverflowError` for an integer
   beyond the float range was already fixed before this release.)
+- `to_jsonable()` no longer raises a bare `OverflowError` for an aware
+  datetime that hugs the ends of the calendar range: shifting such a datetime
+  to UTC can fall outside that range, so it is published as an ISO 8601
+  string in its own offset instead, which the schema accepts.
+  (Backlog L.5g.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair

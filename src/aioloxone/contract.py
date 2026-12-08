@@ -989,9 +989,11 @@ def to_jsonable(obj: object, *, redact: bool | None = None) -> Any:
     """Convert contract objects to plain JSON data (`docs/contract.md` §Serialisation).
 
     Dataclasses become dicts and events gain their ``"type"`` tag; aware
-    datetimes become ISO 8601 UTC strings; unredacted, an object outside the
-    contract that contributes its own lean ``to_jsonable()`` view is asked for
-    it **before** anything is walked (`structure.md` SR-1.8), so a parsed
+    datetimes become ISO 8601 UTC strings — or, when converting one that hugs
+    the datetime range ends to UTC would leave that range, ISO 8601 strings
+    in their own offset, which the schema accepts; unredacted, an object
+    outside the contract that contributes its own lean ``to_jsonable()`` view
+    is asked for it **before** anything is walked (`structure.md` SR-1.8), so a parsed
     structure publishes what it says it publishes and never its raw document;
     under ``redact=True`` no view is asked: only the library's own record
     classes, by identity, are published by their declared fields, and a
@@ -1350,8 +1352,9 @@ def _convert_scalar(node: object) -> Any:
 
     Returns:
         ``node`` when it is a JSON scalar — including an aware ``datetime``,
-        published as an ISO 8601 UTC string — otherwise the sentinel that tells
-        :func:`_convert` to keep walking.
+        published as an ISO 8601 UTC string, or as an ISO 8601 string in its
+        own offset when converting it to UTC would leave the datetime range —
+        otherwise the sentinel that tells :func:`_convert` to keep walking.
 
     Raises:
         TypeError: For a naive ``datetime``, which cannot become an ISO 8601 UTC
@@ -1366,7 +1369,13 @@ def _convert_scalar(node: object) -> Any:
         if node.tzinfo is None or node.tzinfo.utcoffset(node) is None:
             msg = "to_jsonable: a naive datetime would publish a local-clock reading; pass an aware UTC one"
             raise TypeError(msg)
-        return node.astimezone(UTC).isoformat()
+        try:
+            return node.astimezone(UTC).isoformat()
+        except OverflowError:
+            # An aware datetime hugging the range ends can convert to a UTC
+            # instant outside the datetime range; its own offset's ISO 8601
+            # stays schema-valid, so publish that instead of overflowing.
+            return node.isoformat()
     if isinstance(node, (bytes, bytearray, memoryview)):
         msg = "to_jsonable: undecoded bytes are not part of the contract; decode them at the protocol layer"
         raise TypeError(msg)

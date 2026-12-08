@@ -8,7 +8,7 @@ import inspect
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast, get_args, get_origin, get_type_hints
 
@@ -864,12 +864,39 @@ def test_only_typeerror_escapes_the_serialiser(node: object) -> None:
     json.dumps(out)
 
 
-@given(ts=st.datetimes(timezones=st.one_of(st.just(UTC), st.timezones())))
+_AWARE_UTC_OVERFLOW_EDGES = (
+    # Shifting either of these to UTC lands outside the datetime range:
+    # the first below ``datetime.min``, the second above ``datetime.max``.
+    datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1))),
+    datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone(timedelta(hours=-1))),
+)
+
+
+@given(ts=st.one_of(st.datetimes(timezones=st.timezones()), st.sampled_from(_AWARE_UTC_OVERFLOW_EDGES)))
 def test_aware_datetimes_are_published_in_utc(ts: datetime) -> None:
-    """§Serialisation: aware datetimes become ISO 8601 UTC strings."""
+    """§Serialisation: aware datetimes become ISO 8601 UTC strings.
+
+    An aware datetime hugging the range ends whose UTC conversion would
+    leave it keeps its own offset instead — the schema's ``date-time``
+    accepts one — so every aware datetime publishes a string, never an
+    overflow.
+    """
     payload = to_jsonable(ts)
-    assert payload.endswith("+00:00")
-    assert datetime.fromisoformat(payload) == ts.astimezone(UTC)
+    json.dumps(payload)
+    try:
+        expected = ts.astimezone(UTC)
+    except OverflowError:
+        # The published string keeps ts's own wall clock and offset, so it
+        # round-trips to the same instant.  (Wall clock and offset are
+        # compared apart on purpose: ``==`` between datetimes of different
+        # tzinfo kinds is unreliable at a DST-ambiguous wall clock.)
+        assert payload == ts.isoformat()
+        again = datetime.fromisoformat(payload)
+        assert again.utcoffset() == ts.utcoffset()
+        assert again.replace(tzinfo=None) == ts.replace(tzinfo=None)
+    else:
+        assert payload.endswith("+00:00")
+        assert datetime.fromisoformat(payload) == expected
 
 
 # ---------------------------------------------------------------------------------------
