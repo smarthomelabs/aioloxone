@@ -292,7 +292,10 @@ def _id_segment(value: int | str, *, argument: str) -> str:
     if isinstance(value, bool):
         _refuse(argument, value)
     if isinstance(value, int):
-        return str(value)
+        # An int past the interpreter's digit limit would raise a bare
+        # ``ValueError`` from ``str()``; the helper refuses it typed instead
+        # (review L.5g Major 1, README §Arguments out of range).
+        return str(whole_number_argument(value))
     if isinstance(value, str):
         text = value.strip()
         if text and text.lstrip("-").isdigit():

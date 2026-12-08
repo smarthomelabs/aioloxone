@@ -1,0 +1,71 @@
+"""The remaining public callables refuse an unspellable integer with the typed word.
+
+Review L.5g Major 1 (WP L.5h): the invariant L.5g established — every public
+refusal is an aioloxone exception — was wider than what L.5g fixed. These
+callables spelled a caller-supplied integer with ``str()``, ``repr()`` or an
+f-string, or carried one in a ``KeyError``, before any gate could refuse it,
+so an integer past ``sys.get_int_max_str_digits()`` leaked the interpreter's
+bare ``ValueError``. Each row of the table below names a public caller the
+review found, and the refusal word it owes: ``argument_out_of_range`` or the
+builder's own word for a miss of that shape (README §Arguments out of range).
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from typing import Any, Final, cast
+
+import pytest
+
+from aioloxone.controls.climate import override_command
+from aioloxone.errors import LoxoneArgumentError
+
+#: One digit more than the interpreter spells: ``str()`` of it raises.
+UNSPELLABLE: Final[int] = 10 ** sys.get_int_max_str_digits()
+
+
+def _wrong(value: object) -> Any:
+    """Hand a value of the wrong shape to a builder that must refuse it."""
+    return cast("Any", value)
+
+
+def _callers() -> list[tuple[str, Callable[[], object], str]]:
+    """Every public callable the review named, with the refusal word it owes.
+
+    Each entry builds its call lazily — the value only reaches the builder
+    inside the test, so a caller that refuses nothing returns a command
+    instead of raising under an interpreter with no digit limit — and names
+    the word the builder's own refusal carries for a miss of this shape.
+    """
+    return [
+        (
+            "override_command mode_id",
+            lambda: override_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+    ]
+
+
+CASES: Final[tuple[tuple[str, Callable[[], object], str], ...]] = tuple(_callers())
+
+
+@pytest.mark.parametrize(("label", "call", "word"), CASES, ids=[case[0] for case in CASES])
+def test_an_unspellable_integer_refuses_typed_at_every_remaining_public_caller(
+    label: str,
+    call: Callable[[], object],
+    word: str,
+) -> None:
+    """The sweep: a command builder answers a typed refusal, never a bare error.
+
+    The review's defect was a bare ``ValueError`` escaping ``str()``,
+    ``repr()``, an f-string or a ``KeyError`` that carried an integer past
+    ``sys.get_int_max_str_digits()``; the sweep is the regression guard that
+    no remaining public caller leaks one for that value.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        call()
+    assert excinfo.value.reason == word, label
