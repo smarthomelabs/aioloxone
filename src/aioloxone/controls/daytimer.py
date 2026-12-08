@@ -186,7 +186,7 @@ def _minute_of_day(minute: int) -> int | None:
         return None
     try:
         value = int(minute)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         return None
     if value < 0 or value >= DAYTIMER_MINUTES_PER_DAY:
         return None

@@ -266,6 +266,10 @@ def test_minutes_domain_is_the_protocols_closed_one() -> None:
     assert entry_covers_minute(window, 1441) is False, "outside the domain covers nothing, never wraps"
     assert entry_covers_minute(window, _wrong("warm")) is False
     assert entry_covers_minute(window, minute_of_day=True) is False
+    # Infinities are outside every window, not a bare OverflowError from the
+    # int() conversion (L.5i).
+    assert entry_covers_minute(window, _wrong(float("inf"))) is False
+    assert entry_covers_minute(window, _wrong(float("-inf"))) is False
 
 
 def test_window_bounds_and_the_midnight_wrap() -> None:
