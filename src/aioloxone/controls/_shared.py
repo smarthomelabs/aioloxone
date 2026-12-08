@@ -183,9 +183,13 @@ def _command_number(value: object) -> float:
     A clamp cannot rescue a non-number — ``nan`` compares false against every
     bound, so clamping hands it through unchanged, and ``±inf`` is silently
     rewritten into whichever bound it happens to hit — which is why the check
-    runs before any bound, never inside one.
+    runs before any bound, never inside one.  An integer past the
+    interpreter's integer-string limit is refused there too, in either sign:
+    the refusal message below must never spell a value the interpreter cannot
+    spell (backlog L.5g item 3).
     """
     _refuse_boolean(value)
+    _refuse_unspellable_integer(value)
     number = as_number(value)
     if number is None:
         msg = f"{value!r} is not a finite number"
@@ -207,6 +211,22 @@ def _refuse_unspellable_integer(value: object) -> None:
         if limit and abs(value) >= 10**limit:
             msg = "an integer argument longer than the interpreter's integer-string limit"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+
+
+def _spellable(value: object) -> str:
+    """Return a message-safe ``repr`` of *value* for refusal text.
+
+    ``repr()`` of an integer past the interpreter's integer-string limit
+    raises a bare ``ValueError``, so a refusal message never spells one: it
+    names the value by its sign and digit count instead, and spells anything
+    else as ``repr`` (backlog L.5g item 3).
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        limit = sys.get_int_max_str_digits()
+        if limit and abs(value) >= 10**limit:
+            sign = "-" if value < 0 else ""
+            return f"{sign}an integer of more than {limit} digits"
+    return repr(value)
 
 
 def _refuse_non_finite(value: float) -> float:

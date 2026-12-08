@@ -254,3 +254,23 @@ def test_the_counted_gate_refuses_an_integer_past_the_string_limit_in_both_signs
         with pytest.raises(LoxoneArgumentError) as excinfo:
             _shared.whole_number_argument(value, minimum=0)
         assert excinfo.value.reason == "argument_out_of_range"
+
+
+def test_an_integer_past_the_string_limit_refuses_at_every_public_caller_in_either_sign() -> None:
+    """WP L.5g item 3 (L.5e final review minor): the unspellable integer's negative sign.
+
+    The continuous gate's refusal message spelled the value itself, so an
+    integer past ``sys.get_int_max_str_digits()`` — negative or positive —
+    raised the interpreter's bare ``ValueError`` while the layer built its
+    own ``argument_out_of_range`` message.  No magnitude a float cannot hold
+    names a domain, so every public caller refuses the unspellable integer
+    with the typed word instead, in either direction.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    for value in (10**limit, -(10**limit)):
+        for label, call in _callers():
+            with pytest.raises(LoxoneArgumentError) as excinfo:
+                call(value)
+            assert excinfo.value.reason == "argument_out_of_range", label

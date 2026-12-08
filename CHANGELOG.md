@@ -215,6 +215,12 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   sign — with `argument_out_of_range`, and the command spells its duration
   through the shared wire formatter like every other counted argument.
   (Backlog L.5g.)
+- An integer too long for the interpreter to spell is refused cleanly in the
+  negative sign too: the continuous gate's refusal message and two builders'
+  own messages used to `repr()` the value and raise a bare `ValueError`
+  while building the refusal, so every public caller now answers with
+  `argument_out_of_range` for such an integer in either direction.
+  (Backlog L.5g.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
