@@ -26,7 +26,7 @@ from aioloxone._reading import as_number, as_whole_number, digital_state, text_o
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure.model import Control
 
-from ._shared import format_wire_number, number_argument, raw_bool, raw_number
+from ._shared import _refuse_unspellable_integer, format_wire_number, number_argument, raw_bool, raw_number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -579,6 +579,10 @@ def jalousie_auto_command(mode: JalousieAutoMode | str) -> str | None:
     *no command*, never an empty action segment (README §Command
     construction); a non-empty word the family does not model is refused.
     """
+    # An int past the interpreter's digit limit would raise a bare
+    # ``ValueError`` from ``str()`` below; refuse it typed first (review
+    # L.5g Major 1, README §Arguments out of range).
+    _refuse_unspellable_integer(mode)
     text = mode.value if isinstance(mode, JalousieAutoMode) else str(mode).strip()
     if not text:
         return None

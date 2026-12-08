@@ -20,6 +20,7 @@ import pytest
 
 from aioloxone.controls.climate import override_command
 from aioloxone.controls.security import alarm_arm_command, alarm_command
+from aioloxone.controls.shading import jalousie_auto_command
 from aioloxone.errors import LoxoneArgumentError
 
 #: One digit more than the interpreter spells: ``str()`` of it raises.
@@ -53,6 +54,11 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         (
             "alarm_command action",
             lambda: alarm_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "jalousie_auto_command mode",
+            lambda: jalousie_auto_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
     ]
