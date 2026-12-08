@@ -868,3 +868,232 @@ Both suites were run again on the committed tree: `4761 passed in 311.81s
   the fake on loopback.
 - `docs/provenance/interface/` not regenerated (lane rule), owner allow-list not
   edited, patch 56 not re-cut.
+
+# P.10d — the owner-approved extra fix round
+
+Review rechecked: `P.0/reports/P.10-final-review.md` (verdict FIX FIRST). Round
+start `88d1be3`; four commits: `40acf47` (the close paths), `52a412b` (the probe
+record), `a745635` (the two parity arms), `0fd3a94` (spec §12.3/§12.4). Every
+measurement ran in this worktree against `aioloxone.testing.FakeMiniserver` on
+loopback behind the real `MiniserverClient`, or against
+`aioloxone.testing.FakeClient`; no hardware, no network, and no reference
+checkout, `legacy/` tree or third-party client was opened. The probe scripts
+live under `/tmp/p10d/` and are not in the tree.
+
+## B1 — `close()` deadlocked unless the stream had been armed (`40acf47`)
+
+Measured before the fix (`/tmp/p10d/probe_wire.py`: a 2 s `asyncio.timeout`
+around `close()`), at round start `88d1be3`:
+
+| path | `MiniserverClient` + loopback fake | `FakeClient` |
+|---|---|---|
+| never connected | `OK closed`, state `closed` | **hangs** |
+| `connect()` | `OK closed` | **hangs** |
+| `connect()` + `start_updates()` | `OK closed` | `OK closed` |
+| failed attempt (`DROP_TCP` `route=data/LoxAPP3.json`) | `OK closed` | **hangs** |
+| failed attempt (`HTTP_STATUS 503 path=jdev/cfg/apiKey`) | `OK closed` | **hangs** |
+| fatal attempt (`CLOSE_4006`, and `423` on the probe) | `OK closed` | **hangs** |
+
+The mechanism is the one the review named: `close()` posts `CLOSED`, `_post`
+clears `_idle`, and `_drained()` waited on `_idle`, which only the dispatcher
+sets — and only `start_updates()` starts it. Both sides ran the same interpreter
+(3.14.8) against the same synthetic device, so the session is the only
+difference: the fake hangs on a call the client returns from.
+
+**Tests first**, and the run that failed before the fix:
+
+```console
+$ uv run --frozen --no-sync pytest tests/testing/test_fake_client.py -q -p no:cacheprovider -k close
+FAILED tests/testing/test_fake_client.py::test_close_returns_on_a_session_that_never_connected - TimeoutError
+FAILED tests/testing/test_fake_client.py::test_close_returns_after_connect_without_arming_the_stream - TimeoutError
+FAILED tests/testing/test_fake_client.py::test_close_returns_after_a_failed_attempt - TimeoutError
+3 failed, 3 passed, 62 deselected in 6.08s
+
+$ uv run --frozen --no-sync pytest tests/testing/test_fake_client_equivalence.py -q -p no:cacheprovider --no-cov
+FAILED tests/testing/test_fake_client_equivalence.py::test_close_is_one_behaviour_on_both_fakes - TimeoutError
+1 failed, 5 passed in 5.43s
+```
+
+A `TimeoutError`, not a hang: every new test wraps the close in
+`asyncio.timeout` (`CLOSE_TIMEOUT` in the kit test, `DELIVERY_TIMEOUT` in the
+parity file), so a regression fails the test that caused it.
+
+**What changed.** `_drained()` now delivers the queue in its own task when no
+dispatcher runs — `_deliver_queued()`, the loop `_dispatch` used inline and now
+shares — which is the client's own teardown rule: with no dispatcher alive it
+becomes the dispatcher for the final events (transport §7.6). `close()`
+therefore returns, and `CLOSED` reaches a subscriber, on all four paths.
+
+**What a subscriber sees, measured rather than assumed.** The review asked for
+the event sequence, not only termination (`/tmp/p10d/probe_events.py`; the
+callback is registered on `subscribe_connection` and `subscribe_events` before
+`connect()`):
+
+| path | wire before `close()` | wire at `close()` | wire state before → after |
+|---|---|---|---|
+| never connected | — | `CLOSED` | `connecting` → `closed` |
+| `connect()`, no arming | nothing | `CLOSED` | `connecting` → `closed` |
+| armed pass | `CONNECTED` | `CLOSED` | `connected` → `closed` |
+| retryable attempt failure | nothing | `CLOSED` | `connecting` → `closed` |
+| fatal attempt (`4006`, `423`) | nothing | `CLOSED` | `connecting` → `closed` |
+
+The fake had queued its attempt-time `AUTH_REQUIRED` flip and its `AuthRequired`
+event, and nothing would ever have delivered them. With the drain in place they
+would have arrived at `close()`, and the fatal path would have delivered three
+events where the wire delivers one. `_end_fatally` therefore takes `announce`,
+and the two attempt-time callers pass `False`: the state still moves — that is
+m3's difference — and nothing is announced, which is what the wire does and what
+§12.4 now states.
+
+Tests: `test_close_returns_on_a_session_that_never_connected`,
+`test_close_returns_after_connect_without_arming_the_stream`,
+`test_close_returns_after_a_failed_attempt` (three arms: a retryable row, `423`
+on the probe, `CLOSE_4006`), the guarded `test_close_is_awaited_and_latches`, and
+the parity arm `test_close_is_one_behaviour_on_both_fakes` — four paths, the
+whole projection compared, the close itself under `asyncio.timeout`.
+
+## m1 — the probe record, in the two places the wire keeps it (`52a412b`)
+
+Measured with `https_status=2` (`/tmp/p10d/probe_probe_record.py`):
+
+| case | wire `probe` / `https_status` | fake at `88d1be3` |
+|---|---|---|
+| `DROP_TCP route=data/LoxAPP3.json` (probe answered, structure failed) | `True` / `2` | `False` / `None` |
+| `LL_CODE_423 route=data/LoxAPP3.json` | `True` / `2` | `False` / `None` |
+| `CLOSE_4006` at `connect()` | `True` / `2` | `False` / `None` |
+| `connect()` then `close()`, no `start_updates()` | `True` / `2` | `False` / `None` |
+| `HTTP_STATUS 503 path=jdev/cfg/apiKey` (the probe itself) | `False` / `None` | `False` / `None` |
+| `HTTP_STATUS 423 path=jdev/cfg/apiKey` | `False` / `None` | `False` / `None` |
+
+The record belongs to the probe request, not to an announced `CONNECTED`.
+`_has_a_probe_record()` is now `self._probed`: set as `connect()` opens the
+attempt — the probe is the request it opens with (transport §3.1) — and cleared
+in `_fail_the_attempt` when the fault the attempt met is an `HTTP_STATUS`, the
+one fault that can answer the probe.
+
+Tests: `test_the_probe_record_outlives_an_attempt_that_probed` (three arms),
+`test_the_probe_record_outlives_a_pass_that_never_armed`,
+`test_the_probe_record_is_absent_when_the_probe_itself_failed` (`503` and `423`,
+the case that must **not** change), and the record is part of the close-path
+parity projection (`probe_before`, `probe_after`, `https_status`, with
+`https_status=2` on both sides).
+
+## m2 — §12.4's "the `CLOSED` flip the wire posts" (`0fd3a94`)
+
+The sentence was wrong, and the measurement is in B1's second table: a retryable
+attempt failure delivers **nothing** on the wire — no `CLOSED`, no transition of
+any kind — and its state stays `connecting`; the `CLOSED` flip comes from the
+`close()` the test calls, on both fakes. §12.4 now says that, says that an
+attempt's ending is not announced at all (no stream was armed to carry it), and
+names the one divergence left, the state. §12.3 gained the four close paths and
+the probe-record rule; `CHANGELOG.md` says both in user terms.
+
+## m3 — the fatal-at-connect state difference, pinned (`a745635`)
+
+`test_the_fatal_attempt_state_is_the_one_documented_difference` arms the three
+ways the review measured — `CLOSE_4006`, `CLOSE_4003 route=data/LoxAPP3.json`,
+`HTTP_STATUS 423 path=jdev/cfg/apiKey` — runs them against both fakes, and
+asserts that the projection differs in exactly one field: `state_before` is
+`auth_required` on the fake and `connecting` on the wire. The error class
+(`LoxoneUserDisabledError`, `LoxoneUserBlockedError`,
+`LoxoneUserDisabledError`), the transitions a subscriber received (`["closed"]`),
+the probe record (`True`, `True`, `False`) and `reconnects` (`0`) are asserted
+equal, beside the equality, so either side drifting fails the test.
+
+## Non-vacuity, measured in this worktree
+
+Each perturbation was applied to `src/aioloxone/testing/client.py`, the named
+tests were run, and the file was restored with `git checkout --`; the tree was
+clean after each (the script is `/tmp/p10d/nonvacuity.sh`).
+
+| # | perturbation | non-vacuity |
+|---|---|---|
+| B1 | `_drained` waits on `_idle` again when no dispatcher runs | `3 failed` by `TimeoutError`: `test_close_returns_on_a_session_that_never_connected`, `…_after_connect_without_arming_the_stream`, `…_after_a_failed_attempt` |
+| B1 | an attempt's fatal ending announces its flip again | `test_close_returns_after_a_failed_attempt` fails: the stream carries `[AUTH_REQUIRED, CLOSED]` where it must carry `[CLOSED]` |
+| m1 | `_has_a_probe_record` is `_connected or _ever_connected` again | `2 failed`: `test_the_probe_record_outlives_an_attempt_that_probed` and `…_outlives_a_pass_that_never_armed` |
+| m1 | `_probed` set `True` whatever the fault was | `test_the_probe_record_is_absent_when_the_probe_itself_failed` fails on the `503` arm |
+| m3 | the fake's fatal attempt ends in `CONNECTING`, as the wire does | `test_the_fatal_attempt_state_is_the_one_documented_difference` fails on `state_before` |
+
+## Gates (this session, on `0fd3a94`)
+
+```console
+$ uv run --frozen pytest -q -p no:cacheprovider
+4769 passed in 313.41s (0:05:13)
+
+$ uv run --frozen pytest -q -p no:cacheprovider
+4769 passed in 331.04s (0:05:31)
+
+$ uv run --frozen python scripts/check_coverage.py
+  98.86 %  src/aioloxone/testing/client.py  (statements 547, missing 2)
+check_coverage: OK - all 67 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 201 source files
+
+$ uv run --frozen ruff check
+All checks passed!
+
+$ uv run --frozen ruff format --check
+202 files already formatted
+
+$ uv run --frozen prek run --all-files
+check yaml...................................................................................Passed
+check json...................................................................................Passed
+check toml...................................................................................Passed
+check for broken symlinks....................................................................Passed
+check for added large files..................................................................Passed
+detect private key...........................................................................Passed
+fix end of files.............................................................................Passed
+trim trailing whitespace.....................................................................Passed
+ruff check...................................................................................Passed
+ruff format..................................................................................Passed
+Detect hardcoded secrets.....................................................................Passed
+mypy --strict................................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG).......................Passed
+guard parity (scripts/guard/* against PARITY.sha256).........................................Passed
+agent files in sync with AGENTS.md...........................................................Passed
+agent files meta test........................................................................Passed
+provenance gate (report-only until WP-R R.3).................................................Passed
+pytest (fast subset, no network).............................................................Passed
+```
+
+`4769` is P.10c's `4761` plus eight: three close-path tests, three probe-record
+tests, the close parity arm and the fatal-attempt arm. The two statements still
+uncovered in `testing/client.py` are the same two P.10c left: `_drop_waiter`'s
+`waiter.cancel()` and `_reconnect`'s defensive `if not self._connected` return.
+
+## Decisions and limits
+
+- **The attempt-time announcement is gone** (B1), which reverses P.10c §P2's
+  "stated, not changed". The review asked for the event sequence, the
+  measurement says the wire delivers nothing there, and a drain that delivered
+  the queued flip would have made the fatal path the one place the two fakes
+  differ in events as well as in state. The state difference that decision
+  protected is unchanged, and m3 pins it.
+- **`_drained()` delivers instead of returning empty.** The review's first
+  suggestion was to return at once; that would leave `CLOSED` undelivered on
+  these paths, against `close()`'s own docstring and against the measured wire.
+  The alternative the review offered — "deliver or drop the queue" — is the one
+  taken, and it delivers.
+- **The probe record is one flag, not a second source**: `_probed` replaces
+  `_connected or _ever_connected`, and `probe`/`https_status` still read it
+  through `_has_a_probe_record()`.
+- **The fatal-at-connect state difference stays**, as §12.4 and m3 say: the fake
+  has no supervisor, and a single `connect()` on the wire never reaches the
+  classification that would move it.
+- **Patch 56 was not re-cut**: no file under its span changed this round.
+  `src/aioloxone/testing/__init__.py` and `src/aioloxone/__init__.py` are
+  untouched, and the owner allow-list was not edited.
+- **Coverage of `testing/client.py`** is 98.86 % (547 statements, 2 missing),
+  the same two statements P.10c left uncovered: `_drop_waiter`'s
+  `waiter.cancel()` and `_reconnect`'s defensive `if not self._connected`
+  return.
+
+## Not done
+
+- No push, tag, PR, issue or comment; nothing upstream, and nothing in the
+  integration repository.
+- No hardware, no network, no MCP tool: every number above is the fake against
+  the fake on loopback.
+- Nothing was run under Python 3.13 here; the interpreter was 3.14.8, and CI's
+  other leg is the one that covers 3.13.
