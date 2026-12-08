@@ -737,7 +737,17 @@ def parse_cfg_api(payload: str | Mapping[str, object]) -> CfgApi:
     depth, and the three capability flags coerce to booleans with an absent key
     reading false, because they are capability bits [S].
     """
-    entry: Mapping[str, object] = payload if isinstance(payload, Mapping) else _object_from_text(render_text(payload))
+    if isinstance(payload, Mapping):
+        entry: Mapping[str, object] = payload
+    else:
+        try:
+            text = render_text(payload)
+        except ValueError:
+            # An integer past the interpreter's integer-string limit renders as
+            # no text, like every unreadable value: the reply is refused below
+            # as ``not_an_object`` rather than leaking the bare ValueError.
+            text = ""
+        entry = _object_from_text(text)
     # ``_unwrap_ll`` answers an object on every path here — a text reply that is not one
     # raised ``not_an_object`` above — so the one record of this reply exists.
     return _decode_records(CfgApi, [_unwrap_ll(entry)], _CFG_API_FIELDS)[0]

@@ -505,6 +505,15 @@ def test_unreadable_cfg_api_is_a_protocol_error_vector() -> None:
     assert caught.value.reason == case["expect"]["error"]
 
 
+def test_unspellable_cfg_api_integer_is_an_unreadable_reply() -> None:
+    """A hand-built integer past the interpreter's limit is an unreadable reply,
+    not a bare ``ValueError`` from the render detour [L.5i]."""
+    unspellable: Any = 10**4300
+    with pytest.raises(LoxoneProtocolError) as caught:
+        parse_cfg_api(unspellable)
+    assert caught.value.reason == "not_an_object"
+
+
 def test_system_surface_registers_nothing_in_the_area_registry() -> None:
     """The Message Center is a section and the endpoints are routes, not control types."""
     assert TYPES == ()
