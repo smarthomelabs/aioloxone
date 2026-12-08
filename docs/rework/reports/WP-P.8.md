@@ -263,6 +263,14 @@ $ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/
 exit=0
 ```
 
+A third full run, on the committed tree (`a31a331`), for the same count:
+
+```
+$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone pytest -q -p no:cacheprovider
+4684 passed in 369.68s (0:06:09)
+exit=0
+```
+
 ### 9.3 Per-module coverage (95 % gate)
 
 ```
