@@ -323,7 +323,7 @@ patch header states.
 
 Read: `P.0/reports/P.10-review-ds.md` (verdict **FIX FIRST**). Branch
 `wp/P.10-fake-client`, cut from `wp/P.8-public-api` at `a3ddbd2`; this round
-starts at `0a81641`. Two commits:
+starts at `0a81641`. Two commits carry the work (the report itself is `6b10825` and `d6fe872`):
 
 | # | commit | what |
 |---|---|---|
