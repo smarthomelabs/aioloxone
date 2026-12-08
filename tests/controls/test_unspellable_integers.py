@@ -20,6 +20,7 @@ import pytest
 
 from aioloxone.controls.climate import override_command
 from aioloxone.controls.energy import totals_command
+from aioloxone.controls.inputs import updown_hold_command, updown_pulse_command
 from aioloxone.controls.intercom import secured_details_request
 from aioloxone.controls.media import command_action
 from aioloxone.controls.security import alarm_arm_command, alarm_command
@@ -78,6 +79,16 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
             "command_action name",
             lambda: command_action(_wrong(UNSPELLABLE)),
             "no_such_command",
+        ),
+        (
+            "updown_pulse_command direction",
+            lambda: updown_pulse_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "updown_hold_command direction",
+            lambda: updown_hold_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
         ),
     ]
 
