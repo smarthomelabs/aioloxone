@@ -476,3 +476,233 @@ Recommendation: keep the reading in §7; the narrowing belongs to a later MINOR.
   yet", which has been false for a while.
 * The one CHANGELOG wording correction the brief asked for (§6) is in this
   commit.
+
+## 13. P.8b — the fix round for the review (`P.8-review-ds.md`)
+
+Every Blocker, Major and Minor in that review is addressed below, test first
+where it is code. Commits `6404c52..5c7ace6`, seven of them, one topic each.
+Nothing in `docs/provenance/interface/**` or the allow-list itself was touched.
+
+### 13.1 Blockers
+
+**B1 — `probe()`'s two port arms were unexecuted by any test (`6404c52`,
+`ac6b9bd`).** Failing before, measured with only the file's own tests loaded:
+
+```
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider \
+    --cov=aioloxone.transport.session --cov-report=term-missing tests/transport/test_probe.py
+src/aioloxone/transport/session.py  1292  1069  428  1  13%  311-314, 377-467, ...
+10 passed
+```
+
+After the two cases, the same command's missing list starts at `377`: the
+arms at 311-314 are executed. The full-suite figure moves with them (§13.4:
+`session.py` 95.87 % → 96.22 %, missing 32 → 29).
+
+* `test_the_inputs_own_port_is_dialled_when_no_port_is_named` — `probe(http,
+  fake.url, ssl=False)` with no `port=`: the `else` arm, the input's own port
+  kept. It asserts the dialled `(scheme, port)` against `parse_url(fake.url)`,
+  and the probe's success itself proves the port was the one the fake listens
+  on. This test replaces `test_the_port_and_the_scheme_defaults_are_kept_apart`,
+  which passed an explicit port and asserted the serial — the first test's
+  assertion again (Minor 8).
+* `test_a_tls_choice_without_a_scheme_dials_the_https_default` — a scheme-less
+  `127.0.0.1` with a real `SSLContext` and an `InstantClock` sleep: the upgrade
+  arm. It asserts the dialled `(scheme, host, port) == ("https", "127.0.0.1",
+  443)`, read from the injected session's trace, because the port is the whole
+  question and the answer (there is no TLS Miniserver at 443 on loopback) is
+  not what is under test. `RequestLog` now records `params.url` beside the
+  path, so a test can ask where a request went, not only what path it asked
+  for. `yarl`'s normalisation of the default port is why the assertion reads
+  `url.port` and not the URL string.
+
+Non-vacuous: with the `elif decision.tls and not address.scheme_given:` arm
+replaced by `dialled = address.port`, the second case fails on
+`{("https", "127.0.0.1", 80)} != {("https", "127.0.0.1", 443)}`.
+
+The prose half (`ac6b9bd`): `probe()`'s docstring no longer claims to follow
+§2.3 "exactly as the session's own dial does" (Minor 9). It now says the TLS
+value uses §2.3's decision *dialled directly*, and that the session's own pass
+is a probe-then-upgrade — it probes at the parsed scheme and port and only then
+rebuilds its target through `plan_dial` — so the standalone call answers for
+the one target it decided. `docs/contract.md` says the same in its own words.
+
+**B2 — the percent-decoded dot-segment rule was pinned by nothing
+(`7113cf6`).** Failing before: the statement deleted from
+`protocol/commands.py`, then:
+
+```
+FAILED tests/protocol/test_command_path.py::test_a_malformed_path_refuses_before_the_wire[a%2F..%2Fb-a decoded '/' rebuilds a dot segment across the split] - Failed: DID NOT RAISE LoxoneArgumentError
+FAILED tests/protocol/test_command_path.py::test_a_malformed_path_refuses_before_the_wire[..%2Fb-a decoded '/' at the head rebuilds a dot segment] - Failed: DID NOT RAISE LoxoneArgumentError
+2 failed, 29 passed
+```
+
+The 29 that still pass include `a/%2e%2e/b`, which is the review's point: that
+case is refused by the escape rule, so it reads with its reason corrected and
+the two new cases carry the decode rule. Restored, `31 passed`.
+
+**B3 — `import aioloxone` loaded `cryptography` (`0331a10`).** Test first, a
+child interpreter because this process imported both long ago:
+
+```
+E       AssertionError: import aioloxone must not load cryptography
+E       assert 'LOADED True' == 'LOADED False'
+```
+
+`_DEFERRED_EXPORTS` is now a mapping from name to the module that defines it,
+`__getattr__` imports that module on first access, and `validate_command_path`
+joined the four transport names (`TYPE_CHECKING` keeps it static). Measured
+after, three runs, `-E -s`:
+
+```
+  45.9 ms  cryptography=False  aiohttp=False  protocol.commands=False
+  44.8 ms  cryptography=False  aiohttp=False  protocol.commands=False
+  43.8 ms  cryptography=False  aiohttp=False  protocol.commands=False
+```
+
+against the review's 113.4 ms at `e582e05` and its 46.3 ms at `a19905b`. The
+new test is `tests/meta/test_public_surface.py::test_importing_the_root_loads_no_cryptography`;
+it also imports and calls the deferred name afterwards, so the deferral cannot
+pass by breaking the import path. §4's sentence "`validate_command_path` needs
+no deferral: `aioloxone.protocol.commands` is sans-I/O" is superseded: sans-I/O
+is true and beside the point, since that module imports `protocol.crypto`.
+
+### 13.2 Majors
+
+**M4/M6 — the migration note (`c24e801`).** Read at `3c45804` in the
+integration's checkout, both call sites and the path:
+
+| what the note now says | why |
+|---|---|
+| `services.py:480` sits **outside** `_send_raw`'s `try: … except LoxoneError` (`services.py:476-492`); **move the call inside the `try`** and add `isinstance(err, LoxoneArgumentError)` → `ServiceValidationError(translation_domain=DOMAIN, translation_key="command_value_invalid")` to `_translate_service_error` (`services.py:246-270`) | `LoxoneArgumentError` is a `LoxoneCommandError` (`errors.py:203`), so a bare substitution raises before the `try` and the service surfaces a raw library exception instead of the shipped `command_value_invalid` |
+| `shims.py:754` sits inside `try: … except HomeAssistantError` (`shims.py:752-758`); **widen it** to `except (HomeAssistantError, LoxoneArgumentError)` | the class is not a `HomeAssistantError`, so the refusal would escape the event callback instead of landing in the §2 refusal warning |
+| `integration/loxone_miniserver/replaced.py:180-186` | the overlay has no `replaced.py` and no `HttpApi(` call; the git tree's path is the integration's |
+
+**M5 — owner-local paths (`c24e801`).** The eight `--directory` fragments in §9
+that spelled this worktree's absolute path are `<worktree>` now, as §9.6
+already wrote it. A search of the whole report for the home-directory prefix
+returns nothing.
+
+### 13.3 Minors
+
+* **7** — `docs/contract.md` carries the signature that ships
+  (`sleep=None`), calls `sleep` the §3.3 back-off and an injected test seam,
+  and names the accessor as `aioloxone.transport.MiniserverClient.probe`;
+  `CHANGELOG.md`'s Added line names `sleep` too (`ac6b9bd`).
+* **8** — the misnamed duplicate became the no-`port=` case (§13.1, `6404c52`).
+* **9** — "same decision, dialled directly" replaces "follows §2.3 exactly as
+  the session's own dial does" (`ac6b9bd`).
+* **10** — `_log_failure` and `_error_label` now name a built-in, an `asyncio`
+  or an `aioloxone` exception, as `_known_errors()` does (`ac6b9bd`).
+* **11** — `Sleep` is in `aioloxone.transport.http.__all__` (`26e55e8`).
+
+### 13.4 Gates
+
+All run in this session, `--frozen --no-sync`, from `/private/tmp` with
+`--directory <worktree>`.
+
+**Full suite, twice, on the committed tree:**
+
+```
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider
+4688 passed in 323.30s (0:05:23)
+
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider
+4688 passed in 336.30s (0:05:36)
+```
+
+4688 is 4684 plus the four cases this round adds (one probe case, two
+command-path cases, one root-import case; the fifth new test replaces one).
+
+**Per-module coverage (95 % gate):**
+
+```
+$ uv run --frozen --no-sync --directory <worktree> python scripts/check_coverage.py
+ 100.00 %  src/aioloxone/transport/http.py  (statements 141, missing 0)
+  99.04 %  src/aioloxone/transport/rules.py  (statements 82, missing 0)
+  96.22 %  src/aioloxone/transport/session.py  (statements 1292, missing 29)
+  97.37 %  src/aioloxone/transport/supervisor.py  (statements 122, missing 1)
+  98.31 %  src/aioloxone/transport/websocket.py  (statements 152, missing 3)
+
+check_coverage: OK - all 65 modules are above 95.00 %.
+```
+
+**mypy (strict) and ruff:**
+
+```
+$ uv run --frozen --no-sync --directory <worktree> mypy
+Success: no issues found in 196 source files
+$ uv run --frozen --no-sync --directory <worktree> ruff check .
+All checks passed!
+$ uv run --frozen --no-sync --directory <worktree> ruff format --check .
+197 files already formatted
+```
+
+**`prek run --all-files`:** every hook `Passed`, `exit=0` — yaml/json/toml
+checks, private-key and secret detection, end-of-file and whitespace, `ruff
+check`, `ruff format`, `mypy --strict`, protected files, guard parity, agent
+files and its meta test, the provenance gate and the fast suite.
+
+**The provenance gate, unpatched allow-list (as the brief spells it):**
+
+```
+$ PROVENANCE_ALLOWLIST=<P.1>/prov/allowlist-final.toml PROVENANCE_JSON_DIR=/tmp/p8bprov \
+  PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync --directory <worktree> scripts/provenance/run_gate.sh
+-- scan similarity --
+187 file(s) scanned, 2 over threshold (exact > 0.00 %, shape > 1.00 %).
+flagged: src/aioloxone/__init__.py, tests/transport/test_probe.py
+
+provenance gate: summary
+  scan similarity: ran, flagged 2
+  scan citations: ran, flagged 18
+exit=0
+```
+
+The two files, from the run's own JSON: `src/aioloxone/__init__.py` shape
+15.38 % (8 of 52 grams) lines 40-78 against `reference:custom_components/loxone/__init__.py`,
+`config_flow.py` and `pyloxone_api/connection.py`; `tests/transport/test_probe.py`
+shape 1.38 % (2 of 145) lines 17-21 against
+`reference-current:custom_components/loxone/alarm_control_panel.py`. Both are
+the import/`__all__` header and the test module's import header, nothing else:
+this round's two code changes moved both headers, so the spans are not the
+`37-84` / `12-18` the review saw, and **patch 55 had to be re-cut** (§13.5).
+That is the one accepted flag and it is not dodged: the code shape is what the
+fixes require.
+
+### 13.5 Proposed patch 55, re-cut (`5c7ace6`)
+
+`docs/provenance/proposed-patches/55-p8-allowlist-header-entries.patch`,
+sha256 `9650ecdcfde6e227220e1aa9fbfbaa5484d42a0c658d260fbbb75a5fb32fb703`
+(was `449db14248489e23795d4efc0dd755f56f3c12a68003ac51e30adacdb3c50784`).
+Base: the P.1 `prov/allowlist-final.toml` at 342 lines, ending in
+`idiom-dict-literal-of-attribute-reads`; applied to a copy it goes 342 → 356.
+Both sequences are dumped from this repository's own masked token stream over
+lines 36-143 and 9-22, none from a reference file, and no other entry is
+touched. With it applied to a copy of the owner's list:
+
+```
+$ PROVENANCE_ALLOWLIST=<copy>/allowlist-final.toml PROVENANCE_TARGETS="src tests" \
+  uv run --frozen --no-sync --directory <worktree> scripts/provenance/run_gate.sh
+-- scan similarity --
+187 file(s) scanned, 0 over threshold (exact > 0.00 %, shape > 1.00 %).
+provenance gate: summary
+  scan similarity: ran, flagged 0
+  scan citations: ran, flagged 18
+```
+
+The `citations: flagged 18` line is unchanged from §9.6 and is the R.3 backlog,
+not this round's. The patch is delivered, not applied; the allow-list and
+`docs/provenance/interface/**` stay the owner's.
+
+### 13.6 What this round did not do
+
+* Did not touch `ha-loxone-miniserver`: §7 is still a note, and the `services.py`
+  and `shims.py` edits it now describes are for that repository's own PR.
+* Did not touch the allow-list, `docs/provenance/interface/**`, patch 54, or
+  `docs/spec/**`; did not apply patch 54 or 55.
+* Did not change any behaviour the review did not name: `probe()`'s arms, the
+  command-path rules and the root's exports are the only code that moved, and
+  each has a test above.
+* Minor 10 is a docstring alignment the review suggested for a follow-up; it is
+  in `ac6b9bd` because the file was already open for B1's prose, and it changes
+  no behaviour.
