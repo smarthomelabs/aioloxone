@@ -252,6 +252,9 @@ class FakeClient:
         self._applied: Structure | None = None
         self._controls: dict[str, Control] = {}
         self._device_states: dict[str, float | str] = dict(default_states() if states is None else states)
+        # The icon each text state was pushed with: a text table entry is icon
+        # uuid + text (protocol §5.1), so the device keeps it beside the text.
+        self._text_icons: dict[str, str] = {}
         self._files: dict[str, tuple[bytes, str]] = {
             path.strip("/").lower(): entry for path, entry in (files or {}).items()
         }
@@ -699,7 +702,7 @@ class FakeClient:
         (§12.4).
         """
         if isinstance(value, str):
-            self.push_text(uuid, value)
+            self.push_text(uuid, value, icon_uuid=self._text_icons.get(uuid, DEFAULT_ICON_UUID))
             return
         self._device_states[uuid] = float(value)
         if not self._stream_armed:
@@ -713,10 +716,11 @@ class FakeClient:
         stored or delivered (structure.md SR-7.2), exactly as the transport does
         it — so a credential-bearing text state is never delivered raw.
 
-        Before ``start_updates()`` it sets the store only, like :meth:`push`
-        (§12.4).
+        Before ``start_updates()`` it sets the store and keeps the icon only,
+        like :meth:`push` (§12.4); the arming text table then carries both.
         """
         self._device_states[uuid] = text
+        self._text_icons[uuid] = icon_uuid
         if not self._stream_armed:
             return
         delivered = self._parsed.index.redact_value(uuid, text)

@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 #: Long enough for a loopback delivery to arrive, short enough to fail the run.
 DELIVERY_TIMEOUT = 5.0
 
+#: An icon that is not the fake's default, so a delivery that lost it shows (§5.2).
+CUSTOM_ICON_UUID = "0f1e5a17-7002-4a01-a1b2c3d4e5f67002"
+
 
 class Watcher:
     """Collect deliveries of both fakes behind one interface and await counts."""
@@ -192,29 +195,38 @@ async def test_the_two_fakes_are_one_behaviour(client_session: aiohttp.ClientSes
 
 
 async def _observe_a_pre_arm_push(
-    client: Any, push: Callable[[str, float | str], None], *, arm: bool
+    client: Any,
+    push: Callable[[str, float | str], None],
+    push_text: Callable[..., None],
+    *,
+    mode: str,
 ) -> dict[str, Any]:
-    """Push a value and a text before arming, then arm and close, and project what a subscriber sees.
+    """Push a value and a text before arming, then arm or not, and project what a subscriber sees.
 
     Both fakes run with an empty device store, so the only deliveries the
-    projection can carry are the two pre-arm pushes.
+    projection can carry are the two pre-arm pushes. ``mode`` picks the pass:
+    ``"arm"`` connects and arms, ``"noarm"`` connects and never arms, and
+    ``"never"`` never connects at all — close is what a test asserts on there.
     """
     watcher = Watcher()
     client.subscribe(INFO_STATE_UUID, watcher.on_state(INFO_STATE_UUID))
     client.subscribe(TEXT_STATE_UUID, watcher.on_state(TEXT_STATE_UUID))
     client.subscribe_events(watcher.on_event)
     client.subscribe_connection(watcher.on_connection)
-    await client.connect()
+    if mode != "never":
+        await client.connect()
     push(INFO_STATE_UUID, 21.5)
-    push(TEXT_STATE_UUID, "hello")
-    if arm:
+    push_text(TEXT_STATE_UUID, "hello", icon_uuid=CUSTOM_ICON_UUID)
+    if mode == "arm":
         await client.start_updates()
         await watcher.until(lambda: {INFO_STATE_UUID, TEXT_STATE_UUID} <= set(watcher.states))
     await client.close()
     return {
         "state_deliveries": list(watcher.state_deliveries),
         "states": {uuid: (value.value, value.confirmed) for uuid, value in watcher.states.items()},
-        "text_event": [event.text for event in watcher.events if isinstance(event, TextStateEvent)],
+        "text_event": [
+            (event.uuid, event.icon_uuid, event.text) for event in watcher.events if isinstance(event, TextStateEvent)
+        ],
         "events": _event_projection(watcher.events),
         "connection": [str(change.state) for change in watcher.connection],
     }
@@ -226,25 +238,32 @@ async def test_a_pre_arm_push_is_one_behaviour_on_both_fakes(client_session: aio
     The wire delivers a pre-arm push with the initial tables at arming, and
     delivers nothing on a pass that never arms; the fake queued the push
     instead and flushed it at ``close()``, where the wire delivers nothing.
-    Both paths run against both fakes, so a divergence fails the comparison.
+    The text carries an icon that is not the fake's default, so the comparison
+    covers what a text entry is (protocol §5.1). All three paths run against
+    both fakes, so a divergence fails the comparison.
     """
-    paths = ({"arm": True}, {"arm": False})
+    paths = ("arm", "noarm", "never")
     in_memory = []
-    for path in paths:
+    for mode in paths:
         client = FakeClient(states={})
-        in_memory.append(await _observe_a_pre_arm_push(client, client.push, **path))
+        in_memory.append(await _observe_a_pre_arm_push(client, client.push, client.push_text, mode=mode))
     over_loopback = []
-    for path in paths:
+    for mode in paths:
         async with run_harness(
             client_session=client_session, config=FakeMiniserverConfig(seed=7, states={})
         ) as harness:
-            over_loopback.append(await _observe_a_pre_arm_push(harness.session, harness.push, **path))
+            over_loopback.append(
+                await _observe_a_pre_arm_push(harness.session, harness.push, harness.push_text, mode=mode)
+            )
     assert in_memory == over_loopback
-    assert in_memory[0]["state_deliveries"] == [(INFO_STATE_UUID, 21.5), (TEXT_STATE_UUID, "hello")]
-    assert in_memory[1]["state_deliveries"] == []
-    assert in_memory[0]["text_event"] == ["hello"]
-    assert in_memory[1]["text_event"] == []
-    assert [entry["connection"] for entry in in_memory] == [["connected", "closed"], ["closed"]]
+    armed, unarmed, never_connected = in_memory
+    assert armed["state_deliveries"] == [(INFO_STATE_UUID, 21.5), (TEXT_STATE_UUID, "hello")]
+    assert unarmed["state_deliveries"] == []
+    assert never_connected["state_deliveries"] == []
+    assert armed["text_event"] == [(TEXT_STATE_UUID, CUSTOM_ICON_UUID, "hello")]
+    assert unarmed["text_event"] == []
+    assert never_connected["text_event"] == []
+    assert [entry["connection"] for entry in in_memory] == [["connected", "closed"], ["closed"], ["closed"]]
 
 
 async def _routed_error(client: Any) -> str:
