@@ -315,15 +315,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `None`, bytes and the like refuse with `argument_out_of_range`, the same
   word a blank or separator-carrying name already used.
   (Backlog L.5g.)
-- The remaining public command builders no longer raise a bare Python
+- The command builders the L.5g review named no longer raise a bare Python
   `ValueError` for an integer past the interpreter's integer-string limit:
-  the climate override id, the alarm arm mode and action, the jalousie
-  automation mode and the secured-details uuid refuse such an integer with
-  `argument_out_of_range` before it is spelled, the energy view and audio
-  command refusals name it by sign and digit count in their message, and a
-  rocker direction the table does not carry refuses typed instead of raising
-  an unspellable `KeyError`.
-  (WP L.5h.)
+  `override_command`, `alarm_arm_command`, `alarm_command`,
+  `jalousie_auto_command` and `secured_details_request` refuse such an
+  integer with `argument_out_of_range` before it is spelled,
+  `totals_command` and `command_action` name it by sign and digit count in
+  their message, and a rocker direction the table does not carry refuses
+  typed instead of raising an unspellable `KeyError`. The same gates reach
+  `ventilation_timer_command` and `node_value_command`, and
+  `LightControllerV2.command_change_mood` and `command_learn` refuse a mood
+  id of that shape with the typed word rather than the interpreter's error.
+  (WP L.5h, L.5h2.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
