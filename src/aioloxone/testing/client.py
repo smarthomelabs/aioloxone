@@ -339,13 +339,14 @@ class FakeClient:
 
     @property
     def https_status(self) -> int | None:
-        """Return the probe's ``httpsStatus`` once a pass is open (transport §2.3, §2.7).
+        """Return the probe's ``httpsStatus`` once a pass has opened (transport §2.3, §2.7).
 
-        The client reports the value its probe record carries, so the fake
-        reports the one its constructor was given: ``None`` before the pass
-        opens, and ``None`` by default, the Gen 1 shape that carries no field.
+        The client reads the value off the probe record, and keeps that record
+        when the pass ends, so the fake reports the value its constructor was
+        given before **and** after ``close()``: ``None`` only before the first
+        pass, and ``None`` by default, the Gen 1 shape that carries no field.
         """
-        return self._https_status if self._connected else None
+        return self._https_status if self._has_a_probe_record() else None
 
     @property
     def target(self) -> Target:
@@ -360,9 +361,10 @@ class FakeClient:
         is read on this call and never at import, so a bare kit import stays
         free of the client's stack (§12.2). ``https_status``, ``local`` and
         ``in_trust`` are the constructor's, so a consumer of the probe's TLS and
-        relay fields is testable without a device.
+        relay fields is testable without a device; like the client, the fake
+        keeps the record after the pass ends.
         """
-        if not self._connected:
+        if not self._has_a_probe_record():
             return None
         from aioloxone.transport.http import ApiKeyInfo  # noqa: PLC0415 - see the docstring
 
@@ -373,6 +375,10 @@ class FakeClient:
             local=self._local,
             is_in_trust=self._in_trust,
         )
+
+    def _has_a_probe_record(self) -> bool:
+        """Return whether the probe record exists: a pass opened and was not abandoned (§12.3)."""
+        return self._connected or self._ever_connected
 
     @property
     def token(self) -> TokenData | None:

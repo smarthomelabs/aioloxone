@@ -541,6 +541,22 @@ async def test_the_probe_reports_the_tls_and_relay_fields_it_was_given() -> None
     assert (client.probe.https_status, client.probe.local, client.probe.is_in_trust) == (2, False, True)
 
 
+async def test_the_probe_record_outlives_the_pass() -> None:
+    """§12.3: the client keeps the probe after the pass ends, so the readout survives ``close()``.
+
+    ``MiniserverClient.https_status`` derives from the record it retains, and the
+    record is not dropped when the socket goes (transport §2.7), so a consumer
+    that reads it after teardown sees the device's value, not ``None``.
+    """
+    client = FakeClient(https_status=2, local=False, in_trust=True)
+    await client.connect()
+    await client.start_updates()
+    await client.close()
+    assert client.https_status == 2
+    assert client.probe is not None
+    assert client.probe.https_status == 2
+
+
 async def test_start_updates_is_idempotent() -> None:
     """transport §3.7: a second arming call changes nothing and announces nothing."""
     client = await _connected()

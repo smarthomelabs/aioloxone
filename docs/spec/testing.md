@@ -679,8 +679,9 @@ delivers `CLOSED` before it returns, and delivers nothing after it; `structure`,
 knows, and nothing here sleeps on a socket. The probe record is the
 constructor's — `serial`, `version`, and the `https_status`/`local`/`in_trust`
 knobs — so a consumer of the probe's TLS and relay fields (the integration's
-certificate issue above all) is testable without a device; the fake answers
-no probe request and invents no field it was not given.
+certificate issue above all) is testable without a device; the fake learns no
+field it was not given, and, like the client, it keeps the record after the pass
+ends, so `https_status` still answers once `close()` returned.
 
 12.4 **Faults, and parity with the wire.** `inject` applies the row
 transport §7.4 gives the signal the fault carries — read from
