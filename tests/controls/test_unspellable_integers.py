@@ -19,6 +19,7 @@ from typing import Any, Final, cast
 import pytest
 
 from aioloxone.controls.climate import override_command
+from aioloxone.controls.security import alarm_arm_command, alarm_command
 from aioloxone.errors import LoxoneArgumentError
 
 #: One digit more than the interpreter spells: ``str()`` of it raises.
@@ -42,6 +43,16 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         (
             "override_command mode_id",
             lambda: override_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "alarm_arm_command mode",
+            lambda: alarm_arm_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "alarm_command action",
+            lambda: alarm_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
     ]
