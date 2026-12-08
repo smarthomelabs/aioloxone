@@ -21,13 +21,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Added (0.2.0)
 
-- `aioloxone.probe(session, host, *, port=None, ssl=None)` reads a Miniserver's
-  API-key probe — serial, firmware version, `httpsStatus`, the cloud-relay and
-  trust flags — without building a session: no public key, no websocket, no
-  login. A discovery or configuration flow gets the device facts from the
-  library instead of assembling `HttpApi` and `DialTarget` itself. The serial
-  stays out of the `repr`, and the TLS value and the configuration refusals are
-  the constructor's own.
+- `aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None)` reads a
+  Miniserver's API-key probe — serial, firmware version, `httpsStatus`, the
+  cloud-relay and trust flags — without building a session: no public key, no
+  websocket, no login. A discovery or configuration flow gets the device facts
+  from the library instead of assembling `HttpApi` and `DialTarget` itself. The
+  serial stays out of the `repr`, the TLS value and the configuration refusals
+  are the constructor's own, and `sleep` is the §3.3 back-off a test injects
+  (there is no reason for a configuration flow to pass one).
 - `aioloxone.validate_command_path(path)` checks a raw command path that a
   consumer did not build from a typed control, and returns it unchanged or
   refuses it with `LoxoneArgumentError` before anything is sent: empty, `.` and

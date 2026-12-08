@@ -268,16 +268,19 @@ async def probe(
     exactly the probe — no key exchange, no websocket, no authentication, no
     token — and returns the typed result, whose ``repr`` hides the serial.
 
-    The TLS value follows §2.3 exactly as the session's own dial does: an
-    explicit scheme in ``host`` or a context in ``ssl`` is the caller's TLS
-    choice, ``ssl=False`` is the plain choice, and only "no choice" — no scheme
-    **and** ``ssl=None`` — lets the probe decide, which is why the no-choice
-    branch probes over plain HTTP and reports the answer in
-    ``ApiKeyInfo.https_status`` rather than guessing a port. The port follows
-    the decided scheme: ``port`` when given, else the input's own, else the
-    scheme's default — and a no-choice input's plain 80 becomes the HTTPS
-    default on the TLS branch (§2.3's upgrade, :func:`tls_port_for_upgrade`).
-    The JSON downloads stay the caller's: this is the probe, not the session.
+    The TLS value uses §2.3's decision, dialled directly: an explicit scheme in
+    ``host`` or a context in ``ssl`` is the caller's TLS choice, ``ssl=False``
+    is the plain choice, and only "no choice" — no scheme **and** ``ssl=None`` —
+    lets the probe decide, which is why the no-choice branch probes over plain
+    HTTP and reports the answer in ``ApiKeyInfo.https_status`` rather than
+    guessing a port. The port follows the decided scheme: ``port`` when given,
+    else the input's own, else the scheme's default — and a TLS choice on a
+    scheme-less input dials the HTTPS default (§2.3's upgrade,
+    :func:`tls_port_for_upgrade`). It resolves that one target and dials it; the
+    session's own pass is a probe-then-upgrade, probing at the parsed scheme and
+    port and only then rebuilding its target through ``plan_dial``, so this call
+    answers for the target it decided and not for that sequence. The JSON
+    downloads stay the caller's: this is the probe, not the session.
 
     Args:
         session: The caller's ``aiohttp.ClientSession`` (§1.2); the library
@@ -2229,12 +2232,13 @@ class MiniserverClient:
         """Log a raising callback once per callback object, at WARNING, with no consumer text (§4.4.4, §9).
 
         The line names the subscriber by its registration number and the error
-        by its type, only where that type is a built-in or an ``aioloxone``
-        exception, matched by identity. Nothing the consumer can write reaches
-        it: not the exception's text, traceback or chain, and not a callback's
-        or a consumer type's ``__module__``, ``__qualname__`` or ``__name__``,
-        which consumer code can set to anything, the token included (P.6c
-        review item 1). Describing the failure runs no consumer code either.
+        by its type, only where that type is a built-in, an ``asyncio`` or an
+        ``aioloxone`` exception, matched by identity. Nothing the consumer can
+        write reaches it: not the exception's text, traceback or chain, and not
+        a callback's or a consumer type's ``__module__``, ``__qualname__`` or
+        ``__name__``, which consumer code can set to anything, the token
+        included (P.6c review item 1). Describing the failure runs no consumer
+        code either.
         """
         if id(subscription.callback) in self._failed_subscribers:
             return
@@ -2476,7 +2480,7 @@ _CONSUMER_ERROR: Final = "a consumer-defined exception type"
 
 
 def _error_label(kind: type[BaseException]) -> str:
-    """Return the name of a built-in or ``aioloxone`` exception type; a fixed label for any other (§9)."""
+    """Return the name of a built-in, ``asyncio`` or ``aioloxone`` exception type; else a fixed label (§9)."""
     entry = _KNOWN_ERRORS.get(id(kind))
     return entry[1] if entry is not None and entry[0] is kind else _CONSUMER_ERROR
 
