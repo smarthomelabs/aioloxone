@@ -218,14 +218,15 @@ def _spellable(value: object) -> str:
 
     ``repr()`` of an integer past the interpreter's integer-string limit
     raises a bare ``ValueError``, so a refusal message never spells one: it
-    names the value by its sign and digit count instead, and spells anything
-    else as ``repr`` (backlog L.5g item 3).
+    names the value by its digit count and, when it is negative, by the sign
+    in words rather than as a prefix on the same sentence, and spells anything
+    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
         if limit and abs(value) >= 10**limit:
-            sign = "-" if value < 0 else ""
-            return f"{sign}an integer of more than {limit} digits"
+            name = "a negative integer" if value < 0 else "an integer"
+            return f"{name} of more than {limit} digits"
     return repr(value)
 
 

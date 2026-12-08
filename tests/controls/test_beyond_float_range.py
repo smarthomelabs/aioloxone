@@ -307,6 +307,24 @@ def test_a_clamping_duration_builds_its_floor_for_an_unspellable_negative() -> N
         assert call() == floor_form, label
 
 
+def test_a_refusal_names_an_unspellable_negative_in_words() -> None:
+    """WP L.5g2 (review L.5g minor 6): ``-an integer`` is not a sentence.
+
+    The message-safe spelling prefixed the sign to the same words it used for a
+    positive value, so a refusal read ``-an integer of more than 4300 digits``.
+    It names the sign in words now, and still spells no digit of the value.
+    """
+    if not STRING_LIMIT:
+        pytest.skip("this interpreter sets no integer-string limit")
+    ac = build(AcControl.loxone_type)
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        ac.command_set_override(60, -UNSPELLABLE_INTEGER, 0, 0, 21.0)
+    assert excinfo.value.reason == "argument_out_of_range"
+    message = excinfo.value.args[0]
+    assert "a negative integer of more than" in message
+    assert "-an integer" not in message
+
+
 def test_an_integer_past_the_string_limit_refuses_at_every_public_caller_in_either_sign() -> None:
     """WP L.5g item 3 (L.5e final review minor): the unspellable integer's negative sign.
 
