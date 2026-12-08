@@ -13,7 +13,7 @@ import inspect
 import json
 import sys
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import pytest
 from hypothesis import given
@@ -74,6 +74,12 @@ FAKE_USER_NAME = "synthetic-user"
 FAKE_STREAM_LABEL = "synthetic-secret-value"
 ARMED_AT = 1_700_000_000
 NEXT_LEVEL_AT = 1_700_000_030
+
+#: The interpreter's integer-string limit, read once: ``10**limit`` costs a 4301-digit build.
+STRING_LIMIT: Final[int] = sys.get_int_max_str_digits()
+
+#: The shortest integer past that limit (``0`` when the interpreter sets no limit).
+UNSPELLABLE_INTEGER: Final[int] = 10**STRING_LIMIT if STRING_LIMIT else 0
 
 
 def control(
@@ -416,11 +422,10 @@ def test_service_mode_refuses_an_integer_past_the_string_limit() -> None:
     any builder spells it, and the wire spelling goes through the layer's last
     gate anyway, so no bare interpreter error reaches the consumer.
     """
-    limit = sys.get_int_max_str_digits()
-    if not limit:
+    if not STRING_LIMIT:
         pytest.skip("this interpreter sets no integer-string limit")
     with pytest.raises(LoxoneArgumentError) as excinfo:
-        control("SmokeAlarm").service_mode_command(10**limit)
+        control("SmokeAlarm").service_mode_command(UNSPELLABLE_INTEGER)
     assert excinfo.value.reason == "argument_out_of_range"
 
 
