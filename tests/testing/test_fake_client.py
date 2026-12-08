@@ -645,6 +645,61 @@ async def test_the_probe_record_outlives_the_pass() -> None:
     assert client.probe.https_status == 2
 
 
+async def test_the_probe_record_outlives_a_pass_that_never_armed() -> None:
+    """§12.3: ``connect()`` then ``close()`` is a pass the probe opened, so the record stays.
+
+    ``start_updates()`` is not what creates the record on the wire — the probe
+    request is (measured: ``probe`` and ``https_status`` answer after a
+    ``connect()``/``close()`` pair that never armed), and the fake must not make
+    a consumer's TLS readout depend on a call it did not make.
+    """
+    client = FakeClient(https_status=2)
+    await client.connect()
+    await client.close()
+    assert client.probe is not None
+    assert client.https_status == 2
+
+
+async def test_the_probe_record_outlives_an_attempt_that_probed() -> None:
+    """§12.3: an attempt the structure request failed still has its probe record.
+
+    The probe is the first request of the attempt, so a fault that ends the
+    attempt after it — a dropped socket on the structure download, or a code
+    answering the file request — leaves the record behind, exactly as on the
+    wire (measured: ``probe`` is not ``None`` and ``https_status`` answers after
+    both).
+    """
+    arms: tuple[dict[str, Any], ...] = (
+        {"fault": Fault.DROP_TCP, "route": "data/LoxAPP3.json"},
+        {"fault": Fault.LL_CODE_423, "route": "data/LoxAPP3.json"},
+        {"fault": Fault.CLOSE_4006},
+    )
+    for arm in arms:
+        client = FakeClient(https_status=2)
+        params = dict(arm)
+        client.inject(params.pop("fault"), **params)
+        with pytest.raises(LoxoneError):
+            await client.connect()
+        assert client.probe is not None, arm
+        assert client.https_status == 2, arm
+
+
+async def test_the_probe_record_is_absent_when_the_probe_itself_failed() -> None:
+    """§12.3: a status answering the probe leaves no record — the wire answers ``None`` too.
+
+    The probe is the one HTTP request of the attempt: when it is the request that
+    failed, no device facts were learned, so ``probe`` and ``https_status`` stay
+    ``None`` (measured on the wire for ``503`` and ``423`` over ``path=jdev/cfg/apiKey``).
+    """
+    for code in (503, 423):
+        client = FakeClient(https_status=2)
+        client.inject(Fault.HTTP_STATUS, code=code, path="jdev/cfg/apiKey")
+        with pytest.raises(LoxoneError):
+            await client.connect()
+        assert client.probe is None, code
+        assert client.https_status is None, code
+
+
 async def test_start_updates_is_idempotent() -> None:
     """transport §3.7: a second arming call changes nothing and announces nothing."""
     client = await _connected()

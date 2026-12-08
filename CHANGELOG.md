@@ -52,8 +52,10 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   answering `fetch_file` or `sys_info` raises that status's own transport error
   and leaves the pass running. The probe record carries the `https_status`,
   `local` and `in_trust` values the constructor was given, and outlives
-  `close()`, so a consumer of the TLS and relay fields is testable without a
-  device. A selector a fault does not use — `route=` on a fault that never
+  `close()` — and an attempt that failed after the probe answered — so a
+  consumer of the TLS and relay fields is testable without a device; an attempt
+  whose probe itself failed answers `None`, as the client does. A selector a
+  fault does not use — `route=` on a fault that never
   consults it, `path=` on anything but `HTTP_STATUS` — is refused with
   `ValueError` instead of being accepted and ignored.
   Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names

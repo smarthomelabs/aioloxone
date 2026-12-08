@@ -272,6 +272,7 @@ class FakeClient:
         self._state = ConnectionState.CONNECTING
         self._closed = False
         self._connected = False
+        self._probed = False
         self._ever_connected = False
         self._reconnects = 0
         self._fatal: type[LoxoneError] | None = None
@@ -339,12 +340,14 @@ class FakeClient:
 
     @property
     def https_status(self) -> int | None:
-        """Return the probe's ``httpsStatus`` once a pass has opened (transport §2.3, §2.7).
+        """Return the probe's ``httpsStatus`` once the probe answered (transport §2.3, §2.7).
 
         The client reads the value off the probe record, and keeps that record
-        when the pass ends, so the fake reports the value its constructor was
-        given before **and** after ``close()``: ``None`` only before the first
-        pass, and ``None`` by default, the Gen 1 shape that carries no field.
+        once the probe request answered — a pass that later failed, or one that
+        never armed, does not drop it — so the fake reports the value its
+        constructor was given before **and** after ``close()``: ``None`` only
+        until the probe answers, and ``None`` by default, the Gen 1 shape that
+        carries no field.
         """
         return self._https_status if self._has_a_probe_record() else None
 
@@ -377,8 +380,8 @@ class FakeClient:
         )
 
     def _has_a_probe_record(self) -> bool:
-        """Return whether the probe record exists: a pass opened and was not abandoned (§12.3)."""
-        return self._connected or self._ever_connected
+        """Return whether the probe record exists: the probe request answered, whatever followed (§12.3)."""
+        return self._probed
 
     @property
     def token(self) -> TokenData | None:
@@ -418,6 +421,7 @@ class FakeClient:
             raise LoxoneConnectionError(message, reason="network")
         self._applied = self._parsed
         self._index_controls()
+        self._probed = True  # the probe is the request the attempt opens with (transport §3.1)
         self._connected = True
         self._fail_the_attempt()
 
@@ -830,6 +834,10 @@ class FakeClient:
             return
         fault, armed = met
         self._spend(fault)
+        # The probe is the request the attempt opens with: an HTTP status is the
+        # only fault that can answer it, so any other fault met here ended the
+        # attempt after the probe had answered and left its record behind (§12.3).
+        self._probed = fault is not Fault.HTTP_STATUS
         self._abandon_the_attempt()
         raise self._attempt_error(fault, armed)
 
