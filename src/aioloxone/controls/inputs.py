@@ -443,7 +443,7 @@ def _updown_word(direction: UpDownDirection, action: str) -> str:
         # ``str(exc)`` itself raises (review L.5g Major 1). Spell the
         # direction message-safe and refuse with the enumeration word, as
         # ``Radio.command_select`` does (README §Arguments out of range).
-        msg = f"unknown rocker direction {_spellable(direction)} for action {action!r}"
+        msg = f"unknown rocker direction ({_spellable(direction)}) for action {action!r}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range") from None
 
 

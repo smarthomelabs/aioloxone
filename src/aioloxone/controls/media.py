@@ -330,7 +330,7 @@ def command_action(name: str) -> str:
         # past the interpreter's digit limit raises a bare ``ValueError``,
         # so the refusal text names it by sign and digit count instead
         # (review L.5g Major 1, README §Arguments out of range).
-        msg = f"AudioZoneV2 has no {_spellable(name)} command"
+        msg = f"AudioZoneV2 has no command named {_spellable(name)}"
         raise LoxoneArgumentError(msg, reason="no_such_command")
     return word
 

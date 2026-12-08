@@ -161,3 +161,44 @@ def test_an_unspellable_integer_refuses_typed_at_every_remaining_public_caller(
     assert excinfo.value.reason == word, label
     message = str(excinfo.value)
     assert len(message) < 400, f"{label}: the refusal spells the refused value ({len(message)} characters)"
+
+
+def _refusal_message(call: Callable[[], object]) -> str:
+    """Return the message *call* owes, without its machine word."""
+    with pytest.raises(LoxoneArgumentError) as excinfo:
+        call()
+    return str(excinfo.value.args[0])
+
+
+def test_a_substituted_value_reads_as_a_sentence() -> None:
+    """A phrase needs the slot of a phrase: the refusals introduce it, not a bare repr.
+
+    ``_spellable`` answers ``repr`` for every value that is spellable and a
+    noun phrase — "an integer of more than 4300 digits" — for one that is not,
+    so a message written around a ``repr`` read as ``AudioZoneV2 has no an
+    integer of more than 4300 digits command`` once the phrase replaced one
+    (review L.5h minor 6).  Each family now introduces the value with a word
+    or parentheses, and the text for a spellable value is unchanged.
+    """
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("this interpreter sets no integer-string limit")
+    phrase = f"an integer of more than {limit} digits"
+    assert _refusal_message(lambda: command_action(_wrong(UNSPELLABLE))) == f"AudioZoneV2 has no command named {phrase}"
+    assert _refusal_message(lambda: command_action(_wrong(-UNSPELLABLE))) == (
+        f"AudioZoneV2 has no command named a negative integer of more than {limit} digits"
+    )
+    assert _refusal_message(lambda: command_action("nope")) == "AudioZoneV2 has no command named 'nope'"
+    assert _refusal_message(lambda: updown_pulse_command(_wrong(UNSPELLABLE))) == (
+        f"unknown rocker direction ({phrase}) for action 'pulse'"
+    )
+    assert (
+        _refusal_message(lambda: updown_pulse_command(_wrong("nope")))
+        == "unknown rocker direction ('nope') for action 'pulse'"
+    )
+    assert _refusal_message(lambda: totals_command(_wrong(UNSPELLABLE))).startswith(
+        f"unknown EnergyFlowMonitor view ({phrase}), expected one of ["
+    )
+    assert _refusal_message(lambda: totals_command("nope")).startswith(
+        "unknown EnergyFlowMonitor view ('nope'), expected one of ["
+    )

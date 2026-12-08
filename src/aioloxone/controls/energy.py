@@ -948,7 +948,7 @@ def _checked_view(view: str) -> str:
         # past the interpreter's digit limit raises a bare ``ValueError``,
         # so the refusal text names it by sign and digit count instead
         # (review L.5g Major 1, README §Arguments out of range).
-        msg = f"unknown EnergyFlowMonitor view {_spellable(view)}, expected one of {sorted(EFM_VIEWS)}"
+        msg = f"unknown EnergyFlowMonitor view ({_spellable(view)}), expected one of {sorted(EFM_VIEWS)}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return view
 
