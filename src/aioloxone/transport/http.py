@@ -50,6 +50,7 @@ __all__ = [
     "HTTP_STATUS_ERRORS",
     "ApiKeyInfo",
     "HttpApi",
+    "Sleep",
     "TlsDecision",
     "check_firmware_floor",
     "decide_tls",
