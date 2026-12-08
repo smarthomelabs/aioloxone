@@ -9,7 +9,10 @@ point, so a test pins it without a socket and a change to a rule is one edit:
   decision (transport §3.5, vectors ``initial-*``);
 * :func:`evaluate_predicate` — the read-back of contract §"State is unknown
   until confirmed" (transport §5.2, vectors ``verify-*``);
-* :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7).
+* :func:`fenc_value` — what an ``fenc`` reply value decrypts to (auth §7.7);
+* :func:`ll_envelope_prefix`, :func:`refuses_file_request` and
+  :func:`opens_a_document` — what a text body in the structure-file window is
+  (transport §3.4, review m2, P.7b, P.7c).
 """
 
 from __future__ import annotations
@@ -32,7 +35,10 @@ __all__ = [
     "fenc_reply",
     "fenc_value",
     "initial_tables_complete",
+    "ll_envelope_prefix",
+    "opens_a_document",
     "plan_dial",
+    "refuses_file_request",
     "tls_port_for_upgrade",
 ]
 
@@ -216,3 +222,47 @@ def fenc_reply(reply: LLResponse, value: ReplyValue) -> LLResponse:
     else:
         dialect = Dialect.UPPER_CODE_STRING if upper else Dialect.LOWER_CODE_STRING
     return LLResponse(control=reply.control, code=reply.code, value=value, dialect=dialect)
+
+
+def ll_envelope_prefix(text: str) -> bool:
+    """Return whether a text body opens as an ``LL`` envelope: the cheap test, no JSON decode.
+
+    While the structure-file request is outstanding, a text body under
+    identifier 0 is either the file itself — a document of up to
+    ``MAX_MESSAGE_SIZE`` bytes (transport §6.5) — or a small ``LL`` envelope
+    (protocol §6.1). Only the envelope is parsed on the event loop; the file is
+    decoded once, off the loop, by the structure parser (transport §3.4,
+    P.7b review item 4). The test is the prefix the receive pump has always
+    read (protocol §6.1's envelope opens with its one ``LL`` key).
+    """
+    return text.lstrip().startswith('{"LL"')
+
+
+def opens_a_document(text: str) -> bool:
+    """Return whether a text body opens as a JSON document: the cheap test before it is decrypted.
+
+    A structure file is a JSON object and an ``LL`` envelope is one too
+    (protocol §6.1), while a whole-cipher ``fenc`` reply is base64 and an
+    answer that is none of the three is not a document to keep from the file
+    (P.7c review item 1). The body is read as text with its byte-order mark and
+    leading whitespace taken off, never decoded — the whole file is not parsed
+    on the loop (P.7b review item 4).
+    """
+    return text.lstrip("\ufeff \t\r\n").startswith("{")
+
+
+def refuses_file_request(control: str, request: str) -> bool:
+    """Return whether an ``LL`` envelope's ``control`` echoes the outstanding file ``request``.
+
+    An envelope answering the file request is the Miniserver refusing it — the
+    file is never an envelope — so the pass fails at once instead of waiting
+    out ``FILE_TIMEOUT`` (transport §3.4, P.7b review item 7). The echo is
+    compared case-insensitively without leading or trailing slashes, and an
+    echo that ends in the request path matches too: which prefix firmware puts
+    in front of a ``data/`` path is not recorded here [I — LC-F.8-1 covers the
+    file answer]. Any other unmatched envelope is a late reply of some other
+    command and answers nothing.
+    """
+    echo = control.strip().strip("/").lower()
+    path = request.strip().strip("/").lower()
+    return bool(path) and (echo == path or echo.endswith(f"/{path}"))

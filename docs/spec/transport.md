@@ -396,8 +396,8 @@ the token store and has **one shape** — a session built with a
 the version-token request (the pair is (body, `last_modified`); `None`
 means nothing stored, and an empty body is never a valid stored
 document) and `save(body: bytes, last_modified: str)` after a download;
-the transport hands it the raw downloaded bytes and the marker of the
-version-token comparison, never a parsed object, and never re-encodes
+the transport hands it the raw downloaded bytes and the marker of
+the version-token comparison, never a parsed object, and never re-encodes
 [P — **contract pending gate item CG-G10-3 — see
 `docs/spec/contract-pending.md`** (additive; interim rule binds
 today); an unchanged marker means no download on the next start — the
@@ -407,6 +407,59 @@ caller's; without a store the cache is memory-only and the file
 re-downloads every pass]. A stored document is project data
 (`structure.md` SR-7.5): never logged, and a shareable copy comes from
 the redaction hook (`structure.md` SR-7.6), never from the store [P].
+
+**The store never decides whether the session lives** [P — review
+L-M5]. Both calls run consumer code (a file, a database, a recorder);
+an exception from either is caught at its one guarded seam, logged at
+WARNING by its type only — never its text, traceback or chain, which
+can carry a path a consumer chose — and the pass continues without the
+cache: a failed `load` means the file is downloaded and parsed as if no
+store were configured, a failed `save` leaves the cache in memory only.
+`connect()` therefore raises only the error classes §3.6 and this
+section name, and a supervised pass whose store fails keeps reconnecting
+instead of closing the session for good.
+
+**An unchanged marker neither parses nor applies** [P — review m1].
+On a later pass (a reconnect, a live re-check) the version token is
+compared with the **applied** structure's `lastModified` before anything
+is parsed: equal, the applied structure, its control index and every
+`Control` object identity stay as they are, nothing is downloaded even
+when the store holds a copy of the same marker, and no
+`StructureChanged` is emitted (§8.1's "no second event"). Only a
+differing marker downloads, parses and applies, in the order above.
+
+**What answers the file request** [P — review m2 and P.7b items 1,
+4 and 7; the identifier half stays §3.4's [I] **LC-F.8-1**]. While the
+request is outstanding, a text body under identifier 0 or 1 is the
+candidate answer, with one exception the receive pump tells by the
+envelope's `{"LL"` prefix alone, never by decoding the body
+(`ll_envelope_prefix`): an `LL` envelope under identifier 0 is parsed
+(it is small) and is a command's own reply when an outstanding command
+waits for it; the Miniserver **refusing the file request** when its
+`control` echoes the request (`refuses_file_request`: compared without
+case or surrounding slashes, and an echo that ends in the request path
+counts [I — which prefix firmware puts in front of a `data/` path is not
+recorded]), which fails the pass **at once** with
+`LoxoneConnectionError`, never by waiting out the file timeout; and
+otherwise a **late reply of a command that already timed out**, which
+answers nothing and is dropped as unsolicited (§4.2). A text body under
+identifier 0 that opens no document (`opens_a_document`: its first
+character past a byte-order mark and whitespace is not `{`) and is not an
+`LL` envelope is tried as a **whole-cipher `fenc` reply** first: the file
+is a JSON document and is never a cipher, so a body that decrypts with the
+session key to an `LL` envelope is that command's reply and is routed as
+one ([O] **LC-R.2a-1**; P.7c item 1 — a secured command or a
+`securedDetails` answered during a download is never taken for the file).
+Any other body goes to the waiter as it always has. The candidate is
+decoded **once, off the event loop**, by the structure parser with its
+own input rules (a byte-order mark, the `LastModified` spelling, nesting
+too deep — `structure.md` SR-1.9 to SR-1.11): a multi-megabyte file is
+never decoded on the loop that routes replies and keepalives. The parsed
+document is the answer only when its `lastModified` equals the marker
+the version token **announced** — never compared with its own marker —
+and it carries no `"LL"` key (an envelope with structure-shaped keys is
+still an envelope); anything else fails the pass as above, and nothing
+is cached, saved, applied or announced.
 The `/web/` variant needs the optional web interface and 404s without it
 [O, RE note `endpoints-and-hosts.md` §3].
 
@@ -927,16 +980,32 @@ import; none is written twice
 (WP-R §5.3; protocol §8.3; T-76 closes the four that had no home in this
 list) [P].
 
-6.5 The websocket accepts message frames up to a bounded maximum size
-(default 5 MiB, one named constant): large enough for the biggest
-initial table a large synthetic house is specified to produce
-(protocol §10.4's ≥ 5,000-state target), small enough that a runaway
-stream cannot exhaust memory. A frame over the bound surfaces as a
-connection error and reconnect — the websocket then closes with 1009
-(message too big), which §7.2/§7.4 list as a retryable pass end, never
-as a silent truncation and never as a stop [P — client policy; no
-observation of an oversized frame exists in this repository, so the
-constant is a decision, tunable, with §10.4 as its sizing evidence].
+6.5 The websocket accepts messages up to a bounded maximum size
+(`MAX_MESSAGE_SIZE` = 64 MiB = 67,108,864 bytes, one named constant):
+large enough for **the structure file**, which rides this same socket as
+one text message (§3.4), and for the biggest initial table a large
+synthetic house is specified to produce (protocol §10.4's ≥ 5,000-state
+target), small enough that one message cannot grow without limit. The
+**effective boundary** is measured, not assumed [O — the pinned aiohttp
+3.14.5 reader on loopback, P.7b]: a message is accepted only when it is
+**strictly smaller** than the setting, so the largest accepted message is
+67,108,863 bytes and a message of exactly 67,108,864 bytes is refused.
+The size of real structure files is **not** observed in this repository:
+the review's cite is one file of 6.28 MB that the old 5 MiB bound
+refused, and the largest file is **LC-P.7-1**, open — so 64 MiB is a
+client decision, tunable, with no measured margin behind it [P — review
+M4]. A message over the bound is refused **by this client**: aiohttp's
+reader reports it as a `WSMsgType.ERROR` message carrying
+`WebSocketError` code 1009 and closes the socket itself, and that
+carrier — not the final close code, which a failed close write turns
+into 1006 — makes the pass end with
+`LoxoneProtocolError(reason="oversize-message")`, its message naming the
+limit and no close code; `connect()` raises it and a supervised pass
+retries it (§7.2) [O — the same reader; P.7b review item 5]. A close
+**1009 the Miniserver sends** arrives as a close frame instead: it is
+the Miniserver's close, reported as `LoxoneConnectionError` with
+`close_code=1009` and §7.4's close-1009 row, the code on the flip. No
+truncation, never a stop.
 
 ## 7. Reconnection, back-off and the close-code policy
 
@@ -975,8 +1044,20 @@ _seconds`; the **caller** scales it by a jitter factor in [0.5, 1.0]
 drawn from an injected RNG so the schedule itself is testable without
 randomness and no test sleeps on the wall clock [P — client policy,
 years of field operation of the predecessor behind the shape; the
-schedule is vector-pinned (`backoff-*`)]. A successful pass resets the
-attempt counter; consecutive failed passes advance it [P].
+schedule is vector-pinned (`backoff-*`)]. A pass that stayed connected
+for at least `BACKOFF_RESET_MIN_SECONDS` (60 s, one tuning constant)
+ends its outage and resets the attempt counter to 0; every other pass —
+one that never reached `CONNECTED`, or that dropped sooner — keeps the
+outage going and advances the counter. Consecutive failed passes advance
+it [P — review M8: resetting on merely *reaching* `CONNECTED` let a
+Miniserver that drops the client right after it draw one full login
+(HTTP probe, key exchange, token login) per second, unbounded; 60 s is a
+client policy, not a measured server rule]. The connected time runs
+from `CONNECTED` to the moment the pass **drops** — sampled before the
+awaited teardown, so a slow websocket close never counts as time
+connected [P — P.7b review item 6]. A row's `reset_backoff` (close
+4004/4005) still resets at once: there the device says the outage is
+over, so those two codes are not bounded by this rule.
 
 7.4 The policy table is **one mapping** from every known signal to a
 row, and the row has **one schema**, used verbatim by the vectors
@@ -1229,7 +1310,32 @@ TokenData)`, and persisting it is the caller's act [P — contract
 8.2 `close()` sends no `killtoken`; only an explicit kill call — the
 caller's entry-removal path — does (auth §4.8 [P + D7]). A kill is
 best-effort: any reply code completes it locally, a transport failure
-is logged at most once (auth §4.8).
+is logged at most once (auth §4.8). **One serialisation boundary**
+[P — review M7, P.7b items 2-3]: every input of the auth machine runs
+under `_auth_lock` — a pass's token adoption and `start`, each refresh
+tick and its exchange, and the whole kill including its failure
+handling — so a kill never sees a machine a refresh or a
+re-authentication has moved halfway, and no input lands between a kill's
+`getkey` and its `killtoken`. The pass teardown takes no lock: it fails
+every outstanding command first, which ends a kill waiting on a reply of
+the dying pass and releases the lock to the next pass (no circular wait).
+The kill is **bound to the current pass**: `killtoken` goes out only on
+a pass that has authenticated (a new socket before its key exchange
+carries none). Whatever happens, every local copy is forgotten at the
+end — the machine's (`forget_token()`, the `idle.kill-requested` /
+`failed.kill-requested` reading of auth §4.10), `session.token`, and a
+constructor token not yet adopted — so a later pass logs in with the
+password and never presents a token the caller removed. The call
+**reports only what the client saw**: `kill_token()` returns `True`
+when `killtoken` was sent and answered `Code 200` inside an `LL`
+envelope — the Miniserver's acknowledgement, not a verified removal
+(`Code 200` proves nothing on its own [O]; a body without an envelope is
+no acknowledgement, P.7c item 2); `False` when nothing was sent (no
+authenticated pass, no token — a second kill included), or the kill was
+refused, timed out or met a dead socket; the server-side entry then
+ages out on its own (auth §4.8). The session stays supervised after a
+kill; keeping a later supervised pass from acquiring a new token is not
+part of this call — the caller closes the session [P].
 
 8.3 A refresh that failed for connection reasons keeps the stored token
 (auth §4.6, contract invariants); the supervisor's next pass runs the
@@ -1237,7 +1343,11 @@ token path normally [P].
 
 ## 9. Diagnostics, logging and redaction
 
-9.1 Log points of this layer, and only these: bootstrap step failures
+9.1 Log points of this layer, and only these: a caller's
+`StructureStore` failing to load or save (once per pass, WARNING, the
+store's exception **type** only — §3.4, review L-M5); each structure-file
+download's byte count (DEBUG, the number only, never content — §6.5,
+**LC-P.7-1**); bootstrap step failures
 (once per pass, DEBUG detail / INFO summary), each adopted redirect or
 resolved target (host only, no credentials), decoder diagnostics
 returned per protocol §5.6/§3.2/§2.5 (every value, once each per
@@ -1279,7 +1389,9 @@ source or pinned by a test (WP-R §5.3):
   answer (`testing.md` §2), so no second reader of the pseudo-JSON can
   appear;
 * the back-off schedule and escalation predicate — pure functions with
-  vectors, no second copy inside the supervisor loop; the run they judge
+  vectors, no second copy inside the supervisor loop; a pass's connected
+  duration is read from the session's one injected clock against the
+  `BACKOFF_RESET_MIN_SECONDS` constant (§7.3); the run they judge
   is counted by one class, `AuthFailureLedger`, which the supervisor and
   `connect()` (§7.5) both use, so no second threshold or counter exists;
 * the liveness constants (§6.4) — one tuning module;
@@ -1312,7 +1424,15 @@ source or pinned by a test (WP-R §5.3):
   list is matching on nothing [P — T-75: the words had no source list];
 * the resolved target (§5.7 `session.target`, CG-G10-13) — the only
   surface exposing the adopted host/port/domain to consumers, so no
-  second place in the library assembles a device URL from fragments.
+  second place in the library assembles a device URL from fragments;
+* what answers a structure-file request — two helpers in `rules.py`,
+  `ll_envelope_prefix` (the pump's envelope test, no decode) and
+  `refuses_file_request` (the envelope that refuses the request), and
+  one off-loop decode that compares the announced marker (§3.4, review
+  m2, P.7b items 1, 4, 7);
+* the caller-owned cache seams — one guarded `load` and one guarded
+  `save` (`_load_from_store`, `_save_structure`; §3.4, review L-M5), so
+  no other call site can let a store's exception end a pass.
 
 ## Improvements (this layer, WP-R §5)
 
@@ -1332,8 +1452,8 @@ source or pinned by a test (WP-R §5.3):
 * **Honest unknowns**: every rule above that rests on an unrun check is
   tagged with its id (**F#10**, **F#11**, **LC-A.2-1**, **LC-A.5-1**,
   **LC-A.5-2**, **LC-F.8-1**, **LC-F.12-4**, **LC-F.12-5**,
-  **LC-R.2d-1**, **LC-R.2d-2**); none of them hardens into the public
-  API beyond its named helper or flip point [P — CG-6].
+  **LC-R.2d-1**, **LC-R.2d-2**, **LC-P.7-1**); none of them hardens
+  into the public API beyond its named helper or flip point [P — CG-6].
 * **Defect history as behaviour, not code**: the booting-Miniserver
   incident (§7.5) and the too-early-websocket outage (§3.2) are
   specified as rules with bounded windows and split phases — no

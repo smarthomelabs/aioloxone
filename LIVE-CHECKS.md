@@ -1109,6 +1109,38 @@ uv run aioloxone raw --host <miniserver> --username <user> --uuid <control-uuid>
 - **Result:** open
 - **Note (2026-11-04, WP-G.14):** Superseded helper pointer: the alias rule (both names registered until one is observed dead) is stated in `docs/spec/controls/energy.md` §Wallbox2 / WallboxManager. This note supersedes the Ported-module reference; the question stands.
 
+### LC-P.7-1. How large is the largest structure file a real Miniserver serves? — owner or volunteer, read-only (any project)
+
+- **Helper:** `tuning.MAX_MESSAGE_SIZE` — the one frame-size bound
+  (`docs/spec/transport.md` §6.5), sized from the structure file because
+  the file rides the same socket as one text frame (§3.4); the ending it
+  produces is `LoxoneProtocolError(reason="oversize-message")`.
+- **The doubt:** [P + I] the bound is 64 MiB by a client decision (aiohttp
+  accepts a message strictly smaller than it: at most 67,108,863 bytes,
+  [O] on loopback, P.7b), and no
+  structure-file byte count has ever been recorded in this repository —
+  the largest is **unknown**. A file above the bound is a session that can
+  never connect (review M4), so the margin between the largest real file
+  and the bound is the fact this entry establishes.
+- **Observe first (read-only):** any ordinary `connect()` with the
+  `aioloxone.transport.session` logger at DEBUG writes one line per
+  download, `structure file downloaded: <n> bytes` (the UTF-8 size of the
+  text message, which is what the bound counts); record the number only —
+  never the file, its project name or a control name.
+- **Test (owner or volunteer runs it):** report the byte count of
+  `LoxAPP3.json` for each project that is handy (one per generation
+  wanted), including the largest project available; alongside it, the
+  count of controls the structure reports.
+- **Pass:** every file observed is below 16 MiB (a quarter of the bound) —
+  record the largest here and mark §6.5's sizing evidence observed.
+- **Fail:** a file at or above the bound → raise `MAX_MESSAGE_SIZE` (one
+  constant) above the observed largest with a stated margin, and record the
+  number here; a file between 16 and 64 MiB is a note, not a failure.
+- **Why it matters:** a 5 MiB bound silently made every large project
+  unconnectable (closed by review M4 by sizing, not by an observation);
+  this entry keeps the size a measurement rather than a hope.
+- **Result:** open (no file size recorded in this repository yet)
+
 ### LC-A.12-4. AudioZoneV2: volumeModes bit reading, TTS encoding, presence bits — HW with a zone wanted
 
 - **Helper:** `accepts_absolute_volume()`, `volume_step_command()`,

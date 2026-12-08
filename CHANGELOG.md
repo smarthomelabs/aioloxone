@@ -104,6 +104,41 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- Structure files over 5 MiB now load. The limit for one websocket message is
+  now 64 MiB: a message must be smaller than 67,108,864 bytes. A larger one is
+  refused with an error that names the limit. Before, files over 5 MiB could
+  never load, and the connection reported that the Miniserver had closed it.
+  A close 1009 that the Miniserver sends itself is still reported as the
+  Miniserver's close, with its code.
+- A failure inside your own structure cache no longer reaches `connect()` as
+  an exception of your class, nor closes a session that is reconnecting. It
+  is logged by its type only, and the session goes on without the cache.
+- `kill_token()` now returns `True` only when the Miniserver acknowledged the
+  kill with `Code 200` inside an `LL` envelope, and `False` when no kill was
+  sent or it was refused, answered without an envelope, or failed. An
+  acknowledgement is not a verified removal. In every case the
+  client forgets the token, including one passed to the constructor, so no
+  later connection uses it. A kill now waits for a running token refresh or
+  login to finish instead of interleaving with it.
+- A command answered with an encrypted reply while the structure file is
+  downloading no longer has that answer taken for the file. Before, the
+  command timed out and the download failed the whole connection. The reply
+  now reaches the command that waits for it, and the download goes on.
+- A late reply of a command that already timed out is no longer taken for
+  the structure file during a download. A Miniserver refusal of the file
+  request still fails the connection at once instead of after 60 s, and the
+  file is decoded once, off the event loop, so a large download no longer
+  stalls replies and keepalives.
+- A downloaded structure file whose version differs from the one the
+  Miniserver announced is refused, never applied or cached under the
+  announced version.
+- A Miniserver that drops the connection right after it connected no longer
+  makes the client log in again every second: the reconnect delay only starts
+  over after the session stayed connected for 60 s, not counting the time it
+  takes to close the socket. Close codes 4004 and 4005, which report a
+  changed user, still reconnect at once as before.
+- A reconnect whose structure file did not change no longer re-parses and
+  re-applies it, so controls and subscriptions keep their identity.
 - A subscriber callback can now await the session it subscribed to.
   Callbacks run in one delivery task per session instead of inside the
   connection, so awaiting `close()` from a callback no longer deadlocks the

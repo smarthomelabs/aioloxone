@@ -137,7 +137,10 @@ from aioloxone.transport.rules import (
     fenc_reply,
     fenc_value,
     initial_tables_complete,
+    ll_envelope_prefix,
+    opens_a_document,
     plan_dial,
+    refuses_file_request,
 )
 from aioloxone.transport.supervisor import PassEnding, Supervisor
 from aioloxone.transport.websocket import Clock, Form, Outstanding, ReplyRouter, SystemClock, WebsocketChannel
@@ -326,6 +329,7 @@ class MiniserverClient:
         self._delivering = False
         self._ever_connected = False
         self._pass_connected = False
+        self._connected_at: float | None = None
         self._main: asyncio.Task[None] | None = None
         # The first pass in progress, shared by every concurrent connect() and run() (transport §3.7).
         self._boot: _Bootstrap | None = None
@@ -352,6 +356,7 @@ class MiniserverClient:
         self._secured_lock = asyncio.Lock()
         self._secured_queue = SecuredCommandQueue()
         self._file_waiter: asyncio.Future[str] | None = None
+        self._file_request = STRUCTURE_FILE  # what the outstanding file request asked for (§3.4)
         self._sent_at: float | None = None
         self._ack_at: float | None = None
         self._arrived: dict[int, float] = {}
@@ -890,22 +895,67 @@ class MiniserverClient:
                     raise
                 task.uncancel()  # a cancelled close() dropped the final delivery (§7.6 rule 4)
 
-    async def kill_token(self) -> None:
-        """Discard the server-side token: the explicit entry-removal call (auth §4.8).
+    async def kill_token(self) -> bool:
+        """Remove the token: the explicit entry-removal call (auth §4.8, transport §8.2).
 
-        Best-effort: any reply completes it locally, and a transport failure is
-        logged once and swallowed. ``close()`` never calls this.
+        The whole call runs under ``_auth_lock``, the lock every auth-machine
+        input takes — a pass's start, a refresh tick, the kill and its failure
+        handling — so it never interleaves with a refresh or a re-authentication
+        (P.7b review items 2-3). ``killtoken`` is sent only on the current pass
+        once that pass has authenticated; then its own ``getkey`` precedes it
+        (auth §4.4a). In every case, sent or not, every local copy of the token
+        is forgotten afterwards — the machine's, :attr:`token`, and a
+        constructor token not adopted yet — so no later pass presents it.
+
+        ``close()`` never calls this, and the session stays supervised: a later
+        pass logs in anew with the password.
+
+        Returns:
+            ``True`` only when ``killtoken`` was sent and answered ``Code 200``
+            **inside an ``LL`` envelope** — the shape ``docs/spec/transport.md``
+            §8.2 requires: a reply without an envelope is no acknowledgement,
+            whatever its body, because an envelope-less body carries no code and
+            the value a bare body would be read as (``200``) is a default, not
+            the Miniserver's answer. Even then it is an acknowledgement, not a
+            verified removal (``Code 200`` proves nothing on its own [O], auth
+            §4.8). ``False`` when nothing was sent — no authenticated pass, or no
+            token — or the kill was answered with another code, answered without
+            an envelope, timed out or met a dead socket; the server-side entry
+            then ages out on its own (auth §4.8).
+        """
+        async with self._auth_lock:
+            acknowledged = False
+            try:
+                acknowledged = await self._send_kill()
+            except LoxoneError as exc:
+                _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
+            finally:
+                self._forget_tokens()
+            return acknowledged
+
+    async def _send_kill(self) -> bool:
+        """Send ``killtoken`` on the current authenticated pass; return whether it was acknowledged.
+
+        Called under ``_auth_lock``. A pass that has not authenticated — a new
+        pass still before its key exchange, or none — carries no kill, so the
+        machine is not asked (P.7b review item 3).
         """
         machine = self._machine
-        if machine is None:
-            self._token_data = None
-            return
+        if machine is None or self._channel is None or not self._pass_authenticated:
+            return False
         actions = machine.request_kill(self._clock.now())
-        try:
-            async with self._auth_lock:
-                await self._drive(actions)
-        except LoxoneError as exc:
-            _LOGGER.info("the token kill did not complete (%s); the local copy is discarded", type(exc).__name__)
+        if not any(isinstance(action, Send) for action in actions):
+            return False  # no token, or a state that carries no kill: nothing goes out
+        reply = await self._drive(actions, watch="killtoken")
+        # Only an LL envelope carries a ``Code``: a body without one is no
+        # acknowledgement, whatever ``_code_of``'s default says (P.7c item 2).
+        return isinstance(reply, LLResponse) and reply.code == _CODE_OK
+
+    def _forget_tokens(self) -> None:
+        """Forget every local copy of the token: the machine's, :attr:`token` and the constructor's (§8.2)."""
+        if self._machine is not None:
+            self._machine.forget_token()
+        self._initial_token = None
         self._token_data = None
 
     async def wait_ended(self) -> LoxoneError:
@@ -1249,6 +1299,7 @@ class MiniserverClient:
         """
         self._ended = asyncio.get_running_loop().create_future()
         self._pass_connected = False
+        self._connected_at = None
         error: LoxoneError = LoxoneConnectionError("the pass ended")
         defect: BaseException | None = None
         try:
@@ -1282,12 +1333,15 @@ class MiniserverClient:
         except Exception as exc:  # noqa: BLE001 - a defect outside the group still propagates (§7.2)
             defect = exc
         finally:
+            # The connected time ends where the pass dropped, before the awaited
+            # teardown: a slow websocket close is not time connected (§7.3, P.7b item 6).
+            stayed = None if self._connected_at is None else self._clock.monotonic() - self._connected_at
             self._group = None
             error = self._fatal_close(error)
             await self._finish_pass(ready, error, defect)
         if defect is not None:
             raise defect
-        return PassEnding(error=error, connected=self._pass_connected)
+        return PassEnding(error=error, connected=self._pass_connected, connected_seconds=stayed)
 
     def _refuse_if_closed(self) -> None:
         """Refuse a pass that would start after the close latch: no I/O follows ``close()`` (§7.6).
@@ -1312,6 +1366,7 @@ class MiniserverClient:
         await self._wait_tables()
         self._raise_if_ended()
         self._pass_connected = True
+        self._connected_at = self._clock.monotonic()  # how long this pass stays up (§7.3, review M8)
         self._ever_connected = True
         await self._set_state(ConnectionState.CONNECTED)
 
@@ -1455,15 +1510,17 @@ class MiniserverClient:
         encrypted_key = rsa_encrypt_session_key(
             cast("RSAPublicKey", self._artifacts.public_key), self._artifacts.session_key
         )
-        token = None
-        if self._initial_token is not None and machine.token is None:
-            # The constructor's token is adopted once. From then on the machine
-            # holds the session's token across passes; a token it dropped as dead
-            # (auth §4.7) is never re-adopted from the constructor on a later pass.
-            token = Token.from_data(self._initial_token)
-            self._initial_token = None
-        actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
         async with self._auth_lock:
+            # Adoption and start belong to the serialised machine (P.7b review
+            # item 3): a kill or refresh in flight finishes before the pass resets it.
+            token = None
+            if self._initial_token is not None and machine.token is None:
+                # The constructor's token is adopted once. From then on the machine
+                # holds the session's token across passes; a token it dropped as dead
+                # (auth §4.7) is never re-adopted from the constructor on a later pass.
+                token = Token.from_data(self._initial_token)
+                self._initial_token = None
+            actions = machine.start(self._clock.now(), token, keyexchange=commands.keyexchange(encrypted_key))
             await self._drive(actions)
         if not self._pass_authenticated:
             # Every §4.10 row that ends the auth phase without a Fail emits Authenticated;
@@ -1471,13 +1528,17 @@ class MiniserverClient:
             message = "authentication did not complete"
             raise LoxoneConnectionError(message)
 
-    async def _drive(self, actions: list[Send | Emit | Fail]) -> None:
+    async def _drive(self, actions: list[Send | Emit | Fail], *, watch: str | None = None) -> ParsedReply | None:
         """Run the machine's actions in order, feeding each reply back (auth §4.10).
+
+        Called under ``_auth_lock`` only. ``watch`` names a command word whose
+        last reply is returned (``None`` when it was never answered).
 
         Raises:
             LoxoneError: the error of a ``Fail`` action.
         """
         machine = cast("AuthMachine", self._machine)
+        watched: ParsedReply | None = None
         queue: deque[Send | Emit | Fail] = deque(actions)
         while queue:
             action = queue.popleft()
@@ -1492,12 +1553,15 @@ class MiniserverClient:
                 more = machine.on_timeout(self._clock.now())
             else:
                 more = machine.on_reply(reply, self._clock.now())
+                if watch is not None and commands.command_word_of_control(action.command) == watch:
+                    watched = reply
             for diagnostic in machine.diagnostics:
                 _LOGGER.debug("auth machine diagnostic: %s", diagnostic)
             queue.extendleft(reversed(more))
         if machine.weak_password and not self._weak_password_logged:
             self._weak_password_logged = True
             _LOGGER.warning("the Miniserver reports this user's password as weak; change it in Loxone Config")
+        return watched
 
     @staticmethod
     def _form_of(action: Send) -> Form:
@@ -1531,9 +1595,10 @@ class MiniserverClient:
             if delay > 0:
                 await self._clock.sleep(delay)
                 continue
-            actions = machine.on_tick(self._clock.now())
             async with self._auth_lock:
-                await self._drive(actions)
+                # The tick is an input of the serialised machine (P.7b review item 3):
+                # read under the lock, it can never land between a kill's two steps.
+                await self._drive(machine.on_tick(self._clock.now()))
             if machine.next_refresh == due:
                 await self._clock.sleep(tuning.KEEPALIVE_INTERVAL)
 
@@ -1551,31 +1616,80 @@ class MiniserverClient:
         """
         previous = self._structure.last_modified if self._structure is not None else None
         cached = self._cache
-        if cached is None and self._structure_store is not None:
-            stored = await self._structure_store.load()
-            if stored is not None and stored[0]:
+        if cached is None:
+            stored = await self._load_from_store()
+            if stored is not None:
                 cached = stored
         reply = _require_ok(await self._request(commands.loxappversion3(), "plain"), "LoxAPPversion3")
         marker = reply.value if isinstance(reply.value, str) else json.dumps(reply.value)
         structure = None
-        if cached is not None and cached[1] == marker:
-            structure = await _parse_matching(cached[0], marker)
+        if previous is not None and previous == marker:
+            structure = self._structure  # unchanged: neither parsed nor applied again (review m1)
+        elif cached is not None and cached[1] == marker:
+            matched = await _parse_matching(cached[0], marker)
+            structure = matched[1] if matched is not None else None
         if structure is None:
-            body = (await self._fetch_file(STRUCTURE_FILE)).encode()
-            structure = await _parse_matching(body, marker)
-            if structure is None:
+            matched = await _parse_matching(await self._fetch_file(STRUCTURE_FILE), marker)
+            if matched is None:
                 # An LL refusal or any other text answering the file request is not
                 # the structure the version token announced: fail the pass, keep
-                # nothing (transport §3.4 compares exactly these two markers).
+                # nothing. §3.4 compares exactly these two markers — the one the
+                # Miniserver announced and the file's own, never the file's marker
+                # with itself (P.7b review item 1).
                 message = "the structure file answer does not carry the announced lastModified"
                 raise LoxoneConnectionError(message)
+            body, structure = matched
+            # The byte count only, never the content (§9.1): LC-P.7-1's observation.
+            _LOGGER.debug("structure file downloaded: %d bytes", len(body))
             self._cache = (body, marker)
-            if self._structure_store is not None:
-                await self._structure_store.save(body, marker)
-        self._apply_structure(structure)
+            await self._save_structure(body, marker)
+        if previous is None or previous != marker:
+            # An unchanged marker keeps the applied structure and its controls
+            # (review m1): the same document parsed again would be a second
+            # object graph and a needless re-index of a multi-megabyte file.
+            self._apply_structure(structure)
         if previous is not None and previous != marker:
             _LOGGER.info("the Miniserver structure changed; the new one is applied")
             await self._emit(StructureChanged(last_modified=marker))
+
+    async def _load_from_store(self) -> tuple[bytes, str] | None:
+        """Return what the caller's store holds, or ``None``; a failure is logged by type and skipped.
+
+        One guarded seam (review L-M5): the store runs consumer code, and its
+        failure must neither reach ``connect()`` nor end a supervised pass. An
+        empty body is never a valid stored document (transport §3.4).
+        """
+        store = self._structure_store
+        if store is None:
+            return None
+        try:
+            stored = await store.load()
+        except Exception as exc:  # noqa: BLE001 - a cache failure never ends the pass (review L-M5)
+            _LOGGER.warning(
+                "the structure store could not load its document (%s); using no cache", _error_label(type(exc))
+            )
+            return None
+        return stored if stored is not None and stored[0] else None
+
+    async def _save_structure(self, body: bytes, marker: str) -> None:
+        """Hand the downloaded document to the caller's store; a failure is logged by type and skipped.
+
+        The cache never decides whether the session lives (review L-M5): the
+        caller's ``save`` runs arbitrary consumer code — a full disk, a closed
+        database — and ``connect()`` documents only ``LoxoneError`` classes. The
+        line names the store, never the exception's text or traceback, which
+        can carry a path (§9.1).
+        """
+        store = self._structure_store
+        if store is None:
+            return
+        try:
+            await store.save(body, marker)
+        except Exception as exc:  # noqa: BLE001 - a cache failure never ends the pass (review L-M5)
+            _LOGGER.warning(
+                "the structure store could not save the document (%s); continuing without the cache",
+                _error_label(type(exc)),
+            )
 
     async def _recheck_structure(self) -> None:
         """Run §3.4's cache gate on the live socket after a ``modifications`` change (transport §7.7).
@@ -1594,11 +1708,19 @@ class MiniserverClient:
         """Send a file request and await the text body that answers it (protocol §3.5).
 
         While the request is outstanding a text body under identifier 0 **or** 1
-        answers it ([I] **LC-F.8-1**); the body is never parsed as LL.
+        answers it ([I] **LC-F.8-1**); :meth:`_file_window` keeps a command's
+        envelope out of it, and the body itself is decoded once, off the loop,
+        by the structure step (transport §3.4, P.7b review item 4).
+
+        Raises:
+            LoxoneTimeoutError: no answer in ``FILE_TIMEOUT``.
+            LoxoneConnectionError: the Miniserver refused the request with an
+                envelope echoing it (P.7b review item 7), or the pass ended.
         """
         channel = self._live_channel()
         waiter: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._file_waiter = waiter
+        self._file_request = request
         try:
             await channel.send_text(request)
             async with asyncio.timeout(tuning.FILE_TIMEOUT):
@@ -1637,9 +1759,8 @@ class MiniserverClient:
     async def _handle_message(self, message: Message) -> None:
         """Route one completed message (protocol §3.5, transport §4.1-§4.2)."""
         waiter = self._file_waiter
-        if isinstance(message, TextReply | TextFile) and waiter is not None and not waiter.done():
-            if not (isinstance(message, TextReply) and self._answers_outstanding(message.text)):
-                waiter.set_result(message.text)
+        if waiter is not None and not waiter.done() and isinstance(message, TextReply | TextFile):
+            self._file_window(message, waiter)
             return
         if isinstance(message, TextReply):
             self._route_text(message.text)
@@ -1656,27 +1777,55 @@ class MiniserverClient:
             message_text = "the Miniserver announced a restart (out of service)"
             raise LoxoneOutOfServiceError(message_text)
 
-    def _answers_outstanding(self, text: str) -> bool:
-        """Resolve ``text`` when it is an LL envelope answering an outstanding command; else ``False``.
+    def _file_window(self, message: TextReply | TextFile, waiter: asyncio.Future[str]) -> None:
+        """Route a text body that arrives while the file request is outstanding (transport §3.4).
 
-        While a file request is outstanding a text body under identifier 0 or 1
-        answers it (protocol §3.5). On a live re-check (transport §7.7) a
-        command's own LL reply can arrive in that window too; an ``LL`` envelope
-        whose control word an outstanding command waits for is that command's
-        reply, never the file [P]. Anything else — an LL refusal of the file
-        request included — still answers the file request.
+        A text body under identifier 0 or 1 answers the request (protocol §3.5,
+        [I] **LC-F.8-1**), except an ``LL`` envelope under identifier 0, told by
+        :func:`ll_envelope_prefix` without decoding the body: one an
+        outstanding command waits for is that command's reply; one echoing the
+        file request is the Miniserver refusing it, and the request fails at
+        once (P.7b review item 7); any other is a late reply nobody waits for
+        any more and answers nothing (review m2). A body that opens no document
+        (:func:`opens_a_document`) is tried as a whole-cipher ``fenc`` reply
+        first, so a secured command answered during the download is never the
+        file (P.7c review item 1). Everything else goes to the waiter as it
+        is — the multi-megabyte file is never decoded on the event loop (P.7b
+        review item 4).
         """
-        if not text.lstrip().startswith('{"LL"'):
-            return False
-        try:
-            reply = parse_ll(text)
-        except LoxoneProtocolError:
-            return False
-        entry = self._router.match(reply)
-        if entry is None:
-            return False
-        self._resolve(reply, entry)
-        return True
+        text = message.text
+        if isinstance(message, TextReply) and not opens_a_document(text):
+            whole = self._whole_fenc_reply(text)
+            if whole is not None:
+                # A whole-cipher reply to an fenc command ([O] LC-R.2a-1): the file is
+                # never a cipher, so a body that opens no document and decrypts to an
+                # LL envelope is that command's reply — a last-resort read of a body
+                # that opens no ``{`` (P.7c review item 1). Every other body goes on
+                # to the routing below — the ``LL`` envelope branch, then the file
+                # waiter, exactly as ``c2a4264`` handed it there. Dropping such a body
+                # instead would leave the download to time out (P.7d).
+                entry = self._router.match(whole)
+                if entry is not None:
+                    self._resolve(whole, entry, decrypted=True)
+                    return
+                _LOGGER.debug("unsolicited reply: %s", _describe(whole))
+                return
+        if isinstance(message, TextReply) and ll_envelope_prefix(text):
+            try:
+                reply = parse_ll(text)
+            except LoxoneProtocolError:
+                reply = None
+            if isinstance(reply, LLResponse):
+                entry = self._router.match(reply)
+                if entry is not None:
+                    self._resolve(reply, entry)
+                elif refuses_file_request(reply.control, self._file_request):
+                    refusal = f"the Miniserver refused the structure file request (Code {reply.code})"
+                    waiter.set_exception(LoxoneConnectionError(refusal))
+                else:
+                    _LOGGER.debug("unsolicited reply: %s", _describe(reply))
+                return
+        waiter.set_result(text)
 
     def _route_text(self, text: str) -> None:
         """Parse one text reply and resolve the command it answers (transport §4.2)."""
@@ -2197,17 +2346,34 @@ class MiniserverClient:
         return matched
 
 
-async def _parse_matching(body: bytes, marker: str) -> ParsedStructure | None:
-    """Parse ``body`` off the loop; return it only when its ``lastModified`` equals ``marker``.
+async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+    """Encode and parse ``document`` off the loop; return it only when it carries ``marker`` (transport §3.4).
 
-    A body that does not parse, or whose marker differs from the version token,
-    is no answer to the version just announced (transport §3.4) and returns ``None``.
+    The one decode of the file, in a worker thread (P.7b review item 4), with
+    the structure parser's own input rules — a byte-order mark, the
+    ``LastModified`` spelling, nesting too deep to parse (SR-1.9 to SR-1.11).
+    ``marker`` is the one the version token **announced**, never the
+    document's own (P.7b review item 1). A document that does not parse, whose
+    marker differs, or that carries an ``LL`` key — an envelope, whatever
+    else it holds (review m2) — is no answer to the version just announced and
+    returns ``None``.
     """
+    return await asyncio.to_thread(_decode_matching, document, marker)
+
+
+def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+    """Return the stored bytes and the parsed structure of a matching document, else ``None``.
+
+    Runs in the worker thread of :func:`_parse_matching`, never on the loop.
+    """
+    body = document.encode() if isinstance(document, str) else document
     try:
-        structure = await asyncio.to_thread(parse_structure, body)
+        structure = parse_structure(body)
     except LoxoneError:
         return None
-    return structure if structure.last_modified == marker else None
+    if structure.last_modified != marker or "LL" in structure.raw:
+        return None
+    return body, structure
 
 
 def _restore_cancelling(task: asyncio.Task[Any], count: int) -> None:

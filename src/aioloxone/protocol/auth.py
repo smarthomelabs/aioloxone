@@ -795,6 +795,26 @@ class AuthMachine:
             return self._kill_locally()
         return self._note("input-in-wrong-state")
 
+    def forget_token(self) -> list[Action]:
+        """Discard the machine's token copy: the last step of every kill (transport §8.2, review M7).
+
+        The transport calls it after each kill, sent or not — no authenticated
+        pass, a state that carries no kill, a refused or failed ``killtoken``
+        — so the entry ages out on the server (auth §4.8) and the copy never
+        survives as the next pass's ``authwithtoken`` credential, which would
+        present a token the caller has removed. The state is left as it is. On
+        a machine that already dropped its copy this is the no-op transition
+        of ``idle.kill-requested``; otherwise it is ``failed.kill-requested``.
+
+        Returns:
+            The same actions as ``request_kill`` on a token-less machine: an
+            ``Emit(TokenKilled)`` when a copy was discarded, else nothing.
+        """
+        self._diagnostics = ()
+        if self._token is None:
+            return []
+        return self._kill_locally()
+
     # -------------------------------------------------------------- transitions
 
     def _keyexchange_reply(self, reply: _Reply, code: int, now: datetime) -> list[Action]:
