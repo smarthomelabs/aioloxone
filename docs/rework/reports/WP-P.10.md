@@ -544,6 +544,10 @@ $ pytest -q -p no:cacheprovider            # run 2
 4754 passed in 304.19s (0:05:04)
 exit=0
 
+$ pytest -q -p no:cacheprovider            # run 3, on the committed tree (6b10825)
+4754 passed in 309.88s (0:05:09)
+exit=0
+
 $ python scripts/check_coverage.py
   98.13 %  src/aioloxone/testing/client.py  (statements 502, missing 4)
  100.00 %  src/aioloxone/testing/device.py  (statements 116, missing 0)
