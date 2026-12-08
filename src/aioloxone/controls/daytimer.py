@@ -521,7 +521,13 @@ class PoolDaytimer(Daytimer):
         value = entry.value
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        if not float(value).is_integer() or value < _MIN_CYCLE_ID:
+        try:
+            integral = float(value).is_integer()
+        except OverflowError:
+            # A hand-built integer beyond the float range names no cycle;
+            # that is an unreadable value, not a bare interpreter error.
+            return None
+        if not integral or value < _MIN_CYCLE_ID:
             return None
         return int(value)
 

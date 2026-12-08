@@ -499,6 +499,13 @@ def test_pool_daytimer_entry_values_name_a_cycle() -> None:
     assert PoolDaytimer.cycle_id(_entry(value=1.5)) is None
     assert PoolDaytimer.cycle_id(_entry(value="2")) is None
     assert PoolDaytimer.cycle_id(_entry(value=True)) is None
+    # A hand-built integer beyond the float range names no cycle: the reader's
+    # unreadable value, not a bare OverflowError from the float detour (L.5i).
+    assert PoolDaytimer.cycle_id(_entry(value=10**400)) is None
+    assert PoolDaytimer.cycle_id(_entry(value=-(10**400))) is None
+    # The boundary itself still decodes: an integer within the float range
+    # keeps every digit it carries.
+    assert PoolDaytimer.cycle_id(_entry(value=10**308)) == 10**308
 
 
 # --- the registry and the frozen names ------------------------------------
