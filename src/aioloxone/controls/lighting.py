@@ -821,8 +821,14 @@ def lightscene_scene_command_by_name(name: str) -> str:
     documented number builder stays primary and this second name exists only
     so a confirmed negative is a one-line switch in the consumer, not a
     rewrite.  A blank name or one carrying ``/`` (which would change the route)
-    refuses with ``argument_out_of_range``.
+    refuses with ``argument_out_of_range``; so does a name that is not text at
+    all — the builder reads ``.strip()`` and ``in`` off the argument, so a
+    non-text value refuses on the type before anything spells it (backlog
+    L.5g item 4).
     """
+    if not isinstance(name, str):
+        msg = f"a scene name must be text, not {type(name).__name__}"
+        raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     if not name.strip() or "/" in name:
         msg = f"{name!r} is not a scene name this block can address"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")

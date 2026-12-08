@@ -221,6 +221,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   while building the refusal, so every public caller now answers with
   `argument_out_of_range` for such an integer in either direction.
   (Backlog L.5g.)
+- The light-scene builder that addresses a scene by name no longer raises a
+  bare Python `AttributeError` for a name that is not text — `10**400`,
+  `None`, bytes and the like refuse with `argument_out_of_range`, the same
+  word a blank or separator-carrying name already used.
+  (Backlog L.5g.)
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair

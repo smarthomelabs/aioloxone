@@ -10,7 +10,7 @@ runs on the object the parser hands a consumer.
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import pytest
 from hypothesis import given
@@ -379,6 +379,21 @@ def test_lightscene_by_name_spelling_stays_a_separate_builder() -> None:
     for bad in ("", "   ", "a/b"):
         with pytest.raises(LoxoneArgumentError):
             lighting.lightscene_scene_command_by_name(bad)
+
+
+def test_lightscene_by_name_refuses_a_non_text_name() -> None:
+    """WP L.5g item 4: a name that is not text refuses with the typed word.
+
+    ``10**400`` — or any non-text object — used to raise a bare
+    ``AttributeError`` from ``name.strip()`` before the blank and separator
+    check even ran.  A scene name is text; anything else is an argument this
+    block cannot address, and refuses with ``argument_out_of_range`` (README
+    §Arguments out of range, the enumeration rule the number builder follows).
+    """
+    for bad in (10**400, 5, 1.5, None, b"Warm", ["Warm"], {"a": 1}):
+        with pytest.raises(LoxoneArgumentError) as excinfo:
+            lighting.lightscene_scene_command_by_name(cast("Any", bad))
+        assert excinfo.value.reason == "argument_out_of_range"
 
 
 # ---------------------------------------------------------------------------
