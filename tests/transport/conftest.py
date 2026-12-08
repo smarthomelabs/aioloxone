@@ -20,6 +20,7 @@ from typing import Any
 
 import aiohttp
 import pytest
+import yarl
 from aiohttp import web
 
 from aioloxone.contract import (
@@ -79,13 +80,15 @@ class RequestLog:
     """Every HTTP request and websocket upgrade the injected session's connector made."""
 
     paths: list[str] = field(default_factory=list)
+    urls: list[yarl.URL] = field(default_factory=list)
 
     async def on_request_start(
         self, session: aiohttp.ClientSession, context: Any, params: aiohttp.TraceRequestStartParams
     ) -> None:
-        """Record one request's path (the trace hook of the injected session)."""
+        """Record one request's path and URL (the trace hook of the injected session)."""
         del session, context
         self.paths.append(params.url.path)
+        self.urls.append(params.url)
 
 
 @pytest.fixture

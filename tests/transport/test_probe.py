@@ -8,10 +8,13 @@ pin every refusal it raises before a byte reaches the wire.
 
 from __future__ import annotations
 
+import contextlib
+import ssl
+
 import aiohttp
 import pytest
 
-from aioloxone.errors import LoxoneConnectionError
+from aioloxone.errors import LoxoneConnectionError, LoxoneError
 from aioloxone.testing import FakeMiniserver
 from aioloxone.transport import ApiKeyInfo
 from aioloxone.transport.cloud import parse_url
@@ -42,13 +45,35 @@ async def test_the_no_choice_branch_probes_plain_and_reports_the_status(
     assert info.https_status is None, "the fake serves no httpsStatus (§2.7's Gen 1 shape)"
 
 
-async def test_the_port_and_the_scheme_defaults_are_kept_apart(
-    fake: FakeMiniserver, http: aiohttp.ClientSession
+async def test_the_inputs_own_port_is_dialled_when_no_port_is_named(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, request_log: RequestLog
 ) -> None:
-    """§2.3: TLS is never inferred from the port — the explicit port is dialled as given."""
+    """§2.1/§2.3: with no ``port=`` the address's own port is kept, never a scheme default."""
     address = parse_url(fake.url)
-    info = await probe(http, address.host, port=address.port, ssl=False)
+    info = await probe(http, fake.url, ssl=False)
     assert info.serial == fake.config.serial
+    dialled = [(url.scheme, url.port) for url in request_log.urls]
+    assert dialled == [("http", address.port)], "the input's port, not the plain default"
+
+
+async def test_a_tls_choice_without_a_scheme_dials_the_https_default(
+    http: aiohttp.ClientSession, request_log: RequestLog
+) -> None:
+    """§2.3 + LC-A.6-3: a TLS choice on a scheme-less input upgrades the port to 443.
+
+    ``probe()`` resolves its target once and dials it, so the upgrade is the one
+    place its port rule differs from the session's pass (which probes plain and
+    only then upgrades through ``plan_dial``). The dial is what this test
+    measures: the upgrade outranks the input's own plain port. The outcome is
+    not asserted — nothing serves TLS at 443 on loopback, and no host is named
+    here beyond the loopback address.
+    """
+    clock = InstantClock()
+    with contextlib.suppress(LoxoneError):
+        await probe(http, "127.0.0.1", ssl=ssl.create_default_context(), sleep=clock.sleep)
+    assert request_log.urls, "the probe must dial the target it decided"
+    dialled = {(url.scheme, url.host, url.port) for url in request_log.urls}
+    assert dialled == {("https", "127.0.0.1", 443)}, "the 443 upgrade, not the input's port"
 
 
 @pytest.mark.parametrize("port", [0, -1, 65536])
