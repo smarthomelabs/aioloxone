@@ -307,8 +307,10 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
     larger than a float can count exactly keeps every digit, so ``2**53 + 1``
     does not lose its low bit on the way to the wire.  An ``int`` longer than
     the interpreter's integer-string limit refuses with ``argument_out_of_range``
-    in either sign: no builder may receive a number it cannot spell (backlog
-    L.5g item 2).
+    — but the clamp runs first, so a value the floor takes is never spelled:
+    ``-(10**4300)`` is the floor, which is the stop form the duration rule
+    asks for, and only what would reach the wire is refused (backlog L.5g
+    items 2 and 3, review L.5g blocker 1).
     """
     _refuse_boolean(value)
     number = instant_number(value)
@@ -316,13 +318,13 @@ def whole_number_argument(value: object, *, minimum: int | None = None, clamp: b
         msg = f"{value!r} is not a whole number"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     whole = int(number)
+    if clamp and minimum is not None:
+        whole = max(whole, minimum)
     _refuse_unspellable_integer(whole)
-    if minimum is None:
+    if minimum is None or clamp:
         return whole
-    if clamp:
-        return max(whole, minimum)
     if whole < minimum:
-        msg = f"{value!r} is below {minimum}"
+        msg = f"{_spellable(value)} is below {minimum}"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     return whole
 
