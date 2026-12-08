@@ -132,7 +132,15 @@ def render_text(value: object) -> str:
     if isinstance(value, str):
         return value
     whole = instant_number(value)
-    return "" if whole is None else str(whole)
+    if whole is None:
+        return ""
+    try:
+        return str(whole)
+    except ValueError:
+        # An integer past the interpreter's integer-string limit cannot be
+        # spelled; that is an unreadable value, and the empty text is this
+        # module's answer for one.
+        return ""
 
 
 def text_or_none(value: object) -> str | None:

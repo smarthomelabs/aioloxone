@@ -482,7 +482,13 @@ class IRCDaytimer(Daytimer):
         value = entry.value
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        if not float(value).is_integer():
+        try:
+            integral = float(value).is_integer()
+        except OverflowError:
+            # A hand-built integer beyond the float range names no temperature
+            # id; that is an unreadable value, not a bare interpreter error.
+            return None
+        if not integral:
             return None
         identifier = int(value)
         if identifier < _MIN_ROOM_TEMPERATURE_ID or identifier > _MAX_ROOM_TEMPERATURE_ID:
