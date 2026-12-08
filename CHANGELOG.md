@@ -315,6 +315,16 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `None`, bytes and the like refuse with `argument_out_of_range`, the same
   word a blank or separator-carrying name already used.
   (Backlog L.5g.)
+- Decode-side readers no longer raise bare Python errors for hand-built
+  numbers: a pool daytimer entry value beyond the float range names no cycle
+  instead of raising `OverflowError`, an infinite minute of day covers no
+  window instead of raising `OverflowError`, a message-center issue id refuses
+  an entry uuid or namespace past the interpreter's integer-string limit with
+  `argument_out_of_range` — the same word an empty uuid already used — and a
+  `/jdev/cfg/api` reply that is such an integer reads as an unreadable reply
+  and refuses with `not_an_object`. Every value that decoded before still
+  decodes.
+  (WP-L.5i).
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
