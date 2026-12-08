@@ -47,19 +47,24 @@ def test_the_kit_is_not_loaded():
     assert "aioloxone.testing.pytest_plugin" not in sys.modules
 """
 
+#: No ``asyncio_mode``: pytest-asyncio's default *strict* mode is the harsher
+#: consumer, and the one the kit's ``pytest_asyncio.fixture`` declarations exist
+#: for. The consumer marks its own async test, which is its business.
 _OPT_IN_PYTEST_INI = """\
 [pytest]
-asyncio_mode = auto
 """
 
 _OPT_IN_TEST = """\
 import sys
+
+import pytest
 
 
 def test_the_named_plugin_is_loaded():
     assert "aioloxone.testing.pytest_plugin" in sys.modules
 
 
+@pytest.mark.asyncio
 async def test_a_kit_fixture_runs(fake_miniserver):
     assert fake_miniserver.url.startswith("http://127.0.0.1:")
 """
@@ -217,9 +222,10 @@ def test_a_consumers_run_does_not_load_the_kit(tmp_path: Path) -> None:
 def test_a_consumers_run_reaches_the_kit_when_it_names_the_plugin(tmp_path: Path) -> None:
     """The other half of L-M19: naming the plugin is the opt-in, and it is enough.
 
-    ``pytest_asyncio.fixture`` is what makes it enough: the consumer's own
-    ``pytest.ini`` asks for ``asyncio_mode = auto`` for its *tests*, not for the
-    kit's fixtures.
+    ``pytest_asyncio.fixture`` is what makes it enough: the child runs in
+    pytest-asyncio's default *strict* mode, where a bare ``@pytest.fixture`` over
+    an ``async def`` is refused. Non-vacuous: reverting the decorators to
+    ``@pytest.fixture`` fails this test.
     """
     (tmp_path / "conftest.py").write_text('pytest_plugins = ["aioloxone.testing.pytest_plugin"]\n', encoding="utf-8")
     (tmp_path / "pytest.ini").write_text(_OPT_IN_PYTEST_INI, encoding="utf-8")
