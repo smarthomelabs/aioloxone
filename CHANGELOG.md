@@ -46,7 +46,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   and leaves the pass running. The probe record carries the `https_status`,
   `local` and `in_trust` values the constructor was given, and outlives
   `close()`, so a consumer of the TLS and relay fields is testable without a
-  device.
+  device. A selector a fault does not use — `route=` on a fault that never
+  consults it, `path=` on anything but `HTTP_STATUS` — is refused with
+  `ValueError` instead of being accepted and ignored.
   Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names
   the two fakes share live in `aioloxone.testing.device`;
   `aioloxone.testing` re-exports every name it did before, unchanged, and

@@ -699,7 +699,9 @@ command whose text starts with it — the command is recorded, never answered, a
 the call raises the row's error (`LoxoneAuthError` for the fatal rows,
 `LoxoneConnectionError` for the retryable ones) — and `HTTP_STATUS` armed with
 `path=` answers the HTTP request it names: the probe `connect()` makes, and the
-`sys_info`/`fetch_file` read.
+`sys_info`/`fetch_file` read. A selector the fault does not carry is refused
+with `ValueError` rather than accepted and ignored, the way a missing required
+parameter already is.
 
 The structure download is **not** one of those HTTP requests: it rides the
 authenticated websocket (transport §3.4), and its text is `data/LoxAPP3.json`,

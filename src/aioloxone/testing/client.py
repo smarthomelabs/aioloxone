@@ -741,12 +741,14 @@ class FakeClient:
         itself.
 
         Raises:
-            ValueError: the fault cannot be armed without one of its parameters.
+            ValueError: the fault cannot be armed without one of its parameters,
+                or the call carries a selector this fault does not use.
         """
         required = REQUIRED_PARAMETERS.get(fault)
         if required is not None and required not in params:
             message = f"{fault.value} needs {required}="
             raise ValueError(message)
+        self._refuse_a_stray_selector(fault, params)
         armed = _Armed(count=int(params.get("count", 1)), params=dict(params))
         self._faults[fault] = armed  # re-arming replaces: counts never add up (§4.1)
         if fault is Fault.CHANGE_LAST_MODIFIED:
@@ -757,6 +759,25 @@ class FakeClient:
             return  # fires on the matching command or request instead (§4.1a)
         if (fault in _ACTS_ON_THE_PASS and self._connected) or (fault in LL_CODE_OF and self._connected):
             self._fire(fault, armed)
+
+    def _refuse_a_stray_selector(self, fault: Fault, params: Mapping[str, Any]) -> None:
+        """Refuse a selector this fault never consults (§4.1a).
+
+        ``route=`` belongs to a socket fault or an ``LL_CODE_*``, ``path=`` to
+        ``HTTP_STATUS``. A selector on any other fault would be accepted and then
+        ignored: the fault would stay armed for a match that can never come, or
+        fire on a request it does not name.
+
+        Raises:
+            ValueError: the call carries ``route=`` or ``path=`` on a fault that
+                does not use it.
+        """
+        if "route" in params and fault not in SOCKET_FAULTS and fault not in LL_CODE_OF:
+            message = f"{fault.value} takes no route="
+            raise ValueError(message)
+        if "path" in params and fault is not Fault.HTTP_STATUS:
+            message = f"{fault.value} takes no path="
+            raise ValueError(message)
 
     def clear_faults(self) -> None:
         """Disarm every fault (testing §4.1)."""

@@ -348,6 +348,26 @@ def test_inject_requires_the_documented_parameter() -> None:
         client.inject(Fault.CLOSE_CODE)
 
 
+def test_inject_refuses_a_selector_the_fault_does_not_carry() -> None:
+    """§4.1a: ``route=`` belongs to a command fault, ``path=`` to ``HTTP_STATUS``, and nothing else.
+
+    A selector the fault does not use would be accepted and then ignored: the
+    fault would stay armed for a match that can never come, or fire on a request
+    it does not name. The call is refused instead, the way a missing required
+    parameter already is.
+    """
+    client = FakeClient()
+    with pytest.raises(ValueError, match="path"):
+        client.inject(Fault.DROP_TCP, path="camimage/one")
+    with pytest.raises(ValueError, match="route"):
+        client.inject(Fault.HTTP_STATUS, code=503, route="jdev/sps/io/x")
+    with pytest.raises(ValueError, match="route"):
+        client.inject(Fault.STALL, route="jdev/sps/io/x")
+    client.inject(Fault.DROP_TCP, route="jdev/sps/io/x")  # a socket fault carries route=
+    client.inject(Fault.LL_CODE_503, route="jdev/sps/io/x")  # so does an LL code
+    client.inject(Fault.HTTP_STATUS, code=503, path="camimage/one")  # and path= stays its own
+
+
 async def test_sys_info_and_a_device_file_are_served() -> None:
     """§12.3: the two device reads a consumer makes answer without a socket."""
     client = await _connected()
