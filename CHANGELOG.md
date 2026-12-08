@@ -211,15 +211,17 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   (Backlog L.5g.)
 - A smoke alarm's service mode no longer raises a bare Python `ValueError`
   for a duration the interpreter cannot spell: the counted whole-number gate
-  refuses an integer past the interpreter's integer-string limit — in either
-  sign — with `argument_out_of_range`, and the command spells its duration
-  through the shared wire formatter like every other counted argument.
+  refuses an integer past the interpreter's integer-string limit with
+  `argument_out_of_range` (a negative duration that clamps to its floor still
+  builds the floor), and the command spells its duration through the shared
+  wire formatter like the other counted arguments.
   (Backlog L.5g.)
 - An integer too long for the interpreter to spell is refused cleanly in the
   negative sign too: the continuous gate's refusal message and two builders'
   own messages used to `repr()` the value and raise a bare `ValueError`
-  while building the refusal, so every public caller now answers with
-  `argument_out_of_range` for such an integer in either direction.
+  while building the refusal, so every builder that goes through the shared
+  number gates now answers with `argument_out_of_range` for such an integer
+  in either direction.
   (Backlog L.5g.)
 - The light-scene builder that addresses a scene by name no longer raises a
   bare Python `AttributeError` for a name that is not text — `10**400`,
