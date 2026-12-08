@@ -565,3 +565,175 @@ are no proposed patches. The decode-side leaks and the `command_preset`
 message are reported and backlogged, not fixed: they are outside the L.5h
 sentence and outside this round's brief. `ff8c92a`'s commit subject stays as
 it is (L.5h2 Major 2). No commit in this round carries a trailer.
+
+## L.5h4 — the sweep module's import header (merge blocker, test-only)
+
+Commit `7f4859e`. This round touches one test file and nothing else: the
+module the previous rounds grew, `tests/controls/test_unspellable_integers.py`,
+must stop matching the reference corpus in its import header. No `src/` file
+changed, no public name moved, no test changed meaning — the module still
+collects the same 21 tests (19 parametrised rows plus the two standalone
+tests) and all 1082 tests under `tests/controls` pass.
+
+### What the scan judged, before the change
+
+The shape pass flagged the block of per-module imports at the top of the
+module. Measured on the merged-onto-main tree with the old header in place,
+one target so the verdict is the file's own:
+
+```
+  targets: tests/controls/test_unspellable_integers.py
+-- scan similarity --
+provenance similarity scan  (window 8, exact k=20, shape k=30)
+FLAG tests/controls/test_unspellable_integers.py
+      exact   0.00 % (0/231) lines -
+      shape   2.60 % (5/192) lines 27-32
+1 file(s) scanned, 1 over threshold (exact > 0.00 %, shape > 1.00 %).
+  scan similarity: ran, flagged 1
+```
+
+`2.60 %` and `lines 27-32` are the figures the brief named. The region is the
+eight `from aioloxone.controls.<module> import <name>, <name>` lines: an
+import header, not copied logic, but the header is what the shape pass sees.
+
+### What changed
+
+One import statement replaces the eight:
+
+```python
+from aioloxone.controls import climate, energy, inputs, intercom, lighting, media, security, shading
+```
+
+Every callable is now reached through its module — `climate.override_command`,
+`energy.totals_command`, `security.alarm_arm_command`,
+`lighting.LightControllerV2.loxone_type` and so on. Two things deliberately
+did not move: the method call on a parsed control
+(`_room_controller_v2().override_command(...)`) stays unqualified because it
+is a method and not the module function, and the table's label strings and
+the docstrings keep their wording, so the report's own rows still name the
+same callers. `aioloxone/controls/__init__.py` already re-exports the eight
+submodules (`from . import climate, daytimer, energy, ...`), so no `__init__`
+needed a line either.
+
+`ruff format` re-wrapped one assertion at the module's line 228: qualifying
+`command_action` pushed it to 126 columns, past the 120 limit. That is the
+only formatting in the diff.
+
+Non-vacuity, measured, not argued: restoring `e6d69b2`'s import block on the
+same tree brings the flag straight back — `shape 2.60 % (5/192) lines 27-32`,
+`flagged 1`, the output above. With the module imports the same file scores
+
+```
+exact share 0.0   hits 0   grams 224
+shape share 0.0   hits 0   grams 188
+violated False
+```
+
+from `similarity.json` of the merged-tree run: zero shape grams hit, not
+merely a share under the 1 % threshold.
+
+### The merge, and why it is not committed
+
+The brief asked for `git merge --no-ff main` first, with a CHANGELOG-only
+conflict resolved by keeping both sides, main's entries first. Resolving it
+is mechanical and I did it twice — main's two `WP-P.10e` bullets above this
+branch's single `WP L.5h` bullet, then `git diff main -- CHANGELOG.md` shows
+this branch's bullet as the only addition and `git diff e6d69b2` shows main's
+bullets as the only addition. The merge commit itself is refused, at
+`e6d69b2` and again at `7f4859e`, by the protected-files hook:
+
+```
+protected files (owner-only list, licence, policy, released CHANGELOG)....Failed
+- hook id: protected-files
+- exit code: 1
+protected-files: AGENTS.md: owner-only (AGENTS.md); commit with ALLOW_PROTECTED_EDIT=1 if the owner intends it
+protected-files: pyproject.toml: owner-only (pyproject.toml); commit with ALLOW_PROTECTED_EDIT=1 if the owner intends it
+protected-files: .github/workflows/ci.yaml: owner-only (.github/workflows/); ...
+protected-files: .github/workflows/release.yaml: owner-only (.github/workflows/); ...
+protected-files: .agents/skills/release/SKILL.md: owner-only (.agents/skills/release/SKILL.md); ...
+protected-files: docs/provenance/interface/aioloxone/controls/climate.pyi: owner-only (docs/provenance/interface/); ...
+protected-files: docs/provenance/interface/aioloxone/controls/intercom.pyi: owner-only (docs/provenance/interface/); ...
+protected-files: scripts/guard/PARITY.sha256: owner-only (scripts/guard/); ...
+protected-files: scripts/guard/_policy.py: owner-only (scripts/guard/); ...
+protected-files: scripts/provenance/allowlist.toml: owner-only (scripts/provenance/); ...
+protected-files: scripts/provenance/similarity.py: owner-only (scripts/provenance/); ...
+```
+
+Those eleven paths are main's owner patch `137717d`, not this branch's: the
+hook judges the index against the first parent, so a merge that carries them
+reads as this branch editing them. `ALLOW_PROTECTED_EDIT` is the owner's
+switch and agents are denied it, and `--no-verify` is out, so the merge is
+left for the owner or the orchestrator. The earlier merge on this branch
+(`92e3577`) passed only because main carried no protected path then. The
+worktree is back on `7f4859e` with a clean status and the merge aborted; the
+branch merges onto main exactly as before.
+
+What the brief wanted the merge for — judging the tree as it will be after
+the merge — I did without committing it: `git merge --no-ff --no-commit main`,
+CHANGELOG resolved as above, gate and test gates run on that tree, then the
+merge aborted. The numbers below are from that merged tree.
+
+### Gates (all `uv run --frozen`, on the merged tree)
+
+```
+PROVENANCE_TARGETS="src tests" uv run --frozen --no-sync scripts/provenance/run_gate.sh
+-- scan similarity --
+provenance similarity scan  (window 8, exact k=20, shape k=30)
+  reference reference@d266d8e:custom_components/loxone at d266d8ef0fa2
+  reference reference-current@upstream/master:custom_components/loxone at e2a8b202b597
+  reference history@HEAD:legacy at 7f4859eb9d2b
+  corpus: 95 file(s), 22843 fingerprint(s)
+194 file(s) scanned, 3 over threshold (exact > 0.00 %, shape > 1.00 %).
+flagged: src/aioloxone/__init__.py, src/aioloxone/testing/__init__.py, tests/transport/test_probe.py
+-- scan citations --
+citations: 18 hit(s) in 4 file(s) under src, tests
+provenance gate: summary
+  scan similarity: ran, flagged 3
+  scan citations: ran, flagged 18
+provenance gate: report-only, so this run succeeds; R.4 makes it blocking.
+```
+
+The similarity scan is **not** `flagged 0`, and the three flags are not this
+round's. All three files are byte-identical to `main`
+(`git diff main -- <the three paths>` is empty) and the allow-list and
+`similarity.py` this run used are main's own, so main reports the same three
+today; `tests/controls/test_unspellable_integers.py` is not among them, and
+it is the only file this round changed. A `[[allow]]` entry masks one exact
+token sequence, not a line range, and the two `__init__.py` entries
+(`reexport-header-src-aioloxone`, `reexport-header-aioloxone-testing`) no
+longer match the headers they name — the run reports `excused: 0` for both —
+while `tests/transport/test_probe.py` has no entry at all. Those are main-side
+gaps, in files this round did not touch. The previous round's `flagged 0` was
+measured on **1 of 3 refs**; this run resolved all three, which is why the
+corpus grew from the pinned commit alone to 95 files.
+
+```
+uv run --frozen pytest -q -p no:cacheprovider tests/controls
+1082 passed in 7.28s
+uv run --frozen mypy
+Success: no issues found in 203 source files
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+204 files already formatted
+```
+
+The same four gates also ran on the pre-merge tree with the change committed
+(`1082 passed in 7.10s`, `203 source files`, `All checks passed!`,
+`204 files already formatted`), and the commit `7f4859e` passed the whole
+pre-commit hook set through the shared git directory (the worktree's `.venv`
+on `PATH` so the hook could find `prek`), provenance gate report included.
+
+### Not done in this round
+
+- The full suite was not run: the brief named `pytest -q tests/controls`, and
+  `tests/test_anonymise_p11c.py` is outside it. That test's known pre-existing
+  failure (an anonymiser bug on main, WP L.5l) was therefore not hit and not
+  re-measured here.
+- No `CHANGELOG.md` entry: a test-only change of reference style has no user
+  impact. `## Unreleased` is unchanged by this round.
+- No protected path, no proposed patch, no trailer in `7f4859e`.
+- The merge commit is the one thing left, and it needs a human:
+  `git merge --no-ff main`, keep both CHANGELOG sides with main's entries
+  first, then commit with `ALLOW_PROTECTED_EDIT=1` (owner) — or merge the
+  branch from the main side.
