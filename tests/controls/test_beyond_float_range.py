@@ -1,10 +1,12 @@
 """Numbers beyond the float range answer with the library's typed refusal, never a bare error.
 
-Backlog L.5e / review L.5c item 5: an integer past the float range (``10**400``),
-a float-string past it (``"1e309"``) and a ``Decimal`` past it
-(``Decimal("1e309")``) used to raise a bare ``OverflowError`` out of
-:func:`aioloxone.controls._shared.format_wire_number` — a scene listed as
-``"1e309"`` kept its command broken even after the list read the key.  The
+Backlog L.5e / review L.5c item 5: an integer past the float range (``10**400``)
+used to raise a bare ``OverflowError`` out of
+:func:`aioloxone.controls._shared.format_wire_number`; the float-string form
+(``"1e309"``) and the ``Decimal`` form (``Decimal("1e309")``) were already
+refused typed there, with ``argument_out_of_range``, while the scene
+builder's sign check raised a bare ``TypeError`` for any text — a scene listed
+as ``"1e309"`` kept its command broken even after the list read the key.  The
 shared gates now spell an exact integer from its own digits, up to the
 interpreter's integer-string limit, and refuse everything else with
 ``LoxoneArgumentError`` and the spec's word ``argument_out_of_range``

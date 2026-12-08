@@ -121,7 +121,7 @@ uv run --frozen ruff format --check
 uv run --frozen prek run --all-files
 pytest (fast subset, no network).........................................Passed
 
-PROVENANCE_ALLOWLIST=/Users/alexandergeeraerts/github/wt/P.1/prov/allowlist-final.toml \
+PROVENANCE_ALLOWLIST=<owner-local allowlist.toml, path not recorded> \
 PROVENANCE_JSON_DIR=/tmp/l5eprov PROVENANCE_TARGETS="src tests" \
 uv run --frozen --no-sync scripts/provenance/run_gate.sh
   scan similarity: ran (1 of 3 refs), flagged 0

@@ -164,8 +164,9 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   the library's own `argument_out_of_range` error instead of a bare Python
   error: the text form (`"1e309"`, `"5"`) used to raise `TypeError` from the
   sign check, and a fraction (`1.5`) used to be spelled onto the wire as a
-  scene number no numbering produces. An exact integer keeps every digit,
-  and a whole float (`2.0`) still spells the whole number it names.
+  scene number no numbering produces. An exact integer keeps every digit up
+  to the interpreter's integer-string limit, and a whole float (`2.0`) still
+  spells the whole number it names.
   (Backlog L.5e; the shared formatter's own `OverflowError` for an integer
   beyond the float range was already fixed before this release.)
 ### Fixed
