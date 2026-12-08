@@ -22,10 +22,13 @@ from aioloxone.controls.climate import override_command
 from aioloxone.controls.energy import totals_command
 from aioloxone.controls.inputs import updown_hold_command, updown_pulse_command
 from aioloxone.controls.intercom import secured_details_request
+from aioloxone.controls.lighting import LightControllerV2, lcv2_change_mood_command
 from aioloxone.controls.media import command_action
 from aioloxone.controls.security import alarm_arm_command, alarm_command
 from aioloxone.controls.shading import jalousie_auto_command
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import parse_structure
+from fixtures import make_control
 
 #: One digit more than the interpreter spells: ``str()`` of it raises.
 UNSPELLABLE: Final[int] = 10 ** sys.get_int_max_str_digits()
@@ -34,6 +37,18 @@ UNSPELLABLE: Final[int] = 10 ** sys.get_int_max_str_digits()
 def _wrong(value: object) -> Any:
     """Hand a value of the wrong shape to a builder that must refuse it."""
     return cast("Any", value)
+
+
+def _light_controller() -> Any:
+    """One ``LightControllerV2`` built through the structure parser.
+
+    Review L.5h major 1 named a mood id handed to this block: the builder
+    behind :meth:`LightControllerV2.command_change_mood` spelled the value
+    while writing its own refusal, so the interpreter's ``ValueError`` was
+    what a consumer saw.
+    """
+    entry = make_control(LightControllerV2.loxone_type, details={})
+    return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
 def _callers() -> list[tuple[str, Callable[[], object], str]]:
@@ -88,6 +103,21 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         (
             "updown_hold_command direction",
             lambda: updown_hold_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "lcv2_change_mood_command mood_id",
+            lambda: lcv2_change_mood_command(None, _wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "LightControllerV2.command_change_mood mood_id",
+            lambda: _light_controller().command_change_mood(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "LightControllerV2.command_learn mood_id",
+            lambda: _light_controller().command_learn(_wrong(UNSPELLABLE), "Cozy"),
             "argument_out_of_range",
         ),
     ]

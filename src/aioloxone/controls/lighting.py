@@ -37,7 +37,15 @@ from aioloxone.errors import LoxoneArgumentError
 from aioloxone.redaction import hidden_repr
 from aioloxone.structure.model import Control
 
-from ._shared import bits_of, format_wire_number, number_argument, raw_number, whole_number, whole_number_argument
+from ._shared import (
+    _spellable,
+    bits_of,
+    format_wire_number,
+    number_argument,
+    raw_number,
+    whole_number,
+    whole_number_argument,
+)
 from .inputs import Switch, digital_value_is_on
 
 __all__ = [
@@ -326,12 +334,15 @@ def lcv2_change_mood_command(mood_ids: Iterable[object] | None, mood_id: int | s
     error (§Mood ids are text tokens).
     A token is sent back **verbatim** (`ctl-lt-038`).  A token containing ``/``
     cannot come from the device's own list; rather than invent an escaping rule
-    for a value no document shows, this refuses it [S].
+    for a value no document shows, this refuses it [S].  The refusal spells the
+    value message-safe, so an integer past the interpreter's integer-string
+    limit refuses with the typed word instead of raising the interpreter's
+    ``ValueError`` while writing its own message (review L.5h major 1).
     """
     token = lcv2_mood_id(mood_id)
 
     if token is None or "/" in token:
-        msg = f"{mood_id!r} is not a mood id"
+        msg = f"{_spellable(mood_id)} is not a mood id"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
     if mood_ids is not None and token not in {mood for entry in mood_ids if (mood := lcv2_mood_id(entry)) is not None}:
         msg = f"mood {token!r} is not in this controller's mood list"
@@ -1104,10 +1115,13 @@ class LightControllerV2(Control):
         ``argument_out_of_range`` (the same reasoning as the mood token).  That
         "moodIds < 8 are linked to the appropriate T5 Input" is a fact about
         the device, not a client-side refusal, and no builder consults it [S].
+        The refusal spells the mood id message-safe, so an integer past the
+        interpreter's integer-string limit refuses with the typed word
+        (review L.5h major 1).
         """
         token = lcv2_mood_id(mood_id)
         if token is None or "/" in token or not name.strip() or "/" in name:
-            msg = f"cannot learn mood {mood_id!r} as {name!r}"
+            msg = f"cannot learn mood {_spellable(mood_id)} as {name!r}"
             raise LoxoneArgumentError(msg, reason="argument_out_of_range")
         return f"learn/{token}/{name}"
 
