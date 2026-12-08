@@ -9,7 +9,13 @@ integration can use them without a dev extra:
 * the wire-level fake Miniserver (:mod:`aioloxone.testing.server`, added by
   work package A.5): a real aiohttp HTTP + ``/ws/rfc6455`` server that
   performs the key exchange, token auth, secured commands and binary framing,
-  injects faults and replays a corpus entry.
+  injects faults and replays a corpus entry;
+* the in-memory fake client (:mod:`aioloxone.testing.client`, added by work
+  package P.10): :class:`~aioloxone.testing.client.FakeClient` is the public
+  session surface of :class:`aioloxone.contract.MiniserverSession` with no
+  socket and no crypto, steered by the same structure document, the same
+  ``push``/``feed``/``echo`` vocabulary and the same ``Fault`` enumeration as
+  the wire fake (``docs/spec/testing.md`` §12).
 
 Importing this package never imports ``pytest``: the fixtures
 (``fake_miniserver``, ``fake_miniserver_factory``) live in
@@ -38,6 +44,7 @@ corpus replay (§6) and the pytest plugin pairing (§7).
 import importlib as _importlib
 from typing import TYPE_CHECKING, Any
 
+from .client import FakeClient
 from .corpus import (
     CommandRecord,
     Corpus,
@@ -135,6 +142,7 @@ __all__ = [  # noqa: RUF022 - grouped by layer, not alphabet
     "CorpusFrame",
     "CorpusMeta",
     "ExpectedEvent",
+    "FakeClient",
     "FakeMiniserver",
     "FakeMiniserverConfig",
     "FakeMiniserverFactory",
