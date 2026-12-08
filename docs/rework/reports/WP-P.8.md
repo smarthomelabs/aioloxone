@@ -204,8 +204,8 @@ line numbers as they stand at `3c45804`:
 | `__init__.py:147`, `entry.py:269`, `entity.py:351`, `config_flow.py:414` | `cast("Structure", …)` | delete the cast: `session.structure` **is** `aioloxone.structure.Structure` now |
 | `config_flow.py:234-240` (DHCP discovery) | `HttpApi(session, DialTarget(scheme="http", host=ip, port=DHCP_PROBE_PORT), ssl=False, sleep=asyncio.sleep, tries=1).probe_api_key()` | `probe(async_get_clientsession(self.hass), ip, port=DHCP_PROBE_PORT, ssl=False)`; the §3.3 budget now backs off between tries (`tries=1` is not a `probe()` parameter), which is the transport's documented budget for a bootstrap GET |
 | `config_flow.py:390-397` (user step) | `parse_url(url)` + `HttpApi(...).probe_api_key()` | `address = parse_url(url)` then `probe(http, address.host, port=address.port, ssl=use_tls)` — or `probe(http, url, ssl=use_tls)` and let the library parse it |
-| `custom/overlay/…/replaced.py:179-186` | the same hand-built probe | the same one-line call |
-| `services.py:190` `validate_command_value` + every call site (`services.py:480`, `custom/overlay/compat/takeover/shims.py:754`) | ~90 lines of local rules | `from aioloxone import validate_command_path`; keep the local `ServiceValidationError(translation_key="command_value_invalid")` mapping and add one branch to `_translate_service_error`: `isinstance(err, LoxoneArgumentError)` → that `ServiceValidationError`. The library raises it **before** anything is sent, so the shims' `Command(uuid=…, action=validate_command_value(value))` becomes `Command(uuid=…, action=validate_command_path(value))` |
+| `integration/loxone_miniserver/replaced.py:180-186` | `probe, _ = await HttpApi(http, DialTarget(scheme=address.scheme, host=address.host, port=address.port), ssl=use_tls, sleep=asyncio.sleep, tries=1).probe_api_key()`, on an `address = parse_url(url)` just above it | `probe = await probe(http, url, ssl=use_tls)`: the library parses the URL, so `parse_url`, `DialTarget` and `HttpApi` leave this flow. `probe()` has no `tries=`, so the §3.3 budget backs off between its three tries |
+| `services.py:190` `validate_command_value` + every call site (`services.py:480`, `custom/overlay/compat/takeover/shims.py:754`) | ~90 lines of local rules; the call site at `services.py:480` sits **outside** `_send_raw`'s `try: … except LoxoneError` (`services.py:476-492`), and the one at `shims.py:754` sits inside `try: … except HomeAssistantError` (`shims.py:752-758`) | `from aioloxone import validate_command_path` and **two** edits per site, because `LoxoneArgumentError` is a `LoxoneCommandError` (`errors.py:203`) and **not** a `HomeAssistantError`: (1) at `services.py:480` **move the call inside the `try`**, so the refusal reaches the translation instead of escaping the service as a raw library exception — then add one branch to `_translate_service_error` (`services.py:246-270`) ahead of its fallthrough: `isinstance(err, LoxoneArgumentError)` → `ServiceValidationError(translation_domain=DOMAIN, translation_key="command_value_invalid")`, the key `validate_command_value` raises today; (2) at `shims.py:754` **widen that handler** to `except (HomeAssistantError, LoxoneArgumentError)`, or the refusal escapes the event callback instead of landing in the §2 refusal warning (`shims.py:755-758`). The library refuses **before** anything is sent, so each `Command(uuid=…, action=validate_command_value(value))` becomes `Command(uuid=…, action=validate_command_path(value))` |
 | `transport` imports (`from aioloxone.transport import ApiKeyInfo, AuthFailureLedger, MiniserverClient, parse_url`) | three to six names from a submodule | `from aioloxone import ApiKeyInfo, AuthFailureLedger, MiniserverClient`; `parse_url`/`DialTarget`/`HttpApi` disappear from the integration once the probe above replaces them |
 | `aioloxone.contract.StructureChanged` (`entry.py`, several) | the contract module | `from aioloxone import StructureChanged` — one import path for a contract event |
 | `if TYPE_CHECKING: from aioloxone.structure import Structure` shims | the protocol annotation imports | `from aioloxone import Structure` (or keep `aioloxone.structure`, which is the same class) |
@@ -250,7 +250,7 @@ Every command ran in this session, from `/private/tmp` with
 ### 9.1 Full suite, run 1
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone pytest -q -p no:cacheprovider
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider
 4684 passed in 307.93s (0:05:07)
 exit=0
 ```
@@ -258,7 +258,7 @@ exit=0
 ### 9.2 Full suite, run 2
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone pytest -q -p no:cacheprovider
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider
 4684 passed in 302.40s (0:05:02)
 exit=0
 ```
@@ -266,7 +266,7 @@ exit=0
 A third full run, on the committed tree (`a31a331`), for the same count:
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone pytest -q -p no:cacheprovider
+$ uv run --frozen --no-sync --directory <worktree> pytest -q -p no:cacheprovider
 4684 passed in 369.68s (0:06:09)
 exit=0
 ```
@@ -274,7 +274,7 @@ exit=0
 ### 9.3 Per-module coverage (95 % gate)
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone python scripts/check_coverage.py
+$ uv run --frozen --no-sync --directory <worktree> python scripts/check_coverage.py
   ...
   99.04 %  src/aioloxone/transport/rules.py  (statements 82, missing 0)
   95.87 %  src/aioloxone/transport/session.py  (statements 1292, missing 32)
@@ -288,11 +288,11 @@ check_coverage: OK - all 65 modules are above 95.00 %.
 ### 9.4 mypy (strict) and ruff
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone mypy
+$ uv run --frozen --no-sync --directory <worktree> mypy
 Success: no issues found in 196 source files
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone ruff check
+$ uv run --frozen --no-sync --directory <worktree> ruff check
 All checks passed!
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone ruff format --check
+$ uv run --frozen --no-sync --directory <worktree> ruff format --check
 197 files already formatted
 ```
 
@@ -311,7 +311,7 @@ and narrows `client.probe`.
 ### 9.5 `prek run --all-files`
 
 ```
-$ uv run --frozen --no-sync --directory /Users/alexandergeeraerts/github/wt/P.8/aioloxone prek run --all-files
+$ uv run --frozen --no-sync --directory <worktree> prek run --all-files
 check yaml...................................................................................Passed
 check json...................................................................................Passed
 check toml...................................................................................Passed
