@@ -24,10 +24,12 @@ true.
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Final, Literal
+from urllib.parse import unquote
 
-from aioloxone._reading import as_count
+from aioloxone._reading import as_count, as_number
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.protocol import ll
 from aioloxone.protocol.crypto import percent_encode_component
@@ -61,6 +63,7 @@ __all__ = [
     "refreshtoken_legacy",
     "secured_details",
     "text_input_value",
+    "validate_command_path",
 ]
 
 EncryptionForm = Literal["plain", "enc", "fenc"]
@@ -135,6 +138,160 @@ _SECRET_FIRST_ARG_WORDS: Final[frozenset[str]] = frozenset(
 #: Envelope words whose hex arguments are secrets (auth.md §5.3, §9.1): the
 #: message salt, and the rotation form's previous and next salt.
 _SECRET_ENVELOPE_WORDS: Final[dict[str, int]] = {"salt": 1, "nextsalt": 2}
+
+
+#: The length ceiling of one raw action segment (an implementation bound of
+#: :func:`validate_command_path`'s "well-formed" rule; every documented command
+#: stays far below it).
+_PATH_MAX_LENGTH = 200
+
+#: The characters an action segment may carry: the documented command words and
+#: the argument syntax the documents spell them in — ``()``/`,` wrap arguments,
+#: ``/`` separates them, ``;`` lists them, ``+-`` sign a number. Everything else
+#: — spaces, ``?``, ``#``, ``@``, backslashes — is query, fragment or credential
+#: material and never part of a command path.
+_PATH_ALLOWED_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-/%(),;:")
+
+#: A whole argument spelled as a number: decimal, optional fraction and
+#: exponent. Everything that matches must still be **finite**.
+_NUMERIC_SPELLING = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+
+#: An argument that starts like a number may still be an id: uuids and project
+#: ids are hex and often start with a digit (``setTimer/{…}/{modeId}``).
+_HEX_ID = re.compile(r"[0-9a-fA-F]+(-[0-9a-fA-F]+)*$")
+
+#: Words ``float()`` takes for a non-finite value, whatever the case.
+_NON_FINITE_WORDS = frozenset({"nan", "inf", "infinity"})
+
+#: Characters an escape may never rebuild: the ``.`` of the dot-segment rule and
+#: the query, fragment, userinfo and backslash characters the character set
+#: refuses raw. ``%2F`` is **not** here — a builder's own escape of a ``/``
+#: inside a text argument is ``%2F``, and the route splits on the literal ``/``
+#: alone, so refusing it would make documented text commands impossible while
+#: guarding nothing.
+_ESCAPE_FORBIDDEN = frozenset("." + "?%#@\\" + "".join(chr(code) for code in range(0x20)) + chr(0x7F))
+
+#: Hex digits one percent escape carries (``%2F``).
+_ESCAPE_HEX_DIGITS = 2
+
+_ESCAPE_HEX = re.compile(r"[0-9a-fA-F]{2}")
+
+#: The one refusal message of :func:`validate_command_path`'s argument rule: it
+#: names no value, so a credential-shaped argument never reaches a log line.
+_MALFORMED_ARGUMENT = "a command argument is not a finite number, an id or a word"
+
+
+def _escapes_are_well_formed(path: str) -> bool:
+    """Return whether every ``%`` is one well-formed escape of a stirrable character.
+
+    A ``%`` that starts no two-digit escape is a route the device reads
+    differently from the one that was named, and an escape of a structural
+    character (``%2E``, ``%2F`` after decoding, ``%3F``) rebuilds the very
+    segmentation the rules above refuse — so both are refusals. ``%2F`` itself
+    is allowed: escaping a ``/`` inside a text argument is what the text
+    builder does.
+    """
+    rest = path
+    while (start := rest.find("%")) >= 0:
+        code = rest[start + 1 : start + 1 + _ESCAPE_HEX_DIGITS]
+        if len(code) != _ESCAPE_HEX_DIGITS or not _ESCAPE_HEX.fullmatch(code):
+            return False
+        if chr(int(code, 16)) in _ESCAPE_FORBIDDEN:
+            return False
+        rest = rest[start + 1 + _ESCAPE_HEX_DIGITS :]
+    return True
+
+
+def _refuse_malformed_argument(argument: str) -> None:
+    """Refuse one argument that is neither a finite number, a hex id nor a word.
+
+    The three cases the rules separate: a word (anything not shaped like a
+    number at all) passes, a ``;``-separated list is checked item by item, and
+    a value that *is* a number must be a finite one — ``nan``, ``inf`` and an
+    exponent that overflows to infinity name no number to
+    :func:`aioloxone._reading.as_number`, the read the decoders use. A value that only
+    starts like a number is an id or a typo: hex ids pass
+    (``setTimer/{…}/0f1a/{…}``), ``manualPosition/5O`` does not.
+    """
+    if ";" in argument:
+        for item in argument.split(";"):
+            if not item:
+                raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+            _refuse_malformed_argument(item)
+        return
+    if argument.lstrip("+-").lower() in _NON_FINITE_WORDS:
+        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+    if _NUMERIC_SPELLING.fullmatch(argument):
+        if as_number(argument) is None:
+            raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+        return
+    if argument[0] in "0123456789+-" and not _HEX_ID.fullmatch(argument):
+        raise LoxoneArgumentError(_MALFORMED_ARGUMENT, reason="argument_out_of_range")
+
+
+def validate_command_path(path: str) -> str:
+    """Return one raw command's action segment unchanged, or refuse it before the wire.
+
+    The gate for a consumer that sends a command path it did not build from a
+    typed control (a service, a CLI, a script): the value is the control's
+    **action segment** — the command word and its ``/``-separated arguments,
+    exactly what :func:`aioloxone.protocol.commands.io` is handed — and the
+    rules are this library's own, [P] because the device documents none of
+    them:
+
+    * **segments are well-formed** — non-empty, never ``.`` or ``..``, and
+      every segment is checked again after percent-decoding, so ``a%2F..%2Fb``
+      cannot rebuild a dot segment the split never saw;
+    * **no credential material** — a raw ``?``, ``#``, ``@``, backslash or
+      control character is refused, and so is a percent escape of one:
+      those characters splice a query, a fragment or a userinfo section into
+      the route (``README.md`` §Command construction's escaping ownership, one
+      escaper per segment);
+    * **every ``%`` is one well-formed escape** of a character the rule above
+      allows, so a stray or truncated escape is refused rather than sent;
+    * **the arguments of the named command parse** — an argument spelled as a
+      number is a **finite** one (:func:`number_argument`'s discipline, so
+      ``nan``, ``inf`` and ``1e400`` refuse), an argument that merely starts
+      like a number is that number or a hex id (``manualPosition/5O`` refuses,
+      ``manualPosition/50`` and the ``setTimer/{…}/0f1a/{…}`` id shape pass),
+      and a ``;``-separated list — ``getNodeValue/{view}/{uuid;uuid}`` — is
+      checked item by item.
+
+    The documented shapes pass: ``hsv(200,100,100)``, ``temp(100,4483)``,
+    ``getNodeValue/1/a;b``, ``setTimer/1/2/0f1a/0``,
+    ``text/Pause%20%2F%20play%20now``. The refusal is the contract's
+    "a command refused **before sending** because an argument is outside its
+    documented domain" — :class:`~aioloxone.errors.LoxoneArgumentError` with
+    ``reason="argument_out_of_range"`` — so a typo never becomes a request the
+    Miniserver answers ``Code 200`` with ``"0"`` (``docs/contract.md`` §Errors,
+    §State is unknown until confirmed).
+
+    Args:
+        path: The action segment, without the ``jdev/sps/io/{uuid}/`` prefix.
+
+    Returns:
+        The value, unchanged — this gate normalises nothing.
+
+    Raises:
+        LoxoneArgumentError: ``reason="argument_out_of_range"``; the message
+            names the rule that refused and never echoes a credential-shaped
+            value past the character that broke it.
+    """
+    message = "the command path is not a well-formed action segment"
+    if not path or len(path) > _PATH_MAX_LENGTH:
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+    if not frozenset(path) <= _PATH_ALLOWED_CHARS:
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+    segments = path.split("/")
+    if any(segment in {"", ".", ".."} for segment in segments):
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+    if not _escapes_are_well_formed(path):
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+    if any(segment in {".", ".."} for segment in unquote(path).split("/")):
+        raise LoxoneArgumentError(message, reason="argument_out_of_range")
+    for argument in segments[1:]:
+        _refuse_malformed_argument(argument)
+    return path
 
 
 def _command_path(area: str, word: str, *parts: str) -> str:

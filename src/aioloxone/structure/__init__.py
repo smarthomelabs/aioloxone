@@ -3,9 +3,9 @@
 Public surface (WP-A.8; per-type semantics arrive with A.9-A.12):
 
 * :func:`parse_structure` — the single pure parse step.
-* :class:`Structure` and the frozen dataclasses of ``model`` (satisfies the
-  ``aioloxone.contract.Structure`` placeholder and serialises via
-  ``to_jsonable()``).
+* :class:`Structure` and the frozen dataclasses of ``model`` — the one
+  structure type the contract names (``Snapshot.structure``,
+  ``MiniserverSession.structure``) and serialises via ``to_jsonable()``.
 * ``locks`` — restriction bits, ``jLocked`` decoding, ``is_writable``.
 * ``units`` — format/unit parsing and the temperature-unit decision.
 * ``index`` — the one uuid index and the credential-state rule (PS-27).

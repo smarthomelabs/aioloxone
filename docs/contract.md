@@ -64,6 +64,14 @@ unsub = session.subscribe_events(cb)           # callback(SessionEvent)
 over `subscribe_events` (AGENTS.md push API). An unsubscribe handle is a
 plain callable; calling it twice is allowed and does nothing.
 
+**One structure type.** The structure a session hands out is
+`aioloxone.structure.Structure`, the structure layer's model
+(`structure.md`, SR-1): `Snapshot.structure` and `MiniserverSession.structure`
+are that class, and the contract defines no second shape of it. A consumer
+imports it as `from aioloxone import Structure` (or from
+`aioloxone.structure`), and a `cast` between a "protocol view" and the model
+has nothing left to convert (WP-P.8, review finding M16).
+
 ### Callback rule
 
 Every `cb` is a plain callable run in the event loop, by one delivery task
@@ -182,6 +190,28 @@ domain, the constructor's host string, a journalled address — is a defect.
 [O R4 §2.1: `1` TLS available, `2` certificate expired], refreshed on every
 pass, `None` when the probe carried nothing. It is a readout for a repair
 flow; the TLS decision stays the constructor's `ssl` choice.
+
+`aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None) -> ApiKeyInfo`
+is the one call for a consumer that must know what is on the other end
+**before** it builds a session — a discovery or configuration flow, the Home
+Assistant config flow first. It sends the transport's API-key probe and nothing
+else (`transport.md` §2.7: no public key, no websocket, no login, no token) and
+answers the typed record `aioloxone.transport.MiniserverClient.probe` carries:
+`serial` (personal data, never in the `repr`), `version`, `https_status`,
+`local` and `is_in_trust`. It takes the same caller-owned
+`aiohttp.ClientSession` and the same §2.3 `ssl` value as the constructor, so a
+TLS choice means the same thing in both places, and its configuration refusals
+are the same `LoxoneConnectionError` (`url-scheme`, `url-host`, `url-choice`).
+
+The target it dials is §2.3's decision applied once: `port` when given, else
+the port the input names, else the scheme's default, and a TLS choice on a
+scheme-less input dials the HTTPS default (§2.3's upgrade). One target, dialled
+directly — a session's own pass probes at the parsed scheme and port and only
+then upgrades, so the two answer for different things. `sleep` is the §3.3
+back-off, injectable for the same reason a session's is: a test seam, never
+something a configuration flow passes. It reports; it does not gate: the
+firmware floor stays the caller's question (`meets_minimum_firmware` below), and
+`connect()` still hands back a non-optional probe of its own.
 
 A consumer may check the supported floor before it builds a session, so
 "firmware too old" is an answer in a configuration flow rather than a failed
@@ -348,6 +378,34 @@ propagate; the supervisor retries only the documented retryable set.
 Fatal close codes 4003/4006 are never retried, and a refresh that failed
 for *connection* reasons never kills the stored token.
 
+### A raw command path
+
+A consumer that sends a command **it did not build from a typed control** — a
+service that takes a command path from the user, a CLI, a script — passes it
+through `aioloxone.validate_command_path(path) -> str` first:
+
+- `path` is the control's **action segment**: the command word and its
+  `/`-separated arguments, without the `jdev/sps/io/{uuid}/` route prefix the
+  transport adds (`transport.md` §5.1) — `on`, `hsv(200,100,100)`,
+  `getNodeValue/1/a;b`, `setTimer/1/2/0f1a/0`,
+  `text/Pause%20%2F%20play%20now`;
+- it returns the value unchanged, or raises `LoxoneArgumentError` with
+  `reason="argument_out_of_range"` — the row above — **before anything is
+  sent**: a segment that is empty, `.` or `..` (checked again after
+  percent-decoding), a raw `?`, `#`, `@`, backslash or control character, a
+  malformed percent escape or one of a structural character, and an argument
+  that is spelled as a number but is not a finite one or is neither a number
+  nor an id (`manualPosition/5O`, `manualPosition/nan`);
+- its message names the class, never the value: a command path can carry a
+  credential-shaped segment, so `str(exc)` stays safe to log.
+
+The grammar is the library's own — the device documents none of it (owner
+decision O7; controls README §Command construction and §Arguments out of
+range). `command()` and `secured_command()` do **not** re-validate what a
+typed builder produced: the builders own the escaping and the domains, and a
+blanket second pass would double-escape every family escaper. This gate is for
+the value that came from outside the type system (WP-P.8, review finding M16).
+
 ## Serialisation
 
 `to_jsonable(obj)` converts contract objects to plain JSON data:
@@ -482,6 +540,14 @@ left out (fix round P.5e).
   field fails loudly on both sides.
 - The integration pins `aioloxone==x.y.z` exactly; a Go daemon pins a
   `CONTRACT_VERSION`.
+- **0.2.0** settles the public surface (WP-P.8): the session hands out
+  `aioloxone.structure.Structure` and the `contract.Structure` protocol is
+  gone; the package root exports `MiniserverClient`, `ApiKeyInfo`,
+  `AuthFailureLedger`, `probe` and `validate_command_path`; and the four names
+  a consumer imported from `controls.climate`/`controls.shading` are in those
+  modules' `__all__`. For a 0.1.0 consumer the first is breaking (a `cast` and
+  an annotation to update) and the rest are additive; `CHANGELOG.md` lists
+  them under the 0.2.0 headings.
 
 ## Decisions from the owner's contract review (2026-11-01)
 
