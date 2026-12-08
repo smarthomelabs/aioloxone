@@ -35,6 +35,7 @@ from aioloxone.contract import Command
 from aioloxone.errors import LoxoneArgumentError, LoxoneProtocolError
 from aioloxone.redaction import hidden_repr
 
+from ._shared import _refuse_unspellable_integer
 from .energy import _decode_record, _decode_records, _RecordField
 
 # The one record decoder of this layer lives in :mod:`aioloxone.controls.energy`.  The
@@ -385,11 +386,18 @@ def message_center_issue_id(entry_uuid: str, *, namespace: str = "") -> str:
     gives it no behaviour, so this is the smallest reading of the name and it is
     reported as a spec gap [system.md §Message Center, BLOCKED item of the R.3
     report].  It refuses an empty entry uuid rather than minting an id that would
-    collide for every corrupt entry [README §Arguments out of range].
+    collide for every corrupt entry, and refuses an integer the interpreter cannot
+    spell rather than leaking the ``ValueError`` its spelling would raise
+    [README §Arguments out of range].
     """
     if not entry_uuid:
         msg = "message_center_issue_id needs a non-empty entry uuid"
         raise LoxoneArgumentError(msg, reason="argument_out_of_range")
+    if namespace:
+        # The f-string below spells both parts; an integer past the interpreter's
+        # integer-string limit would leak a bare ValueError from that spelling.
+        _refuse_unspellable_integer(entry_uuid)
+        _refuse_unspellable_integer(namespace)
     return f"{namespace}:{entry_uuid}" if namespace else entry_uuid
 
 
