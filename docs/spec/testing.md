@@ -627,17 +627,22 @@ Three gaps A.13 must design around, stated as of this branch:
 ## 12. The in-memory fake client (`FakeClient`)
 
 12.1 **Why it exists** [P — core plan §2.5, row P.10]. A consumer's tests
-in the core layout patch a client in at the integration's import site
-instead of dialling a device; the library therefore ships the client they
-patch. `aioloxone.testing.FakeClient`
+replace the session the integration's entry builds — `_build_session`, the
+call that constructs the `MiniserverClient` — instead of dialling a device;
+the library therefore ships the session they put there. The class is not
+the seam: `FakeClient` takes no host, user, password or token (it dials
+nothing), and it is a `MiniserverSession`, never a `MiniserverClient`, so
+the field that holds it is annotated `MiniserverSession` — the contract it
+implements — and the integration's own annotation widens as it adopts the
+fake. `aioloxone.testing.FakeClient`
 (:mod:`aioloxone.testing.client`) implements the public session surface —
-`connect`, `structure`, `probe`, the four `subscribe*` methods, `command`,
-`secured_command`, `secured_details`, `fetch_file`, `sys_info`,
-`start_updates`, the awaited `close`, `wait_ended`, `kill_token`,
-`snapshot`, `state`, `stats`, `target` and the event stream — with **no
-socket and no crypto**. It is a fake device in the kit's terms and a
-patched client in core's terms; `AGENTS.md` rule 4 stays true, because
-Home Assistant is not what is mocked.
+`connect`, `structure`, `probe`, `https_status`, the four `subscribe*`
+methods, `command`, `secured_command`, `secured_details`, `fetch_file`,
+`sys_info`, `start_updates`, the awaited `close`, `wait_ended`,
+`kill_token`, `snapshot`, `state`, `stats`, `target` and the event stream —
+with **no socket and no crypto**. It is a fake device in the kit's terms
+and a patched session in core's terms; `AGENTS.md` rule 4 stays true,
+because Home Assistant is not what is mocked.
 
 12.2 **It is the one device, twice.** The structure it serves is the
 document `FakeMiniserver` serves (`structures.default_structure()`, or one
@@ -670,8 +675,12 @@ read-back decides `verified` — with no rule a write is accepted and
 `command()` and written through `secured_command()` with the device's
 visualisation password. `close()` latches, delivers `CLOSED` before it
 returns, and delivers nothing after it; `structure`, `snapshot()`,
-`stats`, `target` and `probe` read what the fake knows, and nothing here
-sleeps on a socket.
+`stats`, `target`, `probe` and `https_status` read what the fake knows,
+and nothing here sleeps on a socket. The probe record is the constructor's
+— `serial`, `version`, and the `https_status`/`local`/`in_trust` knobs — so
+a consumer of the probe's TLS and relay fields (the integration's
+certificate issue above all) is testable without a device; the fake answers
+no probe request and invents no field it was not given.
 
 12.4 **Faults, and parity with the wire.** `inject` applies the row
 transport §7.4 gives the signal the fault carries — read from
@@ -680,16 +689,25 @@ produces the `AuthRequired`/`AUTH_REQUIRED` ending and the row's error,
 `CLOSE_4008` the `SlotsExhausted` event and a back-off, `DROP_TCP` the
 retryable lost-connection row, `LL_CODE_*` (with `route=` the command it
 answers) its own code's row, and `CHANGE_LAST_MODIFIED` the
-`StructureChanged` reload. Three differences from the wire are stated
-rather than hidden [P]: a pass that would wait out a back-off comes back
-at once; there is no token, so neither a `TokenChanged` nor a `kill_token`
-token exists; and the fake records a secured write on the plain route
-with `secured=True`, because it has no salt to hash. One scenario —
-connect, structure, a command, a push, a close — must produce the same
-observable projection against both fakes; the kit test asserts the
-equality (`tests/testing/test_fake_client_equivalence.py`), so a core
-test that patches the fake in asserts what a transport test asserts on
-the wire [P — core plan row P.10].
+`StructureChanged` reload. The two selectors of §4.1a mean what they mean on
+the wire: a socket fault armed with `route=` fires on the first command
+whose text starts with it — the command is recorded, never answered, and the
+call raises the row's error (`LoxoneAuthError` for the fatal rows,
+`LoxoneConnectionError` for the retryable ones) — and `HTTP_STATUS` armed
+with `path=` waits for the request it names: the probe
+(`jdev/cfg/apiKey`) and the structure download (`data/LoxAPP3.json`) that
+`connect()` makes, and the `sys_info`/`fetch_file` reads. A path naming a
+request the fake never makes stays armed, exactly as it does on the wire.
+Three differences from the wire are stated rather than hidden [P]: a pass
+that would wait out a back-off comes back at once; there is no token, so
+neither a `TokenChanged` nor a `kill_token` token exists; and the fake
+records a secured write on the plain route with `secured=True`, because it
+has no salt to hash. One scenario — connect, structure, a command, a push, a
+close — must produce the same observable projection against both fakes, and
+so must the routed close of `CLOSE_4003` on one write; the kit test asserts
+the equality (`tests/testing/test_fake_client_equivalence.py`), so a core
+test that patches the session in asserts what a transport test asserts on the
+wire [P — core plan row P.10].
 
 ## Improvements (this layer, WP-R §5)
 

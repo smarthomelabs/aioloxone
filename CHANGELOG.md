@@ -21,20 +21,29 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Added (0.2.0)
 
-- `aioloxone.testing.FakeClient` is the session a consumer's tests patch in
-  instead of building one: an in-memory implementation of the public session
-  surface — connect, structure, probe, the four subscription methods,
-  `command`, `secured_command`, `start_updates`, an awaited `close` and the
-  event stream — with no socket and no crypto. It serves the structure
-  document the shipped fake Miniserver serves, is steered by the same
-  `push`/`feed`/`echo` vocabulary and the same `Fault` enumeration
-  (`inject`, `clear_faults`), and records the same `SentCommand` objects, so a
-  test written against one fake runs against the other; a scenario covering
-  connect, a command, a push and a close is asserted to produce the same
-  observable results on both. Importing it adds no `aiohttp`, no
-  `cryptography` and no `pytest`. The names the two fakes share live in
-  `aioloxone.testing.device`; `aioloxone.testing` re-exports every name it
-  did before, unchanged.
+- `aioloxone.testing.FakeClient` is a session a consumer's tests can put in
+  place of the one the integration builds, so they never dial a device: an
+  in-memory implementation of the public session surface — connect, structure,
+  probe, `https_status`, the four subscription methods, `command`,
+  `secured_command`, `start_updates`, an awaited `close` and the event stream —
+  with no socket and no crypto. It replaces the call that builds the session,
+  not the class: it takes no host, user, password or token, and it is a
+  `MiniserverSession`, not a `MiniserverClient`, so the field that holds it is
+  annotated `MiniserverSession`. It serves the structure document the shipped
+  fake Miniserver serves, is steered by the same `push`/`feed`/`echo`
+  vocabulary and the same `Fault` enumeration (`inject`, `clear_faults`) —
+  `route=` on a socket fault and `path=` on `HTTP_STATUS` pick the command or
+  the request the fault fires on, exactly as they do on the wire fake — and
+  records the same `SentCommand` objects, so the same scenario produces the
+  same observable results on both; connect, a command, a push, a close and a
+  routed close 4003 are asserted to do so. Its probe record carries the
+  `https_status`, `local` and `in_trust` values the constructor was given, so
+  a consumer of the TLS and relay fields is testable without a device.
+  Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names
+  the two fakes share live in `aioloxone.testing.device`;
+  `aioloxone.testing` re-exports every name it did before, unchanged, and
+  `aioloxone.testing.server` re-exports them too — its `__all__` gains the four
+  synthetic-identity constants — so no import path a consumer uses changes.
 - `aioloxone.probe(session, host, *, port=None, ssl=None, sleep=None)` reads a
   Miniserver's API-key probe — serial, firmware version, `httpsStatus`, the
   cloud-relay and trust flags — without building a session: no public key, no
