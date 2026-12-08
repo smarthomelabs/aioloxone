@@ -252,6 +252,9 @@ class FakeClient:
         self._applied: Structure | None = None
         self._controls: dict[str, Control] = {}
         self._device_states: dict[str, float | str] = dict(default_states() if states is None else states)
+        # The icon each text state was pushed with: a text table entry is icon
+        # uuid + text (protocol §5.1), so the device keeps it beside the text.
+        self._text_icons: dict[str, str] = {}
         self._files: dict[str, tuple[bytes, str]] = {
             path.strip("/").lower(): entry for path, entry in (files or {}).items()
         }
@@ -274,6 +277,7 @@ class FakeClient:
         self._connected = False
         self._probed = False
         self._ever_connected = False
+        self._stream_armed = False  # start_updates() has not armed the push stream yet (§12.4)
         self._reconnects = 0
         self._fatal: type[LoxoneError] | None = None
         self._fatal_reason: str | None = None
@@ -428,6 +432,9 @@ class FakeClient:
     async def start_updates(self) -> None:
         """Arm the stream: ``CONNECTED`` is delivered before this returns (transport §3.7 step 3).
 
+        The arming tables carry every state the device holds, including one
+        pushed before this call (§12.4).
+
         Raises:
             LoxoneConnectionError: the session is closed, no pass is open, or a
                 fatal fault ended it.
@@ -435,6 +442,7 @@ class FakeClient:
         self._refuse_if_closed()
         self._refuse_without_a_pass()
         self._start_dispatcher()
+        self._stream_armed = True
         self._initial_tables()
         self._set_state(ConnectionState.CONNECTED)
         await self._drained()
@@ -686,11 +694,19 @@ class FakeClient:
     # ------------------------------------------------------------- steering (testing §5)
 
     def push(self, uuid: str, value: float | str) -> None:
-        """Set a state and deliver it: a ``str`` on the text table, a number on the value table (§5.2)."""
+        """Set a state and deliver it: a ``str`` on the text table, a number on the value table (§5.2).
+
+        Before ``start_updates()`` there is no stream to deliver on: the value
+        sets the device store only, and the arming tables carry it then — what
+        the wire does with a push before ``enablebinstatusupdate``, measured
+        (§12.4).
+        """
         if isinstance(value, str):
-            self.push_text(uuid, value)
+            self.push_text(uuid, value, icon_uuid=self._text_icons.get(uuid, DEFAULT_ICON_UUID))
             return
         self._device_states[uuid] = float(value)
+        if not self._stream_armed:
+            return
         self._apply_state(uuid, StateValue(value=float(value), ts=datetime.now(UTC), confirmed=True))
 
     def push_text(self, uuid: str, text: str, *, icon_uuid: str = DEFAULT_ICON_UUID) -> None:
@@ -699,8 +715,14 @@ class FakeClient:
         The text is redacted through the structure's own rule before it is
         stored or delivered (structure.md SR-7.2), exactly as the transport does
         it — so a credential-bearing text state is never delivered raw.
+
+        Before ``start_updates()`` it sets the store and keeps the icon only,
+        like :meth:`push` (§12.4); the arming text table then carries both.
         """
         self._device_states[uuid] = text
+        self._text_icons[uuid] = icon_uuid
+        if not self._stream_armed:
+            return
         delivered = self._parsed.index.redact_value(uuid, text)
         redacted = delivered if isinstance(delivered, str) else json.dumps(delivered)
         self._apply_state(uuid, StateValue(value=redacted, ts=datetime.now(UTC), confirmed=True))

@@ -83,6 +83,9 @@ class Collector:
 #: never arrive fails here instead of stopping the run (transport §7.6).
 CLOSE_TIMEOUT = 1.0
 
+#: An icon that is not the fake's default, so a delivery that lost it shows (§5.2).
+CUSTOM_ICON_UUID = "0f1e5a17-7002-4a01-a1b2c3d4e5f67002"
+
 
 async def _connected(**kwargs: Any) -> FakeClient:
     """Return a fake client that ran ``connect()`` and ``start_updates()`` (§12.3)."""
@@ -155,6 +158,70 @@ async def test_push_delivers_text_on_the_text_table() -> None:
     (event,) = await events.next()
     assert isinstance(event, TextStateEvent)
     assert (event.uuid, event.text) == (TEXT_STATE_UUID, "hello")
+
+
+async def test_a_push_before_arming_waits_for_the_stream_and_close_never_flushes_it() -> None:
+    """§5.2, §12.4: a push before ``start_updates()`` sets the store only — the arming tables deliver it once.
+
+    Measured on the loopback fake: a value pushed before the stream arms reaches
+    a subscriber with the initial tables at ``start_updates()``, and a pass that
+    never arms delivers nothing at ``close()``. The fake queued the pre-arm push
+    instead: it delivered the value twice once the stream armed, and a pass that
+    never armed delivered it at ``close()``.
+    """
+    client = FakeClient(states={})
+    values = Collector()
+    client.subscribe(SWITCH_STATE_UUID, values)
+    await client.connect()
+    client.push(SWITCH_STATE_UUID, 1.0)
+    assert values.items == [], "a pre-arm push must not reach a subscriber before the stream arms"
+    await client.start_updates()
+    (delivered,) = await values.next()
+    assert delivered == StateValue(value=1.0, ts=delivered.ts, confirmed=True)
+    await _closes(client)
+    assert len(values.items) == 1, "close must not deliver the arming value again"
+
+    unarmed = FakeClient(states={})
+    other = Collector()
+    unarmed.subscribe(SWITCH_STATE_UUID, other)
+    await unarmed.connect()
+    unarmed.push(SWITCH_STATE_UUID, 1.0)
+    await _closes(unarmed)
+    assert other.items == [], "a pass that never arms delivers nothing at close"
+
+
+async def test_a_text_push_keeps_the_icon_it_was_given() -> None:
+    """§5.2, §12.4: the icon a text push carries survives the arming table.
+
+    The device answers ``enablebinstatusupdate`` with the text table it holds,
+    and a text entry is icon uuid + text (protocol §5.1) — a device that was
+    pushed an icon answers with that icon. The in-memory fake held the text but
+    not the icon, so a test that named an icon before arming read the fake's
+    default instead; ``push`` on the same uuid lost it too.
+    """
+    client = FakeClient(states={})
+    delivered: list[TextStateEvent] = []
+
+    def on_event(event: Any) -> None:
+        if isinstance(event, TextStateEvent):
+            delivered.append(event)
+
+    client.subscribe_events(on_event)
+    await client.connect()
+    client.push_text(TEXT_STATE_UUID, "hello", icon_uuid=CUSTOM_ICON_UUID)
+    assert delivered == [], "a pre-arm push must not reach a subscriber before the stream arms"
+    await client.start_updates()
+    assert [(event.uuid, event.icon_uuid, event.text) for event in delivered] == [
+        (TEXT_STATE_UUID, CUSTOM_ICON_UUID, "hello")
+    ]
+    client.push(TEXT_STATE_UUID, "again")
+    await asyncio.sleep(0)
+    assert [(event.icon_uuid, event.text) for event in delivered] == [
+        (CUSTOM_ICON_UUID, "hello"),
+        (CUSTOM_ICON_UUID, "again"),
+    ]
+    await _closes(client)
+    assert len(delivered) == 2, "close must not deliver the arming text again"
 
 
 async def test_feed_set_states_without_delivering() -> None:

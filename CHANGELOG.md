@@ -315,6 +315,18 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `None`, bytes and the like refuse with `argument_out_of_range`, the same
   word a blank or separator-carrying name already used.
   (Backlog L.5g.)
+- A test driving `aioloxone.testing.FakeClient` no longer sees a state it
+  pushed before `start_updates()` delivered twice once the stream arms, nor
+  delivered at `close()` on a pass that never arms: the pre-arm push sets
+  the device store only, and the arming tables carry it once — the delivery
+  the loopback fake gives (WP-P.10e).
+- A text pushed on `aioloxone.testing.FakeClient` with its own `icon_uuid`
+  now reaches a subscriber with that icon. A text entry is icon uuid + text,
+  so the device keeps the icon with the text: the arming table carries the
+  icon the push was given, and a later `push()` of the same text keeps it,
+  as the loopback fake already did. Before, the arming table carried the
+  fake's default icon, so a test that named an icon before `start_updates()`
+  silently read the default (WP-P.10e).
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
