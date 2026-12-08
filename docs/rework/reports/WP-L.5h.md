@@ -216,13 +216,14 @@ there are no proposed patches.
 
 Base of this round: `92e3577`, the merge that carried `main` into the branch.
 Commits: `39f71a2`, `40ded7d`, `c2188e6`, `c125f49`, then the docs commit that
-carries this section and the scoped `CHANGELOG.md` bullet. Four review items
-were code, two were wording, and one more defect of the same shape turned up
-inside the class the Major named.
+carries this section and the scoped `CHANGELOG.md` bullet. Three review items
+were code (major 1, minors 5 and 6), two were tests (minors 4 and 7) and two
+were wording (major 2 and minor 3), and one more defect of the same shape
+turned up inside the class the Major named.
 
-The sweep module went from nine rows to twelve caller rows and two property
-tests, and the collected count of the suite went `4795` → `4802` at this
-branch's tree (`92e3577` → this head).
+The sweep module went from nine caller rows to fourteen — five added here — and
+from one test to three, and the collected count of the suite went `4795` →
+`4802` at this branch's tree (`92e3577` → this head).
 
 ### Major 1 — `LightControllerV2.command_change_mood` leaked the interpreter's `ValueError`
 
