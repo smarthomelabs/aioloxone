@@ -21,11 +21,14 @@ consumer of it needs: ``MiniserverClient``, ``ApiKeyInfo``,
 type, :class:`aioloxone.structure.Structure`: this module exports that class,
 and ``aioloxone.contract`` declares it without defining a second shape.
 
-The four names that live in :mod:`aioloxone.transport` resolve on first
-attribute access (PEP 562), so importing ``aioloxone`` does not import
-``aiohttp`` and the shipped fake Miniserver stays independent of the client
-(``docs/spec/testing.md`` §8.5). ``from aioloxone import MiniserverClient`` is
-still the one import path, and the type is static for a type checker.
+The five deferred names — the four that live in :mod:`aioloxone.transport` and
+the raw-command gate in :mod:`aioloxone.protocol.commands` — resolve on first
+attribute access (PEP 562), so importing ``aioloxone`` neither imports
+``aiohttp`` nor ``cryptography``: the shipped fake Miniserver stays independent
+of the client (``docs/spec/testing.md`` §8.5), and a consumer that only wants a
+contract type does not load the crypto backend. ``from aioloxone import
+MiniserverClient`` is still the one import path, and the type is static for a
+type checker.
 
 Nothing else is added here: the redaction rule set is reached through the
 module CG-3 names, ``aioloxone.redaction``.
@@ -81,10 +84,10 @@ from .errors import (
     LoxoneUserBlockedError,
     LoxoneUserDisabledError,
 )
-from .protocol.commands import validate_command_path
 from .structure import Structure
 
 if TYPE_CHECKING:
+    from .protocol.commands import validate_command_path
     from .transport import ApiKeyInfo, AuthFailureLedger, MiniserverClient, probe
 
 __all__ = [
@@ -139,11 +142,19 @@ __all__ = [
     "validate_command_path",
 ]
 
-#: The public names whose module imports ``aiohttp``: resolved on first
-#: attribute access, so ``import aioloxone`` stays light and
-#: ``aioloxone.testing``'s fake Miniserver never pulls the transport in
-#: (``docs/spec/testing.md`` §8.5). ``from aioloxone import X`` works unchanged.
-_DEFERRED_EXPORTS: Final = frozenset({"ApiKeyInfo", "AuthFailureLedger", "MiniserverClient", "probe"})
+#: The public names whose defining module this package must not import: the
+#: transport's (``aiohttp``, so ``aioloxone.testing``'s fake Miniserver never
+#: pulls the client in — ``docs/spec/testing.md`` §8.5) and the command gate's
+#: (``cryptography``, through ``protocol.crypto``, which a consumer reading a
+#: contract type has no use for). Each resolves on first attribute access.
+#: ``from aioloxone import X`` works unchanged either way.
+_DEFERRED_EXPORTS: Final[dict[str, str]] = {
+    "ApiKeyInfo": "transport",
+    "AuthFailureLedger": "transport",
+    "MiniserverClient": "transport",
+    "probe": "transport",
+    "validate_command_path": "protocol.commands",
+}
 
 
 def __getattr__(name: str) -> object:
@@ -152,10 +163,11 @@ def __getattr__(name: str) -> object:
     Raises:
         AttributeError: the name is not a deferred export and not defined here.
     """
-    if name in _DEFERRED_EXPORTS:
-        from . import transport  # noqa: PLC0415 - the import this indirection exists to defer
+    home = _DEFERRED_EXPORTS.get(name)
+    if home is not None:
+        from importlib import import_module  # noqa: PLC0415 - the indirection is the deferral
 
-        return getattr(transport, name)
+        return getattr(import_module(f".{home}", __name__), name)
     message = f"module {__name__!r} has no attribute {name!r}"
     raise AttributeError(message)
 

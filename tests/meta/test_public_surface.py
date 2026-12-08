@@ -16,6 +16,8 @@ exporting is caught here rather than in the consumer's CI.
 from __future__ import annotations
 
 import importlib
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,3 +89,32 @@ def test_every_root_export_resolves() -> None:
 def test_the_root_lists_each_name_once() -> None:
     """A duplicated name in ``__all__`` is two spellings of one export."""
     assert len(aioloxone.__all__) == len(set(aioloxone.__all__))
+
+
+def test_importing_the_root_loads_no_cryptography() -> None:
+    """The deferral's measured claim: `import aioloxone` stays light (WP-P.8b).
+
+    ``validate_command_path`` lives in ``aioloxone.protocol.commands``, which
+    imports ``protocol.crypto``; imported eagerly at the root it put
+    ``cryptography`` into every ``import aioloxone`` for a consumer that only
+    wanted a contract type. A fresh interpreter is the only place the answer is
+    visible — this process imported both long ago — so the check is a child, as
+    ``tests/test_import_weight.py`` does it. The child then imports the name the
+    way a consumer does, which must still work on first attribute access.
+    """
+    program = """
+import sys
+import aioloxone
+print('LOADED ' + str('cryptography' in sys.modules))
+from aioloxone import validate_command_path
+print('CALLED ' + validate_command_path('on'))
+"""
+    built = subprocess.run(
+        [sys.executable, "-E", "-s", "-B", "-c", program],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    loaded, called = built.stdout.splitlines()
+    assert loaded == "LOADED False", "import aioloxone must not load cryptography"
+    assert called == "CALLED on", "the deferred name still resolves on first use"

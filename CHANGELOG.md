@@ -39,9 +39,11 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   Miniserver answers with `"0"`.
 - `from aioloxone import ...` now also gives `MiniserverClient`, `ApiKeyInfo`,
   `AuthFailureLedger`, `probe` and `validate_command_path`, so a consumer needs
-  no submodule path for the client and its companions. The four transport names
-  resolve on first use, so `import aioloxone` still imports no `aiohttp` and the
-  shipped fake Miniserver stays independent of the client.
+  no submodule path for the client and its companions. All five resolve on
+  first use, so `import aioloxone` imports neither `aiohttp` nor
+  `cryptography`: the shipped fake Miniserver stays independent of the client,
+  and a consumer that only reads a contract type does not load the crypto
+  backend.
 - `AcControlMode` and `VentilationDetails` (`aioloxone.controls.climate`) and
   `AUTO_ACTIVE_STATE` and `AUTO_STATE_FALLBACK`
   (`aioloxone.controls.shading`) are in their module's `__all__`: they were
