@@ -188,6 +188,14 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
 
 ### Fixed
 
+- `aioloxone record` no longer lets a host survive through a URL-shaped value.
+  A scheme of one letter now counts as a scheme (RFC 3986 §3.1), so
+  `z://host` is scrubbed like `http://host`; the host taken off a URL is the
+  host alone, never its port, query or brackets; and a host of one character
+  such as the `0` of `zqx://0` is no longer used as an original to search for,
+  where it read the `0` of every documented number and refused a recording it
+  could not tell apart. Recordings made with the new rules say
+  `"redaction": {"tool": "aioloxone.anonymise", "version": "6"}`.
 - Structure files over 5 MiB now load. The limit for one websocket message is
   now 64 MiB: a message must be smaller than 67,108,864 bytes. A larger one is
   refused with an error that names the limit. Before, files over 5 MiB could

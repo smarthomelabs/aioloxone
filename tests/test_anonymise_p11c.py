@@ -15,7 +15,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from aioloxone.anonymise import Anonymiser, AnonymiserLeakError
@@ -552,6 +552,13 @@ _BASE = house()
     key=st.text(_ALPHABET, min_size=1, max_size=10).map(lambda text: f"{_MARKER}K{text}"),
     value=_planted,
 )
+# WP-L.5l: the falsifying example of the property below, pinned so it runs whatever the
+# Hypothesis database holds, with three neighbours of the same shape: a one-letter host,
+# another unknown scheme with a port and a path, and a one-letter scheme.
+@example(path=[], key="zqxK0", value="zqx://0")
+@example(path=[], key="zqxK1", value="zqx://a")
+@example(path=[], key="zqxK2", value="qqq://7:8080/api")
+@example(path=[], key="zqxK3", value="z://0")
 def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
     path: list[int], key: str, value: object
 ) -> None:
@@ -565,3 +572,37 @@ def test_p11c_random_unknown_keys_and_values_at_random_depths_never_reach_disk(
     anonymiser.self_check(out)
     for needle in [key, *_needles(value)]:
         assert needle not in text, needle
+
+
+#: Every ``scheme://host`` form of the pinned example and its neighbours, with the host
+#: each one must keep as an original: the whole URL leaves the output, and the host alone
+#: is never a needle that reads unrelated digits.
+URL_FORMS = [
+    ("zqx://0", "0"),
+    ("zqx://a", "a"),
+    ("qqq://7:8080/api", "7"),
+    ("z://0", "0"),
+    ("zqx://nas.synthetica.lan", "nas.synthetica.lan"),
+    ("zqx://nas.synthetica.lan:8080/x", "nas.synthetica.lan"),
+    ("zqx://user@nas.synthetica.lan:8080/x?q=1", "nas.synthetica.lan"),
+    ("zqx://nas.synthetica.lan#frag", "nas.synthetica.lan"),
+    ("zqx://[2001:db8::1]:80/x", "2001:db8::1"),
+]
+
+
+@pytest.mark.parametrize(("value", "host"), URL_FORMS)
+def test_p11c_a_url_of_any_scheme_loses_its_host_without_a_false_alarm(value: str, host: str) -> None:
+    anonymiser = Anonymiser(1)
+    document = house()
+    document["zqxK0"] = value
+    out = anonymiser.structure(document)
+
+    assert value not in json.dumps(out, ensure_ascii=False)
+    anonymiser.self_check(out)
+    with pytest.raises(AnonymiserLeakError) as caught:
+        anonymiser.self_check({"note": f"kept {value}"})
+    assert caught.value.hits["url"] == 1
+    if len(host) >= 3:  # a shorter host is no needle at all, so it hunts nothing
+        with pytest.raises(AnonymiserLeakError) as caught:
+            anonymiser.self_check({"note": f"kept {host}"})
+        assert "host" in caught.value.hits

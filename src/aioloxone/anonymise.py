@@ -92,7 +92,9 @@ Known limits (what the review of a recording must still look for):
   kept (a frame's text, a documented reading) are not recognised;
 * the weather table's forecast is kept (owner ruling 2026-12-06);
 * the self-check scans for the shapes this module knows and the originals it
-  saw; it cannot find what neither describes.
+  saw; it cannot find what neither describes, and an original shorter than
+  three characters — a one-letter host — is not searched for at all, because
+  as a needle it reads every documented ``0``.
 
 This module is pure: no I/O, no clock, no logging.
 """
@@ -163,7 +165,7 @@ __all__ = [
 #: The ``redaction.tool`` a corpus ``meta.json`` names for this anonymiser.
 ANONYMISER_TOOL: Final[str] = "aioloxone.anonymise"
 #: Bumped whenever a rule here changes what an output looks like.
-ANONYMISER_VERSION: Final[str] = "5"
+ANONYMISER_VERSION: Final[str] = "6"
 
 _HEADER: Final = Struct("<BBBBI")
 _HEADER_SIZE: Final[int] = 8
@@ -186,7 +188,10 @@ _UUID: Final = re.compile(
 )
 #: The Loxone OUI inside a uuid's last block, after its four-digit prefix.
 _UUID_MAC_BLOCK: Final = re.compile(r"(?P<prefix>[0-9a-f]{4})(?P<mac>504f94[0-9a-f]{6})")
-_URL: Final = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{1,15}://[^\s\"'<>]+")
+#: Any ``scheme://host`` form. A one-letter scheme counts: RFC 3986 §3.1 reads
+#: ``scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )``, so ``z://host`` is a
+#: URL and its host must not survive (WP-L.5l).
+_URL: Final = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{0,15}://[^\s\"'<>]+")
 #: E-mail addresses, Unicode-aware (``jörg@müller.de``): ``\w`` is Unicode on ``str``.
 _EMAIL: Final = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+(?![\w-])")
 _CLOUD_HOST: Final = re.compile(r"\b(?:[A-Za-z0-9-]+\.)*loxonecloud\.com(?:/[A-Za-z0-9]+)?", re.IGNORECASE)
@@ -633,6 +638,20 @@ def _whole_words(words: Iterable[str]) -> re.Pattern[str] | None:
     """Return one pattern matching any of ``words`` as a whole word, ignoring case."""
     alternatives = "|".join(re.escape(word) for word in words)
     return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE) if alternatives else None
+
+
+def _url_host(url: str) -> str:
+    """Return the host of a ``scheme://host`` string, without user, port, path, query or fragment.
+
+    Only this part of the URL is a name that can appear elsewhere, so only this
+    part becomes an original to hunt for (WP-L.5l). A bracketed IPv6 literal is
+    returned without its brackets, and its port is not read as one.
+    """
+    authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
+    host = authority.rsplit("@", 1)[-1]
+    if host.startswith("["):
+        return host[1:].split("]", 1)[0]
+    return host.split(":", 1)[0]
 
 
 def _is_format(text: str) -> bool:
@@ -1100,7 +1119,7 @@ class Anonymiser:
         scheme = original.split("://", 1)[0].lower()
         self._counts["urls"] += 1
         self._originals["url"].add(original)
-        host = original.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1].split(":", 1)[0]
+        host = _url_host(original)
         if host and _IPV4.fullmatch(host) is None:
             self._originals["host"].add(host)
         elif host:
@@ -1867,11 +1886,15 @@ class Anonymiser:
         )
         lowered = outside.lower()
         for kind in ("serial", "url", "email", "host", "number"):
-            hits[kind] += sum(
-                1
-                for original in self._originals[kind]
-                if original and original.lower() in lowered and not self._inside_pseudonym(outside, original)
-            )
+            for original in self._originals[kind]:
+                # A short original is never a needle (finding L-M11). A one-letter
+                # host such as the ``0`` of ``zqx://0`` would read the ``0`` of every
+                # documented number, so it can neither find a leak nor let a
+                # recording through; a host of one character is no identity (WP-L.5l).
+                if len(original) < _VALUE_SUBSTRING_MIN:
+                    continue
+                if original.lower() in lowered and not self._inside_pseudonym(outside, original):
+                    hits[kind] += 1
         self._check_names(outside, hits, vocabulary)
         self._check_shapes(outside, hits, version=version)
         for kind in [kind for kind, count in hits.items() if not count]:
