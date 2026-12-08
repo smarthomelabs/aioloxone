@@ -144,3 +144,37 @@ name the forbidden references by design (`tests/meta/test_guard_budget.py`,
 1c6a526 lighting: refuse a scene argument that is not a whole number
 <next>  docs: report WP L.5e            (this file; the round's head)
 ```
+
+## L.5f — doc-only fix round
+
+Review `L.5e-review-ds.md` (verdict MERGE) left one Minor and one NIT, both in
+documentation; this round fixes those two and changes nothing in `src/`.
+
+- Minor 1: the guard module's docstring claimed all three forms used to raise a
+  bare `OverflowError` out of `format_wire_number`. Only the integer form did.
+  The float-string and `Decimal` forms were already refused there, typed as
+  `argument_out_of_range`, and through the scene builder the bare error was a
+  `TypeError` from the sign check. The docstring now says that.
+- NIT 2: the changelog's "an exact integer keeps every digit" is now bounded by
+  the interpreter's integer-string limit, the bound
+  `test_a_scene_number_past_the_integer_string_limit_refuses` pins.
+- The gate command pasted above carried the owner's allowlist path; it is a
+  placeholder now, so this report holds no owner-local path.
+
+Gates of this round, each `uv run --frozen --no-sync`:
+
+```
+pytest -q -p no:cacheprovider tests/controls    1055 passed in 6.69s
+ruff check .                                    All checks passed!
+ruff format --check .                           194 files already formatted
+mypy                                            Success: no issues found in 193 source files
+```
+
+Minor 3 of the review (the `scene_options()` docstring pointing at text ids that
+`command_scene()` refuses) is pre-existing and out of this round's scope: it is
+a semantics question, not a docstring slip.
+
+```
+65e24d8 docs: state what each L.5e form did and the integer-string limit
+<next>  docs: note the L.5f fix round in the L.5e report
+```
