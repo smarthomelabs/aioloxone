@@ -166,6 +166,14 @@ def _refusal(call: Callable[..., object], word: str = "argument_out_of_range") -
     return error
 
 
+class _Unprintable:
+    """A value whose ``repr`` raises: a refusal must never trigger it (backlog L.5m item 1)."""
+
+    def __repr__(self) -> str:
+        msg = "a refusal message must not repr() the refused value"
+        raise RuntimeError(msg)
+
+
 # --- the vector cases ------------------------------------------------------
 
 
@@ -442,6 +450,12 @@ def test_timer_command_clamps_the_scales_and_keeps_the_ids() -> None:
     _refusal(lambda: ventilation_timer_command(300, 50, _wrong("auto"), -1))
     _refusal(lambda: ventilation_timer_command(300, 50, 2, -2))
     _refusal(lambda: ventilation_timer_command(300, 50, 2, _wrong(None)))
+
+
+def test_timer_command_refuses_a_speed_whose_repr_raises() -> None:
+    """A speed value whose ``repr`` raises refuses with the typed word, not a leak (backlog L.5m item 1)."""
+    error = _refusal(lambda: ventilation_timer_command(300, _wrong(_Unprintable()), 2, -1))
+    assert "speed_percent" in str(error)
 
 
 @pytest.mark.parametrize("not_a_span", [float("nan"), float("inf"), float("-inf"), True])

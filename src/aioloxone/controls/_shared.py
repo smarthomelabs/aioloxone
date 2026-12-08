@@ -220,14 +220,20 @@ def _spellable(value: object) -> str:
     raises a bare ``ValueError``, so a refusal message never spells one: it
     names the value by its digit count and, when it is negative, by the sign
     in words rather than as a prefix on the same sentence, and spells anything
-    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6).
+    else as ``repr`` (backlog L.5g item 3, review L.5g minor 6). A ``repr``
+    of its own may raise — nothing pins a class's ``__repr__`` — and a refusal
+    must not leak that either: such a value is named by its type instead
+    (backlog L.5m item 1).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         limit = sys.get_int_max_str_digits()
         if limit and abs(value) >= 10**limit:
             name = "a negative integer" if value < 0 else "an integer"
             return f"{name} of more than {limit} digits"
-    return repr(value)
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001 - a caller's own ``__repr__`` may raise anything; the refusal must not leak (backlog L.5m item 1)
+        return f"<unprintable {type(value).__name__}>"
 
 
 def _refuse_non_finite(value: float) -> float:

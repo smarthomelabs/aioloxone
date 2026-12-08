@@ -327,6 +327,13 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   as the loopback fake already did. Before, the arming table carried the
   fake's default icon, so a test that named an icon before `start_updates()`
   silently read the default (WP-P.10e).
+- A refusal no longer blows up when the refused value's own `repr` raises.
+  A builder that spells a refused argument — the ventilation speed of
+  `ventilation_timer_command`, for one — now names a value whose `__repr__`
+  raises by its type (`<unprintable ClassName>`) instead of leaking the
+  `__repr__`'s own exception in place of the refusal. The refusal still
+  arrives as a `LoxoneArgumentError` with the usual reason word (Backlog
+  L.5m item 1).
 ### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
