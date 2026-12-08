@@ -18,7 +18,12 @@ from typing import Any, Final, cast
 
 import pytest
 
-from aioloxone.controls.climate import override_command, ventilation_timer_command
+from aioloxone.controls.climate import (
+    ClimateControllerUS,
+    IRoomControllerV2,
+    override_command,
+    ventilation_timer_command,
+)
 from aioloxone.controls.energy import node_value_command, totals_command
 from aioloxone.controls.inputs import updown_hold_command, updown_pulse_command
 from aioloxone.controls.intercom import secured_details_request
@@ -51,6 +56,29 @@ def _light_controller() -> Any:
     return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
+def _room_controller_v2() -> Any:
+    """One ``IRoomControllerV2`` built through the structure parser.
+
+    Review L.5h3 named its ``override_command``: the ``until`` slot went
+    through the absolute-time reader and was spelled afterwards, so the
+    interpreter's ``ValueError`` was what a consumer saw (review L.5h final,
+    blocker 1).
+    """
+    entry = make_control(IRoomControllerV2.loxone_type, details={})
+    return parse_structure({"controls": {"c1": entry}}).controls["c1"]
+
+
+def _climate_controller_us() -> Any:
+    """One ``ClimateControllerUS`` built through the structure parser.
+
+    Review L.5h3 named three of its timer builders: each spelled the ``until``
+    value in its own f-string, so the interpreter's ``ValueError`` was what a
+    consumer saw (review L.5h final, blocker 1).
+    """
+    entry = make_control(ClimateControllerUS.loxone_type, details={})
+    return parse_structure({"controls": {"c1": entry}}).controls["c1"]
+
+
 def _callers() -> list[tuple[str, Callable[[], object], str]]:
     """Every public callable the review named, with the refusal word it owes.
 
@@ -63,6 +91,31 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         (
             "override_command mode_id",
             lambda: override_command(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "override_command until",
+            lambda: override_command(1, _wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "IRoomControllerV2.override_command until",
+            lambda: _room_controller_v2().override_command(1, _wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "ClimateControllerUS.command_mode_timer until",
+            lambda: _climate_controller_us().command_mode_timer(0, _wrong(UNSPELLABLE), 0),
+            "argument_out_of_range",
+        ),
+        (
+            "ClimateControllerUS.command_start_ventilation_timer until",
+            lambda: _climate_controller_us().command_start_ventilation_timer(_wrong(UNSPELLABLE)),
+            "argument_out_of_range",
+        ),
+        (
+            "ClimateControllerUS.command_start_emergency_timer until",
+            lambda: _climate_controller_us().command_start_emergency_timer(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
