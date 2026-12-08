@@ -38,6 +38,7 @@ from aioloxone.contract import Command, ConnectionState, TokenChanged
 from aioloxone.errors import LoxoneConnectionError, LoxoneProtocolError, LoxoneTimeoutError
 from aioloxone.protocol.auth import AuthMachine
 from aioloxone.protocol.framing import MessageType
+from aioloxone.protocol.ll import BareJson, LLResponse, parse_ll
 from aioloxone.protocol.messages import Message, TextReply
 from aioloxone.structure import parse_structure
 from aioloxone.testing import (
@@ -470,12 +471,17 @@ async def test_p7c_a_file_body_carrying_an_ll_key_never_becomes_the_structure() 
 async def test_p7c_a_cipher_this_session_cannot_read_never_becomes_the_structure(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
-    """A cipher this session cannot read, under identifier 0, is not the file and leaves the window open (P.7c item 1).
+    """A cipher this session cannot read goes to the file step as it always has, and fails it at once (P.7c item 1).
 
-    The window tries a body that opens no ``{`` as a whole cipher; one no
-    session cipher decrypts is no command's reply, is dropped as unsolicited
-    with any other body of its kind — and never settles the file waiter, so
-    the download goes on.
+    The window tries a body that opens no ``{`` as a whole cipher, but with no
+    ``fenc`` command outstanding there is nothing to decrypt it for, so the
+    body reaches the file waiter unchanged — the ``c2a4264`` path, not a drop.
+    The request then completes with that text, ``_parse_matching`` refuses it
+    off the loop (it is no document and carries no announced marker), and
+    ``_load_structure`` fails the pass at once instead of waiting out
+    ``FILE_TIMEOUT``. What this test pins is that the body is not dropped as
+    unsolicited: that reading — P.7c's own docstring, corrected in P.7d —
+    would leave the download to time out.
     """
     async with asyncio.timeout(LIMIT):
         client = make_client(fake, http)
@@ -484,9 +490,13 @@ async def test_p7c_a_cipher_this_session_cannot_read_never_becomes_the_structure
         fake.inject(Fault.STALL)  # no answer reaches the socket: the waiter is held open by the fake
         window = _FileWindow(client)
         await window.open()
-        delivered = await window.deliver("bm90IGEgY2lwaGVyIG9mIHRoaXMgc2Vzc2lvbiBhdCBhbGw=")
+        cipher = "bm90IGEgY2lwaGVyIG9mIHRoaXMgc2Vzc2lvbiBhdCBhbGw="
+        delivered = await window.deliver(cipher)
         assert [type(message).__name__ for message in delivered] == ["TextReply"]  # the pump did see it
-        assert not window.request.done()  # a cipher this session cannot read is not the file
+        await asyncio.sleep(0)  # the request task resumes on the waiter ``deliver`` settled
+        assert window.request.done()  # the cipher is the file step's answer, exactly as on c2a4264
+        assert await window.request == cipher
+        assert await session_module._parse_matching(cipher, fake.last_modified) is None  # and it fails at once
 
 
 # ---------------------------------------------------------------- M7: the kill takes the lock and reports
@@ -1066,6 +1076,20 @@ def _is_kill_answer(text: str) -> bool:
     return '"LL"' in text and "killtoken" in text
 
 
+async def _kill_reports(client: MiniserverClient, fake: FakeMiniserver, body: str) -> bool:
+    """Report what ``kill_token()`` returns when the fake's ``killtoken`` answer is replaced by ``body``."""
+    mark = len(fake.sent)
+    socket = _KillConnection(fake, _is_kill_answer)
+    try:
+        kill = asyncio.create_task(client.kill_token())
+        await asyncio.wait_for(socket.written.wait(), LIMIT)  # the kill went out; its answer is the test's
+        await eventually(lambda: "jdev/sys/killtoken" in [sent.route for sent in fake.sent[mark:]])
+        await socket.write(body)
+        return await asyncio.wait_for(kill, LIMIT)
+    finally:
+        socket.release()
+
+
 async def test_m7_a_kill_answered_without_an_envelope_is_no_acknowledgement(
     fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
 ) -> None:
@@ -1094,6 +1118,56 @@ async def test_m7_a_kill_answered_without_an_envelope_is_no_acknowledgement(
             assert await asyncio.wait_for(kill, LIMIT) is False
         finally:
             socket.release()
+        assert client.token is None  # the token is forgotten either way
+
+
+async def test_m7_a_kill_answered_by_an_ll_reply_without_code_is_no_acknowledgement(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """An ``LL`` object whose envelope carries no code is no acknowledgement: the kill reports ``False`` (P.7c item 2).
+
+    The reviewer's probe (b2) shape. ``parse_ll`` reads an envelope with a
+    control and no ``Code``/``code`` key as an ``LLResponse`` whose code is
+    ``0`` (§6.7: a present control makes it decidable) — not, as the P.7c
+    report claimed, as a bare JSON object; the sibling test above delivers a
+    body that really is one. Code ``0`` is no acknowledgement, so the kill
+    reports ``False`` and still forgets the token. Reverting the guard does
+    not change this shape's answer; the sibling test below is the one that
+    pins the guard.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        assert client.token is not None
+        body = '{"LL": {"control": "jdev/sys/killtoken", "value": ""}}'
+        reply = parse_ll(body)
+        assert isinstance(reply, LLResponse)
+        assert reply.code == 0  # no code field: the envelope's code is zero, not 200
+        assert await _kill_reports(client, fake, body) is False
+        assert client.token is None  # the token is forgotten either way
+
+
+async def test_m7_a_kill_answered_by_ll_keyed_bare_json_is_no_acknowledgement(
+    fake: FakeMiniserver, http: aiohttp.ClientSession, clients: list[Any]
+) -> None:
+    """A body carrying an ``LL`` key but no envelope is no acknowledgement: only the LL guard reads that (P.7c item 2).
+
+    ``parse_ll`` reads a document whose ``LL`` value is not an object as bare
+    JSON (§6.3), and ``_code_of`` reads every bare body as ``200`` — so this
+    is the shape in which ``isinstance(reply, LLResponse)`` is the whole
+    answer: without it the kill reports an acknowledgement it never had.
+    """
+    async with asyncio.timeout(LIMIT):
+        client = make_client(fake, http)
+        clients.append(client)
+        await client.connect()
+        assert client.token is not None
+        body = '{"LL": null, "control": "jdev/sys/killtoken"}'
+        bare = parse_ll(body)
+        assert isinstance(bare, BareJson)  # no usable envelope: the router settles it on the oldest entry
+        assert session_module._code_of(bare) == 200  # the reading the guard has to overrule
+        assert await _kill_reports(client, fake, body) is False
         assert client.token is None  # the token is forgotten either way
 
 

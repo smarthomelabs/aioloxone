@@ -619,3 +619,25 @@ hit the lifecycle flake below.
   changed here. It was not changed: it is outside this brief. The orchestrator
   may want a ticket.
 * Python 3.13 was not run locally (the venv is 3.14.8); CI covers it.
+
+## P.7c and P.7d
+
+The two rounds after P.7b live in a separate file, `WP-P.7c.md`, and this is
+the pointer the P.7c brief asked for.
+
+* **P.7c** (`66470ab`, report `7ee7ab6`) fixes the two findings of
+  `P.7b-review.md`: a whole-cipher `fenc` reply that arrived during a
+  structure download was taken for the file, and `kill_token()` reported
+  `True` for a reply that carried no `LL` envelope. Both are `src` fixes,
+  both verified non-vacuous by reverting them, in `WP-P.7c.md` §P.7c.2.
+* **P.7d** (same file, §P.7d) is the fix round for the re-review
+  `P.7c-review-ds.md`. It changes no `src` behaviour: it adds the kill test
+  the P.7c report had invented a name and a failure line for, rewrites
+  `test_p7c_a_cipher_this_session_cannot_read_never_becomes_the_structure` so
+  that it asserts what the client actually does, narrows `kill_token`'s
+  docstring to the `LL` envelope, adds the missing `CHANGELOG` bullet, drops
+  an owner-local path from the record and corrects the claims that did not
+  match the code.
+
+The P.7b record stays above in this file (§P.7b.1 to §P.7b.5): one branch, two
+report files, and a third round that only edits the record.

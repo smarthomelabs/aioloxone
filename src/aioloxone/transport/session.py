@@ -911,12 +911,17 @@ class MiniserverClient:
         pass logs in anew with the password.
 
         Returns:
-            ``True`` only when ``killtoken`` was sent and answered ``Code 200``:
-            the Miniserver's acknowledgement, which is not a verified removal
-            (``Code 200`` proves nothing on its own [O], auth §4.8). ``False``
-            when nothing was sent — no authenticated pass, or no token — or the
-            kill was answered with another code, timed out or met a dead socket;
-            the server-side entry then ages out on its own (auth §4.8).
+            ``True`` only when ``killtoken`` was sent and answered ``Code 200``
+            **inside an ``LL`` envelope** — the shape ``docs/spec/transport.md``
+            §8.2 requires: a reply without an envelope is no acknowledgement,
+            whatever its body, because an envelope-less body carries no code and
+            the value a bare body would be read as (``200``) is a default, not
+            the Miniserver's answer. Even then it is an acknowledgement, not a
+            verified removal (``Code 200`` proves nothing on its own [O], auth
+            §4.8). ``False`` when nothing was sent — no authenticated pass, or no
+            token — or the kill was answered with another code, answered without
+            an envelope, timed out or met a dead socket; the server-side entry
+            then ages out on its own (auth §4.8).
         """
         async with self._auth_lock:
             acknowledged = False
@@ -1795,9 +1800,10 @@ class MiniserverClient:
                 # A whole-cipher reply to an fenc command ([O] LC-R.2a-1): the file is
                 # never a cipher, so a body that opens no document and decrypts to an
                 # LL envelope is that command's reply — a last-resort read of a body
-                # that opens no ``{`` (P.7c review item 1). Everything else, the ``LL``
-                # envelope and a body that opens neither a document nor a cipher
-                # included, goes on to the routing below, as 34f19f4 did it.
+                # that opens no ``{`` (P.7c review item 1). Every other body goes on
+                # to the routing below — the ``LL`` envelope branch, then the file
+                # waiter, exactly as ``c2a4264`` handed it there. Dropping such a body
+                # instead would leave the download to time out (P.7d).
                 entry = self._router.match(whole)
                 if entry is not None:
                     self._resolve(whole, entry, decrypted=True)
