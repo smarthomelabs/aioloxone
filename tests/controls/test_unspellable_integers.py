@@ -18,19 +18,7 @@ from typing import Any, Final, cast
 
 import pytest
 
-from aioloxone.controls.climate import (
-    ClimateControllerUS,
-    IRoomControllerV2,
-    override_command,
-    ventilation_timer_command,
-)
-from aioloxone.controls.energy import node_value_command, totals_command
-from aioloxone.controls.inputs import updown_hold_command, updown_pulse_command
-from aioloxone.controls.intercom import secured_details_request
-from aioloxone.controls.lighting import LightControllerV2, lcv2_change_mood_command
-from aioloxone.controls.media import command_action
-from aioloxone.controls.security import alarm_arm_command, alarm_command
-from aioloxone.controls.shading import jalousie_auto_command
+from aioloxone.controls import climate, energy, inputs, intercom, lighting, media, security, shading
 from aioloxone.errors import LoxoneArgumentError
 from aioloxone.structure import parse_structure
 from fixtures import make_control
@@ -52,7 +40,7 @@ def _light_controller() -> Any:
     while writing its own refusal, so the interpreter's ``ValueError`` was
     what a consumer saw.
     """
-    entry = make_control(LightControllerV2.loxone_type, details={})
+    entry = make_control(lighting.LightControllerV2.loxone_type, details={})
     return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
@@ -64,7 +52,7 @@ def _room_controller_v2() -> Any:
     interpreter's ``ValueError`` was what a consumer saw (review L.5h final,
     blocker 1).
     """
-    entry = make_control(IRoomControllerV2.loxone_type, details={})
+    entry = make_control(climate.IRoomControllerV2.loxone_type, details={})
     return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
@@ -75,7 +63,7 @@ def _climate_controller_us() -> Any:
     value in its own f-string, so the interpreter's ``ValueError`` was what a
     consumer saw (review L.5h final, blocker 1).
     """
-    entry = make_control(ClimateControllerUS.loxone_type, details={})
+    entry = make_control(climate.ClimateControllerUS.loxone_type, details={})
     return parse_structure({"controls": {"c1": entry}}).controls["c1"]
 
 
@@ -90,12 +78,12 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
     return [
         (
             "override_command mode_id",
-            lambda: override_command(_wrong(UNSPELLABLE)),
+            lambda: climate.override_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "override_command until",
-            lambda: override_command(1, _wrong(UNSPELLABLE)),
+            lambda: climate.override_command(1, _wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
@@ -120,47 +108,47 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         ),
         (
             "alarm_arm_command mode",
-            lambda: alarm_arm_command(_wrong(UNSPELLABLE)),
+            lambda: security.alarm_arm_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "alarm_command action",
-            lambda: alarm_command(_wrong(UNSPELLABLE)),
+            lambda: security.alarm_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "jalousie_auto_command mode",
-            lambda: jalousie_auto_command(_wrong(UNSPELLABLE)),
+            lambda: shading.jalousie_auto_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "secured_details_request uuid",
-            lambda: secured_details_request(_wrong(UNSPELLABLE)),
+            lambda: intercom.secured_details_request(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "totals_command view",
-            lambda: totals_command(_wrong(UNSPELLABLE)),
+            lambda: energy.totals_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "command_action name",
-            lambda: command_action(_wrong(UNSPELLABLE)),
+            lambda: media.command_action(_wrong(UNSPELLABLE)),
             "no_such_command",
         ),
         (
             "updown_pulse_command direction",
-            lambda: updown_pulse_command(_wrong(UNSPELLABLE)),
+            lambda: inputs.updown_pulse_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "updown_hold_command direction",
-            lambda: updown_hold_command(_wrong(UNSPELLABLE)),
+            lambda: inputs.updown_hold_command(_wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
             "lcv2_change_mood_command mood_id",
-            lambda: lcv2_change_mood_command(None, _wrong(UNSPELLABLE)),
+            lambda: lighting.lcv2_change_mood_command(None, _wrong(UNSPELLABLE)),
             "argument_out_of_range",
         ),
         (
@@ -175,12 +163,12 @@ def _callers() -> list[tuple[str, Callable[[], object], str]]:
         ),
         (
             "ventilation_timer_command mode_id",
-            lambda: ventilation_timer_command(60, 50, _wrong(UNSPELLABLE), 0),
+            lambda: climate.ventilation_timer_command(60, 50, _wrong(UNSPELLABLE), 0),
             "argument_out_of_range",
         ),
         (
             "node_value_command view",
-            lambda: node_value_command(_wrong(UNSPELLABLE), ["c1-node"]),
+            lambda: energy.node_value_command(_wrong(UNSPELLABLE), ["c1-node"]),
             "argument_out_of_range",
         ),
     ]
@@ -237,22 +225,25 @@ def test_a_substituted_value_reads_as_a_sentence() -> None:
     if not limit:
         pytest.skip("this interpreter sets no integer-string limit")
     phrase = f"an integer of more than {limit} digits"
-    assert _refusal_message(lambda: command_action(_wrong(UNSPELLABLE))) == f"AudioZoneV2 has no command named {phrase}"
-    assert _refusal_message(lambda: command_action(_wrong(-UNSPELLABLE))) == (
+    assert (
+        _refusal_message(lambda: media.command_action(_wrong(UNSPELLABLE)))
+        == f"AudioZoneV2 has no command named {phrase}"
+    )
+    assert _refusal_message(lambda: media.command_action(_wrong(-UNSPELLABLE))) == (
         f"AudioZoneV2 has no command named a negative integer of more than {limit} digits"
     )
-    assert _refusal_message(lambda: command_action("nope")) == "AudioZoneV2 has no command named 'nope'"
-    assert _refusal_message(lambda: updown_pulse_command(_wrong(UNSPELLABLE))) == (
+    assert _refusal_message(lambda: media.command_action("nope")) == "AudioZoneV2 has no command named 'nope'"
+    assert _refusal_message(lambda: inputs.updown_pulse_command(_wrong(UNSPELLABLE))) == (
         f"unknown rocker direction ({phrase}) for action 'pulse'"
     )
     assert (
-        _refusal_message(lambda: updown_pulse_command(_wrong("nope")))
+        _refusal_message(lambda: inputs.updown_pulse_command(_wrong("nope")))
         == "unknown rocker direction ('nope') for action 'pulse'"
     )
-    assert _refusal_message(lambda: totals_command(_wrong(UNSPELLABLE))).startswith(
+    assert _refusal_message(lambda: energy.totals_command(_wrong(UNSPELLABLE))).startswith(
         f"unknown EnergyFlowMonitor view ({phrase}), expected one of ["
     )
-    assert _refusal_message(lambda: totals_command("nope")).startswith(
+    assert _refusal_message(lambda: energy.totals_command("nope")).startswith(
         "unknown EnergyFlowMonitor view ('nope'), expected one of ["
     )
 
