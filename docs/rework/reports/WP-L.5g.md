@@ -284,3 +284,39 @@ alone: 2 failed, 12 passed on head before the fix; 15 passed after.
 
 No protected path was touched in this round either, so there are no proposed
 patches.
+
+### Gates in this round (each `uv run --frozen`, from the worktree, head `25e2704`)
+
+```
+uv run --frozen pytest -q -p no:cacheprovider
+4650 passed in 318.68s (0:05:18)
+uv run --frozen pytest -q -p no:cacheprovider
+4650 passed in 317.87s (0:05:17)
+uv run --frozen python scripts/check_coverage.py
+check_coverage: OK - all 65 modules are above 95.00 %.
+uv run --frozen mypy
+Success: no issues found in 194 source files
+uv run --frozen ruff check
+All checks passed!
+uv run --frozen ruff format --check
+195 files already formatted
+uv run --frozen prek run --all-files
+check for added large files.....................................................Passed
+detect private key............................................................Passed
+fix end of files..............................................................Passed
+trim trailing whitespace......................................................Passed
+ruff check....................................................................Passed
+ruff format...................................................................Passed
+Detect hardcoded secrets......................................................Passed
+mypy --strict.................................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG)........Passed
+guard parity (scripts/guard/* against PARITY.sha256)..........................Passed
+agent files in sync with AGENTS.md............................................Passed
+agent files meta test.........................................................Passed
+provenance gate (report-only until WP-R R.3)..................................Passed
+pytest (fast subset, no network)..............................................Passed
+```
+
+The suite goes from 4648 to 4650 tests: the clamping-floor test and the
+refusal-wording test are the two additions, and no existing test changed
+expectation.
