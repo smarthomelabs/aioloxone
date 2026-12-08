@@ -9,6 +9,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any, cast, get_args, get_origin, get_type_hints
 
@@ -36,7 +37,6 @@ from aioloxone.contract import (
     SlotsExhausted,
     Snapshot,
     StateValue,
-    Structure,
     StructureChanged,
     StructureStore,
     Target,
@@ -51,24 +51,23 @@ from aioloxone.contract import (
     to_jsonable,
 )
 from aioloxone.errors import LoxoneArgumentError
+from aioloxone.structure import Structure, parse_structure
 
 TS = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 UUID = "c0ffee00-0001-0002-030405060708090a"
 
 
-class DummyStructure:
-    """Structurally satisfies the ``Structure`` protocol placeholder."""
+#: The synthetic house (invented ids and names only), the parsed view the
+#: contract hands out: since WP-P.8 there is one ``Structure`` type, the
+#: structure layer's model, so a test stands in with a real one.
+HOUSE_DOCUMENT = Path(__file__).resolve().parent / "fixtures" / "structure" / "synthetic-house.json"
 
-    @property
-    def last_modified(self) -> str:
-        return "2026-10-31T11:59:00Z"
 
-    @property
-    def controls(self) -> Mapping[str, object]:
-        return {UUID: object()}
-
-    def to_jsonable(self) -> Mapping[str, Any]:
-        return {"last_modified": self.last_modified, "controls": {}}
+@cache
+def parsed_house() -> Structure:
+    """Return the parsed synthetic house, parsed once for the module."""
+    document = json.loads(HOUSE_DOCUMENT.read_text(encoding="utf-8"))
+    return parse_structure(document)
 
 
 class DummySession:
@@ -83,7 +82,7 @@ class DummySession:
 
     @property
     def structure(self) -> Structure:
-        return DummyStructure()
+        return parsed_house()
 
     @property
     def stats(self) -> SessionStats:
@@ -141,7 +140,6 @@ def test_dummy_session_satisfies_protocol() -> None:
     assert typed.state is ConnectionState.CLOSED
     assert isinstance(DummySession(), MiniserverSession)
     assert not isinstance(object(), MiniserverSession)
-    assert isinstance(DummyStructure(), Structure)
 
 
 def test_contract_and_errors_import_no_io() -> None:
@@ -480,10 +478,13 @@ def test_to_jsonable_nested_contract_objects() -> None:
 
 
 def test_snapshot_json_shape() -> None:
-    snap = Snapshot(structure=DummyStructure(), states={UUID: StateValue(value="auto", ts=TS, confirmed=True)})
+    """A snapshot carries the applied structure through its lean view (SR-1.8)."""
+    house = parsed_house()
+    snap = Snapshot(structure=house, states={UUID: StateValue(value="auto", ts=TS, confirmed=True)})
     out = to_jsonable(snap)
     assert out["states"][UUID]["value"] == "auto"
-    assert set(out["structure"]) == {"last_modified", "controls"}
+    assert out["structure"]["last_modified"] == house.last_modified
+    assert "raw" not in out["structure"]
 
 
 def test_daytimer_and_weather_shapes() -> None:
@@ -748,7 +749,7 @@ def test_snapshot_structure_uses_the_lean_view_only() -> None:
         def to_jsonable(self) -> Mapping[str, Any]:
             return {"last_modified": self.last_modified, "controls": {}, "raw": {"whole": "document"}}
 
-    snap = Snapshot(structure=LeakyStructure(), states={})
+    snap = Snapshot(structure=cast("Structure", LeakyStructure()), states={})
     with pytest.raises(TypeError, match="whole-document payload"):
         to_jsonable(snap)
 
@@ -942,6 +943,17 @@ AUTHORED_ANNOTATION_DELTA: dict[str, str] = {
     ),
 }
 
+#: The snapshot rows WP-P.8 **retires**, with the ruling behind each one. P.8
+#: (finding M16, core plan row P.8) gives the contract **one** structure type —
+#: the structure layer's model — so ``contract.Structure``, the two-member
+#: ``Structure`` protocol, is gone and ``aioloxone.Structure`` *is*
+#: ``aioloxone.structure.Structure``. A lane never regenerates the snapshot
+#: (``docs/provenance/interface/`` is an owner path), so the row is retired
+#: here by name and carried to the owner as the proposed patch
+#: ``54-p8-one-structure-type.patch``; the test below fails the day the
+#: snapshot catches up, which is the owner's signal that this set can go.
+AUTHORED_RETIRED_ROWS: frozenset[str] = frozenset({"Structure"})
+
 Drift = dict[str, tuple[str, str | None]]
 
 
@@ -996,6 +1008,8 @@ def _class_drift(node: ast.ClassDef) -> Drift:
     Returns:
         One entry per attribute, parameter and return annotation that differs.
     """
+    if node.name in AUTHORED_RETIRED_ROWS:
+        return {}
     live_class = getattr(contract_module, node.name, None)
     if live_class is None:
         return {f"contract.{node.name}": ("the snapshot declares it", None)}
@@ -1247,6 +1261,8 @@ def test_the_contract_module_matches_the_committed_interface_snapshot() -> None:
     assert functions, "the snapshot must describe the module functions too"
 
     for name, (snap_attrs, snap_methods) in classes.items():
+        if name in AUTHORED_RETIRED_ROWS:
+            continue
         live = getattr(contract_module, name, None)
         assert live is not None, f"{name} is in the snapshot and not in the module"
         if dataclasses.is_dataclass(live):

@@ -152,8 +152,7 @@ if TYPE_CHECKING:
     import aiohttp
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
-    from aioloxone.contract import Structure
-    from aioloxone.structure.model import Structure as ParsedStructure
+    from aioloxone.structure.model import Structure
 
 __all__ = ["STRUCTURE_FILE", "MiniserverClient"]
 
@@ -368,7 +367,7 @@ class MiniserverClient:
         # Data.
         self._token_data: TokenData | None = token
         self._cache: tuple[bytes, str] | None = None
-        self._structure: ParsedStructure | None = None
+        self._structure: Structure | None = None
         self._controls: dict[str, Control] = {}
         self._states: dict[str, StateValue] = {}
         self._verify_waiters: dict[str, list[asyncio.Future[StateValue]]] = {}
@@ -411,7 +410,7 @@ class MiniserverClient:
         if self._structure is None:
             message = "no structure has been applied yet; await connect() first"
             raise LoxoneConnectionError(message)
-        return cast("Structure", self._structure)
+        return self._structure
 
     @property
     def stats(self) -> SessionStats:
@@ -977,7 +976,7 @@ class MiniserverClient:
         """
         if not self._ever_connected or self._structure is None:
             return None
-        return Snapshot(structure=cast("Structure", self._structure), states=MappingProxyType(dict(self._states)))
+        return Snapshot(structure=self._structure, states=MappingProxyType(dict(self._states)))
 
     def subscribe(self, uuid: str, cb: Callable[[StateValue], None | Awaitable[None]]) -> Unsubscribe:
         """Receive every value for ``uuid`` in arrival order (CG-1: sync or async).
@@ -1731,7 +1730,7 @@ class MiniserverClient:
         finally:
             self._file_waiter = None
 
-    def _apply_structure(self, structure: ParsedStructure) -> None:
+    def _apply_structure(self, structure: Structure) -> None:
         """Apply a parsed structure and index its controls by both addresses."""
         self._structure = structure
         index: dict[str, Control] = {}
@@ -2346,7 +2345,7 @@ class MiniserverClient:
         return matched
 
 
-async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, Structure] | None:
     """Encode and parse ``document`` off the loop; return it only when it carries ``marker`` (transport §3.4).
 
     The one decode of the file, in a worker thread (P.7b review item 4), with
@@ -2361,7 +2360,7 @@ async def _parse_matching(document: bytes | str, marker: str) -> tuple[bytes, Pa
     return await asyncio.to_thread(_decode_matching, document, marker)
 
 
-def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, ParsedStructure] | None:
+def _decode_matching(document: bytes | str, marker: str) -> tuple[bytes, Structure] | None:
     """Return the stored bytes and the parsed structure of a matching document, else ``None``.
 
     Runs in the worker thread of :func:`_parse_matching`, never on the loop.

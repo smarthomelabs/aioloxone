@@ -38,7 +38,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from struct import Struct
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import aiohttp
 
@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
     from pathlib import Path
 
-    from aioloxone.structure import Structure as ParsedStructure
     from aioloxone.transport import MiniserverClient
 
 __all__ = [
@@ -426,7 +425,7 @@ async def record_session(
     """
     try:
         await client.connect()
-        structure = cast("ParsedStructure", client.structure)
+        structure = client.structure
         document = json.loads(json.dumps(dict(structure.raw)))
         firmware = client.probe.version if client.probe is not None else ""
         generation = structure.ms_info.generation

@@ -37,7 +37,6 @@ from .contract import (
     SlotsExhausted,
     Snapshot,
     StateValue,
-    Structure,
     StructureChanged,
     StructureStore,
     Target,
@@ -69,6 +68,7 @@ from .errors import (
     LoxoneUserBlockedError,
     LoxoneUserDisabledError,
 )
+from .structure import Structure
 
 __all__ = [
     "CONTRACT_VERSION",
