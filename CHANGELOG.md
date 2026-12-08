@@ -35,10 +35,17 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `route=` on a socket fault and `path=` on `HTTP_STATUS` pick the command or
   the request the fault fires on, exactly as they do on the wire fake — and
   records the same `SentCommand` objects, so the same scenario produces the
-  same observable results on both; connect, a command, a push, a close and a
-  routed close 4003 are asserted to do so. Its probe record carries the
-  `https_status`, `local` and `in_trust` values the constructor was given, so
-  a consumer of the TLS and relay fields is testable without a device.
+  same observable results on both; connect, a command, a push, a close, a
+  routed close 4003 and a fault naming the structure download are asserted to
+  do so. The structure download is modelled as it is on the wire — a request on
+  the authenticated websocket — so `route=` naming it fires inside `connect()`
+  while an `HTTP_STATUS` naming it never answers it. A fault the bootstrap
+  requests meet fails the attempt, as it does on the wire: `connect()` raises
+  the row's error and no reconnect is counted, because no pass opened. A status
+  answering `fetch_file` or `sys_info` raises that status's own transport error
+  and leaves the pass running. Its probe record carries the `https_status`,
+  `local` and `in_trust` values the constructor was given, so a consumer of the
+  TLS and relay fields is testable without a device.
   Importing it adds no `aiohttp`, no `cryptography` and no `pytest`. The names
   the two fakes share live in `aioloxone.testing.device`;
   `aioloxone.testing` re-exports every name it did before, unchanged, and

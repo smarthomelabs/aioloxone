@@ -246,15 +246,68 @@ async def _run_routed_against_the_loopback(client_session: aiohttp.ClientSession
 async def test_a_routed_close_is_one_behaviour_on_both_fakes(client_session: aiohttp.ClientSession) -> None:
     """§4.1a, §12.4: ``route=`` on a socket fault ends the pass on that write in either fake.
 
-    The projection excludes nothing here: both fakes record the write they ate the
-    close on, raise the row's error, and post the ``AUTH_REQUIRED`` flip before
-    the ``AuthRequired`` event, so a consumer test of "the device closed 4003 on
-    this write" passes against the fake and on the wire for the same reason.
+    The projection inherits only the two §12.2 exclusions — the writes, because
+    the loopback also records the handshake, and ``token_changed``, because a
+    token exists only where a device issues one — and adds none of its own: both
+    fakes record the write they ate the close on, raise the row's error, and post
+    the ``AUTH_REQUIRED`` flip before the ``AuthRequired`` event, so a consumer
+    test of "the device closed 4003 on this write" passes against the fake and on
+    the wire for the same reason.
     """
     in_memory = await _run_routed_against_the_fake_client()
     over_loopback = await _run_routed_against_the_loopback(client_session)
     assert in_memory == over_loopback
     assert in_memory["error"] == "LoxoneUserBlockedError"
+
+
+#: The three ways a fault can name the structure download, armed before ``connect()``.
+_STRUCTURE_ARMS: tuple[dict[str, Any], ...] = (
+    {"fault": Fault.HTTP_STATUS, "code": 503, "path": "data/LoxAPP3.json"},
+    {"fault": Fault.DROP_TCP, "route": "data/LoxAPP3.json"},
+    {"fault": Fault.LL_CODE_503, "route": "data/LoxAPP3.json"},
+)
+
+
+async def _bootstrap_observation(client: Any, inject: Any, arm: dict[str, Any]) -> dict[str, Any]:
+    """Arm one fault before ``connect()`` and project what the attempt did (§12.4)."""
+    inject(**arm)
+    try:
+        await client.connect()
+    except LoxoneError as exc:
+        error = type(exc).__name__
+    else:
+        error = "returned"
+    try:
+        applied = bool(client.structure.all_controls)
+    except LoxoneError:
+        applied = False
+    return {"error": error, "reconnects": client.stats.reconnects, "state": str(client.state), "structure": applied}
+
+
+async def test_a_fault_naming_the_structure_is_one_behaviour_on_both_fakes(
+    client_session: aiohttp.ClientSession,
+) -> None:
+    """§12.4: the structure download is a websocket request in either fake.
+
+    An ``HTTP_STATUS`` naming the file meets no such request — the wire fake
+    refuses that path over HTTP with ``401`` and serves the file on the
+    authenticated socket — so the attempt completes in both and counts nothing.
+    A ``route=`` socket fault and an ``LL_CODE_*`` naming it end the attempt in
+    both, with the same error class and the same zero: the pass never opened, so
+    there is no reconnect to count.
+    """
+    in_memory = []
+    for arm in _STRUCTURE_ARMS:
+        client = FakeClient()
+        in_memory.append(await _bootstrap_observation(client, client.inject, arm))
+    over_loopback = []
+    for arm in _STRUCTURE_ARMS:
+        async with run_harness(client_session=client_session, config=FakeMiniserverConfig(seed=7)) as harness:
+            over_loopback.append(await _bootstrap_observation(harness.session, harness.inject, arm))
+    assert in_memory == over_loopback
+    assert [entry["error"] for entry in in_memory] == ["returned", "LoxoneConnectionError", "LoxoneConnectionError"]
+    assert [entry["reconnects"] for entry in in_memory] == [0, 0, 0]
+    assert [entry["structure"] for entry in in_memory] == [True, False, False]
 
 
 async def test_the_projection_carries_what_the_scenario_is_about() -> None:

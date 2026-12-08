@@ -662,23 +662,23 @@ cost — the kit package imports it eagerly — and the fake client adds
 nothing to it.
 
 12.3 **What it does, in the client's terms.** `connect()` applies the
-structure and emits nothing; the armed stream is `start_updates()`, which
-delivers the states the device holds the way `enablebinstatusupdate`
-answers (transport §3.5) and then the first `CONNECTED`, before it
-returns. A `str` push rides the text table and delivers a
-`TextStateEvent` beside the value; a credential-bearing text is redacted
-through the structure's own rule (SR-7.2) before it is stored or
-delivered. A write is recorded, an echo rule moves its state, and the
-read-back decides `verified` — with no rule a write is accepted and
-`verified` is `False` once the `VerifySpec` timeout passes, because a
-`Code 200` proves nothing (§5.2). A secured control is refused through
-`command()` and written through `secured_command()` with the device's
-visualisation password. `close()` latches, delivers `CLOSED` before it
-returns, and delivers nothing after it; `structure`, `snapshot()`,
-`stats`, `target`, `probe` and `https_status` read what the fake knows,
-and nothing here sleeps on a socket. The probe record is the constructor's
-— `serial`, `version`, and the `https_status`/`local`/`in_trust` knobs — so
-a consumer of the probe's TLS and relay fields (the integration's
+structure — the `data/LoxAPP3.json` request the client makes on the
+authenticated socket (transport §3.4) — and emits nothing; the armed stream is
+`start_updates()`, which delivers the states the device holds the way
+`enablebinstatusupdate` answers (transport §3.5) and then the first
+`CONNECTED`, before it returns. A `str` push rides the text table and delivers
+a `TextStateEvent` beside the value; a credential-bearing text is redacted
+through the structure's own rule (SR-7.2) before it is stored or delivered. A
+write is recorded, an echo rule moves its state, and the read-back decides
+`verified` — with no rule a write is accepted and `verified` is `False` once the
+`VerifySpec` timeout passes, because a `Code 200` proves nothing (§5.2). A
+secured control is refused through `command()` and written through
+`secured_command()` with the device's visualisation password. `close()` latches,
+delivers `CLOSED` before it returns, and delivers nothing after it; `structure`,
+`snapshot()`, `stats`, `target`, `probe` and `https_status` read what the fake
+knows, and nothing here sleeps on a socket. The probe record is the
+constructor's — `serial`, `version`, and the `https_status`/`local`/`in_trust`
+knobs — so a consumer of the probe's TLS and relay fields (the integration's
 certificate issue above all) is testable without a device; the fake answers
 no probe request and invents no field it was not given.
 
@@ -689,25 +689,49 @@ produces the `AuthRequired`/`AUTH_REQUIRED` ending and the row's error,
 `CLOSE_4008` the `SlotsExhausted` event and a back-off, `DROP_TCP` the
 retryable lost-connection row, `LL_CODE_*` (with `route=` the command it
 answers) its own code's row, and `CHANGE_LAST_MODIFIED` the
-`StructureChanged` reload. The two selectors of §4.1a mean what they mean on
-the wire: a socket fault armed with `route=` fires on the first command
-whose text starts with it — the command is recorded, never answered, and the
-call raises the row's error (`LoxoneAuthError` for the fatal rows,
-`LoxoneConnectionError` for the retryable ones) — and `HTTP_STATUS` armed
-with `path=` waits for the request it names: the probe
-(`jdev/cfg/apiKey`) and the structure download (`data/LoxAPP3.json`) that
-`connect()` makes, and the `sys_info`/`fetch_file` reads. A path naming a
-request the fake never makes stays armed, exactly as it does on the wire.
-Three differences from the wire are stated rather than hidden [P]: a pass
-that would wait out a back-off comes back at once; there is no token, so
-neither a `TokenChanged` nor a `kill_token` token exists; and the fake
-records a secured write on the plain route with `secured=True`, because it
-has no salt to hash. One scenario — connect, structure, a command, a push, a
-close — must produce the same observable projection against both fakes, and
-so must the routed close of `CLOSE_4003` on one write; the kit test asserts
-the equality (`tests/testing/test_fake_client_equivalence.py`), so a core
-test that patches the session in asserts what a transport test asserts on the
-wire [P — core plan row P.10].
+`StructureChanged` reload. The ending's lifecycle flip is posted **before** the
+`AuthRequired` event — the order the wire's supervisor produces, because a
+close is classified once the socket is gone — so a consumer reads one event
+sequence from either fake. The two selectors of §4.1a mean what they mean on the
+wire: a socket fault or an `LL_CODE_*` armed with `route=` fires on the first
+command whose text starts with it — the command is recorded, never answered, and
+the call raises the row's error (`LoxoneAuthError` for the fatal rows,
+`LoxoneConnectionError` for the retryable ones) — and `HTTP_STATUS` armed with
+`path=` answers the HTTP request it names: the probe `connect()` makes, and the
+`sys_info`/`fetch_file` read.
+
+The structure download is **not** one of those HTTP requests: it rides the
+authenticated websocket (transport §3.4), and its text is `data/LoxAPP3.json`,
+so `route=` naming it fires on that request inside `connect()` while an
+`HTTP_STATUS` naming it never does — it stays armed, as a path naming any
+request the fake never makes does. A fault a bootstrap request meets fails the
+**attempt** instead of reconnecting: `connect()` raises the row's error (for an
+`LL_CODE_*` answering the file request, the client's refusal of an answer that
+is not the structure — `LoxoneConnectionError`, transport §3.4), the structure is
+not applied, and `stats.reconnects` stays `0`, because no pass opened and there
+was nothing to reconnect. A read behaves the same way: a status answering
+`fetch_file` or `sys_info` raises the §3.6 error of that status and leaves the
+pass as it was.
+
+Differences from the wire are stated rather than hidden [P]: a pass that would
+wait out a back-off comes back at once; there is no token, so neither a
+`TokenChanged` nor a `kill_token` token exists; the fake records a secured write
+on the plain route with `secured=True`, because it has no salt to hash; an
+`HTTP_STATUS` **without** `path=` acts on the pass at `inject`, which is its
+in-memory reading of "the HTTP phase of the pass", while one that names a
+request behaves as above; and an attempt that meets a fault announces less than
+the supervisor does — a fatal row still posts its `AUTH_REQUIRED` flip and its
+`AuthRequired` event, where the wire at that point has only closed the socket
+(its supervisor reaches the same ending on the next iteration), and a retryable
+one raises out of `connect()` without the `CLOSED` flip the wire posts. Three
+scenarios must produce the same observable projection against both fakes: connect,
+structure, a command, a push and a close; the routed close of `CLOSE_4003` on one
+write; and a fault naming the structure download armed before `connect()`, in all
+three ways — an `HTTP_STATUS` over `path=`, a socket fault and an `LL_CODE_*`
+over `route=`. The kit test asserts each equality
+(`tests/testing/test_fake_client_equivalence.py`), so a core test that patches
+the session in asserts what a transport test asserts on the wire
+[P — core plan row P.10].
 
 ## Improvements (this layer, WP-R §5)
 

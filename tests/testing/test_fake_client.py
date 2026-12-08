@@ -23,10 +23,13 @@ from aioloxone import (
     LoxoneCommandRejected,
     LoxoneConnectionError,
     LoxoneLockedError,
+    LoxoneOutOfServiceError,
     LoxoneProtocolError,
     LoxoneSecuredCodeError,
     LoxoneTimeoutError,
     LoxoneUnsupportedError,
+    LoxoneUserBlockedError,
+    LoxoneUserDisabledError,
     MiniserverSession,
     StateValue,
     StructureChanged,
@@ -557,21 +560,18 @@ async def test_a_fatal_fault_armed_before_the_pass_fails_connect() -> None:
     assert client.state is ConnectionState.AUTH_REQUIRED
 
 
-async def test_a_retryable_fault_armed_before_the_pass_reconnects_at_once() -> None:
-    """§4.1a: the first pass never leaves the no-information branch of §1.4.
+async def test_a_retryable_fault_armed_before_the_pass_fails_the_attempt() -> None:
+    """§12.4: a row met before the first pass opened is a failed attempt, never a reconnect.
 
-    A retryable flip before the first ``CONNECTED`` is not a transition a
-    consumer may see: the session is still ``CONNECTING``, and only the arrival
-    of the pass is announced (transport §1.4).
+    The wire raises it out of ``connect()`` with ``reconnects`` still ``0``: no
+    pass opened, so there was nothing to re-connect (transport §1.4, §7.4).
     """
     client = FakeClient()
-    connection = Collector()
-    client.subscribe_connection(connection)
     client.inject(Fault.DROP_TCP)
-    await client.connect()
-    assert client.stats.reconnects == 1
-    await client.start_updates()
-    assert connection.items == [ConnectionChanged(state=ConnectionState.CONNECTED)]
+    with pytest.raises(LoxoneConnectionError):
+        await client.connect()
+    assert client.stats.reconnects == 0
+    assert client.state is ConnectionState.CONNECTING
 
 
 async def test_a_slots_fault_announces_the_event_and_keeps_trying() -> None:
@@ -696,30 +696,80 @@ async def test_a_status_fault_waits_for_the_request_its_path_names() -> None:
     client.inject(Fault.HTTP_STATUS, code=423, path="jdev/sys/info")
     result = await client.command(Command(uuid=SWITCH_ACTION_UUID, action="on"))
     assert result.code == 200  # a write is a websocket command, not this HTTP request
-    with pytest.raises(LoxoneAuthError):
+    with pytest.raises(LoxoneUserDisabledError):
         await client.sys_info()
-    assert client.state is ConnectionState.AUTH_REQUIRED
+    assert client.state is ConnectionState.CONNECTED  # a read that failed does not end the pass
 
 
-async def test_a_status_fault_naming_the_structure_fires_at_connect() -> None:
-    """§4.1a: the probe and the structure download are the HTTP requests ``connect()`` makes."""
-    for params in ({"path": "data/LoxAPP3.json"}, {"path": "jdev/cfg/apiKey"}, {}):
+async def test_a_status_fault_naming_the_structure_is_not_a_request_connect_makes() -> None:
+    """§12.4: the structure rides the authenticated socket, so no HTTP status answers it.
+
+    The wire fake refuses ``data/LoxAPP3.json`` over HTTP with ``401`` and serves
+    the file on the websocket only (§2, transport §3.4), so a status naming it is
+    never met at ``connect()``: the download completes and nothing is counted.
+    """
+    client = FakeClient()
+    client.inject(Fault.HTTP_STATUS, code=503, path="data/LoxAPP3.json")
+    await client.connect()
+    assert client.stats.reconnects == 0
+    assert client.state is ConnectionState.CONNECTING
+    assert client.structure.all_controls  # the file was served, not refused
+    with pytest.raises(LoxoneOutOfServiceError):
+        await client.fetch_file("data/LoxAPP3.json")  # still armed; only an HTTP read of it meets it
+
+
+async def test_a_fault_naming_the_structure_fires_on_the_websocket_request() -> None:
+    """§4.1a, §12.4: ``route=`` on the structure download fires while the file is outstanding.
+
+    The classes are the ones the wire produces for the same three faults
+    (measured against the loopback fake behind the real client): the fatal
+    close's row error, the retryable lost connection, and — for an ``LL_CODE_*``
+    answering a file request — the client's "this answer is not the structure"
+    refusal (transport §3.4).
+    """
+    cases = (
+        (Fault.CLOSE_4003, LoxoneUserBlockedError),
+        (Fault.DROP_TCP, LoxoneConnectionError),
+        (Fault.LL_CODE_503, LoxoneConnectionError),
+    )
+    for fault, expected in cases:
+        client = FakeClient()
+        client.inject(fault, route="data/LoxAPP3.json")
+        with pytest.raises(expected):
+            await client.connect()
+        assert client.stats.reconnects == 0, fault
+        with pytest.raises(LoxoneConnectionError):
+            _ = client.structure  # the file was never answered, so nothing was applied
+
+
+async def test_a_status_fault_met_at_connect_raises_instead_of_reconnecting() -> None:
+    """§12.4: a retryable row met before the pass opened fails the attempt, as on the wire."""
+    for params in ({"path": "jdev/cfg/apiKey"}, {}):
         client = FakeClient()
         client.inject(Fault.HTTP_STATUS, code=503, **params)
-        await client.connect()
-        assert client.stats.reconnects == 1, params
-        assert client.structure.all_controls, params
+        with pytest.raises(LoxoneOutOfServiceError):
+            await client.connect()
+        assert client.stats.reconnects == 0, params
+        assert client.state is ConnectionState.CONNECTING, params
 
 
 async def test_a_status_fault_naming_a_file_fires_on_that_fetch() -> None:
-    """§4.1a: the fault answers the file request it names, and only that one."""
+    """§4.1a: the fault answers the file request it names, and only that one.
+
+    The read of the other path comes first, while the fault is armed — that is
+    what shows the selector picks a request — and the last read shows the one
+    firing spent it.
+    """
     client = await _connected()
     client.add_file("camimage/one/1", b"\x89PNG", content_type="image/png")
+    client.add_file("camimage/two/1", b"\x89PNG", content_type="image/png")
     client.inject(Fault.HTTP_STATUS, code=503, path="camimage/one")
-    with pytest.raises(LoxoneConnectionError):
+    body, _content_type = await client.fetch_file("camimage/two/1")
+    assert body == b"\x89PNG"  # another path: not this fault's request, nothing spent
+    with pytest.raises(LoxoneOutOfServiceError):
         await client.fetch_file("camimage/one/1")
-    with pytest.raises(LoxoneUnsupportedError):
-        await client.fetch_file("camimage/two/1")
+    served, _content_type = await client.fetch_file("camimage/one/1")
+    assert served == b"\x89PNG"  # count=1: the one firing disarmed it
 
 
 async def test_close_from_a_callback_returns_and_still_announces_closed() -> None:

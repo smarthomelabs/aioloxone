@@ -23,10 +23,10 @@ steering either fake is the same code.
 Faults are honoured the way the client would observe them, not the way a device
 would emit them: ``inject`` reads transport §7.4's policy table and applies the
 row of the code the fault carries, so a test sees the ``AuthRequired``/state
-flip/``SlotsExhausted`` a real device's close would produce (§12.4). Two
-differences from the wire are deliberate and documented where they appear: the
-fake has no HTTP layer, and a pass that would reconnect on the wire comes back
-at once.
+flip/``SlotsExhausted`` a real device's close would produce (§12.4). The
+structure download is the websocket request it is on the wire, and the faults a
+bootstrap request or a read meets behave as they do there; the places where the
+fake still differs are listed in §12.4 rather than left to be discovered.
 
 The import is deliberately weightless: this module loads no ``aiohttp``, no
 ``cryptography`` and no ``pytest``, so importing the fake is free (§1.2, §12.2).
@@ -114,16 +114,23 @@ _LOGGER: Final = logging.getLogger(__name__)
 _IO_ROUTE: Final[str] = "jdev/sps/io"
 
 #: The paths of the HTTP requests the fake makes, spelled the way the client
-#: asks for them: the probe and the structure download ``connect()`` performs,
-#: and the diagnostics read below (§12.3). Written out for the reason the route
-#: above is, and matched by ``HTTP_STATUS``'s ``path=`` (§4.1a).
+#: asks for them: the probe ``connect()`` performs, and the diagnostics read
+#: below (§12.3). Written out for the reason the route above is, and matched by
+#: ``HTTP_STATUS``'s ``path=`` (§4.1a).
 _PROBE_PATH: Final[str] = "jdev/cfg/apiKey"
-_STRUCTURE_PATH: Final[str] = "data/LoxAPP3.json"
 _SYS_INFO_PATH: Final[str] = "jdev/sys/info"
 
-#: What an ``HTTP_STATUS`` row that the supervisor retries raises to the request
-#: that met it: the request did not complete, the pass came back at once (§4.2).
-_HTTP_STATUS_MESSAGE: Final[str] = "the fake device answered this request with an HTTP status"
+#: The structure download ``connect()`` makes, spelled the way the client asks
+#: for it: a request on the authenticated socket, never an HTTP path
+#: (transport §3.4). A ``route=`` fault names it; ``HTTP_STATUS``'s ``path=``
+#: never meets it (§4.1a, §12.4).
+_STRUCTURE_REQUEST: Final[str] = "data/LoxAPP3.json"
+
+#: What an ``LL_CODE_*`` fault answering the structure request raises: the file
+#: request met an envelope, which is not the document the version token
+#: announced, so the client refuses the answer as a connection error
+#: (transport §3.4). Measured on the wire for all four codes (§12.4).
+_NOT_THE_STRUCTURE_MESSAGE: Final[str] = "the answer to the file request is not the structure file"
 
 #: What a routed socket fault raises to the command it fired on — the write was
 #: never answered because the socket it arrived on is gone (§4.1a).
@@ -347,7 +354,7 @@ class FakeClient:
 
     @property
     def probe(self) -> ApiKeyInfo | None:
-        """Return the probe record once a pass is open, the way the client holds it.
+        """Return the probe record once a pass has opened, the way the client holds it.
 
         The record's type lives in the transport, which imports ``aiohttp``: it
         is read on this call and never at import, so a bare kit import stays
@@ -394,8 +401,7 @@ class FakeClient:
 
         Raises:
             LoxoneConnectionError: the session is closed, the fake was told to
-                refuse the connection, or a fault armed before this call ends
-                the pass first.
+                refuse the connection, or a fault the attempt meets ends it.
             LoxoneAuthError: a fatal fault was armed before the pass opened.
         """
         self._refuse_if_closed()
@@ -407,9 +413,7 @@ class FakeClient:
         self._applied = self._parsed
         self._index_controls()
         self._connected = True
-        self._fire_armed_pass_faults()
-        if self._fatal is not None:
-            raise self._fatal(self._fatal_message(), reason=self._fatal_reason)
+        self._fail_the_attempt()
 
     async def start_updates(self) -> None:
         """Arm the stream: ``CONNECTED`` is delivered before this returns (transport §3.7 step 3).
@@ -716,15 +720,19 @@ class FakeClient:
         does is what the client would observe — the §7.4 row of the code the
         fault carries — never what a socket would carry.
 
-        ``route=`` and ``path=`` pick the moment they pick on the wire: a socket
-        fault armed with ``route=`` waits for the first command whose text starts
-        with it and ends the pass on that command instead of answering it, an
-        ``LL_CODE_*`` fault answers that command with its code, and
-        ``HTTP_STATUS`` armed with ``path=`` waits for the request it names — the
-        probe or the structure download ``connect()`` makes, or the
-        ``sys_info``/``fetch_file`` read. Without ``path=`` an ``HTTP_STATUS``
-        acts on the pass at ``inject``, which in memory is the HTTP phase of the
-        pass itself.
+        ``route=`` and ``path=`` pick the moment they pick on the wire. A socket
+        fault or an ``LL_CODE_*`` armed with ``route=`` waits for the first
+        command whose text starts with it and fires on that command instead of
+        answering it; naming the structure download — ``route="data/LoxAPP3.json"``
+        — it fires on that request inside ``connect()``, which is the websocket
+        request the client makes (transport §3.4). ``HTTP_STATUS`` takes
+        ``path=`` and waits for the HTTP request it names: the probe
+        ``connect()`` makes, or the ``sys_info``/``fetch_file`` read. The
+        structure download is not an HTTP request, so a status naming
+        ``data/LoxAPP3.json`` never fires; it stays armed, waiting for a request
+        the fake never makes (§4.1a). Without ``path=`` an ``HTTP_STATUS`` acts
+        on the pass at ``inject``, which in memory is the HTTP phase of the pass
+        itself.
 
         Raises:
             ValueError: the fault cannot be armed without one of its parameters.
@@ -773,27 +781,83 @@ class FakeClient:
 
     # ------------------------------------------------------------- fault outcomes
 
-    def _fire_armed_pass_faults(self) -> None:
-        """Apply every armed fault that was waiting for a pass to open (§4.1a)."""
-        for fault, armed in list(self._faults.items()):
-            if "route" in armed.params or fault not in _ACTS_ON_THE_PASS:
-                continue
-            if fault is Fault.HTTP_STATUS and not self._names_a_bootstrap_request(armed):
-                continue
-            self._fire(fault, armed)
+    def _fail_the_attempt(self) -> None:
+        """Raise what a fault armed before the pass opened makes this attempt meet (§4.1a, §12.4).
 
-    def _names_a_bootstrap_request(self, armed: _Armed) -> bool:
-        """Return whether a ``path=`` names a request ``connect()`` makes (§4.1a, §12.3)."""
-        path = armed.params.get("path")
-        return path is None or _starts_with(_PROBE_PATH, str(path)) or _starts_with(_STRUCTURE_PATH, str(path))
-
-    def _fire_http_status(self, path: str) -> None:
-        """Answer ``path`` with the armed ``HTTP_STATUS`` that names it, and report its row (§4.1a).
+        The wire's ``connect()`` runs the probe and then the structure download,
+        and raises out of it as soon as either meets a fault; the pass never
+        opened, so nothing is counted as a reconnect (transport §1.4, §7.4). The
+        probe is an HTTP request, the structure download is a request on the
+        authenticated socket: a ``route=`` fault reaches the second and an
+        ``HTTP_STATUS`` never does (§12.4).
 
         Raises:
-            LoxoneConnectionError: the row is retryable — the request did not
-                complete, and in memory the pass comes back at once (§4.2).
-            LoxoneAuthError: the row is fatal.
+            LoxoneError: the row of the fault this attempt met, or the client's
+                refusal of an answer that is not the structure (transport §3.4).
+        """
+        met = next(
+            ((fault, armed) for fault, armed in list(self._faults.items()) if self._meets_the_attempt(fault, armed)),
+            None,
+        )
+        if met is None:
+            return
+        fault, armed = met
+        self._spend(fault)
+        self._abandon_the_attempt()
+        raise self._attempt_error(fault, armed)
+
+    def _meets_the_attempt(self, fault: Fault, armed: _Armed) -> bool:
+        """Return whether the attempt ``connect()`` is making meets this armed fault (§4.1a, §12.4)."""
+        route = armed.params.get("route")
+        if route is not None:
+            # The structure download is the one request of the attempt a route can
+            # name (§4.1a); a route naming anything else waits for its command.
+            return _starts_with(_STRUCTURE_REQUEST, str(route))
+        if fault is Fault.HTTP_STATUS:
+            return self._names_the_probe(armed)
+        return fault in _ACTS_ON_THE_PASS
+
+    def _names_the_probe(self, armed: _Armed) -> bool:
+        """Return whether a ``path=`` names the probe, the one HTTP request ``connect()`` makes (§4.1a)."""
+        path = armed.params.get("path")
+        return path is None or _starts_with(_PROBE_PATH, str(path))
+
+    def _attempt_error(self, fault: Fault, armed: _Armed) -> LoxoneError:
+        """Return what the request this fault met raises, after the ending its row earns (§12.4)."""
+        row, close_code = self._row_of(fault, armed)
+        if fault is Fault.HTTP_STATUS:
+            if not row.retry:
+                self._end_fatally(row, None)
+            return self._http_error(int(armed.params["code"]))
+        if fault in LL_CODE_OF:
+            # A code where the structure should be is not the document the version
+            # token announced, and the client refuses it as a connection error
+            # (transport §3.4); no row of §7.4 is applied, because a reply is not
+            # a signal.
+            return LoxoneConnectionError(_NOT_THE_STRUCTURE_MESSAGE)
+        if row.retry:
+            return LoxoneConnectionError(_SOCKET_FAULT_MESSAGE, reason=row.reason)
+        self._end_fatally(row, close_code)
+        return self._fatal_error()
+
+    def _abandon_the_attempt(self) -> None:
+        """Forget the pass this attempt was opening: no structure applied, no reconnect counted (§12.4)."""
+        self._applied = None
+        self._connected = False
+
+    def _fire_http_status(self, path: str) -> None:
+        """Answer ``path`` with the armed ``HTTP_STATUS`` that names it (§4.1a, §3.6).
+
+        The read fails and nothing else does: the answer is the transport §3.6
+        error that status maps to, which is the class the wire raises for the
+        same request, and the pass stays as it was — a read that met an HTTP
+        status is not a pass that ended (measured, §12.4).
+
+        Raises:
+            LoxoneConnectionError: the row retries an out-of-service 503, a 500,
+                a 429.
+            LoxoneAuthError: the row is fatal (423, 477).
+            LoxoneUnsupportedError: 404, the HTML page of an unknown route.
         """
         armed = self._faults.get(Fault.HTTP_STATUS)
         if armed is None:
@@ -801,11 +865,8 @@ class FakeClient:
         named = armed.params.get("path")
         if named is not None and not _starts_with(path, str(named)):
             return
-        row, _close = self._row_of(Fault.HTTP_STATUS, armed)
-        self._fire(Fault.HTTP_STATUS, armed)
-        if self._fatal is not None:
-            raise self._fatal(self._fatal_message(), reason=self._fatal_reason)
-        raise LoxoneConnectionError(_HTTP_STATUS_MESSAGE, reason=row.reason)
+        self._spend(Fault.HTTP_STATUS)
+        raise self._http_error(int(armed.params["code"]))
 
     def _fire(self, fault: Fault, armed: _Armed) -> None:
         """Apply the §7.4 row of the code ``fault`` carries, then spend one firing (§4.2)."""
@@ -846,10 +907,15 @@ class FakeClient:
 
     def _http_row(self, status: int) -> ClosePolicy:
         """Return the §7.4 row of an HTTP status, through the transport's own error map (§3.6)."""
-        from aioloxone.transport.http import http_error  # noqa: PLC0415 - reads aiohttp's package
-        from aioloxone.transport.policy import classify  # noqa: PLC0415 - see _http_row
+        from aioloxone.transport.policy import classify  # noqa: PLC0415 - reads aiohttp's package
 
-        return classify(http_error(status, html_404=status == _NOT_FOUND)).policy
+        return classify(self._http_error(status)).policy
+
+    def _http_error(self, status: int) -> LoxoneError:
+        """Return the transport §3.6 error of an HTTP status, read from the transport (§3.6, §12.4)."""
+        from aioloxone.transport.http import http_error  # noqa: PLC0415 - reads aiohttp's package
+
+        return http_error(status, html_404=status == _NOT_FOUND)
 
     def _end_fatally(self, row: ClosePolicy, close_code: int | None) -> None:
         """Apply a never-retried row: the state, the ``AuthRequired`` event and the error (§4.2).
@@ -945,6 +1011,13 @@ class FakeClient:
     def _fatal_message(self) -> str:
         """Return the secret-free message of the fatal ending the fake is replaying."""
         return f"the fake device ended the session ({self._fatal_reason or 'fatal'})"
+
+    def _fatal_error(self) -> LoxoneError:
+        """Return the error of the fatal ending this session replays, secret-free (§4.2)."""
+        fatal = self._fatal
+        if fatal is None:  # pragma: no cover - a fatal row carries its own class (§7.4)
+            return LoxoneConnectionError(self._fatal_message())
+        return fatal(self._fatal_message(), reason=self._fatal_reason)
 
     # ------------------------------------------------------------- state and delivery
 
