@@ -334,7 +334,6 @@ numbers follow [Semantic Versioning](https://semver.org/). Work-package ids
   `__repr__`'s own exception in place of the refusal. The refusal still
   arrives as a `LoxoneArgumentError` with the usual reason word (Backlog
   L.5m item 1).
-### Fixed
 
 - The record built from a `securedDetails` reply — and the per-channel pair
   inside it — can no longer be serialised at all, redacted or not: it holds
