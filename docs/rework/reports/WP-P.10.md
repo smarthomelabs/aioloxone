@@ -613,3 +613,258 @@ probe-field test, the re-export pin and the routed-close parity test).
 * The pre-existing race in `tests/transport/test_session_lifecycle.py` was
   proved and reported, not fixed: it belongs to the transport lane, and a fix
   here would be an unrelated change in a test P.10 must not touch.
+
+# P.10c — fix round 2 (the last one)
+
+Review rechecked: `P.0/reports/P.10b-review-ds.md` (verdict FIX FIRST). Round
+start `8e06796`; four commits: `03b4425` (bootstrap and reads), `7c0854c` (probe
+retention), `553d011` (stray selector), `5682c92` (`CONNECTED` only when armed).
+Every measurement ran in this worktree against
+`aioloxone.testing.FakeMiniserver` on loopback or `aioloxone.testing.FakeClient`;
+no hardware, no network, and no reference checkout or `legacy/` tree was
+opened.
+
+## P1 — the priority item: the structure download is a websocket request (N1, N2)
+
+`src/aioloxone/transport/session.py:162-164` and
+`src/aioloxone/testing/server.py:1771-1774` say it, and the loopback fake behind
+the real client confirms it: `data/LoxAPP3.json` is a request on the
+authenticated socket, the wire fake refuses that path over HTTP with `401`, and
+a status naming it is never met.
+
+Measured in this session with probe scripts that drove the loopback fake
+through the real client (scratch files, never added to the tree):
+
+| fault armed before `connect()` | wire `connect()` | reconnects | state | structure |
+|---|---|---|---|---|
+| `HTTP_STATUS code=503 path=data/LoxAPP3.json` | returned | 0 | connecting | served (5 controls) |
+| `HTTP_STATUS code=423 path=data/LoxAPP3.json` | returned | 0 | connecting | served |
+| `HTTP_STATUS code=503 path=jdev/cfg/apiKey` | raised `LoxoneOutOfServiceError` | 0 | connecting | — |
+| `HTTP_STATUS code=503` (no `path=`) | raised `LoxoneOutOfServiceError` | 0 | connecting | — |
+| `CLOSE_4003 route=data/LoxAPP3.json` | raised `LoxoneUserBlockedError` (`user-blocked`) | 0 | connecting | — |
+| `DROP_TCP route=data/LoxAPP3.json` | raised `LoxoneConnectionError` | 0 | connecting | — |
+| `LL_CODE_503 route=data/LoxAPP3.json` | raised `LoxoneConnectionError` | 0 | connecting | — |
+| `LL_CODE_423 route=data/LoxAPP3.json` | raised `LoxoneConnectionError` | 0 | connecting | — |
+
+Before this round the fake fired an `HTTP_STATUS` naming the structure at
+`connect()` (`reconnects=1`, structure still applied) and ignored a `route=`
+naming it entirely — the split the review described.
+
+**What changed** (`03b4425`, `src/aioloxone/testing/client.py`):
+
+- `_STRUCTURE_PATH` became `_STRUCTURE_REQUEST`, the websocket request, matched
+  by `route=` and never by `path=`; `_PROBE_PATH` and `_SYS_INFO_PATH` stay the
+  two HTTP requests the fake models.
+- `_names_a_bootstrap_request` became `_names_the_probe`: an `HTTP_STATUS` fires
+  at `connect()` only when it names the probe or carries no `path=`, so one
+  naming the structure stays armed (§4.1a's "a path naming a request the fake
+  never makes stays armed").
+- `_fire_armed_pass_faults` became `_fail_the_attempt` + `_meets_the_attempt` +
+  `_attempt_error` + `_abandon_the_attempt`: the attempt fails — `connect()`
+  raises, `stats.reconnects` stays `0`, no structure is applied, the lifecycle
+  never passes `CONNECTING`. That covers the probe status, an un-routed socket
+  fault, and a `route=` naming the structure download; an `LL_CODE_*` where the
+  structure should be raises the client's own refusal (transport §3.4: an answer
+  that is not the document the version token announced), which is the class the
+  wire produced for all four codes.
+
+**Tests** (`tests/testing/test_fake_client.py`):
+`test_a_status_fault_naming_the_structure_is_not_a_request_connect_makes`,
+`test_a_fault_naming_the_structure_fires_on_the_websocket_request` (three arms,
+the measured classes, `reconnects == 0`, no structure),
+`test_a_status_fault_met_at_connect_raises_instead_of_reconnecting` (N2), and
+`test_a_retryable_fault_armed_before_the_pass_fails_the_attempt`, which replaces
+`…_reconnects_at_once` — the test the review asked to re-point.
+
+**Parity**: `test_a_fault_naming_the_structure_is_one_behaviour_on_both_fakes`
+(`tests/testing/test_fake_client_equivalence.py`) runs the three arms against
+both fakes and compares error class, `reconnects`, state and whether a structure
+was applied.
+
+**Docs**: `docs/spec/testing.md` §12.4 (the structure request, the failing
+attempt, the read; the difference list restated, no longer a count of three),
+§12.3, the `inject` docstring, the module docstring, `CHANGELOG.md`.
+
+**Chosen over the alternative**: for N2 the review offered "extend the documented
+difference" or "raise the row's error from `connect()` too". The fake raises,
+because the difference measured there was caller-visible (`connect()` returning
+where the wire raises), and documenting it would leave the false-parity family
+the review was hunting.
+
+## P2 — N2's second half, argued
+
+The review measured `state=connecting` after a failed `connect()` and asked which
+of the two the test asserts: it asserts the wire — the raise, `reconnects == 0`,
+`state is CONNECTING`. One divergence is left and **stated in §12.4**: a fatal
+row met at `connect()` still posts its `AUTH_REQUIRED` flip and its
+`AuthRequired` event, where a single wire `connect()` only closes the socket and
+its supervisor reaches `AUTH_REQUIRED` on the next iteration (measured,
+`CLOSE_4006` → `state=connecting`, one `CLOSED` flip). Changing that would flip
+`test_a_fatal_fault_armed_before_the_pass_fails_connect`, which P.10 and P.10b
+accepted, and the fake has no supervisor to reproduce it faithfully.
+
+## P3 — N3: the probe record outlives the pass (`7c0854c`)
+
+The wire reports `https_status == 2` and a probe record before and after
+`close()`; the fake reported `(None, None)` after it. `probe` and `https_status`
+now gate on `_has_a_probe_record()` (`_connected or _ever_connected`) instead of
+`_connected`, so the readout is `None` only before the first pass — the shape
+`snapshot()` already had. Test: `test_the_probe_record_outlives_the_pass`. Docs:
+§12.3, `CHANGELOG.md`.
+
+## P4 — N4: the uncovered statements, and the vacuous half
+
+- The connect-phase skip (`client.py:781-782` in the reviewed tree) is now
+  `_names_the_probe`'s "names another request" branch, covered by
+  `test_a_status_fault_naming_the_structure_is_not_a_request_connect_makes`. The
+  review suggested arming a file path before `connect()`; the branch is the same
+  one, and naming the structure is the case that matters — a file path is never a
+  bootstrap request either way.
+- The other-path return in `_fire_http_status` (`:803`) is covered by
+  `test_a_status_fault_naming_a_file_fires_on_that_fetch`, rewritten to read the
+  **non-matching** path first (`camimage/two/1`, served, fault still armed), then
+  the matching one (raises), then the matching one again (served, the one firing
+  spent). Removing the `path=` check fails it at the first read — exactly the
+  vacuity the review named.
+
+Reading that method for this item exposed a class mismatch the review had not
+listed, so it is fixed and pinned here: a status answering `fetch_file` /
+`sys_info` raised a generic `LoxoneConnectionError`, after counting a reconnect
+and, on a fatal row, ending the pass. Measured, the wire raises the §3.6 error of
+the status (`LoxoneOutOfServiceError code=503`, `LoxoneUserDisabledError
+code=423`, `LoxoneUnsupportedError route-unknown`) and leaves the pass connected
+with `reconnects == 0`. `_fire_http_status` now raises through the transport's own
+`http_error` (one implementation, shared with `_http_row`) and touches no
+lifecycle; `test_a_status_fault_waits_for_the_request_its_path_names` changed its
+state assertion from `AUTH_REQUIRED` to `CONNECTED` for that reason.
+
+## P5 — N5: the fatal-event order, in the spec and the CHANGELOG
+
+§12.4 states it as the wire's ("the ending's lifecycle flip is posted **before**
+the `AuthRequired` event — the order the wire's supervisor produces"), and the
+`CHANGELOG.md` entry says the same; before, only the docstring and the test did.
+
+## P6 — N6: `inject` refuses a selector the fault does not carry (`553d011`)
+
+`route=` belongs to `SOCKET_FAULTS | LL_CODE_OF`, `path=` to `HTTP_STATUS`;
+anything else is refused with `ValueError`, the type the missing-parameter refusal
+already raises, before the fault is armed. Test:
+`test_inject_refuses_a_selector_the_fault_does_not_carry`, which also asserts the
+three legal combinations still arm. §12.4 and `CHANGELOG.md` say so.
+
+## P7 — N7: the parity test's projection claim
+
+`test_a_routed_close_is_one_behaviour_on_both_fakes` now says the projection
+"inherits only the two §12.2 exclusions" (the write filter and `token_changed`)
+instead of "excludes nothing here".
+
+## P8 — found while covering P4: `CONNECTED` before the stream armed (`5682c92`)
+
+A retryable fault on a pass that opened but was never armed ended in `CONNECTED`:
+`_reconnect` posted `RECONNECTING` (which transport §1.4 keeps quiet before the
+first `CONNECTED`) and then `CONNECTED`, so the fake reported a pass the stream
+had not armed and `snapshot()` answered early. `_reconnect` now announces
+`CONNECTED` only once the first pass armed. Two tests came with it:
+`test_a_retryable_fault_on_a_pass_that_never_armed_is_no_transition` and
+`test_a_fatal_status_met_at_connect_ends_the_session` (423 on the probe →
+user-disabled, `reconnects == 0`, `AUTH_REQUIRED`); together they cover the two
+statements the bootstrap change left without a caller.
+
+## Non-vacuity, measured in this worktree
+
+Each perturbation was applied to `src/aioloxone/testing/client.py`, the named
+tests were run, and the file restored from a copy (the tree matched afterwards).
+
+| # | perturbation | non-vacuity |
+|---|---|---|
+| P1 | the structure is a bootstrap HTTP path again | reverting `_names_the_probe` fails `test_a_status_fault_naming_the_structure_is_not_a_request_connect_makes` and `test_a_fault_naming_the_structure_is_one_behaviour_on_both_fakes` |
+| P2 | `route=` never reaches the structure request | reverting `_meets_the_attempt`'s route arm fails `test_a_fault_naming_the_structure_fires_on_the_websocket_request` and that parity test |
+| P3 | a retryable row at `connect()` returns instead of raising | reverting `_fail_the_attempt`'s raise fails `test_a_retryable_fault_armed_before_the_pass_fails_the_attempt` and `test_a_status_fault_met_at_connect_raises_instead_of_reconnecting` |
+| P4 | the read-phase status raises a generic connection error | reverting `_fire_http_status`'s `_http_error` fails `test_a_status_fault_naming_a_file_fires_on_that_fetch` and `test_a_status_fault_waits_for_the_request_its_path_names` |
+| P5 | `https_status` gated on the open pass again | reverting `_has_a_probe_record` fails `test_the_probe_record_outlives_the_pass` |
+| P6 | a stray selector accepted again | removing the `_refuse_a_stray_selector` call fails `test_inject_refuses_a_selector_the_fault_does_not_carry` |
+| P7 | the `path=` selector not checked on a read | removing the check fails `test_a_status_fault_naming_a_file_fires_on_that_fetch` (the "only that one" half) |
+| P8 | `CONNECTED` announced by a reconnect of an unarmed pass | reverting the `_ever_connected` arm fails `test_a_retryable_fault_on_a_pass_that_never_armed_is_no_transition` |
+| P9 | a fatal status at `connect()` announces no ending | removing `_end_fatally` from that arm fails `test_a_fatal_status_met_at_connect_ends_the_session` |
+
+## Proposed patch 56 — no re-cut
+
+The span patch 56 records (`src/aioloxone/testing/__init__.py` lines 44-92,
+import statements only) is untouched this round: `git diff 8e06796 HEAD
+--name-only` names no file under `src/aioloxone/testing/__init__.py`,
+`src/aioloxone/__init__.py` or `tests/transport/test_probe.py`. The owner
+allow-list was not edited.
+
+## Gates (this session, final tree)
+
+```console
+$ uv run --frozen pytest -q -p no:cacheprovider
+4761 passed in 312.75s (0:05:12)
+
+$ uv run --frozen pytest -q -p no:cacheprovider
+4761 passed in 316.54s (0:05:16)
+
+$ uv run --frozen python scripts/check_coverage.py
+  98.83 %  src/aioloxone/testing/client.py  (statements 536, missing 2)
+check_coverage: OK - all 67 modules are above 95.00 %.
+
+$ uv run --frozen mypy
+Success: no issues found in 201 source files
+
+$ uv run --frozen ruff check
+All checks passed!
+
+$ uv run --frozen ruff format --check
+202 files already formatted
+
+$ uv run --frozen prek run --all-files
+check yaml...............................................................Passed
+check json...............................................................Passed
+check toml...............................................................Passed
+check for broken symlinks................................................Passed
+check for added large files..............................................Passed
+detect private key.......................................................Passed
+fix end of files.........................................................Passed
+trim trailing whitespace.................................................Passed
+ruff check...............................................................Passed
+ruff format..............................................................Passed
+Detect hardcoded secrets.................................................Passed
+mypy --strict............................................................Passed
+protected files (owner-only list, licence, policy, released CHANGELOG)...Passed
+guard parity (scripts/guard/* against PARITY.sha256).....................Passed
+agent files in sync with AGENTS.md.......................................Passed
+agent files meta test....................................................Passed
+provenance gate (report-only until WP-R R.3).............................Passed
+pytest (fast subset, no network).........................................Passed
+```
+
+`4761` is the previous `4754` plus this round: seven tests in
+`tests/testing/test_fake_client.py` and one in the parity file, minus none — the
+re-pointed test kept its slot.
+
+Both suites were run again on the committed tree: `4761 passed in 311.81s
+(0:05:11)` and `4761 passed in 314.86s (0:05:14)`.
+
+## Decisions and limits
+
+- **The fatal-at-connect announcement stays** (P2): stated in §12.4 rather than
+  changed, because the fake has no supervisor and P.10's test pins it.
+- **An `HTTP_STATUS` without `path=` still acts on the pass at `inject`** (the
+  P.10b owner decision), now stated beside the selector behaviour in §12.4. With
+  `path=` it answers a real request instead.
+- **`reconnects` counts a pass that opened**: a fault met before the first pass
+  counts nothing, which is what the wire measures.
+- **Coverage of `testing/client.py`**: 99 %, two statements left —
+  `_drop_waiter`'s `waiter.cancel()` (pre-existing, unchanged) and `_reconnect`'s
+  `if not self._connected` guard (defensive; both callers already hold an open
+  pass).
+
+## Not done
+
+- No push, tag, PR, issue or comment; no change in the integration repository, so
+  the `LoxoneRuntime.session` annotation quoted in finding 2 is still that
+  repository's.
+- No hardware, no network, no MCP tool: every behaviour above is the fake against
+  the fake on loopback.
+- `docs/provenance/interface/` not regenerated (lane rule), owner allow-list not
+  edited, patch 56 not re-cut.

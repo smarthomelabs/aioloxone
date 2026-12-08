@@ -538,7 +538,7 @@ test against a real session asserts. What a consumer replaces is that call —
 `_build_session` in the integration's entry — and not the class: the fake
 takes no host, user, password or token and is a `MiniserverSession`, never a
 `MiniserverClient`, so the field that holds it is annotated
-`MiniserverSession`. Its behaviour, and the three places it deliberately
+`MiniserverSession`. Its behaviour, and the places where it deliberately
 differs from the wire, are specified in
 [`docs/spec/testing.md`](spec/testing.md) §12.
 
